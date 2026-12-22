@@ -23,12 +23,12 @@ mod lights;
 mod ordinary;
 mod regions;
 
+use crate::Archive;
 use crate::TextureIndex;
-use std::fs::File;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use glam::{EulerRot, Quat, Vec3};
-use libeq::pfs::PfsReader;
 use libeq_eqg::mesh::{self, Mesh, MeshKind};
 use libeq_eqg::zone;
 
@@ -105,11 +105,7 @@ fn guarded<T>(
 
 fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     let archive_path = crate::archives::eqg_path(eq_directory, short_name);
-    let file = File::open(&archive_path).map_err(|source| LoadError::OpenArchive {
-        path: archive_path.clone(),
-        source,
-    })?;
-    let mut archive = PfsReader::open(file)?;
+    let mut archive = Archive::open(&archive_path)?;
     let descriptor = Descriptor::read(&archive_path, &mut archive, short_name)?;
     let descriptor = descriptor.parse(short_name)?;
     let mut textures = Vec::new();
@@ -221,7 +217,7 @@ impl Descriptor {
     /// It takes the member whose name holds `.ZON` and never compares it with
     /// the zone: Lavastorm's is `lava.zon`. An archive with several is
     /// refused, since only their order in it would tell them apart.
-    fn read(eqg: &Path, archive: &mut PfsReader<File>, zone: &str) -> Result<Self, LoadError> {
+    fn read(eqg: &Path, archive: &mut Archive, zone: &str) -> Result<Self, LoadError> {
         if let Some(path) = crate::archives::loose_descriptor(eqg) {
             // 0x10052ba0 and 0x10053c30 take version 2 alone.
             let unopened = |source| LoadError::OpenArchive {
@@ -273,13 +269,9 @@ fn actors<'a, 'b>(descriptor: &'a zone::Zone<'b>) -> &'a [zone::Placement<'b>] {
 }
 
 /// The numbers of the zone lines an EQG's descriptor lists.
-pub(super) fn zone_line_numbers(eqg: &Path, name: &str) -> Result<Vec<u32>, LoadError> {
+pub(super) fn zone_line_numbers(eqg: &Path, name: &str) -> Result<BTreeSet<u32>, LoadError> {
     guarded(name, || {
-        let file = File::open(eqg).map_err(|source| LoadError::OpenArchive {
-            path: eqg.to_owned(),
-            source,
-        })?;
-        let descriptor = Descriptor::read(eqg, &mut PfsReader::open(file)?, name)?;
+        let descriptor = Descriptor::read(eqg, &mut Archive::open(eqg)?, name)?;
         regions::zone_line_numbers(&descriptor.parse(name)?, name)
     })
 }
@@ -290,10 +282,7 @@ const MOST_DESCRIPTOR: u64 = 1 << 24;
 
 /// A model name's file in the archive: the name as it is, else with the
 /// model or terrain extension (inferred, 6.498).
-fn model_file(
-    archive: &mut PfsReader<File>,
-    name: &[u8],
-) -> Result<Option<(String, Vec<u8>)>, LoadError> {
+fn model_file(archive: &mut Archive, name: &[u8]) -> Result<Option<(String, Vec<u8>)>, LoadError> {
     let name = String::from_utf8_lossy(name).to_ascii_lowercase();
     for candidate in [name.clone(), format!("{name}.mod"), format!("{name}.ter")] {
         if let Some(bytes) = archive.get(&candidate)? {
@@ -308,7 +297,7 @@ type ItemGeometry = (Vec<ZonePrimitive>, Vec<ZoneTexture>);
 /// Reuses EQG material/geometry decoding for rigid item attachments. An EQG
 /// skeleton needs a separate skin-and-pose reader.
 pub(crate) fn rigid_item(
-    archive: &mut PfsReader<File>,
+    archive: &mut Archive,
     stem: &str,
 ) -> Result<Option<ItemGeometry>, LoadError> {
     let Some(bytes) = archive.get(&format!("{stem}.mod"))? else {
@@ -339,7 +328,7 @@ pub(crate) type RigGeometry = Vec<(ZonePrimitive, Vec<usize>)>;
 
 pub(crate) fn rig_geometry(
     mesh: &Mesh<'_>,
-    archive: &mut PfsReader<File>,
+    archive: &mut Archive,
     textures: &mut Vec<ZoneTexture>,
     texture_indices: &mut TextureIndex,
 ) -> Result<RigGeometry, LoadError> {
@@ -414,7 +403,7 @@ struct Staged {
 impl Staged {
     fn zone(
         mesh: &Mesh<'_>,
-        archive: &mut PfsReader<File>,
+        archive: &mut Archive,
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut TextureIndex,
     ) -> Result<Self, Failure> {
@@ -424,7 +413,7 @@ impl Staged {
     fn from(
         mesh: &Mesh<'_>,
         usage: MeshUse,
-        archive: &mut PfsReader<File>,
+        archive: &mut Archive,
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut TextureIndex,
     ) -> Result<Self, Failure> {
@@ -441,7 +430,7 @@ impl Staged {
     fn zone_read(
         mesh: &Mesh<'_>,
         mode: crate::Textures,
-        archive: &mut PfsReader<File>,
+        archive: &mut Archive,
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut TextureIndex,
     ) -> Result<Self, Failure> {
@@ -459,7 +448,7 @@ impl Staged {
         mesh: &Mesh<'_>,
         usage: MeshUse,
         mode: crate::Textures,
-        archive: &mut PfsReader<File>,
+        archive: &mut Archive,
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut TextureIndex,
     ) -> Result<Self, Failure> {
@@ -989,8 +978,7 @@ mod tests {
         let zone_plane = [[11.0, 3.0, 9.0], [17.0, 3.0, 9.0], [11.0, 3.0, -1.0]];
         assert_eq!(zone.models[0].collision[0], zone_plane);
         let expected = [[11.0, 3.0, 9.0], [11.0, 3.0, -1.0], [17.0, 3.0, 9.0]];
-        let mut archive =
-            PfsReader::open(File::open(dir.path().join("example.eqg")).unwrap()).unwrap();
+        let mut archive = Archive::open(&dir.path().join("example.eqg")).unwrap();
         let (primitives, _) = rigid_item(&mut archive, "surface").unwrap().unwrap();
         assert_eq!(primitives[0].positions[..3], expected);
         let bytes = surfaces(*b"EQGM");
@@ -1093,7 +1081,7 @@ mod tests {
     #[test]
     fn a_descriptor_far_larger_than_any_installed_is_refused_unread() {
         let dir = install(&[]);
-        let beside = File::create(dir.path().join("example.zon")).unwrap();
+        let beside = std::fs::File::create(dir.path().join("example.zon")).unwrap();
         beside.set_len(MOST_DESCRIPTOR + 1).unwrap();
         let Err(LoadError::Unreadable { message, .. }) = load_eqg_zone(dir.path(), "example")
         else {
@@ -1116,36 +1104,63 @@ mod tests {
         bytes
     }
 
+    /// Installs a classic archive beside the EQG whose world has these
+    /// numbered zone lines, a region each.
+    fn install_classic(dir: &tempfile_dir::Dir, lines: &[u32]) {
+        let bytes = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let mut world = crate::test_world::WorldFile::new(crate::test_world::OLD_FORMAT);
+        world.fragment(0x21, bytes(&[0, 1, 0, 0, 0, 0, 1, 0, 0]));
+        for (region, line) in (0..).zip(lines) {
+            let name = world.name(&format!("DRNTP00255{line:06}_ZONE"));
+            world.fragment(0x22, bytes(&[0; 12]));
+            world.fragment(0x29, bytes(&[name.cast_unsigned(), 0, 1, region, 0]));
+        }
+        let files = [("example.wld", world.bytes())];
+        crate::test_world::write_archive(dir.path(), "example.s3d", &files);
+    }
+
     #[test]
-    fn the_revamped_zone_loads_only_where_the_server_lists_its_zone_lines() {
+    fn the_version_with_more_of_its_zone_lines_on_the_servers_list_loads() {
         use crate::ZoneLayout::{Classic, Revamped};
         let choice = |dir: &tempfile_dir::Dir, asked, listed: Option<&[u32]>| {
             crate::layout_on_server(dir.path(), "example", asked, || listed.map(<[u32]>::to_vec))
         };
         let lines = descriptor_with_lines(&["ATP_01_Exit", "ATP_02_Exit"]);
         let dir = install(&[("example.zon", &lines)]);
-        let classic = dir.path().join("example.s3d");
-        std::fs::write(&classic, b"").unwrap();
-        assert_eq!(choice(&dir, Revamped, Some(&[20, 77])), Revamped);
-        assert_eq!(choice(&dir, Revamped, Some(&[1, 2, 77])), Classic);
-        assert_eq!(choice(&dir, Revamped, Some(&[])), Classic);
-        // The list never came.
-        assert_eq!(choice(&dir, Revamped, None), Classic);
-        assert_eq!(choice(&dir, Classic, Some(&[10, 20])), Classic);
-        // Without a classic archive there is nothing to choose, nor to wait for.
-        std::fs::remove_file(&classic).unwrap();
+        install_classic(&dir, &[1, 2, 20]);
+        for asked in [Classic, Revamped] {
+            assert_eq!(choice(&dir, asked, Some(&[10, 20, 77])), Revamped);
+            assert_eq!(choice(&dir, asked, Some(&[1, 2, 20, 77])), Classic);
+            assert_eq!(choice(&dir, asked, Some(&[1, 77])), Classic);
+            assert_eq!(choice(&dir, asked, Some(&[])), Classic);
+            // The list never came.
+            assert_eq!(choice(&dir, asked, None), Classic);
+            // One line of each: the list fits both.
+            assert_eq!(choice(&dir, asked, Some(&[20])), asked);
+        }
+    }
+
+    #[test]
+    fn the_players_choice_stands_without_two_versions_to_tell_apart() {
+        use crate::ZoneLayout::{Classic, Revamped};
         let unasked = || panic!("the server's list is not needed");
-        assert_eq!(
-            crate::layout_on_server(dir.path(), "example", Revamped, unasked),
-            Revamped
-        );
-        // An EQG without numbered zone lines leaves it to the player.
-        let dir = install(&[("example.zon", &descriptor_with_lines(&["AWT_01"]))]);
-        std::fs::write(dir.path().join("example.s3d"), b"").unwrap();
-        assert_eq!(
-            crate::layout_on_server(dir.path(), "example", Revamped, unasked),
-            Revamped
-        );
+        // One version installed.
+        let alone = install(&[("example.zon", &descriptor_with_lines(&["ATP_01_Exit"]))]);
+        // An EQG without numbered zone lines.
+        let unnumbered = install(&[("example.zon", &descriptor_with_lines(&["AWT_01"]))]);
+        install_classic(&unnumbered, &[1]);
+        for asked in [Classic, Revamped] {
+            assert_eq!(
+                crate::layout_on_server(unnumbered.path(), "example", asked, unasked),
+                asked
+            );
+            let layout = crate::layout_on_server(alone.path(), "example", asked, unasked);
+            assert!(
+                crate::zone_source(alone.path(), "example", layout)
+                    .unwrap()
+                    .is_eqg()
+            );
+        }
     }
 
     /// A terrain whose one triangle's material names two detail pictures, with

@@ -980,7 +980,8 @@ fn start_entry(
             if layout != asked {
                 info!(
                     zone,
-                    "The server runs the classic zone, not the revamped one"
+                    ?layout,
+                    "The server's zone lines choose this version of the zone"
                 );
             }
             let source = eq_client_world::zone::SceneSource {

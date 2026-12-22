@@ -1,7 +1,9 @@
 //! Shared ordinary archive selection. Other EQGs remain explicit-reader inputs.
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{self, AtomicBool};
 
 use crate::archives::Format;
 use crate::{LoadError, zone_name};
@@ -47,7 +49,7 @@ impl LayoutInForce {
     /// The layout the zone on screen was loaded in.
     #[must_use]
     pub fn get(&self) -> ZoneLayout {
-        if self.0.load(Ordering::Acquire) {
+        if self.0.load(atomic::Ordering::Acquire) {
             ZoneLayout::Revamped
         } else {
             ZoneLayout::Classic
@@ -57,7 +59,7 @@ impl LayoutInForce {
     /// Notes the layout a zone is about to be loaded in.
     pub fn set(&self, layout: ZoneLayout) {
         self.0
-            .store(layout == ZoneLayout::Revamped, Ordering::Release);
+            .store(layout == ZoneLayout::Revamped, atomic::Ordering::Release);
     }
 }
 
@@ -135,16 +137,19 @@ pub fn zone_source(
     })
 }
 
-/// The layout to load a zone in for a player who asks for `asked`, on a
-/// server whose numbered zone lines `listed` gives (none while unknown).
+/// The layout to load a zone in on a server whose numbered zone lines `listed`
+/// gives (none when it never says). `asked` is the player's own choice.
 ///
 /// No server says which version of a zone it runs, but each lists the numbers
-/// of that version's zone lines before the zone is shown, and an EQG's own
-/// numbers are tens where a classic zone's are not: Lavastorm's EQG has 10 to
-/// 60, and a server running the classic zone lists 1, 2, 25 and so on. So an
-/// EQG whose lines the server knows none of is not the zone it runs, and the
-/// player would arrive under or outside it. An EQG without numbered lines
-/// says nothing, and the player's own choice stands.
+/// of that version's zone lines before the zone is shown, and the two versions
+/// number theirs apart: Lavastorm's EQG has 10 to 60, and a server running the
+/// classic zone lists 1, 2, 25 and so on. In the other version the player would
+/// arrive under the floor or in lava, so the one with more of its lines listed
+/// loads, whatever the player asked. The player's choice settles a tie, and a
+/// zone whose EQG has no numbered lines. A server that lists none of the EQG's,
+/// or nothing at all, gets the classic zone.
+///
+/// Only a zone installed both ways asks for the list.
 pub fn layout_on_server(
     directory: &Path,
     name: &str,
@@ -152,18 +157,25 @@ pub fn layout_on_server(
     listed: impl FnOnce() -> Option<Vec<u32>>,
 ) -> ZoneLayout {
     // A file that can't be read keeps the choice, so its load says why.
-    let numbers = zone_source(directory, name, asked)
+    let revamped = zone_source(directory, name, ZoneLayout::Revamped)
         .ok()
         .filter(|source| source.layout() == ZoneLayout::Revamped)
-        .and_then(|source| crate::eqg::zone_line_numbers(source.path(), name).ok());
-    match numbers {
-        Some(numbers) if !numbers.is_empty() => {
-            if listed().is_some_and(|listed| numbers.iter().any(|n| listed.contains(n))) {
-                ZoneLayout::Revamped
-            } else {
-                ZoneLayout::Classic
-            }
-        }
-        _ => asked,
+        .and_then(|source| crate::eqg::zone_line_numbers(source.path(), name).ok())
+        .filter(|numbers| !numbers.is_empty());
+    let Some(revamped) = revamped else {
+        return asked;
+    };
+    let listed = listed().unwrap_or_default();
+    let count = |numbers: BTreeSet<u32>| numbers.iter().filter(|n| listed.contains(n)).count();
+    let revamped = count(revamped);
+    if revamped == 0 {
+        return ZoneLayout::Classic;
+    }
+    let classic = crate::load_zone_regions(directory, name, ZoneLayout::Classic)
+        .map_or(0, |regions| count(regions.zone_line_numbers()));
+    match revamped.cmp(&classic) {
+        Ordering::Greater => ZoneLayout::Revamped,
+        Ordering::Equal => asked,
+        Ordering::Less => ZoneLayout::Classic,
     }
 }

@@ -5,14 +5,12 @@
 //! file for a stem is found here. A zone's own archive may instead be the
 //! EQG newer installations carry; which of the two a zone uses is decided
 //! here too, by [`zone_file`], from the files the installation has and the
-//! player's [`ZoneLayout`]: no zone is named and no server is asked. Tests and probes
+//! [`ZoneLayout`] asked for: no zone is named. Tests and probes
 //! that build their own archives keep their literal file names.
 
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-
-use libeq::pfs::PfsReader;
 
 use crate::ZoneLayout;
 
@@ -118,10 +116,9 @@ fn lacks_descriptor(eqg: &Path) -> bool {
     if loose_descriptor(eqg).is_some() {
         return false;
     }
-    File::open(eqg)
-        .ok()
-        .and_then(|file| PfsReader::open(file).ok()?.filenames().ok())
-        .is_some_and(|names| !names.iter().any(|name| is_descriptor(name)))
+    crate::Archive::open(eqg)
+        .and_then(|mut archive| Ok(archive.filenames()?))
+        .is_ok_and(|names| !names.iter().any(|name| is_descriptor(name)))
 }
 
 /// The zone descriptor beside an EQG: the archive's own name with the other

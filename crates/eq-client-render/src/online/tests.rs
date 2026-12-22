@@ -986,13 +986,14 @@ fn both_versions() -> std::path::PathBuf {
     directory
 }
 
-/// The complaint of the load, once the server has listed `lines` for the
-/// session just admitted, and other lines for the one before.
-fn load_told(installation: &std::path::Path, lines: u32) -> String {
+/// The complaint of the load for a player who asks for the revamped zones or
+/// not, once the server has listed `lines` for the session just admitted, and
+/// other lines for the one before.
+fn load_told(installation: &std::path::Path, asks: bool, lines: u32) -> String {
     let (mut app, sender) = held_rules_receiver();
     app.insert_resource(crate::loading::Loading::waiting_for_gesture(false));
     let mut own = eq_client_core::options::Options::default();
-    own.qol.set(eq_client_core::qol::Fix::RevampedZones, true);
+    own.qol.set(eq_client_core::qol::Fix::RevampedZones, asks);
     app.insert_resource(super::super::options::OptionsState::new(&own));
     app.insert_resource(ViewerSettings(super::super::ViewerConfig {
         eq_directory: Some(installation.to_owned()),
@@ -1024,8 +1025,9 @@ fn load_told(installation: &std::path::Path, lines: u32) -> String {
 #[test]
 fn the_load_takes_the_version_whose_zone_lines_the_server_lists() {
     let installation = both_versions();
-    let revamped = load_told(&installation, 10);
-    let classic = load_told(&installation, 1);
+    // Against what the player asks, each time.
+    let revamped = load_told(&installation, false, 10);
+    let classic = load_told(&installation, true, 1);
     std::fs::remove_dir_all(&installation).unwrap();
     assert!(classic.contains("synthetic.wld"), "{classic}");
     assert!(!revamped.contains("synthetic.wld"), "{revamped}");

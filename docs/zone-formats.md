@@ -4,8 +4,8 @@ A zone's own archive is chosen from the installed files, one player choice and
 the server's list of zone lines, the same way for every zone. No zone and no
 server is named in the rule.
 
-1. The layout's archive, when it is installed: the classic S3D by default, or
-   the EQG with the Revamped Zones option on.
+1. The archive of the version chosen below, classic (S3D) or revamped (EQG),
+   when it is installed.
    An EQG with no zone descriptor in it or beside it places nothing and does not
    count beside a classic archive.
 2. Otherwise the other archive, when that one is installed. The EQG is read
@@ -13,24 +13,24 @@ server is named in the rule.
 3. Otherwise the read reports the missing classic archive.
 
 The rule lives in one function, `archives::zone_file`. A Titanium-family
-installation has Bazaar only as an EQG and uses it under either layout. The
-option matters for the zones it carries both ways: Lavastorm, Nektulos, the Arena
+installation has Bazaar only as an EQG and uses it under either choice. The
+choice matters for the zones it carries both ways: Lavastorm, Nektulos, the Arena
 and two tutorial zones.
 
 The original program (`eqgame.exe` 0x444116) always tries the EQG first and
 takes the S3D only when that load fails, which an archive with no descriptor
-does not make it do. The option follows it; the default does
-not, because the classic zones are the ones this client is for.
+does not make it do. This client asks the server instead, because a player in
+the version the server does not run arrives under its floor or in its lava.
 
 No server says which version of a zone it runs, but each lists the numbers of
-that version's zone lines right after it admits the player, and the EQGs number
-theirs apart from the classic zones': Lavastorm's EQG has 10 to 60, and a server
-running the classic zone lists 1, 2, 25 and so on. So with the option on, an EQG
-that has numbered zone lines, none of which the server lists, is not the zone
-the server runs, and the classic one loads: `layout_on_server`. The load waits
-for the list for ten seconds at most and then takes the classic zone. An EQG
-without numbered zone lines says nothing, and the option alone decides. One
-number in common is enough, since a server may list lines a file lacks.
+that version's zone lines right after it admits the player, and the two versions
+number theirs apart: Lavastorm's EQG has 10 to 60, and a server running the
+classic zone lists 1, 2, 25 and so on. `layout_on_server` loads the version with
+more of its own numbers on the list, whatever the option says. More, not all,
+since a server may list lines a file lacks. The option settles only what the
+list cannot: a tie, and an EQG without numbered zone lines. A server that lists
+none of the EQG's numbers gets the classic zone. The load waits for the list for
+ten seconds at most and then takes the classic zone.
 
 The option belongs to the character and is read as a zone starts loading. The
 scene, its collision and regions, the walking map built over them and the

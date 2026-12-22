@@ -1,6 +1,9 @@
 //! Classic WLD boundary regions, independent of server destinations, and
 //! the regions the zone fills with water or lava.
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 use glam::Vec3;
 use libeq::wld::parser::{FragmentRef, Region, WldDoc, WorldTree, Zone};
@@ -491,6 +494,15 @@ impl ZoneRegions {
     /// A point on a classic split plane, a broken tree, or a cycle yields no route. Explicit EQG volume faces are inclusive.
     pub fn zone_line_at(&self, position: [f32; 3]) -> Option<ZoneLine> {
         self.routes.get(&self.region_at(position)?).copied()
+    }
+
+    /// The numbers its zone lines look up in the server's table.
+    pub(crate) fn zone_line_numbers(&self) -> BTreeSet<u32> {
+        let number = |line: &ZoneLine| match line {
+            ZoneLine::Reference(number) => Some(*number),
+            ZoneLine::Absolute { .. } => None,
+        };
+        self.routes.values().filter_map(number).collect()
     }
 
     /// Floor points inside matching source boundary regions. Embedded arrival
