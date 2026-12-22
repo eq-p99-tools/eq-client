@@ -223,7 +223,7 @@ impl Entry {
                     class: player.class?,
                     form: (player.race, player.gender, player.size),
                 },
-                (client, flag),
+                client,
             )
         });
         // Only the complete dry movement query consumes these new model

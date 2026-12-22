@@ -15,7 +15,7 @@ keeps the two lists the same. What a player can switch is in
 | --- | --- | --- |
 | `camera-through-no-hit` | Permissive | The camera passes through placed models the player walks through; the original's camera stops at them |
 | `carried-light-floor` | Permissive | Indoors, with infravision or ultravision, carrying a light does not dim the vision's own light |
-| `unknown-hazard-held` | Permissive | Lava and cold damage is not reported while the character's resist total cannot be worked out; each time is counted in the gap log |
+| `unread-resist-left-out` | Stricter | Lava and cold damage is worked out without a resist bonus the client cannot read; each time is counted in the gap log |
 | `rune-absorbs-unmodelled` | Stricter | Cold damage is reported without taking rune absorbs off; the server applies its own |
 | `target-name-skips` | Stricter | `/target` by name skips spawns that cannot be targeted |
 | `no-machine-details` | Stricter | A bug report never names the machine's processor, video card or driver, and a chat line says so |
