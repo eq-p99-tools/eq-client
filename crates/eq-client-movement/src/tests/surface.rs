@@ -1100,27 +1100,22 @@ fn surface_clock_holds_at_a_slight_uptilt_while_a_mob_nearby_moves() {
 
 #[test]
 fn a_surface_run_on_autorun_goes_on_whoever_has_the_keyboard() {
-    let take: [fn(&mut Bench); 2] = [|bench| bench.focused = false, |bench| bench.typing = true];
-    for take in take {
-        let base = Instant::now();
-        let mut runs = [false, true].map(|taken| {
-            let mut run = Native::new(15_f32.to_radians(), -0.1, false, base);
-            run.bench.release();
-            run.bench.controls.choices.autorun = true;
-            (run, taken)
+    let base = Instant::now();
+    let mut runs = [false, true].map(|types| {
+        let mut run = Native::new(15_f32.to_radians(), -0.1, false, base);
+        run.bench.release();
+        run.bench.controls.choices.autorun = true;
+        (run, types)
+    });
+    for (index, ms) in [100, 117, 167, 100].into_iter().enumerate() {
+        let [at_the_keys, typing] = runs.each_mut().map(|(run, types)| {
+            run.bench.typing = *types && index > 0;
+            let (request, packet) = run.step(ms);
+            run.accept(&request);
+            assert!(run.bench.controls.water.surface.active());
+            (packet, run.bench.controls.physics.last().unwrap())
         });
-        for (index, ms) in [100, 117, 167, 100].into_iter().enumerate() {
-            let [at_the_keys, away] = runs.each_mut().map(|(run, taken)| {
-                if *taken && index == 1 {
-                    take(&mut run.bench);
-                }
-                let (request, packet) = run.step(ms);
-                run.accept(&request);
-                assert!(run.bench.controls.water.surface.active());
-                (packet, run.bench.controls.physics.last().unwrap())
-            });
-            assert_eq!(at_the_keys, away, "sample {index}");
-            assert_eq!(away.1.physics, Physics::Surface);
-        }
+        assert_eq!(at_the_keys, typing, "sample {index}");
+        assert_eq!(typing.1.physics, Physics::Surface);
     }
 }

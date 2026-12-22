@@ -312,8 +312,7 @@ fn own(
     let InputWrites { controls, .. } = writes;
     let scripted = keys.scripted();
     // The side keys melee positioning orbits by count wherever it may move
-    // the player, the window's keyboard or not: a background window's keys
-    // are let go already, so only a script's are read there.
+    // the player.
     let orbit_side = if melee_available {
         melee::side(ownership_keys, keys.orbit_input())
     } else {

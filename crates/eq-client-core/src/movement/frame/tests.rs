@@ -20,7 +20,6 @@ const QUIET: AutorunFacts = AutorunFacts {
 const AT_THE_KEYS: KeysFacts = KeysFacts {
     native: true,
     script_walk: false,
-    automatic: true,
     detached: false,
     stunned: false,
     granted: true,
@@ -69,7 +68,6 @@ fn the_keys_are_the_players_or_a_scripts_walk() {
     let typing_while_a_script_walks = KeysFacts {
         native: false,
         script_walk: true,
-        automatic: false,
         ..AT_THE_KEYS
     };
     assert_eq!(
@@ -83,33 +81,11 @@ fn the_keys_are_the_players_or_a_scripts_walk() {
 }
 
 #[test]
-fn melee_positioning_runs_in_an_unfocused_window() {
-    let unfocused = KeysFacts {
-        native: false,
-        ..AT_THE_KEYS
-    };
-    assert_eq!(
-        keys(unfocused),
-        Keys {
-            focused: false,
-            free: true,
-            melee: true
-        }
-    );
-}
-
-#[test]
 fn a_player_may_move_whoever_has_the_keyboard() {
-    for (native, script_walk, automatic) in [
-        (true, false, true),
-        (false, false, true),
-        (false, false, false),
-        (false, true, false),
-    ] {
+    for (native, script_walk) in [(true, false), (false, false), (false, true)] {
         let facts = KeysFacts {
             native,
             script_walk,
-            automatic,
             ..AT_THE_KEYS
         };
         assert!(keys(facts).free, "{facts:?}");

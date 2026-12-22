@@ -218,9 +218,6 @@ pub(crate) struct Bench {
     pub auto: AutoPosture,
     /// Every line the frames said.
     pub said: Vec<eq_client_core::chat::Notice>,
-    /// Whether the window has the keyboard; a background window's keys are
-    /// let go.
-    pub focused: bool,
     /// Whether a text field has the keyboard.
     pub typing: bool,
     /// The HUD's estimate of mana and endurance, where it has one.
@@ -281,7 +278,6 @@ impl Bench {
             lifts: None,
             auto: AutoPosture::default(),
             said: Vec::new(),
-            focused: true,
             typing: false,
             resources: None,
             script: BenchScript::default(),
@@ -424,8 +420,7 @@ impl Bench {
                 board: self.keys.clone(),
                 scripted: self.script.acts,
                 pressed,
-                focused: self.focused && !self.typing,
-                automatic: !self.typing,
+                focused: !self.typing,
                 script_walk: self.script.walk != ScriptWalk::None,
                 script_routing: self.script.walk == ScriptWalk::Routed,
                 script_active: self.script.active,

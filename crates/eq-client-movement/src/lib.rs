@@ -2640,8 +2640,6 @@ pub struct KeyFacts {
     pub pressed: ActSet,
     /// Whether the game has the keyboard.
     pub focused: bool,
-    /// Whether automatic positioning may move: no text entry owns the input.
-    pub automatic: bool,
     /// Whether a script's routed walk may move while a text field owns the
     /// keys.
     pub script_walk: bool,
@@ -2666,11 +2664,6 @@ impl KeyFacts {
     /// Whether the game has the keyboard.
     pub(crate) const fn focused(&self) -> bool {
         self.focused
-    }
-
-    /// Text entry still owns input when automatic positioning runs unfocused.
-    pub(crate) const fn automatic_input_available(&self) -> bool {
-        self.automatic
     }
 
     /// A routed walk keeps its own acts while a text field owns native keys.

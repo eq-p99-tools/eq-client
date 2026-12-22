@@ -169,19 +169,6 @@ fn under_water_the_older_way() -> Run {
     run
 }
 
-/// Takes the keys from the player.
-type Take = fn(&mut Bench);
-
-/// The ways the player's keys go elsewhere.
-const TAKEN: [(&str, Take); 3] = [
-    ("another window", |bench| bench.focused = false),
-    ("a text field", |bench| bench.typing = true),
-    ("a text field in another window", |bench| {
-        bench.focused = false;
-        bench.typing = true;
-    }),
-];
-
 #[test]
 fn autorun_goes_on_by_the_same_physics_whoever_has_the_keyboard() {
     let scenes: [(fn() -> Run, Physics); 3] = [
@@ -199,46 +186,41 @@ fn autorun_goes_on_by_the_same_physics_whoever_has_the_keyboard() {
             (end.x - start.x).hypot(end.y - start.y) > 20.0,
             "{physics:?}"
         );
-        for (name, take) in TAKEN {
-            let mut run = scene();
-            run.autorun().frames(60);
-            take(&mut run.bench);
-            run.frames(80);
-            run.bench.focused = true;
-            run.bench.typing = false;
-            run.frames(60);
-            assert!(run.frames == at_the_keys.frames, "{physics:?} with {name}");
-        }
+        let mut run = scene();
+        run.autorun().frames(60);
+        run.bench.typing = true;
+        run.frames(80);
+        run.bench.typing = false;
+        run.frames(60);
+        assert!(run.frames == at_the_keys.frames, "{physics:?}");
     }
 }
 
 #[test]
-fn a_held_walk_ends_with_the_window_and_the_physics_stays() {
+fn a_held_walk_ends_at_a_text_field_and_the_physics_stays() {
     for (scene, physics) in [
         (dry as fn() -> Run, Physics::Ground),
         (under_water, Physics::Swim),
     ] {
-        for (name, take) in TAKEN {
-            let mut run = scene();
-            run.bench.hold(&[Act::Forward]);
-            run.frames(60);
-            assert_eq!(run.physics(), Some(physics));
-            take(&mut run.bench);
-            run.frames(200);
-            let taken = run.frames.len() - 200;
-            assert!(
-                run.frames[taken..]
-                    .iter()
-                    .all(|(choice, _)| choice.map(|choice| choice.physics) == Some(physics)),
-                "{physics:?} with {name}"
-            );
-            // An idle swimmer sinks; neither goes on along the ground.
-            let rest = run.session.position();
-            run.frames(60);
-            let after = run.session.position();
-            let travel = (after.x - rest.x).hypot(after.y - rest.y);
-            assert!(travel < 0.01, "{physics:?} with {name}: {travel}");
-        }
+        let mut run = scene();
+        run.bench.hold(&[Act::Forward]);
+        run.frames(60);
+        assert_eq!(run.physics(), Some(physics));
+        run.bench.typing = true;
+        run.frames(200);
+        let taken = run.frames.len() - 200;
+        assert!(
+            run.frames[taken..]
+                .iter()
+                .all(|(choice, _)| choice.map(|choice| choice.physics) == Some(physics)),
+            "{physics:?}"
+        );
+        // An idle swimmer sinks; neither goes on along the ground.
+        let rest = run.session.position();
+        run.frames(60);
+        let after = run.session.position();
+        let travel = (after.x - rest.x).hypot(after.y - rest.y);
+        assert!(travel < 0.01, "{physics:?}: {travel}");
     }
 }
 

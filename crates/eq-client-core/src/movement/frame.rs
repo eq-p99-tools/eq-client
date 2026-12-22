@@ -92,13 +92,11 @@ pub const fn entry(facts: EntryFacts) -> Entry {
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeysFacts {
-    /// The window has the keyboard and no text field owns it.
+    /// The game has the keyboard: no text field owns it.
     pub native: bool,
-    /// A script's routed walk holds its own acts while the window has the
-    /// keyboard, even where a text field owns the native keys.
+    /// A script's routed walk holds its own acts, even where a text field
+    /// owns the native keys.
     pub script_walk: bool,
-    /// No text field owns the keys, whether or not the window has them.
-    pub automatic: bool,
     /// The camera is detached from the player.
     pub detached: bool,
     /// The player is stunned.
@@ -114,11 +112,11 @@ pub struct Keys {
     pub focused: bool,
     /// The player may move at all: the camera is with them, no stun holds
     /// them and the server has granted a ground speed. Which physics moves
-    /// them goes by this, whoever has the keyboard, so a click on another
-    /// window or a line typed in chat changes nothing about it.
+    /// them goes by this, whoever has the keyboard, so a line typed in
+    /// chat changes nothing about it.
     pub free: bool,
-    /// Automatic melee positioning may move the player. It runs in an
-    /// unfocused window too, so it asks only that no text field own the keys.
+    /// Automatic melee positioning may move the player: no text field owns
+    /// the keys.
     pub melee: bool,
 }
 
@@ -130,7 +128,7 @@ pub const fn keys(facts: KeysFacts) -> Keys {
     Keys {
         focused: (facts.native || facts.script_walk) && free,
         free,
-        melee: facts.automatic && free,
+        melee: facts.native && free,
     }
 }
 
@@ -1275,7 +1273,7 @@ pub const fn releases_doors(placement_blocked: bool, flying: bool) -> bool {
 )]
 #[derive(Clone, Copy, Debug)]
 pub struct TurnOwnerFacts {
-    /// The window has the keyboard.
+    /// The game has the keyboard: no text field owns it.
     pub focused: bool,
     /// A stun holds the player.
     pub stunned: bool,
@@ -1287,7 +1285,7 @@ pub struct TurnOwnerFacts {
     pub mouse_heads: bool,
 }
 
-/// Whether a guide's goal turns the player this frame: the window has the
+/// Whether a guide's goal turns the player this frame: the game has the
 /// keyboard, nothing holds the player, and neither a follow nor the mouse
 /// has the heading.
 #[must_use]

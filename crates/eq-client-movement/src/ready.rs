@@ -13,7 +13,7 @@ use super::{
     reason = "each is one independent fact of the frame"
 )]
 pub(crate) struct Ready {
-    /// The window has the keyboard.
+    /// The game has the keyboard: no text field owns it.
     pub native_focused: bool,
     /// The movement keys are the player's, or a script's walk's.
     pub focused: bool,
@@ -185,7 +185,6 @@ fn hold(reads: &InputReads, writes: &mut InputWrites, entered: &Entered) -> Hold
     } = frame::keys(frame::KeysFacts {
         native: native_focused,
         script_walk: keys.script_walk_available(),
-        automatic: keys.automatic_input_available(),
         detached,
         stunned,
         granted: controls.granted.speed.is_some(),
