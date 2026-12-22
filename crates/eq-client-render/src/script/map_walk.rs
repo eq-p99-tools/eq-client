@@ -1,7 +1,8 @@
 //! A walk the player starts from the map. It is an ordinary run of one
 //! `walk_to` step, so it takes the same routes, doors, pads and lifts as a
-//! script's walk does, and the player's own movement ends it the same way.
-use super::{PlaceDestination, RunLength, Script, Step};
+//! script's walk does, and the player's own movement ends it the same way. One
+//! a script picks on the map is that same step, taken by the script itself.
+use super::{PlaceDestination, QueuedStep, RunLength, Script, Step};
 use bevy::prelude::Vec3;
 use std::time::Duration;
 
@@ -30,6 +31,28 @@ impl Script {
         .run_length(RunLength::Unlimited);
         script.progress.source = "# A walk started from the map".into();
         script
+    }
+
+    /// Walks to a place this script's own click picked on the map, before
+    /// anything else it does.
+    pub(crate) fn walk_next(&mut self, destination: PlaceDestination, range: f32) {
+        let line = self.progress.line();
+        // The click has paused at this line already, where a breakpoint is.
+        self.debug.skip = line;
+        self.steps.push_front(QueuedStep {
+            step: Step::WalkPlace {
+                destination,
+                range,
+                duration: LONGEST,
+            },
+            line,
+        });
+        self.map_walk = true;
+    }
+
+    /// Whether the walk this script picked on the map is not over yet.
+    pub(crate) const fn walks_from_map(&self) -> bool {
+        self.map_walk
     }
 
     /// The waypoints a walk still has ahead, the next one first; empty while

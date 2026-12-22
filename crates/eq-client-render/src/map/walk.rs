@@ -14,7 +14,10 @@ use crate::{
     chat::{ChatState, system_line},
     online::OnlineState,
     options::OptionsState,
-    script::{Phase, PlaceDestination, Request, RunControl, RunStatus, Script, map_walk},
+    script::{
+        ClickTarget, Named, Phase, PlaceDestination, Request, RunControl, RunStatus, Script,
+        map_walk,
+    },
     tooltip::Tooltip,
     windows::pointer::{Point, Pointer, PointerUi},
 };
@@ -63,9 +66,12 @@ pub(crate) struct MapWalk {
     revision: u64,
 }
 
-/// The run this map started, which nothing else may be taken for.
+/// The walk under way: a run this map started, or a step of the script whose
+/// click asked for it. Nothing else may be taken for it.
 struct Walk {
     run: Arc<()>,
+    /// Whether it is a step of a script that goes on after it.
+    scripted: bool,
     admission: u64,
     zone: String,
     /// Where it goes, as chat names it.
@@ -81,6 +87,7 @@ impl MapWalk {
         Self {
             walk: Some(Walk {
                 run: Arc::default(),
+                scripted: false,
                 admission: 1,
                 zone: String::new(),
                 name: String::new(),
@@ -100,6 +107,13 @@ impl MapWalk {
     /// Asks the walk under way to end.
     pub(crate) fn stop(&mut self) {
         self.stopping = true;
+    }
+
+    /// Whether this map started this run.
+    fn started(&self, script: &Script) -> bool {
+        self.walk
+            .as_ref()
+            .is_some_and(|walk| !walk.scripted && Arc::ptr_eq(&walk.run, script.status().run()))
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -238,17 +252,19 @@ pub(crate) fn update(
         Option<Res<Collision>>,
     ),
     players: Query<(&Transform, &PlayerBody), With<Player>>,
-    (script, status, mut control): (Option<Res<Script>>, Res<RunStatus>, ResMut<RunControl>),
+    (mut script, status, mut control): (Option<ResMut<Script>>, Res<RunStatus>, ResMut<RunControl>),
     mut controls: ResMut<crate::motion::Controls>,
     (mut chat, mut map): (ResMut<ChatState>, ResMut<MapWalk>),
 ) {
-    let script = script.as_deref();
     let map = &mut *map;
     let player = players.single().ok();
     watch(
         map,
         &online,
-        (script, script.map_or(&*status, Script::status)),
+        (
+            script.as_deref(),
+            script.as_deref().map_or(&*status, Script::status),
+        ),
         player.map(|(at, body)| at.translation - Vec3::Y * body.feet_offset),
         &mut chat,
     );
@@ -256,6 +272,16 @@ pub(crate) fn update(
     let stop = std::mem::take(&mut map.stopping) || !allowed;
     if !allowed {
         map.asked = None;
+    }
+    // Input in a frame is the script's or the player's, never both, so a
+    // click the script did not make is the player's.
+    if map.asked.is_some()
+        && script.as_deref().is_some_and(|script| {
+            script.status().phase().active() && !script.points() && !map.started(script)
+        })
+    {
+        map.asked = None;
+        chat.refuse("A script is running; stop it before you walk from the map.");
     }
     if let Some(walk) = map.walk.as_mut()
         && (stop || map.asked.is_some())
@@ -265,7 +291,10 @@ pub(crate) fn update(
         control.request_for(&walk.run, Request::Stop);
         return;
     }
-    if script.is_some_and(|script| !script.status().phase().active()) {
+    if script
+        .as_deref()
+        .is_some_and(|script| !script.status().phase().active())
+    {
         // It ended, and leaves by the next frame.
         return;
     }
@@ -274,10 +303,6 @@ pub(crate) fn update(
     };
     if !standing_up(online.world()) {
         chat.refuse("You must be standing to walk there.");
-        return;
-    }
-    if script.is_some() {
-        chat.refuse("A script is running; stop it before you walk from the map.");
         return;
     }
     let world = online.world();
@@ -294,13 +319,27 @@ pub(crate) fn update(
             return;
         }
     };
-    let script = Script::walk_from_map(to.place, to.range, &settings.0, online.enabled);
     chat.history.push(system_line(format!(
         "You start walking to {}. Move to stop.",
         to.name
     )));
+    let started = if let Some(script) = script.as_deref_mut() {
+        script.walk_next(to.place, to.range);
+        None
+    } else {
+        Some(Script::walk_from_map(
+            to.place,
+            to.range,
+            &settings.0,
+            online.enabled,
+        ))
+    };
+    let Some(run) = started.as_ref().or(script.as_deref()) else {
+        return;
+    };
     map.walk = Some(Walk {
-        run: script.status().run().clone(),
+        run: run.status().run().clone(),
+        scripted: started.is_none(),
         admission,
         zone: world.zone().to_owned(),
         name: to.name,
@@ -308,12 +347,14 @@ pub(crate) fn update(
     });
     // The walk does the running, and must be able to stand still for a door.
     controls.choices.autorun = false;
-    commands.insert_resource(script.status().clone());
-    commands.insert_resource(RunControl::default());
-    commands.insert_resource(script);
+    if let Some(script) = started {
+        commands.insert_resource(script.status().clone());
+        commands.insert_resource(RunControl::default());
+        commands.insert_resource(script);
+    }
 }
 
-/// Follows the run this map started, and says how it ended.
+/// Follows the walk under way, and says how it ended.
 fn watch(
     map: &mut MapWalk,
     online: &OnlineState,
@@ -326,7 +367,9 @@ fn watch(
     let ours = Arc::ptr_eq(&walk.run, status.run());
     let here =
         world.session_id() == Some(walk.admission) && world.zone() == walk.zone && world.in_world();
-    if ours && here && status.phase().active() {
+    let under_way =
+        status.phase().active() && (!walk.scripted || script.is_some_and(Script::walks_from_map));
+    if ours && here && under_way {
         if let (Some(script), Some(feet)) = (script, feet) {
             map.follow(feet, script.way_ahead());
         }
@@ -343,7 +386,8 @@ fn watch(
         .back()
         .map_or("", |event| event.message.as_str());
     chat.history.push(system_line(match status.phase() {
-        Phase::Completed => format!("You reach {}.", walk.name),
+        // A script goes on once its walk is over.
+        phase if phase == Phase::Completed || phase.active() => format!("You reach {}.", walk.name),
         Phase::Failed if reason != map_walk::TAKEN_OVER => {
             format!("You stop walking to {}: {reason}.", walk.name)
         }
@@ -363,9 +407,10 @@ pub(crate) enum Action {
 }
 
 /// A button that starts a walk, hidden while the option is off.
-pub(super) fn button(action: Action, label: &str) -> impl Bundle {
+pub(crate) fn button(action: Action, label: &str) -> impl Bundle {
     (
         action,
+        Named(ClickTarget::MapWalk(action == Action::Landmark)),
         controls::button(label),
         Tooltip("Walk there by yourself. Any movement key stops you.".into()),
     )
@@ -516,6 +561,16 @@ pub(crate) fn present(
                 });
         });
     }
+}
+
+/// What a character's marker on the map is, but for how it looks.
+#[cfg(test)]
+pub(crate) fn marker_for_test(id: u16) -> impl Bundle {
+    (
+        crate::controls_base::Button,
+        Marker(id),
+        entities::Action::Select(id),
+    )
 }
 
 #[cfg(test)]

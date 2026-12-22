@@ -230,12 +230,39 @@ impl MapView {
         self.drawn = None;
     }
 
+    /// A map of the 150 units around the zone's middle, `size` pixels wide,
+    /// with this character pinned.
+    #[cfg(test)]
+    pub(crate) fn centred_for_test(
+        world: &eq_client_core::world::ClientWorld,
+        size: f32,
+        pinned: u16,
+    ) -> Self {
+        let edge = Vec2::splat(75.0);
+        Self {
+            admission: world.session_id(),
+            projection: Projection::new((-edge, edge), Vec2::splat(size), 0, Vec2::ZERO),
+            selected: entities::entity(world, pinned).map(entities::Known::identity),
+            ..default()
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn with_test_map(map: ZoneMap) -> Self {
         Self {
             zone: Some(("qeynos2".into(), Some(map))),
             ..default()
         }
+    }
+
+    /// Where the canvas shows these world coordinates, in its own pixels, if
+    /// it does.
+    pub(crate) fn spot_point(&self, [x, y]: [f32; 2]) -> Option<Vec2> {
+        let projection = self.projection?;
+        let at = projection.place(-Vec2::new(x, y));
+        Rect::from_corners(Vec2::ZERO, projection.size)
+            .contains(at)
+            .then_some(at)
     }
 
     /// Whether a map button shows as on: a check box's state, or the

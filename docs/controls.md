@@ -390,7 +390,8 @@ began; it does not follow them.
 Any movement key ends the walk, and so do **Stop Walking** on the map and
 leaving the zone. Chat, windows, the camera and switching to another
 application don't. Chat says when you arrive, or why you stopped. You must be
-standing to begin, and a running script must end first. Nothing fights, casts
+standing to begin, and a running script must end first. A script can walk from
+the map too; see [Map controls](scripts/targets.md#map-controls). Nothing fights, casts
 or avoids enemies for you.
 
 ## Chat and links
