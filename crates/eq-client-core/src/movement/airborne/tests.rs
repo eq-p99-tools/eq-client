@@ -349,7 +349,10 @@ fn jump_has_an_apex_and_cannot_restart_in_midair() {
     assert!(position.y > 0.0);
     let mut max_height = position.y;
     for _ in 0..40 {
-        position = tick(&mut state, &world, position, position.y > 0.1);
+        // Pressed all the way up. These physics count two units over a floor
+        // as on it, so a press on the way down is a new jump.
+        let rising = state.velocity() > 0.0;
+        position = tick(&mut state, &world, position, rising);
         max_height = max_height.max(position.y);
     }
     // Stepped, 10 a second less 1.6 each 50 ms step: 0.42 + 0.34 + 0.26
@@ -987,4 +990,48 @@ fn a_call_reports_the_height_of_the_step_it_completed() {
     assert!(across_only > 3, "{across_only}");
     assert!(state.velocity().abs() < f32::EPSILON, "the jump has landed");
     assert!((feet.y - reported).abs() < 1e-4);
+}
+
+#[test]
+fn a_jump_goes_from_a_little_over_the_floor_and_saves_no_fall() {
+    let world = CollisionWorld::new(floor(0.0)).unwrap();
+    let press = |state: &mut AirborneController, feet, jump| {
+        let input = MotionStep {
+            horizontal: Vec3::ZERO,
+            jump,
+            seconds: STEP,
+            height: 6.0,
+        };
+        let can = state.can_launch(&world, feet, PROGRAM, 6.0);
+        let next = state.step(&world, feet, PROGRAM, input);
+        let launched = state.take_jump();
+        assert_eq!(launched, jump && can, "{feet:?}");
+        (next, launched)
+    };
+    // Off the floor by what a run downhill leaves under the feet.
+    for (over, goes) in [(0.4, true), (0.9, true), (1.5, false)] {
+        let mut state = AirborneController::default();
+        let (_, launched) = press(&mut state, Vec3::Y * over, true);
+        assert_eq!(launched, goes, "{over} over the floor");
+    }
+    // Near the end of a long fall the fall ends first, at its full length,
+    // and never from further up than a walk keeps to its floor.
+    let mut off_the_floor = 0;
+    for from in 80..160_u8 {
+        let from = f32::from(from) / 2.0;
+        let mut state = AirborneController::default();
+        let mut feet = Vec3::Y * from;
+        let landing = loop {
+            let (next, launched) = press(&mut state, feet, feet.y < from);
+            assert!(!launched || feet.y <= crate::movement::MAX_GROUNDED_STEP);
+            off_the_floor += u8::from(launched && feet.y > 0.1);
+            feet = next;
+            if let Some(landing) = state.take_landing() {
+                break landing;
+            }
+        };
+        assert!(landing.fall_distance > from - 0.001, "{from}: {landing:?}");
+        assert!(landing.impact_speed > 80.0, "{from}: {landing:?}");
+    }
+    assert!(off_the_floor > 10, "{off_the_floor}");
 }
