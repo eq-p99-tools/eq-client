@@ -27,6 +27,8 @@ const STAND: f32 = 3.75;
 const DECK: [f32; 2] = [10.0, 26.0];
 const LIP: f32 = 0.5;
 const PLATFORM: f32 = 27.0;
+/// Where the wheel the lift hangs on stands while the deck is on the ground.
+const WHEEL: Vec3 = Vec3::new(-30.0, 0.0, -24.0);
 /// Real time from one frame to the next, and how far a walker goes in it.
 const FRAME: u64 = 50;
 const STEP: f32 = 1.5;
@@ -36,6 +38,21 @@ fn flat(y: f32, x: [f32; 2], z: [f32; 2]) -> [[[f32; 3]; 3]; 2] {
         [[x[0], y, z[0]], [x[0], y, z[1]], [x[1], y, z[1]]],
         [[x[0], y, z[0]], [x[1], y, z[1]], [x[1], y, z[0]]],
     ]
+}
+
+/// Four walls about `at`, `out` from it on each side.
+fn walls(at: Vec3, out: f32, high: f32) -> Vec<[[f32; 3]; 3]> {
+    let corners = [[-out, -out], [out, -out], [out, out], [-out, out]];
+    let point = |[x, z]: [f32; 2], y| [at.x + x, at.y + y, at.z + z];
+    (0..4)
+        .flat_map(|side| {
+            let (a, b) = (corners[side], corners[(side + 1) % 4]);
+            [
+                [point(a, 0.0), point(a, high), point(b, high)],
+                [point(a, 0.0), point(b, high), point(b, 0.0)],
+            ]
+        })
+        .collect()
 }
 
 /// The ground, and a platform over it beside where the deck comes to rest.
@@ -87,7 +104,11 @@ impl Trip {
             model_key("TEST_LIFT"),
             Model {
                 primitives: Vec::new(),
-                collision: flat(LIP, DECK.map(|x| x - middle + ARM), [-8.0, 8.0]).to_vec(),
+                collision: [
+                    flat(LIP, DECK.map(|x| x - middle + ARM), [-8.0, 8.0]).to_vec(),
+                    walls(WHEEL + Vec3::X * (ARM - middle), 6.0, 12.0),
+                ]
+                .concat(),
                 pick: Vec::new(),
                 radius: Some(12.0),
             },
@@ -240,19 +261,25 @@ impl Trip {
         if aboard {
             self.feet.y = self.rise() + LIP;
         }
+        let walls = self.app.world().resource::<crate::Collision>();
+        let walls = walls.0.as_ref().unwrap();
         if let Some(following) = script.following {
             let to = (following.toward - self.feet) * Vec3::new(1.0, 0.0, 1.0);
             self.heading = eq_client_core::world_heading(to.x.atan2(to.z));
             if script.acts.contains(&FORWARD) {
-                self.feet += to.clamp_length_max(STEP);
+                self.feet = walls.step(self.feet, to.clamp_length_max(STEP), 6.0);
             }
         }
-        // Whatever floor is within a step, as the walker's body would take.
-        let world = self.app.world().resource::<crate::Collision>();
+        // Whatever floor is within a step, as the walker's body would take, or
+        // the edge of one their footprint still stands on.
         let over = self.feet + Vec3::Y * 2.0;
-        match world.0.as_ref().unwrap().ray_distance(over, -Vec3::Y, 4.0) {
+        match walls.ray_distance(over, -Vec3::Y, 4.0) {
             Some(down) => self.feet.y = over.y - down,
-            None => panic!("nothing under the walker at {}", self.feet),
+            None => assert!(
+                walls.support(self.feet).is_some(),
+                "nothing under the walker at {}",
+                self.feet
+            ),
         }
         self.stand();
     }
@@ -293,6 +320,15 @@ fn a_walk_calls_a_lift_that_stands_at_the_other_end_and_rides_it() {
         assert!(trip.feet.distance(to) < 4.0, "{}", trip.feet);
         assert_eq!(trip.uses, [lever], "called from beside it, once");
     }
+}
+
+#[test]
+fn a_walk_waits_for_the_lift_it_rode_to_leave_its_goal() {
+    let mut trip = Trip::new(true, TOP, WHEEL);
+    trip.finish();
+    assert!(trip.feet.distance(WHEEL) < 4.0, "{}", trip.feet);
+    assert_eq!(trip.uses, [HIGH], "it goes back by itself");
+    assert!(trip.rise() > 0.0);
 }
 
 #[test]

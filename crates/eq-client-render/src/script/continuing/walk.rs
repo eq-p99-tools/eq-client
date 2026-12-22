@@ -201,6 +201,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             if script.door_wait.is_none() {
                 route.refresh_passages(world, feet, goal, |id| route_door(&*online, id));
             }
+            route.lifts_leaving(leaving_lifts(&*online));
             let searching = route.is_searching();
             route.movement_height(height, feet, goal);
             let call = std::time::Instant::now();

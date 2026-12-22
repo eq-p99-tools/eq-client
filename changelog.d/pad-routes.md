@@ -12,3 +12,5 @@
   Felwithe palace's, because a route now passes over whatever is lower than the
   program raises the player's body. They used to refuse it, and spent about four
   seconds on a slower search each time.
+- A walk also waits for a lift that stands in its way and will leave by itself,
+  such as the Kelethin lift it just rode down.

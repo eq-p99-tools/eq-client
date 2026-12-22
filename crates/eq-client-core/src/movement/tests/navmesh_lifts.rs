@@ -213,7 +213,18 @@ fn a_search_rides_a_lift_to_a_platform_no_walk_reaches() {
 fn ride(
     scene: &Scene,
     route: &mut Route,
+    trip: (Vec3, Vec3),
+    lift: impl FnMut(u32, Option<LiftEnd>) -> f32,
+) -> (RouteStep, Vec3, Vec<LiftEnd>) {
+    ride_resting(scene, route, trip, None, lift)
+}
+
+/// [`ride`] on a lift that goes back by itself to the end it `rests` at.
+fn ride_resting(
+    scene: &Scene,
+    route: &mut Route,
     (mut feet, goal): (Vec3, Vec3),
+    rests: Option<LiftEnd>,
     mut lift: impl FnMut(u32, Option<LiftEnd>) -> f32,
 ) -> (RouteStep, Vec3, Vec<LiftEnd>) {
     const TICK: Duration = Duration::from_millis(150);
@@ -228,6 +239,8 @@ fn ride(
         }
         rise = next;
         let world = scene.at(rise);
+        let away = |rest: &LiftEnd| (rise - if rest.open { TRAVEL } else { 0.0 }).abs() > 0.0;
+        route.lifts_leaving(rests.into_iter().filter(away).collect());
         match route.next(&world, feet, goal, 4096, TICK * tick) {
             RouteStep::Searching => (),
             RouteStep::Lift(end) => {
@@ -446,4 +459,53 @@ fn no_way_drops_to_where_a_lift_comes_to_stand() {
     };
     assert!(lands_under(Arc::default()));
     assert!(!lands_under(scene.lifts()));
+}
+
+#[test]
+fn a_walker_waits_for_a_lift_to_leave_the_place_it_stands_in() {
+    // Under the column, which comes down there with the deck and goes back
+    // up a good while later.
+    let goal = Vec3::new(0.0, 0.0, 2.0);
+    let scene = Scene::new();
+    let (base, top) = (
+        LiftEnd {
+            id: ID,
+            open: false,
+        },
+        LiftEnd { id: ID, open: true },
+    );
+    let returning = |starts: f32| {
+        let (mut rise, mut sinks, mut stood) = (starts, false, 0);
+        move |_, wanted: Option<LiftEnd>| {
+            sinks |= wanted == Some(base);
+            stood = if rise > 0.0 { 0 } else { stood + 1 };
+            sinks &= stood < 200;
+            rise = (rise
+                + if sinks || (1..200).contains(&stood) {
+                    -1.0
+                } else {
+                    1.0
+                })
+            .clamp(0.0, TRAVEL);
+            rise
+        }
+    };
+    // Down on it, then on to where it stands; and from the ground, with
+    // the lift there when the walk is planned.
+    for (start, starts, asks) in [
+        (PLATFORM, TRAVEL, vec![base, top]),
+        (GROUND, 0.0, vec![top]),
+    ] {
+        let mut route = scene.route(start, goal);
+        let (step, feet, asked) = ride_resting(
+            &scene,
+            &mut route,
+            (start, goal),
+            Some(top),
+            returning(starts),
+        );
+        assert_eq!(step, RouteStep::Arrived, "{feet:?} {asked:?} from {start}");
+        assert!(feet.distance(goal) <= 1.5, "{feet:?}");
+        assert_eq!(asked, asks);
+    }
 }

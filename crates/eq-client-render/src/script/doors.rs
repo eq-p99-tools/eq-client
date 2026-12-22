@@ -212,6 +212,25 @@ impl LiftWait {
     }
 }
 
+/// The lifts that stand away from their rest and go back by themselves, each
+/// with that rest.
+pub(super) fn leaving_lifts(online: &crate::online::OnlineState) -> Vec<LiftEnd> {
+    let doors = online.world().doors();
+    doors
+        .entries()
+        .values()
+        .filter(|door| doors.is_rideable_lift(door.id))
+        .filter(|door| doors.lifts().returns_at(door.id).is_some())
+        .filter_map(|door| {
+            let open = crate::doors::endpoint(door, online.world().generation())?;
+            Some(LiftEnd {
+                id: door.id,
+                open: !open,
+            })
+        })
+        .collect()
+}
+
 /// Waits for a lift to stand at `end`, using what moves it as needed; the
 /// reason, once the route has to do without it.
 pub(super) fn await_lift(
