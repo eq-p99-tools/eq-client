@@ -191,14 +191,20 @@ Drag a framed window's titlebar to move it; use its minimize/restore button when
 present. Passive panels move by dragging their surface. Layouts are constrained
 to the full window and saved per character. A newly opened window uses saved
 positions, compatible installed-client positions, or its default layout.
-An installed chat screen that explicitly enables `Style_Sizable` also resizes
-from its edges and corners. Its frame, nested chat content and scrollbar follow
-the size while keeping the existing controls. Buttons and text boxes keep their
-presses; a plain interior drag still moves the window. Minimized or locked
+Chat, Options, Bazaar search and the long Effects window resize from their
+edges and corners where the installed skin explicitly enables `Style_Sizable`.
+Their frames, contents and scrollbars follow the size while keeping the existing
+controls. The outer six pixels of such a window belong to the resize, even where
+a scrollbar or another control reaches the edge; the title bar's buttons keep
+their presses. A plain interior drag still moves the window. Minimized or locked
 frames do not resize. Inventory and spellbook retain their fixed authored sizes.
-The chat minimum of 160 by 100 logical pixels is this client's usability policy;
-native numeric sizing limits have not been established. No numeric maximum is
-imposed. Oversized frames retain the existing viewport reachability behavior.
+
+Resizing Options is a departure: Titanium's Options window has one fixed size.
+Options and Bazaar search can't be made smaller than the skin made them, so no
+control is cut off. That least size is this client's own choice. Chat wraps its
+lines and Effects restacks its buffs, so those two go down to 160 by 100 logical
+pixels, which is this client's usability policy; native numeric sizing limits
+have not been established. No numeric maximum is imposed. Oversized frames retain the existing viewport reachability behavior.
 The Scripts window has a Close button instead of minimize/restore. Closing it
 preserves the document and any running script; use Stop to end execution.
 
@@ -247,6 +253,8 @@ folder in `graphics/packs/`. For the same archive and texture path, the last
 matching pack wins. Missing textures use the installed image. An explicit missing or
 duplicate command-line selection stops startup. If a selected replacement cannot be read,
 the client warns and retries the affected asset using installed textures.
+A texture over 16,384 pixels a side, or 512 MiB as a file or once decoded, counts as one
+that cannot be read.
 The selection applies to classic zone, character and equipment textures.
 UI skins and map packs have separate controls.
 
@@ -308,8 +316,7 @@ unknown entities
 are gray. Small gold squares show ground items within 240
 units of your reported position; hover to see
 their model and position. World fixtures such as forges are excluded, and map
-item markers do not pick up or target anything. The current TAKP and Quarm adapters
-do not expose ground items, so those servers have no ground-item markers.
+item markers do not pick up or target anything.
 Your larger arrow follows the displayed character and its facing and appears
 above other markers and map labels. A short black line with a colored tip shows
 the direction you or an NPC are moving. It disappears when movement stops or
@@ -383,7 +390,6 @@ select or `/camp desktop` to camp and then close the client.
 Item links stay purple and retain their structured payload. Clicking one requests
 item details where item inspection is offered; received definitions are cached
 for the session and shown read-only. Inspection does not equip/use an item.
-Quarm's current policy does not offer item inspection.
 
 Explicit `http://` and `https://` URLs appear underlined and open the default
 system browser on release over the pressed link. Bare domains and other schemes

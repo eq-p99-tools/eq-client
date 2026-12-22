@@ -56,7 +56,7 @@ fn placed(collision: CollisionWorld, feet: Vec3, seated: bool) -> Bench {
     let mut bench = Bench::new(collision, feet + Vec3::Y * 3.0, 0.0);
     bench.controls.vertical.airborne = Some(AirborneController::default());
     if seated {
-        let spawn_id = bench.world.player().unwrap().spawn_id;
+        let spawn_id = bench.online.world.player().unwrap().spawn_id;
         bench.news([WorldEvent::Posture {
             spawn_id,
             posture: PostureState::Sitting,
