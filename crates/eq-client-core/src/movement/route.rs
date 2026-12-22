@@ -8,7 +8,7 @@ use super::{
     CollisionWorld, GridNavigator, LiftEnd, Lifts, MAX_GROUNDED_STEP, Navigator, PadLink, Passage,
     PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
 };
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::{
     collections::VecDeque,
     sync::{
@@ -366,9 +366,6 @@ pub struct Route {
     pads: Arc<[PadLink]>,
     /// Rides on lifts the route may take.
     lifts: Arc<Lifts>,
-    /// The lifts that leave where they stand by themselves, each with the end
-    /// it goes to.
-    leaving: Vec<LiftEnd>,
     /// The one of them the walker waits for, because it stands in the way.
     in_way: Option<LiftEnd>,
     /// Passage colliders included in the whole route or its latest refresh.
@@ -438,7 +435,6 @@ impl Route {
             doors: Vec::new(),
             pads: Arc::default(),
             lifts: Arc::default(),
-            leaving: Vec::new(),
             in_way: None,
             door_geometry: [0; 4],
             refused_door: None,
@@ -539,7 +535,11 @@ impl Route {
     /// the end it goes to. The route is planned as if they had gone, and the
     /// walker waits for one that stands in the way.
     pub fn lifts_leaving(&mut self, leaving: Vec<LiftEnd>) {
-        self.leaving = leaving;
+        if self.lifts.leaving() != leaving {
+            Arc::make_mut(&mut self.lifts).set_leaving(leaving);
+            let lifts = Arc::clone(&self.lifts);
+            self.restart(|request| request.lifts = lifts);
+        }
     }
 
     /// Automatic posture recovery is waiting for its observed Duck. It is
@@ -950,7 +950,10 @@ impl Route {
         }
         if let Some(search) = self.search.take() {
             let planners = (&*self.navigator, self.background.as_deref());
-            let gone = self.without_leaving(world, feet);
+            // All but one that holds the walker, which the search takes them
+            // off first.
+            let under = world.ground_door(feet, ABOARD, ABOARD);
+            let gone = self.lifts.gone(world, under);
             let (finished, replaces) = match search.poll(
                 gone.as_ref().unwrap_or(world),
                 &mut self.door_geometry,
@@ -1093,10 +1096,14 @@ impl Route {
                 true
             } else if matches!(passage, Some(Passage::Ride(_))) {
                 near(FINAL_REACH)
-            } else if falling {
-                flat(waypoint - feet) <= WAYPOINT_REACH && waypoint.y - feet.y <= MAX_GROUNDED_STEP
             } else {
-                near(FINAL_REACH) || crossed()
+                let at = if falling {
+                    flat(waypoint - feet) <= WAYPOINT_REACH
+                        && waypoint.y - feet.y <= MAX_GROUNDED_STEP
+                } else {
+                    near(FINAL_REACH) || crossed()
+                };
+                at && self.on_from(world, feet)
             };
             if !passed {
                 break;
@@ -1104,6 +1111,24 @@ impl Route {
             self.waypoints.pop_front();
             self.crossings.pop_front();
             self.reached += 1;
+        }
+    }
+
+    /// Whether the way on from the next waypoint goes on from `feet` too. Off a
+    /// lift's floor or past its edge it doesn't: a stride that ends there has
+    /// to be taken back.
+    fn on_from(&self, world: &CollisionWorld, feet: Vec3) -> bool {
+        match (self.crossings.front(), self.crossings.get(1)) {
+            (Some(Some(Passage::Board(end))), Some(Some(Passage::Ride(_)))) => {
+                world.ground_door(feet, ABOARD, ABOARD) == Some(end.id)
+            }
+            (Some(Some(Passage::Alight(_))), Some(Some(Passage::Alight(_)))) => {
+                self.waypoints.get(1).is_some_and(|next| {
+                    path::walk(world, feet, next.xz(), self.height)
+                        .is_some_and(|end| (end.y - next.y).abs() <= MAX_GROUNDED_STEP)
+                })
+            }
+            _ => true,
         }
     }
 
@@ -1162,19 +1187,6 @@ impl Route {
         world.door_between(&self.doors, feet, ahead, DOOR_MARGIN)
     }
 
-    /// `world` once the lifts that leave by themselves have, all but one that
-    /// holds the walker; None if there are none.
-    fn without_leaving(&self, world: &CollisionWorld, feet: Vec3) -> Option<CollisionWorld> {
-        let under = world.ground_door(feet, ABOARD, ABOARD);
-        let ids: Vec<u8> = self
-            .leaving
-            .iter()
-            .map(|end| end.id)
-            .filter(|id| Some(*id) != under)
-            .collect();
-        (!ids.is_empty()).then(|| world.without_doors(&ids))
-    }
-
     /// The lift that alone bars the next few units of the way, if it leaves by
     /// itself.
     fn lift_in_way(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<LiftEnd> {
@@ -1182,10 +1194,11 @@ impl Route {
         let clear = |world: &CollisionWorld| {
             path::walk(world, feet, Vec2::new(ahead.x, ahead.z), self.height).is_some()
         };
-        if self.leaving.is_empty() || clear(world) {
+        if self.lifts.leaving().is_empty() || clear(world) {
             return None;
         }
-        self.leaving
+        self.lifts
+            .leaving()
             .iter()
             .copied()
             .find(|end| clear(&world.without_doors(&[end.id])))

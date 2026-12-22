@@ -88,6 +88,9 @@ pub struct Lifts {
     shafts: HashSet<u32>,
     /// The lifts no route rides any more.
     refused: Vec<u8>,
+    /// The lifts that leave where they stand by themselves, each with the end
+    /// it goes to.
+    leaving: Vec<LiftEnd>,
 }
 
 /// Two stops a ride may join, after how far out of use reach it leaves the
@@ -129,6 +132,7 @@ impl Lifts {
                 .map(|(drop, _)| drop)
                 .collect(),
             refused: Vec::new(),
+            leaving: Vec::new(),
         }
     }
 
@@ -153,6 +157,27 @@ impl Lifts {
     /// Rides lift `id` no more.
     pub(super) fn refuse(&mut self, id: u8) {
         self.refused.push(id);
+    }
+
+    /// The lifts that leave where they stand by themselves.
+    pub(super) fn leaving(&self) -> &[LiftEnd] {
+        &self.leaving
+    }
+
+    pub(super) fn set_leaving(&mut self, leaving: Vec<LiftEnd>) {
+        self.leaving = leaving;
+    }
+
+    /// `world` once the lifts that leave by themselves have, all but `kept`;
+    /// None if there are none.
+    pub(super) fn gone(&self, world: &CollisionWorld, kept: Option<u8>) -> Option<CollisionWorld> {
+        let ids: Vec<u8> = self
+            .leaving
+            .iter()
+            .map(|end| end.id)
+            .filter(|id| Some(*id) != kept)
+            .collect();
+        (!ids.is_empty()).then(|| world.without_doors(&ids))
     }
 
     /// The way off the lift that holds a walker's `feet`, if one does: the

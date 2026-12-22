@@ -108,7 +108,9 @@ places that carry a rider up or down, and where to get on and off comes from
 the lift's own model set at each end of its travel, tried with the ordinary
 collision walk; no lift or zone is named in the client. The route waits beside
 the lift until its floor stands there, walks on, rides standing still, and
-steps off at the other end. A lift at its other end is called with whatever is
+steps off at the other end. One sample of movement can carry the player past
+the place to get on or off, so that place counts as reached only where the way
+goes on from; otherwise the walk turns back to it. A lift at its other end is called with whatever is
 in use reach, the lift itself or one of its levers, and one already on its way
 is left alone, because a use would turn it round. One that can't be called and
 won't come back by itself is left out, and the walk plans again without it. One

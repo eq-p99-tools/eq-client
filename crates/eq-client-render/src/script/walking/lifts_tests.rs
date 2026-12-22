@@ -31,9 +31,10 @@ const LIP: f32 = 0.5;
 const PLATFORM: f32 = 26.5;
 /// Where the wheel the lift hangs on stands while the deck is on the ground.
 const WHEEL: Vec3 = Vec3::new(-30.0, 0.0, -24.0);
-/// Real time from one frame to the next, and how far a walker goes in it.
-const FRAME: u64 = 50;
-const STEP: f32 = 1.5;
+/// Real time from one frame to the next, and how far a walker goes in it:
+/// a whole online movement sample, which can end past the place they head for.
+const FRAME: u64 = 125;
+const STEP: f32 = 3.8;
 
 fn flat(y: f32, x: [f32; 2], z: [f32; 2]) -> [[[f32; 3]; 3]; 2] {
     [
@@ -233,7 +234,7 @@ impl Trip {
     /// One frame: the script decides, a use is answered, and the walker
     /// goes where it heads or rides the lift.
     fn frame(&mut self) {
-        let aboard = self.aboard();
+        let stood = self.aboard().then(|| self.rise());
         self.tick += 1;
         let now = self.now();
         self.app
@@ -260,8 +261,9 @@ impl Trip {
             script.status().events(),
             self.feet
         );
-        if aboard {
-            self.feet.y = self.rise() + LIP;
+        // The lift raises them with it, but they only fall after it.
+        if let Some(stood) = stood {
+            self.feet.y = stood.max(self.rise()) + LIP;
         }
         let walls = self.app.world().resource::<crate::Collision>();
         let walls = walls.0.as_ref().unwrap();
@@ -269,13 +271,17 @@ impl Trip {
             let to = (following.toward - self.feet) * Vec3::new(1.0, 0.0, 1.0);
             self.heading = eq_client_core::world_heading(to.x.atan2(to.z));
             if script.acts.contains(&FORWARD) {
-                self.feet = walls.step(self.feet, to.clamp_length_max(STEP), 6.0);
+                for _ in 0..4 {
+                    let part = to.normalize_or_zero() * STEP / 4.0;
+                    self.feet = walls.step(self.feet, part, 6.0);
+                }
             }
         }
         // Whatever floor is within a step, as the walker's body would take, or
         // the edge of one their footprint still stands on.
         let over = self.feet + Vec3::Y * 2.0;
         match walls.ray_distance(over, -Vec3::Y, 4.0) {
+            Some(_) if stood.is_some_and(|stood| stood > self.rise()) => (),
             Some(down) => self.feet.y = over.y - down,
             None => assert!(
                 walls.support(self.feet).is_some(),

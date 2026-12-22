@@ -14,3 +14,5 @@
   seconds on a slower search each time.
 - A walk also waits for a lift that stands in its way and will leave by itself,
   such as the Kelethin lift it just rode down.
+- Walks step off a lift they overshot the edge of, instead of standing on it
+  until it leaves again.
