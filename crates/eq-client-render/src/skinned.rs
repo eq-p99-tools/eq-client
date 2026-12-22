@@ -70,6 +70,8 @@ pub(crate) use pages::fit as fit_pages;
 mod perimeter;
 mod reflow;
 #[cfg(test)]
+mod task_offer_tests;
+#[cfg(test)]
 mod trade_accept_tests;
 pub(crate) use reflow::update as reflow_layout;
 mod pixel_edges;
@@ -142,6 +144,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::AdvancedDisplay => "EQUI_AdvancedDisplayOptionsWnd.xml",
         WindowId::AlternateAdvancement => "EQUI_AAWindow.xml",
         WindowId::Training => "EQUI_TrainWindow.xml",
+        WindowId::TaskOffer => "EQUI_TaskSelectWnd.xml",
         WindowId::Tracking => "EQUI_TrackingWnd.xml",
         WindowId::SkillSelect => "EQUI_SkillsSelectWindow.xml",
         WindowId::Skills => "EQUI_SkillsWindow.xml",
@@ -741,13 +744,11 @@ fn prepare_size(
 ) -> (Option<u64>, Option<f32>) {
     let query_minimum = id.skin().min_height(screen);
     let sizing = reflow::eligible_scope(skin, id, screen);
-    state.sizing(
-        sizing,
-        Vec2::new(
-            effective.area.width,
-            effective.area.height.max(query_minimum.unwrap_or(0.0)),
-        ),
+    let authored = Vec2::new(
+        effective.area.width,
+        effective.area.height.max(query_minimum.unwrap_or(0.0)),
     );
+    state.sizing(sizing, authored, reflow::floor(id, authored));
     let free = matches!(id.skin().resizing(), Some(Resizing::Free(_)));
     if let Some(size) = state.preferred_size().filter(|_| !free) {
         effective.area.width = size.x;
@@ -881,7 +882,7 @@ fn draw_frame_controls(
     resizable: bool,
 ) {
     let skin = id.skin();
-    if resizable && matches!(skin.resizing(), Some(Resizing::Free(_))) {
+    if resizable {
         super::windows::resize_border(window, frame);
     }
     skin.frame_extras(window, frame, screen);
@@ -2182,6 +2183,8 @@ fn title_boxes(
                 reflow::Axis::Start,
             ),
             Button,
+            // Above the resize border, which reaches into a low title bar.
+            ZIndex(super::windows::RESIZE_BORDER + 1),
             SkinButton(look.clone()),
             TitleBox {
                 window: owner,
@@ -2222,6 +2225,7 @@ fn chat_close_box(
     window
         .spawn((
             Button,
+            ZIndex(super::windows::RESIZE_BORDER + 1),
             TitleBox {
                 window: owner,
                 close: true,
