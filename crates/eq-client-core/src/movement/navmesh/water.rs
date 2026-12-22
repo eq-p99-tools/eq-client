@@ -3,10 +3,13 @@
 //! meets them. Nothing of it is baked. A search looks at the water it comes
 //! to, with the sweeps a swimmer's own strokes make.
 
-use super::{NavMesh, Outline, route::Crossing};
+use super::{
+    NavMesh, Outline,
+    route::{Crossing, Open},
+};
 use crate::movement::{CollisionWorld, Liquid, Passage, liquids::SOLES};
 use glam::{IVec2, Vec2, Vec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// How far apart the columns stand.
@@ -38,6 +41,9 @@ const UNDER_TOLL: f32 = 1.0;
 /// The same for one who starts with the head under and has yet to come up:
 /// nobody knows how much breath they have left.
 const GASP_TOLL: f32 = 4.0;
+/// How much farther than the nearest air one may go to other air, where the
+/// breath lasts to neither: the way on may lead from that side alone.
+const FARTHER: f32 = 1.25;
 /// What the rounding of a way's many lengths may add to it.
 const ROUNDING: f32 = 0.05;
 /// The room a straightened way keeps on either side where it can.
@@ -253,9 +259,10 @@ pub(super) struct Water {
     height: f32,
     /// How far the swimmer may go with the head under in one go.
     breath: f32,
-    /// Whether one who starts with the head under may go however far it is to
-    /// the first air.
-    gasps: bool,
+    /// The same for one who starts with the head under, before they first come
+    /// up: about as far as the nearest air is, where the breath doesn't last
+    /// that far. They gain nothing by staying.
+    first_breath: f32,
     /// Where the way ends, if that is in a column.
     last: Option<(u32, Vec3)>,
     first: u32,
@@ -289,14 +296,13 @@ fn middle(cell: Cell, y: f32) -> Vec3 {
 
 impl Water {
     /// The water of `world` beside `mesh` for a body `height` tall that may go
-    /// `breath` with its head under, or, with `gasps`, however far it is to the
-    /// first air from a start under water.
+    /// `breath` with its head under.
     pub fn new(
         mesh: &NavMesh,
         shores: Arc<Shores>,
         world: CollisionWorld,
         height: f32,
-        (breath, gasps): (f32, bool),
+        breath: f32,
     ) -> Self {
         let mut unseen: HashMap<Cell, Vec<u32>> = HashMap::new();
         let mut beside: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -309,7 +315,7 @@ impl Water {
             world,
             height,
             breath,
-            gasps,
+            first_breath: breath,
             last: None,
             first,
             columns: Vec::new(),
@@ -388,15 +394,60 @@ impl Water {
     /// The way leads from the point `start`, at place `from`, to `goal`, at
     /// place `to`.
     pub fn ends(&mut self, (start, from): (Vec3, u32), (goal, to): (Vec3, u32)) {
-        self.last = self.holds(to).then_some((to, goal));
         if self.holds(from) {
             let up = self.column(from).at;
             let held = Held {
                 under: self.dive(0.0, &[start, up]).0,
                 first: self.submerged(start) && self.submerged(up),
             };
-            self.held.insert(from, held);
+            if held.first && self.breath < f32::MAX {
+                let air = self.nearest_air(from, held.under);
+                self.first_breath = if air > self.breath {
+                    air * FARTHER
+                } else {
+                    self.breath
+                };
+            }
+            self.held = HashMap::from([(from, held)]);
         }
+        self.last = self.holds(to).then_some((to, goal));
+    }
+
+    /// How far it is to the nearest air for one who has come `under` with the
+    /// head under to column `from`; without end where there is none.
+    fn nearest_air(&mut self, from: u32, under: f32) -> f32 {
+        self.first_breath = f32::INFINITY;
+        let mut nearest = f32::INFINITY;
+        let mut best = HashMap::from([(from, under)]);
+        let mut open = BinaryHeap::from([Open(under, from)]);
+        while let Some(Open(under, at)) = open.pop() {
+            if under >= nearest || self.columns.len() >= MOST_COLUMNS / 2 {
+                break;
+            }
+            if best[&at] < under {
+                continue;
+            }
+            self.held.insert(at, Held { under, first: true });
+            let place = self.column(at).at;
+            for Stroke {
+                to, entry, over, ..
+            } in self.strokes(at)
+            {
+                let mut under = under;
+                let way = [place, over[0], over[1], entry];
+                let up = way.windows(2).any(|leg| {
+                    under = self.dive(under, leg).1;
+                    !self.submerged(leg[1])
+                });
+                if up {
+                    nearest = nearest.min(under);
+                } else if self.holds(to) && best.get(&to).is_none_or(|&known| under < known) {
+                    best.insert(to, under);
+                    open.push(Open(under, to));
+                }
+            }
+        }
+        nearest
     }
 
     /// How the breath goes on a way through `points` for one who has come
@@ -605,7 +656,7 @@ impl Water {
             ],
         );
         let toll = if held.first { GASP_TOLL } else { UNDER_TOLL };
-        (most <= self.breath || held.first && self.gasps).then_some(Stroke {
+        (most <= self.lasts(held.first)).then_some(Stroke {
             to,
             entry,
             cost: length * STROKE_TOLL + ducked * toll,
@@ -665,10 +716,20 @@ impl Water {
         self.breathes(start, &way).then_some(way)
     }
 
+    /// How far the swimmer may go with the head under in one go, `first` before
+    /// they first come up.
+    const fn lasts(&self, first: bool) -> f32 {
+        if first {
+            self.first_breath
+        } else {
+            self.breath
+        }
+    }
+
     /// Whether the breath lasts for `way` from `start`.
     fn breathes(&self, start: Vec3, way: &[Crossing]) -> bool {
         let mut under = 0.0;
-        let mut first = self.gasps && self.submerged(start);
+        let mut first = self.submerged(start);
         way.iter().all(|step| {
             let Crossing::Ground {
                 passage: Some(Passage::Swim),
@@ -680,7 +741,7 @@ impl Water {
                 return true;
             };
             let (left, most) = self.dive(under, &[start, end]);
-            let lasts = first || most <= self.breath + ROUNDING;
+            let lasts = most <= self.lasts(first) + ROUNDING;
             under = left;
             first &= self.submerged(end);
             lasts

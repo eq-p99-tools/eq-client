@@ -543,14 +543,59 @@ fn a_way_through_any_water_is_found_and_never_outlasts_the_breath() {
             // Only one who starts too far down for it gasps.
             if before > breath + 0.5 {
                 gasped += 1;
-                let up = SURFACE - start.y - HEIGHT;
-                let open = world
-                    .ray_distance(start + Vec3::Y * HEIGHT, Vec3::Y, up + 1.0)
-                    .is_none();
-                assert!(!open || up + 10.0 > breath, "{before}, {what}");
+                let near = (-14_i8..=14).find_map(|x| {
+                    let top = Vec3::new(f32::from(x) * 8.0, SURFACE - 4.5, 0.0);
+                    let top = world.swimmer_at(top, HEIGHT)?;
+                    let (up, held) = search(&mesh, &world, (start, top), Some(breath));
+                    let PathProgress::Found(path) = up else {
+                        return None;
+                    };
+                    (dives(start, &path, &*held).0 <= breath).then_some(top)
+                });
+                assert_eq!(near, None, "{before}, {what}");
             }
             dived += u32::from(before.max(after) > 20.0);
         }
     }
     assert!(dived > 15 && gasped > 0, "{dived} {gasped}");
+}
+
+/// A start in a tunnel `long` from the open water before it to that behind it,
+/// `inside` from its near end, and a place past its far end.
+fn tunnel(long: f32, inside: f32) -> (CollisionWorld, MeshNavigator, Vec3, Vec3) {
+    let ground = [
+        strip(&[(-110.0, -45.0), (long + 60.0, -45.0)]),
+        lid(Vec3::new(0.0, -20.0, -20.0), Vec3::new(long, 20.0, 20.0)),
+        strip(&[(long + 60.0, 0.0), (long + 90.0, 0.0)]),
+    ]
+    .concat();
+    let water = (
+        Vec3::new(-110.0, -60.0, -20.0),
+        Vec3::new(long + 60.0, SURFACE, 20.0),
+    );
+    let (world, mesh) = zone(&ground, vec![water]);
+    let start = Vec3::new(inside, -40.0, 0.0);
+    (world, mesh, start, Vec3::new(long + 80.0, 0.0, 0.0))
+}
+
+#[test]
+fn one_under_water_with_air_close_behind_is_not_sent_on_past_their_breath() {
+    // Not through what they couldn't swim from the open water either.
+    for breath in [60.0, 150.0] {
+        let (world, mesh, start, past) = tunnel(400.0, 10.0);
+        let (progress, _) = search(&mesh, &world, (start, past), Some(breath));
+        assert!(!matches!(progress, PathProgress::Found(_)), "{progress:?}");
+        let afloat = Vec3::new(-60.0, -5.0, 0.0);
+        let (progress, held) = search(&mesh, &world, (start, afloat), Some(breath));
+        let most = longest_dive(start, &found(progress), &*held);
+        assert!(most < 60.0, "{most}");
+    }
+    // Out by the near end alone, though their breath lasts to neither.
+    let (world, mesh, start, past) = tunnel(400.0, 130.0);
+    let (progress, _) = search(&mesh, &world, (start, past), Some(60.0));
+    assert!(!matches!(progress, PathProgress::Found(_)), "{progress:?}");
+    let afloat = Vec3::new(-60.0, -5.0, 0.0);
+    let (progress, held) = search(&mesh, &world, (start, afloat), Some(60.0));
+    let most = longest_dive(start, &found(progress), &*held);
+    assert!((130.0..180.0).contains(&most), "{most}");
 }

@@ -217,7 +217,7 @@ pub(super) struct PolygonSearch {
 }
 
 /// A polygon waiting to be expanded, cheapest estimate first.
-struct Open(f32, u32);
+pub(super) struct Open(pub f32, pub u32);
 
 impl PartialEq for Open {
     fn eq(&self, other: &Self) -> bool {
