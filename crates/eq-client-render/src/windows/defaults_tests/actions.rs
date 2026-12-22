@@ -2,6 +2,8 @@
 use super::*;
 #[path = "actions_cycles.rs"]
 mod cycles;
+#[path = "first_layout.rs"]
+mod first_layout;
 #[path = "actions_guards.rs"]
 mod guards;
 #[path = "actions_harness.rs"]
@@ -293,6 +295,7 @@ fn installed_actions_clear_launcher_and_keep_saved_layouts() {
         }
     }
     protected::check(&directory);
+    first_layout::check(&directory);
 }
 
 // The viewport fit runs before overlap handling and can move any frame.
@@ -412,12 +415,19 @@ fn installed_effects_neighbours(directory: &std::path::Path, skin: &str, screen:
     scene.enable();
     effects_clear(&scene, size);
     let settled = scene.rect(effects);
-    assert_eq!(
-        [chat, target].map(|entity| scene.rect(entity)),
-        fixed,
-        "{skin} {screen:?} neighbours changed during arrangement"
+    let neighbours = [chat, target].map(|entity| scene.rect(entity));
+    // The two move only to clear each other.
+    if !overlaps(fixed[0], fixed[1]) {
+        assert_eq!(
+            neighbours, fixed,
+            "{skin} {screen:?} neighbours changed during arrangement"
+        );
+    }
+    assert!(
+        !overlaps(neighbours[0], neighbours[1]),
+        "{skin} {screen:?} {neighbours:?}"
     );
-    for other in fixed {
+    for other in neighbours {
         assert!(
             !overlaps(settled, other),
             "{skin} {screen:?} Effects {settled:?}, neighbour {other:?}"
