@@ -165,6 +165,7 @@ fn a_crossing_that_comes_out_elsewhere_twice_is_left_out() {
     for (admission, zone) in [(2, "steamfont"), (3, "qeytoqrg"), (4, "steamfont")] {
         until(&mut app, onward);
         enter(&mut app, admission, zone, "gfaydark");
+        until(&mut app, |app| crossing(app).is_none());
     }
     until(&mut app, onward);
     enter(&mut app, 5, "qeytoqrg", "gfaydark");
