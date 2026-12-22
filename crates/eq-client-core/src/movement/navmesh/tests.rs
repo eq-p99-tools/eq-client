@@ -56,6 +56,28 @@ fn joined(mesh: &NavMesh, a: Vec3, b: Vec3) -> bool {
     mesh.connected(a, b)
 }
 
+#[test]
+fn a_bank_is_floor_where_the_walks_own_steps_get_up_it() {
+    // A bank 12 high: 56 degrees steep, then 85.
+    for (long, climbs) in [(8.0, true), (1.0, false)] {
+        let ground: Vec<_> = [
+            ([-40.0, 0.0], [0.0, 0.0]),
+            ([0.0, 0.0], [long, 12.0]),
+            ([long, 12.0], [40.0, 12.0]),
+        ]
+        .into_iter()
+        .flat_map(|([a, ay], [b, by])| {
+            quad([a, ay, -20.0], [a, ay, 20.0], [b, by, 20.0], [b, by, -20.0])
+        })
+        .collect();
+        let world = CollisionWorld::new(ground.clone()).unwrap();
+        let (foot, top) = (Vec3::new(-10.0, 0.0, 0.0), Vec3::new(20.0, 12.0, 0.0));
+        let up = crate::movement::path::walk(&world, foot, glam::Vec2::new(top.x, top.z), 6.0);
+        assert_eq!(up.is_some(), climbs, "{long}");
+        assert_eq!(joined(&build(&ground).0, foot, top), climbs, "{long}");
+    }
+}
+
 /// A rolling field from -96 to 96 with a trunk near each of `trunks`, and
 /// tiles that are cut in four twice.
 fn field(trunks: &[(f32, f32)]) -> (Vec<[[f32; 3]; 3]>, Settings) {

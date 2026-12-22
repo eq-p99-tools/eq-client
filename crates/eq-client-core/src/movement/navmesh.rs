@@ -94,8 +94,9 @@ impl Settings {
             standing_room: [0.0; 3],
             steps_over: 0.0,
             climb: super::MAX_GROUNDED_STEP,
-            // The collision's own floor limit.
-            floor_normal_y: 0.7,
+            // What the walk's own steps are sure to get up: `climb` in every
+            // unit, 63 degrees. The collision has no limit of its own.
+            floor_normal_y: 0.45,
         }
     }
 
