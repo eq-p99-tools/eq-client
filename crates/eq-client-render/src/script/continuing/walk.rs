@@ -1,6 +1,16 @@
 //! A walk in progress: its route, doors, stalls and arrival.
 use crate::script::*;
 
+/// How long a walk may wait for the zone's floors and mesh, on top of its own
+/// time.
+const HOLD: Duration = Duration::from_mins(5);
+
+/// Notes that the walk waits for what it is planned on, and whether it has for
+/// too long.
+fn held(script: &mut Script, now: Duration) -> bool {
+    now.saturating_sub(*script.walk_held.get_or_insert(now)) >= HOLD
+}
+
 /// Whether the step is done this frame; false also when it stopped the run.
 #[allow(clippy::too_many_lines)]
 pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) -> bool {
@@ -36,8 +46,20 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             };
             // A walk to a zone line is done once that takes the player on.
             let exit = walking::exit_of(step);
-            if exit.is_some_and(|exit| walking::crossed(script, &*online, exit)) {
-                return true;
+            match exit.map(|exit| walking::taken(script, &*online, exit)) {
+                Some(walking::Taken::On) => return true,
+                Some(walking::Taken::Leaving) => {
+                    script.release_step(&mut *keys, &mut *mouse);
+                    if elapsed >= *duration {
+                        script.stop(
+                            &mut *keys,
+                            &mut *mouse,
+                            "walk ran out of time between zones",
+                        );
+                    }
+                    return false;
+                }
+                Some(walking::Taken::No) | None => (),
             }
             // Validate admission even while detached. Geometry may wait,
             // but the detached interval is not route steering time.
@@ -75,7 +97,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             let elapsed = elapsed.saturating_sub(paused.unwrap_or(Duration::ZERO));
             if !ready {
                 script.release_step(&mut *keys, &mut *mouse);
-                if elapsed >= *duration {
+                if held(script, now) {
                     script.stop(
                         &mut *keys,
                         &mut *mouse,
@@ -114,10 +136,17 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 observed.3.vertical.airborne.is_some(),
                 range,
             ) {
-                Ok(true) => (),
+                Ok(true) => {
+                    // The wait took none of the time the walk was given.
+                    if let Some(since) = script.walk_held.take()
+                        && let Some((_, began)) = &mut script.current
+                    {
+                        *began += now.saturating_sub(since);
+                    }
+                }
                 Ok(false) => {
                     script.release_step(&mut *keys, &mut *mouse);
-                    if elapsed >= *duration {
+                    if held(script, now) {
                         script.stop(
                             &mut *keys,
                             &mut *mouse,
@@ -402,8 +431,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 RouteStep::Arrived if in_exit => {
                     script.release_step(&mut *keys, &mut *mouse);
                     if script
-                        .exit_walk
-                        .and_then(|walk| walk.standing)
+                        .exit_since
                         .is_some_and(|since| now.saturating_sub(since) >= walking::EXIT_WAIT)
                     {
                         script.stop(
@@ -529,7 +557,14 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     (false, elapsed >= *duration)
                 }
             };
-            let ended = if let Some(range) = place_range {
+            let ended = if exit.is_some() {
+                // Near the line is not in it, however near the walk may end.
+                Some(if out_of_time {
+                    Err("walk ran out of time before the zone line took the player on".into())
+                } else {
+                    Ok(false)
+                })
+            } else if let Some(range) = place_range {
                 Some(walking::end(feet, goal, range, arrived, out_of_time))
             } else {
                 object_range.map(|range| object_walk_end(distance, range, arrived, out_of_time))

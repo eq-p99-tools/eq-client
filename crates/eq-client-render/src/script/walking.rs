@@ -7,7 +7,10 @@ use crate::{
 };
 use bevy::prelude::Vec3;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on, poll_once};
-use eq_client_assets::{regions::ZoneLine, ui::InstalledClient};
+use eq_client_assets::{
+    regions::{ZoneLine, ZoneRegions},
+    ui::InstalledClient,
+};
 use eq_client_core::{
     WorldPosition,
     movement::{
@@ -125,24 +128,6 @@ pub(super) const fn exit_of(step: &Step) -> Option<PlaceDestination> {
     }
 }
 
-/// A walk to a zone line as it was a frame ago, to tell what the line does.
-#[derive(Clone, Copy)]
-pub(super) struct ExitWalk {
-    /// Since when the player has stood in the line.
-    pub(super) standing: Option<std::time::Duration>,
-    moved: Moved,
-}
-
-/// The last times the player was moved within the zone, by the server and by
-/// a teleporter pad.
-type Moved = (Option<u64>, Option<eq_client_core::LocalPadCrossing>);
-
-fn moved(online: &OnlineState) -> Moved {
-    let world = online.world();
-    let relocation = world.last_same_zone_relocation();
-    (relocation.map(|(count, _)| count), world.last_local_pad())
-}
-
 fn in_line(online: &OnlineState, exit: PlaceDestination, at: WorldPosition) -> bool {
     online
         .regions
@@ -162,35 +147,52 @@ pub(super) fn watch_exit(
         .world()
         .player()
         .is_some_and(|player| in_line(online, exit, player.position));
-    let since = script.exit_walk.and_then(|walk| walk.standing);
-    script.exit_walk = Some(ExitWalk {
-        standing: inside.then(|| since.unwrap_or(now)),
-        moved: moved(online),
-    });
+    script.exit_since = inside.then(|| script.exit_since.unwrap_or(now));
     inside
 }
 
+/// What a zone line did with the player who walked to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    No,
+    /// They are between two zones.
+    Leaving,
+    /// To another zone, or elsewhere in this one.
+    On,
+}
+
 /// Whether the zone line `exit` took the player on, which is what a walk to it
-/// is for: to another zone, or elsewhere in this one.
-pub(super) fn crossed(script: &Script, online: &OnlineState, exit: PlaceDestination) -> bool {
+/// is for. Only from within the line: a summons, or another line on the way,
+/// ends the walk as any change of zone does.
+pub(super) fn taken(script: &Script, online: &OnlineState, exit: PlaceDestination) -> Taken {
     let world = online.world();
     if world.is_dead() || world.ended() {
-        return false;
+        return Taken::No;
     }
-    if let Some(offer) = world.pending_transfer() {
-        return !offer.to_bind;
+    let (Some(began), Some(old)) = (&script.walk_scope, script.walk_moves) else {
+        return Taken::No;
+    };
+    let moves = Moves::of(online);
+    let entry = world.last_local_pad().filter(|_| old.pad != moves.pad);
+    if entry.is_some_and(|pad| in_line(online, exit, pad.entry)) {
+        return Taken::On;
     }
-    let arrived = script.walk_scope.as_ref().is_some_and(|began| {
-        world
-            .session_id()
-            .is_some_and(|session| session != began.admission)
-    });
-    arrived
-        || script.exit_walk.is_some_and(|walk| {
-            let (count, pad) = moved(online);
-            count != walk.moved.0 && walk.standing.is_some()
-                || pad != walk.moved.1 && pad.is_some_and(|pad| in_line(online, exit, pad.entry))
-        })
+    // The player can step into the line and be taken on between two frames.
+    let inside = script.exit_since.is_some()
+        || world
+            .player()
+            .is_some_and(|player| in_line(online, exit, player.position));
+    let current = world.session_id().filter(|_| world.connected());
+    match (world.pending_transfer(), current) {
+        _ if !inside => Taken::No,
+        (Some(offer), _) if offer.to_bind => Taken::No,
+        (Some(_), _) => Taken::On,
+        (None, None) => Taken::Leaving,
+        (None, Some(session)) if session != began.admission || old.placed != moves.placed => {
+            Taken::On
+        }
+        (None, Some(_)) => Taken::No,
+    }
 }
 
 /// A queued request is not yet a route. Building waits without injecting
@@ -349,12 +351,14 @@ pub(super) fn prepare(
                     let cancelled = Arc::new(AtomicBool::new(false));
                     let cancellation = Arc::clone(&cancelled);
                     let task = AsyncComputeTaskPool::get_or_init(TaskPool::new).spawn(async move {
-                        let points = regions.zone_line_floor_points(
+                        let keep = |line| matches_exit(exit, line, &exit_zones);
+                        let mut points = regions.zone_line_floor_points(
                             &floors,
                             body.feet_offset,
-                            |line| matches_exit(exit, line, &exit_zones),
+                            keep,
                             &|| cancellation.load(Ordering::Relaxed),
                         );
+                        points.extend(mesh_points(mesh.as_deref(), &regions, body, keep));
                         choose_exit(
                             points,
                             &snapshot,
@@ -428,6 +432,9 @@ pub(super) fn prepare(
         .with_background(Arc::new(crate::background::ComputePool));
     if script.place.is_some() || matches!(step, Step::Chase(..)) {
         route = route.with_exact_height();
+    }
+    if exit_of(step).is_some() {
+        route = route.with_walk_to_goal();
     }
     if let Some(mesh) = mesh {
         if mesh.locate(standing).is_none() {
@@ -544,6 +551,27 @@ fn landing(world: &CollisionWorld, ways: &Ways, feet: Vec3, height: f32) -> Vec3
     world
         .ray_distance(above, Vec3::NEG_Y, FALL)
         .map_or(feet, |down| above - Vec3::Y * down)
+}
+
+/// The places of the mesh in the zone lines `keep` takes. A line can lie over
+/// one floor that runs on for miles, whose middle is nowhere near the way in.
+fn mesh_points(
+    mesh: Option<&NavMesh>,
+    regions: &ZoneRegions,
+    body: PlayerBody,
+    keep: impl Fn(ZoneLine) -> bool,
+) -> Vec<[f32; 3]> {
+    let Some(mesh) = mesh else {
+        return Vec::new();
+    };
+    (0..u32::try_from(mesh.polygon_count()).unwrap_or(u32::MAX))
+        .filter_map(|polygon| mesh.polygon_point(polygon))
+        .filter(|feet| {
+            let origin = *feet + Vec3::Y * body.feet_offset;
+            regions.zone_line_at(origin.to_array()).is_some_and(&keep)
+        })
+        .map(|feet| feet.to_array())
+        .collect()
 }
 
 /// Candidate selection is background route work, not a second mesh bake.

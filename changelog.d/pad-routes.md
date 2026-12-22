@@ -21,6 +21,10 @@
   as those of the guild halls in Neriak Commons, used to count as walls.
 - `walk_exit` goes on into the zone line and is done when the server takes the
   player on. It used to end up to its range short of the line, without crossing.
-  It finds the way sooner, and says why when there is none.
+  It heads for the nearest place in the line it can reach, finds the way
+  sooner, and says why when there is none.
 - A walk that begins in the air over the floor, as on entering some zones, is
   planned from the floor below.
+- A walk may be given up to 30 minutes instead of one, for the largest zones,
+  and the wait for the zone's floors and mesh no longer takes any of it. A walk
+  that gets no nearer still ends within seconds.

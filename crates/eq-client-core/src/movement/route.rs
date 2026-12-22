@@ -381,6 +381,9 @@ pub struct Route {
     detoured: Option<bool>,
     reach: f32,
     goal_height: Option<f32>,
+    /// How near the goal the route is done; None when it leads on to the goal
+    /// itself, for its caller to stop.
+    done_within: Option<f32>,
     height: f32,
     partial: bool,
     /// Steering time so far, counted only while heading somewhere.
@@ -444,6 +447,7 @@ impl Route {
             reach,
             height,
             goal_height: None,
+            done_within: Some(reach),
             partial: false,
             steering: Duration::ZERO,
             last_call: None,
@@ -500,6 +504,15 @@ impl Route {
         let height = Some(self.reach.clamp(0.0, MAX_GROUNDED_STEP));
         self.restart(|request| request.goal_height = height);
         self.goal_height = height;
+        self
+    }
+
+    /// Leads the walker on to the goal itself, whatever the route's reach, for
+    /// a caller that stops them where they need not go farther. The route then
+    /// ends only short of its goal: at the end of a partial one, or stalled.
+    #[must_use]
+    pub const fn with_walk_to_goal(mut self) -> Self {
+        self.done_within = None;
         self
     }
 
@@ -937,6 +950,14 @@ impl Route {
         }
     }
 
+    /// Whether a walker at `feet` is where the route was to bring them.
+    fn done(&self, feet: Vec3, goal: Vec3) -> bool {
+        let height = (feet.y - goal.y).abs();
+        self.done_within
+            .is_some_and(|reach| super::path::within_reach(feet, goal, reach))
+            && self.goal_height.is_none_or(|most| height <= most)
+    }
+
     fn steer(
         &mut self,
         world: &CollisionWorld,
@@ -944,11 +965,7 @@ impl Route {
         goal: Vec3,
         budget: usize,
     ) -> RouteStep {
-        if super::path::within_reach(feet, goal, self.reach)
-            && self
-                .goal_height
-                .is_none_or(|height| (feet.y - goal.y).abs() <= height)
-        {
+        if self.done(feet, goal) {
             return RouteStep::Arrived;
         }
         if let Some(search) = self.search.take() {
