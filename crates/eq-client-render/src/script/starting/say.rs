@@ -1,10 +1,19 @@
 //! Starting a step that says or asks something: slash lines, chat, socials, requests and their answers.
+//!
+//! A step with a button of its own on screen is a click on that button and never
+//! comes here. The ones that do call what the player's control calls:
+//! [`crate::give::offer`] for an item handed over, [`crate::dialogs::inspect`],
+//! [`crate::items::ItemState`]'s link, [`crate::purchases::train`],
+//! [`crate::task_offer::script_answer`] and the boxes of the raid and
+//! inspection windows. Three have no control: `gm`'s `push`, AA activation and
+//! the AA split.
 use crate::script::*;
 
 /// Says or asks it at once: none of these steps lasts past its frame.
 #[allow(clippy::too_many_lines)]
 pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
     let Frame {
+        commands,
         script,
         keys,
         mouse,
@@ -16,7 +25,6 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
         real,
         inspect_editors,
         raid_editors,
-        messages,
         client,
         ..
     } = frame;
@@ -53,7 +61,7 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
                 return;
             }
             let qol = observed
-                .9
+                .8
                 .as_ref()
                 .map_or_else(Default::default, |options| options.options.qol);
             // The line runs exactly as a typed one, stamped with the script's
@@ -138,45 +146,6 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
                 script.stop(&mut *keys, &mut *mouse, reason);
             }
         }
-        Step::RespondToPopup {
-            admission,
-            serial,
-            action,
-        } => {
-            if let Err(reason) = crate::dialogs::respond(
-                online.world(),
-                &observed.1,
-                *admission,
-                *serial,
-                *action,
-                real.now(),
-            ) {
-                script.stop(&mut *keys, &mut *mouse, reason);
-            }
-        }
-        Step::AnswerSacrifice {
-            admission,
-            sequence,
-            accept,
-        } => {
-            let id = eq_client_core::confirmations::ConsentId {
-                session_id: *admission,
-                kind: eq_client_core::confirmations::ConsentKind::Sacrifice,
-                sequence: *sequence,
-            };
-            match crate::sacrifice::answer_script(
-                &mut *online,
-                &observed.1,
-                (id, *accept),
-                script.chat_admission(),
-                client,
-                messages.as_deref(),
-            ) {
-                Ok(Some(line)) => chat.history.push(line),
-                Ok(None) => (),
-                Err(reason) => script.stop(&mut *keys, &mut *mouse, reason),
-            }
-        }
         Step::InspectPlayer {
             admission,
             spawn,
@@ -239,7 +208,9 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
             message,
             ordinal,
         } => {
-            if let Err(reason) = chat.compose_link((*admission, *message, *ordinal), &*online) {
+            if let Err(reason) = chat.write_for_script(|chat| {
+                chat.compose_link((*admission, *message, *ordinal), &*online)
+            }) {
                 script.stop(&mut *keys, &mut *mouse, reason);
             }
         }
@@ -251,16 +222,25 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
                     &mut *mouse,
                     "Item link composition needs the current admission",
                 );
-            } else if let Err(reason) = chat.compose_owned_link(*slot, &*online) {
+            } else if let Err(reason) =
+                chat.write_for_script(|chat| chat.compose_owned_link(*slot, &*online))
+            {
                 script.stop(&mut *keys, &mut *mouse, &reason);
             }
         }
         Step::AlternateAdvancement(request) => {
-            // One command and done: the session decides, and its refusal is
-            // said in chat; the step never waits on the server or retries.
-            if let Err(error) = aa_request(*request, script.chat_admission(), &observed.1, &*online)
-            {
-                script.stop(&mut *keys, &mut *mouse, &error);
+            // One command and done: a rank that can't be trained is said in
+            // chat; the step never waits on the server or retries.
+            match aa_request(
+                *request,
+                script.chat_admission(),
+                &observed.1,
+                &mut *online,
+                real.now(),
+            ) {
+                Ok(None) => (),
+                Ok(Some(reason)) => chat.refuse(reason),
+                Err(error) => script.stop(&mut *keys, &mut *mouse, &error),
             }
         }
         Step::Task(request) => {
@@ -268,6 +248,7 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
             if let Err(error) = crate::task_offer::script_answer(
                 *request,
                 script.chat_admission(),
+                &mut *commands,
                 &observed.1,
                 &mut *online,
             ) {

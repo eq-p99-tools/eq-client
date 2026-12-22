@@ -19,7 +19,6 @@ fn fixture() -> (App, std::sync::mpsc::Sender<WorldUpdate>, Binding) {
         .init_resource::<crate::motion::Controls>()
         .init_resource::<crate::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<crate::combat::CombatState>()
         .init_resource::<crate::trade::TradeState>()
         .init_resource::<crate::items::ItemState>()
         .init_resource::<crate::inventory::InventoryState>()
@@ -73,7 +72,7 @@ fn spell_provider_failure_notice_bypasses_held_admission_without_spam() {
             zone: "example".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }))
         .unwrap();

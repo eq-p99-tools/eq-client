@@ -2,7 +2,7 @@
 //! and the player's own choices change it.
 use super::{
     Camp, CastDone, Casting, CharacterList, ClientWorld, Exchange, Landing, Loot, Merchant, Motion,
-    MotionGrant, NpcConsider, ServerList, Spawn, Target, Vitals,
+    MotionGrant, ServerList, Spawn, Target, Vitals,
 };
 use crate::{
     BookActionStatus, Coins, Death, PlayerState, PostureState, SpellBook, ZoneOffer,
@@ -349,7 +349,14 @@ impl ClientWorld {
         &self.zone.line_zones.destinations
     }
 
-    /// Changes when the current admission's destination mapping changes.
+    /// Where the lines of the current admission's own zone that lead within it
+    /// land, for a line the player's own crossing takes.
+    #[must_use]
+    pub const fn zone_pads(&self) -> &crate::PadLines {
+        &self.zone.line_zones.pads
+    }
+
+    /// Changes when the current admission's destination mapping or pads change.
     #[must_use]
     pub const fn zone_line_zones_revision(&self) -> u64 {
         self.zone.line_zones.revision
@@ -679,6 +686,13 @@ impl ClientWorld {
             .filter(|offer| self.in_world() && self.accepts_reply(offer.session_id))
     }
 
+    /// The tasks and quests the player holds and has finished, as this
+    /// admission's server told them.
+    #[must_use]
+    pub const fn task_journal(&self) -> &crate::tasks::TaskJournal {
+        &self.task_journal
+    }
+
     /// The supported window for the current reading text.
     #[must_use]
     pub fn reading_window(&self) -> Option<crate::books::ReadingWindow> {
@@ -689,12 +703,6 @@ impl ClientWorld {
     #[must_use]
     pub fn container(&self) -> Option<&crate::ground::ContainerView> {
         self.zone.container.as_ref()
-    }
-
-    /// The world container whose opening request awaits an answer.
-    #[must_use]
-    pub const fn pending_container_open(&self) -> Option<u32> {
-        self.zone.asked_container
     }
 
     /// The tradeskill container whose combine waits for the server.
@@ -834,13 +842,15 @@ impl ClientWorld {
         self.zone.considered.get(&id).copied()
     }
 
-    /// The display color of a considered spawn. The classic policy
-    /// estimates NPC difficulty when both levels are known. Otherwise use
+    /// The display color of a considered spawn. Where the server's rules say
+    /// so, it is an NPC's difficulty by level when both levels are known. Otherwise use
     /// the received color, which stays available through [`Self::considered`].
     #[must_use]
     pub fn consider_color(&self, id: u16) -> Option<ConColor> {
         let reported = self.considered(id)?;
-        if matches!(self.npc_consider, NpcConsider::ClassicLevel)
+        if self
+            .rules()
+            .is_some_and(|rules| rules.considers_by_level.value)
             && let Some((player, spawn)) = self.player().zip(self.spawn(id))
             && spawn.state.kind == crate::SpawnKind::Npc
             && let Some(estimate) = crate::maps::level_con(player.level, spawn.state.level, false)

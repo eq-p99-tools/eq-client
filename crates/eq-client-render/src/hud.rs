@@ -13,6 +13,7 @@ mod tests;
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_core::PostureCommand;
+use eq_client_core::world::PressedGem;
 
 /// What the HUD shows besides the world and the lines: estimated maxima.
 #[derive(Resource, Default)]
@@ -552,6 +553,8 @@ impl GemRightClick<'_, '_> {
 #[derive(Clone, Copy)]
 pub(super) enum GemIntent {
     Cast(u8),
+    /// The song an item broke off, at the target it had.
+    Again(PressedGem),
     Forget(u8),
 }
 
@@ -578,7 +581,8 @@ pub(super) fn press_gem(
     let Some(player) = world.player() else {
         return false;
     };
-    let (GemIntent::Cast(gem) | GemIntent::Forget(gem)) = press;
+    let (GemIntent::Cast(gem) | GemIntent::Again(PressedGem { gem, .. }) | GemIntent::Forget(gem)) =
+        press;
     let forgetting = matches!(press, GemIntent::Forget(_));
     let spell = world.gem(usize::from(gem));
     let checks = requests::CastChecks {
@@ -592,14 +596,20 @@ pub(super) fn press_gem(
         }),
         auto_stand: options.is_none_or(|options| options.options.allow_auto_stand),
     };
-    requests::spell_at(
+    let target = match press {
+        GemIntent::Again(song) => song_target(world, player.spawn_id, song, names),
+        GemIntent::Cast(_) | GemIntent::Forget(_) => {
+            world.target().selected.unwrap_or(player.spawn_id)
+        }
+    };
+    let sent = requests::spell_at(
         chat,
         world,
         player,
         outbox,
         &requests::Request {
             gem,
-            target_id: world.target().selected.unwrap_or(player.spawn_id),
+            target_id: target,
             forgetting,
             linked_timer: spell.and_then(|spell| names.linked_timer(spell)),
             checks,
@@ -607,7 +617,35 @@ pub(super) fn press_gem(
         (messages, map),
         || super::invisibility::drop_before_cast(world, outbox, names, settings.0.installed_client),
         now,
-    )
+    );
+    if let Some(spell) = spell.filter(|_| sent && !forgetting) {
+        online.pressed_gem(PressedGem { gem, spell, target });
+    }
+    sent
+}
+
+/// Whom a song broken off for an item is sung at again: the target it had,
+/// whoever is chosen now. Where that one is gone, a song centred on the
+/// singer takes the singer; any other keeps it, and the session refuses it
+/// with its line.
+fn song_target(
+    world: &eq_client_core::world::ClientWorld,
+    own: u16,
+    song: PressedGem,
+    names: &super::spellbook::SpellNames,
+) -> u16 {
+    use eq_client_core::world::SpellCatalog;
+    /// The spell data's target types that need no target: the group (3 and
+    /// 41), the area around the caster (4), a Bard's area (40) and the
+    /// caster (6), as `EQEmu` names them (spdat.h).
+    const CENTRED: [u32; 5] = [3, 4, 6, 40, 41];
+    let here = world
+        .spawn(song.target)
+        .is_some_and(|spawn| world.can_see(&spawn.state));
+    let centred = names
+        .target_type(song.spell)
+        .is_some_and(|kind| CENTRED.contains(&kind));
+    if here || !centred { song.target } else { own }
 }
 
 /// Sends fresh admitted spell/posture requests; server events determine results.
@@ -622,10 +660,6 @@ pub(super) fn actions(
     bar_clicks: crate::clicks::Clicks<hotbar::Slot>,
     bindings: Res<hotbar::Bindings>,
     options: Option<Res<crate::options::OptionsState>>,
-    (script, authored): (
-        Option<Res<crate::script::Script>>,
-        Option<Res<crate::script::AuthoredInput>>,
-    ),
     definitions: (
         Res<super::spellbook::SpellNames>,
         Res<messages::Messages>,
@@ -639,7 +673,7 @@ pub(super) fn actions(
     real: crate::real_clock::RealClock,
 ) {
     use super::keys::Act;
-    if !online.world().connected() || online.world().is_dead() || !keys.focused() {
+    if !online.world().connected() || online.world().is_dead() || !keys.has_keyboard() {
         right_click.pressed.cancel();
         return;
     }
@@ -720,8 +754,7 @@ pub(super) fn actions(
     run_hotbar_command(
         bar_action,
         &liquid,
-        (&keys, &bar_clicks),
-        (script.as_deref(), authored.as_deref(), options.as_deref()),
+        options.as_deref(),
         (&mut online, &outbox, &mut chat),
     );
     let flying = flight_uses_duck(options.as_deref(), online.world());
@@ -748,12 +781,7 @@ pub(super) fn actions(
 fn run_hotbar_command(
     action: Option<hotbar::Action>,
     liquid: &crate::motion::Liquid<'_, '_>,
-    (keys, clicks): (&super::keys::Keys, &crate::clicks::Clicks<hotbar::Slot>),
-    (script, authored, options): (
-        Option<&crate::script::Script>,
-        Option<&crate::script::AuthoredInput>,
-        Option<&crate::options::OptionsState>,
-    ),
+    options: Option<&crate::options::OptionsState>,
     (online, outbox, chat): (
         &mut crate::online::OnlineState,
         &crate::outbox::Outbox,
@@ -776,23 +804,10 @@ fn run_hotbar_command(
         return;
     }
     let qol = options.map_or_else(Default::default, |options| options.options.qol);
-    let synthetic = authored.is_some_and(|input| {
-        hotbar::requested_slot(keys, clicks).is_some_and(|(_, key)| {
-            key.map_or(input.left_button, |act| {
-                keys.map.keys(act).any(|key| input.keys.contains(&key))
-            })
-        })
-    });
-    let admission = if synthetic {
-        script.and_then(super::script::Script::chat_admission)
-    } else {
-        None
-    };
-    let dispatch = outbox.for_script(admission);
     if let Some(command) = command {
-        super::chat::run_game_command(command, online, &dispatch, chat, &qol);
-    } else if admission.is_none_or(|id| online.world().session_id() == Some(id)) {
-        super::group::accept(online.world(), &dispatch);
+        super::chat::run_game_command(command, online, outbox, chat, &qol);
+    } else if outbox.current(online.world()) {
+        super::group::accept(online.world(), outbox);
     }
 }
 

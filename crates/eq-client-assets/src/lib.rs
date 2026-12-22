@@ -2,6 +2,9 @@
 
 /// Model actors in character archives.
 pub mod actors;
+mod archive;
+use archive::Archive;
+pub use archive::ArchiveError;
 mod archives;
 pub mod body;
 pub mod camera;
@@ -28,6 +31,7 @@ pub mod scale;
 pub mod sidl;
 mod skeleton;
 pub mod skills;
+mod sky_light;
 pub mod sounds;
 pub mod spells;
 pub mod strings;
@@ -35,23 +39,24 @@ pub mod strings;
 mod terrain_material_tests;
 #[cfg(any(test, feature = "testing"))]
 mod test_world;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod ui;
 pub mod xmi;
 pub mod zone_sounds;
 mod zone_source;
-pub use zone_source::{ZoneSource, zone_source};
+pub use zone_source::{
+    ComparedLines, LayoutChoice, LayoutInForce, ZoneLayout, ZoneSource, layout_on_server,
+    zone_source,
+};
 
 use graphics_packs::{GraphicsPacks, TextureIndex};
 use std::collections::HashMap;
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 use image::ImageError;
-use libeq::pfs::PfsReader;
 use libeq::wld::parser::{DrawStyle, MaterialType, RenderMethod, TextureStyle};
 use thiserror::Error;
 
@@ -132,7 +137,7 @@ pub enum MaterialMode {
     Additive,
 }
 
-/// Fixed opacity values encoded by classic WLD materials.
+/// How see-through a blended material is, beside its texture's own alpha.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum BlendOpacity {
     /// 25 percent opacity.
@@ -141,6 +146,8 @@ pub enum BlendOpacity {
     Half,
     /// 75 percent opacity.
     ThreeQuarters,
+    /// The texture's own alpha alone, as an EQG's `Alpha_` materials blend.
+    Texture,
 }
 
 /// A reusable static model loaded from `<zone>_obj.s3d`.
@@ -198,8 +205,9 @@ pub struct ZoneObject {
     pub rotation: [f32; 4],
     /// Scale along the X, Y, and Z axes.
     pub scale: [f32; 3],
-    /// The placement's own baked vertex light (WLD 0x15 -> 0x33 -> 0x32), one
-    /// per vertex of its model's mesh, as in [`ZonePrimitive::light`].
+    /// The placement's own baked vertex light (WLD 0x15 -> 0x33 -> 0x32, an
+    /// EQG's list), as in [`ZonePrimitive::light`]: one per vertex of its
+    /// model's one mesh, or of the model's primitives one after another.
     pub light: Option<Vec<[u8; 4]>>,
 }
 
@@ -216,8 +224,11 @@ pub struct ZoneAsset {
     pub terrain_materials: Vec<TerrainMaterial>,
     /// Installed WLD point lights in the zone's renderer frame.
     pub point_lights: Vec<lighting::PlacedLight>,
-    /// The installed program's day ambient table, when it holds one.
-    pub day_ambient: Option<lighting::DayAmbient>,
+    /// The installed program's day light tables, when it holds them.
+    pub day_light: Option<lighting::DayLight>,
+    /// The colours of the zone's own sky, read where [`SurfaceLight::Eqg`]
+    /// lights it.
+    pub sky_light: Option<lighting::SkyLight>,
     /// Deduplicated diffuse textures used by `primitives`.
     pub textures: Vec<ZoneTexture>,
     /// Reusable static models referenced by placed objects.
@@ -233,8 +244,28 @@ pub struct ZoneAsset {
     /// Placement colour tracks left out because they don't hold one colour
     /// per vertex of a one-mesh model.
     pub object_lights_skipped: usize,
+    /// The EQG materials drawn plain because no picture of theirs was found,
+    /// each once, with the shader and the pictures it names.
+    pub pictureless: Vec<String>,
+    /// Which of its two archives this is, for a zone installed both ways; the
+    /// default for any other.
+    pub layout: ZoneLayout,
+    /// Which of the original's effects light its surfaces.
+    pub surface_light: SurfaceLight,
     /// Solid terrain triangles independent of material visibility.
     pub collision: Vec<[[f32; 3]; 3]>,
+}
+
+/// Which of the original's effects light a zone's surfaces, and so what the
+/// light baked into them means.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SurfaceLight {
+    /// Those of the classic zones, and of a zone with no light baked into its
+    /// ground.
+    #[default]
+    Classic,
+    /// Those of an EQG whose ground has light baked into it.
+    Eqg,
 }
 
 /// Authored properties of one terrain draw call, independent of its blend mode.
@@ -244,6 +275,27 @@ pub struct TerrainMaterial {
     pub double_sided: bool,
     /// Texture fragment 0x04's complete animation, when its timing is known.
     pub animation: Option<TextureAnimation>,
+    /// What an EQG's ground blends with the draw's own texture.
+    pub blend: Option<GroundBlend>,
+    /// Whether it is an EQG's lava, which shows its glow whatever the light.
+    pub glows: bool,
+}
+
+/// Ground drawn from two pictures and shaded by a third, as the original
+/// draws an EQG's `MaxTerrain` material (`EQGraphicsDX9.dll` 0x10016ab0; its
+/// `RegionTerrain` effect): twice the coverage picture times the sum of the
+/// two pictures, each by the vertex's share of it. The draw's own texture is
+/// the first picture.
+#[derive(Clone, Debug)]
+pub struct GroundBlend {
+    /// The second picture, by the draw's own texture coordinates.
+    pub second: usize,
+    /// The picture that shades both.
+    pub coverage: usize,
+    /// What the draw's texture coordinates are multiplied by for `coverage`.
+    pub coverage_scale: f32,
+    /// Each vertex's share of the first and the second picture.
+    pub shares: Vec<[f32; 2]>,
 }
 
 /// An ordered WLD texture sequence, indexed in its containing asset's texture list.
@@ -296,9 +348,9 @@ pub enum LoadError {
         /// Operating-system error.
         source: io::Error,
     },
-    /// The S3D archive could not be parsed.
-    #[error("could not read S3D archive: {0}")]
-    Archive(#[from] libeq::pfs::Error),
+    /// An S3D or EQG archive, or a file inside it, could not be read.
+    #[error("could not read archive {0}")]
+    Archive(#[from] ArchiveError),
     /// The expected WLD file is absent from the archive.
     #[error("archive does not contain {0}")]
     MissingWorld(String),
@@ -347,8 +399,8 @@ pub(crate) fn zone_name(short_name: &str) -> Result<&str, LoadError> {
 
 /// Loads an ordinary zone from an `EverQuest` installation.
 ///
-/// Classic S3D zones are unchanged. A zone installed only as an EQG selects
-/// a bounded EQGZ1 geometry/region scene with reduced materials and no packed baked light;
+/// Reads the default [`ZoneLayout`]. Classic S3D zones are unchanged. A zone
+/// installed only as an EQG selects a bounded EQGZ1 geometry/region scene with reduced materials and no packed baked light;
 /// this is not complete original graphics support. See [`zone_source()`].
 ///
 /// # Errors
@@ -356,7 +408,7 @@ pub(crate) fn zone_name(short_name: &str) -> Result<&str, LoadError> {
 /// Returns [`LoadError`] when the name is unsafe, files are missing or
 /// unreadable, or an archive, world, or texture cannot be decoded.
 pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
-    load_zone_with_graphics(eq_directory, short_name, &[])
+    load_zone_with_graphics(eq_directory, short_name, ZoneLayout::default(), &[])
 }
 
 /// Loads an ordinary zone with texture packs ordered from lowest to highest priority.
@@ -368,17 +420,20 @@ pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, Loa
 pub fn load_zone_with_graphics(
     eq_directory: &Path,
     short_name: &str,
+    layout: ZoneLayout,
     ids: &[String],
 ) -> Result<ZoneAsset, LoadError> {
     let short_name = zone_name(short_name)?;
     let packs = GraphicsPacks::open(eq_directory, ids).map_err(LoadError::GraphicsPack)?;
-    read_zone(eq_directory, short_name, Textures::Realize, &packs)
+    let archive = (short_name, layout);
+    read_zone(eq_directory, archive, Textures::Realize, &packs)
 }
 
 /// Loads a zone's solids alone: its collision, its regions and its placed
 /// objects with their models' collision, the same as [`load_zone`] gives
 /// them, but with no drawn geometry and no texture decoded. For building the
-/// navigation mesh, where the textures would be most of the time.
+/// navigation mesh, where the textures would be most of the time. Reads the
+/// default [`ZoneLayout`].
 ///
 /// # Errors
 ///
@@ -387,7 +442,7 @@ pub fn load_zone_collision(eq_directory: &Path, short_name: &str) -> Result<Zone
     let short_name = zone_name(short_name)?;
     read_zone(
         eq_directory,
-        short_name,
+        (short_name, ZoneLayout::default()),
         Textures::Skip,
         &GraphicsPacks::default(),
     )
@@ -402,9 +457,10 @@ pub fn load_zone_collision(eq_directory: &Path, short_name: &str) -> Result<Zone
 pub fn load_zone_regions(
     eq_directory: &Path,
     short_name: &str,
+    layout: ZoneLayout,
 ) -> Result<regions::ZoneRegions, LoadError> {
     let short_name = zone_name(short_name)?;
-    if zone_source(eq_directory, short_name)?.is_eqg() {
+    if zone_source(eq_directory, short_name, layout)?.is_eqg() {
         return Ok(eqg::load_ordinary(
             eq_directory,
             short_name,
@@ -418,7 +474,7 @@ pub fn load_zone_regions(
 
 /// The regions of the zone an open archive holds.
 fn read_zone_regions(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     short_name: &str,
 ) -> Result<regions::ZoneRegions, LoadError> {
     let (name, bytes) = zone_world(archive, short_name)?;
@@ -434,34 +490,21 @@ enum Textures {
 }
 
 /// Opens a zone's own archive.
-fn open_zone(eq_directory: &Path, short_name: &str) -> Result<PfsReader<File>, LoadError> {
-    let archive_path = archives::path(eq_directory, archives::zone(short_name));
-    let file = File::open(&archive_path).map_err(|source| LoadError::OpenArchive {
-        path: archive_path,
-        source,
-    })?;
-    Ok(PfsReader::open(file)?)
+fn open_zone(eq_directory: &Path, short_name: &str) -> Result<Archive, LoadError> {
+    Archive::open(&archives::path(eq_directory, archives::zone(short_name)))
 }
 
 /// Opens the archive of a zone's objects, or None for a zone that has none.
-fn open_zone_objects(
-    eq_directory: &Path,
-    short_name: &str,
-) -> Result<Option<PfsReader<File>>, LoadError> {
-    let archive_path = archives::path(eq_directory, &archives::zone_objects(short_name));
-    match File::open(&archive_path) {
-        Ok(file) => Ok(Some(PfsReader::open(file)?)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(LoadError::OpenArchive {
-            path: archive_path,
-            source,
-        }),
-    }
+fn open_zone_objects(eq_directory: &Path, short_name: &str) -> Result<Option<Archive>, LoadError> {
+    Archive::open_installed(&archives::path(
+        eq_directory,
+        &archives::zone_objects(short_name),
+    ))
 }
 
 /// The name and bytes of the world file a zone's archive holds.
 fn zone_world(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     short_name: &str,
 ) -> Result<(String, Vec<u8>), LoadError> {
     let world_name = format!("{short_name}.wld");
@@ -473,18 +516,21 @@ fn zone_world(
 
 fn read_zone(
     eq_directory: &Path,
-    short_name: &str,
+    (short_name, layout): (&str, ZoneLayout),
     textures_read: Textures,
     packs: &GraphicsPacks,
 ) -> Result<ZoneAsset, LoadError> {
-    if zone_source(eq_directory, short_name)?.is_eqg() {
-        return eqg::load_ordinary(eq_directory, short_name, textures_read, packs);
+    let source = zone_source(eq_directory, short_name, layout)?;
+    if source.is_eqg() {
+        let mut zone = eqg::load_ordinary(eq_directory, short_name, textures_read, packs)?;
+        zone.layout = source.layout();
+        return Ok(zone);
     }
     let mut archive = open_zone(eq_directory, short_name)?;
     let objects = || open_zone_objects(eq_directory, short_name);
     let mut zone = read_open_zone(&mut archive, objects, short_name, textures_read, packs)?;
     if textures_read == Textures::Realize {
-        zone.day_ambient = lighting::day_ambient(eq_directory);
+        zone.day_light = lighting::day_light(eq_directory);
     }
     Ok(zone)
 }
@@ -493,8 +539,8 @@ fn read_zone(
 /// objects, once the zone's own files are read. The day's ambient light
 /// is not in either archive and is left unset.
 fn read_open_zone<O: io::Read + io::Seek>(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
-    objects: impl FnOnce() -> Result<Option<PfsReader<O>>, LoadError>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
+    objects: impl FnOnce() -> Result<Option<Archive<O>>, LoadError>,
     short_name: &str,
     textures_read: Textures,
     packs: &GraphicsPacks,
@@ -570,13 +616,17 @@ fn read_open_zone<O: io::Read + io::Seek>(
         primitives,
         terrain_materials,
         point_lights,
-        day_ambient: None,
+        day_light: None,
+        sky_light: None,
         textures,
         models,
         objects,
         objects_unplaced: report.unplaced,
         object_skins_skipped: report.skins_skipped,
         object_lights_skipped: report.lights_skipped,
+        pictureless: Vec::new(),
+        layout: ZoneLayout::default(),
+        surface_light: SurfaceLight::default(),
         collision,
     })
 }
@@ -588,7 +638,7 @@ fn authored_material(
     doc: &libeq::wld::parser::WldDoc,
     name: Option<&str>,
     reference: Option<i32>,
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     textures: &mut Vec<ZoneTexture>,
     texture_indices: &mut TextureIndex,
 ) -> Result<TerrainMaterial, LoadError> {
@@ -596,6 +646,8 @@ fn authored_material(
         // Keep the previous rendering when the source material cannot be found.
         double_sided: true,
         animation: None,
+        blend: None,
+        glows: false,
     };
     let Some(material) = material_definition(doc, name, reference) else {
         return Ok(result);
@@ -775,7 +827,7 @@ fn wld_document(bytes: &[u8], name: &str) -> Result<libeq::wld::parser::WldDoc, 
 }
 
 fn load_object_placements(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
 ) -> Result<Vec<ObjectPlacement>, LoadError> {
     let Some(bytes) = archive.get("objects.wld")? else {
         return Ok(Vec::new());
@@ -819,7 +871,7 @@ struct ObjectReport {
 /// The zone's object models and the placements that use them, and what the
 /// archive couldn't place. A zone with no archive of objects places none.
 fn load_object_models(
-    archive: Option<PfsReader<impl io::Read + io::Seek>>,
+    archive: Option<Archive<impl io::Read + io::Seek>>,
     short_name: &str,
     placements: Vec<ObjectPlacement>,
     textures_read: Textures,
@@ -959,7 +1011,7 @@ fn realize_object(
     doc: &libeq::wld::parser::WldDoc,
     staged: Vec<StagedPrimitive>,
     textures_read: Textures,
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     textures: &mut Vec<ZoneTexture>,
     texture_indices: &mut TextureIndex,
 ) -> Result<Option<RealizedObject>, LoadError> {
@@ -1251,7 +1303,7 @@ impl StagedPrimitive {
     /// primitive in the renderer's frame.
     fn realize(
         self,
-        archive: &mut PfsReader<impl io::Read + io::Seek>,
+        archive: &mut Archive<impl io::Read + io::Seek>,
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut TextureIndex,
     ) -> Result<ZonePrimitive, LoadError> {
@@ -1455,8 +1507,8 @@ fn object_solid_faces(mesh: &libeq::wld::Mesh<'_>) -> Vec<u32> {
 /// to 0x10192400. One step is still inferred: a placement with an LOD list
 /// forwards (0x1004e3e0) to its current model's slot +0x9c, taken to be the
 /// same wrapper. The engine's ray tests see every face of such a mesh; this
-/// client's camera shares the walking world and passes through them too, a
-/// labelled departure. Zone terrain, boats and EQG models are unchanged
+/// client's camera shares the walking world and passes through them too
+/// (labelled departure `camera-through-no-hit`). Zone terrain, boats and EQG models are unchanged
 /// (the EQG loader sets no switch).
 fn no_hit(raw: &libeq::wld::parser::DmSpriteDef2) -> bool {
     raw.flags & 0x1_0000 == 0
@@ -1535,7 +1587,7 @@ fn nonzero_scale(value: f32) -> f32 {
 /// up, and Luclin's own `.dds` textures likewise. So any DDS content is
 /// turned top to bottom here, whatever its name.
 fn load_texture(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     name: &str,
     textures: &mut Vec<ZoneTexture>,
     indices: &mut TextureIndex,
@@ -1546,7 +1598,7 @@ fn load_texture(
 /// Reads a texture with its rows as the file stores them, DDS included (EQG
 /// models, whose coordinates aren't WLD's).
 fn load_texture_as_stored(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     name: &str,
     textures: &mut Vec<ZoneTexture>,
     indices: &mut TextureIndex,
@@ -1555,7 +1607,7 @@ fn load_texture_as_stored(
 }
 
 fn load_texture_rows(
-    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    archive: &mut Archive<impl io::Read + io::Seek>,
     name: &str,
     textures: &mut Vec<ZoneTexture>,
     indices: &mut TextureIndex,

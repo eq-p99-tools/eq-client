@@ -1,5 +1,5 @@
 //! One owner of queued inventory projections over the ordered worker replica.
-use super::{Changes, ClientWorld, Reply};
+use super::{Changes, ClientWorld, Ignored, Reply};
 use crate::inventory::{
     Inventory, InventoryActor, InventoryMove, InventoryUpdate, MoveRules, MoveSequence,
 };
@@ -17,7 +17,6 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Moves {
-    rules: Option<MoveRules>,
     next_id: u64,
     pending: VecDeque<Pending>,
     pub(super) projected: Option<Inventory>,
@@ -31,7 +30,6 @@ impl Moves {
     pub(super) fn clear(&mut self) {
         *self = Self {
             next_id: self.next_id,
-            rules: self.rules,
             ..Self::default()
         };
     }
@@ -51,20 +49,6 @@ impl ClientWorld {
     pub fn prepare_cursor_drop(&self) -> Result<Stamped<crate::inventory::InventoryDrop>> {
         let request = self.cursor_drop_candidate()?;
         self.check_cursor_drop(&request)?;
-        Ok(request)
-    }
-
-    /// Current eligible input candidate for ordinary excluded-type world input.
-    /// It is not submission authority; [`Self::check_cursor_drop`] keeps its
-    /// additional historical cursor-basis check.
-    ///
-    /// # Errors
-    /// Refuses the same admission, actor, current item, quantity, queue and
-    /// weight/coin gates as a drop, without its extra historical basis.
-    pub fn prepare_cursor_drop_input(&self) -> Result<Stamped<crate::inventory::InventoryDrop>> {
-        let request = self.cursor_drop_candidate()?;
-        self.check_cursor_drop_context(&request)?;
-        self.inventory().check_ground_drop_input(&request.command)?;
         Ok(request)
     }
 
@@ -170,22 +154,16 @@ impl ClientWorld {
             "Finish the pending inventory move first"
         );
         let rules = self
-            .inventory_moves
-            .rules
+            .move_rules()
             .context("Inventory policy is unavailable")?;
         self.inventory().plan_destroy(rules, &request.command)?;
         Ok(())
     }
 
-    /// Configures host placement from the network producer's inventory policy.
-    /// Missing policy refuses moves; the installed generation is not a fallback.
-    /// A changed policy discards the overlay while outstanding results drain.
-    pub fn plan_inventory_as(&mut self, rules: Option<MoveRules>) {
-        if self.inventory_moves.rules != rules {
-            self.inventory_moves.interrupt();
-            self.inventory_moves.rules = rules;
-            self.held_models = super::held_models::HeldModels::default();
-        }
+    /// Where the server lets items go. Without rules, moves are refused; the
+    /// installed generation is not a fallback.
+    fn move_rules(&self) -> Option<MoveRules> {
+        self.rules()?.inventory_moves.value
     }
 
     /// Whether local move results remain outstanding. This is a prerequisite
@@ -222,8 +200,7 @@ impl ClientWorld {
         );
         let before = self.offering();
         let rules = self
-            .inventory_moves
-            .rules
+            .move_rules()
             .context("Inventory placement policy is unavailable")?;
         let update = self
             .inventory()
@@ -276,7 +253,7 @@ impl ClientWorld {
             || (sequence.is_none() && !drop_submission && !self.connected)
             || error.is_some() == update.is_some()
         {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
             return;
         }
         if let Some(
@@ -285,7 +262,7 @@ impl ClientWorld {
         ) = update
             && projection.revision != revision
         {
-            changes.ignored = true;
+            changes.ignore(Ignored::Unexpected);
             return;
         }
         let before = self.offering();
@@ -298,11 +275,11 @@ impl ClientWorld {
         }
         if let Some(sequence) = sequence {
             let Some(pending) = self.inventory_moves.pending.front() else {
-                changes.ignored = true;
+                changes.ignore(Ignored::Unexpected);
                 return;
             };
             if pending.sequence != sequence || pending.revision != revision {
-                changes.ignored = true;
+                changes.ignore(Ignored::Unexpected);
                 return;
             }
             let matches = error.is_none()
@@ -321,7 +298,11 @@ impl ClientWorld {
             || sequence.is_none_or(|sequence| sequence.after.is_none());
         self.inventory_moves.refused |= error.is_some();
         if apply && let Some(update) = update {
-            if self.inventory_moves.rules == Some(MoveRules::EqEmu) && self.in_world() {
+            if self
+                .rules()
+                .is_some_and(|rules| rules.held_item_look.value.at_once())
+                && self.in_world()
+            {
                 self.held_models.submitted(&self.inventory, update);
             }
             self.inventory.apply(update.clone());

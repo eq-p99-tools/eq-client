@@ -77,7 +77,7 @@ fn forced_launch_choices_never_leak_into_shared_or_character_files() {
     for (index, fix) in forced.iter().enumerate() {
         saved.qol.set(*fix, index % 2 == 0);
     }
-    std::fs::write(directory.join(SHARED), saved.text()).unwrap();
+    std::fs::write(directory.join("options.txt"), saved.text()).unwrap();
     let mut app = app(&directory);
     app.insert_resource(OptionsState::new(&Options::default()).forcing(&forced));
     app.update();
@@ -97,7 +97,7 @@ fn forced_launch_choices_never_leak_into_shared_or_character_files() {
         app.update();
         let path = directory.join(format!("options-ExampleWorld-{name}.txt"));
         let read = Options::read(&std::fs::read_to_string(&path).unwrap(), Options::default());
-        assert_eq!(read.qol, saved.qol);
+        assert_eq!(read.qol, saved.qol.without_dangerous());
         assert!(!read.wheel_zoom);
         assert_eq!(read.combat_text_incoming[2], 77);
         let mut restarted = self::app(&directory);
@@ -108,14 +108,58 @@ fn forced_launch_choices_never_leak_into_shared_or_character_files() {
     }
     assert_eq!(
         Options::read(
-            &std::fs::read_to_string(directory.join(SHARED)).unwrap(),
+            &std::fs::read_to_string(directory.join("options.txt")).unwrap(),
             Options::default()
         )
         .qol,
         saved.qol
     );
-    std::fs::remove_file(directory.join(SHARED)).unwrap();
+    std::fs::remove_file(directory.join("options.txt")).unwrap();
     std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn a_new_character_takes_over_the_shared_options_but_no_dangerous_choice() {
+    use eq_client_core::{options::Level, qol::Fix};
+    let directory = crate::profile_files::Scratch::new();
+    let mut shared = Options::default();
+    for fix in Fix::settings() {
+        shared.qol.set(fix, true);
+    }
+    shared.set_level(Level::RunSpeed, 120);
+    let text = shared.text() + "later_dangerous_choice = true\n";
+    std::fs::write(directory.0.join("options.txt"), &text).unwrap();
+    // One who chose these before keeps them all.
+    let own = directory.0.join("options-ExampleWorld-Example.txt");
+    std::fs::write(&own, &text).unwrap();
+    let mut app = app(&directory.0);
+    // At the login screen, where nobody plays yet, the shared ones hold.
+    app.update();
+    assert_eq!(app.world().resource::<OptionsState>().options, shared);
+    let safe = Options {
+        qol: shared.qol.without_dangerous(),
+        ..shared
+    };
+    assert_ne!(safe, shared);
+    for (session, name, expected) in [(1, "Example", shared), (2, "Another", safe)] {
+        enter(&mut app, session, name);
+        let profile = crate::profile_files::playing(app.world().resource::<OnlineState>().world());
+        let state = app.world().resource::<OptionsState>();
+        assert_eq!(state.of(profile.as_ref()), expected, "{name} before");
+        app.update();
+        let mut state = app.world_mut().resource_mut::<OptionsState>();
+        assert_eq!(state.options, expected, "{name}");
+        state.options.invert_y = !state.options.invert_y;
+        app.update();
+        let file = directory.0.join(format!("options-ExampleWorld-{name}.txt"));
+        let saved = std::fs::read_to_string(file).unwrap();
+        assert_eq!(saved.contains("later_dangerous_choice"), expected == shared);
+        let read = Options::read(&saved, Options::default());
+        assert_eq!(read.qol, expected.qol, "{name} saved");
+    }
+    // The shared file itself is nobody's to change by entering.
+    let after = std::fs::read_to_string(directory.0.join("options.txt")).unwrap();
+    assert_eq!(after, text);
 }
 
 #[test]
@@ -340,7 +384,7 @@ fn meal_admission(app: &mut App, session_id: u64, meals: bool) {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -365,7 +409,7 @@ fn meal_preferences_wait_for_support_and_survive_admission_changes() {
     }
     assert!(rx.try_recv().is_err());
     let state = app.world().resource::<OptionsState>();
-    assert_eq!(state.told(), None);
+    assert_eq!(state.told_auto_eat(), None);
     assert_eq!(state.options.text(), saved);
     assert_eq!(
         Options::read(&saved, Options::default()).auto_eat(),
@@ -410,7 +454,7 @@ fn a_full_queue_retries_the_current_meal_preference() {
         })),
     ));
     app.update();
-    assert_eq!(app.world().resource::<OptionsState>().told(), None);
+    assert_eq!(app.world().resource::<OptionsState>().told_auto_eat(), None);
     rx.try_recv().unwrap();
     app.update();
     assert_eq!(meal(&rx), (4, AutoEat::Plain));
@@ -602,7 +646,7 @@ fn the_filters_note_says_when_a_change_reaches_this_server() {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -626,7 +670,7 @@ fn automatic_trade_entry_uses_only_the_reported_worlds_profile() {
         character: "Tester".into(),
     };
     std::fs::write(
-        directory.join(super::file_name(Some(&profile))),
+        directory.join(super::FILES.file(Some(&profile)).unwrap()),
         "player_trade = no_one\n",
     )
     .unwrap();
@@ -715,7 +759,7 @@ fn a_setting_for_what_the_session_does_not_offer_stays_as_it_is() {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -899,7 +943,7 @@ fn saved_rich_lighting_and_the_script_report_agree_across_profiles_and_forcing()
     use eq_client_core::qol::Fix;
 
     let directory = crate::profile_files::Scratch::new();
-    let shared = directory.0.join(SHARED);
+    let shared = directory.0.join("options.txt");
     let personal = directory.0.join("options-ExampleWorld-Example.txt");
     let off = "rich_lighting=false\nscene_shadows=true\n";
     std::fs::write(&shared, off).unwrap();
@@ -955,4 +999,30 @@ fn saved_rich_lighting_and_the_script_report_agree_across_profiles_and_forcing()
     enter(&mut restarted, 3, "Example");
     restarted.update();
     check(&restarted, false);
+}
+
+#[test]
+fn an_unreadable_options_file_survives_edits_and_a_newer_clients_lines_stay() {
+    let directory = crate::profile_files::Scratch::new();
+    let mine = directory.0.join("options-ExampleWorld-Example.txt");
+    // One byte a text editor saved in an old code page.
+    let unreadable = b"# eq-client options v1\nsound = false\nchannel_autojoin = caf\xe9\n";
+    std::fs::write(&mine, unreadable).unwrap();
+    let theirs = directory.0.join("options-ExampleWorld-Another.txt");
+    let newer = "# eq-client options v1\nfuture_option = 3\nstand_when_hit = false\n";
+    std::fs::write(&theirs, newer).unwrap();
+    let mut app = app(&directory.0);
+    for (session, name) in [(1, "Example"), (2, "Another"), (3, "Example")] {
+        enter(&mut app, session, name);
+        app.update();
+        let mut state = app.world_mut().resource_mut::<OptionsState>();
+        state.options.invert_y = !state.options.invert_y;
+        app.update();
+    }
+    assert_eq!(std::fs::read(&mine).unwrap(), unreadable);
+    let saved = std::fs::read_to_string(&theirs).unwrap();
+    assert!(saved.starts_with("# eq-client options v1\nfuture_option = 3\n"));
+    assert!(saved.contains("\ninvert_y = true\n"));
+    // A former key was read into its present one and must not come back.
+    assert!(!saved.contains("stand_when_hit = "), "{saved}");
 }

@@ -11,7 +11,7 @@ use eq_client_assets::regions::ZoneRegions;
 use eq_client_core::world::Reset;
 
 use eq_client_world::staged::{Staged, Stages};
-pub(super) use eq_client_world::zone::{Entry, PreparedEntry, Preparing, placement};
+pub(super) use eq_client_world::zone::{Entry, PreparedEntry, Preparing, layout, placement};
 
 /// What a zone's entry spawns: its scene, the player and the HUD.
 type Roots = Or<(With<SceneEntity>, With<HudText>, With<hud::HudRoot>)>;
@@ -116,6 +116,7 @@ impl Scene<'_, '_> {
     ) -> Entity {
         let PreparedEntry {
             zone_name,
+            layout,
             regions: zone_regions,
             bounds: _,
             scene,
@@ -154,7 +155,7 @@ impl Scene<'_, '_> {
                 .as_ref()
                 .map_or_else(Default::default, |settings| settings.0.installed_client);
             mesh.start(
-                &zone_name,
+                (&zone_name, layout),
                 triangles,
                 world,
                 directory,

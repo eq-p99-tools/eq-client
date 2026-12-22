@@ -1,5 +1,6 @@
 use super::*;
 use crate::keys::Holder;
+use bevy::window::PrimaryWindow;
 
 #[test]
 fn titanium_window_keys_control_hud_visibility_and_open_floating_windows() {
@@ -242,7 +243,7 @@ fn the_map_opens_without_a_server_capability() {
             zone: "qeytoqrg".into(),
             player: Box::new(crate::online::testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );

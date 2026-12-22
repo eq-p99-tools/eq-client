@@ -3,6 +3,22 @@
 `[R]` identifies a static program read. `[I]` identifies an inference or
 offline comparison. Offline results do not establish live compatibility.
 
+## Which physics moves the player
+
+The swim frame, the surface run and the ground frame each follow the program's
+own motion. The ordinary path takes every frame that none of them may.
+`State` in `crates/eq-client-core/src/movement/physics.rs` is the one table of
+which state (stunned, on a lift, jumping and so on) rules out which of them. A
+new state is a new row there.
+
+The renderer's debug log says what moves the player and why, whenever that
+changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.
+
+Window focus does not matter to any of this, and nothing may change when it is
+lost except obvious cues that ask for attention. While a text field has the
+keyboard the movement keys are not read, but autorun, a follow, a fall and a
+swimmer's drift go on by the same physics.
+
 ## 6.670 — ordinary forward run and release glide
 
 [R] Titanium samples input before its motion step. On release it clears
@@ -260,13 +276,15 @@ The two false frame-event flags are not enough to identify a numeric tail: a gen
 
 Dry surface frames also require the same authored water-region identity directly beneath the origin, not just the same WT/W2/W3 kind. The original immutable BSP provider must prove that uninterrupted vertical column at the frame's start and end, and the original solid query must find no obstruction before the water. Another pool, a route, unknown data or an unsupported provider declines the entire interval to ordinary movement. The original terrain domain bounds the query; no water height or maximum surface height is guessed.
 
+The run keeps the swimmer's body until it ends, also while the origin is dry. The program has one body in and out of the water; ours has the swimmer's capsule and the walker's sphere, which differ in height. Taking the sphere at every dry start changed the run's context, so about every other request fell back to the ordinary path and lost a third or more of the forward travel at 5 to 52 degrees up. `Selected::frame` is the one place that chooses the body.
+
 Planning runs on a clone. A queued request does not commit the clock. Only its exact local movement result can commit it once; duplicate and stale results do not. Refusal, correction, zoning, changed context and ineligible or idle input invalidate continuation ownership. A late accepted queued move may transfer its raw velocity once to ordinary movement, without resuming the old continuation or integrating an idle gap. No server acknowledgment is inferred from local acceptance.
 
 Wet handback transfers the actual velocity/phase object unchanged. With the same outer call partition, the next ordinary result is exact; different outer partitions retain the existing clock's accumulation window. Dry handback uses the existing full water-exit carry without an extra update and preserves the highest original-owner feet point since the last wet frame, so a later fall does not lose its peak. Required handbacks are immediate. The ordinary airborne controller's grouped clock remains unchanged (6.666); its steep-exit diagnostic is separate from any distance added by a seam.
 
 The renderer follows accepted endpoints with its existing playback. It adds no submitted preview or release catch-up travel for the continuation. The existing character picker retains an already-playing swim/tread while the drawn origin is dry and the soles remain wet. Camera orientation is unchanged.
 
-Stutter remains on ordinary fallback paths: idle or cancelled input, follow/route movement, jump or bank/shoreline interactions, carriers/lifts, focus or posture changes, stun, pending server placement, flight, conflicting movement departures, missing native calibration, unknown phase, an uncompleted ordinary entry clamp, changing geometry, unsupported or mutable region providers, other liquid kinds, zone lines, unknown regions, floor/support/contact and shortened/tiny physical moves. An interval outside zero to 250 ms also declines. Ordinary direction or pitch changes do not invalidate the clock: the existing API applies the changed input at its next full-frame update. A fallback does not retry the same request under a second mode or increase a movement budget. Ordinary jumps/falls keep their current controller.
+Stutter remains on ordinary fallback paths: idle or cancelled input, follow/route movement, jump or bank/shoreline interactions, carriers/lifts, posture changes, stun, pending server placement, flight, conflicting movement departures, missing native calibration, unknown phase, an uncompleted ordinary entry clamp, changing geometry, unsupported or mutable region providers, other liquid kinds, zone lines, unknown regions, floor/support/contact and shortened/tiny physical moves. An interval outside zero to 250 ms also declines. Ordinary direction or pitch changes do not invalidate the clock: the existing API applies the changed input at its next full-frame update. A fallback does not retry the same request under a second mode or increase a movement budget. Ordinary jumps/falls keep their current controller.
 
 The exact fixed-60 no-contact reference and a whole-millisecond 60 FPS reference are different. For forward input 1.7, start 0.1 below the surface at rest, 15 degrees up, no animation clear and ten matched seconds: fixed 60 gives about 91.508 forward units; the 17/17/16 ms trace gives about 92.435. The client model is about one percent lower in that comparison. A practical outcome band is reported separately; it never changes validation limits or licenses unexplained excess.
 

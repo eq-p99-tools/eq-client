@@ -85,7 +85,7 @@ pub(super) fn refresh(
                 prepared.collision_definition(),
                 code,
                 crate::motion::body_model::identity(world)?,
-                (client, world.classic_model_scale_flag()),
+                client,
             )
         });
         if let Some(source) = source {

@@ -85,11 +85,7 @@ fn explicit_key_hold_spans_wait_and_world_rmb_look_until_key_up() {
         Path::new("."),
     )
     .unwrap();
-    app.insert_resource(
-        Script::from_program(program)
-            .offline_preview(true)
-            .input_mode(InputMode::Background),
-    );
+    app.insert_resource(Script::from_program(program).offline_preview(true));
     let mut saw_look = false;
     let mut saw_wait_after_look = false;
     for ms in (0..=400).step_by(10) {
@@ -366,6 +362,31 @@ fn native_motion_reclaims_only_a_focused_client_world_gesture() {
 }
 
 #[test]
+fn a_scripts_look_turns_as_far_when_another_window_comes_to_the_front() {
+    let turned = [false, true].map(|leave| {
+        let (mut app, window, camera) = fixture(vec![look(200)]);
+        set_focus(&mut app, window, true);
+        let mut looking = 0;
+        for ms in (0..=800).step_by(10) {
+            frame(&mut app, ms);
+            looking += u8::from(app.world().resource::<MouseLook>().held);
+            if leave && looking == 5 {
+                crate::keys::testing::lose_window(&mut app);
+            }
+        }
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+        released(&app);
+        let camera = app.world().get::<crate::OrbitCamera>(camera).unwrap();
+        (camera.yaw, camera.pitch, looking)
+    });
+    assert!(turned[0].0 != 0.0 && turned[0].2 > 5, "{turned:?}");
+    assert_eq!(turned[0], turned[1]);
+}
+
+#[test]
 fn native_right_press_survives_script_look_cancellation() {
     let (mut app, window, _) = fixture(vec![look(1000)]);
     frame(&mut app, 0);
@@ -433,27 +454,20 @@ fn a_gesture_binds_its_own_admission_and_releases_on_transfer_or_session_end() {
 }
 
 #[test]
-fn fully_covered_world_and_attended_gestures_are_refused() {
-    for covered in [false, true] {
-        let (mut app, _, _) = fixture(vec![look(1000)]);
-        if covered {
-            app.world_mut().spawn((
-                crate::windows::Frame::default(),
-                ComputedNode {
-                    size: Vec2::splat(100_000.0),
-                    ..default()
-                },
-                UiGlobalTransform::default(),
-            ));
-        } else {
-            let mut script = app.world_mut().resource_mut::<Script>();
-            script.input_mode = InputMode::Attended;
-        }
-        frame(&mut app, 0);
-        frame(&mut app, 10);
-        assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
-        released(&app);
-    }
+fn gestures_in_a_fully_covered_world_are_refused() {
+    let (mut app, _, _) = fixture(vec![look(1000)]);
+    app.world_mut().spawn((
+        crate::windows::Frame::default(),
+        ComputedNode {
+            size: Vec2::splat(100_000.0),
+            ..default()
+        },
+        UiGlobalTransform::default(),
+    ));
+    frame(&mut app, 0);
+    frame(&mut app, 10);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+    released(&app);
 }
 
 #[test]
@@ -502,4 +516,128 @@ fn received_admission_change_withdraws_a_same_frame_gesture_before_camera_input(
         "chase"
     );
     released(&app);
+}
+
+#[test]
+fn a_scripts_look_and_wheel_in_the_world_leave_the_lists_alone() {
+    use crate::windows::pointer::{TakesWheel, register, wheel};
+    let turned = |steps: Vec<Step>| {
+        let active = !steps.is_empty();
+        let (mut app, window, camera) = fixture(steps);
+        register(&mut app);
+        let list = app
+            .world_mut()
+            .spawn((
+                TakesWheel,
+                Node {
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                ComputedNode {
+                    size: Vec2::splat(100.0),
+                    content_size: Vec2::new(100.0, 300.0),
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+                UiGlobalTransform::from_translation(Vec2::new(440.0, 360.0)),
+                bevy::ui::ComputedStackIndex(1),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        // The player's pointer is on the list. A turn seen before the script's
+        // frame would end its hold on the input, so this one comes after it.
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+        app.add_systems(
+            Update,
+            (move |mut wheels: MessageWriter<bevy::input::mouse::MouseWheel>| {
+                wheels.write(bevy::input::mouse::MouseWheel {
+                    unit: bevy::input::mouse::MouseScrollUnit::Line,
+                    phase: bevy::input::touch::TouchPhase::Moved,
+                    x: 0.0,
+                    y: -3.0,
+                    window,
+                });
+            })
+            .before(wheel)
+            .in_set(crate::Stage::Typing),
+        );
+        frame(&mut app, 0);
+        assert_eq!(app.world().resource::<WorldInput>().active, active);
+        (
+            app.world().get::<ScrollPosition>(list).unwrap().y,
+            app.world()
+                .get::<crate::OrbitCamera>(camera)
+                .unwrap()
+                .radius,
+        )
+    };
+    let (scrolled, radius) = turned(Vec::new());
+    assert_eq!(scrolled, 72.0);
+    assert_eq!(turned(vec![look(100)]), (0.0, radius));
+    // The script's own wheel zooms, whatever is under the player's pointer.
+    let (scrolled, zoomed) = turned(vec![Step::WorldWheel(-2.0)]);
+    assert_eq!(scrolled, 0.0);
+    assert!(zoomed > radius, "{zoomed} from {radius}");
+}
+
+#[test]
+fn a_scripts_look_turns_the_free_camera_and_its_wheel_is_refused_there() {
+    for (step, expected) in [
+        (look(100), Phase::Completed),
+        (Step::WorldWheel(1.0), Phase::Failed),
+    ] {
+        let looks = matches!(step, Step::WorldLook { .. });
+        let (mut app, _, camera) = fixture(vec![step]);
+        app.add_systems(
+            Update,
+            crate::camera::fly_camera.in_set(crate::Stage::Present),
+        );
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(crate::camera::FreeCamera::default());
+        let turned = |app: &App| app.world().get::<Transform>(camera).unwrap().rotation;
+        let before = turned(&app);
+        for ms in (0..=500).step_by(10) {
+            frame(&mut app, ms);
+        }
+        assert_eq!(app.world().resource::<RunStatus>().phase(), expected);
+        assert_eq!(turned(&app) != before, looks);
+        released(&app);
+    }
+}
+
+/// The same condition as `a_scripts_input_never_touches_the_players_cursor_or_focus`,
+/// for the wheel and the look.
+#[test]
+fn a_scripts_wheel_and_look_leave_the_players_cursor_and_focus_alone() {
+    use super::background_pointer::{WindowChanges, count_window_changes};
+    for focused in [false, true] {
+        let (mut app, window, camera) = fixture(vec![Step::WorldWheel(-2.0), look(100)]);
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+        if focused {
+            set_focus(&mut app, window, true);
+        }
+        app.init_resource::<WindowChanges>()
+            .add_systems(Last, count_window_changes);
+        frame(&mut app, 0);
+        app.world_mut().resource_mut::<WindowChanges>().0 = 0;
+        for ms in (10..=1_000).step_by(10) {
+            frame(&mut app, ms);
+        }
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+        assert_ne!(
+            app.world().get::<crate::OrbitCamera>(camera).unwrap().yaw,
+            0.0
+        );
+        assert_eq!(app.world().resource::<WindowChanges>().0, 0);
+    }
 }

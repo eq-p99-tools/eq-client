@@ -372,8 +372,7 @@ pub(crate) fn input(
         Query<(&WindowId, &Frame)>,
         Option<Res<crate::hud::messages::Messages>>,
     ),
-    (keys, clicks, closes): (
-        crate::keys::Keys,
+    (clicks, closes): (
         crate::clicks::Clicks<Action>,
         crate::clicks::Clicks<crate::skinned::Closes>,
     ),
@@ -386,7 +385,7 @@ pub(crate) fn input(
         && frames
             .iter()
             .any(|(id, frame)| *id == WindowId::Spellbook && !frame.minimized());
-    let clicked = (open && keys.window_focused())
+    let clicked = open
         .then(|| clicks.iter().copied().find(|action| action.enabled(&sets)))
         .flatten();
     // A set already being applied is the program's busy state, where
@@ -441,7 +440,7 @@ pub(crate) fn input(
     }
     if std::mem::take(&mut sets.panel.typed) {
         // The same start, and so the same refusals, as the Apply button.
-        if let Err(error) = start(&mut sets, world, &outbox, real.now()) {
+        if let Err(error) = start(&mut sets, world, &outbox) {
             chat.refuse(error.to_string());
             sets.status = error.to_string();
         }
@@ -468,7 +467,7 @@ pub(crate) fn input(
                 .unwrap_or_else(str::to_owned),
             Action::Rename => sets.rename(real.now()).unwrap_or_else(str::to_owned),
             Action::Delete => sets.delete(confirm, real.now()),
-            Action::Apply => match start(&mut sets, world, &outbox, real.now()) {
+            Action::Apply => match start(&mut sets, world, &outbox) {
                 Ok(()) => String::new(),
                 Err(error) => error.to_string(),
             },
@@ -482,12 +481,11 @@ fn start(
     sets: &mut Sets,
     world: &eq_client_core::world::ClientWorld,
     outbox: &Outbox,
-    now: Instant,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
     let selected = sets.panel.selected.as_ref().context("Choose a spell set")?;
     let target = *sets.saved.get(selected).context("Choose a spell set")?;
-    sets.active = Some(Apply::start(selected.clone(), target, world, outbox, now)?);
+    sets.active = Some(Apply::start(selected.clone(), target, world, outbox)?);
     Ok(())
 }
 
@@ -613,7 +611,7 @@ fn status(sets: &Sets) -> String {
     if let Some(active) = &sets.active {
         return active.progress();
     }
-    if sets.load_error {
+    if sets.unread() {
         return "Could not read this character’s spell sets.".into();
     }
     if !sets.writable() {

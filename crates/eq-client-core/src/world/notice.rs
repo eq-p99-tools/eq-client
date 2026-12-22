@@ -549,8 +549,6 @@ pub enum Notice {
         /// Common tongue naming selector, if available.
         common_alternate: Option<bool>,
     },
-    /// A training request or projection from the current admission.
-    TrainingPractice(crate::training::PracticeUpdate),
     /// An answer to a resurrection was not sent, and why.
     ResurrectionRefused(String),
     /// An answer to a translocate was not sent, and why.
@@ -565,6 +563,15 @@ pub enum Notice {
     ReadRefused(String),
     /// A task request was not sent, and why, in the session's words.
     TaskRefused(String),
+    /// A step of a task the player holds ended, or the task did.
+    TaskEnded {
+        /// The task's title.
+        title: String,
+        /// Whether it was done or failed.
+        outcome: crate::tasks::Outcome,
+        /// Whether only a stage ended and the task goes on.
+        stage: bool,
+    },
     /// An AA request was not sent, and why: the session's words, and its
     /// kind of reason where it names one (none for a request no feature
     /// owns, or from an earlier admission).

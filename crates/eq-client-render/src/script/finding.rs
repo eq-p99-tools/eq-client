@@ -55,7 +55,9 @@ pub(super) fn dialog_control(
         ClickTarget::Done(key) => done_button(key, closes, trade, title_box),
         ClickTarget::TitleBox(key, close) => title_box
             .is_some_and(|title_box| title_box.window.key() == key && title_box.close == close),
-        ClickTarget::Answer(yes) => answer.is_some_and(|answer| answer.0 == yes),
+        ClickTarget::Answer(yes) | ClickTarget::Sacrifice { accept: yes, .. } => {
+            answer.is_some_and(|answer| answer.0 == yes)
+        }
         ClickTarget::Training(TrainingClick::Row(index)) => {
             skill_row.is_some_and(|row| row.index == index)
         }
@@ -73,20 +75,24 @@ pub(super) fn dialog_control(
     }
 }
 
-/// Whether a control of the track window or the skills picker is the one
-/// a click names: a row of either list, or Track.
+/// Whether a control of the track window, the skills picker or the task
+/// windows is the one a click names: a row of a list, or Track.
 pub(super) fn tracking_control(
     target: ClickTarget,
-    (row, track, pick): (
+    (row, track, pick, task): (
         Option<&crate::tracking::TrackRow>,
         bool,
         Option<&crate::abilities::picker::PickRow>,
+        Option<&crate::task_offer::TaskRow>,
     ),
 ) -> bool {
     match target {
         ClickTarget::TrackRow(index) => row.is_some_and(|row| row.index == index),
         ClickTarget::Track => track,
         ClickTarget::SkillRow(index) => pick.is_some_and(|row| row.index == index),
+        ClickTarget::TaskRow(list, index) => {
+            task == Some(&crate::task_offer::TaskRow { list, index })
+        }
         _ => false,
     }
 }
@@ -160,6 +166,25 @@ pub(super) fn done_button(
     title_box.is_none() && window.key() == key
 }
 
+/// The Sacrifice question a click answers.
+pub(super) const fn sacrifice(
+    target: ClickTarget,
+) -> Option<eq_client_core::confirmations::ConsentId> {
+    use eq_client_core::confirmations::{ConsentId, ConsentKind};
+    match target {
+        ClickTarget::Sacrifice {
+            admission,
+            sequence,
+            ..
+        } => Some(ConsentId {
+            session_id: admission,
+            kind: ConsentKind::Sacrifice,
+            sequence,
+        }),
+        _ => None,
+    }
+}
+
 /// The control a click or a hold presses, or why the script stops: none is
 /// visible, or a named skin button or slider is greyed out, with the reason
 /// its hover gives.
@@ -188,9 +213,17 @@ pub(super) fn reach(
             return Err("that spawn is gone or has changed".to_owned());
         }
     }
+    if let Some(id) = sacrifice(target)
+        && world.sacrifice().map(|question| question.id) != Some(id)
+    {
+        return Err("The Sacrifice question is no longer current".to_owned());
+    }
     // A script answers a duel's card as the player does, Yes or No: what a
     // user can do, a script can (Adam, 11-23).
-    let entity = find(target, buttons, layout).ok_or("click target is not visible")?;
+    let entity = find(target, buttons, layout).ok_or(match target {
+        ClickTarget::Dialog { .. } => "that server dialog or its button is not showing",
+        _ => "click target is not visible",
+    })?;
     match (target, needs.get(entity)) {
         // A spellbook edit needs the session to offer moving or deleting;
         // P99 holds deletion back, and the script is told so, as the
@@ -236,7 +269,7 @@ pub(super) fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> O
                 page,
                 combine,
                 map,
-                (raid_row, raid_action, shows, skin_id, tracking, report_box),
+                (raid_row, raid_action, shows, skin_id, tracking, (report_box, named)),
             ),
         ),
     ) in buttons
@@ -270,6 +303,7 @@ pub(super) fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> O
             ClickTarget::ReportBox(report) => report_box.is_some_and(|boxed| boxed.0 == report),
             ClickTarget::Choice(index) => choice.is_some_and(|choice| choice.index == index),
             ClickTarget::Answer(_)
+            | ClickTarget::Sacrifice { .. }
             | ClickTarget::Training(_)
             | ClickTarget::TitleBox(..)
             | ClickTarget::Done(_) => dialog_control(target, dialog, trade),
@@ -295,9 +329,10 @@ pub(super) fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> O
             }),
             ClickTarget::RaidNotesRow(index) => raid_row
                 .is_some_and(|row| row.list == crate::raid::RaidList::Notes && row.index == index),
-            ClickTarget::TrackRow(_) | ClickTarget::Track | ClickTarget::SkillRow(_) => {
-                tracking_control(target, tracking)
-            }
+            ClickTarget::TrackRow(_)
+            | ClickTarget::Track
+            | ClickTarget::SkillRow(_)
+            | ClickTarget::TaskRow(..) => tracking_control(target, tracking),
             ClickTarget::Buff(long, index) => effects_button(shows, long, index),
             ClickTarget::Button(key, id) => {
                 skin_id.is_some_and(|skin| skin.id == id && skin.window.key() == key)
@@ -314,6 +349,7 @@ pub(super) fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> O
             | ClickTarget::Spawn { .. }
             | ClickTarget::Object { .. }
             | ClickTarget::Door { .. } => false,
+            ClickTarget::Dialog { .. } => named.is_some_and(|named| named.0 == target),
             ClickTarget::BookRow(_)
             | ClickTarget::BookPlace(_)
             | ClickTarget::BookPage(_)

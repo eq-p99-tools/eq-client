@@ -82,7 +82,7 @@ fn capture() {
             zone: name.clone(),
             player: Box::new(own),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::stand_in_server(eq_client_core::GameDialect::default()),
             zone_id: 0,
         }],
         now,
@@ -100,7 +100,7 @@ fn capture() {
         [
             WorldEvent::Sky(ZoneSky {
                 sky,
-                time_type: 4,
+                time_type: if sky == 0 { 4 } else { 2 },
                 fog: [fog; 4],
             }),
             WorldEvent::Weather(weather),

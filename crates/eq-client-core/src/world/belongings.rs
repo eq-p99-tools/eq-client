@@ -1,7 +1,7 @@
 //! News about what the player owns and trades: the inventory and its
 //! moves, item uses, coins, the corpse being looted, the merchant and the
 //! give window.
-use super::{Changes, ClientWorld, Notice, Reply, trade};
+use super::{Asked, Changes, ClientWorld, Ignored, Notice, Reply, trade};
 use crate::{
     exchange::ExchangeUpdate, inventory::InventoryUpdate, loot::LootUpdate,
     merchant::MerchantUpdate,
@@ -15,6 +15,25 @@ pub(super) struct Offering {
 }
 
 impl ClientWorld {
+    /// The nearest banker the player can use from where the world has them:
+    /// none while they are dead or out of the world. Whether the bank is open
+    /// follows from this alone, so a step or a banker's leaving closes it in
+    /// the frame the world hears of it.
+    #[must_use]
+    pub fn banker_in_reach(&self) -> Option<&crate::SpawnState> {
+        if !self.connected || self.is_dead() || self.session_id.is_none() {
+            return None;
+        }
+        let here = self.player()?.position;
+        let distance =
+            |at: crate::WorldPosition| (here.x - at.x).hypot(here.y - at.y).hypot(here.z - at.z);
+        self.spawns()
+            .values()
+            .map(|spawn| &spawn.state)
+            .filter(|spawn| crate::inventory::banker_in_range(here, spawn))
+            .min_by(|a, b| distance(a.position).total_cmp(&distance(b.position)))
+    }
+
     /// The inventory changed; what equipped items give may change with it.
     pub(super) fn inventory_news(&mut self, update: &InventoryUpdate, changes: &mut Changes) {
         self.inventory_moves.interrupt();
@@ -51,14 +70,14 @@ impl ClientWorld {
                 present_error: !spoken,
             });
         } else {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
         }
     }
 
-    /// Preserves local request context for the front end that owns its pending
-    /// action. It decides whether this result still matches before showing it.
+    /// The session's local result for a loot request: only the exact one that
+    /// waits takes it, and a refusal is told once.
     pub(super) fn loot_request_result(
-        &self,
+        &mut self,
         session_id: u64,
         created: Option<std::time::Instant>,
         request: crate::loot::LootRequest,
@@ -66,14 +85,11 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         if self.connected {
-            changes.replies.push(Reply::LootRequest {
-                session_id,
-                created,
-                request,
-                status: status.clone(),
-            });
+            if let Some(reason) = self.loot_disposed(request, (session_id, created), status) {
+                changes.replies.push(Reply::LootRefused { request, reason });
+            }
         } else {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
         }
     }
 
@@ -89,6 +105,15 @@ impl ClientWorld {
             }
             changes.trade = true;
             changes.notices.extend(trade::loot_notice(update));
+            // Granted or refused, the opening is answered.
+            if let LootUpdate::Opened { .. } = update {
+                self.requests.end(Asked::Corpse);
+            }
+            // Either answers the request for that place. A receipt says
+            // nothing of delivery and asks for no other item.
+            if let LootUpdate::Taken { place, .. } | LootUpdate::Acknowledged { place } = update {
+                self.requests.loot_answered(*place);
+            }
             if let LootUpdate::Taken { place, accepted } = update {
                 changes.replies.push(Reply::LootTaken {
                     place: *place,
@@ -99,16 +124,26 @@ impl ClientWorld {
                 changes.replies.push(Reply::LootReceived { place: *place });
             }
         } else {
-            changes.ignored = true;
+            // The window the server closes may be closed here already.
+            changes.ignore(match update {
+                LootUpdate::Closed => Ignored::ByDesign,
+                _ => self.out_of_phase().unwrap_or(Ignored::Unexpected),
+            });
         }
     }
 
     /// News of the merchant's stock and the player's trades with them.
     pub(super) fn merchant_news(&mut self, update: &MerchantUpdate, changes: &mut Changes) {
-        if self
-            .zone
+        let zone = &mut self.zone;
+        let named = |id: u16| {
+            zone.spawns
+                .get(&id)
+                .map(|spawn| crate::entities::display_name(&spawn.state.name))
+                .unwrap_or_default()
+        };
+        if zone
             .trade
-            .merchant(update, self.merchant_revision.wrapping_add(1))
+            .merchant(update, self.merchant_revision.wrapping_add(1), named)
         {
             match update {
                 MerchantUpdate::Opened { .. }
@@ -122,7 +157,10 @@ impl ClientWorld {
             changes.trade = true;
             changes.notices.extend(trade::merchant_notice(update));
         } else {
-            changes.ignored = true;
+            changes.ignore(match update {
+                MerchantUpdate::Closed => Ignored::ByDesign,
+                _ => self.out_of_phase().unwrap_or(Ignored::Unexpected),
+            });
         }
     }
 
@@ -150,7 +188,10 @@ impl ClientWorld {
                     .push(Notice::GiveRefused("They are busy".into()));
             }
         } else {
-            changes.ignored = true;
+            changes.ignore(match update {
+                ExchangeUpdate::Finished | ExchangeUpdate::Cancelled { .. } => Ignored::ByDesign,
+                _ => self.out_of_phase().unwrap_or(Ignored::Unexpected),
+            });
         }
     }
 

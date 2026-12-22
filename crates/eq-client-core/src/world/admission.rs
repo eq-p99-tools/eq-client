@@ -1,7 +1,7 @@
 //! News about the session's course: the worlds and characters on offer,
 //! admissions, the motion the session allows, transfers between zones, and
 //! camping.
-use super::{Changes, ClientWorld, MotionGrant, Moved, Notice, Reset, Vitals};
+use super::{Changes, ClientWorld, Ignored, MotionGrant, Moved, Notice, Reset, Vitals};
 use crate::{
     CampStatus, Capability, CharacterChoice, PlayerState, WorldPosition, ZoneOffer, ZoneRejection,
     servers::{ServerChoice, ServerRefusal},
@@ -32,7 +32,7 @@ impl ClientWorld {
         if self.login.server_refused(selection_id, refusal) {
             changes.servers = true;
         } else {
-            changes.ignored = true;
+            changes.ignore(Ignored::Earlier);
         }
     }
 
@@ -49,7 +49,7 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         if !self.login.characters_offered(offer, characters, rules) {
-            changes.ignored = true;
+            changes.ignore(Ignored::Earlier);
             return;
         }
         // A character list is a fresh character-selection boundary, including
@@ -85,7 +85,7 @@ impl ClientWorld {
     pub(super) fn entered(
         &mut self,
         (capabilities, choices, session_id): (&[Capability], &[Capability], u64),
-        (zone, zone_id, far_clip, spell_landing_flag): (&str, u16, Option<f32>, Option<u8>),
+        (zone, zone_id, far_clip): (&str, u16, Option<f32>),
         player: &PlayerState,
         now: Instant,
     ) -> Changes {
@@ -110,25 +110,26 @@ impl ClientWorld {
         changes
             .notices
             .push(Notice::Arrived(self.zone_long_name().to_owned()));
-        self.spell_landing_flag = spell_landing_flag;
         self.vitals = Vitals {
             mana: Some(player.mana),
             endurance: player.endurance,
             ..Vitals::default()
         };
-        self.casting
-            .cooldowns
-            .restore(&player.memorized_spells, player.spell_refresh_ms, now);
         let titanium = crate::generations::dialect(self.generation).keeps_gem_clocks;
-        self.casting.gem_clocks = titanium.then(|| {
-            super::gem_timing::GemClocks::restore(
-                &player.memorized_spells,
-                player.spell_refresh_ms,
-                now,
-            )
-        });
-        self.casting.p99_gems =
-            super::p99_gems::Gems::restore(&player.memorized_spells, player.spell_refresh_ms, now);
+        let early = self
+            .server_rules
+            .is_some_and(|rules| rules.gem_press.value.within_cast_time());
+        let rule = match (early, titanium) {
+            (true, _) => super::gems::Rule::EarlyStart,
+            (false, true) => super::gems::Rule::Program,
+            (false, false) => super::gems::Rule::Spell,
+        };
+        self.casting.gems = super::gems::Gems::restore(
+            rule,
+            &player.memorized_spells,
+            player.spell_refresh_ms,
+            now,
+        );
         // Titanium Bards use the program's recovery rule. Other dialects
         // retain the existing session capability policy.
         self.casting.bard_refresh = player.class == Some(super::casting::BARD)
@@ -162,7 +163,7 @@ impl ClientWorld {
                     refused: refused.cloned(),
                 });
             }
-            _ => changes.ignored = true,
+            _ => changes.ignore(self.out_of_phase().unwrap_or(Ignored::NotAdmitted)),
         }
     }
 
@@ -194,7 +195,10 @@ impl ClientWorld {
             || !self.in_world()
             || !self.is_player(relocation.spawn_id)
         {
-            changes.ignored = true;
+            changes.ignore(
+                self.out_of_admission(relocation.session_id)
+                    .unwrap_or(Ignored::AboutAnother),
+            );
             return;
         }
         self.position(
@@ -220,7 +224,7 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         if !self.in_world() {
-            changes.ignored = true;
+            changes.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
             return;
         }
         let Some(player) = self
@@ -228,7 +232,7 @@ impl ClientWorld {
             .as_mut()
             .filter(|player| player.spawn_id == spawn_id && player.position == from)
         else {
-            changes.ignored = true;
+            changes.ignore(Ignored::Unexpected);
             return;
         };
         player.position = landing;
@@ -257,17 +261,20 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         if self.session_id != Some(crossing.session_id) || !self.in_world() {
-            changes.ignored = true;
+            changes.ignore(
+                self.out_of_admission(crossing.session_id)
+                    .unwrap_or(Ignored::Unexpected),
+            );
             return;
         }
         if self.transfers.pad_is_stale(crossing) {
-            changes.ignored = true;
+            changes.ignore(Ignored::ByDesign);
             return;
         }
         let Some(player) = self.player.as_mut().filter(|player| {
             player.spawn_id == crossing.spawn_id && player.position == crossing.entry
         }) else {
-            changes.ignored = true;
+            changes.ignore(Ignored::Unexpected);
             return;
         };
         player.position = crossing.landing;
@@ -289,13 +296,16 @@ impl ClientWorld {
             || !self.in_world()
             || !self.transfers.pad_awaits(crossing)
         {
-            changes.ignored = true;
+            changes.ignore(
+                self.out_of_admission(crossing.session_id)
+                    .unwrap_or(Ignored::Unexpected),
+            );
             return;
         }
         let Some(player) = self.player.as_mut().filter(|player| {
             player.spawn_id == crossing.spawn_id && player.position == crossing.landing
         }) else {
-            changes.ignored = true;
+            changes.ignore(Ignored::Unexpected);
             return;
         };
         player.position = completed.position;

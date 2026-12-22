@@ -12,7 +12,7 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
 - `pack number`: a carried pack slot from 1 to 8, in the inventory window's order; `pack 1` is `slot 22`.
 - `bag pack cell`: cell 1 to 10 of the bag in pack slot 1 to 8; `bag 1 5` is `slot 255`. A cell takes a click only while its bag's window is open, as it does for a person: right-click the pack to open it. `click_with("ctrl", "bag", 1, 5)` takes one item off a stack there, and `click("bag", 2, 1)` puts the cursor's item in bag 2's first cell.
 - `store`: auto-store the item on the cursor.
-- `drop`: select the eligible whole cursor item or stack for ground dropping
+- `drop`: select the eligible whole cursor item, stack or bag for ground dropping
   on P99 and local-only Titanium EQEmu. The saved drop preference applies. The default
   asks for a separate answer, Fast submits without a question, and Never refuses.
   If `report()` shows `cursor_queued` above zero, the click silently does
@@ -190,6 +190,16 @@ Save and Apply are independent.
   `close_box skill-select` or Escape closes it with no change. The
   `Script ability report` line names each button's choice and, while the
   picker is open, its rows.
+- `task_offer row`: a row of the task window an NPC's offer opens, counted from 1.
+  Its key is `task-offer`: `button task-offer AcceptButton` takes the chosen
+  task, and `button task-offer DeclineButton` or `close_box task-offer` declines
+  them all. The `task_offer` [fields](language.md#current-client-observations)
+  read the rows.
+- `journal row` or `journal_done row`: a row of the Quest Journal's held or
+  finished list, counted from 1 without the blank row between tasks and quests.
+  Its key is `quest-journal`: `button quest-journal TASK_AbandonButton` asks
+  before it removes the chosen entry, which `answer yes` or `answer no` settles,
+  and `tab number` turns its pages.
 - `training row`: a training row counted from 1; ordinary skills and languages
   share the installed trainer list.
 - `training_skill id` or `training_skill "name"`: the currently offered ordinary

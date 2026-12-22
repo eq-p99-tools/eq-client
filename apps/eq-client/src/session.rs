@@ -119,6 +119,8 @@ fn location_scope(login: &Login) -> Option<String> {
 pub struct SessionOptions {
     /// The installation, whose files a Titanium session's login checks.
     pub install: PathBuf,
+    /// The layout of the zone on screen, which the session's zone lines follow.
+    pub zone_layout: eq_client_assets::LayoutInForce,
     /// This client's settings directory, where it keeps what it must
     /// remember between runs, such as its last machine report's date.
     pub settings: Option<PathBuf>,
@@ -173,11 +175,8 @@ impl SessionWorker {
         let client = client(login, options)?
             .with_wake(wake.clone())
             .with_transport_freshness(receive_clock.observer());
-        let classic_npc_consider = client.consider_npcs_by_level();
-        let chat_link_expansion = client.titanium_chat_link_expansion();
-        let inventory_move_rules = client.inventory_move_rules();
         let spell_provider =
-            eq_client_core::spell_tables::Binding::new(client.spell_table_policy());
+            eq_client_core::spell_tables::Binding::new(client.server_rules().spell_tables.value);
         let install = options.install.clone();
         let settings = options.settings.clone();
         let cancel = CancellationToken::default();
@@ -308,6 +307,8 @@ impl SessionWorker {
                         }
                         ClientEvent::Record(record) => match record.event {
                             RecordEvent::Chat(event) => chat_update(event),
+                            // A line that couldn't be read comes as a gap
+                            // too, which is what counts it.
                             _ => None,
                         },
                         // What the session dropped or could not read goes to
@@ -361,9 +362,6 @@ impl SessionWorker {
         });
         Ok(eq_client_render::Session {
             location_scope,
-            classic_npc_consider,
-            chat_link_expansion,
-            inventory_move_rules,
             spell_provider,
             updates: receiver,
             commands,
@@ -560,7 +558,10 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
     }
     // Which servers resolve same-zone pads from installed boundaries is the
     // networking layer's decision; the client only offers the installed data.
-    config.installed_zone_boundaries = Some(Arc::new(InstalledRegions(options.install.clone())));
+    config.installed_zone_boundaries = Some(Arc::new(InstalledRegions {
+        install: options.install.clone(),
+        layout: options.zone_layout.clone(),
+    }));
     // The `EQMac` program keeps its language minimum levels in itself; the
     // session trains languages on the Mac-era servers only with them
     // (6.597), so they are read from the installed program, shape-checked.
@@ -621,7 +622,10 @@ impl eq_network::client::InitialPlayerTrade for SavedPlayerTrade {
 /// Uses the same installed terrain archive as the scene for the admitted
 /// zone. The session asks only when a boundary resolved within that zone.
 #[derive(Debug)]
-struct InstalledRegions(PathBuf);
+struct InstalledRegions {
+    install: PathBuf,
+    layout: eq_client_assets::LayoutInForce,
+}
 
 impl InstalledZoneBoundaries for InstalledRegions {
     fn underworld_stand(
@@ -647,7 +651,8 @@ impl InstalledZoneBoundaries for InstalledRegions {
         use eq_client_assets::regions::ZoneLine;
         use eq_client_core::{WorldPosition, ZoneLineDestination, render_position};
 
-        let regions = eq_client_assets::load_zone_regions(&self.0, zone).ok()?;
+        let regions =
+            eq_client_assets::load_zone_regions(&self.install, zone, self.layout.get()).ok()?;
         let entry = regions.zone_line_at(render_position(to))?;
         if regions.zone_line_at(render_position(from)) == Some(entry) {
             return None;

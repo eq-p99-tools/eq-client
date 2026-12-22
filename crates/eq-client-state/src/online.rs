@@ -10,11 +10,11 @@ use eq_client_core::movement::MotionCommand;
 use eq_client_core::stamp::Stamp;
 use eq_client_core::{
     WorldEvent, WorldUpdate,
-    world::{Changes, ClientWorld, SpellCatalog},
+    world::{Changes, ClientWorld, MelodyStep, PressedGem, SongBreakItem, SpellCatalog},
 };
 use eq_client_movement::Placements;
 pub use eq_client_movement::{PlacementSource, ServerPlacement};
-use std::sync::LazyLock;
+use std::{sync::LazyLock, time::Instant};
 
 /// What the server has told the client, and what presenting it needs besides.
 #[derive(Resource)]
@@ -33,13 +33,14 @@ pub struct OnlineState<Scene: Send + Sync + 'static> {
     pub enabled: bool,
     /// The file check's progress: files checked, files in all, and its admission.
     pub checking_files: Option<(usize, usize, u64)>,
-    /// Established backend policy for the currently attached producer.
-    pub chat_link_expansion: Option<eq_client_core::chat::LinkExpansion>,
     /// Changes when a new worker replaces the current connection.
     pub connection_revision: u64,
     placements: Placements,
     /// The admitted zone's scene, prepared off the frame thread.
     pub loading: crate::background::Background<Result<Scene, String>>,
+    /// Hands the admitted zone's load the numbers of the zone lines the
+    /// server lists, once they are here.
+    pub zone_lines: Option<std::sync::mpsc::Sender<Vec<u32>>>,
     /// A new zone's admission and the news after it, held back while the
     /// loading screen waits for the player's casting gesture over the zone
     /// they are leaving.
@@ -332,22 +333,12 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
         self.ping = eq_client_core::PingTimes::default();
         self.connection_revision = self.connection_revision.wrapping_add(1);
         self.deletion.ended();
-        self.chat_link_expansion = None;
         self.checking_files = None;
         self.world.restart();
         self.selection = None;
         self.loading.clear();
+        self.zone_lines = None;
         self.held.clear();
-    }
-
-    /// Bind NPC consider presentation to the selected worker's policy.
-    pub const fn consider_npcs_by_level(&mut self, enabled: bool) {
-        self.world.consider_npcs_by_level(enabled);
-    }
-
-    /// Bind host planning to the selected worker's placement policy.
-    pub fn plan_inventory_as(&mut self, rules: Option<eq_client_core::inventory::MoveRules>) {
-        self.world.plan_inventory_as(rules);
     }
 
     /// The player asked to play on a world of the login server's list.
@@ -380,9 +371,30 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
         self.world.clear_melody();
     }
 
-    /// The gem the owed melody step presses, taken once.
-    pub fn take_melody_step(&mut self) -> Option<u8> {
-        self.world.take_melody_step()
+    /// The press the melody owes, taken once.
+    pub fn take_melody_step(&mut self, now: Instant) -> Option<MelodyStep> {
+        self.world.take_melody_step(now)
+    }
+
+    /// Owes the melody's next gem in place of a song that couldn't be sung
+    /// again after an item.
+    pub fn pass_over_broken_song(&mut self) {
+        self.world.pass_over_broken_song();
+    }
+
+    /// Notes a gem press sent, other than a forget.
+    pub fn pressed_gem(&mut self, press: PressedGem) {
+        self.world.pressed_gem(press);
+    }
+
+    /// Breaks off the song sung now for an item.
+    pub fn break_song(&mut self, item: SongBreakItem, now: Instant) {
+        self.world.break_song(item, now);
+    }
+
+    /// The item a song was broken off for, once the song has stopped.
+    pub fn take_song_break_item(&mut self, now: Instant) -> Option<SongBreakItem> {
+        self.world.take_song_break_item(now)
     }
 
     /// The target the server's answer to an assist names, taken once.
@@ -393,6 +405,15 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
     /// The player chose a target, or none; the world waits for the server.
     pub fn select_target(&mut self, spawn: Option<u16>) {
         self.world.select_target(spawn);
+    }
+
+    /// A request of the player's left for the session.
+    pub fn asked(
+        &mut self,
+        stamp: eq_client_core::stamp::Stamp,
+        request: eq_client_core::world::Request,
+    ) {
+        self.world.asked(stamp, request);
     }
 
     /// The player asked to loot this corpse.
@@ -497,10 +518,10 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
             regions: eq_client_assets::regions::ZoneRegions::default(),
             enabled,
             checking_files: None,
-            chat_link_expansion: None,
             connection_revision: 0,
             placements: Placements::default(),
             loading: default(),
+            zone_lines: None,
             held: Vec::new(),
             movement_reports: default(),
             ping: default(),

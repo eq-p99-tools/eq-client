@@ -26,7 +26,7 @@ struct Decoded {
 
 impl Decoded {
     fn of(mut asset: ActorAsset) -> Self {
-        let textures = BuiltTextures::of(std::mem::take(&mut asset.textures));
+        let textures = BuiltTextures::of(std::mem::take(&mut asset.textures), "carrier texture");
         Self { asset, textures }
     }
 }

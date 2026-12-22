@@ -101,7 +101,7 @@ struct Decoded {
 
 impl Decoded {
     fn of(mut model: eq_client_assets::items::ItemModel) -> Self {
-        let textures = BuiltTextures::of(std::mem::take(&mut model.textures));
+        let textures = BuiltTextures::of(std::mem::take(&mut model.textures), "item texture");
         Self { model, textures }
     }
 }

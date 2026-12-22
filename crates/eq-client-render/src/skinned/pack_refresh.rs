@@ -12,7 +12,7 @@ use crate::{
 use bevy::prelude::*;
 #[cfg(test)]
 use eq_client_assets::ZoneAsset;
-use eq_client_assets::graphics_packs::GraphicsPacks;
+use eq_client_assets::{ZoneLayout, graphics_packs::GraphicsPacks};
 use eq_client_world::character::graphics::{CharacterSources, CharacterTextures};
 use std::path::PathBuf;
 
@@ -22,6 +22,7 @@ struct Scene {
     session: Option<u64>,
     zone: String,
     root: PathBuf,
+    layout: ZoneLayout,
     active: Vec<String>,
 }
 
@@ -42,6 +43,7 @@ impl Scene {
             session: online.world().session_id(),
             zone: zone.clone(),
             root: config.eq_directory.clone()?,
+            layout: config.zone_layout.get(),
             active: config.graphics_packs.clone(),
         })
     }
@@ -50,9 +52,10 @@ impl Scene {
     // working scene to keep if either the zone or the characters fail to load.
     fn read(&self, wanted: &[String], actors: CharacterSources) -> Result<Loaded, String> {
         let packs = GraphicsPacks::open(&self.root, wanted).map_err(|e| e.to_string())?;
-        let zone = eq_client_assets::load_zone_with_graphics(&self.root, &self.zone, wanted)
-            .map_err(|e| e.to_string())?
-            .into();
+        let zone =
+            eq_client_assets::load_zone_with_graphics(&self.root, &self.zone, self.layout, wanted)
+                .map_err(|e| e.to_string())?
+                .into();
         let characters = actors.read(&packs).map_err(|e| e.to_string())?;
         Ok(Loaded { zone, characters })
     }

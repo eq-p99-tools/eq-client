@@ -311,12 +311,22 @@ fn every_case_that_walks_as_the_capsule_says_why() {
         PostureState::Sitting,
         PostureState::Lying,
         PostureState::Looting,
+        PostureState::Bandaging,
         PostureState::Frozen,
     ] {
         let mut seen = observed(5.0);
         seen.posture = Some(posture);
-        assert_eq!(model(5.0).body(seen).err(), Some(Capsule::Posture(posture)));
+        let (body, standing) = (
+            model(5.0).body(seen).unwrap(),
+            model(5.0).body(observed(5.0)).unwrap(),
+        );
+        assert_eq!(body.sphere, standing.sphere, "{posture:?}");
+        assert_eq!(body.need.to_bits(), standing.need.to_bits(), "{posture:?}");
     }
+    assert_eq!(
+        reason(|seen| seen.posture = Some(PostureState::Unknown(7))),
+        Some(Capsule::Posture(PostureState::Unknown(7)))
+    );
     assert_eq!(
         reason(|seen| seen.client = InstalledClient::EqMac),
         Some(Capsule::Generation(InstalledClient::EqMac))
@@ -334,4 +344,20 @@ fn every_case_that_walks_as_the_capsule_says_why() {
         reason(|seen| seen.posture = None),
         Some(Capsule::Unobserved)
     );
+}
+#[test]
+fn a_route_passes_over_only_what_its_program_s_raised_body_does() {
+    let touches = |client, top: f32| {
+        let sill = [
+            [[0.0, 0.0, -9.0], [0.0, 0.0, 9.0], [0.0, top, 9.0]],
+            [[0.0, 0.0, -9.0], [0.0, top, 9.0], [0.0, top, -9.0]],
+        ];
+        route_world(client, &CollisionWorld::new(sill).unwrap())
+            .clearance(glam::Vec3::ZERO, 6.0, 0.0)
+            .is_some()
+    };
+    assert!(!touches(InstalledClient::Titanium, 1.0));
+    assert!(touches(InstalledClient::Titanium, 2.5));
+    // The older program's mover is the capsule, which meets the low sill.
+    assert!(touches(InstalledClient::EqMac, 1.0));
 }

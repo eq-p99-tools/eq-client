@@ -63,6 +63,8 @@ mod character_select;
 mod chat;
 mod chat_channels;
 mod clicks;
+#[cfg(test)]
+mod closing_frame_tests;
 mod coins;
 mod combat;
 mod combat_abilities;
@@ -132,6 +134,7 @@ mod output_file;
 mod player_notes;
 mod purchases;
 pub(crate) use eq_client_state::real_clock;
+pub(crate) use eq_client_state::told;
 mod tips;
 pub use eq_client_state::options::initial_player_trade;
 mod button_trace;
@@ -175,10 +178,12 @@ mod spell_effects;
 mod spell_icons;
 mod spell_info;
 mod spellbook;
+mod sprites;
 mod story;
 mod surname;
 mod target;
 mod targeted;
+mod task_journal;
 mod task_offer;
 mod task_words;
 mod theme;
@@ -188,6 +193,7 @@ mod trade;
 mod tradeskills;
 mod training;
 mod translocate;
+mod ui_replay;
 mod unconscious;
 mod view_words;
 mod viewport;
@@ -212,7 +218,7 @@ use eq_client_core::{render_position, world_position};
 use eq_client_state::ViewerSettings;
 pub use eq_client_state::{ProjectionStyle, ValidationAction, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
-pub use preview::{Preview, SelectionCapture, SelectionPreview, WeatherPreview};
+pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
 /// Where the viewer's world comes from.
 pub enum Source {
@@ -368,6 +374,7 @@ pub fn run(
     mut config: ViewerConfig,
     source: Source,
 ) -> i32 {
+    profile_files::save_in_background();
     config.no_sound = holds_no_sound(config.eq_directory.as_deref());
     if config.no_sound {
         info!("Sound is off: the installation holds nosound.txt");
@@ -375,7 +382,6 @@ pub fn run(
     let screenshot = config.screenshot.clone();
     let steps = config.script.clone();
     let follow = config.script_follow.clone();
-    let script_input_mode = config.script_input_mode;
     let installed_client = config.installed_client;
     let navmesh = config.navmesh;
     let mut option_defaults = config.option_defaults;
@@ -392,11 +398,7 @@ pub fn run(
         screenshot.is_none(),
         config.window_position,
         window_size,
-        if config.script_start_unfocused || config.bench.is_some() {
-            script::InputMode::Background
-        } else {
-            script::InputMode::Attended
-        },
+        !(config.script_start_unfocused || config.bench.is_some()),
     );
     let mut app = App::new();
     if online || config.window_title.is_some() {
@@ -409,19 +411,13 @@ pub fn run(
         Source::Online { logins, .. } => logins.installed_spell_definitions(),
         Source::Offline(_) => None,
     };
-    let (spell_binding, inventory_move_rules, classic_npc_consider, chat_link_expansion) =
-        match &source {
-            Source::Online {
-                session: Some(session),
-                ..
-            } => (
-                Some(session.spell_provider),
-                session.inventory_move_rules,
-                session.classic_npc_consider,
-                session.chat_link_expansion,
-            ),
-            _ => (None, None, false, None),
-        };
+    let spell_binding = match &source {
+        Source::Online {
+            session: Some(session),
+            ..
+        } => Some(session.spell_provider),
+        _ => None,
+    };
     let (front, updates, commands) = match source {
         Source::Online { logins, session } => login::FrontEnd::launched(logins, session),
         Source::Offline(preview) => (
@@ -440,10 +436,7 @@ pub fn run(
         spells.bind(binding);
     }
     let outbox = outbox::Outbox::new(commands);
-    let mut online_state = online::OnlineState::new(online);
-    online_state.consider_npcs_by_level(classic_npc_consider);
-    online_state.chat_link_expansion = chat_link_expansion;
-    online_state.plan_inventory_as(inventory_move_rules);
+    let online_state = online::OnlineState::new(online);
     outbox.set_spell_ready(spells.ready());
     app.insert_resource(spells);
     app.insert_resource(purchases::Titles::load(
@@ -507,6 +500,7 @@ pub fn run(
     zone_navmesh::install(&mut app, navmesh);
     counters::install(&mut app);
     frame_trace::install(&mut app);
+    ui_replay::install(&mut app);
     frame_limit::install(&mut app);
     display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
@@ -517,7 +511,7 @@ pub fn run(
     loading::install(&mut app);
     device_pixels::install(&mut app);
     install_overlays(&mut app);
-    install_script(&mut app, (steps, follow), online, script_input_mode);
+    install_script(&mut app, (steps, follow), online);
     script::pointer::install(&mut app);
     let final_status = match script::control::install(&mut app) {
         Ok(status) => status,
@@ -615,20 +609,17 @@ mod script_window_tests {
     fn only_explicit_background_creation_requests_an_inactive_window() {
         for online in [false, true] {
             for visible in [false, true] {
-                for mode in [script::InputMode::Attended, script::InputMode::Background] {
+                for focused in [false, true] {
                     let window =
-                        primary_window(online, visible, Some((20, 30)), Some((800, 600)), mode);
-                    assert_eq!(window.focused, mode == script::InputMode::Attended);
+                        primary_window(online, visible, Some((20, 30)), Some((800, 600)), focused);
+                    assert_eq!(window.focused, focused);
                     assert_eq!(window.visible, visible);
                     assert_eq!(window.position, WindowPosition::At(IVec2::new(20, 30)));
                     assert_eq!(window.resolution.physical_width(), 800);
                 }
             }
         }
-        assert_eq!(
-            ViewerConfig::default().script_input_mode,
-            script::InputMode::Attended
-        );
+        assert!(!ViewerConfig::default().script_start_unfocused);
     }
 }
 
@@ -706,17 +697,14 @@ fn exit_status(exit: &AppExit, final_status: Option<std::sync::mpsc::Receiver<()
     }
 }
 
-/// Drives a script after UI focus, optionally following its file; it is
-/// attended unless background mode, a local session or an offline preview
-/// explicitly permits unfocused input.
+/// Drives a script after UI focus, optionally following its file.
 /// The pointer art is shared by scripts and the unfocused game window.
 fn install_script(
     app: &mut App,
     (program, follow): (Option<script::Program>, Option<(PathBuf, usize)>),
     online: bool,
-    input_mode: script::InputMode,
 ) {
-    script::install_input(app, input_mode);
+    script::install_input(app);
     if let Some(program) = program {
         let mut script = script::Script::for_viewer(
             program,
@@ -749,14 +737,8 @@ fn install_script(
                 .before(Stage::Scene),
             script::observe.in_set(Stage::Receive),
             script::pointer::draw,
-            // A scripted notch of the wheel replaces the real wheel's
-            // turn, read just before, and reaches the lists as one does.
-            script::pointer::turn
-                .after(windows::pointer::wheel)
-                .after(skinned::scrollbar::scroll)
-                .in_set(Stage::Typing),
             script::world_input
-                .after(script::pointer::turn)
+                .before(windows::pointer::wheel)
                 .in_set(Stage::Typing),
         ),
     );
@@ -770,7 +752,7 @@ fn primary_window(
     visible: bool,
     position: Option<(i32, i32)>,
     size: Option<(u32, u32)>,
-    input_mode: script::InputMode,
+    focused: bool,
 ) -> Window {
     Window {
         title: if online {
@@ -782,7 +764,7 @@ fn primary_window(
         visible,
         // Winit uses this initial value for WindowAttributes::with_active.
         // It is a creation request, never a mutation of a running window.
-        focused: input_mode != script::InputMode::Background,
+        focused,
         position: position.map_or(WindowPosition::Automatic, |(x, y)| {
             WindowPosition::At(IVec2::new(x, y))
         }),
@@ -1053,7 +1035,7 @@ fn move_player(
     let Ok((mut camera, free)) = cameras.single_mut() else {
         return;
     };
-    let accepts_input = keys.focused() && !free;
+    let accepts_input = keys.has_keyboard() && !free;
     let (horizontal, vertical) = if accepts_input {
         (
             keys.map

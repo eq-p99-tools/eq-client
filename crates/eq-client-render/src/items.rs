@@ -334,10 +334,13 @@ pub(super) fn input(
             let composed = button
                 .arrival
                 .ok_or("This item link is not a received chat link")
-                .and_then(|arrival| chat.compose_clicked_link(arrival, &online));
-            match composed {
-                Ok(()) => typing.composing = true,
-                Err(reason) => chat.refuse(reason),
+                .and_then(|arrival| {
+                    chat.write_line(typing, sender.scripted(), |chat| {
+                        chat.compose_clicked_link(arrival, &online)
+                    })
+                });
+            if let Err(reason) = composed {
+                chat.refuse(reason);
             }
         } else if let Err(reason) = state.inspect_link(&button.link, &online, &sender, real.now()) {
             chat.refuse(reason);
@@ -686,38 +689,22 @@ fn hit_sections(runs: &[bevy::text::RunGeometry], point: Vec2) -> impl Iterator<
         .map(|run| run.section_index)
 }
 
-/// Scrolls long definitions while keeping the camera still beneath the panel.
-pub(super) fn scroll(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut panels: Query<
-        (
-            Entity,
-            &UiGlobalTransform,
-            &ComputedNode,
-            &mut ScrollPosition,
-        ),
-        With<ItemPanel>,
-    >,
-    wheel: Res<super::windows::pointer::Wheel>,
+/// Whether the pointer is over the panel, which keeps the camera still.
+pub(super) fn hover(
+    pointer: super::windows::pointer::Pointer,
+    panels: Query<(&UiGlobalTransform, &ComputedNode), With<ItemPanel>>,
     mut state: ResMut<ItemState>,
 ) {
     state.hovered = false;
-    let Some(cursor) = windows
-        .single()
-        .ok()
-        .and_then(Window::physical_cursor_position)
-    else {
+    let Some(cursor) = pointer.point().map(|point| point.at) else {
         return;
     };
     if state.selected.is_none() {
         return;
     }
-    for (entity, transform, node, mut position) in &mut panels {
+    for (transform, node) in &panels {
         if super::windows::contains(cursor, transform, node) {
             state.hovered = true;
-        }
-        if wheel.surface == Some(entity) {
-            super::windows::scroll_by(&mut position, node, wheel.pixels);
         }
     }
 }

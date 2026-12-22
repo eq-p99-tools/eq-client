@@ -4,6 +4,10 @@
 //! The session's command queue lives with the engine. The decisions that
 //! send through it are plain code, so they see it as a [`Sender`]: a send
 //! happens at once and answers at once, and nothing is queued on this side.
+mod gate;
+
+pub use gate::{Ready, check};
+
 use crate::stamp::Stamp;
 use crate::world::ClientWorld;
 use crate::{Capability, ClientCommand, Posture};
@@ -57,7 +61,7 @@ impl Refusal {
             Self::SpellSet => "Wait for the spell set to finish",
             Self::BookPending => "Wait for the current spellbook change",
             Self::BookUnconfirmed => {
-                "Spellbook change unconfirmed. Wait for the session or re-enter the zone."
+                "The server hasn't answered your last spellbook change yet. Try again shortly."
             }
             Self::Busy => "Too many requests at once; try again",
             Self::Ended => "The connection has ended",

@@ -74,7 +74,13 @@ impl Wardrobe {
                             .ok()
                             .flatten()
                             .map(|(texture, mode)| {
-                                (super::gpu_assets::BuiltTextures::of(vec![texture]), mode)
+                                (
+                                    super::gpu_assets::BuiltTextures::of(
+                                        vec![texture],
+                                        "outfit texture",
+                                    ),
+                                    mode,
+                                )
                             })
                     });
                     return Asset::Pending;
@@ -687,7 +693,7 @@ mod tests {
                     zone: "qeytoqrg".into(),
                     player: Box::new(testing::player(7)),
                     far_clip: None,
-                    spell_landing_flag: None,
+                    server: eq_client_core::server_rules::Server::EqEmu,
                     zone_id: 0,
                 }],
             );

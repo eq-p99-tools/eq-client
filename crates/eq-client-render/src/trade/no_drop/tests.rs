@@ -1,8 +1,9 @@
-use super::super::{Action, LootWindow, TradeState, input};
+use super::super::{Action, TradeState, input};
 use super::*;
 use crate::online::{OnlineState, testing};
 use eq_client_core::{
-    SpawnKind, SpawnState, WorldEvent, WorldUpdate, loot::LootUpdate, world::NoSpells,
+    ClientCommand, SpawnKind, SpawnState, WorldEvent, WorldUpdate, loot::LootUpdate,
+    world::NoSpells,
 };
 use eq_client_core::{loot::LootCommand, stamp::Stamped};
 use std::sync::mpsc::Receiver;
@@ -95,12 +96,6 @@ fn app(loot: InventoryItem, choice: LootNoDrop) -> (App, Receiver<ClientCommand>
     let mut options = OptionsState::default();
     options.options.loot_no_drop = choice;
     app.insert_resource(TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        }),
         ..TradeState::default()
     })
     .insert_resource(world(loot))
@@ -117,7 +112,14 @@ fn app(loot: InventoryItem, choice: LootNoDrop) -> (App, Receiver<ClientCommand>
     .init_resource::<ButtonInput<KeyCode>>()
     .add_systems(
         Update,
-        (crate::online::carry_as, input, confirm, command).chain(),
+        (
+            crate::online::carry_as,
+            input,
+            crate::confirm::settle,
+            confirm,
+            command,
+        )
+            .chain(),
     );
     crate::keys::testing::install(&mut app);
     crate::clicks::testing::install(&mut app);
@@ -212,8 +214,10 @@ fn twenty_seconds_unanswered_takes_the_question_back_and_takes_nothing() {
     assert!(asked(&app).is_some());
     app.update();
     assert!(asked(&app).is_some());
-    let since = &mut app.world_mut().resource_mut::<TradeState>().no_drop.asking;
-    since.as_mut().unwrap().1 -= WAIT;
+    let mut dialog = app.world_mut().resource_mut::<Asked>();
+    let wait = dialog.question().unwrap().wait().unwrap();
+    assert_eq!(wait, std::time::Duration::from_secs(20));
+    dialog.age(wait);
     app.update();
     assert_eq!(asked(&app), None);
     assert!(
@@ -226,6 +230,32 @@ fn twenty_seconds_unanswered_takes_the_question_back_and_takes_nothing() {
     // A late Yes finds nothing to answer.
     app.world_mut().resource_mut::<Asked>().give(true);
     app.update();
+    assert!(sent.try_recv().is_err());
+}
+
+#[test]
+fn a_loot_that_cannot_be_asked_about_says_so() {
+    let (mut app, sent) = app(item(true, true), LootNoDrop::Ask);
+    let other = Question::DeleteSpell { slot: 0, spell: 1 };
+    let world = app.world().resource::<OnlineState>().world();
+    let mut dialog = Asked::default();
+    dialog.ask(other, world, std::time::Instant::now()).unwrap();
+    app.insert_resource(dialog);
+    click(
+        &mut app,
+        Action::Take {
+            place: 0,
+            auto: false,
+        },
+    );
+    assert_eq!(asked(&app), Some(other));
+    let chat = app.world().resource::<ChatState>();
+    let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
+    assert!(
+        lines
+            .iter()
+            .any(|(_, line)| line.message.text == crate::confirm::BUSY)
+    );
     assert!(sent.try_recv().is_err());
 }
 
@@ -309,8 +339,14 @@ fn taking_all_leaves_an_item_that_asks_and_keeps_the_window() {
     app.update();
     assert!(sent.try_recv().is_err());
     assert_eq!(asked(&app), None);
-    let trade = app.world().resource::<TradeState>();
-    assert!(trade.loot.as_ref().is_some_and(|window| !window.loot_all));
+    assert!(!app.world().resource::<TradeState>().loot_all);
+    assert!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .loot()
+            .is_some()
+    );
 }
 
 fn lines(app: &App) -> Vec<String> {

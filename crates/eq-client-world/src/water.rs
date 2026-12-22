@@ -917,8 +917,11 @@ fn underwater(
         }
     }
     // Sunlight bends toward straight down as it enters the water; a zone
-    // without a sky (a dungeon) has no sun to send down.
-    let outdoors = online.world().sky().is_none_or(|sky| sky.sky != 0);
+    // that isn't outdoors has its sun in its vertex colours alone.
+    let outdoors = online
+        .world()
+        .sky()
+        .is_none_or(|sky| crate::daylight::outdoors(&sky));
     let (sun, toward) = suns.iter().next().map_or((1.0, Vec3::Y), |(light, place)| {
         (
             (light.illuminance / crate::daylight::DAY_SUN).clamp(0.0, 1.0),
@@ -1153,6 +1156,8 @@ pub(crate) mod tests {
                     frame_millis: std::num::NonZeroU32::new(250).unwrap(),
                     skip_frames: false,
                 }),
+                blend: None,
+                glows: false,
             }],
             textures: [red, red + 1]
                 .into_iter()
@@ -1167,12 +1172,16 @@ pub(crate) mod tests {
                 })
                 .collect(),
             point_lights: vec![],
-            day_ambient: None,
+            day_light: None,
+            sky_light: None,
             models: vec![],
             objects: vec![],
             objects_unplaced: 0,
             object_skins_skipped: 0,
             object_lights_skipped: 0,
+            pictureless: Vec::new(),
+            layout: eq_client_assets::ZoneLayout::default(),
+            surface_light: eq_client_assets::SurfaceLight::default(),
             collision: vec![],
         }
     }

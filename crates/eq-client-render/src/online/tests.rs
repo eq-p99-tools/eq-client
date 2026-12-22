@@ -220,7 +220,7 @@ fn a_resumed_admission_keeps_manual_book_ownership_until_the_worker_result() {
     }
 
     assert_eq!(
-        outbox.begin_spell_set(state.world(), std::time::Instant::now()),
+        outbox.begin_spell_set(state.world()),
         Err(Refusal::BookUnconfirmed)
     );
     apply(
@@ -230,10 +230,7 @@ fn a_resumed_admission_keeps_manual_book_ownership_until_the_worker_result() {
         &NoSpells,
         Some(&outbox),
     );
-    assert_eq!(
-        outbox.begin_spell_set(state.world(), std::time::Instant::now()),
-        Ok(())
-    );
+    assert_eq!(outbox.begin_spell_set(state.world()), Ok(()));
 }
 
 #[test]
@@ -286,9 +283,6 @@ fn news_closed_by_its_own_session_is_not_taken_for_a_vanished_one() {
         }),
         Some(Session {
             location_scope: None,
-            classic_npc_consider: false,
-            chat_link_expansion: Some(eq_client_core::chat::LinkExpansion::EQEMU_TITANIUM),
-            inventory_move_rules: Some(eq_client_core::inventory::MoveRules::EqEmu),
             spell_provider: eq_client_core::spell_tables::Binding::new(
                 eq_client_core::spell_tables::Policy::Installed,
             ),
@@ -365,7 +359,6 @@ fn an_admission_or_a_zoning_ends_autorun() {
         .init_resource::<crate::motion::Controls>()
         .init_resource::<crate::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<crate::combat::CombatState>()
         .init_resource::<crate::trade::TradeState>()
         .init_resource::<crate::items::ItemState>()
         .init_resource::<crate::inventory::InventoryState>()
@@ -409,7 +402,7 @@ fn an_admission_or_a_zoning_ends_autorun() {
             zone: "example".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 2,
         }))
         .unwrap();
@@ -436,7 +429,6 @@ fn a_blocked_asset_load_keeps_applying_ordered_session_events() {
         .init_resource::<crate::motion::Controls>()
         .init_resource::<crate::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<crate::combat::CombatState>()
         .init_resource::<crate::trade::TradeState>()
         .init_resource::<crate::items::ItemState>()
         .init_resource::<crate::inventory::InventoryState>()
@@ -505,7 +497,6 @@ fn a_zone_entry_batch_keeps_doors_postures_and_the_new_session() {
         .init_resource::<super::super::motion::Controls>()
         .init_resource::<super::super::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<super::super::combat::CombatState>()
         .init_resource::<super::super::trade::TradeState>()
         .init_resource::<super::super::items::ItemState>()
         .init_resource::<super::super::inventory::InventoryState>()
@@ -591,7 +582,7 @@ fn a_zone_entry_batch_keeps_doors_postures_and_the_new_session() {
             zone: "example".into(),
             player: Box::new(player),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         },
         WorldEvent::Spawns(vec![spawn]),
@@ -621,17 +612,22 @@ fn a_zone_that_fails_to_load_leaves_nothing_of_the_last_one() {
     testing::admit(&mut state, 1, testing::player(7));
     let missing = std::env::temp_dir().join("no-everquest-installed-here");
     let mut app = App::new();
+    // The character entering asks for the revamped zones.
+    let mut own = eq_client_core::options::Options::default();
+    own.qol.set(eq_client_core::qol::Fix::RevampedZones, true);
+    let layout = eq_client_assets::LayoutInForce::default();
+    app.insert_resource(super::super::options::OptionsState::new(&own));
     app.insert_resource(state)
         .insert_resource(Updates(Mutex::new(Some(receiver))))
         .insert_resource(ViewerSettings(super::super::ViewerConfig {
             eq_directory: Some(missing),
+            zone_layout: layout.clone(),
             ..default()
         }))
         .init_resource::<hud::HudState>()
         .init_resource::<super::super::motion::Controls>()
         .init_resource::<super::super::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<super::super::combat::CombatState>()
         .init_resource::<super::super::trade::TradeState>()
         .init_resource::<super::super::items::ItemState>()
         .init_resource::<super::super::inventory::InventoryState>()
@@ -655,11 +651,13 @@ fn a_zone_that_fails_to_load_leaves_nothing_of_the_last_one() {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }))
         .unwrap();
     app.update();
+    // Only a zone that is entered says which layout the session reads.
+    assert_eq!(layout.get(), eq_client_assets::ZoneLayout::Classic);
     assert!(app.world().get_entity(old).is_err());
     assert_eq!(
         app.world().resource::<super::super::TerrainSurface>().0,
@@ -762,7 +760,6 @@ fn a_new_admission_waits_while_the_players_casting_gesture_plays() {
         .init_resource::<super::super::motion::Controls>()
         .init_resource::<super::super::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<super::super::combat::CombatState>()
         .init_resource::<super::super::trade::TradeState>()
         .init_resource::<super::super::items::ItemState>()
         .init_resource::<super::super::inventory::InventoryState>()
@@ -789,7 +786,7 @@ fn a_new_admission_waits_while_the_players_casting_gesture_plays() {
             zone: "example".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }))
         .unwrap();
@@ -841,7 +838,6 @@ fn a_session_that_stops_during_a_held_admission_ends_once_after_it() {
         .init_resource::<super::super::motion::Controls>()
         .init_resource::<super::super::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<super::super::combat::CombatState>()
         .init_resource::<super::super::trade::TradeState>()
         .init_resource::<super::super::items::ItemState>()
         .init_resource::<super::super::inventory::InventoryState>()
@@ -859,7 +855,7 @@ fn a_session_that_stops_during_a_held_admission_ends_once_after_it() {
             zone: "example".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }))
         .unwrap();
@@ -945,9 +941,94 @@ fn held_entry(session_id: u64) -> WorldUpdate {
         zone: "synthetic".into(),
         player: Box::new(testing::player(7)),
         far_clip: None,
-        spell_landing_flag: None,
+        server: eq_client_core::server_rules::Server::EqEmu,
         zone_id: 0,
     })
+}
+
+/// An installation of one zone in both versions, neither with any ground:
+/// the EQG has a single zone line, numbered 10.
+fn both_versions() -> std::path::PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("eq-both-zone-versions-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let name = b"ATP_01_Exit\0";
+    let mut descriptor = b"EQGZ".to_vec();
+    for word in [1, u32::try_from(name.len()).unwrap(), 0, 0, 1, 0] {
+        descriptor.extend(word.to_le_bytes());
+    }
+    descriptor.extend(name);
+    descriptor.extend(0_u32.to_le_bytes());
+    for value in [0.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0] {
+        descriptor.extend(value.to_le_bytes());
+    }
+    let mut writer = libeq::pfs::PfsWriter::create(std::io::Cursor::new(Vec::new())).unwrap();
+    writer.insert("synthetic.zon", &*descriptor).unwrap();
+    let archive = writer.finish().unwrap().into_inner();
+    std::fs::write(directory.join("synthetic.eqg"), archive).unwrap();
+    eq_client_assets::testing::write_zone_lines(&directory, "synthetic", &[1]);
+    directory
+}
+
+/// What the load ends in for a player who asks for the revamped zones or not,
+/// once the server has listed `lines` for the session just admitted, and other
+/// lines for the one before: the classic zone, or the revamped one's complaint.
+fn load_told(
+    installation: &std::path::Path,
+    asks: bool,
+    lines: u32,
+) -> Result<eq_client_assets::ZoneLayout, String> {
+    let (mut app, sender) = held_rules_receiver();
+    app.insert_resource(crate::loading::Loading::waiting_for_gesture(false));
+    let mut own = eq_client_core::options::Options::default();
+    own.qol.set(eq_client_core::qol::Fix::RevampedZones, asks);
+    app.insert_resource(super::super::options::OptionsState::new(&own));
+    let layout = eq_client_assets::LayoutInForce::default();
+    layout.set(eq_client_assets::ZoneLayout::Revamped);
+    app.insert_resource(ViewerSettings(super::super::ViewerConfig {
+        eq_directory: Some(installation.to_owned()),
+        zone_layout: layout.clone(),
+        ..default()
+    }));
+    let listed = |session_id, number| {
+        WorldUpdate::Game(WorldEvent::ZoningAnswer(Admitted {
+            session_id,
+            event: eq_client_core::ZoningAnswer::LineZones {
+                pads: eq_network_game::zoning::PadLines::default(),
+                zones: [(number, 54)].into_iter().collect(),
+            },
+        }))
+    };
+    sender.send(held_entry(2)).unwrap();
+    sender.send(listed(1, 11 - lines)).unwrap();
+    sender.send(listed(2, lines)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    loop {
+        app.update();
+        if layout.get() == eq_client_assets::ZoneLayout::Classic {
+            return Ok(layout.get());
+        }
+        let chat = app.world().resource::<super::super::chat::ChatState>();
+        let system = chat.history.lines(eq_client_core::chat::ChatTab::System);
+        // The arrival is said before the load ends.
+        let mut said = system.iter().map(|(_, line)| &line.message.text);
+        if let Some(text) = said.find(|text| !text.starts_with("Arrived")) {
+            return Err(text.clone());
+        }
+        assert!(std::time::Instant::now() < deadline, "the load never ended");
+    }
+}
+
+#[test]
+fn the_load_takes_the_version_whose_zone_lines_the_server_lists() {
+    let installation = both_versions();
+    // Against what the player asks, each time.
+    let revamped = load_told(&installation, false, 10);
+    let classic = load_told(&installation, true, 1);
+    std::fs::remove_dir_all(&installation).unwrap();
+    assert_eq!(classic, Ok(eq_client_assets::ZoneLayout::Classic));
+    let complaint = revamped.unwrap_err();
+    assert!(complaint.contains("could not be loaded"), "{complaint}");
 }
 
 #[test]
@@ -1010,7 +1091,6 @@ fn a_new_admission_starts_the_windows_over() {
         .init_resource::<super::super::motion::Controls>()
         .init_resource::<super::super::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<super::super::combat::CombatState>()
         .init_resource::<super::super::trade::TradeState>()
         .init_resource::<super::super::items::ItemState>()
         .init_resource::<super::super::inventory::InventoryState>()
@@ -1057,7 +1137,7 @@ fn a_new_admission_starts_the_windows_over() {
             zone: "qeynos2".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }))
         .unwrap();
@@ -1130,7 +1210,7 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
             zone: "qeytoqrg".into(),
             player: Box::new(player),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }),
         WorldUpdate::Connection(eq_client_core::world::Link::Connected),
@@ -1144,7 +1224,6 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
         .init_resource::<super::super::motion::Controls>()
         .init_resource::<super::super::chat::ChatState>()
         .init_resource::<crate::notices::Lines>()
-        .init_resource::<super::super::combat::CombatState>()
         .init_resource::<super::super::trade::TradeState>()
         .init_resource::<super::super::items::ItemState>()
         .init_resource::<super::super::inventory::InventoryState>()
@@ -1225,7 +1304,7 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
                     zone: "qeytoqrg".into(),
                     player: Box::new(timed_player),
                     far_clip: None,
-                    spell_landing_flag: None,
+                    server: eq_client_core::server_rules::Server::EqEmu,
                     zone_id: 0,
                 },
                 WorldEvent::SpellBook(book),
@@ -1283,8 +1362,8 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
     assert!(notices[0].1.message.text.contains("server code -7"));
     assert_eq!(world(&app).spell_book().unwrap().slots()[0], Some(42));
     assert_eq!(
-        world(&app).casting().cooldowns.remaining(42, now),
-        std::time::Duration::from_secs(10)
+        world(&app).casting().gem_wait(0, 42, None, now),
+        Some(std::time::Duration::from_secs(10))
     );
     for (current, maximum, percent) in [(34, 34, 100), (17, 34, 50), (35, 34, 100)] {
         sender
@@ -1541,7 +1620,7 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
             zone: "freportw".into(),
             player: Box::new(player),
             far_clip: Some(450.0),
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }))
         .unwrap();

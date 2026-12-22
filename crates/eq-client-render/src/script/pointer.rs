@@ -19,9 +19,7 @@ use bevy::{
 };
 
 use crate::windows::{
-    DragHandle, DragState, Frame, PositionLocked, WindowId,
-    pointer::{LINE_PIXELS, TakesWheel, Wheel},
-    resize::Edges,
+    DragHandle, DragState, Frame, PositionLocked, WindowId, pointer::TakesWheel, resize::Edges,
 };
 
 /// How long the script pointer takes to glide to a control.
@@ -141,6 +139,13 @@ pub(crate) struct Aim<'w, 's> {
 }
 
 impl Aim<'_, '_> {
+    /// Whether this handle still drags this window.
+    pub(super) fn owns(&self, handle: Entity, frame: Entity) -> bool {
+        self.handles
+            .get(handle)
+            .is_ok_and(|(_, owner)| owner.0 == frame)
+    }
+
     /// Resolve a press on the measured frame, allowing a border handle that
     /// belongs to that same frame. Both ends are in physical canvas pixels.
     pub(super) fn drag_path(
@@ -451,22 +456,6 @@ impl Aim<'_, '_> {
     }
 }
 
-/// Turns the wheel the notch a script's step asks for this frame over the
-/// list it scrolls. It runs after the real wheel is read and before the
-/// lists take the turn, so the list scrolls as a real wheel scrolls it.
-pub(crate) fn turn(script: Option<ResMut<super::Script>>, mut wheel: ResMut<Wheel>) {
-    let Some(mut script) = script.filter(|script| script.notch.is_some()) else {
-        return;
-    };
-    if let Some((list, pixels)) = script.notch.take() {
-        *wheel = Wheel {
-            pixels,
-            lines: pixels / LINE_PIXELS,
-            surface: Some(list),
-        };
-    }
-}
-
 /// The arrow drawn at the script pointer while a script runs, with this
 /// client's own arrow for when the skin has no cursor.
 #[derive(Component)]
@@ -669,8 +658,10 @@ pub(crate) fn draw(
     }
     let factor = view.scale.as_ref().map_or(1.0, |scale| scale.0);
     let window = view.windows.single().ok();
-    let scripted =
-        script.as_ref().is_some_and(|script| script.pointer_owned()) && pointer.is_some();
+    let scripted = script
+        .as_ref()
+        .is_some_and(|script| script.background_owns_input())
+        && pointer.is_some();
     let at = if scripted {
         pointer
             .filter(|_| !view.settings.0.hide_script_pointer)
@@ -815,8 +806,10 @@ mod tests {
     #[test]
     fn the_skins_cursor_points_with_its_hotspot_else_the_own_arrow_with_its_tip() {
         let mut app = crate::testing::app();
+        let mut script = super::super::Script::new(Vec::new());
+        script.owns_input = true;
         app.init_resource::<SkinCursors>()
-            .insert_resource(super::super::Script::new(Vec::new()))
+            .insert_resource(script)
             .insert_resource(ScriptPointer(Vec2::new(100.0, 50.0)))
             .add_systems(Startup, spawn)
             .add_systems(Update, draw);

@@ -14,6 +14,7 @@ mod doors;
 mod drops;
 mod holes;
 mod navigator;
+mod pads;
 mod route;
 mod seams;
 
@@ -403,6 +404,11 @@ impl NavMesh {
                 ((height - at.y).abs() <= 3.0).then_some((i, height))
             })
             .min_by(|a, b| (a.1 - at.y).abs().total_cmp(&(b.1 - at.y).abs()))
+    }
+
+    /// Each of the drops off the mesh's ledges, with where it lands.
+    pub(super) fn landings(&self) -> impl Iterator<Item = (u32, Vec3)> {
+        (0..).zip(self.drops.iter().map(|link| link.landing))
     }
 
     /// The floor nearest `at`'s height among the polygons under it that

@@ -1,23 +1,16 @@
 //! Read breath modifiers from the current inventory and active effects.
 //!
-//! Titanium `eqgame.exe` uses the profile and racial fire resistance at
-//! 0x418756, and adds the ordinary Ranger and Monk bonuses and effects 46
-//! and 111 at 0x4187e4. Effect 40 is checked at 0x41c905. Cold resist is
-//! char info +0x34, the total 0x41897d (read R49-3c): the profile base
-//! through 0x4188ef with its racial terms, effects 47 and 111, the Ranger
-//! and Beastlord term and the items' cold. The cap that follows,
-//! 0x4bb05d kind 8 (read R49-3d), is 500 plus effect 262's raise at these
-//! levels, and isn't applied: cold reaches its floor of 10 at 120, so a cap
-//! of 500 or more never changes the amount. Fire's cap matters only in the
-//! base-200 zones and isn't modelled yet (checklist 6.491d). Restrictions on
-//! instrument, level and formula inputs are conservative limits of this
-//! projection (recording checklist 6.393).
+//! Effect 40 is checked at 0x41c905. How one effect's amount is worked out is
+//! [`Carried`]'s, as for every other total; refusing an instrument's boost as
+//! well is a conservative limit of this projection (recording checklist
+//! 6.393). The liquid hazards' resist totals are [`super::resists`]'s.
 use super::Unavailable;
 use crate::spellbook::SpellNames;
 use eq_client_assets::spells::Effect;
 use eq_client_core::{
-    ItemHitPoints, PlayerState,
+    GameDialect, ItemHitPoints, PlayerState,
     breath::{SET_BREATH_LEVEL, WATER_BREATHING},
+    buffs::Carried,
     resources::{eqemu_equipped_modifiers, eqemu_item_hit_points},
     world::ClientWorld,
 };
@@ -26,8 +19,6 @@ use eq_client_core::{
 struct Effects {
     stamina: i64,
     breath_level: i64,
-    fire_resistance: i64,
-    cold_resistance: i64,
     water_breathing: i64,
     invulnerable: bool,
 }
@@ -36,8 +27,6 @@ impl Effects {
     fn add(&mut self, other: Self) {
         self.stamina += other.stamina;
         self.breath_level += other.breath_level;
-        self.fire_resistance += other.fire_resistance;
-        self.cold_resistance += other.cold_resistance;
         self.water_breathing += other.water_breathing;
         self.invulnerable |= other.invulnerable;
     }
@@ -48,40 +37,48 @@ pub(super) enum Need {
     /// Effect 14's signed aggregate, independently of reserve capacity.
     Breathing,
     Air,
-    Heat,
-    Cold,
 }
 
-fn project(effects: &[Effect], level: u16, instrument: u32, need: Need) -> Option<Effects> {
+fn project(
+    effects: &[Effect],
+    carried: &Carried,
+    dialect: GameDialect,
+    need: Need,
+) -> Option<Effects> {
     let mut result = Effects::default();
     for effect in effects {
         if effect.id == 40 {
-            // Divine Aura can suppress the native environmental send.
-            result.invulnerable = need != Need::Breathing;
+            // Divine Aura can suppress the native environmental send. What it
+            // does in a record that counts another way is unread.
+            if need != Need::Breathing {
+                if !carried.as_written() {
+                    return None;
+                }
+                result.invulnerable = true;
+            }
             continue;
         }
         let affects = match need {
             Need::Breathing => effect.id == WATER_BREATHING,
             Need::Air => matches!(effect.id, 7 | 159 | WATER_BREATHING | SET_BREATH_LEVEL),
-            Need::Heat => matches!(effect.id, 46 | 111),
-            Need::Cold => matches!(effect.id, 47 | 111),
         };
         if !affects {
             continue;
         }
-        if !matches!(instrument, 0 | 10)
-            || (level == 0 && !matches!(effect.formula, 0 | 100))
-            || matches!(effect.formula, 60 | 70)
-        {
+        if !carried.plain() {
             return None;
         }
-        let value = effect.base_magnitude(level)?;
-        match (need, effect.id) {
-            (_, 7 | 159) => result.stamina += value,
-            (Need::Cold, 47 | 111) => result.cold_resistance += value,
-            (_, 46 | 111) => result.fire_resistance += value,
-            (_, WATER_BREATHING) if value >= 0 => result.water_breathing += value,
-            (_, SET_BREATH_LEVEL) => result.breath_level += value,
+        // Only how a record counts can turn an amount round: a spell that
+        // takes breathing away by itself is unread.
+        let value = carried.amount(dialect, effect.id, effect.formula, |level| {
+            effect
+                .base_magnitude(level)
+                .filter(|value| effect.id != WATER_BREATHING || *value >= 0)
+        })?;
+        match effect.id {
+            7 | 159 => result.stamina += value,
+            WATER_BREATHING => result.water_breathing += value,
+            SET_BREATH_LEVEL => result.breath_level += value,
             _ => return None,
         }
     }
@@ -93,9 +90,6 @@ pub(super) struct Inputs {
     pub(super) breath_level: i64,
     pub(super) water_breathing: bool,
     pub(super) invulnerable: bool,
-    pub(super) fire_resistance: Option<i64>,
-    /// The cold total the liquid routine reads (R49-3c).
-    pub(super) cold_resistance: Option<i64>,
     item_hp: i64,
 }
 
@@ -146,73 +140,27 @@ fn aa_effects(
     Ok(combined)
 }
 
-/// Evaluates a known spell using the supplied level and instrument provenance.
+/// Evaluates a carried spell known to the installed spell data.
 fn spell(
     spells: &SpellNames,
-    id: u32,
-    level: u16,
-    instrument: u32,
+    carried: &Carried,
+    dialect: GameDialect,
     need: Need,
 ) -> Result<Effects, Unavailable> {
-    let mechanics = spells.mechanics(id).ok_or(Unavailable::Effects)?;
-    project(&mechanics.effects, level, instrument, need).ok_or(Unavailable::Effects)
+    let mechanics = spells
+        .mechanics(carried.spell())
+        .ok_or(Unavailable::Effects)?;
+    project(&mechanics.effects, carried, dialect, need).ok_or(Unavailable::Effects)
 }
 
-/// Applies the native buff record type to the projected signed contributions.
-fn read_buff(
-    spells: &SpellNames,
-    buff: &eq_client_core::Buff,
-    need: Need,
-    local_air: bool,
-) -> Result<Effects, Unavailable> {
-    let mut effect = spell(
-        spells,
-        buff.spell_id,
-        u16::from(buff.caster_level),
-        u32::from(buff.bard_modifier),
-        need,
-    )?;
-    if local_air {
-        if buff.effect_type == 0 {
-            return Err(Unavailable::Effects);
-        }
-        if buff.effect_type == 4 {
-            // Native 0x41002f reverses ordinary numeric contributions
-            // from a type-4 record before adding them to the cache.
-            effect.water_breathing = -effect.water_breathing;
-            effect.stamina = -effect.stamina;
-            effect.breath_level = -effect.breath_level;
-            if effect.invulnerable {
-                return Err(Unavailable::Effects);
-            }
-        }
-    }
-    Ok(effect)
-}
-
-/// The cold total's base and class terms (read R49-3c): the base getter
-/// 0x4188ef replaces a Barbarian's base with 35 and lowers an Iksar's by 10,
-/// and the total 0x41897d gives Rangers and Beastlords 4, plus a point a
-/// level past 49.
-fn cold_total(
-    player: &PlayerState,
-    race: u32,
-    profile: eq_client_core::hazards::TitaniumEnvironment,
-) -> i64 {
-    let base = match race {
-        2 => 35,
-        128 => i64::from(profile.base_cold_resistance) - 10,
-        _ => i64::from(profile.base_cold_resistance),
-    };
-    let class = match player.class {
-        Some(4 | 15) => 4 + i64::from(player.level.saturating_sub(49)),
-        _ => 0,
-    };
-    base + class
+/// The race the player is shown as now.
+pub(super) fn race(world: &ClientWorld, player: &PlayerState) -> u32 {
+    world
+        .spawn(player.spawn_id)
+        .map_or(player.race, |spawn| spawn.state.race)
 }
 
 // One pass over the profile, equipment and effects feeds every need.
-#[allow(clippy::too_many_lines)]
 pub(super) fn read(
     world: &ClientWorld,
     spells: &SpellNames,
@@ -222,20 +170,18 @@ pub(super) fn read(
     let profile = player
         .titanium_environment
         .ok_or(Unavailable::MissingProfile)?;
-    let local_air = matches!(need, Need::Breathing | Need::Air)
-        && world.can(eq_client_core::Capability::Drowning);
+    let local_air = world.can(eq_client_core::Capability::Drowning);
     if !local_air && profile.has_alternate_advancement {
         return Err(Unavailable::AlternateAdvancement);
     }
+    let dialect = world.generation();
     let inventory = world.worker_inventory();
     let level = u16::from(player.level);
     let class = player.class.ok_or(Unavailable::Equipment)?;
     let equipment = eqemu_equipped_modifiers(inventory, class, player.race, level)
         .map_err(|_| Unavailable::Equipment)?;
     let item_hp = eqemu_item_hit_points(&equipment);
-    let (stamina, mut fire_resistance) =
-        crate::speed::food_environment(inventory, level).ok_or(Unavailable::Food)?;
-    let mut cold_resistance = Some(0);
+    let stamina = crate::speed::food_stamina(inventory, level).ok_or(Unavailable::Food)?;
     let mut combined = Effects {
         stamina,
         ..Effects::default()
@@ -245,83 +191,33 @@ pub(super) fn read(
     }
     for (_, item) in equipment {
         combined.stamina += i64::from(item.bonuses.stamina);
-        fire_resistance = fire_resistance
-            .zip(item.bonuses.fire_resistance)
-            .map(|(total, item)| total + i64::from(item));
-        cold_resistance = cold_resistance
-            .zip(item.bonuses.cold_resistance)
-            .map(|(total, item)| total + i64::from(item));
         if let Some(worn) = item.worn {
-            if worn.effect_type != 2 {
-                return Err(Unavailable::Effects);
-            }
-            let caster_level = if worn.level == 0 {
-                level
-            } else {
-                u16::try_from(worn.level).map_err(|_| Unavailable::Effects)?
-            };
-            combined.add(spell(spells, worn.spell_id, caster_level, 10, need)?);
+            let worn = Carried::worn(&worn, level).ok_or(Unavailable::Effects)?;
+            combined.add(spell(spells, &worn, dialect, need)?);
         }
     }
     let buffs = world.buffs();
-    let slots = buffs.slots().ok_or(Unavailable::BuffSlots)?;
-    for buff in slots.values() {
-        combined.add(read_buff(spells, buff, need, local_air)?);
+    let pvp = world.pvp_rule();
+    for buff in buffs.carried().ok_or(Unavailable::BuffSlots)? {
+        combined.add(spell(spells, &buff.under_pvp_rule(pvp), dialect, need)?);
     }
-    for effect in buffs.effects().values() {
-        let spell_id = u32::from(effect.spell_id);
-        if slots.values().any(|buff| buff.spell_id == spell_id) {
-            continue;
-        }
-        if local_air {
-            // A known native slot model preserves the old record on a refused
-            // refresh and supplies the native constant instrument modifier.
-            // An unresolved replacement cannot be added to the old total.
-            let record = buffs
-                .modelled_effect_record(effect.spell_id)
-                .ok_or(Unavailable::UnslottedModifier)?;
-            let projected = read_buff(spells, record, need, local_air)?;
-            if projected.stamina != 0 || projected.breath_level != 0 {
-                return Err(Unavailable::UnslottedModifier);
-            }
-            combined.add(projected);
-            continue;
-        }
-        let effect = spell(
-            spells,
-            spell_id,
-            effect.caster_level,
-            effect.instrument_modifier,
-            need,
-        )?;
+    for landing in buffs.landings().filter(|landing| !landing.slotted) {
+        // A known native slot model preserves the old record on a refused
+        // refresh and supplies the native constant instrument modifier. An
+        // unresolved replacement cannot be added to the old total.
+        let carried = if local_air {
+            landing.modelled.ok_or(Unavailable::UnslottedModifier)?
+        } else {
+            landing.received
+        };
+        let effect = spell(spells, &carried.under_pvp_rule(pvp), dialect, need)?;
         // A landing without a slot may replace a contributor. Additive
         // capacity cannot be established until the slot report settles.
         if effect.stamina != 0 || effect.breath_level != 0 {
             return Err(Unavailable::UnslottedModifier);
         }
-        if effect.fire_resistance != 0 {
-            fire_resistance = None;
-        }
-        if effect.cold_resistance != 0 {
-            cold_resistance = None;
-        }
         combined.add(effect);
     }
-    let race = world
-        .spawn(player.spawn_id)
-        .map_or(player.race, |spawn| spawn.state.race);
-    // The ordinary Titanium branch uses the received profile field and
-    // these racial adjustments. The server's own resist calculation differs.
-    let base = match race {
-        9 => 5,
-        128 => i64::from(profile.base_fire_resistance) + 5,
-        _ => i64::from(profile.base_fire_resistance),
-    };
-    let class_bonus = match player.class {
-        Some(4) => 4 + i64::from(player.level.saturating_sub(49)),
-        Some(7) => 8 + i64::from(player.level.saturating_sub(49)),
-        _ => 0,
-    };
     Ok(Inputs {
         stamina: player
             .base_attributes
@@ -330,10 +226,6 @@ pub(super) fn read(
         breath_level: combined.breath_level,
         water_breathing: combined.water_breathing > 0,
         invulnerable: combined.invulnerable,
-        fire_resistance: fire_resistance
-            .map(|items| base + class_bonus + items + combined.fire_resistance),
-        cold_resistance: cold_resistance
-            .map(|items| cold_total(player, race, profile) + items + combined.cold_resistance),
         item_hp,
     })
 }
@@ -344,7 +236,7 @@ mod tests {
     use eq_client_core::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
 
     #[test]
-    fn profile_resist_and_maximum_hp_require_received_inputs() {
+    fn capacity_and_maximum_hp_require_received_inputs() {
         use crate::online::{OnlineState, testing};
         use eq_client_core::{
             BaseAttributes, WorldEvent, hazards::TitaniumEnvironment, inventory::InventoryUpdate,
@@ -376,7 +268,7 @@ mod tests {
             })],
         );
         assert!(matches!(
-            read(online.world(), &spells, &player, Need::Heat),
+            read(online.world(), &spells, &player, Need::Air),
             Err(Unavailable::Equipment)
         ));
         testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![]));
@@ -385,8 +277,7 @@ mod tests {
             Err(Unavailable::BuffSlots)
         ));
         testing::buffs(&mut online, std::collections::BTreeMap::default());
-        let inputs = read(online.world(), &spells, &player, Need::Heat).unwrap();
-        assert_eq!(inputs.fire_resistance, Some(25));
+        let inputs = read(online.world(), &spells, &player, Need::Air).unwrap();
         assert_eq!(inputs.stamina, Some(75));
         assert_eq!(inputs.maximum_hp(online.world()), None);
         testing::news(
@@ -430,6 +321,18 @@ mod tests {
             maximum: 0,
             formula: 100,
         };
+        let project = |effects: &[Effect], level, instrument, need| {
+            let carried = Carried::record(&eq_client_core::Buff {
+                spell_id: 42,
+                caster_level: level,
+                effect_type: 2,
+                bard_modifier: instrument,
+                duration_ticks: 10,
+                counters: 0,
+                caster_id: 7,
+            });
+            super::project(effects, &carried, GameDialect::Titanium, need)
+        };
         let read = project(
             &[effect(7, 5), effect(14, 1), effect(246, 150)],
             0,
@@ -442,15 +345,6 @@ mod tests {
         assert_eq!(read.water_breathing, 1);
         assert!(project(&[effect(14, -1)], 0, 10, Need::Air).is_none());
         assert!(project(&[effect(246, 150)], 60, 12, Need::Air).is_none());
-        let heat = project(
-            &[effect(46, 15), effect(111, 20), effect(14, -1)],
-            0,
-            10,
-            Need::Heat,
-        )
-        .unwrap();
-        assert_eq!(heat.fire_resistance, 35);
-        assert_eq!(heat.water_breathing, 0);
     }
 
     #[test]

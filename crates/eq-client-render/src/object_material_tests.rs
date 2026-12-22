@@ -29,13 +29,17 @@ fn placed_object_sidedness_survives_filtering_batching_and_reflection() {
         primitives: Vec::new(),
         terrain_materials: Vec::new(),
         point_lights: Vec::new(),
-        day_ambient: None,
+        day_light: None,
+        sky_light: None,
         textures: Vec::new(),
         models: Vec::new(),
         objects: Vec::new(),
         objects_unplaced: 0,
         object_skins_skipped: 0,
         object_lights_skipped: 0,
+        pictureless: Vec::new(),
+        layout: eq_client_assets::ZoneLayout::default(),
+        surface_light: eq_client_assets::SurfaceLight::default(),
         collision: Vec::new(),
     };
     for mode in [

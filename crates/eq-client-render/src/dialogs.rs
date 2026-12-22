@@ -37,7 +37,7 @@ pub(super) struct InspectButton {
 #[derive(Component)]
 pub(super) struct ScrollBody;
 
-pub(super) fn respond(
+fn respond(
     world: &ClientWorld,
     outbox: &Outbox,
     admission: u64,
@@ -56,6 +56,22 @@ pub(super) fn respond(
             ClientCommand::Answer(stamp.on(AnswerCommand::Popup { serial, action }))
         })
         .map_err(crate::outbox::Refusal::text)
+}
+
+/// A button that answers this dialog, by whom a script names it too.
+pub(crate) fn answers(admission: u64, serial: u64, action: PopupAction) -> impl Bundle {
+    (
+        DialogButton {
+            admission,
+            serial,
+            action,
+        },
+        crate::script::Named(crate::script::ClickTarget::Dialog {
+            admission,
+            serial,
+            action,
+        }),
+    )
 }
 
 fn inspect_target(world: &ClientWorld) -> Option<(u64, TargetState)> {
@@ -282,7 +298,9 @@ fn dialog(commands: &mut Commands, offer: &PopupOffer) -> Entity {
         windows::title_bar_with_label(body, panel, WindowId::ServerDialog, title);
         body.spawn(scroller())
             .insert((windows::KeepsPress, bevy::ui::FocusPolicy::Block))
-            .with_children(|body| stml::Document::parse(&popup.text).spawn(body));
+            .with_children(|body| {
+                stml::Document::parse(stml::Source::Popup, &popup.text).spawn(body);
+            });
         body.spawn(Node {
             column_gap: px(8),
             justify_content: JustifyContent::End,
@@ -293,11 +311,7 @@ fn dialog(commands: &mut Commands, offer: &PopupOffer) -> Entity {
             let add = |buttons: &mut ChildSpawnerCommands, action, label| {
                 theme::button_with(
                     buttons,
-                    DialogButton {
-                        admission: offer.session_id,
-                        serial: offer.serial,
-                        action,
-                    },
+                    answers(offer.session_id, offer.serial, action),
                     label,
                     Size::Body,
                 );
@@ -406,17 +420,6 @@ fn equipment(
     panel
 }
 
-pub(super) fn scroll(
-    wheel: Res<windows::pointer::Wheel>,
-    mut bodies: Query<(&ComputedNode, &mut ScrollPosition), With<ScrollBody>>,
-) {
-    if let Some(entity) = wheel.surface
-        && let Ok((node, mut position)) = bodies.get_mut(entity)
-    {
-        windows::scroll_by(&mut position, node, wheel.pixels);
-    }
-}
-
 /// Registers the server's dialogs: their buttons in the frame's input, and
 /// their presentation with the item windows raised before it and the popups
 /// restacked after it.
@@ -432,7 +435,6 @@ impl Plugin for DialogsPlugin {
                     present,
                     crate::windows::restack_popups,
                     inspect_button,
-                    scroll,
                 )
                     .chain()
                     .in_set(crate::Stage::Present),

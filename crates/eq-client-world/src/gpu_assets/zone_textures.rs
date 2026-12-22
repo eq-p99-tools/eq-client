@@ -1,7 +1,13 @@
 //! Static scene texture bindings. The source image identifies a slot within
 //! one load. The material supplies both the archive role and the masking rule.
 use super::{BuiltTextures, ObjectAnimation, TerrainAnimation, TerrainDraw, TextureImages};
-use crate::{rich_light, scene::SceneEntity, staged::Store, water::WaterSurface};
+use crate::{
+    blended_ground::{self, BlendedGround},
+    rich_light,
+    scene::SceneEntity,
+    staged::Store,
+    water::WaterSurface,
+};
 use bevy::prelude::*;
 use eq_client_assets::{
     MaterialMode, ZoneAsset,
@@ -146,7 +152,11 @@ fn build(zone: &mut ZoneAsset) -> BuiltTextures {
         })
     });
     let masked = super::masked_texture_use(zone.textures.len(), terrain.chain(objects));
-    BuiltTextures::masking(std::mem::take(&mut zone.textures), Some(&masked))
+    BuiltTextures::masking(
+        std::mem::take(&mut zone.textures),
+        "zone texture",
+        Some(&masked),
+    )
 }
 
 #[derive(Default)]
@@ -155,6 +165,7 @@ struct Change {
     terrain: Vec<(Entity, Vec<Handle<Image>>)>,
     objects: Vec<(Entity, Vec<Handle<Image>>)>,
     water: Vec<(Entity, Vec<Handle<Image>>)>,
+    ground: Vec<(Entity, [Handle<Image>; 2])>,
 }
 
 impl Change {
@@ -167,6 +178,7 @@ impl Change {
         let mut terrain = world.query_filtered::<(Entity, &TerrainAnimation), With<SceneEntity>>();
         let mut objects = world.query_filtered::<(Entity, &ObjectAnimation), With<SceneEntity>>();
         let mut water = world.query_filtered::<(Entity, &WaterSurface), With<SceneEntity>>();
+        let mut ground = world.query_filtered::<(Entity, &BlendedGround), With<SceneEntity>>();
         let current = world.get::<ZoneTextures>(scene)?;
         let image = |role: Draw, old: &Handle<Image>| {
             let slot = *current.sources.slots.get(&old.id())?;
@@ -203,6 +215,13 @@ impl Change {
             let role = Draw::Terrain(MaterialMode::Opaque);
             change.water.push((entity, frames(role, surface.frames())?));
         }
+        for (entity, blend) in ground.iter(world) {
+            let role = Draw::Terrain(MaterialMode::Opaque);
+            let [second, coverage] = blend.pictures();
+            change
+                .ground
+                .push((entity, [image(role, second)?, image(role, coverage)?]));
+        }
         Some(change)
     }
 
@@ -233,6 +252,9 @@ impl Change {
                 .get_mut::<WaterSurface>(id)
                 .expect("validated water")
                 .replace_frames(frames);
+        }
+        for (id, pictures) in self.ground {
+            blended_ground::replace_pictures(world, id, pictures);
         }
         world
             .get_mut::<ZoneTextures>(scene)

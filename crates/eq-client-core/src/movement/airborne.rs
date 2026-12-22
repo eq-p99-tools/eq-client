@@ -283,6 +283,46 @@ impl AirborneController {
         std::mem::take(&mut self.jump_started)
     }
 
+    /// Whether the body's own next whole step, with nothing asked of it,
+    /// would leave it where it is, within the reach that step itself takes
+    /// for standing: it stands on the floor the step finds, or it has no
+    /// room or no way to go. The program runs that step on every dry tick
+    /// at rest: gravity always applies, and only the clamp onto the floor
+    /// stands the feet (eqgame.exe 0x4c0391, 0x48b6c5). Its on-ground test,
+    /// up to 0.501 over a floor, chooses the coefficients and holds nothing
+    /// up (0x48a2f4). That the Mac-era program (0x50ba07) does the same is
+    /// inferred. The floor is asked of the world as it is now: the one the
+    /// last step kept may have gone since, as an opened door's or a ship's
+    /// deck does. `water` is for a session that can go on into water, as
+    /// [`Self::step_into_water`] is.
+    #[must_use]
+    pub fn at_rest(
+        &self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        physics: VerticalPhysics,
+        height: f32,
+        water: bool,
+    ) -> bool {
+        if self.velocity != 0.0 {
+            return false;
+        }
+        let still = MotionStep {
+            horizontal: Vec3::ZERO,
+            jump: false,
+            seconds: STEP,
+            height,
+        };
+        let mut trial = self.clone();
+        trial.body_floor = None;
+        let next = if water {
+            trial.step_into_water(world, feet, physics, still)
+        } else {
+            trial.step(world, feet, physics, still)
+        };
+        trial.velocity == 0.0 && next.distance(feet) <= super::SUPPORT_DOWN
+    }
+
     fn starting_floor(
         &self,
         world: &CollisionWorld,
@@ -570,14 +610,15 @@ impl AirborneController {
             .body_floor
             .filter(|cache| cache.at == feet && cache.dimensions == dimensions)
         {
-            return Ok(cache.value);
+            return Ok(world.body_support(feet, cache.value));
         }
         // eqgame.exe 0x478512-0x478553: cold actor initialization at unlifted P.
         // [I] Other placement offsets/cache-counter optimizations stay separate.
-        world.body_floor_result(
+        let solid = world.body_floor_result(
             feet + Vec3::Y * (body.origin_height() + self.placed.unwrap_or(0.0)),
             body.origin_height(),
-        )
+        )?;
+        Ok(world.body_support(feet, solid))
     }
 
     // Keep the existing clock/velocity owner. Physics consumes its previous

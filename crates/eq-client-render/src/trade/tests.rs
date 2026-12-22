@@ -1,54 +1,16 @@
 use super::*;
 use eq_client_core::merchant::MerchantItem;
+use eq_client_core::services::MERCHANT_CLASS;
 use eq_client_core::stamp::Stamped;
 use eq_client_core::{loot::LootUpdate, merchant::MerchantUpdate};
 use std::collections::BTreeMap;
 
-fn pending(place: u16) -> PendingLoot {
-    PendingLoot::new(
-        crate::outbox::Stamp {
-            session_id: 5,
-            created: std::time::Instant::now(),
-        },
-        eq_client_core::loot::LootRequest::Item {
-            corpse_id: 9,
-            own_id: 7,
-            place,
-            auto: true,
-        },
-    )
-}
-
-#[test]
-fn loot_receipt_releases_only_matching_manual_pending_and_stops_auto() {
-    let mut trade = TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: Some(pending(0)),
-            loot_all: true,
-        }),
-        ..TradeState::default()
-    };
-    trade.received(1);
-    assert_eq!(
-        trade
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending
-            .and_then(PendingLoot::place),
-        Some(0)
-    );
-    assert!(!trade.loot.as_ref().unwrap().loot_all);
-    trade.received(0);
-    assert_eq!(trade.loot.as_ref().unwrap().pending, None);
-    assert!(!trade.loot.as_ref().unwrap().loot_all);
-}
+mod loot_requests;
 
 fn eqmac_loot_world() -> super::super::online::OnlineState {
     use eq_client_core::{WorldEvent, WorldUpdate, world::NoSpells};
     let mut online = super::super::online::OnlineState::new(false);
+    super::super::online::testing::generation(&mut online, eq_client_core::GameDialect::EqMac);
     super::super::online::testing::admit(&mut online, 5, super::super::online::testing::player(7));
     online.open_loot(9);
     let item = crate::preview::items().remove(0);
@@ -74,12 +36,6 @@ fn eqmac_loot_all_and_armed_auto_loop_send_nothing_but_manual_take_sends() {
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
     let mut app = App::new();
     app.insert_resource(TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        }),
         ..TradeState::default()
     })
     .insert_resource(online)
@@ -112,21 +68,9 @@ fn eqmac_loot_all_and_armed_auto_loop_send_nothing_but_manual_take_sends() {
         .id();
     crate::clicks::testing::click(&mut app, all);
     assert!(receiver.try_recv().is_err());
-    assert!(
-        !app.world()
-            .resource::<TradeState>()
-            .loot
-            .as_ref()
-            .unwrap()
-            .loot_all
-    );
+    assert!(!app.world().resource::<TradeState>().loot_all);
     // Also refuse an already-armed loop, independently of the UI entry.
-    app.world_mut()
-        .resource_mut::<TradeState>()
-        .loot
-        .as_mut()
-        .unwrap()
-        .loot_all = true;
+    app.world_mut().resource_mut::<TradeState>().loot_all = true;
     app.update();
     assert!(receiver.try_recv().is_err());
     let one = app
@@ -150,13 +94,17 @@ fn eqmac_loot_all_and_armed_auto_loop_send_nothing_but_manual_take_sends() {
     ));
     assert_eq!(
         app.world()
-            .resource::<TradeState>()
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending
-            .and_then(PendingLoot::place),
-        Some(0)
+            .resource::<OnlineState>()
+            .world()
+            .requests()
+            .get(Asked::Loot)
+            .map(|waiting| waiting.request),
+        Some(Request::TakeLoot {
+            corpse_id: 9,
+            own_id: 7,
+            place: 0,
+            auto: false,
+        })
     );
     assert!(receiver.try_recv().is_err());
 }
@@ -204,12 +152,6 @@ fn a_loot_window_being_dragged_follows_the_pointer_while_its_rows_change() {
     use bevy::math::{Affine2, DVec2};
     let mut app = App::new();
     app.insert_resource(TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        }),
         ..TradeState::default()
     })
     .insert_resource(trading(Some(7), None))
@@ -275,7 +217,10 @@ fn one_wheel_turn_scrolls_only_the_list_on_top() {
     let mut app = App::new();
     app.add_message::<MouseWheel>()
         .init_resource::<windows::pointer::Wheel>()
-        .add_systems(Update, (windows::pointer::wheel, scroll).chain());
+        .add_systems(
+            Update,
+            (windows::pointer::wheel, windows::pointer::scroll).chain(),
+        );
     let mut window = Window::default();
     window.set_physical_cursor_position(Some(bevy::math::DVec2::new(100.0, 100.0)));
     let window = app
@@ -288,6 +233,11 @@ fn one_wheel_turn_scrolls_only_the_list_on_top() {
             .spawn((
                 rows,
                 windows::pointer::TakesWheel,
+                Node {
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                InheritedVisibility::VISIBLE,
                 ScrollPosition(Vec2::new(0.0, 50.0)),
                 ComputedNode {
                     size: Vec2::new(200.0, 200.0),
@@ -320,21 +270,6 @@ fn one_wheel_turn_scrolls_only_the_list_on_top() {
 }
 
 #[test]
-fn containers_with_contents_are_not_offered_for_sale() {
-    let items: BTreeMap<_, _> = crate::preview::items()
-        .into_iter()
-        .map(|item| (item.slot, item))
-        .collect();
-    let by_slot = |slot| &items[&eq_client_core::inventory::InventorySlot(slot)];
-    // The backpack (22) holds rations; the satchel (23) holds arrows.
-    assert!(holds_items(by_slot(22), &items));
-    assert!(!holds_items(by_slot(13), &items));
-    let mut emptied = items.clone();
-    emptied.retain(|slot, _| slot.0 != 261);
-    assert!(!holds_items(by_slot(23), &emptied));
-}
-
-#[test]
 fn long_lists_scroll_inside_the_window_while_its_buttons_stay_outside() {
     let stock: BTreeMap<u32, MerchantItem> = crate::preview::items()
         .into_iter()
@@ -355,10 +290,6 @@ fn long_lists_scroll_inside_the_window_while_its_buttons_stay_outside() {
         .collect();
     let mut app = App::new();
     app.insert_resource(TradeState {
-        merchant: Some(MerchantWindow {
-            name: "Merchant".into(),
-            chosen: None,
-        }),
         ..TradeState::default()
     })
     .insert_resource(trading(None, Some((8, stock))))
@@ -416,36 +347,6 @@ fn coins_format_by_denomination() {
 }
 
 #[test]
-fn a_refused_item_ends_its_request_and_looting_everything() {
-    let mut trade = TradeState {
-        loot: Some(LootWindow {
-            name: "a rat".into(),
-            opening: None,
-            pending: Some(pending(0)),
-            loot_all: true,
-        }),
-        ..TradeState::default()
-    };
-    trade.taken(1, true);
-    assert_eq!(
-        trade
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending
-            .and_then(PendingLoot::place),
-        Some(0)
-    );
-    trade.taken(0, false);
-    let window = trade.loot.as_ref().unwrap();
-    assert_eq!(window.pending, None);
-    assert!(!window.loot_all);
-    // Windows the world closed close too.
-    trade.follow(&ClientWorld::default());
-    assert!(trade.loot.is_none());
-}
-
-#[test]
 fn a_window_closes_only_once_the_server_is_told() {
     let mut online = super::super::online::OnlineState::new(true);
     crate::online::testing::admit(
@@ -493,12 +394,6 @@ fn a_window_closes_only_once_the_server_is_told() {
     online.open_loot(9);
     app.insert_resource(online)
         .insert_resource(TradeState {
-            loot: Some(LootWindow {
-                name: "a rat".into(),
-                opening: None,
-                pending: None,
-                loot_all: false,
-            }),
             ..TradeState::default()
         })
         .insert_resource(crate::outbox::Outbox::new(Some(sender)))
@@ -523,40 +418,32 @@ fn a_window_closes_only_once_the_server_is_told() {
         .spawn((Button, Action::EndLoot, Interaction::None))
         .id();
     crate::clicks::testing::click(&mut app, end);
-    assert!(app.world().resource::<TradeState>().loot.is_some());
+    assert!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .loot()
+            .is_some()
+    );
 }
 
 #[test]
 fn an_unanswered_shop_request_yields_to_the_latest_request_and_to_any_opened_shop() {
-    use eq_client_core::{WorldEvent, WorldUpdate};
     let mut online = super::super::online::OnlineState::new(true);
     crate::online::testing::admit(&mut online, 1, crate::online::testing::player(7));
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
     let outbox = crate::outbox::Outbox::new(Some(tx));
-    let mut trade = TradeState::default();
     let stamp = outbox.stamp(online.world()).unwrap();
-    trade
-        .open_shop(online.world(), &outbox, stamp, 8, 7)
-        .unwrap();
-    assert_eq!(trade.opening_shop(online.world()), Some(8));
+    open_shop(&mut online, &outbox, stamp, 8, 7).unwrap();
+    assert_eq!(online.world().opening_shop(), Some(8));
     // A later request supersedes one the server never answered.
     let stamp = outbox.stamp(online.world()).unwrap();
-    trade
-        .open_shop(online.world(), &outbox, stamp, 9, 7)
-        .unwrap();
-    assert_eq!(trade.opening_shop(online.world()), Some(9));
+    open_shop(&mut online, &outbox, stamp, 9, 7).unwrap();
+    assert_eq!(online.world().opening_shop(), Some(9));
     assert_eq!(rx.try_iter().count(), 2);
     // Whichever shop the server opens settles the pending request.
     shop_opened(&mut online, 8);
-    let _ = trade.merchant_news(
-        &WorldUpdate::Game(WorldEvent::Merchant(MerchantUpdate::Opened {
-            merchant_id: 8,
-            accepted: true,
-            rate: 1.0,
-        })),
-        online.world(),
-    );
-    assert!(trade.opening_shop(online.world()).is_none());
+    assert!(online.world().opening_shop().is_none());
     assert_eq!(
         online.world().merchant().map(|shop| shop.merchant_id),
         Some(8)
@@ -589,6 +476,9 @@ fn the_mac_era_window_prices_at_the_merchants_rate_and_refuses_a_buy_the_purse_c
             &NoSpells,
         );
     };
+    let mut trader = crate::online::testing::pet(8, 7);
+    trader.name = "Example_Trader00".into();
+    crate::online::testing::spawn_entry(&mut online, 8, trader);
     tell(
         &mut online,
         WorldEvent::Merchant(MerchantUpdate::Opened {
@@ -619,10 +509,6 @@ fn the_mac_era_window_prices_at_the_merchants_rate_and_refuses_a_buy_the_purse_c
     let titanium = TradeState::default();
     let mac = TradeState {
         prices: eq_client_assets::ui::InstalledClient::EqMac.merchant_prices(),
-        merchant: Some(MerchantWindow {
-            name: "Example Trader".into(),
-            chosen: None,
-        }),
         ..TradeState::default()
     };
     // Titanium shows the server's price; the Mac-era client the list
@@ -636,9 +522,15 @@ fn the_mac_era_window_prices_at_the_merchants_rate_and_refuses_a_buy_the_purse_c
     assert_eq!(short_of(&titanium, world, 3, 1), None);
     // The line names the merchant and the ware.
     assert_eq!(
-        short_names(&mac, world, 3),
+        short_names(world, 3),
         ["Example Trader".to_owned(), item.details.name.clone()]
     );
+}
+
+/// The name on the open merchant window.
+fn shop(app: &App) -> Option<&str> {
+    let online = app.world().resource::<OnlineState>();
+    online.world().merchant().map(|shop| shop.name.as_str())
 }
 
 #[test]
@@ -703,7 +595,7 @@ fn the_merchant_window_opens_on_the_servers_answer_not_the_key() {
         }))
     ));
     app.update();
-    assert_eq!(app.world().resource::<TradeState>().merchant(), None);
+    assert_eq!(shop(&app), None);
     // Asking again asks again.
     press_trade(&mut app);
     assert!(matches!(
@@ -721,10 +613,7 @@ fn the_merchant_window_opens_on_the_servers_answer_not_the_key() {
         8,
     );
     app.update();
-    assert_eq!(
-        app.world().resource::<TradeState>().merchant(),
-        Some("Example Trader")
-    );
+    assert_eq!(shop(&app), Some("Example Trader"));
     // Open, the key ends the trade.
     press_trade(&mut app);
     assert!(matches!(
@@ -790,7 +679,7 @@ fn a_takp_merchant_out_of_reach_is_considered_instead() {
             .press(KeyCode::KeyU);
         app.update();
         assert!(receiver.try_recv().is_err());
-        assert_eq!(app.world().resource::<TradeState>().merchant(), None);
+        assert_eq!(shop(&app), None);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
@@ -865,10 +754,6 @@ fn merchant_window_fixture() -> (
     crate::keys::testing::install(&mut app);
     app.insert_resource(online)
         .insert_resource(TradeState {
-            merchant: Some(MerchantWindow {
-                name: "Merchant".into(),
-                chosen: None,
-            }),
             ..TradeState::default()
         })
         .insert_resource(crate::outbox::Outbox::new(Some(sender)))
@@ -914,10 +799,13 @@ fn the_skins_merchant_window_buys_and_sells_what_it_has_chosen() {
     let receive = |app: &mut App, update| {
         app.world_mut()
             .resource_scope(|world, mut trade: Mut<TradeState>| {
-                let _ = trade.merchant_news(
-                    &WorldUpdate::Game(WorldEvent::Merchant(update)),
-                    world.resource::<crate::online::OnlineState>().world(),
+                let update = WorldUpdate::Game(WorldEvent::Merchant(update));
+                let changes = world.resource_mut::<crate::online::OnlineState>().tell(
+                    &update,
+                    std::time::Instant::now(),
+                    &eq_client_core::world::NoSpells,
                 );
+                let _ = trade.merchant_news(&update, changes.merchant_trade);
             });
     };
     // Buy and Sell do nothing until something is chosen.
@@ -926,7 +814,7 @@ fn the_skins_merchant_window_buys_and_sells_what_it_has_chosen() {
     press(&mut app, Action::Choose(3));
     assert_eq!(
         app.world().resource::<TradeState>().chosen(),
-        Some(Chosen::Ware(3))
+        Some(Goods::Ware(3))
     );
     press(&mut app, Action::BuyChosen);
     assert!(matches!(
@@ -984,11 +872,6 @@ fn the_skins_merchant_window_buys_and_sells_what_it_has_chosen() {
     press(&mut app, Action::SellChosen);
     press(&mut app, Action::Sell(24));
     assert!(receiver.try_recv().is_err());
-}
-
-#[test]
-fn sales_stay_off_view_only_slots() {
-    assert!(sellable_slot(22) && sellable_slot(300) && !sellable_slot(30) && !sellable_slot(13));
 }
 
 #[test]

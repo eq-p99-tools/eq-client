@@ -28,8 +28,8 @@ pub struct NearbyEntities {
     /// The Luclin models the viewer chose, as they were when this zone's
     /// first spawn was drawn: a change in the client shows from the next
     /// zone, and the options file is read at each entry into the world. The
-    /// program reads its keys once, at start-up (R49-44 b): a stated
-    /// departure.
+    /// program reads its keys once, at start-up (R49-44 b): labelled
+    /// departure `model-keys-each-zone`.
     pub luclin: Option<LuclinModels>,
     /// The Luclin models found missing this run, each said once.
     pub luclin_missing: BTreeSet<&'static str>,
@@ -60,6 +60,9 @@ impl NearbyEntities {
     /// models loaded for its zone.
     pub fn forget(&mut self, commands: &mut Commands) {
         self.luclin = None;
+        // The next zone's player is drawn before that zone's header comes, so
+        // the header must scale them again even if it repeats this one's.
+        self.scaled_by = None;
         // The selection belongs to the viewer, the readers to the old zone.
         self.clear_models(commands);
     }

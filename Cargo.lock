@@ -2682,8 +2682,10 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "stdio-override",
  "sysinfo",
  "tracing",
+ "winsafe",
  "zeroize",
 ]
 
@@ -2808,6 +2810,7 @@ version = "0.1.1"
 dependencies = [
  "bevy",
  "eq-client-assets",
+ "eq-client-axes",
  "eq-client-core",
  "eq-client-movement",
  "eq-client-state",
@@ -2821,7 +2824,7 @@ dependencies = [
 [[package]]
 name = "eq-network"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=36dc5a90a267b030acb325f83bb97e92168960b0#36dc5a90a267b030acb325f83bb97e92168960b0"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=3304da125a3dd502eb8b27cc6116d8e0dffd6188#3304da125a3dd502eb8b27cc6116d8e0dffd6188"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2841,7 +2844,7 @@ dependencies = [
 [[package]]
 name = "eq-network-game"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=36dc5a90a267b030acb325f83bb97e92168960b0#36dc5a90a267b030acb325f83bb97e92168960b0"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=3304da125a3dd502eb8b27cc6116d8e0dffd6188#3304da125a3dd502eb8b27cc6116d8e0dffd6188"
 dependencies = [
  "anyhow",
  "hex",
@@ -2856,7 +2859,7 @@ dependencies = [
 [[package]]
 name = "eq-network-login"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=36dc5a90a267b030acb325f83bb97e92168960b0#36dc5a90a267b030acb325f83bb97e92168960b0"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=3304da125a3dd502eb8b27cc6116d8e0dffd6188#3304da125a3dd502eb8b27cc6116d8e0dffd6188"
 dependencies = [
  "cbc",
  "cipher",
@@ -2869,7 +2872,7 @@ dependencies = [
 [[package]]
 name = "eq-network-transport"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=36dc5a90a267b030acb325f83bb97e92168960b0#36dc5a90a267b030acb325f83bb97e92168960b0"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=3304da125a3dd502eb8b27cc6116d8e0dffd6188#3304da125a3dd502eb8b27cc6116d8e0dffd6188"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -5770,6 +5773,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stdio-override"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cffa8a2e517b4e9f270c47e1c4120df90506d9451c1efa67e3698d66446d30ce"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7032,6 +7045,12 @@ checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "winsafe"
+version = "0.0.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ef0ffc427f045c0cc9ebffd6f4f91153dcd2a1547b5c3c29ee3f541e16e95c6"
 
 [[package]]
 name = "writeable"

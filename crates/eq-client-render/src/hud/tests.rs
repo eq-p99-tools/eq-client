@@ -1519,13 +1519,9 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
         };
         testing::news_at(&mut state, [WorldEvent::Spell(refresh(74))], now);
         state.tick(now, &names);
-        assert!(
-            state
-                .world()
-                .casting()
-                .cooldowns
-                .remaining(73, now)
-                .is_zero()
+        assert_eq!(
+            state.world().casting().gem_wait(0, 73, None, now),
+            Some(std::time::Duration::ZERO)
         );
         testing::news_at(&mut state, [WorldEvent::Spell(refresh(73))], now);
         state.tick(now, &names);
@@ -1552,12 +1548,11 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     assert!(rx.try_recv().is_err());
     // A dropped connection forgets the gem timers.
     testing::connect(&mut online(&mut app), false);
-    assert!(
+    assert_eq!(
         world(&app)
             .casting()
-            .cooldowns
-            .remaining(73, std::time::Instant::now())
-            .is_zero()
+            .gem_wait(0, 73, None, std::time::Instant::now()),
+        Some(std::time::Duration::ZERO)
     );
     // Requests go out only while the player is in the world.
     testing::connect(&mut online(&mut app), true);
@@ -1997,7 +1992,6 @@ fn social_casting_fixture(
     app.insert_resource(social)
         .insert_resource(bindings)
         .init_resource::<Time<Real>>()
-        .init_resource::<crate::combat::CombatState>()
         .add_systems(
             Update,
             (crate::socials::update, crate::combat::input)
@@ -2136,7 +2130,12 @@ fn usable_hotbuttons_keep_gem_and_item_cast_refusals_and_never_replay_them() {
                     assert!(receiver.try_recv().is_err());
                     let chat = app.world().resource::<ChatState>();
                     if item {
-                        assert!(chat.newest().contains("current cast"));
+                        // The program returns with no line (0x51a2f5).
+                        assert!(
+                            chat.history
+                                .lines(eq_client_core::chat::ChatTab::All)
+                                .is_empty()
+                        );
                     } else if !pending {
                         assert!(chat.newest().contains("Already casting"));
                     }
@@ -2155,6 +2154,87 @@ fn usable_hotbuttons_keep_gem_and_item_cast_refusals_and_never_replay_them() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// The program says nothing of an item held back by a cast, so a script reads
+/// it in its run's log.
+#[test]
+fn a_scripts_item_use_held_back_by_a_cast_is_in_its_runs_log() {
+    use crate::{outbox::Issuer, script::Script};
+    for scripted in [false, true] {
+        let (mut app, receiver, cell) = casting_hotbar_fixture(false, false);
+        app.init_resource::<crate::inventory::InventoryState>()
+            .insert_resource(Script::new(Vec::new()))
+            .add_systems(
+                Update,
+                (hotbar::item_actions, crate::inventory::say_refusals)
+                    .chain()
+                    .after(actions),
+            );
+        let binding = install_casting_hotbar_item(&mut app);
+        app.world_mut().resource_mut::<hotbar::Bindings>().0[0] = Some(binding);
+        if scripted {
+            app.world_mut()
+                .resource_mut::<Outbox>()
+                .issue_for(Issuer::Script(None));
+        }
+        trigger_hotbar(&mut app, cell, true);
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            app.world().resource::<Script>().last_event(),
+            scripted.then_some("Item use in slot 23 not sent: a cast or song is under way")
+        );
+    }
+}
+
+#[test]
+fn a_bards_item_hotbutton_says_to_stop_singing_during_a_song_only() {
+    for (mouse, song) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut app, receiver, cell) = casting_hotbar_fixture(false, false);
+        let mut bard = caster();
+        bard.class = Some(8);
+        testing::admit(&mut online(&mut app), 8, bard);
+        testing::spell(
+            &mut online(&mut app),
+            SpellUpdate::Began {
+                caster_id: 12,
+                spell_id: 73,
+                duration_ms: 10000,
+            },
+        );
+        if song {
+            testing::news(
+                &mut online(&mut app),
+                [WorldEvent::CastAnswer(Admitted {
+                    session_id: 8,
+                    event: CastAnswer::Singing { spell_id: Some(73) },
+                })],
+            );
+            assert!(!world(&app).casting().holds_actions());
+        }
+        app.insert_resource(messages::Messages::parse(
+            "EQST0002\n0 0\n12082 Synthetic song line\n",
+        ))
+        .init_resource::<crate::inventory::InventoryState>()
+        .add_systems(
+            Update,
+            (hotbar::item_actions, crate::inventory::say_refusals)
+                .chain()
+                .after(actions),
+        );
+        let binding = install_casting_hotbar_item(&mut app);
+        app.world_mut().resource_mut::<hotbar::Bindings>().0[0] = Some(binding);
+        trigger_hotbar(&mut app, cell, mouse);
+        assert!(receiver.try_recv().is_err());
+        let chat = app.world().resource::<ChatState>();
+        let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
+        // During any other cast the program returns with no line (0x51a3a0).
+        assert_eq!(lines.len(), usize::from(song));
+        if song {
+            assert_eq!(lines[0].1.message.text, "Synthetic song line");
+            assert_eq!(lines[0].1.message_type, Some(264));
         }
     }
 }

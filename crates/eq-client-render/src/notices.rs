@@ -245,6 +245,17 @@ fn official(
     }
 }
 
+/// The colour of a cast refusal's line, where a read names one: a knight's
+/// special while its button's timer runs (12029, 0x420cfc) or during a cast
+/// (12442, 0x4126c5).
+const fn cast_refusal_colour(string_id: u32) -> Option<u32> {
+    match string_id {
+        12029 => Some(270),
+        12442 => Some(289),
+        _ => None,
+    }
+}
+
 /// Titanium's merchant refusal includes the name at the time of the sale.
 pub(super) fn held_sale_line(merchant: &str, messages: Option<&Messages>) -> Said {
     official(
@@ -863,7 +874,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             ))
         }
         // Local bookkeeping is diagnostic state, not a server message.
-        Notice::TrainingPractice(_) | Notice::EntryRefused { .. } => Vec::new(),
+        Notice::EntryRefused { .. } => Vec::new(),
         Notice::Channel(line) => chat(channel_line(line)),
         Notice::ChannelRefused { reason } => chat(Said::own(format!("{reason}."))),
         Notice::ConsentExpired(kind) => {
@@ -989,7 +1000,11 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             reason,
             string_id: Some(string_id),
             ..
-        } => chat(official(Some(*string_id), &[], reason, messages)),
+        } => {
+            let mut said = official(Some(*string_id), &[], reason, messages);
+            said.message_type = cast_refusal_colour(*string_id);
+            chat(said)
+        }
         Notice::CastRefused {
             spell_id,
             reason,
@@ -1018,6 +1033,11 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         },
         Notice::Roll(roll) => in_chat(roll_lines(roll, messages)),
         Notice::Raid(notice) => in_chat(raid_lines(notice, messages)),
+        Notice::TaskEnded {
+            title,
+            outcome,
+            stage,
+        } => in_chat(vec![task_ended(title, *outcome, *stage, messages)]),
         Notice::Duel(notice) => in_chat(duel_line(notice, messages).into_iter().collect()),
         Notice::YellForHelp { name, bearing } => chat(yell_line(name, *bearing, messages)),
         Notice::QuestReward { coins, giver } => {
@@ -1027,6 +1047,24 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         Notice::OthersStatChanged { lowered } => chat(others_stat_line(*lowered, messages)),
         Notice::Reward(coins) => chat(Said::own(reward_line(*coins))),
     }
+}
+
+/// The program's line for a task's step or a whole task that ended, in the
+/// color it prints it (the case for the server's message in 0x433887). The
+/// fallbacks are this client's words.
+pub(crate) fn task_ended(
+    title: &str,
+    outcome: eq_client_core::tasks::Outcome,
+    stage: bool,
+    messages: Option<&Messages>,
+) -> Said {
+    use eq_client_core::tasks::Outcome;
+    let (id, fallback, color) = match (stage, outcome) {
+        (true, _) => (0x1775, format!("A step of {title} is done."), 0xf),
+        (false, Outcome::Failed) => (0x1774, format!("You failed {title}."), 0xd),
+        (false, Outcome::Completed) => (0x1773, format!("You finished {title}."), 0xe),
+    };
+    official(Some(id), &[title.to_owned()], &fallback, messages).typed(color)
 }
 
 /// News of a duel, in the program's line for it where the installation has

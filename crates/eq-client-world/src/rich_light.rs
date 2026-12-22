@@ -17,7 +17,7 @@
 //! - Warm lights flicker a little, as a flame does.
 //! - The camera draws in high dynamic range with a soft glow.
 //!
-//! Without a sky, the base is the engine's base with a fill and the wash
+//! In a zone that isn't outdoors, the base is the engine's base with a fill and the wash
 //! ([`base`]), and a tone curve rolls a bright pool off rather than clipping
 //! it to flat yellow. With a sky, the base is the plain texture as before,
 //! and the lights show only as the night darkens (`outdoor_scale`).
@@ -30,16 +30,23 @@ use crate::{
     lighting::{self, SceneLights},
     online::OnlineState,
     scene::Player,
-    zone_light::{self, BaseInputs, PassLight},
+    zone_light::{BaseInputs, Effect, PassLight},
 };
 use bevy::{
     asset::embedded_asset,
     camera::{Exposure, Hdr},
     core_pipeline::tonemapping::Tonemapping,
+    ecs::system::SystemParamItem,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
     post_process::bloom::Bloom,
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::{
+        render_resource::{
+            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry,
+            BindlessDescriptor, BindlessSlabResourceLimit, ShaderType, UnpreparedBindGroup,
+        },
+        renderer::RenderDevice,
+    },
     shader::ShaderRef,
 };
 use eq_client_movement::PlayerBody;
@@ -147,18 +154,8 @@ const DARK: f32 = 0.01;
 /// A zone surface lit per pixel (`rich_light.wgsl`).
 pub type RichMaterial = ExtendedMaterial<StandardMaterial, BaseLight>;
 
-/// The rich material's own values. Bindless where the GPU allows, as
-/// Bevy's standard material is, so the zone's thousands of surfaces draw
-/// in batches rather than one by one (each surface keeps its own material).
-///
-/// The index table also covers the standard material's bindings (0 to 49),
-/// although only the last entry is this type's own. Bevy 0.19 frees a
-/// material's textures by searching the tables in the wrong direction, which
-/// finds only what the last table covers. With a table of 50 alone, no
-/// texture of a rich material ever left the GPU, so each zone's stayed.
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-#[data(50, BaseLightUniform, binding_array(101))]
-#[bindless(index_table(range(0..51), binding(100)))]
+/// The rich material's own values.
+#[derive(Asset, Reflect, Debug, Clone)]
 pub struct BaseLight {
     /// The base light's tint.
     pub tint: LinearRgba,
@@ -172,11 +169,114 @@ pub struct BaseLight {
     pub limits: Vec4,
 }
 
+/// [`BaseLight`]'s bindings. Bindless where the GPU allows, as Bevy's
+/// standard material is, so the zone's thousands of surfaces draw in batches
+/// rather than one by one (each surface keeps its own material).
+///
+/// The index table also covers the standard material's bindings (0 to 49),
+/// although only the last entry is this type's own. Bevy 0.19 frees a
+/// material's textures by searching the tables in the wrong direction, which
+/// finds only what the last table covers. With a table of 50 alone, no
+/// texture of a rich material ever left the GPU, so each zone's stayed.
+/// Once `MaterialBindlessSlab::get_bindless_index_table` compares the right
+/// way round, the table can go back to 50 alone, with the shader's padding.
+#[derive(AsBindGroup)]
+#[data(50, BaseLightUniform, binding_array(101))]
+#[bindless(index_table(range(0..51), binding(100)))]
+pub struct BaseLightBindings {
+    light: BaseLight,
+}
+
+/// Follows the standard material on whether the GPU can hold it bindless.
+///
+/// Direct3D 12 allows fewer samplers in a binding array than the standard
+/// material asks for, but this half has none to count. Bevy asks each half
+/// on its own when it lays out the pair, so left to itself this half stayed
+/// bindless alone, the bindings no longer fitted their layout, and the
+/// client closed as it drew its first zone. Once Bevy asks for the pair
+/// (bevyengine/bevy pull request 26321), [`BaseLight`] can derive this again.
+impl AsBindGroup for BaseLight {
+    type Data = ();
+    type Param = <BaseLightBindings as AsBindGroup>::Param;
+
+    fn bindless_slot_count() -> Option<BindlessSlabResourceLimit> {
+        BaseLightBindings::bindless_slot_count()
+    }
+
+    fn bindless_supported(device: &RenderDevice) -> bool {
+        StandardMaterial::bindless_supported(device)
+            && BaseLightBindings::bindless_supported(device)
+    }
+
+    fn label() -> &'static str {
+        "BaseLight"
+    }
+
+    fn bind_group_data(&self) {}
+
+    fn unprepared_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+    ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
+        let plain = force_no_bindless || !Self::bindless_supported(device);
+        self.bindings()
+            .unprepared_bind_group(layout, device, param, plain)
+    }
+
+    fn bind_group_layout_entries(
+        device: &RenderDevice,
+        force_no_bindless: bool,
+    ) -> Vec<BindGroupLayoutEntry> {
+        let plain = force_no_bindless || !Self::bindless_supported(device);
+        BaseLightBindings::bind_group_layout_entries(device, plain)
+    }
+
+    fn bindless_descriptor() -> Option<BindlessDescriptor> {
+        BaseLightBindings::bindless_descriptor()
+    }
+}
+
+impl BaseLight {
+    fn bindings(&self) -> BaseLightBindings {
+        BaseLightBindings {
+            light: self.clone(),
+        }
+    }
+
+    /// The base light as it is, with these limits.
+    pub(crate) const fn plain(limits: Vec4) -> Self {
+        Self {
+            tint: LinearRgba::WHITE,
+            limits,
+        }
+    }
+}
+
+/// A plain zone material as the lit one draws it.
+pub(crate) fn lit_base(plain: &StandardMaterial, tuning: &Tuning) -> StandardMaterial {
+    StandardMaterial {
+        unlit: false,
+        perceptual_roughness: tuning.roughness,
+        reflectance: tuning.reflectance,
+        metallic: 0.0,
+        ..plain.clone()
+    }
+}
+
 /// [`BaseLight`] as the shader reads it (`rich_light.wgsl`).
-#[derive(Clone, Copy, Default, ShaderType)]
+#[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct BaseLightUniform {
     tint: Vec4,
     limits: Vec4,
+}
+
+impl From<&BaseLightBindings> for BaseLightUniform {
+    fn from(bindings: &BaseLightBindings) -> Self {
+        Self::from(&bindings.light)
+    }
 }
 
 impl From<&BaseLight> for BaseLightUniform {
@@ -227,7 +327,7 @@ pub struct Carried(usize);
 #[derive(Resource, Default)]
 pub struct RichState {
     active: bool,
-    /// The zone has no sky: the base holds all its light.
+    /// The zone isn't outdoors: the base holds all its light.
     interior: bool,
     /// The zone the materials below belong to.
     zone: String,
@@ -257,7 +357,12 @@ impl RichState {
         self.active
     }
 
-    /// Whether the zone has no sky, so the base holds all its light.
+    #[cfg(test)]
+    pub(crate) const fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    /// Whether the zone isn't outdoors, so the base holds all its light.
     #[must_use]
     pub const fn interior(&self) -> bool {
         self.interior
@@ -267,6 +372,16 @@ impl RichState {
     #[must_use]
     pub fn materials(&self) -> usize {
         self.materials.len()
+    }
+
+    /// The limits of a surface that wears the lit material whether Rich
+    /// Lighting is on or not. While it is off, z has the shader draw the
+    /// plain look: 1 with the sun's shadows, where the zone's other surfaces
+    /// take them, and 2 without.
+    #[must_use]
+    pub fn surface_limits(&self) -> Vec4 {
+        let plain = if self.limits.z > 0.5 { 1.0 } else { 2.0 };
+        self.limits.with_z(if self.active { 0.0 } else { plain })
     }
 
     /// How Better Water's surfaces take the lights (`rich` in
@@ -376,25 +491,25 @@ fn cluster_on_cpu(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSet
 /// The vertex colour's light with Rich Lighting: the engine's base plus
 /// the fill. The point lights come per pixel.
 ///
-/// A vertex at a known place also takes the wash: each placed light near
+/// A vertex at a known place and facing also takes the sun and the wash: each placed light near
 /// it tints it by the light's own colour, fading smoothly to nothing at
 /// [`Tuning::wash_span`] radii, and overlapping lights give their mean. It keeps the rooms' colours (the palace's
 /// blues and greens), which the engine gets from each mesh's third light
 /// at full strength, without that light's hard edge where meshes meet.
 pub fn base(
-    baked: [u8; 4],
+    (effect, baked): (Effect, [u8; 4]),
     inputs: BaseInputs,
-    at: Option<[f32; 3]>,
+    at: Option<([f32; 3], [f32; 3])>,
     near: &[PassLight],
     tuning: &Tuning,
 ) -> [f32; 3] {
-    let base = zone_light::base_light(baked, inputs);
+    let base = effect.base_light(baked, inputs, at.map(|(_, normal)| normal));
     // The lights' colours, each by its fade, averaged where they overlap
     // (a weight over 1) so a room of many lamps takes their mean hue
     // rather than white.
     let mut wash = [0.0_f32; 3];
     let mut weight = 0.0_f32;
-    if let Some(at) = at {
+    if let Some((at, _)) = at {
         for light in near {
             let span = light.radius * tuning.wash_span;
             let squared: f32 = (0..3)
@@ -489,13 +604,14 @@ pub fn gather(
     state.active = !clearly
         && qol.on(eq_client_core::qol::Fix::RichLighting)
         && lighting::in_scene(scene.as_deref(), world);
-    state.interior = state.active && world.sky().is_some_and(|sky| sky.sky == 0);
+    state.interior = state.active && lighting::by_vertex(scene.as_deref(), world);
     let presentation = options.options.presentation;
     let shadows_only = !state.active
         && presentation.shadows
         && presentation.shadow_clip > 0
         && lighting::in_scene(scene.as_deref(), world)
-        && world.sky().is_some_and(|sky| sky.sky != 0);
+        && world.sky().is_some()
+        && !lighting::by_vertex(scene.as_deref(), world);
     state.torch_shadows = qol.on(eq_client_core::qol::Fix::TorchShadows);
     let outdoors = if state.interior { 0.0 } else { 1.0 };
     state.limits = Vec4::new(
@@ -581,7 +697,10 @@ pub fn swap(
             &MeshMaterial3d<StandardMaterial>,
             Has<crate::water::WaterSurface>,
         ),
-        Without<Parked>,
+        (
+            Without<Parked>,
+            Without<crate::blended_ground::BlendedGround>,
+        ),
     >,
     (parked, objects): (
         Query<(Entity, &Parked, Has<crate::water::WaterSurface>)>,
@@ -633,17 +752,8 @@ pub fn swap(
                     continue;
                 };
                 let handle = rich.add(RichMaterial {
-                    base: StandardMaterial {
-                        unlit: false,
-                        perceptual_roughness: tuning.roughness,
-                        reflectance: tuning.reflectance,
-                        metallic: 0.0,
-                        ..source.clone()
-                    },
-                    extension: BaseLight {
-                        tint: LinearRgba::WHITE,
-                        limits: state.limits,
-                    },
+                    base: lit_base(source, &tuning),
+                    extension: BaseLight::plain(state.limits),
                 });
                 state.materials.insert(material.id(), handle.clone());
                 handle

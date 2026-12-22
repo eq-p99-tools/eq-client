@@ -1,7 +1,7 @@
 //! Admission changes and observations using the ordinary script driver.
 use super::{background, frame_at};
 use crate::online::{OnlineState, testing};
-use crate::script::{InputMode, Phase, Program, RunStatus, Script};
+use crate::script::{Phase, Program, RunStatus, Script};
 use bevy::prelude::*;
 use eq_client_core::{PlayerState, WorldEvent, WorldPosition, ZoneOffer};
 use std::path::Path;
@@ -33,7 +33,7 @@ fn enter_with_player(app: &mut App, admission: u64, zone: &str, player: PlayerSt
             zone: zone.to_owned(),
             player: Box::new(player),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -45,7 +45,7 @@ fn start(source: &str) -> App {
     app.insert_resource(OnlineState::new(true));
     enter(&mut app, 1, "qeynos");
     let program = Program::parse(source, Path::new(".")).unwrap();
-    app.insert_resource(Script::from_program(program).input_mode(InputMode::Background));
+    app.insert_resource(Script::from_program(program));
     app
 }
 

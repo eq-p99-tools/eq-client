@@ -27,7 +27,8 @@ fn zone() -> ZoneAsset {
         primitives: Vec::new(),
         terrain_materials: Vec::new(),
         point_lights: Vec::new(),
-        day_ambient: None,
+        day_light: None,
+        sky_light: None,
         textures: COLORS
             .into_iter()
             .enumerate()
@@ -66,6 +67,9 @@ fn zone() -> ZoneAsset {
         objects_unplaced: 0,
         object_skins_skipped: 0,
         object_lights_skipped: 0,
+        pictureless: Vec::new(),
+        layout: eq_client_assets::ZoneLayout::default(),
+        surface_light: eq_client_assets::SurfaceLight::default(),
         collision: Vec::new(),
     };
     for (index, x) in [0.0, 20.0, 600.0, 640.0].into_iter().enumerate() {
@@ -251,7 +255,7 @@ fn still_actor_callers_keep_their_texture_and_do_not_install_object_timers() {
     let model = source.models.into_iter().next().unwrap();
     let mut app = App::new();
     let mut images = Assets::default();
-    let textures = create_texture_images(source.textures, &mut images);
+    let textures = create_texture_images(source.textures, "synthetic", &mut images);
     let mut materials = Assets::default();
     let draws = create_render_primitives(
         model.primitives,
@@ -281,6 +285,8 @@ fn textured_zone(split: bool) -> ZoneAsset {
                 frame_millis: NonZeroU32::new(100).unwrap(),
                 skip_frames: false,
             }),
+            blend: None,
+            glows: false,
         });
     if split {
         let mut separate = zone.textures.clone();

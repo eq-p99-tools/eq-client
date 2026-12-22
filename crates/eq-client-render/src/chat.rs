@@ -10,7 +10,6 @@ use crate::{
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
-    window::PrimaryWindow,
 };
 use eq_client_core::CastCommand;
 use eq_client_core::LeaveCommand;
@@ -40,6 +39,7 @@ pub(crate) mod loot_links;
 mod palette;
 mod paste;
 mod recall;
+mod words;
 
 pub(super) use drag::{TabDrag, drag_tabs, paint as paint_drag};
 pub(crate) use eq_client_state::Said;
@@ -336,6 +336,8 @@ pub(super) struct ChatState {
     /// for [`super::local_settings::apply`] to run and answer.
     pub(crate) local_setting: Option<(super::local_settings::LocalSetting, ChatTab)>,
     draft: draft::Draft,
+    /// Whose words the draft holds.
+    words: words::Words,
     /// The lines this character sent, for recalling into the draft. Memory
     /// only: never saved, reported or logged.
     recall: recall::Recall,
@@ -606,12 +608,6 @@ impl ChatState {
         self.boat_interacted = Some(boat);
     }
 
-    /// Keeps a submitted line in its window's recall (read R34 (b), (c)).
-    fn remember_submitted(&mut self, withheld: Option<&str>) {
-        self.recall
-            .remember(self.groups.owner(), &self.draft, withheld);
-    }
-
     /// Shift+Up or Shift+Down in the line (read R34 (d), (g)).
     /// A Cycle Reply key while typing (0x461f9e): a line whose words after
     /// its first character start with `rtarget` or `tell` becomes that
@@ -658,6 +654,13 @@ impl ChatState {
             Some(recall::Step::Clear) => self.draft.clear(),
             None => (),
         }
+    }
+
+    /// The line Shift+Up brings back.
+    #[cfg(test)]
+    pub(crate) fn recalled(&mut self) -> &str {
+        self.step_recall(true);
+        self.draft()
     }
 
     /// Ends character-scoped chat state when camping or losing the session.
@@ -777,6 +780,7 @@ impl ChatState {
             toggled: _,
             filter_page: _,
             draft: _,
+            words: _,
             refusals: _,
         } = self;
         *script_requests = ScriptRequests::default();
@@ -1021,7 +1025,7 @@ impl ChatState {
 pub(super) struct Panel;
 /// The chat surface a control or text box belongs to.
 #[derive(Component, Clone, Copy)]
-pub(super) struct InGroup(WindowId);
+pub(super) struct InGroup(pub(super) WindowId);
 
 fn group(marker: Option<&InGroup>) -> WindowId {
     marker.map_or(WindowId::Chat, |group| group.0)
@@ -1062,7 +1066,7 @@ pub(super) struct InputBox;
 #[derive(Component)]
 pub(super) struct InputLabel;
 #[derive(Component)]
-pub(super) struct Send(WindowId);
+pub(super) struct Send(pub(crate) WindowId);
 #[derive(Component)]
 pub(crate) struct CloseGroup(pub(crate) WindowId);
 /// A part of the chat drawn in the skin: it keeps the skin's look, with no
@@ -1431,15 +1435,11 @@ pub(super) fn input(
     ),
     mut typing: ResMut<crate::keys::Typing>,
     (mut keyboard, mouse): (MessageReader<KeyboardInput>, Res<ButtonInput<MouseButton>>),
-    (keys, authored, script): (
-        Option<Res<ButtonInput<Key>>>,
-        Option<Res<crate::script::AuthoredInput>>,
-        Option<Res<crate::script::Script>>,
-    ),
+    keys: Option<Res<ButtonInput<Key>>>,
     mut clipboard: Option<ResMut<bevy::clipboard::Clipboard>>,
     mut paste: Local<paste::Paste>,
-    (windows, pointer): (
-        Query<&Window, With<PrimaryWindow>>,
+    (pointer, ui): (
+        super::windows::pointer::Pointer,
         super::windows::pointer::PointerUi,
     ),
     panels: Query<(Entity, Option<&InGroup>), With<Panel>>,
@@ -1467,6 +1467,9 @@ pub(super) fn input(
 ) {
     typing.route_escape(drag.as_ref().is_some_and(|drag| drag.escaped));
     typing.chat_events.clear();
+    let scripted = outbox.scripted();
+    let players_line = typing.players_line(scripted);
+    let was_open = typing.composing;
     if typing.has(Holder::Script) || typing.has(Holder::Inspect) || typing.has(Holder::Raid) {
         paste.clear();
         keyboard.clear();
@@ -1482,15 +1485,12 @@ pub(super) fn input(
         state.hovered = false;
         return;
     }
-    let cursor = windows
-        .single()
-        .ok()
-        .and_then(Window::physical_cursor_position);
-    let top = cursor.and_then(|cursor| pointer.top_at(cursor));
+    let cursor = pointer.point().map(|point| point.at);
+    let top = cursor.and_then(|cursor| ui.top_at(cursor));
     let pointed_group = top.and_then(|hit| {
         panels
             .iter()
-            .find(|(panel, _)| pointer.descends_from(hit, *panel))
+            .find(|(panel, _)| ui.descends_from(hit, *panel))
             .map(|(_, marker)| group(marker))
     });
     state.hovered = drag.as_deref().is_some_and(TabDrag::dragging) || pointed_group.is_some();
@@ -1504,8 +1504,10 @@ pub(super) fn input(
     // A click on the game, anywhere outside the chat window, acts as any
     // click does and gives the keyboard back to the game; the line keeps
     // what was typed, which Enter brings back (Titanium per Adam, 10-19;
-    // EQMac inferred, recording checklist 6.243).
+    // EQMac inferred, recording checklist 6.243). A script's click leaves
+    // the line the player is typing in open.
     if typing.composing
+        && super::windows::pointer::yields(!players_line, scripted)
         && !state.hovered
         && mouse.any_just_pressed([MouseButton::Left, MouseButton::Right])
     {
@@ -1524,7 +1526,7 @@ pub(super) fn input(
         input_box
             .iter()
             .find(|(entity, _, marker, bounds, visibility)| {
-                pointer.descends_from(top, *entity)
+                ui.descends_from(top, *entity)
                     || (pointed_group == Some(marker.0)
                         && visibility.is_none_or(|value| value.get())
                         && bounds.is_some_and(|(node, transform)| {
@@ -1547,6 +1549,8 @@ pub(super) fn input(
         .next()
         .is_some_and(|Send(id)| state.groups.focus(*id));
     state.sync_draft_owner();
+    // Words the player left in the closed line, before a script opens it.
+    let left = (scripted && !was_open).then(|| state.set_aside()).flatten();
     // Local text fields keep their keys out of chat.
     if typing.any(crate::keys::Holders::KEEP_KEYS_FROM_CHAT) || typing.spell_search_claimed {
         keyboard.clear();
@@ -1570,39 +1574,30 @@ pub(super) fn input(
     let qol = options
         .as_ref()
         .map_or_else(Settings::default, |options| options.options.qol);
-    let mut submit =
-        |state: &mut ChatState, typing: &mut crate::keys::Typing, index: Option<usize>| {
-            if state.draft.text().trim().is_empty() {
-                // Enter on an empty line closes the input, as in the official client.
-                typing.composing = false;
+    state.withhold(
+        messages
+            .as_deref()
+            .and_then(|messages| messages.argument_free(WITHHELD_FROM_RECALL)),
+    );
+    let mut submit = |state: &mut ChatState, typing: &mut crate::keys::Typing| {
+        if scripted && (players_line || !typing.composing && !state.scripts_words()) {
+            // The words in the line are the player's to send.
+        } else if state.draft.text().trim().is_empty() {
+            // Enter on an empty line closes the input, as in the official client.
+            typing.composing = false;
+        } else {
+            // The program keeps the line as the box submits it, before
+            // any command handling, so a refused line is kept too
+            // (read R34 (c)); the installed password command is not
+            // (eqstr 14193). Its window's recall keeps it (read R34 (b)).
+            state.remember(&state.draft.clone());
+            if scripted && super::socials::Request::parse(state.draft.text().trim()).is_some() {
+                state.refuse("Use a named social step in a script.");
             } else {
-                // The program keeps the line as the box submits it, before
-                // any command handling, so a refused line is kept too
-                // (read R34 (c)); the installed password command is not
-                // (eqstr 14193).
-                state.remember_submitted(
-                    messages
-                        .as_deref()
-                        .and_then(|messages| messages.argument_free(WITHHELD_FROM_RECALL)),
-                );
-                let scripted_submit = authored.as_ref().is_some_and(|authored| {
-                    index.map_or(authored.left_button, |index| authored.typed(ids[index]))
-                });
-                if scripted_submit
-                    && super::socials::Request::parse(state.draft.text().trim()).is_some()
-                {
-                    state.refuse("Use a named social step in a script.");
-                } else {
-                    let admission = if scripted_submit {
-                        script.as_ref().and_then(|script| script.chat_admission())
-                    } else {
-                        None
-                    };
-                    let dispatch = outbox.for_script(admission);
-                    submit_draft(state, typing, &mut online, &dispatch, &qol);
-                }
+                submit_draft(state, typing, &mut online, &outbox, &qol);
             }
-        };
+        }
+    };
     let empty = ButtonInput::default();
     let mut claimed = Vec::new();
     compose(
@@ -1612,11 +1607,25 @@ pub(super) fn input(
         keys.as_deref().unwrap_or(&empty),
         (clipboard.as_deref_mut(), &mut paste),
         session,
-        |state, typing, index| submit(state, typing, Some(index)),
+        &mut submit,
     );
     if send {
         paste.clear();
-        submit(&mut state, &mut typing, None);
+        submit(&mut state, &mut typing);
+    }
+    // A line closed with words in it brings them back when it opens. A script
+    // that opens it starts an empty one, and the player's words go where
+    // Shift+Up finds them.
+    if let Some(left) = left {
+        state.settle(left, typing.composing);
+    }
+    // Words the player adds to a line a script opened make it the player's.
+    if typing.composing && !typing.player_composes() {
+        if scripted {
+            state.note_scripts_words();
+        } else if !state.scripts_words() {
+            typing.player_takes_line();
+        }
     }
     typing
         .chat_events
@@ -1685,7 +1694,7 @@ fn compose(
     keys: &ButtonInput<Key>,
     (mut clipboard, paste): (Option<&mut bevy::clipboard::Clipboard>, &mut paste::Paste),
     session: Option<u64>,
-    mut submit: impl FnMut(&mut ChatState, &mut crate::keys::Typing, usize),
+    mut submit: impl FnMut(&mut ChatState, &mut crate::keys::Typing),
 ) {
     let modifiers = crate::keys::modifiers::snapshots(events, keys);
     for (index, (event, held)) in events.iter().zip(modifiers).enumerate() {
@@ -1733,7 +1742,7 @@ fn compose(
                 if !event.repeat {
                     if typing.composing {
                         paste.clear();
-                        submit(state, typing, index);
+                        submit(state, typing);
                     } else {
                         typing.composing = true;
                     }
@@ -2284,7 +2293,7 @@ fn submit_draft(
                 active,
                 &wire,
                 world.generation(),
-                online.chat_link_expansion,
+                world.rules().and_then(|rules| rules.chat_link_growth.value),
             )?;
             outbox.send(world, ClientCommand::SendChat(message))?;
             return Ok(());

@@ -826,39 +826,24 @@ fn a_native_right_release_cannot_complete_a_cancelled_script_buff_click() {
 }
 
 #[test]
-fn passive_background_clicks_keep_coverage_and_attended_pointer_isolation() {
-    for attended in [true, false] {
-        let (mut app, window, give, _) = fixture(vec![Step::Click(ClickTarget::Give)]);
-        set_focus(&mut app, window, true);
-        app.world_mut()
-            .get_mut::<Window>(window)
-            .unwrap()
-            .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
-        if attended {
-            app.insert_resource(
-                Script::new(vec![Step::Click(ClickTarget::Give)]).offline_preview(true),
-            );
-        } else {
-            app.world_mut()
-                .spawn((Button, laid_out(Vec2::new(240.0, 360.0), 100.0, 10)));
-        }
-        for ms in [0, 10, 260, 270] {
-            frame_at(&mut app, ms);
-        }
-        assert_ne!(interaction(&app, give), Interaction::Pressed);
-        assert_eq!(
-            app.world().resource::<Recorded>().left_clicks,
-            [] as [Entity; 0]
-        );
-        assert_eq!(
-            app.world().resource::<RunStatus>().phase(),
-            if attended {
-                Phase::WaitingForPointer
-            } else {
-                Phase::Failed
-            }
-        );
+fn a_covered_control_refuses_a_click_whatever_the_real_pointer_is_over() {
+    let (mut app, window, give, _) = fixture(vec![Step::Click(ClickTarget::Give)]);
+    set_focus(&mut app, window, true);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    app.world_mut()
+        .spawn((Button, laid_out(Vec2::new(240.0, 360.0), 100.0, 10)));
+    for ms in [0, 10, 260, 270] {
+        frame_at(&mut app, ms);
     }
+    assert_ne!(interaction(&app, give), Interaction::Pressed);
+    assert_eq!(
+        app.world().resource::<Recorded>().left_clicks,
+        [] as [Entity; 0]
+    );
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
 }
 
 /// A window frame with nothing drawn in it, as the effects window with no
@@ -955,10 +940,12 @@ fn button_trace_distinguishes_passive_wait_from_authored_and_backend_edges() {
     assert_eq!(button_trace::take(&app), [Row::Owner(false)]);
     let (mut app, window, give, _) = fixture(vec![Step::Click(ClickTarget::Give)]);
     button_trace::test_observer(&mut app);
-    app.add_message::<bevy::window::WindowEvent>().add_systems(
-        PreUpdate,
-        crate::mouse::handedness.before(bevy::input::InputSystems),
-    );
+    app.init_resource::<crate::mouse::Handedness>()
+        .add_message::<bevy::window::WindowEvent>()
+        .add_systems(
+            PreUpdate,
+            crate::mouse::handedness.before(bevy::input::InputSystems),
+        );
     for ms in [0, 10, 260, 270, 300] {
         frame_at(&mut app, ms);
     }
@@ -1191,11 +1178,7 @@ fn a_named_social_page_click_runs_a_real_definition_through_the_ordinary_outbox(
         Path::new("."),
     )
     .unwrap();
-    app.insert_resource(
-        Script::from_program(program)
-            .local_session(true)
-            .input_mode(InputMode::Background),
-    );
+    app.insert_resource(Script::from_program(program).local_session(true));
     for ms in (10..=800).step_by(10) {
         frame_at(&mut app, ms);
     }
@@ -1340,7 +1323,7 @@ fn a_control_reads_a_scripts_click_as_it_reads_a_players() {
 /// How often the window changed: its cursor's place, its focus and the rest
 /// of what the operating system would be asked for.
 #[derive(Default, Resource)]
-struct WindowChanges(usize);
+pub(super) struct WindowChanges(pub(super) usize);
 
 type ChangedWindow = Or<(
     Changed<Window>,
@@ -1348,7 +1331,10 @@ type ChangedWindow = Or<(
     Changed<bevy::window::CursorIcon>,
 )>;
 
-fn count_window_changes(windows: Query<(), ChangedWindow>, mut changes: ResMut<WindowChanges>) {
+pub(super) fn count_window_changes(
+    windows: Query<(), ChangedWindow>,
+    mut changes: ResMut<WindowChanges>,
+) {
     changes.0 += windows.iter().count();
 }
 
@@ -1358,8 +1344,8 @@ fn count_window_changes(windows: Query<(), ChangedWindow>, mut changes: ResMut<W
 #[test]
 fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
     for focused in [false, true] {
-        let (mut app, entity, ..) = fixture(vec![
-            Step::Hover(ClickTarget::Attack),
+        // The real pointer rests on the other button.
+        let (mut app, entity, _, other) = fixture(vec![
             Step::Click(ClickTarget::Give),
             Step::RightClick(ClickTarget::Give),
             Step::ClickWith {
@@ -1371,7 +1357,7 @@ fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
             Step::Press(vec![KeyCode::ShiftLeft, KeyCode::KeyA]),
             Step::Hold(vec![KeyCode::ArrowUp], Duration::from_millis(100)),
         ]);
-        let physical = Vec2::splat(20.0);
+        let physical = Vec2::new(440.0, 360.0);
         app.world_mut()
             .get_mut::<Window>(entity)
             .unwrap()
@@ -1391,6 +1377,10 @@ fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
             Phase::Completed
         );
         assert_eq!(app.world().resource::<WindowChanges>().0, 0);
+        let seen = app.world().resource::<Recorded>();
+        for acted in [&seen.presses, &seen.left_clicks, &seen.right_releases] {
+            assert!(!acted.is_empty() && !acted.contains(&other), "{acted:?}");
+        }
         let window = app.world().get::<Window>(entity).unwrap();
         assert_eq!(window.cursor_position(), Some(physical));
         assert_eq!(window.focused, focused);
@@ -1399,4 +1389,515 @@ fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
         frame_at(&mut app, 4_010);
         assert_eq!(app.world().resource::<WindowChanges>().0, 1);
     }
+}
+
+#[test]
+fn a_scripts_right_click_takes_its_own_loot_cell_not_the_one_under_the_real_pointer() {
+    use crate::{online::testing, trade::Action};
+    use eq_client_core::{
+        ClientCommand, Coins, WorldEvent,
+        loot::{LootCommand, LootResponse, LootUpdate},
+    };
+    let (mut app, window, scripted, native) = fixture(vec![
+        Step::Press(vec![KeyCode::KeyL]),
+        Step::Wait(Duration::from_millis(100)),
+        Step::RightClick(ClickTarget::Trade(TradeClick::Take(1))),
+    ]);
+    for (cell, place) in [(native, 0), (scripted, 1)] {
+        app.world_mut()
+            .entity_mut(cell)
+            .remove::<(crate::give::GiveButton, crate::skinned::AttackButton)>()
+            .insert(Action::Take { place, auto: false });
+    }
+    let rx = scripted_loot_input(&mut app, scripted_loot_world(false));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    frame_at(&mut app, 0);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Looting(Stamped {
+            command: LootCommand::Open { corpse_id: 9, .. },
+            ..
+        }))
+    ));
+    let items = crate::preview::items().into_iter().take(2).zip(0..);
+    testing::news(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        std::iter::once(LootUpdate::Opened {
+            response: LootResponse::Normal,
+            coins: Coins::default(),
+        })
+        .chain(items.map(|(mut item, place)| {
+            item.details.flags.clear();
+            LootUpdate::Item {
+                place,
+                item: Box::new(item),
+            }
+        }))
+        .chain([LootUpdate::Listed { corpse_id: 9 }])
+        .map(WorldEvent::Loot),
+    );
+    for ms in (10..=1_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Looting(Stamped {
+            command: LootCommand::Take {
+                place: 1,
+                auto: true,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_scripts_right_click_leaves_the_window_menu_under_the_players_pointer_alone() {
+    use crate::windows::{DragHandle, Frame, WindowId, context};
+    let (mut app, window, _, other) = fixture(vec![
+        Step::RightClick(ClickTarget::Give),
+        Step::Wait(Duration::from_secs(1)),
+        Step::RightClick(ClickTarget::Give),
+        Step::Click(ClickTarget::Give),
+    ]);
+    context::install(&mut app);
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .context_menus = true;
+    // The player's pointer rests on another window's title bar.
+    let frame = app
+        .world_mut()
+        .spawn((WindowId::Inventory, Frame::default(), Node::default()))
+        .id();
+    app.world_mut().entity_mut(other).insert(DragHandle(frame));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    let open = |app: &App| app.world().resource::<context::ContextMenu>().is_open();
+    let clicks = |app: &App| app.world().resource::<Recorded>().right_releases.len();
+    let mut ms = 0;
+    while clicks(&app) == 0 {
+        frame_at(&mut app, ms);
+        assert!(!open(&app), "the script opened a menu at {ms} ms");
+        ms += 10;
+        assert!(ms < 1_000);
+    }
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Right,
+            state,
+            window,
+        });
+        frame_at(&mut app, ms);
+        ms += 10;
+        assert!(open(&app), "the player opens it");
+    }
+    while app.world().resource::<RunStatus>().phase() != Phase::Completed {
+        frame_at(&mut app, ms);
+        assert!(open(&app), "the script closed the player's menu at {ms} ms");
+        ms += 10;
+        assert!(ms < 5_000);
+    }
+    assert!(clicks(&app) >= 2);
+}
+
+#[test]
+fn a_scripts_click_neither_opens_nor_closes_the_chat_line_for_the_player() {
+    use crate::chat::{self, InGroup, InputBox, Panel};
+    let (mut app, window, _, other) = fixture(vec![
+        Step::Click(ClickTarget::Give),
+        Step::Wait(Duration::from_secs(1)),
+        Step::Click(ClickTarget::Give),
+    ]);
+    app.add_systems(Update, chat::input);
+    // The player's pointer rests on the chat window's line.
+    let chat = crate::windows::WindowId::Chat;
+    app.world_mut()
+        .entity_mut(other)
+        .insert((Panel, InputBox, InGroup(chat)));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    let composing = |app: &App| app.world().resource::<crate::keys::Typing>().composing;
+    let clicks = |app: &App| app.world().resource::<Recorded>().left_clicks.len();
+    let press = |app: &mut App, ms: &mut u64| {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window,
+            });
+            frame_at(app, *ms);
+            *ms += 10;
+        }
+    };
+    let mut ms = 0;
+    while clicks(&app) == 0 {
+        frame_at(&mut app, ms);
+        assert!(!composing(&app), "the script opened the line at {ms} ms");
+        ms += 10;
+        assert!(ms < 1_000);
+    }
+    press(&mut app, &mut ms);
+    assert!(composing(&app), "the player opens it");
+    while app.world().resource::<RunStatus>().phase() != Phase::Completed {
+        frame_at(&mut app, ms);
+        assert!(composing(&app), "the script closed the line at {ms} ms");
+        ms += 10;
+        assert!(ms < 5_000);
+    }
+    // Their own click on the game does close it.
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(5.0, 5.0)));
+    press(&mut app, &mut ms);
+    assert!(!composing(&app));
+}
+
+#[test]
+fn a_scripts_key_waits_while_the_player_has_a_chat_line_open() {
+    use crate::chat::{self, ChatState, InGroup, InputBox, Panel};
+    let line = || {
+        let group = InGroup(crate::windows::WindowId::Chat);
+        (Panel, InputBox, group, InheritedVisibility::VISIBLE)
+    };
+    let key = || Step::Press(vec![KeyCode::KeyX]);
+    let done = |app: &App| app.world().resource::<RunStatus>().phase();
+    let draft = |app: &App| app.world().resource::<ChatState>().draft().to_owned();
+    // The player opens the line and leaves it open.
+    let (mut app, window, _, other) = fixture(vec![Step::Wait(Duration::from_millis(100)), key()]);
+    app.add_systems(Update, chat::input);
+    app.world_mut().entity_mut(other).insert(line());
+    let press = |app: &mut App, ms: u64, at: Vec2| {
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(at));
+        for (state, ms) in [(ButtonState::Pressed, ms), (ButtonState::Released, ms + 10)] {
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window,
+            });
+            frame_at(app, ms);
+        }
+    };
+    press(&mut app, 0, Vec2::new(440.0, 360.0));
+    assert!(app.world().resource::<crate::keys::Typing>().composing);
+    for ms in (20..2_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(done(&app), Phase::WaitingForInput);
+    assert_eq!(draft(&app), "");
+    // Once they close it, the key goes to the game.
+    press(&mut app, 2_000, Vec2::new(5.0, 5.0));
+    for ms in (2_020..2_200).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(done(&app), Phase::Completed);
+    assert_eq!(draft(&app), "");
+    // A line the script opened takes the script's keys.
+    let (mut app, _, target, _) = fixture(vec![Step::Click(ClickTarget::Give), key()]);
+    app.add_systems(Update, chat::input);
+    app.world_mut().entity_mut(target).insert(line());
+    for ms in (0..1_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(done(&app), Phase::Completed);
+    assert_eq!(draft(&app), "x");
+}
+
+#[test]
+fn words_the_player_adds_to_a_scripts_line_make_it_theirs() {
+    use crate::chat::{self, ChatState, InGroup, InputBox, Panel};
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    let key = |key| Step::Press(vec![key]);
+    let (mut app, window, target, _) = fixture(vec![
+        Step::Click(ClickTarget::Give),
+        key(KeyCode::KeyX),
+        Step::Wait(Duration::from_secs(1)),
+        key(KeyCode::Enter),
+        key(KeyCode::KeyX),
+    ]);
+    app.add_systems(Update, chat::input);
+    app.world_mut().entity_mut(target).insert((
+        Panel,
+        InputBox,
+        InGroup(crate::windows::WindowId::Chat),
+        InheritedVisibility::VISIBLE,
+    ));
+    let draft = |app: &App| app.world().resource::<ChatState>().draft().to_owned();
+    let types = |app: &mut App, ms: u64, key_code, logical_key: Key| {
+        for (state, ms) in [(ButtonState::Pressed, ms), (ButtonState::Released, ms + 10)] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                text: match &logical_key {
+                    Key::Character(text) => Some(text.clone()),
+                    _ => None,
+                },
+                logical_key: logical_key.clone(),
+                state,
+                repeat: false,
+                window,
+            });
+            frame_at(app, ms);
+        }
+    };
+    let mut ms = 0;
+    while draft(&app) != "x" {
+        frame_at(&mut app, ms);
+        ms += 10;
+        assert!(ms < 1_000);
+    }
+    for _ in 0..10 {
+        frame_at(&mut app, ms);
+        ms += 10;
+    }
+    types(&mut app, ms, KeyCode::KeyH, Key::Character("h".into()));
+    ms += 20;
+    // The script's Enter does not send the line, however long it waits.
+    for _ in 0..300 {
+        frame_at(&mut app, ms);
+        ms += 10;
+    }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::WaitingForInput
+    );
+    assert!(app.world().resource::<crate::keys::Typing>().composing);
+    assert_eq!(draft(&app), "xh");
+    // Once the player closes it, the script starts a line of its own.
+    types(&mut app, ms, KeyCode::Escape, Key::Escape);
+    ms += 20;
+    while app.world().resource::<RunStatus>().phase() != Phase::Completed {
+        frame_at(&mut app, ms);
+        ms += 10;
+        assert!(ms < 10_000);
+    }
+    assert_eq!(draft(&app), "x");
+    let mut chat = app.world_mut().resource_mut::<ChatState>();
+    assert_eq!(chat.recalled(), "xh");
+}
+
+#[test]
+fn a_scripts_key_waits_for_a_line_the_player_opened_within_one_frame() {
+    use crate::chat::{self, ChatState, InGroup, InputBox, Panel};
+    let (mut app, window, _, other) = fixture(vec![Step::Press(vec![KeyCode::KeyX])]);
+    app.add_systems(Update, chat::input);
+    app.world_mut().entity_mut(other).insert((
+        Panel,
+        InputBox,
+        InGroup(crate::windows::WindowId::Chat),
+        InheritedVisibility::VISIBLE,
+    ));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    // Both edges of the player's click in one frame, as in a slow frame.
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state,
+            window,
+        });
+    }
+    frame_at(&mut app, 0);
+    assert!(app.world().resource::<crate::keys::Typing>().composing);
+    for ms in (10..500).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::WaitingForInput
+    );
+    assert_eq!(app.world().resource::<ChatState>().draft(), "");
+}
+
+#[test]
+fn a_script_opens_an_empty_line_and_never_sends_the_words_the_player_left() {
+    use crate::chat::{self, ChatState, Send};
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    let key = |key| Step::Press(vec![key]);
+    let (mut app, window, target, _) = fixture(vec![
+        Step::Click(ClickTarget::Give),
+        key(KeyCode::Enter),
+        key(KeyCode::KeyX),
+        // Its own word is still there when it opens the line again.
+        key(KeyCode::Escape),
+        key(KeyCode::Enter),
+        // And its Send sends its own word, from the closed line too.
+        key(KeyCode::Escape),
+        Step::Click(ClickTarget::Give),
+    ]);
+    app.add_systems(Update, chat::input);
+    app.world_mut()
+        .entity_mut(target)
+        .insert(Send(crate::windows::WindowId::Chat));
+    let draft = |app: &App| app.world().resource::<ChatState>().draft().to_owned();
+    // The player types a word and closes the line on it.
+    let mut ms = 0;
+    for (key_code, logical_key) in [
+        (KeyCode::Enter, Key::Enter),
+        (KeyCode::KeyH, Key::Character("h".into())),
+        (KeyCode::Escape, Key::Escape),
+    ] {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                text: match &logical_key {
+                    Key::Character(text) => Some(text.clone()),
+                    _ => None,
+                },
+                logical_key: logical_key.clone(),
+                state,
+                repeat: false,
+                window,
+            });
+            frame_at(&mut app, ms);
+            ms += 10;
+        }
+    }
+    assert!(!app.world().resource::<crate::keys::Typing>().composing);
+    assert_eq!(draft(&app), "h");
+    // The script's Send leaves the word, and its Enter opens an empty line. Its
+    // own word stays. Offline, a sent line is refused and stays too.
+    let mut drafts = vec![draft(&app)];
+    while app.world().resource::<RunStatus>().phase() != Phase::Completed {
+        frame_at(&mut app, ms);
+        ms += 10;
+        if drafts.last() != Some(&draft(&app)) {
+            drafts.push(draft(&app));
+        }
+        assert!(ms < 5_000);
+    }
+    assert_eq!(drafts, ["h", "", "x"]);
+    // Only a line that was sent, or one set aside, is brought back.
+    let mut chat = app.world_mut().resource_mut::<ChatState>();
+    assert_eq!(chat.recalled(), "x");
+    assert_eq!(chat.recalled(), "h");
+}
+
+#[test]
+fn a_scripts_click_follows_no_help_link_under_the_players_pointer() {
+    use crate::help;
+    use bevy::text::{
+        ComputedTextBlock, LineBreak, RunGeometry, TextBounds, TextLayoutInfo, TextPipeline,
+    };
+    #[derive(Default, Resource)]
+    struct Followed(usize);
+    let (mut app, window, _, page) = fixture(vec![Step::Click(ClickTarget::Give)]);
+    app.add_message::<help::Clicked>()
+        .init_resource::<Followed>()
+        .add_systems(
+            Update,
+            (
+                help::click::<help::Page, help::Clicked>,
+                |mut links: MessageReader<help::Clicked>, mut followed: ResMut<Followed>| {
+                    followed.0 += links.read().count();
+                },
+            )
+                .chain(),
+        );
+    // One link fills the page the player's pointer rests on.
+    let link = app.world_mut().spawn(help::Link("page".into())).id();
+    let mut block = ComputedTextBlock::default();
+    TextPipeline::default()
+        .update_buffer(
+            &Assets::default(),
+            std::iter::once((
+                link,
+                1,
+                "",
+                &TextFont::default(),
+                Color::WHITE,
+                default(),
+                default(),
+            )),
+            LineBreak::NoWrap,
+            Justify::Left,
+            TextBounds::UNBOUNDED,
+            1.0,
+            &mut block,
+            &mut default(),
+            &mut default(),
+            Vec2::splat(100.0),
+            16.0,
+        )
+        .unwrap();
+    app.world_mut().entity_mut(page).insert((
+        help::Page,
+        block,
+        TextLayoutInfo {
+            run_geometry: vec![RunGeometry {
+                section_index: 0,
+                bounds: Rect::new(-100.0, -100.0, 100.0, 100.0),
+                ..default()
+            }],
+            ..default()
+        },
+    ));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    for ms in (0..1_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(app.world().resource::<Recorded>().left_clicks.len(), 1);
+    assert_eq!(app.world().resource::<Followed>().0, 0);
+    app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Left,
+        state: ButtonState::Pressed,
+        window,
+    });
+    frame_at(&mut app, 1_010);
+    assert_eq!(app.world().resource::<Followed>().0, 1);
+}
+
+#[test]
+fn a_script_holds_its_mouse_button_while_another_window_comes_to_the_front() {
+    let (mut app, window, give, _) = fixture(vec![Step::HoldClick(
+        ClickTarget::Give,
+        Duration::from_millis(300),
+    )]);
+    set_focus(&mut app, window, true);
+    let held = |app: &App| {
+        app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .pressed(MouseButton::Left)
+    };
+    let mut ms = 0;
+    while !held(&app) {
+        frame_at(&mut app, ms);
+        ms += 10;
+        assert!(ms < 1_000);
+    }
+    crate::keys::testing::lose_window(&mut app);
+    assert!(!held(&app));
+    frame_at(&mut app, ms);
+    assert!(held(&app));
+    assert_eq!(interaction(&app, give), Interaction::Pressed);
+    for ms in (ms..2_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert!(!held(&app));
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
+    let seen = app.world().resource::<Recorded>();
+    assert_eq!(
+        (&seen.presses, &seen.left_clicks),
+        (&vec![give], &vec![give])
+    );
 }

@@ -200,14 +200,13 @@ pub struct SkinCursor {
 /// among them, and pictures that cannot be decoded.
 pub fn cursor(eq_directory: &Path, skin: &str, file: &str) -> Result<SkinCursor, UiLayoutError> {
     let path = skin_file(eq_directory, skin, file)?;
-    let bytes = std::fs::read(&path).map_err(|source| UiLayoutError::Read {
+    let bytes = crate::dds::read_file(&path).map_err(|source| UiLayoutError::Read {
         path: path.clone(),
         source,
     })?;
     let hotspot = cursor_hotspot(&bytes).ok_or_else(|| UiLayoutError::NotCursor(path.clone()))?;
-    let pixels = image::load_from_memory_with_format(&bytes, image::ImageFormat::Ico)
-        .map_err(|source| UiLayoutError::Image { path, source })?
-        .into_rgba8();
+    let pixels = crate::dds::decode_as(&bytes, image::ImageFormat::Ico)
+        .map_err(|source| UiLayoutError::Image { path, source })?;
     Ok(SkinCursor { pixels, hotspot })
 }
 
@@ -634,22 +633,6 @@ impl InstalledClient {
         }
     }
 
-    /// How long after a take-off the program refuses the next jump: both
-    /// programs take a jump request only when more than 1,500 ms have
-    /// passed since the last take-off (Titanium key routine 0x4a1d74
-    /// against the last-jump time its loop 0x4aba14 sets at take-off;
-    /// `EQMac` request routine 0x53f337 and performer 0x53df6e; program reads
-    /// 11-03, replacing the 500 ms recording checklist item 1.3 gave
-    /// Titanium).
-    #[must_use]
-    pub const fn jump_spacing(self) -> Option<std::time::Duration> {
-        match self {
-            Self::Titanium | Self::EqMac => Some(std::time::Duration::from_millis(1500)),
-            // Not read for RoF2.
-            Self::Rof2 => None,
-        }
-    }
-
     /// How long a jump from standing still crouches first, from the program:
     /// with no forward input the client ducks, then after 500 ms stands and
     /// jumps if still on the ground; with forward input it jumps at once, and
@@ -1051,8 +1034,17 @@ impl LoadingScreen {
             .picture
             .iter()
             .fold(eq_directory.to_path_buf(), |path, part| path.join(part));
-        crate::dds::open_image(&path).map_err(|source| UiLayoutError::Image { path, source })
+        read_picture_file(path)
     }
+}
+
+/// Reads one of the client's own picture files as RGBA pixels, held to the
+/// size of a texture like every other image.
+///
+/// # Errors
+/// Fails if the file cannot be read or decoded, or is too large.
+pub fn read_picture_file(path: PathBuf) -> Result<image::RgbaImage, UiLayoutError> {
+    crate::dds::open_image(&path).map_err(|source| UiLayoutError::Image { path, source })
 }
 
 /// What this client reads, read only, from the settings an installed official

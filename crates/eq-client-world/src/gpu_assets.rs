@@ -286,7 +286,9 @@ pub fn create_merged_terrain(
             let kind = kinds.get(index).copied().unwrap_or(0);
             let group = cell
                 .filter(|_| {
-                    (kind != 0 || matches!(mode, MaterialMode::Opaque | MaterialMode::Masked))
+                    source.is_none_or(|source| source.blend.is_none())
+                        && (kind != 0
+                            || matches!(mode, MaterialMode::Opaque | MaterialMode::Masked))
                         && primitive.normals.len() == primitive.positions.len()
                         && primitive.texture_coordinates.len() == primitive.positions.len()
                 })
@@ -545,13 +547,15 @@ pub fn animate_objects(
     }
 }
 
-/// Builds and stores a model's textures as images.
+/// Builds and stores a model's textures as images. `kind` names them in GPU
+/// memory reports, such as the counters'.
 #[must_use]
 pub fn create_texture_images(
     textures: Vec<eq_client_assets::ZoneTexture>,
+    kind: &'static str,
     images: &mut impl Store<Image>,
 ) -> Vec<TextureImages> {
-    BuiltTextures::of(textures).store(images)
+    BuiltTextures::of(textures, kind).store(images)
 }
 
 /// Which textures a masked or additive draw shows, directly or as a frame
@@ -582,10 +586,11 @@ pub fn masked_texture_use<'a>(
 pub struct BuiltTextures(Vec<(Image, Option<Image>)>);
 
 impl BuiltTextures {
-    /// Any model's textures.
+    /// Any model's textures. `kind` names them in GPU memory reports, such as
+    /// the counters'.
     #[must_use]
-    pub fn of(textures: Vec<eq_client_assets::ZoneTexture>) -> Self {
-        Self::masking(textures, None)
+    pub fn of(textures: Vec<eq_client_assets::ZoneTexture>, kind: &'static str) -> Self {
+        Self::masking(textures, kind, None)
     }
 
     /// As [`Self::of`], but a texture that `masked_use` marks as never drawn
@@ -593,8 +598,13 @@ impl BuiltTextures {
     #[must_use]
     pub fn masking(
         textures: Vec<eq_client_assets::ZoneTexture>,
+        kind: &'static str,
         masked_use: Option<&[bool]>,
     ) -> Self {
+        let named = |mut image: Image| {
+            image.texture_descriptor.label = Some(kind);
+            image
+        };
         // Zone textures that came as DXT blocks go to the GPU as blocks, a
         // quarter to an eighth of their decoded size, when it takes BC.
         let use_blocks = masked_use.is_some() && BC_TEXTURES.load(Ordering::Relaxed);
@@ -628,7 +638,7 @@ impl BuiltTextures {
                 Some(compressed) => create_compressed_image(&texture, compressed),
                 None => create_image(texture.width, texture.height, texture.rgba8),
             };
-            (opaque, masked)
+            (named(opaque), masked.map(named))
         }))
     }
 
@@ -956,6 +966,7 @@ pub fn create_material(
                 BlendOpacity::Quarter => 0.25,
                 BlendOpacity::Half => 0.5,
                 BlendOpacity::ThreeQuarters => 0.75,
+                BlendOpacity::Texture => 1.0,
             };
             (Color::srgba(1.0, 1.0, 1.0, alpha), AlphaMode::Blend)
         }

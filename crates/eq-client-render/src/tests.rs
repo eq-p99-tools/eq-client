@@ -24,9 +24,6 @@ fn a_screenshot_waits_for_the_loading_screen_to_lift() {
         }),
         Some(login::Session {
             location_scope: None,
-            classic_npc_consider: false,
-            chat_link_expansion: Some(eq_client_core::chat::LinkExpansion::EQEMU_TITANIUM),
-            inventory_move_rules: Some(eq_client_core::inventory::MoveRules::EqEmu),
             spell_provider: eq_client_core::spell_tables::Binding::new(
                 eq_client_core::spell_tables::Policy::Installed,
             ),
@@ -388,13 +385,17 @@ fn the_camera_starts_behind_the_player_and_turns_behind_them_on_each_zone_entry(
                 primitives: Vec::new(),
                 terrain_materials: Vec::new(),
                 point_lights: Vec::new(),
-                day_ambient: None,
+                day_light: None,
+                sky_light: None,
                 textures: Vec::new(),
                 models: Vec::new(),
                 objects: Vec::new(),
                 objects_unplaced: 0,
                 object_skins_skipped: 0,
                 object_lights_skipped: 0,
+                pictureless: Vec::new(),
+                layout: eq_client_assets::ZoneLayout::default(),
+                surface_light: eq_client_assets::SurfaceLight::default(),
                 collision: Vec::new(),
             };
             let staged = scene.stage();
@@ -521,7 +522,7 @@ fn the_top_down_view_keeps_its_own_pitch_and_zoom() {
     clippy::too_many_lines,
     reason = "Keep the ordered integration scenario and its assertions together"
 )]
-fn camera_input_is_consumed_over_panels_and_while_unfocused() {
+fn camera_input_is_consumed_over_panels() {
     use super::*;
     use bevy::input::mouse::MouseWheel;
     let mut app = App::new();
@@ -633,13 +634,14 @@ fn camera_input_is_consumed_over_panels_and_while_unfocused() {
     app.update();
     let state = app.world().get::<OrbitCamera>(camera).unwrap();
     assert_eq!((state.yaw, state.pitch, state.radius), previous);
-    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    // Losing the window lets go of the look; the wheel still zooms.
+    keys::testing::lose_window(&mut app);
     send_input(&mut app);
     app.update();
-    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
-    app.update();
     let state = app.world().get::<OrbitCamera>(camera).unwrap();
-    assert_eq!((state.yaw, state.pitch, state.radius), previous);
+    assert_eq!((state.yaw, state.pitch), (previous.0, previous.1));
+    assert!(state.radius < previous.2);
+    let previous = (state.yaw, state.pitch, state.radius);
     // The Mouse page's options: moving up looks the other way, and the
     // wheel no longer zooms.
     {

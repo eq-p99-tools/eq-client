@@ -17,12 +17,11 @@ fn online() -> OnlineState {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(9)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
     testing::connect(&mut online, true);
-    online.plan_inventory_as(Some(MoveRules::EqEmu));
     let mut item = crate::preview::items().into_iter().next().unwrap();
     item.slot = InventorySlot::CURSOR;
     item.bag_slots = 0;
@@ -50,7 +49,7 @@ fn with_cursor_coins(cursor: eq_client_core::Coins, offered: bool) -> OnlineStat
                 zone: "qeytoqrg".into(),
                 player: Box::new(testing::player(9)),
                 far_clip: None,
-                spell_landing_flag: None,
+                server: eq_client_core::server_rules::Server::EqEmu,
                 zone_id: 0,
             },
             WorldEvent::Coins(eq_client_core::Coins::default()),
@@ -63,7 +62,6 @@ fn with_cursor_coins(cursor: eq_client_core::Coins, offered: bool) -> OnlineStat
         ],
     );
     testing::connect(&mut online, true);
-    online.plan_inventory_as(Some(MoveRules::EqEmu));
     testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
     online
 }
@@ -191,7 +189,7 @@ fn an_unanswered_question_closes_after_ten_seconds_as_a_no() {
         .insert_resource(Outbox::new(Some(tx)))
         .init_resource::<InventoryState>()
         .init_resource::<Asked>()
-        .add_systems(Update, input);
+        .add_systems(Update, (crate::confirm::settle, input).chain());
     app.world_mut()
         .resource_mut::<crate::windows::Shown>()
         .open(crate::windows::WindowId::Inventory);
@@ -200,15 +198,13 @@ fn an_unanswered_question_closes_after_ten_seconds_as_a_no() {
         .spawn((Button, Interaction::None, Node::default(), Action::Select))
         .id();
     crate::clicks::testing::click(&mut app, select);
-    let asked_at = |app: &mut App, ago: Duration| {
-        let mut state = app.world_mut().resource_mut::<InventoryState>();
-        let coins = state.destruction.coins.as_mut().unwrap();
-        coins.asked_at = Instant::now().checked_sub(ago).unwrap();
+    let age = |app: &mut App, by: std::time::Duration| {
+        app.world_mut().resource_mut::<Asked>().age(by);
     };
-    asked_at(&mut app, Duration::from_millis(9_900));
+    age(&mut app, std::time::Duration::from_secs(9));
     app.update();
     assert!(app.world().resource::<Asked>().question().is_some());
-    asked_at(&mut app, QUESTION_WAIT);
+    age(&mut app, std::time::Duration::from_secs(1));
     app.update();
     assert!(app.world().resource::<Asked>().question().is_none());
     assert!(
@@ -414,6 +410,17 @@ fn ordinary_destroy_button_and_dialog_yes_no_share_the_confirmation_owner() {
     );
     assert!(rx.try_recv().is_err());
     crate::clicks::testing::click(&mut app, select);
+    // The question waits while another window is in front.
+    crate::keys::testing::lose_window(&mut app);
+    app.update();
+    app.update();
+    assert!(
+        app.world()
+            .resource::<InventoryState>()
+            .destruction
+            .selecting()
+    );
+    assert!(rx.try_recv().is_err());
     crate::clicks::testing::click(&mut app, yes);
     app.update();
     assert!(matches!(
@@ -650,7 +657,9 @@ fn unsupported_provider_and_populated_containers_never_open_confirmation() {
     for unsupported_provider in [true, false] {
         let mut online = online();
         if unsupported_provider {
-            online.plan_inventory_as(Some(MoveRules::Quarm));
+            testing::change_rules(&mut online, |rules| {
+                rules.inventory_moves.value = Some(MoveRules::Quarm);
+            });
         } else {
             let mut bag = online.world().inventory().items()[&InventorySlot::CURSOR].clone();
             bag.bag_slots = 4;

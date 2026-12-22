@@ -211,26 +211,6 @@ fn received_sale_rounding_to_zero_keeps_the_numeric_formatter() {
 }
 
 #[test]
-fn practice_bookkeeping_does_not_invent_chat() {
-    use eq_client_core::training::PracticeUpdate;
-    for update in [
-        PracticeUpdate::Requested {
-            skill: 0,
-            estimated_cost: 0,
-        },
-        PracticeUpdate::SkillRaised { skill: 0, value: 1 },
-        PracticeUpdate::Unanswered { skill: 0 },
-        PracticeUpdate::OutcomeUnknown {
-            skill: 100,
-            estimated_cost: 10,
-        },
-        PracticeUpdate::PointsUncertain,
-    ] {
-        assert_eq!(wording(&Notice::TrainingPractice(update), None), Vec::new());
-    }
-}
-
-#[test]
 fn mac_language_training_says_the_programs_lines() {
     // Synthetic stand-ins for 0x327d, 0x327e, 0x2f21, 0x2f22, 0x2f23,
     // language 5's name (0xc84) and the common tongue's two (0xc29,
@@ -1546,6 +1526,28 @@ fn pending_asks_worker_feedback_suppresses_only_the_skill_hold_and_names_a_sale(
     assert_eq!(sale.len(), 1);
     assert_eq!(sale[0].1.words.text, "Wait for Lysa");
     assert_eq!(sale[0].1.message_type, Some(273));
+}
+
+#[test]
+fn a_knights_refusal_during_a_cast_shows_the_programs_line_in_its_colour() {
+    let messages = Messages::parse("EQST0002\n0 0\n12029 timer\n12442 casting\n12441 lying\n");
+    for (string_id, words, colour) in [
+        (12029, "timer", Some(270)),
+        (12442, "casting", Some(289)),
+        (12441, "lying", None),
+    ] {
+        let said = wording(
+            &Notice::CastRefused {
+                spell_id: 87,
+                reason: "ours".into(),
+                string_id: Some(string_id),
+            },
+            Some(&messages),
+        );
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].1.words.text, words);
+        assert_eq!(said[0].1.message_type, colour);
+    }
 }
 
 #[test]

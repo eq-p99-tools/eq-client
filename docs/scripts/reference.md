@@ -28,11 +28,11 @@ acceptance alone does not settle it.
 
 These three steps are this client's own words, not the official client's. The official `/alternateadv` subwords haven't been read yet (R49-40b), so no slash form is offered for them.
 
-- `train_aa(rank_id)`: asks to buy the AA rank with this definition id (on the Mac-era client, the Mac AA id from 1 to 226). It spends points, which nothing gives back.
+- `train_aa(rank_id)`: buys the AA rank with this definition id, as the window's Train button does, without its question. It spends points, which nothing gives back. The window's rules apply: the rank must be the next one, with the points and the level for it, and no other purchase waiting. Otherwise the reason is said in chat and nothing is sent.
 - `activate_aa(rank_id)`: asks to use an owned rank's ability. It takes no target.
 - `aa_split(percent)`: asks to send this share of experience, from 0 (off) to 100, to AAs.
 
-Each step posts one request for the current admission and moves on. It never waits for the server and never tries again. The client checks nothing about the rank, the points or the level: the session alone decides, and when it refuses, the reason is said in chat. Only a local EQEmu or local TAKP session takes them until the AA live rows pass (checklist 6.581). Every other server type refuses them as not offered, and on the Mac-era client only `aa_split` goes for now. The steps need a character in the world.
+Each step posts one request for the current admission and moves on. It never waits for the server and never tries again. `activate_aa` and `aa_split` check nothing themselves: no window of the client asks for them yet, so the session alone decides, and when it refuses, the reason is said in chat. Only a local EQEmu or local TAKP session takes them until the AA live rows pass (checklist 6.581). Every other server type refuses them as not offered, and on the Mac-era client only `aa_split` goes for now. The steps need a character in the world.
 
 `report([label])` also logs a "Script alternate advancement report" line with an `alternate_advancement` object (checklist 6.582). It holds numbers only, as the server sent them:
 
@@ -45,8 +45,10 @@ A fact not yet received is `null`. Each list is `{count, listed}`, with at most 
 
 - `accept_task(task_id)`: takes the task with this id from the offer the task window shows.
 - `decline_tasks()`: declines the whole offer.
+- `remove_task(task_id)`: removes this task from the Quest Journal at once, without the window's question. Its progress is lost.
+- `task_history(task_id)`: chooses this finished task in the Quest Journal, which asks the server for its steps, as a click on its row does. The server is asked once every 1.5 seconds, and only for the one chosen last, so leave that long between two. Where the task was finished more than once, it chooses the last in the list.
 
-Each step answers the offer held when it runs, as the window's own buttons do, and never waits for the server. The script stops when no task is offered, when the offer doesn't have that id or when the session takes no task requests. Only a local EQEmu session takes them for now.
+Each step acts on the offer or the journal as it stands when the step runs, as the windows' own controls do, and never waits for the server. The script stops when the offer, the journal or the finished list doesn't have that id, or when the session takes no task requests. Only a local EQEmu session takes them for now.
 
 ## Your current session
 
@@ -112,7 +114,7 @@ Run a script from the workbench while logged in to act on your current character
   admission still gate it. An ordinary cursor drop uses the existing
   confirmation and saved drop preference.
 - `click("spawn", admission, id, revision)`, `click("object", admission, drop_id)` and `click("door", admission, id)`, with `right_click` and `click_with` for a spawn: click a thing in the world, by the ids a fresh `report()` gives. The click obeys what is on screen: it acts only where the scene's own pick names that thing right now, so a thing a person couldn't click from here refuses the step and nothing is sent. A door takes a person's two clicks. See [World](targets.md#world).
-- `hold_click(milliseconds, target...)`: hold the left button on a control.
+- `hold_click(milliseconds, target...)`: hold the left button on a control. Holding a gem, a worn or carried item with a click effect, an Actions button or a hotbutton for more than 750 ms puts its hotkey on the cursor, and a click on a hotbutton puts it down there: `hold_click(1000, "slot", 22)`, then `click("hot_button", 1)`. An item picked up onto the cursor is not a hotkey.
 - `drag(window, x, y)` drags a visible window by a reachable handle to the requested logical top-left position, within the screen. Locked or inaccessible windows fail the step.
 - `resize("chat", "bottom_right", 48, 24)` drags a visible, resizable window's
   edge or corner. Choose `left`, `right`, `top`, `bottom`, `top_left`, `top_right`,
@@ -130,9 +132,10 @@ Run a script from the workbench while logged in to act on your current character
   release after the final input frame. Each axis is limited to +/-4096 physical
   pixels. `look("world", 0, 0, 500)` holds the view still for half a second.
 
-World gestures require `--script-background` and an attached camera with a
-player present. The drawn script pointer chooses an uncovered world point;
-the step refuses when no sampled point is clear. Wheel Zoom, Mouse Sensitivity,
+World gestures require a player present, and the wheel an attached camera; a
+look also turns the free camera. The drawn
+script pointer chooses an uncovered world point; the step refuses when no
+sampled point is clear. Wheel Zoom, Mouse Sensitivity,
 Invert Y, attached camera limits and Look Spring retain their ordinary effects.
 The wheel uses the normal chase/first-person transition; `camera` sets a chase
 frame directly and therefore cannot test that transition. The look gesture
@@ -163,6 +166,8 @@ Coin destruction has no script action.
 on P99 and local-only Titanium EQEmu. The saved drop preference applies. The default
 asks for confirmation, `/fastdrop on` submits without a question, and
 `/fastdrop never` refuses drops. `/fastdrop off` restores the question.
+A bag drops with everything in it. A no-drop item, or a bag that holds one,
+stays on the cursor and says so in chat.
 Remote EQEmu and Mac-era providers do not offer ground dropping.
 
 Check `cursor_queued` in `report()` before `click("drop")`. If the count is
@@ -217,11 +222,11 @@ Key names are case-insensitive. Combine them with `+`, such as `alt+1`. Supporte
 - `walk(range, milliseconds)`: follow a searched path toward the target.
 - `walk("object", kind, range, milliseconds)`: path toward a tradeskill container type.
 - `walk_to(x, y, z, range, milliseconds)`: path to EQ coordinates at the requested floor (feet), without selecting a target. A coordinate with no floor at the requested height refuses before travel; known swimming destinations remain eligible. A partial route or timeout fails unless the place is reached.
-- `walk_to(x, y, range, milliseconds)` follows connected floors uphill or downhill to the requested EQ X/Y. When several connected floors overlap there, it selects the one closest to the player's starting elevation. To select a particular level, use the five-argument form with its floor Z. The four-argument form requires a mesh and refuses a destination with no connected floor at that point.
+- `walk_to(x, y, range, milliseconds)` follows connected floors uphill or downhill to the requested EQ X/Y. When several connected floors overlap there, it selects the one closest to the player's starting elevation. To select a particular level, use the five-argument form with its floor Z. A floor the zone's teleporter pads or lifts lead to is taken when no connected one is there. The four-argument form requires a mesh and refuses a destination with neither.
 - `cross_zone("shortname", milliseconds)` releases held script input and waits for a fresh admission to the named zone on the same connection. To let the script approach a zone line first, use `cross_zone("shortname", source_reference, range, milliseconds)`. This runs the ordinary source exit walk. When transfer starts, it discards that walk. A different destination, reconnect or timeout stops the script. Only subsequent statements can act after the destination loads.
 - `abort_if("hp_below", percent)`, `abort_if("height_rise", distance)`, `abort_if("disconnect")` and `abort_if("popup")` arm continuing guards during a run in the world. They observe the player's reported HP, a short upward change in EQ Z, session loss and visible server popup respectively. A triggered guard releases script input and fails the run.
 - The HP guard arms after an explicit own-health observation. On a zone crossing it remains armed and waits for a health report from the destination admission.
-- `height_rise` compares the observed player Z with the lowest finite Z observed in the preceding 500 ms on the same admission, starting when the guard is armed. It fires when the difference reaches the specified distance, including a rise spread over several movement reports. Gradual climbs age out of the window. Transfers discard the old samples and an explicit successful `cross_zone` starts a fresh window on arrival. A jump or rapid climb can reach the threshold because the guard uses the player's position directly.
+- `height_rise` compares the observed player Z with the lowest finite Z observed in the preceding 500 ms on the same admission, starting when the guard is armed. It fires when the difference reaches the specified distance, including a rise spread over several movement reports. Gradual climbs age out of the window. Transfers discard the old samples and an explicit successful `cross_zone` starts a fresh window on arrival. A jump, a rapid climb, a rising lift or a teleporter pad can reach the threshold because the guard uses the player's position directly.
 - `runbook_mark(runbook_id, "item_id")` records a script checkpoint against a defined item in the currently active Runbook. Marks are visible in the window and in exported `script_marks`; producer/manual checklist outcomes stay separately recorded. A stale ID, unknown item or full mark list fails the script.
 - `walk_exit(reference, range, milliseconds)`: path to reachable floor inside an authored current-zone line with this reference number.
 - `walk_exit("zone", zone_id, range, milliseconds)`: choose an authored current-zone line embedding this destination zone ID. The embedded arrival coordinates belong to the next zone and are never used as a current-zone goal. Missing or unreachable lines fail. Range is approach tolerance; reaching it does not confirm a server transition. Use `cross_zone` when the run should resume after a new admission.
@@ -276,6 +281,9 @@ refuses the gesture. `wheel("world", lines)` still requires world space.
 Use `popup(admission, serial, "ok"|"yes"|"no"|"close")` for the matching server
 dialog and `inspect_player(admission, spawn, target_revision)` to request
 the selected player's equipment report. Use the values from `report([label])`.
+`popup` clicks that button on the dialog, so the dialog must be showing and
+nothing may cover the button. A dialog that has been replaced, or that never had
+that button, stops the script.
 A queued step records submission to the client queue. A later report
 includes the inspection spawn and slot count when received.
 
@@ -347,6 +355,13 @@ or occluded. The counters are independent of damage and inventory.
   `pet_ownership` reports the current pet and owner IDs, zone admission ID and
   pet identity revision as JSON. It is null when the session has no resolved
   pet identity.
+  `cooldowns` gives, for each spell gem, the milliseconds until it can be cast
+  again, with the shared recovery, linked timers and the hold after a press
+  counted. It is empty for a gem that is empty or whose recovery isn't known.
+  `waits` lists the kinds of request the server hasn't answered yet:
+  `Waiting` while the session still waits, `Late` once it stopped waiting
+  but the server may yet act on the request. An empty list means that none is
+  open.
   The companion `Script economy report` event contains versioned JSON with
   the admission, merchant identity and catalog revision, up to 80 stock rows, the current
   selection and displayed single-unit quote, and up to 32 corpse rows.
@@ -354,6 +369,14 @@ or occluded. The counters are independent of damage and inventory.
   still awaiting a matching answer. Wait for an answer or a new admission
   before attempting another scripted interaction. Check `loot.listed` for a
   received corpse listing.
+  `busy` says whether a corpse, a shop, a purchase or sale, an exchange, a
+  container, training or a moving item is still open or unsettled. While it
+  is true, `/loot` does nothing and `interact` is refused; `interact` is also
+  refused while a shop asked for has not answered or the bank window is open.
+  `requests` lists
+  what still waits for an answer, in the order asked: `asked` is `corpse`,
+  `loot`, `shop`, `trade` or `purchase`, and `stage` is `queued`, `submitted` or
+  `unanswered`. An unanswered trade may still have happened.
   Total row counts reveal truncation. The report also shows the coins offered
   on each side of an open exchange. Check the ordinary report's item and
   purse fields for delivery and final balances.
@@ -551,6 +574,8 @@ Sacrifice answers name the exact question from `report`'s `sacrifice_consent`:
 `answer_sacrifice(admission, sequence, True)` chooses Yes and `False` chooses No.
 Both IDs and the explicit boolean are required. A replaced question, even with
 the same caster, cannot inherit an earlier answer; observe its new sequence.
+The step clicks the confirmation dialog's button, so that question must be the
+one it shows.
 Queue acceptance records the choice, while the server decides the outcome.
 
 ## Character-deletion report

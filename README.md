@@ -29,9 +29,11 @@ each server.
 
 What a session offers depends on the server type, and the client greys out
 anything the session does not offer. The networking library decides which
-features each server type gets. A server type gains a feature only after it has
-been checked against that kind of server. The full per-feature table is in
-[SUPPORT.md](SUPPORT.md#server-policy-snapshot).
+features each server type gets, and its
+[feature table](https://github.com/eq-p99-tools/eq-network#what-each-server-type-offers)
+lists every one. An offered feature may still wait for its first check on that
+server. [SUPPORT.md](SUPPORT.md#what-each-server-offers) has what this client
+adds to that table.
 
 ## What it does
 
@@ -89,6 +91,10 @@ or click an empty slot to create one. The [login guide](docs/login.md) covers
 installations, adding your own login servers, and optional automatic login.
 Keep credentials and private settings out of Git.
 
+On Windows the client opens no console window of its own when you double-click
+it. (Before Windows 11 24H2 one can show for a moment.) If it can't start, a
+message box says why. Start it from a terminal to see all of its startup output.
+
 `cargo run -p eq-client --locked -- --help` lists every option. Some useful
 ones:
 
@@ -113,12 +119,12 @@ The date of the last report is kept in the client's settings directory, so the
 weekly wait carries over between runs.
 
 Every session also counts, in `gaps/` in the settings directory, each server
-message it dropped or could not read and each kind of world news it does not
-show yet. These are the gaps between this client and the original;
-`--gap-report` lists them. Only the newest 50 files are kept. They stay on
-your machine: a sample from a zone may hold what other players said or their
-names, so the report leaves samples out unless `--samples` asks for them.
-Never commit the files to a repository.
+message it dropped or could not read, and each kind of world news it dropped,
+with the reason, or does not show yet. These are the gaps between this client
+and the original; `--gap-report` lists them. Only the newest 50 files are kept.
+They stay on your machine: a sample from a zone may hold what other players
+said or their names, so the report leaves samples out unless `--samples` asks
+for them. Never commit the files to a repository.
 
 ## Settings and quality of life
 
@@ -127,8 +133,8 @@ improvements, such as interface scaling, chat timestamps, flashing on tells,
 floating combat text, a longer chase camera, automatic looting and a clearer
 view at night.
 
-Anything that departs from the original client's behaviour sits in the
-**Dangerous** section, and each starts at the original client's behaviour:
+Choices that bend the game's own rules sit in the **Dangerous** section, and
+each starts at the original client's behaviour:
 running up to 1.4 times faster, walking while stunned, memorizing without
 sitting, flying, walking on water, going without air, and staying seated when
 hit, among others. These are offered only where
@@ -138,7 +144,9 @@ server is up to you.
 
 A few improvements are always on, such as maps on every server, a countdown
 while camping, buff time remaining and weapon ratios. See
-[Settings](docs/settings.md) for every choice and the file it is saved in.
+[Settings](docs/settings.md) for every choice and the file it is saved in, and
+[Departures](docs/departures.md) for the small ways this client differs from the
+original with no choice to make.
 
 ## Scripts
 
@@ -181,8 +189,9 @@ else:
   DIR` accepts runs through local files. A [Vim and Neovim plugin](contrib/vim)
   highlights and indents scripts.
 
-Scripts use your normal controls and limits. Scripts on P99 and Quarm run only
-while the window has focus, unless you choose otherwise. GM commands work only
+Scripts use your normal controls and limits. They run without the window's
+focus on every server, and end when your own movement keys or mouse steering
+take the character. GM commands work only
 on a local test server. See the [command reference](docs/scripts/reference.md)
 and [run controls](docs/scripts/running.md).
 
@@ -192,8 +201,8 @@ and [run controls](docs/scripts/running.md).
 cargo run -p eq-client --release --locked -- --eq-dir "/path/to/EverQuest" --offline --zone ecommons
 ```
 
-Add `--demo-entities`, `--demo-inventory`, `--demo-spellbook`,
-`--demo-character-select`, `--demo-trade` or `--demo-weather` for synthetic
+Add `--demo-player`, `--demo-entities`, `--demo-inventory`,
+`--demo-spellbook`, `--demo-character-select`, `--demo-trade` or `--demo-weather` for synthetic
 previews. `--inspect-only` checks that a zone loads without opening a window,
 and `--screenshot offline.png` renders a frame in a hidden window, saves it and
 exits. These modes still need your installation and say nothing about live
@@ -211,13 +220,9 @@ the [script guide](docs/scripts/README.md), and
 
 ## Development
 
-The workspace is split into coordinate conversion (`eq-client-axes`), game state
-and rules (`eq-client-core`), installed data (`eq-client-assets`), the script
-language (`eq-client-script`), state shared by the Bevy crates
-(`eq-client-state`), Bevy drawing (`eq-client-render`), crash and
-hang reports (`eq-client-crash`), and the application and session lifetime
-(`eq-client`).
-Wire formats and server policies live in
+The workspace keeps game rules and installed data in crates that need no engine,
+and drawing in crates built on Bevy. [ARCHITECTURE.md](ARCHITECTURE.md#ownership)
+lists every crate and what it owns. Wire formats and server policies live in
 [`eq-network`](https://github.com/eq-p99-tools/eq-network). Cargo pins that
 dependency by Git revision in the committed lockfile, so no sibling checkout is
 needed.

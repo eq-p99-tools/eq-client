@@ -81,7 +81,7 @@ impl CharacterSources {
         let mut loaded = Vec::new();
         for source in self.0 {
             let fresh = Arc::new(read(&source.asset)?);
-            let textures = BuiltTextures::of(fresh.textures.clone());
+            let textures = BuiltTextures::of(fresh.textures.clone(), "character texture");
             loaded.push(Reread {
                 source: source.asset,
                 fresh,

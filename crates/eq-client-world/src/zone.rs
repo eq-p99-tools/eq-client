@@ -48,6 +48,8 @@ pub struct Preparing {
 pub struct PreparedEntry {
     /// The zone's short name.
     pub zone_name: String,
+    /// Which of the zone's versions was read.
+    pub layout: eq_client_assets::ZoneLayout,
     /// The zone's regions.
     pub regions: ZoneRegions,
     /// The corners of the box around the zone's terrain.
@@ -143,6 +145,16 @@ pub(crate) fn read_textures<T>(
     })
 }
 
+/// The layout a player's choices ask of the zones they enter.
+#[must_use]
+pub fn layout(choices: &eq_client_core::qol::Settings) -> eq_client_assets::ZoneLayout {
+    if choices.on(eq_client_core::qol::Fix::RevampedZones) {
+        eq_client_assets::ZoneLayout::Revamped
+    } else {
+        eq_client_assets::ZoneLayout::Classic
+    }
+}
+
 /// The installation and ordered texture packs used by one background read.
 #[derive(Clone, Copy)]
 pub struct SceneSource<'a> {
@@ -150,12 +162,14 @@ pub struct SceneSource<'a> {
     pub directory: &'a std::path::Path,
     /// Read-only overrides in increasing priority.
     pub packs: &'a [String],
+    /// Which archive the zone itself is read from.
+    pub layout: eq_client_assets::ZoneLayout,
 }
 
 impl SceneSource<'_> {
     fn zone(self, name: &str) -> Result<ZoneAsset, String> {
         read_textures(self.packs, |ids| {
-            eq_client_assets::load_zone_with_graphics(self.directory, name, ids)
+            eq_client_assets::load_zone_with_graphics(self.directory, name, self.layout, ids)
         })
         .map_err(|error| format!("Zone {name} could not be loaded: {error}"))
     }
@@ -221,12 +235,11 @@ impl Entry {
                 }
             }
         });
-        let native_head =
-            if eq_client_state::generations::installed(client).water_read && character.is_some() {
-                crate::breath::head::Basis::load(directory, player, model)
-            } else {
-                None
-            };
+        let native_head = if eq_client_movement::water_read(client) && character.is_some() {
+            crate::breath::head::Basis::load(directory, player, model)
+        } else {
+            None
+        };
         let luclin = match generation {
             eq_client_core::player_models::Generation::Classic => None,
             eq_client_core::player_models::Generation::Luclin => model.and_then(|model| {
@@ -255,7 +268,7 @@ impl Entry {
                     class: player.class?,
                     form: (player.race, player.gender, player.size),
                 },
-                (client, flag),
+                client,
             )
         });
         // Only the complete dry movement query consumes these new model
@@ -353,8 +366,9 @@ impl Entry {
         let terrain = TerrainSurface::from_primitives(&self.zone.primitives);
         let cover = crate::weather::Cover::of(&self.zone);
         let bounds = self.zone.bounds();
-        note_skipped(&self.zone);
+        log_left_out(&self.zone);
         let zone_name = self.zone.short_name.clone();
+        let layout = self.zone.layout;
         let regions = self.zone.regions.clone();
         let scene = StaticScene::build(
             self.zone,
@@ -368,6 +382,7 @@ impl Entry {
             .and_then(|asset| crate::character::prepare(asset, &mut staged));
         PreparedEntry {
             zone_name,
+            layout,
             regions,
             bounds,
             scene,
@@ -388,8 +403,8 @@ impl Entry {
     }
 }
 
-/// Says how much of a zone's object archive its entry leaves out.
-fn note_skipped(zone: &ZoneAsset) {
+/// Logs what a zone's files hold that its scene leaves out or draws plain.
+fn log_left_out(zone: &eq_client_assets::ZoneAsset) {
     if zone.objects_unplaced > 0 || zone.object_skins_skipped > 0 {
         info!(
             "Zone {}: {} object placements name no model its object archive draws; {} object skins left out",
@@ -400,6 +415,12 @@ fn note_skipped(zone: &ZoneAsset) {
         info!(
             "Zone {}: {} object placement colour tracks left out: not one colour per vertex of a one-mesh model",
             zone.short_name, zone.object_lights_skipped
+        );
+    }
+    for material in &zone.pictureless {
+        warn!(
+            "Zone {}: no picture for material {material}",
+            zone.short_name
         );
     }
 }

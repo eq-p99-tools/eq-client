@@ -229,7 +229,8 @@ fn items(directory: &Path) -> Result<Value, Box<dyn Error>> {
         let (model, ms) = timed(|| library.model(name));
         read += ms;
         let Ok(Some(model)) = model else { continue };
-        let (_textures, ms) = timed(|| gpu_assets::BuiltTextures::of(model.textures));
+        let (_textures, ms) =
+            timed(|| gpu_assets::BuiltTextures::of(model.textures, "item texture"));
         built += ms;
         slowest = slowest.max(ms);
         count += 1;
@@ -250,6 +251,7 @@ fn measure(
     let source = SceneSource {
         directory,
         packs: &[],
+        layout: eq_client_assets::ZoneLayout::default(),
     };
     // Whatever the installation, the zone itself is read first, so the first
     // pass is the one that finds the files outside the system's cache.

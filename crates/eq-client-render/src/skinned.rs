@@ -65,10 +65,14 @@ pub(crate) mod looks;
 mod merchant_grid_tests;
 #[cfg(test)]
 mod outline_checkbox_tests;
+mod pages;
+pub(crate) use pages::fit as fit_pages;
 mod perimeter;
 mod reflow;
 #[cfg(test)]
-mod task_offer_tests;
+pub(crate) mod task_journal_tests;
+#[cfg(test)]
+pub(crate) mod task_offer_tests;
 #[cfg(test)]
 mod trade_accept_tests;
 pub(crate) use reflow::update as reflow_layout;
@@ -84,7 +88,7 @@ pub(crate) mod scrollbar;
 pub(crate) use controls::{
     AMOUNT_BOX, Amount, AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Listing,
     QUANTITY_SLIDER, Sets, SkinSlider, ValueLabel, bazaar_combo, drop_downs, fill_lists, headings,
-    light_choices, scroll_lists, show_amount, show_choices, show_sliders, slide, type_amount,
+    light_choices, show_amount, show_choices, show_sliders, slide, type_amount,
 };
 
 pub(crate) use items::{
@@ -143,6 +147,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::AlternateAdvancement => "EQUI_AAWindow.xml",
         WindowId::Training => "EQUI_TrainWindow.xml",
         WindowId::TaskOffer => "EQUI_TaskSelectWnd.xml",
+        WindowId::TaskJournal => "EQUI_TaskWnd.xml",
         WindowId::Tracking => "EQUI_TrackingWnd.xml",
         WindowId::SkillSelect => "EQUI_SkillsSelectWindow.xml",
         WindowId::Skills => "EQUI_SkillsWindow.xml",
@@ -747,6 +752,9 @@ fn prepare_size(
         effective.area.height.max(query_minimum.unwrap_or(0.0)),
     );
     state.sizing(sizing, authored, reflow::floor(id, authored));
+    if sizing.is_some() {
+        state.formerly_scoped(reflow::former_scope(skin, screen));
+    }
     let free = matches!(id.skin().resizing(), Some(Resizing::Free(_)));
     if let Some(size) = state.preferred_size().filter(|_| !free) {
         effective.area.width = size.x;
@@ -1644,10 +1652,6 @@ pub(crate) fn slash(
         Option<ResMut<crate::motion::Controls>>,
     ),
     mut guide: Option<ResMut<crate::map::find::Guide>>,
-    (script, authored): (
-        Option<Res<crate::script::Script>>,
-        Option<Res<crate::script::AuthoredInput>>,
-    ),
 ) {
     let mut buttons = buttons.iter().peekable();
     let mut actions = actions.iter().peekable();
@@ -1657,12 +1661,6 @@ pub(crate) fn slash(
     let qol = options
         .as_ref()
         .map_or_else(Default::default, |options| options.options.qol);
-    let admission = if authored.as_ref().is_some_and(|input| input.left_button) {
-        script.as_ref().and_then(|script| script.chat_admission())
-    } else {
-        None
-    };
-    let dispatch = outbox.for_script(admission);
     for SlashButton(command) in buttons {
         if crate::tracking::skin::filter_bit(command).is_some()
             && !crate::tracking::skin::Select::Sort.available(online.world())
@@ -1670,16 +1668,16 @@ pub(crate) fn slash(
             continue;
         }
 
-        super::chat::run_game_command(command, &mut online, &dispatch, &mut chat, &qol);
+        super::chat::run_game_command(command, &mut online, &outbox, &mut chat, &qol);
     }
     for action in actions {
-        if admission.is_some_and(|id| online.world().session_id() != Some(id)) {
+        if !outbox.current(online.world()) {
             break;
         }
         actions_main::activate(
             *action,
             &mut online,
-            &dispatch,
+            &outbox,
             &mut chat,
             &qol,
             (controls.as_deref_mut(), guide.as_deref_mut()),
@@ -1741,8 +1739,7 @@ pub(crate) fn buttons(
         Res<super::options::OptionsState>,
         Res<super::online::OnlineState>,
     ),
-    (combat, reports, controls): (
-        Res<super::combat::CombatState>,
+    (reports, controls): (
         Res<crate::report_windows::ReportWindows>,
         Option<Res<crate::motion::Controls>>,
     ),
@@ -1855,7 +1852,7 @@ pub(crate) fn buttons(
             (None, None, Some(crate::character_select::Action::Choose(slot))) => {
                 chosen == Some(*slot)
             }
-            (None, None, _) => latched || stealth || (attack && combat.auto_attack),
+            (None, None, _) => latched || stealth || (attack && online.world().attack().on()),
         };
         let greyed = greyed
             || selector.is_some_and(|button| !button.offered(online.world()))
@@ -2553,8 +2550,7 @@ fn label(
     if skin.leaves_out_label(name) {
         return;
     }
-    let geometry = owner
-        .is_chat()
+    let geometry = reflow::labels_follow(owner)
         .then(|| label.anchors.map(reflow::Geometry))
         .flatten();
     if label.client_value == Some(eq_client_assets::sidl::LabelValue::ExperiencePercent) {

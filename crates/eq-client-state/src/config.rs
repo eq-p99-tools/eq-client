@@ -48,6 +48,9 @@ pub struct ViewerConfig {
     pub terrain_only: bool,
     /// User-owned installation used to load server-selected zones and models.
     pub eq_directory: Option<PathBuf>,
+    /// The layout of the zone on screen, which the session's own zone reads
+    /// follow.
+    pub zone_layout: eq_client_assets::LayoutInForce,
     /// Ordered read-only map pack IDs. An empty list keeps conventional maps.
     pub map_packs: Vec<String>,
     /// Read-only texture packs, lowest priority first. Empty uses installed textures.
@@ -60,7 +63,7 @@ pub struct ViewerConfig {
     pub entity_distance: Option<f32>,
     /// Optional read-only live validation action.
     pub validation: Option<ValidationAction>,
-    /// Optional attended key script driven through the normal input paths.
+    /// Optional key script driven through the normal input paths.
     pub script: Option<eq_client_script::Program>,
     /// Open the script workbench at launch without starting a scenario.
     pub script_editor: bool,
@@ -68,9 +71,6 @@ pub struct ViewerConfig {
     pub script_path: Option<PathBuf>,
     /// Script file and byte offset to keep reading appended steps from.
     pub script_follow: Option<(PathBuf, usize)>,
-    /// Explicit input ownership for CLI scripts and later opt-in recovery runs.
-    /// Background mode requests an initially non-activating window.
-    pub script_input_mode: InputMode,
     /// Ask for a window that does not take focus as it opens
     /// (`--script-background`).
     pub script_start_unfocused: bool,
@@ -120,8 +120,8 @@ pub struct ViewerConfig {
     /// for the sessions' machine report.
     pub display: eq_client_core::machine::DisplaySnapshot,
     /// The sound font the zones' music plays on; None leaves music silent.
-    /// The program's own instruments are not used (a stated departure,
-    /// item 6.503).
+    /// The program's own instruments are not used (labelled departure
+    /// `music-sound-font`, item 6.503).
     pub music_soundfont: Option<PathBuf>,
     /// Whether the installation holds a `nosound.txt`, which turns the
     /// official client's sound off (read R49-7 c). Set at start; this client
@@ -156,19 +156,4 @@ pub struct BenchConfig {
     pub warmup: Duration,
     /// Seconds to measure; the camera makes one whole turn in this time.
     pub measure: Duration,
-}
-
-/// How a script shares the primary window with genuine user input.
-///
-/// This resource also records the launch policy between runs. Creating a new
-/// the renderer's `Script` still requires explicitly applying it with `input_mode`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Resource)]
-pub enum InputMode {
-    /// Require focus on public servers; retain offline/local test behavior.
-    #[default]
-    Attended,
-    /// Yield to genuine keyboard, button or wheel input, and end when the
-    /// player's own movement keys take the character. Passive window focus
-    /// and pointer presence do not interrupt a background run.
-    Background,
 }

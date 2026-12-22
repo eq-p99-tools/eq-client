@@ -23,6 +23,7 @@ mod jesus_mode;
 pub mod keys;
 pub use instances::CollisionInstance;
 use instances::Surface;
+mod lift;
 mod liquids;
 mod navigator;
 mod swim_scene;
@@ -33,6 +34,7 @@ pub mod navmesh;
 mod pace;
 mod pad;
 mod path;
+pub mod physics;
 mod route;
 mod surface;
 mod swimming;
@@ -43,6 +45,8 @@ pub use eq_network_game::movement::{
     CARRIER_REACH, CarrierSample, Carriers, MotionAnswer, MotionCommand, MovementOptions,
     MovementPath, MovementPoint, PostureOptions, RunSpeedMultiplier, carrier_local, carrier_world,
 };
+/// The session guard's own limits, which the host paces its samples by.
+pub use eq_network_game::movement::{FRAME_CAP, MAX_SAMPLE_INTERVAL, MIN_SAMPLE_INTERVAL};
 pub use eq_network_game::movement::{
     SHORELINE_COOLDOWN, SHORELINE_FRAME_MILLIS, SHORELINE_FRAMES, ShorelineFrame, ShorelineStroke,
     ShorelineTrace, ShorelineVelocity,
@@ -51,13 +55,15 @@ pub use eq_network_game::movement::{
     SwimBasis, SwimControl, SwimControls, SwimInput, SwimSceneHandle, SwimSceneMotion,
 };
 pub use falls::{HARMLESS_DROP, fall_damage};
+pub use lift::{Lift, LiftEnd, LiftLink, Lifts};
 use liquids::LiquidGuard;
 pub use liquids::{GuardView, Liquid, Liquids, SurfaceRegion};
 pub use navigator::{
-    Fallback, GridNavigator, Navigator, Planned, Refusals, RouteSearch, Scope, SearchRequest,
+    Fallback, GridNavigator, Navigator, Passage, Planned, Refusals, RouteSearch, Scope,
+    SearchRequest,
 };
 pub use pace::{ANIMATION_UNITS_PER_SECOND, record_speed, runs};
-pub use pad::PadArrival;
+pub use pad::{PadArrival, PadLink};
 pub use path::{PathProgress, PathSearch};
 pub use route::{Background, Route, RouteStep, SearchTiming};
 pub use surface::{SurfaceClock, SurfaceDecline, SurfacePlan, SurfaceStroke};
@@ -141,11 +147,19 @@ pub(super) const BODY_REACH: f32 = if CAPSULE_RADIUS + SKIN > SUPPORT_SPREAD {
 
 /// The character's collision capsule at `feet`, floating `LIFT` above them.
 fn body(feet: Vec3, height: f32) -> (Pose, Capsule) {
+    body_from(feet, LIFT, height)
+}
+
+/// [`body`] with its top where it is and its base `base` over the feet, or
+/// as near that as leaves it a capsule.
+fn body_from(feet: Vec3, base: f32, height: f32) -> (Pose, Capsule) {
     let radius = CAPSULE_RADIUS;
-    let center = feet + Vec3::Y * (height * 0.5 + LIFT);
+    let raise = (base - LIFT).min(height - 2.0 * radius).max(0.0);
+    let half = (height - raise) * 0.5;
+    let center = feet + Vec3::Y * (half + LIFT + raise);
     (
         Pose::translation(center.x, center.y, center.z),
-        Capsule::new_y(height * 0.5 - radius, radius),
+        Capsule::new_y(half - radius, radius),
     )
 }
 
@@ -394,6 +408,15 @@ impl CollisionWorld {
     pub fn with_collision_height(mut self, height: f32) -> Self {
         self.body
             .set_height((height.is_finite() && height >= 1.0).then_some(height));
+        self
+    }
+
+    /// Lets the capsule pass over whatever stands less than `clears` over the
+    /// feet, as a program's raised body does. Its top stays where it is, and
+    /// a height under the capsule's own base changes nothing.
+    #[must_use]
+    pub fn with_low_clearance(mut self, clears: f32) -> Self {
+        self.body.set_clears((clears > LIFT).then_some(clears));
         self
     }
 
@@ -1030,7 +1053,8 @@ impl CollisionWorld {
                 .map(|contact| contact.dist)
                 .min_by(f32::total_cmp)
         } else {
-            self.capsule_clearance(feet, self.body.height_or(height), range)
+            let height = self.body.height_or(height);
+            self.capsule_clearance(&body_from(feet, self.body.base(), height), range)
         }
     }
 
@@ -1042,14 +1066,13 @@ impl CollisionWorld {
             self.observe_unknown();
             return None;
         }
-        self.capsule_clearance(feet - Vec3::Y * LIFT, height, 0.0)
+        self.capsule_clearance(&body(feet - Vec3::Y * LIFT, height), 0.0)
     }
 
-    fn capsule_clearance(&self, feet: Vec3, height: f32, range: f32) -> Option<f32> {
-        let (pose, capsule) = body(feet, height);
+    fn capsule_clearance(&self, (pose, capsule): &(Pose, Capsule), range: f32) -> Option<f32> {
         self.wall_meshes()
             .filter_map(|mesh| {
-                let result = contact(&pose, &capsule, &mesh.pose, mesh.mesh, range);
+                let result = contact(pose, capsule, &mesh.pose, mesh.mesh, range);
                 self.observe_sweep(&result);
                 result.ok().flatten()
             })
@@ -1185,11 +1208,6 @@ impl CollisionWorld {
                 _ => (rise.abs(), MAX_GROUNDED_STEP),
             };
             if held > limit + 0.001 {
-                break;
-            }
-            // Lateral NPC walls and overhead support are separate queries.
-            // Keep the last good stride when the body's headroom is refused.
-            if !self.carrier_headroom(next, height) {
                 break;
             }
             let moved = next.distance_squared(position) > 1e-10;
@@ -1519,7 +1537,8 @@ impl CollisionWorld {
             let hit = if let Some(sphere) = self.body.sphere() {
                 sphere.cast(mesh, &pose, velocity, options)
             } else if matches!(purpose, SweepPurpose::Descending) {
-                let (_, capsule) = body(feet, self.body.height_or(height));
+                let height = self.body.height_or(height);
+                let (_, capsule) = body_from(feet, self.body.base(), height);
                 mesh.cast_descent(&pose, velocity, &capsule, options)?
             } else {
                 cast_shapes(

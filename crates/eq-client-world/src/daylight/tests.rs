@@ -292,7 +292,10 @@ fn noon_is_bright_midnight_dark_and_dungeons_keep_their_light() {
     );
     // No time yet counts as noon; below ground, every hour is the same.
     assert_eq!(lighting(&outside, None, &PROVISIONAL_DAY_NIGHT), noon);
-    let below = zone(0, [0, 0, 0]);
+    let below = ZoneSky {
+        time_type: 0,
+        ..zone(0, [0, 0, 0])
+    };
     assert_eq!(
         lighting(&below, shown(0), &PROVISIONAL_DAY_NIGHT),
         lighting(&below, shown(12), &PROVISIONAL_DAY_NIGHT)
@@ -308,4 +311,37 @@ fn noon_is_bright_midnight_dark_and_dungeons_keep_their_light() {
         lighting(&clear, shown(12), &PROVISIONAL_DAY_NIGHT).fog,
         None
     );
+}
+
+#[test]
+fn only_a_sky_with_a_day_takes_the_outdoor_look() {
+    // Everfrost as EQEmu sends it: open snow, a day cycle and no sky.
+    let snow = zone(0, [200, 230, 255]);
+    assert!(follows_day(&snow) && !outdoors(&snow));
+    // Its vertices darken with the sun, so the picture isn't graded too, and
+    // the fog keeps the header's colour.
+    assert_eq!(
+        lighting(&snow, shown(0), &PROVISIONAL_DAY_NIGHT),
+        lighting(&snow, shown(12), &PROVISIONAL_DAY_NIGHT)
+    );
+    // A sky over a zone the day doesn't light brings no sun and no night.
+    let palace = ZoneSky {
+        time_type: 4,
+        ..zone(1, [120, 140, 160])
+    };
+    assert!(!follows_day(&palace) && !outdoors(&palace));
+    assert_eq!(
+        lighting(&palace, shown(0), &PROVISIONAL_DAY_NIGHT),
+        lighting(&palace, shown(12), &PROVISIONAL_DAY_NIGHT)
+    );
+}
+
+#[test]
+fn a_sky_s_fog_ends_at_the_clip_and_keeps_the_header_s_depth() {
+    // Nearer than 30 counts as 30: 1,970 deep.
+    assert_eq!(sky_fog_range((10.0, 2000.0), 2500.0), (530.0, 2500.0));
+    assert_eq!(sky_fog_range((10.0, 2000.0), 900.0), (0.0, 900.0));
+    // A header without fog still has one, 75 deep at the clip.
+    assert_eq!(sky_fog_range((0.0, 0.0), 600.0), (525.0, 600.0));
+    assert_eq!(sky_fog_range((400.0, 200.0), 600.0), (550.0, 600.0));
 }

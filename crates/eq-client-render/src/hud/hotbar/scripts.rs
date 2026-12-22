@@ -301,17 +301,11 @@ pub(crate) fn input(
     mut commands: Commands,
     keys: crate::keys::Keys,
     clicks: crate::clicks::Clicks<Slot>,
-    (mouse, windows): (
-        Res<ButtonInput<MouseButton>>,
-        Query<&Window, With<bevy::window::PrimaryWindow>>,
-    ),
+    mouse: Res<ButtonInput<MouseButton>>,
     slots: Query<(&Slot, &Interaction)>,
     (bindings, profile): (Res<Bindings>, Res<Profile>),
     (online, settings): (Res<crate::online::OnlineState>, Res<crate::ViewerSettings>),
-    (script, authored): (
-        Option<Res<Script>>,
-        Option<Res<crate::script::AuthoredInput>>,
-    ),
+    (script, outbox): (Option<Res<Script>>, ResMut<crate::outbox::Outbox>),
     (mut runs, mut control): (ResMut<Runs>, ResMut<RunControl>),
     mut chat: ResMut<crate::chat::ChatState>,
 ) {
@@ -337,34 +331,23 @@ pub(crate) fn input(
     ) {
         return;
     }
-    if !windows.single().is_ok_and(|window| window.focused) {
+    // A script starts and stops no other.
+    if outbox.scripted() {
         return;
     }
-    let right = mouse.just_pressed(MouseButton::Right)
-        && !authored
-            .as_ref()
-            .is_some_and(|input| input.button(MouseButton::Right));
+    let right = mouse.just_pressed(MouseButton::Right);
     let asked = if right {
         slots
             .iter()
             .find(|(_, interaction)| **interaction != Interaction::None)
-            .map(|(slot, _)| (slot.0, None))
+            .map(|(slot, _)| slot.0)
     } else {
-        super::action_slot(online.world(), &keys, &clicks)
+        super::action_slot(online.world(), &keys, &clicks).map(|(slot, _)| slot)
     };
-    let Some((slot, key)) = asked else { return };
+    let Some(slot) = asked else { return };
     let Some(Action::Script(id)) = bindings.0.get(slot).copied().flatten() else {
         return;
     };
-    if !right
-        && authored.as_ref().is_some_and(|input| {
-            key.map_or(input.left_button, |act| {
-                keys.map.keys(act).any(|code| input.keys.contains(&code))
-            })
-        })
-    {
-        return;
-    }
     runs.activate(
         id,
         right,

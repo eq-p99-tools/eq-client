@@ -350,7 +350,7 @@ fn start(
     if !destination.is_finite() {
         return Err("Find needs a known destination.");
     }
-    let collision = floors.clone();
+    let collision = eq_client_movement::body_model::route_world(client, floors);
     let cancel = Arc::new(AtomicBool::new(false));
     guide.cancel = Some(Arc::clone(&cancel));
     guide.planned = Some(reported);
@@ -367,6 +367,8 @@ fn start(
                 goal_height: Some(MAX_GROUNDED_STEP),
                 height: body_height,
                 doors: Vec::new(),
+                pads: std::sync::Arc::default(),
+                lifts: std::sync::Arc::default(),
                 drops: false,
                 scope: Scope::Whole,
             },

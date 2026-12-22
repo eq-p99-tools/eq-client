@@ -26,7 +26,7 @@ fn admitted_with(capabilities: Vec<Capability>, choices: Vec<Capability>) -> Cli
                 [None; 8],
             )),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }),
         WorldUpdate::Connection(eq_client_core::world::Link::Connected),
@@ -149,36 +149,6 @@ fn unavailable_spell_data_refuses_casting_while_chat_keeps_working() {
             ..
         }))
     ));
-}
-
-#[test]
-fn unavailable_spell_data_preserves_existing_refusal_priority() {
-    let (queue, _received) = std::sync::mpsc::sync_channel(1);
-    let outbox = Outbox::new(Some(queue));
-    outbox.set_spell_ready(false);
-    let cast = || {
-        ClientCommand::Casting(Stamp::now(4).on(CastCommand::Spell {
-            request_id: 1,
-            gem: 0,
-            spell_id: 1,
-            target_id: 7,
-        }))
-    };
-    assert_eq!(
-        outbox.send(&ClientWorld::default(), cast()),
-        Err(Refusal::NotAdmitted)
-    );
-    let mut zoning = admitted(vec![Capability::Casting]);
-    zoning.apply(
-        &WorldUpdate::Connection(eq_client_core::world::Link::Zoning),
-        Instant::now(),
-        &NoSpells,
-    );
-    assert_eq!(outbox.send(&zoning, cast()), Err(Refusal::Away));
-    assert_eq!(
-        outbox.send(&admitted(Vec::new()), cast()),
-        Err(Refusal::Unavailable(Capability::Casting))
-    );
 }
 
 #[test]

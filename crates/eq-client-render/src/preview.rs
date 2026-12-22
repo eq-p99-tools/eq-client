@@ -12,7 +12,10 @@ use eq_client_core::{
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
     loot::{LootResponse, LootUpdate},
     merchant::{MerchantItem, MerchantUpdate},
+    movement::MotionAnswer,
     render_position,
+    stamp::Admitted,
+    world::NoSpells,
 };
 use std::{
     sync::mpsc::{Receiver, SyncSender},
@@ -23,6 +26,12 @@ use std::{
 #[derive(Clone, Debug, Default, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // Independent preview switches.
 pub struct Preview {
+    /// A synthetic player in the zone and nothing else, so the windows that
+    /// follow the player, such as the compass, have one.
+    pub player: bool,
+    /// The zone's sky and fog, as its server's header gives them. Without
+    /// them a zone is lit as noon outdoors, below ground too.
+    pub sky: Option<ZoneSky>,
     /// Synthetic moving entities, with synthetic chat.
     pub entities: bool,
     /// A synthetic inventory.
@@ -41,10 +50,31 @@ pub struct Preview {
     /// Start the offline draft on Identity for scripts that walk every page.
     /// Otherwise show the chosen face immediately on Appearance.
     pub creation_identity: bool,
-    /// Loot and merchant windows with synthetic items.
-    pub trade: bool,
+    /// Loot, merchant and trade windows with synthetic items: all at once,
+    /// or one of them.
+    pub trade: Option<TradePreview>,
     /// Synthetic weather: one kind held steady, or a sequence of them.
     pub weather: Option<WeatherPreview>,
+}
+
+/// The item windows an offline trade preview opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TradePreview {
+    /// Loot, merchant and trade together.
+    All,
+    /// A corpse's loot.
+    Loot,
+    /// A merchant's goods.
+    Merchant,
+    /// A trade with another player.
+    Trade,
+}
+
+impl TradePreview {
+    /// Whether the preview opens `window`.
+    fn opens(self, window: Self) -> bool {
+        self == Self::All || self == window
+    }
 }
 
 /// The synthetic weather an offline preview shows.
@@ -103,7 +133,12 @@ pub struct SelectionCapture {
 impl Preview {
     /// Whether the preview admits its player into the zone on screen.
     const fn admits(&self) -> bool {
-        self.entities || self.inventory || self.spellbook || self.trade || self.weather.is_some()
+        self.player
+            || self.entities
+            || self.inventory
+            || self.spellbook
+            || self.trade.is_some()
+            || self.weather.is_some()
     }
 
     const fn any(&self) -> bool {
@@ -179,7 +214,7 @@ pub(crate) fn install(app: &mut App, preview: Preview) -> Option<Receiver<WorldU
     if preview.spellbook {
         app.add_systems(Update, spellbook.in_set(Shows));
     }
-    if preview.trade {
+    if preview.trade.is_some() {
         app.add_systems(Update, trade.in_set(Shows));
     }
     if preview.entities {
@@ -269,6 +304,15 @@ pub(crate) fn player(
     }
 }
 
+/// Where the viewer stands and faces, as the world says it.
+fn viewer_position(standing: &Transform) -> WorldPosition {
+    let facing = standing.rotation * Vec3::Z;
+    world_position(
+        standing.translation.to_array(),
+        eq_client_core::world_heading(facing.x.atan2(facing.z)),
+    )
+}
+
 /// Admits the preview's player where the viewer stands, in the zone on
 /// screen, as a session would; every part of the preview fills that world.
 fn admit(
@@ -276,11 +320,12 @@ fn admit(
     scene: Res<SceneInfo>,
     players: Query<&Transform, With<Player>>,
     switches: Res<Switches>,
+    settings: Res<crate::ViewerSettings>,
 ) {
     let Ok(standing) = players.single() else {
         return;
     };
-    let origin = world_position(standing.translation.to_array(), 0.0);
+    let origin = viewer_position(standing);
     news.game(WorldEvent::Entered {
         // The preview lets the player do everything, jumping included, so
         // it never lags what eq-network adds.
@@ -290,22 +335,22 @@ fn admit(
         zone: scene.zone_name.clone(),
         player: Box::new(player(origin, [None; 8])),
         far_clip: None,
-        spell_landing_flag: None,
+        server: eq_client_core::stand_in_server(crate::generations::speaks(
+            settings.0.installed_client,
+        )),
         zone_id: 0,
     });
     news.tell(WorldUpdate::Connection(
         eq_client_core::world::Link::Connected,
     ));
-    if switches.0.weather.is_some() {
-        news.game(WorldEvent::Sky(ZoneSky {
-            sky: 1,
-            time_type: 1,
-            fog: [Fog {
-                color: [0; 3],
-                near: 0.0,
-                far: 0.0,
-            }; 4],
-        }));
+    let outdoors = ZoneSky {
+        sky: 1,
+        time_type: 1,
+        fog: [Fog::default(); 4],
+    };
+    let weather = switches.0.weather.map(|_| outdoors);
+    if let Some(sky) = switches.0.sky.or(weather) {
+        news.game(WorldEvent::Sky(sky));
     }
 }
 
@@ -442,34 +487,90 @@ fn spellbook(news: Res<News>, mut shown: ResMut<super::windows::Shown>) {
     shown.open(super::windows::WindowId::Spellbook);
 }
 
-/// Opens a corpse to loot and a merchant to trade with, as if the player
-/// had asked for both, and another player's trade, with two of their items
-/// and some coins in it and their Trade clicked.
+/// The preview's corpse and merchant, as spawns.
+const CORPSE: u16 = 101;
+const MERCHANT: u16 = 102;
+
+/// Opens the loot, merchant and trade windows the preview asks for, with
+/// synthetic items.
 fn trade(
     news: Res<News>,
+    switches: Res<Switches>,
     mut online: ResMut<super::online::OnlineState>,
-    mut trade: ResMut<super::trade::TradeState>,
     real: crate::real_clock::RealClock,
 ) {
-    online.open_loot(1);
-    // The merchant opens as the server's answer opens it.
-    online.tell(
-        &eq_client_core::WorldUpdate::Game(WorldEvent::Merchant(MerchantUpdate::Opened {
-            merchant_id: 2,
-            accepted: true,
-            rate: 1.0,
-        })),
-        real.now(),
-        &eq_client_core::world::NoSpells,
-    );
-    trade.preview("a preview rat", "Preview merchant");
-    let items = items();
+    let Some(preview) = switches.0.trade else {
+        return;
+    };
+    let tell = |online: &mut super::online::OnlineState, event| {
+        online.tell(
+            &eq_client_core::WorldUpdate::Game(event),
+            real.now(),
+            &eq_client_core::world::NoSpells,
+        );
+    };
+    // A window names its corpse or merchant as the player saw it on opening,
+    // so each is there just that long and never drawn.
+    let named = |id, name: &str| {
+        WorldEvent::Spawns(vec![eq_client_core::SpawnState {
+            name: name.into(),
+            ..synthetic(id, 1, 0.0, WorldPosition::default())
+        }])
+    };
+    if preview.opens(TradePreview::Merchant) {
+        tell(&mut online, named(MERCHANT, "Preview merchant"));
+        // The merchant opens as the server's answer opens it.
+        tell(
+            &mut online,
+            WorldEvent::Merchant(MerchantUpdate::Opened {
+                merchant_id: MERCHANT,
+                accepted: true,
+                rate: 1.0,
+            }),
+        );
+        tell(&mut online, WorldEvent::Despawn(MERCHANT));
+    }
+    if preview.opens(TradePreview::Loot) {
+        tell(&mut online, named(CORPSE, "a preview rat"));
+        online.open_loot(CORPSE);
+        tell(&mut online, WorldEvent::Despawn(CORPSE));
+    }
     news.game(WorldEvent::Coins(Coins {
         platinum: 3,
         gold: 1,
         silver: 4,
         copper: 7,
     }));
+    let items = items();
+    if preview.opens(TradePreview::Loot) {
+        loot(&news, &items);
+    }
+    if preview.opens(TradePreview::Merchant) {
+        for (item, slot) in items.iter().skip(3).cloned().zip(1u32..) {
+            news.game(WorldEvent::Merchant(MerchantUpdate::Item(Box::new(
+                MerchantItem {
+                    slot,
+                    price: slot * 137,
+                    quantity: 0,
+                    item,
+                },
+            ))));
+        }
+    }
+    if preview.opens(TradePreview::Trade) {
+        // The trader stands beside the player, so both can be told apart.
+        let mut trader = online
+            .world()
+            .player()
+            .map(|player| player.position)
+            .unwrap_or_default();
+        trader.x += 8.0;
+        exchange(&news, trader, items);
+    }
+}
+
+/// Lists three items on the preview's corpse.
+fn loot(news: &News, items: &[InventoryItem]) {
     news.game(WorldEvent::Loot(LootUpdate::Opened {
         response: LootResponse::Normal,
         coins: Coins::default(),
@@ -483,22 +584,11 @@ fn trade(
             item: Box::new(item),
         }));
     }
-    news.game(WorldEvent::Loot(LootUpdate::Listed { corpse_id: 1 }));
-    for (item, slot) in items.iter().skip(3).cloned().zip(1u32..) {
-        news.game(WorldEvent::Merchant(MerchantUpdate::Item(Box::new(
-            MerchantItem {
-                slot,
-                price: slot * 137,
-                quantity: 0,
-                item,
-            },
-        ))));
-    }
-    let trader = online
-        .world()
-        .player()
-        .map(|player| player.position)
-        .unwrap_or_default();
+    news.game(WorldEvent::Loot(LootUpdate::Listed { corpse_id: CORPSE }));
+}
+
+/// Has a synthetic player at `trader` offer two items and some coins.
+fn exchange(news: &News, trader: WorldPosition, items: Vec<InventoryItem>) {
     news.game(WorldEvent::Spawns(vec![eq_client_core::SpawnState {
         body_type: None,
         name: "Preview_Trader000".into(),
@@ -535,24 +625,37 @@ fn chat(news: Res<News>) {
 /// Moves three synthetic spawns around the player: a player who sits,
 /// ducks and stands, and two creatures circling; the player stands wherever
 /// the viewer moved them.
+///
+/// The viewer walks its own player and has already drawn the step, so the
+/// world takes the step here, as the player's accepted move. Sent as news, a
+/// server's position would be a correction, and an accepted move would be
+/// played over the step the viewer takes next.
 fn entities(
     news: Res<News>,
-    time: Res<Time>,
-    online: Res<super::online::OnlineState>,
+    (time, real): (Res<Time>, super::real_clock::RealClock),
+    mut online: ResMut<super::online::OnlineState>,
     players: Query<&Transform, With<Player>>,
     surface: Res<TerrainSurface>,
 ) {
     let Ok(standing) = players.single() else {
         return;
     };
-    let origin = world_position(standing.translation.to_array(), 0.0);
-    news.game(WorldEvent::Position {
-        spawn_id: 1,
-        position: origin,
-        velocity: [0.0; 3],
-        forward: 0.0,
-        turn: 0.0,
-    });
+    let origin = viewer_position(standing);
+    if let Some(session_id) = online.world().session_id()
+        && online.world().player().map(|player| player.position) != Some(origin)
+    {
+        let walked = WorldEvent::MotionAnswer(Admitted {
+            session_id,
+            event: MotionAnswer::Sent {
+                created: real.now(),
+                position: origin,
+                refused: None,
+            },
+        });
+        online
+            .world
+            .apply(&WorldUpdate::Game(walked), real.now(), &NoSpells);
+    }
     for (id, race, offset, size) in [(2u16, 1, 0.0, 0.0), (3, 42, 2.1, 2.5), (4, 54, 4.2, 6.0)] {
         let phase = time.elapsed_secs() % 18.0;
         let angle = if id == 2 && phase < 12.0 {
@@ -754,6 +857,73 @@ pub(crate) fn items() -> Vec<InventoryItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_viewers_own_walk_is_never_a_server_correction() {
+        use super::super::online::{OnlineState, testing};
+        use bevy::ecs::system::RunSystemOnce;
+        use std::time::Instant;
+
+        let start = WorldPosition::default();
+        let mut online = OnlineState::new(false);
+        testing::admit(&mut online, 1, player(start, [None; 8]));
+        testing::connect(&mut online, true);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(64);
+        let mut world = World::new();
+        world.insert_resource(News(sender));
+        world.insert_resource(online);
+        world.insert_resource(TerrainSurface(Vec::new()));
+        world.init_resource::<Time>();
+        let viewer = world.spawn((Player, Transform::default())).id();
+
+        // Standing still, then walked and turned, then still again.
+        let walked = Vec3::new(3.0, 1.0, -8.0);
+        for (at, heading) in [(Vec3::ZERO, 0.0), (walked, 128.0), (walked, 128.0)] {
+            let yaw = eq_client_core::render_heading(heading);
+            *world.get_mut(viewer).unwrap() =
+                Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
+            world.run_system_once(entities).unwrap();
+            let mut online = world.resource_mut::<OnlineState>();
+            for update in receiver.try_iter() {
+                let changes = online.world.apply(&update, Instant::now(), &NoSpells);
+                assert_eq!(changes.placed, None, "{update:?}");
+            }
+            let shown = online.world().player().unwrap().position;
+            assert_eq!(shown, world_position(at.to_array(), shown.heading));
+            let off = (shown.heading - heading + 256.0).rem_euclid(512.0) - 256.0;
+            assert!(off.abs() < 0.01, "faces {} not {heading}", shown.heading);
+        }
+    }
+
+    #[test]
+    fn a_named_trade_preview_opens_only_its_window() {
+        let windows = [
+            TradePreview::Loot,
+            TradePreview::Merchant,
+            TradePreview::Trade,
+        ];
+        assert!(
+            windows
+                .iter()
+                .all(|&window| TradePreview::All.opens(window))
+        );
+        for named in windows {
+            for window in windows {
+                assert_eq!(named.opens(window), named == window);
+            }
+        }
+    }
+
+    #[test]
+    fn the_viewers_position_faces_the_way_it_stands() {
+        for heading in [0.0, 128.0, 256.0, 440.0] {
+            let standing = Transform::from_rotation(Quat::from_rotation_y(
+                eq_client_core::render_heading(heading),
+            ));
+            let turned = (viewer_position(&standing).heading - heading).rem_euclid(512.0);
+            assert!(turned.min(512.0 - turned) < 0.01, "{heading}: {turned}");
+        }
+    }
 
     #[test]
     fn a_named_weather_holds_steady_and_the_sequence_clears() {

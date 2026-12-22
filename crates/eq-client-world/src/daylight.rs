@@ -1,7 +1,7 @@
-//! Day and night: where a zone has a sky, the scene's brightness, the sun,
-//! the sky's color and the fog follow the time in Norrath. Supported
-//! Titanium zones without a sky are coloured per vertex by `lighting`
-//! (`docs/zone-lighting.md`). The outdoor
+//! Day and night: outdoors ([`outdoors`]), the scene's brightness, the sun,
+//! the sky's color and the fog follow the time in Norrath. Every other
+//! Titanium zone is coloured per vertex by `lighting`, by the sun too where
+//! the zone follows the day ([`follows_day`], `docs/zone-lighting.md`). The outdoor
 //! scene's unlit materials use camera exposure to darken at night. Fog
 //! follows the zone header's distances and color. The hour the sky follows, when dawn and dusk come and
 //! which zones keep one hour are the installed client's
@@ -89,16 +89,36 @@ pub fn sky_minute(clock: ClientClock, zone: Option<u16>, time: Option<GameTime>)
         })
 }
 
+/// Whether the time of day lights a zone: its header's time type is 1, 2 or
+/// 5. The original sets the sun and the ambient from the time type alone
+/// (eqgame.exe 0x4437e5 and 0x441295), never from whether the zone has a
+/// sky, so an open zone sent without one, such as Everfrost, has a sun too.
+#[must_use]
+pub const fn follows_day(zone: &ZoneSky) -> bool {
+    matches!(zone.time_type, 1 | 2 | 5)
+}
+
+/// Whether a zone takes this renderer's outdoor look: plain textures under a
+/// sky, graded by the time of day. A zone that shows no sky can be a forest
+/// or a dungeon whatever its time type (Everfrost and Mistmoore are sent
+/// alike), and one the day doesn't light has no sun, so both are coloured
+/// per vertex instead, where the zone file says what the sun reaches.
+#[must_use]
+pub const fn outdoors(zone: &ZoneSky) -> bool {
+    zone.sky != 0 && follows_day(zone)
+}
+
 /// How a zone is lit at a minute after the sky hour's 12 AM, by a look of day and
-/// night; a zone without a sky keeps the day's light, and a time not yet
-/// given counts as noon.
+/// night. Only [`outdoors`] follows it; every other zone keeps the day's
+/// light here and takes the hour in its vertex colours (`lighting`). A time
+/// not yet given counts as noon.
 pub fn lighting(sky: &ZoneSky, minute: Option<u16>, look: &DayNight) -> Lighting {
-    let outdoors = sky.sky != 0;
+    let outdoors = outdoors(sky);
     let (light, dusk) = match minute {
         Some(minute) if outdoors => (look.daylight(minute), look.twilight(minute)),
         _ => (1.0, 0.0),
     };
-    let sky_color = if outdoors {
+    let sky_color = if sky.sky != 0 {
         mix(
             mix(look.night_sky, look.day_sky, light),
             look.twilight_sky,
@@ -154,6 +174,16 @@ fn closed_in(
         None if far_clip.is_some_and(|far| clip < far) => Some((sky, clip * 0.8, clip)),
         None => None,
     }
+}
+
+/// Where the fog starts and ends in a zone lit by its own sky: the far clip
+/// distance is its end, and the zone header's two distances give only how deep
+/// it is (eqgame.exe 0x4940e1 and 0x44104c, for the time types that follow
+/// the day). The other zones keep [`closed_in`].
+fn sky_fog_range((near, far): (f32, f32), clip: f32) -> (f32, f32) {
+    let (near, far) = (near.max(30.0), far.max(105.0));
+    let depth = if far < near { 50.0 } else { far - near };
+    ((clip - depth).max(0.0), clip)
 }
 
 /// Current same-zone distance range before Clear View removes shader fog.
@@ -273,7 +303,7 @@ pub fn update(
     if !clearly && observer_dark {
         let vision = crate::lighting::observer(world, names.as_deref());
         let darkness = lit_minute
-            .filter(|_| sky.sky != 0)
+            .filter(|_| outdoors(&sky))
             .map_or(0.0, |minute| 1.0 - day_night.daylight(minute));
         crate::lighting::adjust(
             &mut lit,
@@ -281,22 +311,28 @@ pub fn update(
             interior.then(|| {
                 crate::lighting::interior_ambient(
                     sky.time_type,
-                    lit_minute,
                     vision,
                     scene_lights
                         .as_deref()
-                        .and_then(crate::lighting::SceneLights::day),
+                        .and_then(|scene| scene.daytime(lit_minute)),
                 )
             }),
             darkness,
         );
     }
-    lit.fog = closed_in(
-        lit.fog,
-        crate::camera::clip_distance(settings.0.installed_client, &options.options, world),
-        world.far_clip(),
-        lit.sky,
-    );
+    let clip = crate::camera::clip_distance(settings.0.installed_client, &options.options, world);
+    // The colour the zone's own sky gives its fog.
+    let own_fog = scene_lights
+        .as_deref()
+        .filter(|_| interior && sky.sky != 0)
+        .and_then(|scene| scene.daytime(lit_minute)?.fog);
+    lit.fog = match (own_fog, clip) {
+        (Some(tint), Some(clip)) => {
+            let (start, end) = sky_fog_range((sky.fog[0].near, sky.fog[0].far), clip);
+            Some((tint, start, end))
+        }
+        _ => closed_in(lit.fog, clip, world.far_clip(), lit.sky),
+    };
     if clearly {
         lit.fog = None;
     }

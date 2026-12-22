@@ -4,6 +4,7 @@ use super::*;
 use crate::keys::Holder;
 use crate::keys::{Act, Chord, Keys};
 use bevy::input::{ButtonState, InputPlugin};
+use bevy::window::PrimaryWindow;
 
 #[derive(Default, Resource, Debug, PartialEq, Eq)]
 struct GameInput {
@@ -35,9 +36,9 @@ fn app(detached: bool, draft: &str) -> (App, std::sync::mpsc::Receiver<ClientCom
             Update,
             (|keys: Keys, mut observed: ResMut<GameInput>| {
                 *observed = GameInput {
-                    focused: keys.focused(),
+                    focused: keys.has_keyboard(),
                     slot: keys.pressed(Act::Slot(0)),
-                    forward: keys.focused()
+                    forward: keys.has_keyboard()
                         && keys.map.holding(&keys.input, &[]).held(Act::Forward),
                 };
             })

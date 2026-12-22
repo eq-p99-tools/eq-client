@@ -3,6 +3,7 @@
 //! takes long enough to stall a frame, so the job that reads the zone builds
 //! it ([`crate::staged`]) and the frame thread only spawns it.
 use crate::{
+    blended_ground::BlendedGround,
     doors,
     gpu_assets::{self, ObjectAnimation, TerrainAnimation, TextureImages, ZoneTextures},
     lighting::{LitMesh, Placed, SceneLights},
@@ -10,19 +11,22 @@ use crate::{
     scene_collision::object_transform,
     staged::Store,
     static_batch, water,
+    zone_light::Effect,
 };
 use bevy::{asset::RenderAssetUsages, prelude::*};
 use eq_client_assets::{
-    MaterialMode, TerrainMaterial, ZoneAsset, ZoneModel, ZoneObject, ZonePrimitive, regions::Liquid,
+    MaterialMode, SurfaceLight, TerrainMaterial, ZoneAsset, ZoneModel, ZoneObject, ZonePrimitive,
+    regions::Liquid,
 };
 use std::collections::HashMap;
 
-/// One drawn terrain mesh, its texture animation and, for the top of a
-/// liquid, what Better Water draws it with.
+/// One drawn terrain mesh, its texture animation, the pictures it blends and,
+/// for the top of a liquid, what Better Water draws it with.
 struct Terrain {
     mesh: Handle<Mesh>,
     material: Handle<StandardMaterial>,
     animation: Option<TerrainAnimation>,
+    ground: Option<BlendedGround>,
     surface: Option<water::WaterSurface>,
 }
 
@@ -48,13 +52,13 @@ impl StaticScene {
         materials: &mut impl Store<StandardMaterial>,
     ) -> Self {
         let (bindings, textures) = ZoneTextures::upload(&mut zone, images);
+        let mut lights =
+            SceneLights::new(zone.short_name, zone.point_lights, zone.day_light.as_ref());
+        lights.surface_light = zone.surface_light;
+        lights.sky = zone.sky_light;
         let mut scene = Self {
             bindings,
-            lights: SceneLights::new(
-                zone.short_name,
-                zone.point_lights,
-                zone.day_ambient.as_ref(),
-            ),
+            lights,
             doors: doors::Models::default(),
             terrain: Vec::new(),
             objects: Vec::new(),
@@ -76,6 +80,20 @@ impl StaticScene {
         scene
     }
 
+    /// Whether the zone is drawn by its baked light, as newer files are.
+    fn eqg(&self) -> bool {
+        self.lights.surface_light == SurfaceLight::Eqg
+    }
+
+    /// A placed model's effect, by where it stands.
+    fn model_effect(&self, at: [f32; 3]) -> Effect {
+        if self.eqg() {
+            Effect::Model(at)
+        } else {
+            Effect::Region
+        }
+    }
+
     fn add_terrain(
         &mut self,
         primitives: Vec<ZonePrimitive>,
@@ -90,8 +108,9 @@ impl StaticScene {
             .iter()
             .map(|liquid| liquid.map_or(0, water::merge_kind))
             .collect();
-        // Each drawn primitive's vertices, baked light and liquid, in the
-        // order the draws come back.
+        let eqg = self.eqg();
+        // Each drawn primitive's light, blend and liquid, in the order the
+        // draws come back.
         let sources: Vec<_> = primitives
             .iter()
             .enumerate()
@@ -102,13 +121,27 @@ impl StaticScene {
                         gpu_assets::opaque_frames(primitive.texture, authored.get(index), textures);
                     water::WaterSurface::new(liquid, frames, frame_millis)
                 });
-                (
-                    baked_light(primitive),
-                    primitive.positions.clone(),
-                    primitive.normals.clone(),
-                    primitive.material_mode,
-                    surface,
-                )
+                let material = authored.get(index);
+                let ground = material
+                    .and_then(|material| material.blend.as_ref())
+                    .and_then(|blend| BlendedGround::of(blend, textures));
+                let (positions, normals) = (&primitive.positions, &primitive.normals);
+                // Its mesh is known once drawn.
+                let lit = LitMesh {
+                    mesh: Handle::default(),
+                    offset: 0,
+                    light: baked_light(primitive),
+                    placed_at: (normals.len() == positions.len())
+                        .then(|| (positions.clone(), normals.clone())),
+                    effect: if eqg && ground.is_some() {
+                        Effect::Ground
+                    } else {
+                        Effect::Region
+                    },
+                    additive: eqg && material.is_some_and(|material| material.glows)
+                        || primitive.material_mode == MaterialMode::Additive,
+                };
+                (lit, primitive.material_mode, ground, surface)
             })
             .collect();
         let draws = gpu_assets::create_merged_terrain(
@@ -118,24 +151,27 @@ impl StaticScene {
             textures,
             (meshes, materials),
         );
-        for (draw, (light, positions, normals, mode, surface)) in draws.into_iter().zip(sources) {
+        for (draw, (mut lit, mode, ground, surface)) in draws.into_iter().zip(sources) {
             // Each surface keeps its own light, written into its part of a
             // merged mesh.
-            self.lights.meshes.push(LitMesh {
-                mesh: draw.mesh.clone(),
-                offset: draw.offset,
-                light,
-                placed_at: (normals.len() == positions.len()).then_some((positions, normals)),
-                additive: mode == MaterialMode::Additive,
-            });
+            lit.mesh = draw.mesh.clone();
+            lit.offset = draw.offset;
+            self.lights.meshes.push(lit);
             if !draw.spawn {
                 continue;
             }
             self.bindings.terrain(&draw, mode);
+            let ground = ground.map(|(ground, shares)| {
+                if let Some(mut mesh) = meshes.get_mut(draw.mesh.id()) {
+                    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, shares);
+                }
+                ground
+            });
             self.terrain.push(Terrain {
                 mesh: draw.mesh,
                 material: draw.material,
                 animation: draw.animation,
+                ground,
                 surface,
             });
         }
@@ -166,13 +202,30 @@ impl StaticScene {
                 RenderAssetUsages::default(),
             ));
             if normals.len() == positions.len() && light.len() == positions.len() {
-                self.lights.meshes.push(LitMesh {
-                    offset: 0,
-                    mesh: mesh.clone(),
-                    light,
-                    placed_at: Some((positions, normals)),
-                    additive: false,
-                });
+                // Each placement of a newer zone takes lights of its own.
+                let parts = if self.eqg() {
+                    let ends = batch.parts.iter().skip(1).map(|(_, start)| *start);
+                    batch
+                        .parts
+                        .iter()
+                        .zip(ends.chain([light.len()]))
+                        .map(|(&(object, start), end)| (Some(object), start..end))
+                        .collect()
+                } else {
+                    vec![(None, 0..light.len())]
+                };
+                for (object, part) in parts {
+                    self.lights.meshes.push(LitMesh {
+                        offset: part.start,
+                        mesh: mesh.clone(),
+                        light: light[part.clone()].to_vec(),
+                        placed_at: Some((positions[part.clone()].to_vec(), normals[part].to_vec())),
+                        effect: object.map_or(Effect::Region, |object| {
+                            Effect::Model(objects[object].translation)
+                        }),
+                        additive: false,
+                    });
+                }
             } else {
                 self.lights.plain.push(mesh.id());
             }
@@ -185,12 +238,9 @@ impl StaticScene {
             let transform = object_transform(object);
             // A placement with a light of its own gets its own mesh, so its
             // colours are its own.
-            let source = &sources[object.model][primitive];
-            if object
-                .light
-                .as_ref()
-                .is_some_and(|light| light.len() == source.positions.len())
-            {
+            let model = &sources[object.model];
+            let source = &model[primitive];
+            if let Some(light) = static_batch::own_lights(object, model)[primitive] {
                 mesh = meshes.add(gpu_assets::create_mesh(
                     source.clone(),
                     RenderAssetUsages::default(),
@@ -198,8 +248,9 @@ impl StaticScene {
                 self.lights.meshes.push(LitMesh {
                     offset: 0,
                     mesh: mesh.clone(),
-                    light: static_batch::placement_light(object, source),
+                    light: light.to_vec(),
                     placed_at: placed_at(&transform, source),
+                    effect: self.model_effect(object.translation),
                     additive: source.material_mode == MaterialMode::Additive,
                 });
             }
@@ -246,6 +297,7 @@ impl StaticScene {
                 mesh: mesh.clone(),
                 light: baked_light(source),
                 placed_at: None,
+                effect: self.model_effect([0.0; 3]),
                 additive: source.material_mode == MaterialMode::Additive,
             });
         }
@@ -272,6 +324,9 @@ impl StaticScene {
             ));
             if let Some(animation) = terrain.animation {
                 entity.insert(animation);
+            }
+            if let Some(ground) = terrain.ground {
+                entity.insert(ground);
             }
             if let Some(surface) = terrain.surface {
                 entity.insert(surface);

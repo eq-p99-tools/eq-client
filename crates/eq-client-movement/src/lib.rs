@@ -5,11 +5,13 @@ mod bench;
 pub mod boats;
 pub mod body;
 pub mod body_model;
+pub mod choice;
 pub mod drawn;
 pub mod drops;
 pub use drawn::Drawn;
 pub mod enter;
 mod generations;
+pub use generations::water_read;
 pub mod launch;
 pub mod lead;
 pub mod ready;
@@ -36,6 +38,8 @@ pub mod shoreline;
 pub mod stance;
 pub mod steer;
 pub mod surface;
+#[cfg(test)]
+mod tests;
 pub mod translation;
 pub mod wet;
 
@@ -471,6 +475,8 @@ pub struct Controls {
     pub melee: melee::Assist,
     /// The completed ground frames' ledger.
     pub ground: ground::Control,
+    /// What moves the player, and why nothing nearer the program does.
+    pub physics: choice::Choices,
     /// Switches and clocks that only tests set.
     #[cfg(any(test, feature = "testing"))]
     pub test: TestControls,
@@ -624,17 +630,23 @@ impl BoundaryTracker {
         if !entered {
             return None;
         }
-        Some(match next? {
-            ZoneLine::Reference(number) => eq_client_core::ZoneLineDestination::Reference(number),
-            ZoneLine::Absolute {
-                zone_id,
-                position: [x, y, z],
-                heading,
-            } => eq_client_core::ZoneLineDestination::Absolute {
-                zone_id,
-                position: eq_client_core::WorldPosition { x, y, z, heading },
-            },
-        })
+        next.map(line_destination)
+    }
+}
+
+/// An installed zone's line as the session is asked to cross it.
+#[must_use]
+pub const fn line_destination(line: ZoneLine) -> eq_client_core::ZoneLineDestination {
+    match line {
+        ZoneLine::Reference(number) => eq_client_core::ZoneLineDestination::Reference(number),
+        ZoneLine::Absolute {
+            zone_id,
+            position: [x, y, z],
+            heading,
+        } => eq_client_core::ZoneLineDestination::Absolute {
+            zone_id,
+            position: eq_client_core::WorldPosition { x, y, z, heading },
+        },
     }
 }
 impl Controls {
@@ -2287,15 +2299,15 @@ pub struct MeleeObservations {
     pub proposals: u64,
 }
 
-/// Longest span one proposal may cover; the session admits up to 0.25 s per sample.
-pub const MAX_CYCLE_DURATION: Duration = Duration::from_millis(250);
+/// Longest span one proposal may cover: the most the session admits.
+pub const MAX_CYCLE_DURATION: Duration = eq_client_core::movement::MAX_SAMPLE_INTERVAL;
 /// [`MAX_CYCLE_DURATION`] in seconds.
 pub const MAX_CYCLE: f32 = MAX_CYCLE_DURATION.as_secs_f32();
 /// The shortest time between an accepted sample and the next one sent.
 pub const START_CYCLE_DURATION: Duration = Duration::from_millis(100);
 /// The shortest time between an accepted sample and one that launches a
 /// jump: the session's least sample interval, one program step.
-pub const JUMP_CYCLE_DURATION: Duration = Duration::from_millis(50);
+pub const JUMP_CYCLE_DURATION: Duration = eq_client_core::movement::MIN_SAMPLE_INTERVAL;
 
 /// The lower of each speed of two grants, as the sample that straddles a
 /// change made in place may ask (`Controls::grant`). A mode either grant
@@ -2635,8 +2647,6 @@ pub struct KeyFacts {
     pub pressed: ActSet,
     /// Whether the game has the keyboard.
     pub focused: bool,
-    /// Whether automatic positioning may move: no text entry owns the input.
-    pub automatic: bool,
     /// Whether a script's routed walk may move while a text field owns the
     /// keys.
     pub script_walk: bool,
@@ -2661,11 +2671,6 @@ impl KeyFacts {
     /// Whether the game has the keyboard.
     pub(crate) const fn focused(&self) -> bool {
         self.focused
-    }
-
-    /// Text entry still owns input when automatic positioning runs unfocused.
-    pub(crate) const fn automatic_input_available(&self) -> bool {
-        self.automatic
     }
 
     /// A routed walk keeps its own acts while a text field owns native keys.
@@ -2887,7 +2892,7 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
         return;
     }
     let steered = steer::steer(reads, writes, &entered, &settled);
-    let Some(surface_input) = frames::frames(reads, writes, &entered, &settled, &steered) else {
+    let Some(passed) = frames::frames(reads, writes, &entered, &settled, &steered) else {
         return;
     };
     let Some(elapsed) = gate::gate(reads, writes, &entered, &settled) else {
@@ -2905,24 +2910,20 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
         aimed: &aimed,
     };
     let led = lead::lead(reads, writes, &entered, &settled, &steered, &placed, &aimed);
-    let mut swum = wet::wet(reads, writes, &before, &led, surface_input);
+    let mut swum = wet::wet(reads, writes, &before, &led, passed.surface_input);
     let Some(moving) = idle::idle(reads, writes, &before, &led, &swum) else {
+        let choice = land::choice(writes.controls, &settled, &passed, &swum, None);
+        writes.controls.physics.observe(choice, settled.now);
         return;
     };
     let Some(mut launched) = launch::launch(reads, writes, &before, &swum, moving) else {
         return;
     };
-    let Some(landed) = land::land(
-        reads,
-        writes,
-        &before,
-        &led,
-        &mut swum,
-        moving,
-        &mut launched,
-    ) else {
+    let Some(landed) = land::land(reads, writes, &before, &led, &mut swum, &mut launched) else {
         return;
     };
+    let choice = land::choice(writes.controls, &settled, &passed, &swum, Some(&landed));
+    writes.controls.physics.observe(choice, settled.now);
     let Some(proposed) = propose::propose(reads, writes, &before, &led, &swum, &launched, landed)
     else {
         return;
@@ -3411,15 +3412,6 @@ pub fn too_tired_to_jump(endurance: Option<u32>, maximum: Option<u32>) -> bool {
 /// one, nothing is taken off and the server's report shows the cost.
 pub fn jump_endurance(maximum: u32) -> u32 {
     (maximum / 10).min(50)
-}
-
-/// Whether a jump at `now` comes within the client's spacing after the
-/// last one.
-pub fn jump_too_soon(client: InstalledClient, last: Option<Instant>, now: Instant) -> bool {
-    client
-        .jump_spacing()
-        .zip(last)
-        .is_some_and(|(spacing, last)| now.saturating_duration_since(last) <= spacing)
 }
 
 /// Use the same landing hooks for ordinary steps and the pad's first step.

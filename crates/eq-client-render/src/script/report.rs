@@ -41,9 +41,9 @@ pub(super) fn state(
     // which resource a report mistakes for its spell catalog.
     let hud = &observed.0;
     let trade = &observed.2;
-    let spells = observed.8.as_deref();
-    let option_values = observed.9.as_deref().map(super::reported_toggles);
-    let option_levels = observed.9.as_ref().map(|state| {
+    let spells = observed.7.as_deref();
+    let option_values = observed.8.as_deref().map(super::reported_toggles);
+    let option_levels = observed.8.as_ref().map(|state| {
         eq_client_core::options::Level::ALL.map(|level| (level.key(), state.options.level(level)))
     });
     let target = online.world().target().selected;
@@ -129,23 +129,23 @@ pub(super) fn state(
     let book = book(online);
     let pet = pet(online);
     let gems = online.world().gems();
-    let breath = observed.11.as_deref();
+    let breath = observed.10.as_deref();
     let breath_admitted_model = online.world().player().map(|p| (p.race, p.gender, p.size));
     let breath_own_spawn_model = online.world().player().and_then(|player| {
         let spawn = &online.world().spawn(player.spawn_id)?.state;
         Some((spawn.race, spawn.gender, spawn.size))
     });
-    // Milliseconds until each memorized gem can be cast again.
-    let cooldowns = gems.map(|spell| {
-        spell.map(|spell| {
-            online
-                .world()
-                .casting()
-                .cooldowns
-                .remaining(spell, now)
-                .as_millis()
+    // Milliseconds until each memorized gem can be cast again; none for a gem
+    // whose recovery the client can't time yet.
+    let cooldowns: Vec<Option<u128>> = (0u8..)
+        .zip(gems)
+        .map(|(gem, spell)| {
+            let spell = spell?;
+            let linked = spells.and_then(|spells| spells.linked_timer(spell));
+            let wait = online.world().casting().gem_wait(gem, spell, linked, now);
+            wait.map(|wait| wait.as_millis())
         })
-    });
+        .collect();
     info!(label, state = %economy::state(online.world(), trade), "Script economy report");
     info!(label, state = %bazaar::state(online.world(), now), "Script Bazaar search report");
     info!(
@@ -172,15 +172,15 @@ pub(super) fn state(
             (entry.spawn_id, entry.distance, level, color)
         })
         .collect();
-    if let (Some(choices), Some(picker)) = (observed.15.0.as_deref(), observed.15.1.as_deref()) {
+    if let (Some(choices), Some(picker)) = (observed.14.0.as_deref(), observed.14.1.as_deref()) {
         let empty = crate::spellbook::SpellNames::default();
-        let names = observed.8.as_deref().unwrap_or(&empty);
+        let names = observed.7.as_deref().unwrap_or(&empty);
         let (buttons, rows) = crate::abilities::choices::report(
             online.world(),
             choices,
             picker,
             names,
-            observed.15.5.read(),
+            observed.14.5.read(),
         );
         info!(
             label,
@@ -211,7 +211,7 @@ pub(super) fn state(
         character_lifecycle = %lifecycle::state(online),
         character_deletion = %online.deletion.report(),
         guild_state = %guild::state(online.world()),
-        chat_input = %chat.input_report(observed.15.2.as_deref()),
+        chat_input = %chat.input_report(observed.14.2.as_deref()),
         ?position,
         ?posture,
         attached_camera_mode = ?camera.map(crate::OrbitCamera::view_name),
@@ -292,7 +292,7 @@ pub(super) fn state(
         movement_inputs = ?spells.map(|spells| crate::speed::inputs(
             online.world(),
             spells,
-            observed.9.as_ref().is_some_and(|state| {
+            observed.8.as_ref().is_some_and(|state| {
                 crate::speed::ignores_roots(&state.options.qol, online.world())
             }),
         )),
@@ -327,12 +327,13 @@ pub(super) fn state(
                 question.expires_at.saturating_duration_since(now).as_millis())
         }),
         duel_consent = ?online.world().duel().map(|question| (question.id, question.challenger)),
-        consent_presented = ?observed.10.as_deref().and_then(crate::confirm::Asked::presented),
+        consent_presented = ?observed.9.as_deref().and_then(crate::confirm::Asked::presented),
         consent_closure = ?online.world().last_consent_close(),
         consent_refusal = ?online.world().last_consent_refusal(),
         readable = ?readable(online),
         containers = ?containers(online),
         combining = ?online.world().combining(),
+        waits = ?online.world().waits().collect::<Vec<_>>(),
         purse = ?online.world().coins(),
         load = ?carried(online, spells),
         cursor_coins = ?online.world().coins_in(eq_client_core::money::CoinPlace::Cursor),
@@ -466,7 +467,7 @@ fn items(online: &crate::online::OnlineState) -> Vec<ReportedItem> {
                 item.details.id,
                 item.stack_count,
                 item.scroll_spell,
-                item.details.flags.iter().any(|flag| flag == "NO DROP"),
+                eq_client_core::no_drop::is_no_drop(item),
                 item.details.price,
             )
         })
@@ -657,11 +658,7 @@ fn objects(
 }
 
 /// Logs the nearest visible spawns, coins, open trade windows and auto-attack.
-pub(super) fn surroundings(
-    online: &crate::online::OnlineState,
-    (_, _, _, combat, ..): &Observed,
-    now: std::time::Instant,
-) {
+pub(super) fn surroundings(online: &crate::online::OnlineState, now: std::time::Instant) {
     let origin = online
         .world()
         .player()
@@ -699,7 +696,7 @@ pub(super) fn surroundings(
     // Guildmasters anywhere in reach of the view, for training checks.
     let guildmasters: Vec<NearbyGuildmaster> = nearby
         .iter()
-        .filter(|entry| crate::training::is_guildmaster(entry.3))
+        .filter(|entry| eq_client_core::services::trains(entry.3))
         .take(10)
         .map(|(id, name, _, class, distance, at)| (*id, name.clone(), *class, *distance, *at))
         .collect();
@@ -759,7 +756,7 @@ pub(super) fn surroundings(
         ?models,
         coins = ?online.world().coins(),
         trade = crate::trade::summary(online.world()),
-        auto_attack = combat.auto_attack,
+        auto_attack = online.world().attack().on(),
         map_markers = ?map_markers(online, origin),
         "Script surroundings"
     );

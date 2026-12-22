@@ -1,9 +1,21 @@
 # Zone lighting
 
-How the client lights a zone whose header reports no sky on a Titanium
-installation. This can include a forest; it is not an indoor/outdoor test.
-Zones with a sky still follow the time of day, as
-the module notes of `daylight.rs` describe. The Mac-era client's engine
+How the client lights zones on a Titanium installation. Two fields of the
+zone header matter:
+
+- **The time type decides the light.** Types 1, 2 and 5 follow the time of
+  day, sun and ambient both; any other type has a fixed ambient and no sun.
+- **The sky decides the dome** and where the fog colour comes from. It adds
+  and removes no light.
+
+This client draws a zone that has both a sky and a day by its own outdoor
+look, as the module notes of `daylight.rs` describe. It draws every other
+zone by the engine's sum below. That includes open zones a server sends
+without a sky, such as Everfrost, and dungeons that follow the day, such as
+Mistmoore: the header doesn't tell them apart, but the weight each vertex
+carries does. A zone read from an EQG whose ground has light baked into it, such as
+the newer Lavastorm, is drawn by the engine's sums whatever its sky, since its
+textures alone are never its look ([below](#the-effects-of-an-eqg)). The Mac-era client's engine
 isn't read, so its zones are drawn as before.
 
 The original draws zone geometry in its graphics engine, EQGraphicsDX9.dll.
@@ -60,7 +72,10 @@ The zone ambient is chosen by the zone header's time type, at header offset
 - **The day table is read from the installed eqgame.exe** when a zone loads.
   Its three columns are at 0x78f708, 0x78f768 and 0x78f7c8. The client
   holds no copy of the values. An installation whose program doesn't hold
-  the table there gives types 1, 2 and 5 the 0.1 grey.
+  the table there gives types 1, 2 and 5 the 0.1 grey and no sun.
+- [R] The original asks its sky system for the colour first, in a zone
+  without a sky too, and uses the table without it. Here the table
+  is used always (`steady-sun-colour`, below).
 - Which hour indexes the table is inferred: the client takes the hour the
   sky follows.
 - The ambient is then raised, channel by channel, to a floor. The floor
@@ -69,7 +84,7 @@ The zone ambient is chosen by the zone header's time type, at header offset
 - eqgame.exe hands the engine the ambient at scene vtable +0xa4 and the
   floor at +0xa8.
 
-**Known permissive departure.** 0x441295 scales the floor by (1 - fade).
+**Labelled departure `carried-light-floor`.** 0x441295 scales the floor by (1 - fade).
 The fade follows the player's own carried light ([0x698a08]), 0.01 a call.
 The light value's scale isn't read, so the floor applies unscaled here.
 That is brighter than the original only while the player carries a light,
@@ -93,19 +108,99 @@ sums:
 - **point lights 0 and 1:** each light's colour × min(0.05 R² / d², 2) ×
   N·L, with no cutoff. R is the light's radius and d its distance.
   0x100756e0 sends the 0.05 R² strength for ordinary meshes;
-- **point light 2:** its colour × (N·L)², with no distance term.
+- **point light 2:** its colour × (N·L)², with no distance term;
+- **the sun:** max(0, (Dir - 0.01) × 1.087) × max(0, N·L) × A, where Dir is the
+  halved sun colour. See the next section.
 
 The sum is saturated to 0-1 once. The texture is then multiplied by it
 (texture stage 0 MODULATE), with no doubling.
 
-In a no-sky zone the ambient term is usually 0: a 0.1 zone's
+In a zone the day doesn't light the ambient term is usually 0: a 0.1 zone's
 0.05 + 0.04 stays under the 0.12 offset. In a type-4 zone like the Erudin
 palace, a vertex's alpha is what lets the 0.5 ambient in, and the palace's
 vertices have none. So indoor walls are lit by their own baked light and up
 to three lights.
 
-The directional term (scaled by A) is left out, because a zone without a sky
-has no scene light (inferred).
+## The sun (eqgame.exe 0x4437e5)
+
+[R] The program makes the scene's directional light at every zone load and
+sets it by the time type every frame. No step tests the sky.
+
+| Time type | Sun |
+| --- | --- |
+| 1, 2, 5 | The sky system's sun by day and moon by night, in direction and colour. Without the sky system, a grey hourly table at 0x78f618 |
+| Any other | Black |
+
+[R] The program works out the direction itself, in every zone and whatever
+the sky (0x4439c0, 0x443c03). The sun turns a quarter of the way round every
+six hours in one plane, and the moon is opposite. [I] It is overhead at noon:
+the program's four starting angles fit that, but the hour each belongs to
+isn't worked through. [I] It rises in the east and sets in the west: that takes
+the program's direction to be in the frame the zone file stores, as the
+geometry it lights is.
+
+**Labelled departure `steady-sun-colour`.** [R] The sky system changes its
+sun, moon and ambient colours only while a zone shows a sky. In a zone
+without one, the original keeps the last sky's colours, or black if there was
+none since login, so the light depends on where the player came from. This
+client uses the program's own hourly tables instead, read from the installed
+eqgame.exe, so the zone looks the same however the player arrived. The sky
+system's colours themselves are in the installed sky files, which aren't read.
+
+[R] No region or zone flag keeps the sun out of a hall: the engine multiplies
+both the ambient and the sun by the vertex's weight A, but not the point lights.
+So open snow is bright at noon, while halls whose vertices carry little weight
+stay dim.
+
+## The effects of an EQG
+
+An EQG's placed models and its ground blended from two pictures have effects of their
+own (EQGraphicsDX9.dll). V and A are the vertex's baked colour and alpha as above, Amb
+the ambient, Spec the floor and Dir the sun's colour, here none of them halved:
+
+- **a placed model** (SModelC1): V + Spec + Amb × A + Dir × max(0, N·L) × A, and up to
+  three point lights, each its colour × min(0.05 R² / d², 2) × N·L. The third falls off
+  like the others. [R]
+- **the blended ground** (RegionTerrain): 0.2 V + Spec + 2 Amb × A + Dir × max(0, N·L) × A
+  and three point lights the same way. The sum is saturated and then multiplied by V
+  again, so the baked colour tints all the light the ground takes. The blend of the
+  pictures is doubled. [R]
+
+Its other ground takes the RegionC1 sum. Its lava is drawn without light: the
+original lights lava only where its picture is opaque and shows its glow elsewhere
+(RegionLava), and most of the picture isn't.
+
+**What pictures of the original decide.** [I] Lavastorm at noon and at midnight, with a
+lantern and without, settles three things the reads leave open:
+
+- the inputs are whole, not halves: at noon the ground is at its ceiling;
+- the ground takes carried lights: near them it reaches by night the brightness it has by
+  day, no more;
+- the baked colour takes the place of the loader's grey (0x808080), so it isn't
+  multiplied by that as well: the colours round the arrival are about 60 of 255, and only
+  doubled do they reach what noon shows.
+
+A blended ground without baked light keeps the grey, which undoes the doubling. A ground
+mesh whose list doesn't fit takes 0x1f1f1f (0x10021260).
+
+**Which lights.** [R] A placed model takes the three strongest of the zone's lights and
+the carried ones where it stands, by radius over squared distance, however far
+(0x1000bb70). The ground takes the nearest within reach, as below; how the engine
+picks them for it isn't read.
+
+**The day.** [R] In a zone with a sky the ambient, the sun and the moon are the sky's own
+(`Resources/Sky`): `sky.ini` names the zone's weather, `weather.ini` that weather's
+colour maps and when each begins, and the last column of a map holds the three colours and the fog's.
+Lavastorm's sun and moon are all but black there. This client reads them for these zones
+(`sky_light.rs`), and takes the program's tables where they can't be read. The scene
+isn't darkened again at night, and characters stand in the zone's ambient, as in every
+zone drawn by the engine's sums.
+
+**The fog.** [R] While a zone shows a sky, its fog takes the sky's colour rather than the
+header's. It ends at the far clip distance; the header's two distances, the near one at
+least 30 and the far one at least 105, give only its depth, so it starts at the clip less
+that, or at the camera (0x4940e1, 0x44104c). Here this holds for zones lit by their own
+sky; the classic zones keep the header's colour and distances.
 
 ## Which lights a draw takes
 
@@ -139,7 +234,7 @@ for example when a torch moves near it.
 
 These meshes take the base light alone, with no point lights:
 
-- doors;
+- doors, which take no sun either;
 - placed objects drawn apart (blended ones) without a colour track of their
   own.
 
@@ -151,8 +246,10 @@ Further inferences:
   full ambient weight.
 - Blended surfaces take the same colours as opaque ones. Additive surfaces
   (glows) are drawn as before. The engine's alpha path isn't read.
-- Boats in a no-sky zone are still lit by the renderer's own ambient light,
-  set from the same zone ambient.
+- Boats in these zones are still lit by the renderer's own ambient light, set
+  from the same zone ambient. They take no sun, by day too: the renderer's own sun is out in every
+  zone drawn by the sum. With Rich Lighting it would light the zone's surfaces a
+  second time, on top of the sun in their vertex colours and without its weight.
 
 ## Rich Lighting (enabled by default)
 
@@ -180,7 +277,8 @@ wall brightens it without washing its texture out. Outdoors the ceiling
 rises by 2^-E, so it holds once the night's grading darkens the frame. The camera draws in high dynamic range with
 a soft glow.
 
-**In a zone without a sky** the base is the engine's base, as above, plus:
+**In a zone drawn by the engine's sum** the base is that sum's ambient, sun and
+baked light, plus:
 
 - 12% of the zone ambient on every vertex, as a fill;
 - the wash: each placed light within 2 R of a vertex tints it by its own
@@ -193,7 +291,7 @@ The camera takes the Reinhard luminance tone curve, so a bright pool rolls
 off rather than clipping. Doors and shared models, which the engine's path
 leaves with the base alone, take the point lights too.
 
-**In a zone with a sky** the base stays the plain texture, so the day looks
+**In a zone with a sky and a day** the base stays the plain texture, so the day looks
 as it does without the setting, with no tone curve. The lights are drawn at
 30% of the indoor strength, scaled by the night's exposure (E stops, 0 by
 day) by 2^-E - 1: nothing by day, and by night enough that once the night's

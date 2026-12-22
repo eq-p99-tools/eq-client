@@ -1,11 +1,10 @@
 //! Opt-in corpse opening; transfers keep the ordinary reply-driven Loot All path.
-use super::{LootWindow, PendingLoot, TradeState};
+use super::TradeState;
 use crate::{
     online::OnlineState,
     outbox::{Outbox, Stamp},
 };
-use eq_client_core::loot::LootCommand;
-use eq_client_core::{ClientCommand, SpawnKind, world::ClientWorld};
+use eq_client_core::{SpawnKind, world::ClientWorld};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -57,10 +56,8 @@ impl TradeState {
     pub(super) fn follow_automatic(&mut self, world: &ClientWorld, enabled: bool, now: Instant) {
         if !enabled || !world.in_world() || world.is_dead() {
             self.automatic.candidates.clear();
-            if self.automatic.active.take().is_some()
-                && let Some(window) = self.loot.as_mut()
-            {
-                window.loot_all = false;
+            if self.automatic.active.take().is_some() {
+                self.loot_all = false;
             }
             return;
         }
@@ -86,13 +83,13 @@ impl TradeState {
         stamp: Stamp,
     ) {
         let world = online.world();
-        if self.loot.is_some()
-            || world.loot().is_some()
+        if world.loot().is_some()
             || world.merchant().is_some()
             || world.exchange().is_some()
             || world.is_stunned()
             || world.is_dead()
             || crate::spellbook::action_pending(world)
+            || super::holds_corpses_shut(world)
             || world.inventory().predicted()
             || world.inventory().stale()
             || !world.inventory().received()
@@ -127,29 +124,10 @@ impl TradeState {
             .remove(index)
             .expect("selected candidate");
         let corpse_id = candidate.corpse_id;
-        let name = world
-            .spawn(corpse_id)
-            .map(|spawn| eq_client_core::entities::display_name(&spawn.state.name))
-            .unwrap_or_default();
-        if outbox
-            .send(
-                world,
-                ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id })),
-            )
-            .is_err()
-        {
+        if self.open_loot(online, outbox, stamp, corpse_id).is_err() {
             return;
         }
-        online.open_loot(corpse_id);
-        self.loot = Some(LootWindow {
-            name,
-            opening: Some(PendingLoot::new(
-                stamp,
-                eq_client_core::loot::LootRequest::Open { corpse_id },
-            )),
-            pending: None,
-            loot_all: true,
-        });
+        self.loot_all = true;
         self.automatic.active = Some((stamp.session_id, corpse_id));
         self.changed();
     }
@@ -159,7 +137,9 @@ impl TradeState {
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::ClientCommand;
     use eq_client_core::WorldEvent;
+    use eq_client_core::loot::LootCommand;
     use eq_client_core::stamp::Stamped;
 
     fn fixture() -> (
@@ -210,10 +190,10 @@ mod tests {
                 ..
             })
         ));
-        assert!(state.loot.as_ref().unwrap().loot_all);
+        assert!(state.loot_all);
         assert!(online.world().loot().is_some());
         state.follow_automatic(online.world(), false, Instant::now());
-        assert!(!state.loot.as_ref().unwrap().loot_all);
+        assert!(!state.loot_all);
         assert!(online.world().loot().is_some());
         state.open_automatic(&mut online, &outbox, stamp);
         assert!(rx.try_recv().is_err());
