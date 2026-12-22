@@ -90,8 +90,8 @@ During a routed destination walk, you can type chat, click UI controls, orbit th
 A run can minimize, restore, drag and resize the Runbook through its ordinary window controls.
 
 Bounded `wheel("world", …)` and `look("world", …)` gestures use the script's drawn pointer
-and the ordinary world camera path. While one is active, native mouse motion
-in the focused client cancels it. Motion while using another app does not. See the [command reference](reference.md).
+and the ordinary world camera path. Moving the mouse alone never stops a run
+or changes a scripted look. See the [command reference](reference.md).
 
 Running without focus does not enable `gm` or `chat`, change the selected server, or imply an online launch. Network restrictions, gameplay validation, named-control visibility and geometry checks, source and runtime limits, and Stop remain in effect.
 
@@ -103,6 +103,7 @@ Running without focus does not enable `gm` or `chat`, change the selected server
 - Run: at most 15 minutes under the default run length, excluding explicit pauses.
 - Key holds and traces: at most 10 seconds each.
 - Ordinary waits and pointer waits: at most 2 minutes each.
+- Walks: at most 30 minutes each. Time spent waiting for the zone's floors and mesh is not counted; that wait ends after 5 minutes. A walk that gets no nearer ends within seconds, however long it was given.
 - World-entry waits: at most 3 minutes.
 
 ### Run length

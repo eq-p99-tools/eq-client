@@ -144,8 +144,8 @@ It never presses the OS mouse button or moves the physical cursor.
 
 Stop, failed scope checks and session/zone changes release world gestures.
 Pause finishes the bounded gesture before pausing. Genuine keyboard, button or
-wheel input cancels an active gesture; mouse motion does so while the client
-has focus. Desktop motion while another app has focus is ignored. A gesture
+wheel input cancels an active gesture. Moving the mouse does not, and adds
+nothing to a scripted look. A gesture
 binds the admission it starts in even when the caller omits `expected_world`;
 controllers should still supply the current `expected_world` for the whole run.
 Script gesture results establish semantic input behavior; physical mouse
@@ -229,7 +229,7 @@ Key names are case-insensitive. Combine them with `+`, such as `alt+1`. Supporte
 - `height_rise` compares the observed player Z with the lowest finite Z observed in the preceding 500 ms on the same admission, starting when the guard is armed. It fires when the difference reaches the specified distance, including a rise spread over several movement reports. Gradual climbs age out of the window. Transfers discard the old samples and an explicit successful `cross_zone` starts a fresh window on arrival. A jump, a rapid climb, a rising lift or a teleporter pad can reach the threshold because the guard uses the player's position directly.
 - `runbook_mark(runbook_id, "item_id")` records a script checkpoint against a defined item in the currently active Runbook. Marks are visible in the window and in exported `script_marks`; producer/manual checklist outcomes stay separately recorded. A stale ID, unknown item or full mark list fails the script.
 - `walk_exit(reference, range, milliseconds)`: path to reachable floor inside an authored current-zone line with this reference number.
-- `walk_exit("zone", zone_id, range, milliseconds)`: choose an authored current-zone line embedding this destination zone ID. The embedded arrival coordinates belong to the next zone and are never used as a current-zone goal. Missing or unreachable lines fail. Range is approach tolerance; reaching it does not confirm a server transition. Use `cross_zone` when the run should resume after a new admission.
+- `walk_exit("zone", zone_id, range, milliseconds)`: choose an authored current-zone line embedding this destination zone ID. The embedded arrival coordinates belong to the next zone and are never used as a current-zone goal. Missing or unreachable lines fail. The walk goes on into the line, whatever its range, and is done when the server takes the player on; if the server does not answer within 15 seconds there, it fails. Use `cross_zone` when the run should resume after a new admission.
 - `chase(range, milliseconds)`: follow the target until it dies, leaves or times out.
 - `with_drops(True)` / `with_drops(False)`: allow or refuse known damaging
   descents for this run. The default is `False`, restored on stop or replacement.
