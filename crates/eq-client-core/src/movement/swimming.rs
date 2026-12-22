@@ -252,6 +252,29 @@ impl CollisionWorld {
         self.stroke(feet, delta, height, Exit::Any)
     }
 
+    /// One sample's wet step in the program's own frames. The program meets
+    /// solids once a frame, and its answer to a touch at the start of a move
+    /// is a push off the solid as long as the rest of that move
+    /// ([`Self::body_segment`]): a whole sample taken as one move pushes a
+    /// swimmer several frames' travel back from a bank it swims at. The
+    /// parts end where the origin leaves the water, as the program's wet set
+    /// does. A swimmer without the program's body takes the sample whole.
+    #[must_use]
+    pub fn wet_sample(&self, feet: Vec3, delta: Vec3, seconds: f32, height: f32) -> Vec3 {
+        let frames = seconds / super::water::WET_FRAME_SECONDS;
+        if self.body.coupled().is_none() || !frames.is_finite() || frames <= 1.0 {
+            return self.wet_step(feet, delta, height);
+        }
+        let mut at = feet;
+        let mut left = frames;
+        while left > 1e-3 && self.in_swimmable_water(at, height) {
+            let part = left.min(1.0);
+            at = self.wet_step(at, delta * (part / frames), height);
+            left -= part;
+        }
+        at
+    }
+
     /// The supported query used by independent replay. Unknown sweeps are not
     /// certified as blocked movement; the ordinary API retains its old fallback.
     pub(super) fn wet_step_checked(
@@ -298,6 +321,9 @@ impl CollisionWorld {
         if delta.length_squared() <= 1e-10 {
             return Ok(feet);
         }
+        if self.body.coupled().is_some() {
+            return self.body_stroke(feet, delta, height, level, slide);
+        }
         let (contact, normal) = self.swim_sweep(feet, delta, height).ok_or(feet)?;
         let position = self.limit_swim(feet, contact, height, level);
         if !slide || !self.in_swimmable_water(position, height) {
@@ -329,6 +355,57 @@ impl CollisionWorld {
         }
         let (end, _) = self.swim_sweep(position, slide, height).ok_or(position)?;
         Ok(self.limit_swim(position, end, height, level))
+    }
+
+    /// The stroke of the program's own body. It is the one that walks and
+    /// falls, without its lift while the origin is wet (0x489a32), and it
+    /// meets solids by the same move (0x48acef) and floor clamp: a swimmer
+    /// that leaves the water beside a bank is already the body's width off
+    /// it, so the bank doesn't push it back in.
+    fn body_stroke(
+        &self,
+        feet: Vec3,
+        delta: Vec3,
+        height: f32,
+        level: Exit,
+        slide: bool,
+    ) -> Result<Vec3, Vec3> {
+        let view = self.body_at_region(feet).ok_or(feet)?;
+        let contact = if slide {
+            view.body_segment(feet, delta, height)
+        } else {
+            view.body_stop(feet, delta, height)
+        };
+        let contact = contact.and_then(|at| view.body_on_floor(at)).ok_or(feet)?;
+        let position = self.limit_swim(feet, contact, height, level);
+        // The water's edge took the rise or the sink; the rest goes level.
+        let rest = (contact - position).with_y(0.0);
+        if !slide || rest.length_squared() <= 1e-10 || !self.in_swimmable_water(position, height) {
+            return Ok(position);
+        }
+        let end = view
+            .body_segment(position, rest, height)
+            .and_then(|at| view.body_on_floor(at))
+            .ok_or(position)?;
+        Ok(self.limit_swim(position, end, height, level))
+    }
+
+    /// Whether the swimmer's body can move by `delta` and meet nothing.
+    pub(super) fn swim_clear(
+        &self,
+        from: Vec3,
+        delta: Vec3,
+        height: f32,
+    ) -> Result<bool, parry3d::query::Unsupported> {
+        if self.body.coupled().is_some() {
+            let view = self
+                .body_at_region(from)
+                .ok_or(parry3d::query::Unsupported)?;
+            return Ok(view
+                .sweep_for(from, delta, height, super::SweepPurpose::Walking)?
+                .is_none());
+        }
+        Ok(self.flight_sweep(from, delta, height)?.is_none())
     }
 
     pub(super) fn swim_sweep(

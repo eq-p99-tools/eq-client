@@ -283,7 +283,7 @@ fn choose(
     } else if let Some(plan) = &shore {
         (plan.feet, MovementMode::Shoreline(plan.trace), false)
     } else if swimming && wet_travel.is_some() {
-        let moved = world.wet_step(feet, delta, body.height);
+        let moved = world.wet_sample(feet, delta, span, body.height);
         // A body that couldn't sink keeps its velocity but a fast fall
         // (0x48acef; read R41 c).
         if delta.y < 0.0 {

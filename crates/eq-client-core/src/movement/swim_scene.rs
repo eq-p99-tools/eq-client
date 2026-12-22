@@ -59,7 +59,7 @@ impl SwimCollision {
         height == self.height
             && offset == self.offset
             && !world.liquid_support
-            && world.body.height() == self.world.body.height()
+            && world.body.swims_as(self.world.body)
             && world.swim_origin == self.world.swim_origin
             && self.world.same_terrain(&next)
             && same_liquids
@@ -159,9 +159,8 @@ impl SwimScene for SwimCollision {
         let to = self.render(target)? - Vec3::Y * self.offset;
         Ok(self
             .world
-            .flight_sweep(from, to - from, self.height)
-            .map_err(|_| anyhow::anyhow!("unknown swim floor lift"))?
-            .is_none())
+            .swim_clear(from, to - from, self.height)
+            .map_err(|_| anyhow::anyhow!("unknown swim floor lift"))?)
     }
 }
 

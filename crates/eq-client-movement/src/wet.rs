@@ -162,10 +162,6 @@ fn states(
         )
         .with(State::Shoreline, water.shoreline.active())
         .with(State::WaterJumpRecent, recent(water.water_jump, WATER_JUMP))
-        .with(
-            State::HopRecent,
-            recent(water.surface_hop_applied, SURFACE_HOP_INTERVAL),
-        )
         .with(State::SurfaceIdle, !surface_input)
         .with(
             State::NotTravelling,
@@ -223,7 +219,16 @@ fn plan(
             controls.choices.autorun,
         )
         .map_or(0., |(pitch, _)| pitch);
-        if swimming && pitch > 0. && surface_hop_ground(world, feet, body.feet_offset, ahead) {
+        let ready = controls
+            .water
+            .surface_hop
+            .is_none_or(|ready| before.settled.now >= ready);
+        if swimming
+            && ready
+            && pitch > 0.
+            && surface_hop_ground(world, feet, body.feet_offset, ahead)
+        {
+            // The hop is the ordinary path's.
             controls
                 .water
                 .surface
@@ -501,11 +506,11 @@ fn hop(controls: &mut Controls, before: &Before, vertical: f32) {
     } = *before.aimed;
     let world = before.placed.world();
     // A swimmer stroking with the look up hops toward dry ground just
-    // ahead, at most once in 1500 ms: the jump strength times 3 added
-    // to the rise and half a unit a tick along the heading, before the
-    // frame's step (0x4a1d74 to 0x48a793, read R33b 3). The test runs
-    // on the stroke's pitch; the program reads its input record's
-    // pitch (+0x2c), taken as the same (inferred, checklist 6.483c).
+    // ahead, at most once in 1500 ms: a fixed lift added to the rise and
+    // half a unit a tick along the heading, before the frame's step
+    // (0x4a1d74 to 0x48a793, read R33b 3). The test runs on the stroke's
+    // pitch; the program reads its input record's pitch (+0x2c), taken as
+    // the same (inferred, checklist 6.483c).
     if vertical > 0.0 && controls.water.surface_hop.is_none_or(|ready| now >= ready) {
         controls.water.surface_hop = Some(now + SURFACE_HOP_INTERVAL);
         let heading = eq_client_core::render_heading(current_heading);
@@ -514,7 +519,7 @@ fn hop(controls: &mut Controls, before: &Before, vertical: f32) {
             controls.water.surface_hop_applied = Some(now);
             let ([x, z], y) = controls.water.wet.units_per_second();
             let push = facing * SURFACE_HOP_PUSH / PROGRAM_TICK_SECONDS;
-            let lift = SURFACE_HOP_RISE * controls.granted.jump_factor / PROGRAM_TICK_SECONDS;
+            let lift = SURFACE_HOP_RISE / PROGRAM_TICK_SECONDS;
             controls.water.wet =
                 eq_client_core::movement::water::WetVelocity::from_units_per_second(
                     [x + push.x, z + push.z],

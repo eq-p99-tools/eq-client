@@ -2460,10 +2460,11 @@ const WATER_JUMP: Duration = Duration::from_millis(500);
 /// 1500 ms on, read R33b 3).
 const SURFACE_HOP_INTERVAL: Duration = Duration::from_millis(1500);
 
-/// The hop's rise: actor +0xc0, the jump strength, times 3.0 ([0x640e24],
-/// read R33b 3), in units a tick. That +0xc0 is the 1.65 the jump scales
-/// by 1.35 (`eq_client_assets::falls`) is inferred (checklist 6.483c).
-const SURFACE_HOP_RISE: f32 = 1.65 * 3.0;
+/// The hop's rise in units a tick: actor +0xc0 times 3.0 (0x48a7d1, read
+/// R33b 3). That field is the jump's own 1.35 (actor +0xbc) times 2.5, set
+/// once with the body (0x47fc51-0x47fc6d), so health and weight, which scale
+/// a jump, leave the hop alone.
+const SURFACE_HOP_RISE: f32 = 1.35 * 2.5 * 3.0;
 
 /// The hop's push along the heading, in units a tick (0x489c83(0.5), read
 /// R33b 3).
