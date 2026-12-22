@@ -118,7 +118,7 @@ impl AuthoredInput {
 /// Native activity is observed separately from the script's typed messages.
 /// The authored IDs live for one frame, not for the lifetime of a followed run.
 #[derive(Default, Resource)]
-pub(super) struct BackgroundInput {
+pub(crate) struct BackgroundInput {
     authored: HashSet<MessageId<KeyboardInput>>,
     pub(super) keys: HashSet<KeyCode>,
     pub(super) buttons: HashSet<MouseButton>,
@@ -130,7 +130,8 @@ impl BackgroundInput {
         self.authored.insert(id);
     }
 
-    pub(super) fn busy(&self) -> bool {
+    /// Whether the player gives input this frame or holds a key or button.
+    pub(crate) fn busy(&self) -> bool {
         self.activity || !self.keys.is_empty() || !self.buttons.is_empty()
     }
 }

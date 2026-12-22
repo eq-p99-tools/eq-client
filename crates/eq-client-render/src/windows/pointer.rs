@@ -44,14 +44,18 @@ pub(crate) struct Pointer<'w, 's> {
     script: Option<Res<'w, crate::script::Script>>,
     authored: Option<Res<'w, crate::script::AuthoredInput>>,
     placed: Option<Res<'w, crate::script::ScriptPointer>>,
+    native: Option<Res<'w, crate::script::BackgroundInput>>,
 }
 
 impl Pointer<'_, '_> {
     /// The pointer, or none outside the window.
     pub(crate) fn point(&self) -> Option<Point> {
         let window = self.windows.single().ok()?;
-        let scripted = self.authored.as_ref().is_some_and(|input| input.points())
-            || self.script.as_ref().is_some_and(|script| script.points());
+        // The player decides first: in the frame they take over, the script
+        // still lets go of what it held, and that is no pointing of its own.
+        let scripted = !self.native.as_ref().is_some_and(|native| native.busy())
+            && (self.authored.as_ref().is_some_and(|input| input.points())
+                || self.script.as_ref().is_some_and(|script| script.points()));
         let at = match self.placed.as_ref().filter(|_| scripted) {
             Some(placed) => placed.0 * window.scale_factor(),
             None if scripted => return None,
