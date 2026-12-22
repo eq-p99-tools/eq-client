@@ -173,15 +173,18 @@ impl InventoryState {
         }
     }
 
-    /// An item used while a cast holds it back goes nowhere. The Titanium
-    /// program says so only to a Bard (0x51a2e1); for any other class it
-    /// returns with no line (0x51a2f5, 0x51a316).
+    /// An item used while a cast or a Bard's song holds it back goes
+    /// nowhere. The Titanium program says so only to a Bard (0x51a306); for
+    /// any other class it returns with no line (0x51a316).
     fn refuse_during_cast(
         &mut self,
         world: &eq_client_core::world::ClientWorld,
         slot: InventorySlot,
     ) {
-        info!("Item use in slot {} not sent: a cast is under way", slot.0);
+        info!(
+            "Item use in slot {} not sent: a cast or song is under way",
+            slot.0
+        );
         if world
             .player()
             .is_some_and(|player| player.class == Some(BARD))
@@ -197,13 +200,12 @@ impl InventoryState {
         (online, spells): (&OnlineState, &crate::spellbook::SpellNames),
         sender: &Outbox,
         target: Option<u16>,
-        casting: bool,
         before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
     ) {
         if online.world().ability_reply_pending() {
             return;
         }
-        if casting {
+        if online.world().casting().holds_item_use() {
             self.refuse_during_cast(online.world(), slot);
             return;
         }
@@ -781,7 +783,7 @@ impl InventoryState {
         let world_container = online.world().container().is_some();
         if self.demo {
             return Ok(InventoryActor {
-                bank_access: self.bank_open,
+                bank_access: self.bank_open(online.world()),
                 dual_wield: None,
                 deity: None,
                 class: Some(1),
@@ -797,7 +799,7 @@ impl InventoryState {
             .player()
             .context("Character data is unavailable")?;
         Ok(InventoryActor {
-            bank_access: self.bank_open,
+            bank_access: self.bank_open(online.world()),
             deity: player.deity,
             dual_wield: player
                 .skills
@@ -852,7 +854,7 @@ impl InventoryState {
             slot.is_equipment()
                 || slot.is_carried()
                 || slot == InventorySlot::CURSOR
-                || (self.bank_open && slot.is_personal_bank())
+                || (slot.is_personal_bank() && self.bank_open(online.world()))
                 || (slot.is_trade() && slot.0 - 3000 < i32::from(trade_slots))
                 || (slot.is_world() && online.world().container().is_some()),
             "This slot is view only"
