@@ -19,6 +19,7 @@ use eq_client_assets::{
 use eq_client_core::{render_position, world::ClientWorld};
 use eq_client_movement::PlayerBody;
 use eq_client_state::{ViewerSettings, options::OptionsState, spell_names::SpellNames};
+use std::collections::HashMap;
 
 /// How many lights others carry are worked out at once, nearest the camera
 /// first (a bound of this client's, not the original's).
@@ -66,6 +67,8 @@ pub struct LitMesh {
 struct Worked {
     bounds: Option<([f32; 3], [f32; 3])>,
     placed: Vec<PassLight>,
+    /// Its mesh's turn ([`TURNS`]), the same for every part of that mesh.
+    turn: usize,
     base: Vec<[f32; 3]>,
     assigned: Vec<PassLight>,
 }
@@ -142,6 +145,7 @@ impl SceneLights {
                 rgb: light.rgb.map(|channel| channel * light.level),
             })
             .collect();
+        let mut turns = HashMap::new();
         self.worked = self
             .meshes
             .iter()
@@ -150,8 +154,10 @@ impl SceneLights {
                     .placed_at
                     .as_ref()
                     .and_then(|(positions, _)| bounds(positions));
+                let next = turns.len() % TURNS;
                 Worked {
                     bounds,
+                    turn: *turns.entry(lit.mesh.id()).or_insert(next),
                     placed: bounds.map_or_else(Vec::new, |bounds| {
                         taken(lit.effect, bounds, placed.iter().copied())
                     }),
@@ -185,7 +191,7 @@ impl SceneLights {
         }
         self.turn = (self.turn + 1) % TURNS;
         self.waiting = false;
-        for (index, (lit, worked)) in self.meshes.iter().zip(&mut self.worked).enumerate() {
+        for (lit, worked) in self.meshes.iter().zip(&mut self.worked) {
             if refresh {
                 worked.base = match inputs {
                     Some(inputs) if !lit.additive && rich => {
@@ -240,7 +246,7 @@ impl SceneLights {
             {
                 continue;
             }
-            if !refresh && index % TURNS != self.turn {
+            if !refresh && worked.turn != self.turn {
                 self.waiting = true;
                 continue;
             }

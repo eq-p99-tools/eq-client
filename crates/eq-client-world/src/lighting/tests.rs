@@ -514,8 +514,12 @@ fn a_carried_light_writes_only_what_shows_it_move() {
     scene.written.clear();
     for step in 1..=100 {
         scene.colour(&mut meshes, night, lamp(step), &tuning);
-        // Never a far mesh and a near one each frame, let alone all.
-        assert!(scene.written.len() <= 8, "{}", scene.written.len());
+        // At most half of the ground and the nearest models, never them all.
+        assert!(scene.written.len() <= 11, "{}", scene.written.len());
+        // Two parts of a mesh go in the same frame.
+        let near = scene.meshes[18].mesh.id();
+        let parts = scene.written.iter().filter(|part| part.0 == near).count();
+        assert!(parts % 2 == 0, "{parts} at {step}");
         for (mesh, _, _) in scene.written.drain(..) {
             let far = scene.meshes.iter().rposition(|lit| lit.mesh.id() == mesh);
             assert!(far.is_some_and(|index| index < 22), "{far:?} at {step}");
