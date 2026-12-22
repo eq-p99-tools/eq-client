@@ -59,6 +59,10 @@ fn capture() {
     let light: u8 = std::env::var("EQ_PROBE_LIGHT").map_or(255, |light| light.parse().unwrap());
     let frames: u32 = std::env::var("EQ_PROBE_FRAMES").map_or(48, |frames| frames.parse().unwrap());
     let sky: u8 = std::env::var("EQ_PROBE_SKY").map_or(0, |sky| sky.parse().unwrap());
+    let time_type = std::env::var("EQ_PROBE_TIME_TYPE")
+        .map_or(if sky == 0 { 4 } else { 2 }, |time_type| {
+            time_type.parse().unwrap()
+        });
     let hour: Option<u8> = std::env::var("EQ_PROBE_HOUR")
         .ok()
         .map(|hour| hour.parse().unwrap());
@@ -100,7 +104,7 @@ fn capture() {
         [
             WorldEvent::Sky(ZoneSky {
                 sky,
-                time_type: if sky == 0 { 4 } else { 2 },
+                time_type,
                 fog: [fog; 4],
             }),
             WorldEvent::Weather(weather),
@@ -210,7 +214,7 @@ fn capture() {
             let zone = eq_client_core::locks::lock(&zone).take().unwrap();
             StaticScene::build(zone, false, &mut *images, &mut *meshes, &mut *materials)
                 .spawn(&mut commands);
-            crate::spawn_lighting(&mut commands, &mut ambient);
+            crate::start_scene::spawn_lighting(&mut commands, &mut ambient);
             commands.spawn((
                 Player,
                 Transform::from_translation(feet),

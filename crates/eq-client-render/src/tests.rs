@@ -34,14 +34,14 @@ fn a_screenshot_waits_for_the_loading_screen_to_lift() {
         }),
     );
     let mut online = online::OnlineState::new(true);
-    assert!(!screenshot_ready(&front, &online, false));
+    assert!(!capture_request::screenshot_ready(&front, &online, false));
     online::testing::admit(&mut online, 1, online::testing::player(7));
     // In the zone, but the cover is still up while its scene loads.
-    assert!(!screenshot_ready(&front, &online, true));
-    assert!(screenshot_ready(&front, &online, false));
+    assert!(!capture_request::screenshot_ready(&front, &online, true));
+    assert!(capture_request::screenshot_ready(&front, &online, false));
     // Offline there is nothing to wait for.
     let offline = online::OnlineState::new(false);
-    assert!(screenshot_ready(&front, &offline, true));
+    assert!(capture_request::screenshot_ready(&front, &offline, true));
 }
 
 #[test]
@@ -51,11 +51,11 @@ fn the_status_box_shows_only_while_it_has_something_to_say() {
     app.insert_resource(SceneInfo {
         zone_name: "qeytoqrg".into(),
     })
-    .add_systems(Update, update_hud);
+    .add_systems(Update, status_box::update_hud);
     app.world_mut().spawn((Player, Transform::default()));
     let status = app
         .world_mut()
-        .spawn((HudText, Text::new(""), Visibility::Inherited))
+        .spawn((status_box::HudText, Text::new(""), Visibility::Inherited))
         .id();
     let shown = |app: &mut App| {
         app.update();
@@ -94,11 +94,11 @@ fn movement_readiness_uses_the_hud_without_replacing_session_status() {
     app.insert_resource(SceneInfo {
         zone_name: "qeytoqrg".into(),
     })
-    .add_systems(Update, update_hud);
+    .add_systems(Update, status_box::update_hud);
     app.world_mut().spawn((Player, Transform::default()));
     let status = app
         .world_mut()
-        .spawn((HudText, Text::new(""), Visibility::Hidden))
+        .spawn((status_box::HudText, Text::new(""), Visibility::Hidden))
         .id();
     let shown = |app: &mut App| {
         app.update();
@@ -388,6 +388,7 @@ fn the_camera_starts_behind_the_player_and_turns_behind_them_on_each_zone_entry(
                 point_lights: Vec::new(),
                 day_light: None,
                 sky_light: None,
+                own_ambient: [0.0; 3],
                 textures: Vec::new(),
                 models: Vec::new(),
                 objects: Vec::new(),
@@ -691,7 +692,7 @@ fn offline_falling_pauses_for_character_selection_and_online_players() {
         .insert_resource(Collision(Some(
             eq_client_core::movement::CollisionWorld::new(geometry).unwrap(),
         )))
-        .add_systems(Update, move_player);
+        .add_systems(Update, offline_walk::move_player);
     app.world_mut().spawn((
         Window {
             focused: false,

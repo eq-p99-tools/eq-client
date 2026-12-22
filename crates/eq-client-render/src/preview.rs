@@ -3,7 +3,7 @@
 //! session uses, so the windows show it as they would a server's, and it
 //! never runs alongside a session. Everything it shows is synthetic and
 //! labelled so.
-use super::{Player, SceneInfo, Stage, TerrainSurface, setup_scene, world_position};
+use super::{Player, SceneInfo, Stage, TerrainSurface, world_position};
 use bevy::prelude::*;
 use eq_client_core::{
     CharacterChoice, Coins, SpawnKind, WorldEvent, WorldPosition, WorldUpdate,
@@ -32,6 +32,9 @@ pub struct Preview {
     /// The zone's sky and fog, as its server's header gives them. Without
     /// them a zone is lit as noon outdoors, below ground too.
     pub sky: Option<ZoneSky>,
+    /// How far the zone's header lets the view reach. The original's fog ends
+    /// there.
+    pub far_clip: Option<f32>,
     /// Synthetic moving entities, with synthetic chat.
     pub entities: bool,
     /// A synthetic inventory.
@@ -190,7 +193,7 @@ pub(crate) fn install(app: &mut App, preview: Preview) -> Option<Receiver<WorldU
     app.insert_resource(News(sender))
         .configure_sets(Update, Shows.run_if(admitted).in_set(Stage::Scene));
     if preview.admits() {
-        app.add_systems(Startup, admit.after(setup_scene));
+        app.add_systems(Startup, admit.after(super::start_scene::setup_scene));
     }
     if preview.character_select || preview.selection.is_some() || preview.creation.is_some() {
         app.add_systems(Startup, characters);
@@ -334,7 +337,7 @@ fn admit(
         session_id: 1,
         zone: scene.zone_name.clone(),
         player: Box::new(player(origin, [None; 8])),
-        far_clip: None,
+        far_clip: switches.0.far_clip,
         server: eq_client_core::stand_in_server(crate::generations::speaks(
             settings.0.installed_client,
         )),
