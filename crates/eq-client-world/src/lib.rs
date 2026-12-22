@@ -10,6 +10,7 @@
     reason = "Bevy systems take their parameters by value; one crate-wide allowance replaces one per system"
 )]
 pub mod asset_loads;
+pub mod blended_ground;
 pub mod body_model;
 pub mod breath;
 pub mod camera;

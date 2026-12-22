@@ -33,8 +33,8 @@ use libeq_eqg::mesh::{self, Mesh, MeshKind};
 use libeq_eqg::zone;
 
 use crate::{
-    LoadError, MaterialMode, ObjectMaterial, TerrainMaterial, ZoneAsset, ZoneModel, ZoneObject,
-    ZonePrimitive, ZoneTexture, load_texture_as_stored, zone_name,
+    GroundBlend, LoadError, MaterialMode, ObjectMaterial, TerrainMaterial, ZoneAsset, ZoneModel,
+    ZoneObject, ZonePrimitive, ZoneTexture, load_texture_as_stored, zone_name,
 };
 
 /// A triangle the zone's solids leave out: walked and seen through
@@ -45,12 +45,19 @@ const PASSABLE: u32 = 0x01;
 /// 6.498).
 const DIFFUSE: &[u8] = b"e_TextureDiffuse0";
 
-/// The property naming the first of the two pictures blended on ground whose
-/// material has no diffuse picture (`Opaque_MaxTerrain.fx`).
+/// What ground blended from two pictures names in place of a diffuse one
+/// (`Opaque_MaxTerrain.fx`, [`GroundBlend`]): the two pictures, the one that
+/// shades them, and how far that one's coordinates run against theirs.
 const DETAIL: &[u8] = b"e_TextureDetail1";
+const SECOND_DETAIL: &[u8] = b"e_TextureDetail2";
+const COVERAGE: &[u8] = b"e_TextureCoverage";
+const COVERAGE_SCALE: &[u8] = b"e_fCoverageScale";
 
 /// A material property whose value is an offset into the string table.
 const STRING_PROPERTY: u32 = 2;
+
+/// A material property whose value is a float's bits.
+const FLOAT_PROPERTY: u32 = 0;
 
 /// Loads an EQG zone from an `EverQuest` installation: `<zone>.eqg`.
 ///
@@ -150,9 +157,10 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
             MeshKind::Terrain => {
                 asset
                     .terrain_materials
-                    .extend(staged.primitives.iter().map(|_| TerrainMaterial {
+                    .extend(staged.blends.into_iter().map(|blend| TerrainMaterial {
                         double_sided: false,
                         animation: None,
+                        blend,
                     }));
                 asset.primitives.extend(staged.primitives);
                 asset.collision.extend(staged.collision);
@@ -396,6 +404,8 @@ enum MeshUse {
 /// solids, in the renderer's frame.
 struct Staged {
     primitives: Vec<ZonePrimitive>,
+    /// What each primitive's own picture is blended with, if anything.
+    blends: Vec<Option<GroundBlend>>,
     collision: Vec<[[f32; 3]; 3]>,
     /// The drawn materials no picture was found for.
     pictureless: Vec<String>,
@@ -453,13 +463,14 @@ impl Staged {
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut TextureIndex,
     ) -> Result<Self, Failure> {
-        let mut by_material: Vec<Option<ZonePrimitive>> = std::iter::repeat_with(|| None)
-            .take(if mode == crate::Textures::Realize {
-                mesh.materials.len()
-            } else {
-                0
-            })
-            .collect();
+        let mut by_material: Vec<Option<(ZonePrimitive, Vec<[f32; 2]>)>> =
+            std::iter::repeat_with(|| None)
+                .take(if mode == crate::Textures::Realize {
+                    mesh.materials.len()
+                } else {
+                    0
+                })
+                .collect();
         let mut collision = Vec::new();
         for triangle in &mesh.triangles {
             // The reader keeps every index within the mesh's vertices.
@@ -490,14 +501,17 @@ impl Staged {
             else {
                 continue;
             };
-            let primitive = slot.get_or_insert_with(|| ZonePrimitive {
-                positions: Vec::new(),
-                normals: Vec::new(),
-                texture_coordinates: Vec::new(),
-                indices: Vec::new(),
-                texture: None,
-                material_mode: MaterialMode::Opaque,
-                light: Vec::new(),
+            let (primitive, shares) = slot.get_or_insert_with(|| {
+                let primitive = ZonePrimitive {
+                    positions: Vec::new(),
+                    normals: Vec::new(),
+                    texture_coordinates: Vec::new(),
+                    indices: Vec::new(),
+                    texture: None,
+                    material_mode: MaterialMode::Opaque,
+                    light: Vec::new(),
+                };
+                (primitive, Vec::new())
             });
             for vertex in corners {
                 let index = u32::try_from(primitive.positions.len()).unwrap_or(u32::MAX);
@@ -505,26 +519,54 @@ impl Staged {
                 primitive.normals.push(render(vertex.normal));
                 primitive.texture_coordinates.push(vertex.uv0);
                 primitive.indices.push(index);
+                shares.extend(vertex.uv1);
             }
         }
         let mut primitives = Vec::new();
+        let mut blends = Vec::new();
         let mut pictureless = Vec::new();
         for (material, primitive) in mesh.materials.iter().zip(by_material) {
-            let Some(mut primitive) = primitive else {
+            let Some((mut primitive, shares)) = primitive else {
                 continue;
             };
-            if let Some(name) = diffuse(mesh, material)? {
-                primitive.texture =
-                    load_texture_as_stored(archive, &name, textures, texture_indices)?;
+            let mut load = |property| -> Result<Option<usize>, Failure> {
+                let Some(name) = picture(mesh, material, property)? else {
+                    return Ok(None);
+                };
+                Ok(load_texture_as_stored(
+                    archive,
+                    &name,
+                    textures,
+                    texture_indices,
+                )?)
+            };
+            let mut blend = None;
+            if picture(mesh, material, DIFFUSE)?.is_some() {
+                primitive.texture = load(DIFFUSE)?;
+            } else {
+                primitive.texture = load(DETAIL)?;
+                if let (Some(second), Some(coverage)) = (load(SECOND_DETAIL)?, load(COVERAGE)?)
+                    && primitive.texture.is_some()
+                    && shares.len() == primitive.positions.len()
+                {
+                    blend = Some(GroundBlend {
+                        second,
+                        coverage,
+                        coverage_scale: number(mesh, material, COVERAGE_SCALE)?.unwrap_or(1.0),
+                        shares,
+                    });
+                }
             }
             if primitive.texture.is_none() && matches!(usage, MeshUse::Zone) {
                 primitive.texture = Some(plain(textures));
                 pictureless.push(named(mesh, material)?);
             }
             primitives.push(primitive);
+            blends.push(blend);
         }
         Ok(Self {
             primitives,
+            blends,
             collision,
             pictureless,
         })
@@ -582,20 +624,39 @@ fn named(mesh: &Mesh<'_>, material: &mesh::Material) -> Result<String, mesh::Par
     ))
 }
 
-/// The file of the picture a material is drawn with, if it names one: its
-/// diffuse picture, or for ground blended from two detail pictures, which has
-/// no diffuse, the first of them. How the original weighs the two is in its
-/// compiled effect and not yet known, so the second is not drawn.
-fn diffuse(mesh: &Mesh<'_>, material: &mesh::Material) -> Result<Option<String>, mesh::ParseError> {
-    for picture in [DIFFUSE, DETAIL] {
-        for property in &material.properties {
-            if property.kind == STRING_PROPERTY && mesh.string(property.name_offset)? == picture {
-                let name = mesh.string(property.value)?;
-                return Ok(Some(String::from_utf8_lossy(name).to_ascii_lowercase()));
-            }
+/// The value of a material's property of this name and kind, if it has one.
+fn property(
+    mesh: &Mesh<'_>,
+    material: &mesh::Material,
+    (name, kind): (&[u8], u32),
+) -> Result<Option<u32>, mesh::ParseError> {
+    for property in &material.properties {
+        if property.kind == kind && mesh.string(property.name_offset)? == name {
+            return Ok(Some(property.value));
         }
     }
     Ok(None)
+}
+
+/// The file a material's picture property names.
+fn picture(
+    mesh: &Mesh<'_>,
+    material: &mesh::Material,
+    name: &[u8],
+) -> Result<Option<String>, mesh::ParseError> {
+    property(mesh, material, (name, STRING_PROPERTY))?
+        .map(|value| Ok(String::from_utf8_lossy(mesh.string(value)?).to_ascii_lowercase()))
+        .transpose()
+}
+
+/// A material's float property, when it is a number.
+fn number(
+    mesh: &Mesh<'_>,
+    material: &mesh::Material,
+    name: &[u8],
+) -> Result<Option<f32>, mesh::ParseError> {
+    let value = property(mesh, material, (name, FLOAT_PROPERTY))?.map(f32::from_bits);
+    Ok(value.filter(|value| value.is_finite()))
 }
 
 /// Converts an EQG position or normal to the renderer's frame, taking EQG
@@ -1087,8 +1148,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ground_blended_from_two_pictures_is_drawn_with_the_first() {
+    /// A terrain whose one triangle's material names two detail pictures, with
+    /// each vertex's share of them as version 2 stores it, or without.
+    fn blended_ground(shares: bool) -> Vec<u8> {
         let (table, at) = strings(&[
             "Ground",
             "Opaque_MaxTerrain.fx",
@@ -1096,33 +1158,60 @@ mod tests {
             "wall.dds",
             "e_TextureDetail2",
             "rock.dds",
+            "e_TextureCoverage",
+            "Coverage.dds",
+            "e_fCoverageScale",
         ]);
         let mut bytes = b"EQGT".to_vec();
+        let version = if shares { 2 } else { 1 };
         words(
             &mut bytes,
-            &[1, u32::try_from(table.len()).unwrap(), 1, 3, 1],
+            &[version, u32::try_from(table.len()).unwrap(), 1, 3, 1],
         );
         bytes.extend(&table);
-        words(&mut bytes, &[0, at[0], at[1], 2]);
+        words(&mut bytes, &[0, at[0], at[1], 4]);
+        words(&mut bytes, &[at[8], FLOAT_PROPERTY, 0.05_f32.to_bits()]);
         words(&mut bytes, &[at[4], STRING_PROPERTY, at[5]]);
         words(&mut bytes, &[at[2], STRING_PROPERTY, at[3]]);
+        words(&mut bytes, &[at[6], STRING_PROPERTY, at[7]]);
         for position in [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]] {
             floats(&mut bytes, &position);
             floats(&mut bytes, &[0.0, 0.0, 1.0, 0.5, 0.25]);
         }
         words(&mut bytes, &[0, 1, 2, 0, 0]);
-        let dir = install(&[
-            (
-                "example.zon",
-                &descriptor_with_placements(1, &["ground.ter"], &[]),
-            ),
-            ("ground.ter", &bytes),
-            ("wall.dds", &texture()),
-            ("rock.dds", &texture()),
-        ]);
-        let zone = load_eqg_zone(dir.path(), "example").unwrap();
-        assert_eq!(zone.textures[0].name, "wall.dds");
-        assert!(zone.pictureless.is_empty());
+        if shares {
+            words(&mut bytes, &[1]);
+            floats(&mut bytes, &[1.0, 0.0, 0.25, 0.75, 0.0, 1.0]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn ground_blended_from_two_pictures_keeps_them_and_each_vertex_s_shares() {
+        let zon = descriptor_with_placements(1, &["ground.ter"], &[]);
+        let picture = texture();
+        let read = |ground: &[u8], pictures: &[&str]| {
+            let mut files = vec![("example.zon", zon.as_slice()), ("ground.ter", ground)];
+            files.extend(pictures.iter().map(|name| (*name, picture.as_slice())));
+            load_eqg_zone(install(&files).path(), "example").unwrap()
+        };
+        let all = ["wall.dds", "rock.dds", "coverage.dds"];
+        let zone = read(&blended_ground(true), &all);
+        let name = |index: usize| zone.textures[index].name.as_str();
+        assert_eq!(zone.primitives[0].texture.map(name), Some("wall.dds"));
+        let blend = zone.terrain_materials[0].blend.as_ref().unwrap();
+        assert_eq!(name(blend.second), "rock.dds");
+        assert_eq!(name(blend.coverage), "coverage.dds");
+        assert_eq!(blend.coverage_scale.to_bits(), 0.05_f32.to_bits());
+        assert_eq!(blend.shares, [[1.0, 0.0], [0.25, 0.75], [0.0, 1.0]]);
+        // Without the shares, or a picture, the first picture is drawn alone.
+        for alone in [
+            read(&blended_ground(false), &all),
+            read(&blended_ground(true), &all[..2]),
+        ] {
+            assert!(alone.terrain_materials[0].blend.is_none());
+            assert_eq!(alone.textures[0].name, "wall.dds");
+        }
     }
 
     #[test]

@@ -103,9 +103,9 @@ pub enum Fix {
     BetterWater,
     /// Loads the revamped version of a zone the installation carries both
     /// ways, such as Lavastorm. The original program always tries that one
-    /// first, and no server says which it runs; the classic version is this
-    /// client's default (Adam's choice, 12-22). It takes effect as the next
-    /// zone loads.
+    /// first; the classic version is this client's default (Adam's choice,
+    /// 12-22). A server whose zone lines are the classic version's still gets
+    /// that one. It takes effect as the next zone loads.
     RevampedZones,
     /// Allows horizontal movement while stunned; other stun restrictions remain.
     WalkWhileWinded,
@@ -437,7 +437,7 @@ impl Fix {
                 "Draw water and lava with flowing motion, sky reflections, sun glints, depth tint and shoreline foam, and haze the view under the surface. Turn it off to keep the original client's flat water."
             }
             Self::RevampedZones => {
-                "Load the newer version of a zone when your game folder has both, such as Lavastorm. Turn it on only where the server uses the newer zones: with the wrong version, floors, lava and zone exits are not where the server has them. Takes effect the next time you enter a zone."
+                "Load the newer version of a zone when your game folder has both, such as Lavastorm. Where the server's own list of zone exits shows it uses the classic version, you still get that one. Takes effect the next time you enter a zone."
             }
             Self::WalkWhileWinded => {
                 "Allow horizontal movement while stunned. Attacks, spells, items and jumping still obey stun restrictions."

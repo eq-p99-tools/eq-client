@@ -20,6 +20,10 @@ struct BaseLight {
     // x: the soft ceiling on the lights' own brightness; y: 1 outdoors,
     // where it rises as the night's grading darkens the frame.
     limits: vec4<f32>,
+#ifdef GROUND
+    // x: how far the coverage picture's coordinates run against the others'.
+    scale: vec4<f32>,
+#endif
 }
 
 #ifdef BINDLESS
@@ -32,6 +36,36 @@ struct BaseLightIndices {
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<storage> base_lights: array<BaseLight>;
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(50) var<uniform> base_light: BaseLight;
+#endif
+
+#ifdef GROUND
+// Ground blended from two pictures (blended_ground.rs). The first is the
+// standard material's own.
+@group(#{MATERIAL_BIND_GROUP}) @binding(51) var second_texture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(52) var second_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(53) var coverage_texture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(54) var coverage_sampler: sampler;
+
+fn to_gamma(linear: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92,
+        linear <= vec3(0.0031308));
+}
+
+fn to_linear(gamma: vec3<f32>) -> vec3<f32> {
+    return select(pow((gamma + 0.055) / 1.055, vec3(2.4)), gamma / 12.92,
+        gamma <= vec3(0.04045));
+}
+
+// EQGraphicsDX9.dll's RegionTerrain effect, in gamma space as it works:
+// each picture by the vertex's share of it, each share held to 0-1 but the
+// two not made to add up to 1, then doubled and shaded by the coverage.
+fn ground(first: vec3<f32>, in: VertexOutput) -> vec3<f32> {
+    let share = saturate(in.uv_b);
+    let second = textureSample(second_texture, second_sampler, in.uv).rgb;
+    let coverage = textureSample(coverage_texture, coverage_sampler, in.uv * own_light(in).scale.x).rgb;
+    let mixed = to_gamma(first) * share.x + to_gamma(second) * share.y;
+    return to_linear(saturate(mixed * 2.0 * to_gamma(coverage)));
+}
 #endif
 
 fn own_light(in: VertexOutput) -> BaseLight {
@@ -60,7 +94,10 @@ fn fragment(
     let base = base_tint.rgb;
 #endif
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let surface = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    var surface = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+#ifdef GROUND
+    surface = vec4<f32>(ground(surface.rgb, in), 1.0);
+#endif
     if limits.z > 0.5 {
         // The plain scene remains baked/unlit, with only the sun's
         // shadow map sampled to darken areas in geometric shadow.

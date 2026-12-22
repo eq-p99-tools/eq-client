@@ -166,8 +166,29 @@ pub struct BaseLight {
     pub limits: Vec4,
 }
 
+impl BaseLight {
+    /// The base light as it is, with these limits.
+    pub(crate) const fn plain(limits: Vec4) -> Self {
+        Self {
+            tint: LinearRgba::WHITE,
+            limits,
+        }
+    }
+}
+
+/// A plain zone material as the lit one draws it.
+pub(crate) fn lit_base(plain: &StandardMaterial, tuning: &Tuning) -> StandardMaterial {
+    StandardMaterial {
+        unlit: false,
+        perceptual_roughness: tuning.roughness,
+        reflectance: tuning.reflectance,
+        metallic: 0.0,
+        ..plain.clone()
+    }
+}
+
 /// [`BaseLight`] as the shader reads it (`rich_light.wgsl`).
-#[derive(Clone, Copy, Default, ShaderType)]
+#[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct BaseLightUniform {
     tint: Vec4,
     limits: Vec4,
@@ -251,6 +272,11 @@ impl RichState {
         self.active
     }
 
+    #[cfg(test)]
+    pub(crate) const fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
     /// Whether the zone has no sky, so the base holds all its light.
     #[must_use]
     pub const fn interior(&self) -> bool {
@@ -261,6 +287,14 @@ impl RichState {
     #[must_use]
     pub fn materials(&self) -> usize {
         self.materials.len()
+    }
+
+    /// The limits of a surface that wears the lit material whether Rich
+    /// Lighting is on or not: while it is off, z has the shader draw the
+    /// plain look.
+    #[must_use]
+    pub fn surface_limits(&self) -> Vec4 {
+        self.limits.with_z(if self.active { 0.0 } else { 1.0 })
     }
 
     /// How Better Water's surfaces take the lights (`rich` in
@@ -575,7 +609,10 @@ pub fn swap(
             &MeshMaterial3d<StandardMaterial>,
             Has<crate::water::WaterSurface>,
         ),
-        Without<Parked>,
+        (
+            Without<Parked>,
+            Without<crate::blended_ground::BlendedGround>,
+        ),
     >,
     (parked, objects): (
         Query<(Entity, &Parked, Has<crate::water::WaterSurface>)>,
@@ -627,17 +664,8 @@ pub fn swap(
                     continue;
                 };
                 let handle = rich.add(RichMaterial {
-                    base: StandardMaterial {
-                        unlit: false,
-                        perceptual_roughness: tuning.roughness,
-                        reflectance: tuning.reflectance,
-                        metallic: 0.0,
-                        ..source.clone()
-                    },
-                    extension: BaseLight {
-                        tint: LinearRgba::WHITE,
-                        limits: state.limits,
-                    },
+                    base: lit_base(source, &tuning),
+                    extension: BaseLight::plain(state.limits),
                 });
                 state.materials.insert(material.id(), handle.clone());
                 handle

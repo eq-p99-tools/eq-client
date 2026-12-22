@@ -250,6 +250,25 @@ pub struct TerrainMaterial {
     pub double_sided: bool,
     /// Texture fragment 0x04's complete animation, when its timing is known.
     pub animation: Option<TextureAnimation>,
+    /// What an EQG's ground blends with the draw's own texture.
+    pub blend: Option<GroundBlend>,
+}
+
+/// Ground drawn from two pictures and shaded by a third, as the original
+/// draws an EQG's `MaxTerrain` material (`EQGraphicsDX9.dll` 0x10016ab0; its
+/// `RegionTerrain` effect): twice the coverage picture times the sum of the
+/// two pictures, each by the vertex's share of it. The draw's own texture is
+/// the first picture.
+#[derive(Clone, Debug)]
+pub struct GroundBlend {
+    /// The second picture, by the draw's own texture coordinates.
+    pub second: usize,
+    /// The picture that shades both.
+    pub coverage: usize,
+    /// What the draw's texture coordinates are multiplied by for `coverage`.
+    pub coverage_scale: f32,
+    /// Each vertex's share of the first and the second picture.
+    pub shares: Vec<[f32; 2]>,
 }
 
 /// An ordered WLD texture sequence, indexed in its containing asset's texture list.
@@ -611,6 +630,7 @@ fn authored_material(
         // Keep the previous rendering when the source material cannot be found.
         double_sided: true,
         animation: None,
+        blend: None,
     };
     let Some(material) = material_definition(doc, name, reference) else {
         return Ok(result);

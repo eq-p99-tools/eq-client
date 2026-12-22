@@ -289,6 +289,7 @@ fn textured_zone(split: bool) -> ZoneAsset {
                 frame_millis: NonZeroU32::new(100).unwrap(),
                 skip_frames: false,
             }),
+            blend: None,
         });
     if split {
         let mut separate = zone.textures.clone();

@@ -198,9 +198,10 @@ impl<'a> Read<'a> {
                 self.roots += 1;
                 self.asset
                     .terrain_materials
-                    .extend(staged.primitives.iter().map(|_| TerrainMaterial {
+                    .extend(staged.blends.into_iter().map(|blend| TerrainMaterial {
                         double_sided: false,
                         animation: None,
+                        blend,
                     }));
                 self.asset.primitives.extend(staged.primitives);
                 self.asset.collision.extend(staged.collision);

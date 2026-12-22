@@ -1,8 +1,8 @@
 # Ordinary zone archives
 
-A zone's own archive is chosen from the installed files and one player choice,
-the same way for every zone. No zone is named in the rule, and no server is
-asked: none says which version of a zone it runs.
+A zone's own archive is chosen from the installed files, one player choice and
+the server's list of zone lines, the same way for every zone. No zone and no
+server is named in the rule.
 
 1. The layout's archive, when it is installed: the classic S3D by default, or
    the EQG with the Revamped Zones option on.
@@ -22,11 +22,23 @@ takes the S3D only when that load fails, which an archive with no descriptor
 does not make it do. The option follows it; the default does
 not, because the classic zones are the ones this client is for.
 
+No server says which version of a zone it runs, but each lists the numbers of
+that version's zone lines right after it admits the player, and the EQGs number
+theirs apart from the classic zones': Lavastorm's EQG has 10 to 60, and a server
+running the classic zone lists 1, 2, 25 and so on. So with the option on, an EQG
+that has numbered zone lines, none of which the server lists, is not the zone
+the server runs, and the classic one loads: `layout_on_server`. The load waits
+for the list for ten seconds at most and then takes the classic zone. An EQG
+without numbered zone lines says nothing, and the option alone decides. One
+number in common is enough, since a server may list lines a file lacks.
+
 The option belongs to the character and is read as a zone starts loading. The
 scene, its collision and regions, the walking map built over them and the
-session's own zone-line reads all follow that one reading, `LayoutInForce`,
-until the next zone. The login screen's walking-map batch runs before a
-character is chosen and covers the default layout.
+session's own reads all follow that one choice, which the loaded zone carries
+(`ZoneAsset::layout`, `LayoutInForce`), until the next zone. Each version keeps
+a walking map of its own on disk. The login screen's walking-map batch runs
+before a character is chosen and covers the default layout. The offline viewer
+and the character select preview have no server to ask and follow the option.
 
 A chosen EQG that is malformed, inaccessible or unsupported reports an error
 instead of quietly loading another world. This is a conservative admission
@@ -65,8 +77,21 @@ archive even when the descriptor does not place them. Catalog membership does
 not create static placements or floor collision. Additional actor archives
 listed by installation sidecars are not imported by this route.
 
-The initial EQG view uses the existing diffuse-only, opaque material
-presentation and supported static descriptor point lights. It omits EQGP
+Ground whose material names two detail pictures and a coverage picture instead
+of a diffuse one (`Opaque_MaxTerrain.fx`, four fifths of Lavastorm's terrain) is
+drawn as the original's `RegionTerrain` effect draws it: each picture by the
+vertex's share of it, which the mesh keeps as its second texture coordinates,
+summed, doubled and multiplied by the coverage picture, whose own coordinates run
+at `e_fCoverageScale` times the others'. That this effect serves the material is
+inferred from its parameters, which match no other's. The ground takes light by
+the rule every other zone surface does (`blended_ground.rs`, `rich_light.wgsl`).
+
+A surface whose picture is not in the archive is drawn a plain grey and named
+once in the log. The original looks only in the archive too, and draws the
+surface with no picture at all (`EQGraphicsDX9.dll` 0x1004f7a0, 0x100022d0).
+
+Every other material is drawn opaque with its diffuse picture alone, and the
+descriptor's static point lights are read. The view omits EQGP
 packed baked light and does not reproduce chroma-key, secondary-texture,
 normal-map or glow shader behavior. This is not complete original graphics
 support. None of these visual limitations changes the mandatory static

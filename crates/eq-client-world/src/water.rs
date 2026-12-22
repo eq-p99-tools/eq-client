@@ -1153,6 +1153,7 @@ pub(crate) mod tests {
                     frame_millis: std::num::NonZeroU32::new(250).unwrap(),
                     skip_frames: false,
                 }),
+                blend: None,
             }],
             textures: [red, red + 1]
                 .into_iter()
