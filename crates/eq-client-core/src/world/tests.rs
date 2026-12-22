@@ -4424,7 +4424,10 @@ fn a_local_camp_deadline_keeps_its_destination_and_unconfirmed_evidence() {
 #[test]
 fn item_definitions_last_for_the_admission() {
     let mut world = admitted();
-    game(&mut world, WorldEvent::ItemDetails(chest().details));
+    game(
+        &mut world,
+        WorldEvent::ItemDetails(Box::new(chest().details)),
+    );
     assert_eq!(world.item(1).map(|item| item.name.as_str()), Some("Chest"));
     game(&mut world, entered(2));
     assert!(world.item(1).is_none());

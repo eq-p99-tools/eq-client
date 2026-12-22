@@ -134,14 +134,23 @@ impl Attribute {
     }
 }
 
-/// A sum times a fraction, cut toward zero.
+/// A sum of a few thousand at most, for the program's floating point steps.
+pub(super) fn real(sum: i64) -> f64 {
+    f64::from(i32::try_from(sum).unwrap_or(if sum < 0 { i32::MIN } else { i32::MAX }))
+}
+
+/// A result cut toward zero, as the program does.
 #[expect(
-    clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    reason = "sums of a few thousand, rounded as the program does"
+    reason = "sums of a few thousand, cut as the program does"
 )]
+pub(super) const fn whole(result: f64) -> i64 {
+    result as i64
+}
+
+/// A sum times a fraction, cut toward zero.
 pub(super) fn cut(sum: i64, fraction: f64) -> i64 {
-    (sum as f64 * fraction) as i64
+    whole(real(sum) * fraction)
 }
 
 /// The level of a warrior the server says is berserk.
@@ -195,9 +204,8 @@ fn agility_left(world: &ClientWorld, names: &SpellNames, level: u8, sum: i64) ->
 /// a part of strength. The program keeps the factor in single precision, so a
 /// whole result can come out one lower.
 #[expect(
-    clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    reason = "a weight of at most 32,766, rounded as the program does"
+    reason = "a factor from 0 to 1, rounded as the program does"
 )]
 fn loaded(sum: i64, healthy: f64, (weight, strength): (i64, i64), market: bool) -> i64 {
     let factor = if weight <= strength {
@@ -205,7 +213,7 @@ fn loaded(sum: i64, healthy: f64, (weight, strength): (i64, i64), market: bool) 
     } else if market {
         1.0
     } else {
-        (healthy - (weight - strength) as f64 / (2 * strength) as f64).max(0.0)
+        (healthy - real(weight - strength) / real(2 * strength)).max(0.0)
     };
     cut(sum, f64::from(factor as f32))
 }

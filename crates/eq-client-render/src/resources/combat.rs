@@ -9,7 +9,7 @@
 //! already holds the value to.
 use super::{
     Number,
-    attributes::{Attribute, Terms, berserk, cut, parts},
+    attributes::{Attribute, Terms, berserk, cut, parts, real, whole},
 };
 use crate::spellbook::SpellNames;
 use eq_client_core::{
@@ -143,11 +143,7 @@ const fn weapon_skill(item_type: u8) -> Option<u32> {
 
 /// Drink above 40 clouds a fight's sums (0x41b016, 0x41eab3). None below it.
 fn clouded(sum: i64, drunk: i64) -> Option<i64> {
-    (drunk / 2 > 20).then(|| {
-        #[expect(clippy::cast_precision_loss, reason = "at most a few hundred")]
-        let kept = (110 - drunk / 2) as f64 * 0.01;
-        cut(sum, kept.min(1.0))
-    })
+    (drunk / 2 > 20).then(|| cut(sum, (real(110 - drunk / 2) * 0.01).min(1.0)))
 }
 
 /// What the armor class is worked out from.
@@ -223,11 +219,6 @@ impl Armor {
 
     /// A Monk's bonus fades with the load and turns into a loss. In what
     /// precision the program rounds is inferred.
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        reason = "levels and weights, far below 2^53, cut as the program does"
-    )]
     fn monk(&self) -> i64 {
         let (limit, light) = match self.level {
             ..=14 => (30, 14),
@@ -241,19 +232,19 @@ impl Armor {
             64 => (50, 24),
             _ => (53, 24),
         };
-        let full = (self.level + 5) as f64;
+        let full = real(self.level + 5);
         let mut bonus = 0;
         if self.weight < limit - 1 {
             let kept = if self.weight > light {
-                (100.0 - ((self.weight - light) as f64 * 6.667).min(100.0)) * 0.01
+                (100.0 - (real(self.weight - light) * 6.667).min(100.0)) * 0.01
             } else {
                 1.0
             };
-            bonus += (full * kept.max(0.0) * 4.0 / 3.0) as i64;
+            bonus += whole(full * kept.max(0.0) * 4.0 / 3.0);
         }
         if self.weight > limit + 1 {
-            let lost = ((self.weight - limit + 10) as f64 * 0.01).min(1.0);
-            bonus -= (full * 4.0 / 3.0 * lost) as i64;
+            let lost = (real(self.weight - limit + 10) * 0.01).min(1.0);
+            bonus -= whole(full * 4.0 / 3.0 * lost);
         }
         bonus
     }

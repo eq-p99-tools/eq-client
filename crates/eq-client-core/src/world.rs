@@ -1275,7 +1275,7 @@ impl ClientWorld {
                 self.reconsider(&before);
             }
             WorldEvent::InventoryAnswer(answer) => self.inventory_answer(answer, news),
-            WorldEvent::ItemDetails(item) => self.items.insert(item.clone()),
+            WorldEvent::ItemDetails(item) => self.items.insert(item.as_ref().clone()),
             // The session keeps the coins and says where they are.
             WorldEvent::Coins(coins) => {
                 self.wallet.purse = Some(*coins);

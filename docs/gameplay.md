@@ -84,6 +84,13 @@ units, under every standing body's climb; a small body ducking, or with its
 origin in water, climbs less than that, so a route may lead it to an edge
 its walk refuses until it stands or leaves the water.
 
+A route also strides up edges higher than that step where no floor leads up: as
+high as this player's own walk climbs, less half a unit, so 4 for a human of
+size 6. Nothing is pressed but forward. The mesh keeps such edges up to 7.5
+high where the body has room to pass over them. An edge that does stop the
+player is left out of the way found next. Another player being followed or
+attacked is not chased up one.
+
 Scripted walks can connect mesh islands beside a modeled usable door. Each
 connection must pass the ordinary collision walk with only that door removed;
 static walls, missing ground and other closed doors still block it. Following
@@ -1166,8 +1173,8 @@ Titanium See Invisible can reveal an ordinary invisible player or NPC when
 the worker knows the effect and the spawn's appearance. Unclassified
 invisibility values remain hidden. Titanium zones without a sky are lit as the
 original lights them: by each vertex's baked light, the zone's ambient, the sun
-where the zone follows the time of day, and nearby carried lights
-(see [Zone lighting](zone-lighting.md)).
+where the zone follows the time of day, and nearby carried lights.
+Characters there take the zone's lamps too (see [Zone lighting](zone-lighting.md)).
 Known race and buff effects can change low-light vision. **See the World Clearly** and **Show Invisible Entities** are local
 presentation settings.
 
