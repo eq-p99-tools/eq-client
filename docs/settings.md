@@ -376,7 +376,7 @@ windows keep their positions and receive only a temporary reachable fit.
 | Torch Shadows | `torch_shadows` | Off | With Rich Lighting, your own light casts shadows all around you. Six shadow views a frame: the largest part of Rich Lighting's cost at night |
 | Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
 | Revamped Zones | `revamped_zones` | Off | When the game folder has two versions of a zone, such as Lavastorm, the client loads the one that matches the server's list of zone exits. This option picks the newer version where that list does not settle it. To keep the classic version everywhere, move the zone's `.eqg` file out of the game folder. It takes effect the next time you enter a zone. The original client always prefers the newer version |
-| Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting |
+| Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting. While your cursor holds an item it waits and says so in chat |
 | Floating Combat Text | `floating_combat_text` | On | Draws received positive damage above known targets, in addition to chat |
 | Read the Spellbook Standing | `read_while_standing` | Off | Reads the spellbook without automatic sitting |
 | Show Invisible Entities | `show_invisible` | Off | Draws known invisible spawns with parenthesized names; targeting rules remain unchanged |
@@ -438,8 +438,8 @@ contents.
 
 These choices take effect in the current session. Controls are unavailable where
 their required session feature is absent. Walk While Winded, Move While
-Feigned, Stay Sitting When Hit, Memorize Without Sitting, Run a Little
-Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
+Feigned, Stay Sitting When Hit, Memorize Without Sitting, Walk From the
+Map, Run a Little Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
 departures; where it does not, they are greyed out and the session keeps the
 official client's movement and memorization whatever the saved settings say.
 Every checked server type lists them while they are under test (2026-11-06). Automatic looting requires supported
@@ -458,6 +458,7 @@ The **Dangerous** section sits below the ordinary settings and includes the
 | Stay Sitting When Hit | `stay_sitting_when_hit` | Off | Stay seated or kneeling to loot when hit; off stands you up as the original client does. A lying player is never stood |
 | Keep Camping When Hit | `keep_camping_when_hit` | Off | Stay seated through an ordinary hit during a normal camp countdown, including `/camp desktop`. Movement, standing, stun or death can still interrupt the countdown. Stay Sitting When Hit applies as usual outside camp. |
 | Walk Through Objects and Doors | `walk_through_objects` | Off | Walk through placed models (including trees, rocks and structures) and closed doors without opening them. Placed models also cease to support your feet. Zone terrain, lifts and ships retain collision. Changes apply to player movement immediately. |
+| Walk From the Map | `walk_from_map` | Off | Pick a place on the map and your character walks there: around walls, through doors, and by lifts and teleporter pads. See [Walking from the map](controls.md#walking-from-the-map). Any movement key ends the walk. Nothing fights, casts or avoids enemies for you. The original client has nothing like it |
 | Stay in Melee Range | `melee_positioning` | Off | Approach and face the current valid auto-attack target, then circle it with bound strafe/turn actions. RMB independently rotates the camera while locked. Forward/back, two-button forward and autorun release follow; explicit attack-on, a new target choice or toggling this option rearms it. Jump suspends through landing. Uses ordinary current movement grants and stops at obstacles, zone lines and carriers; never chooses a target or enables attack. The server decides every swing |
 | Memorize Without Sitting | `memorize_while_standing` | Off | Memorizes without automatic sitting or the client preparation pause; scribing keeps its normal rules |
 | Ignore Environmental Damage | `ignore_environmental_damage` | Off | Withhold reports of falls, drowning, lava heat and Velious cold. The air counter keeps running and server damage still applies |
