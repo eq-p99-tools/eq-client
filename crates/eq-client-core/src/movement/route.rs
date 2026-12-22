@@ -270,7 +270,7 @@ impl Drop for Running {
 /// A search not started yet, then in progress: run a budget at a time by the
 /// caller, or handed off.
 enum Job {
-    Queued(SearchRequest),
+    Queued(Box<SearchRequest>),
     Inline(Box<dyn RouteSearch>),
     Running(Running),
 }
@@ -284,9 +284,9 @@ struct Search {
 }
 
 impl Search {
-    const fn new(request: SearchRequest, replaces: Option<usize>) -> Self {
+    fn new(request: SearchRequest, replaces: Option<usize>) -> Self {
         Self {
-            job: Job::Queued(request),
+            job: Job::Queued(Box::new(request)),
             replaces,
         }
     }
@@ -318,7 +318,7 @@ impl Search {
                         door_geometry[index] |= bit;
                     }
                 }
-                navigator.search(request)
+                navigator.search(*request)
             }
             Job::Inline(search) => search,
             Job::Running(running) => {
@@ -1106,11 +1106,12 @@ impl Route {
         if let Some(beside) = self.way_off(world, feet, falling) {
             return RouteStep::Toward(beside);
         }
+        let height = self.low_height();
+        let walk = |to: Vec3| path::walk(world, feet, Vec2::new(to.x, to.z), height);
         let toward = match (self.waypoints.front(), self.crossings.front()) {
             // A door still shut across the next leg is opened before going on.
             (Some(next), Some(Some(Passage::Door(door))))
-                if path::walk(world, feet, Vec2::new(next.x, next.z), self.low_height())
-                    .is_none_or(|end| (end.y - next.y).abs() > MAX_GROUNDED_STEP) =>
+                if walk(*next).is_none_or(|end| (end.y - next.y).abs() > MAX_GROUNDED_STEP) =>
             {
                 return RouteStep::OpenDoor(*door);
             }
@@ -1127,13 +1128,8 @@ impl Route {
                 if !falling
                     && (matches!(passage, Passage::Board(_))
                         && world.ground_door(*next, ABOARD, ABOARD) != Some(end.id)
-                        || path::walk(
-                            world,
-                            feet,
-                            Vec2::new(next.x, next.z),
-                            self.low_height(),
-                        )
-                        .is_none_or(|at| (at.y - next.y).abs() > MAX_GROUNDED_STEP)) =>
+                        || walk(*next)
+                            .is_none_or(|at| (at.y - next.y).abs() > MAX_GROUNDED_STEP)) =>
             {
                 return RouteStep::Lift(*end);
             }
@@ -1144,10 +1140,9 @@ impl Route {
             (None, _) if !self.partial => {
                 if !falling
                     && !self.swum
-                    && !path::walk(world, feet, Vec2::new(goal.x, goal.z), self.low_height())
-                        .is_some_and(|end| {
-                            (end.y - goal.y).abs() <= self.goal_height.unwrap_or(MAX_GROUNDED_STEP)
-                        })
+                    && !walk(goal).is_some_and(|end| {
+                        (end.y - goal.y).abs() <= self.goal_height.unwrap_or(MAX_GROUNDED_STEP)
+                    })
                 {
                     self.replan(feet, goal);
                     return RouteStep::Searching;

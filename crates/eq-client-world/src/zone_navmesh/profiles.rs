@@ -54,7 +54,11 @@ fn a_body_takes_the_least_profile_it_passes_ducked() {
     assert_eq!(profile_size(tall, &settings, titanium), Some(6.0));
     // One that never ducks needs its whole height.
     let upright = Settings::sized(settings.sizes);
-    assert_eq!(profile_size(body(), &upright, None), Some(6.0));
+    let short = PlayerBody {
+        height: 5.5,
+        ..body()
+    };
+    assert_eq!(profile_size(short, &upright, None), Some(6.0));
     let taller = PlayerBody {
         height: 7.2,
         ..body()

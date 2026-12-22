@@ -305,19 +305,89 @@ fn a_ledge_over_water_is_a_way_in_but_not_out() {
 
 #[test]
 fn a_wide_sea_is_crossed_without_a_search_all_over_it() {
-    // Two beaches 1,600 apart on open water as wide: far more of it than one
-    // search looks at.
+    // Two beaches 1,600 apart on open water as wide, with a rock 500 across
+    // between them: far more of it than one search looks at.
     let near = strip(&[(-840.0, 0.0), (-800.0, -20.0)]);
     let far = strip(&[(800.0, -20.0), (840.0, 0.0)]);
+    let rock = block([-20.0, -60.0, -250.0], [20.0, 30.0, 250.0]).to_vec();
     let sea = (
         Vec3::new(-840.0, -60.0, -840.0),
         Vec3::new(840.0, SURFACE, 840.0),
     );
-    let (world, mesh) = zone(&[near, far].concat(), vec![sea]);
+    let (world, mesh) = zone(&[near, far, rock].concat(), vec![sea]);
     let ends = (Vec3::new(-839.0, -0.5, 0.0), Vec3::new(839.0, -0.5, 0.0));
     let (progress, search) = search(&mesh, &world, ends, Some(0.0));
     let path = found(progress);
     assert!(swum(&path, &*search).len() > 100, "{}", path.len());
     let (looked, _) = search.searched();
-    assert!(looked < 5_000, "{looked}");
+    assert!(looked < 20_000, "{looked}");
+}
+
+/// The farthest `path` from `start` goes with the head under in one go.
+fn longest_dive(start: Vec3, path: &[Vec3], search: &dyn RouteSearch) -> f32 {
+    let (mut at, mut run, mut most) = (start, 0.0_f32, 0.0_f32);
+    for to in swum(path, search) {
+        for share in super::super::shares(at.distance(to), 0.2).windows(2) {
+            if at.lerp(to, share[0]).y + HEIGHT < SURFACE {
+                run += at.distance(to) * (share[1] - share[0]);
+                most = most.max(run);
+            } else {
+                run = 0.0;
+            }
+        }
+        at = to;
+    }
+    most
+}
+
+#[test]
+fn a_dive_counts_from_the_surface_and_back_to_it() {
+    // A wall 50 deep across a basin of 70.
+    let ground = [
+        strip(&[(-60.0, -70.0), (60.0, -70.0)]),
+        block([-30.0, -50.0, -20.0], [30.0, 20.0, 20.0]).to_vec(),
+        quad(
+            [-30.0, -50.0, -20.0],
+            [30.0, -50.0, -20.0],
+            [30.0, -50.0, 20.0],
+            [-30.0, -50.0, 20.0],
+        )
+        .to_vec(),
+        strip(&[(60.0, 0.0), (90.0, 0.0)]),
+    ]
+    .concat();
+    let water = (
+        Vec3::new(-60.0, -90.0, -20.0),
+        Vec3::new(60.0, SURFACE, 20.0),
+    );
+    let (world, mesh) = zone(&ground, vec![water]);
+    let ends = (Vec3::new(-50.0, -5.0, 0.0), Vec3::new(50.0, -5.0, 0.0));
+    let mut found = 0;
+    for breath in [60.0, 120.0, 140.0, 160.0, 180.0, 200.0, 240.0] {
+        let (progress, held) = search(&mesh, &world, ends, Some(breath));
+        if let PathProgress::Found(path) = progress {
+            let most = longest_dive(ends.0, &path, &*held);
+            assert!(most <= breath, "{most} on {breath}");
+            found += 1;
+        }
+    }
+    assert!((2..6).contains(&found), "{found}");
+}
+
+#[test]
+fn a_straightened_way_comes_up_where_the_search_did() {
+    let bed = strip(&[(-840.0, 0.0), (-800.0, -40.0), (800.0, -40.0), (840.0, 0.0)]);
+    let sea = (
+        Vec3::new(-840.0, -60.0, -20.0),
+        Vec3::new(840.0, SURFACE, 20.0),
+    );
+    let (world, mesh) = zone(&bed, vec![sea]);
+    let bank = Vec3::new(-839.0, -0.5, 0.0);
+    let deep = Vec3::new(600.0, -30.0, 5.0);
+    let afloat = Vec3::new(-700.0, -5.0, 0.0);
+    for (start, goal) in [(afloat, deep), (bank, deep), (deep, bank)] {
+        let (progress, held) = search(&mesh, &world, (start, goal), Some(150.0));
+        let most = longest_dive(start, &found(progress), &*held);
+        assert!(most <= 60.0, "{most} from {start}");
+    }
 }

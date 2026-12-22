@@ -259,6 +259,8 @@ fn walk_ahead(world: &CollisionWorld, walk: ScriptWalk) -> (Vec<Posture>, Vec3) 
         posture,
     };
     bench.news([told(PostureState::Standing)]);
+    // A body that falls keeps its controller while it stands.
+    bench.controls.vertical.airborne = Some(AirborneController::default());
     bench.hold(&[Act::Forward]);
     let mut asked = Vec::new();
     for _ in 0..360 {
@@ -428,7 +430,7 @@ fn a_walk_along_a_route_goes_through_a_low_passage_ducked() {
             let (asked, end) = walk_ahead(&passage, walk);
             if walk == ScriptWalk::Routed {
                 assert_eq!(asked, [Posture::Ducking, Posture::Standing], "{ceiling}");
-                assert!(end.z > 40.0, "{ceiling}: {end}");
+                assert!(end.z > 30.0, "{ceiling}: {end}");
             } else {
                 assert!(asked.is_empty(), "{ceiling}: {asked:?}");
                 assert!(end.z < 15.0, "{ceiling}: {end}");

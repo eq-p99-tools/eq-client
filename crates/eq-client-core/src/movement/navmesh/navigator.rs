@@ -30,6 +30,11 @@ use std::time::{Duration, Instant};
 /// search would go through a tolled door rather than a slightly longer way
 /// round.
 const MESH_WEIGHT: f32 = 1.0;
+/// The same with water on the way, where a stroke costs more than its length.
+/// An estimate that leaves that out, or only just makes up for it, sends the
+/// search over a whole sea, a column at a time, for the sake of an island in
+/// the way. This may take a way up to a quarter dearer than the best.
+const SWIM_WEIGHT: f32 = 1.25 * STROKE_TOLL;
 
 /// How much longer than a way through doors the search's estimate of a
 /// way round them may be before it gives up on one: the estimate runs
@@ -659,10 +664,8 @@ impl MeshSearch {
             &self.request.pads,
             self.request.low_height(),
         );
-        // A stroke costs more than its length. An estimate that leaves this
-        // out sends the search over a whole sea, a column at a time.
         let weight = if water.is_some() {
-            STROKE_TOLL
+            SWIM_WEIGHT
         } else {
             MESH_WEIGHT
         };

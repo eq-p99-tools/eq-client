@@ -35,6 +35,9 @@ const HIGHEST: f32 = 100.0;
 /// head under does.
 pub(super) const STROKE_TOLL: f32 = 2.0;
 const UNDER_TOLL: f32 = 1.0;
+/// The same for one who starts with the head under and has yet to come up:
+/// nobody knows how much breath they have left.
+const GASP_TOLL: f32 = 4.0;
 /// The room a straightened way keeps on either side where it can.
 const ROOM: f32 = 1.2;
 /// The longest leg given to a swimmer, who drifts off a longer one's height.
@@ -249,7 +252,7 @@ pub(super) struct Water {
     /// The column each shore leads to.
     leads: HashMap<u32, u32>,
     /// How far the best way to a column has gone with the head under when it
-    /// gets there.
+    /// gets there; endlessly negative on the way up from a start under water.
     under: HashMap<u32, f32>,
 }
 
@@ -522,24 +525,28 @@ impl Water {
             .is_some_and(|liquids| liquids.passes_through(from, to, Liquid::Water))
     }
 
+    /// How far a way through `points` goes on legs that put the head under.
+    fn ducked(&self, points: &[Vec3]) -> f32 {
+        points
+            .windows(2)
+            .filter(|leg| leg[0] != leg[1] && self.ducks(leg[0], leg[1]))
+            .map(|leg| leg[0].distance(leg[1]))
+            .sum()
+    }
+
     /// The stroke from column `at` over at height `y` to `entry` in column
     /// `to`, where the breath lasts for it.
     fn stroke(&mut self, at: u32, from: &Column, y: f32, to: u32, entry: Vec3) -> Option<Stroke> {
         let over = [from.level(y), entry.with_y(y)];
         let way = [from.at, over[0], over[1], entry];
-        let (mut length, mut ducked) = (0.0, 0.0);
-        for leg in way.windows(2).filter(|leg| leg[0] != leg[1]) {
-            let long = leg[0].distance(leg[1]);
-            length += long;
-            if self.ducks(leg[0], leg[1]) {
-                ducked += long;
-            }
-        }
+        let length: f32 = way.windows(2).map(|leg| leg[0].distance(leg[1])).sum();
+        let ducked = self.ducked(&way);
         let held = self.under.get(&at).copied().unwrap_or(0.0) + ducked;
+        let toll = if held < 0.0 { GASP_TOLL } else { UNDER_TOLL };
         (ducked == 0.0 || held <= self.breath).then_some(Stroke {
             to,
             entry,
-            cost: length * STROKE_TOLL + ducked * UNDER_TOLL,
+            cost: length * STROKE_TOLL + ducked * toll,
             over,
         })
     }
@@ -552,7 +559,12 @@ impl Water {
         }
         let under = if self.submerged(entry) {
             let before = self.under.get(&at).copied().unwrap_or(0.0);
-            before + over[0].distance(over[1]) + over[1].distance(entry)
+            let from = if self.holds(at) {
+                self.column(at).at
+            } else {
+                over[0]
+            };
+            before + self.ducked(&[from, over[0], over[1], entry])
         } else {
             0.0
         };
@@ -592,13 +604,13 @@ impl Water {
         let Some(liquids) = &self.world.liquids else {
             return Vec::new();
         };
-        let straight = |a: Vec3, b: Vec3, dry: bool| {
+        let straight = |a: Vec3, b: Vec3, under: f32| {
             let side = Vec3::new(b.z - a.z, 0.0, a.x - b.x).normalize_or_zero() * ROOM;
             liquids
                 .first_outside(a + probe, b + probe, Liquid::Water)
                 .is_none()
                 && !self.burns(a, b)
-                && !(dry && self.ducks(a, b))
+                && self.ducked(&[a, b]) <= under + 0.01
                 && [Vec3::ZERO, side, -side]
                     .into_iter()
                     .all(|by| clear(&self.world, self.height, a + by, b + by))
@@ -606,18 +618,15 @@ impl Water {
         let mut legs = Vec::new();
         let mut at = 0;
         while at + 1 < points.len() {
-            // Farther and farther on, while the straight way holds and the
-            // head comes under nowhere it need not.
+            // Farther and farther on, while the straight way holds and has the
+            // head under no longer than the way it takes the place of.
             let (mut next, mut ahead) = (at + 1, 1);
-            let mut dry = !self.ducks(points[at], points[next]);
+            let mut under = self.ducked(&points[at..=next]);
             while next + ahead < points.len() {
                 let farther = next + ahead;
-                let still = dry
-                    && !points[next..=farther]
-                        .windows(2)
-                        .any(|leg| self.ducks(leg[0], leg[1]));
-                if straight(points[at], points[farther], still) {
-                    (next, ahead, dry) = (farther, ahead * 2, still);
+                let longest = under + self.ducked(&points[next..=farther]);
+                if straight(points[at], points[farther], longest) {
+                    (next, ahead, under) = (farther, ahead * 2, longest);
                 } else if ahead > 1 {
                     ahead = 1;
                 } else {
