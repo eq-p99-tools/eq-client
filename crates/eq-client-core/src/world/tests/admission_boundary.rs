@@ -73,7 +73,7 @@ fn news_dropped_in_the_wrong_phase_is_left_for_the_gap_file_with_its_reason() {
     let mut world = admitted();
     let popup = |session_id| once_silent(session_id)[1].clone();
     assert_eq!(left(&mut world, popup(1)), None);
-    let late = "dropped:it was for an earlier zone entry, or nothing waited for it";
+    let late = "dropped:it was for an earlier zone entry, connection or list";
     assert_eq!(
         left(&mut world, popup(0)),
         Some(("PopupAnswer", late.to_owned()))
@@ -115,5 +115,71 @@ fn news_dropped_in_the_wrong_phase_is_left_for_the_gap_file_with_its_reason() {
     for event in &once_silent(1)[1..4] {
         let (_, kind) = left(&mut world, event.clone()).unwrap();
         assert_eq!(kind, "dropped:it came while not connected", "{event:?}");
+    }
+}
+
+/// The gate that turns an answer away says why, whatever else is so by then:
+/// one for an earlier entry is not told as the death it arrived after.
+#[test]
+fn a_late_answer_keeps_its_own_reason_after_a_death() {
+    let mut world = admitted();
+    connection(&mut world, true, false);
+    game(
+        &mut world,
+        WorldEvent::Death(Death {
+            spawn_id: 9,
+            killer_id: 0,
+            corpse_id: 10,
+            bind_zone_id: 2,
+            corpse_name: None,
+        }),
+    );
+    assert!(world.is_dead());
+    let late = game(&mut world, once_silent(0)[1].clone());
+    assert_eq!(late.ignored_why, Some(Ignored::Earlier));
+}
+
+#[test]
+fn news_ignored_as_the_original_does_leaves_no_gap() {
+    let mut world = admitted();
+    let between_strangers = WorldEvent::Damage(crate::combat::Damage {
+        target_id: 901,
+        source_id: 902,
+        kind: 1,
+        spell_id: None,
+        outcome: crate::combat::DamageOutcome::Miss,
+        push: None,
+    });
+    let changes = game(&mut world, between_strangers.clone());
+    assert!(changes.ignored && changes.damage.len() == 1);
+    assert_eq!(left(&mut world, between_strangers), None);
+}
+
+#[test]
+fn news_ignored_without_a_reason_still_leaves_a_gap() {
+    let world = admitted();
+    let changes = Changes {
+        ignored: true,
+        ..Changes::default()
+    };
+    let (name, kind) = world
+        .left(&WorldUpdate::Game(WorldEvent::Ding), &changes)
+        .unwrap();
+    assert_eq!(
+        (name, kind.key().as_str()),
+        ("Ding", "dropped:no reason was given")
+    );
+}
+
+#[test]
+fn news_that_said_nothing_when_dropped_now_leaves_a_gap() {
+    let mut world = admitted();
+    connection(&mut world, false, false);
+    let pet = WorldEvent::PetBuffs(crate::pets::PetBuffs {
+        pet: 5,
+        slots: Vec::new(),
+    });
+    for event in [WorldEvent::Ding, pet] {
+        assert!(left(&mut world, event.clone()).is_some(), "{event:?}");
     }
 }

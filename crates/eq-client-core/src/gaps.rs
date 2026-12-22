@@ -553,12 +553,13 @@ impl serde::Serializer for NameOnly {
 struct Recorder {
     log: GapLog,
     path: PathBuf,
+    /// When the last write began.
     written: Option<Instant>,
     changed: bool,
 }
 
 /// The running session's recorder: the session's thread tells it the
-/// network's gaps, the world's the news it leaves unshown.
+/// network's gaps, the world's the news it leaves unshown or drops.
 ///
 /// It is process-wide, for one session per process, as the client runs
 /// one: [`begin`] replaces a recorder already running, whose counts are
@@ -624,17 +625,26 @@ pub type Writer<'a> = &'a dyn Fn(&GapFile) -> io::Result<String>;
 /// # Errors
 /// Returns an error when the file cannot be written.
 pub fn write_when_due(text: Writer<'_>) -> io::Result<()> {
-    let mut result = Ok(());
+    let mut due = None;
     with_recorder(|recorder| {
         if recorder.changed
             && recorder
                 .written
                 .is_none_or(|written| written.elapsed() >= WRITE_EVERY)
         {
-            result = write(recorder, text);
+            recorder.written = Some(Instant::now());
+            recorder.changed = false;
+            due = Some((recorder.log.file(), recorder.path.clone()));
         }
     });
-    result
+    let Some((file, path)) = due else {
+        return Ok(());
+    };
+    // Written with the recorder free, so that whoever counts news, the
+    // drawing thread among them, never waits for the disk.
+    write(&file, &path, text).inspect_err(|_| {
+        with_recorder(|recorder| recorder.changed |= recorder.path == path);
+    })
 }
 
 /// Writes the running session's file, if anything was counted, and ends
@@ -645,7 +655,7 @@ pub fn write_when_due(text: Writer<'_>) -> io::Result<()> {
 pub fn end(text: Writer<'_>) -> io::Result<()> {
     let recorder = crate::locks::lock(&RECORDER).take();
     match recorder {
-        Some(mut recorder) if recorder.changed => write(&mut recorder, text),
+        Some(recorder) if recorder.changed => write(&recorder.log.file(), &recorder.path, text),
         _ => Ok(()),
     }
 }
@@ -657,14 +667,11 @@ fn with_recorder(run: impl FnOnce(&mut Recorder)) {
 }
 
 /// Writes the file whole, through a temporary one beside it.
-fn write(recorder: &mut Recorder, text: Writer<'_>) -> io::Result<()> {
-    let text = text(&recorder.log.file())?;
-    let temporary = recorder.path.with_extension("json.part");
+fn write(file: &GapFile, path: &Path, text: Writer<'_>) -> io::Result<()> {
+    let text = text(file)?;
+    let temporary = path.with_extension("json.part");
     fs::write(&temporary, text)?;
-    fs::rename(&temporary, &recorder.path)?;
-    recorder.written = Some(Instant::now());
-    recorder.changed = false;
-    Ok(())
+    fs::rename(&temporary, path)
 }
 
 /// The session files in `directory`, oldest first.

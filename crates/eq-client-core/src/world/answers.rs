@@ -4,8 +4,8 @@
 //! so an answer to an earlier admission changes nothing and is marked
 //! ignored.
 use super::{
-    Changes, ClientWorld, DuelNotice, MotionGrant, Notice, Party, Reply, Reset, STUN_SAVED_COLOUR,
-    SpellCatalog,
+    Changes, ClientWorld, DuelNotice, Ignored, MotionGrant, Notice, Party, Reply, Reset,
+    STUN_SAVED_COLOUR, SpellCatalog,
 };
 use eq_network_game::abilities::AbilityAnswer;
 use eq_network_game::alternate_advancement::AdvancementAnswer;
@@ -54,7 +54,10 @@ impl ClientWorld {
         if self.session_id == Some(answer.session_id) {
             Some(&answer.event)
         } else {
-            news.ignored = true;
+            news.ignore(
+                self.out_of_admission(answer.session_id)
+                    .unwrap_or(Ignored::Unexpected),
+            );
             None
         }
     }
@@ -195,13 +198,16 @@ impl ClientWorld {
             AdvancementAnswer::Updated { updates } => {
                 // RoF2 sends no AA facts yet; the session reads Titanium's
                 // and EQMac's (checklist 6.565).
-                let read = crate::generations::dialect(self.generation).reads_advancement;
-                if read && !self.ended && self.player.is_some() {
+                if !crate::generations::dialect(self.generation).reads_advancement {
+                    news.ignore(Ignored::Unsupported);
+                } else if self.ended {
+                    news.ignore(Ignored::NotConnected);
+                } else if self.player.is_none() {
+                    news.ignore(Ignored::NotAdmitted);
+                } else {
                     for update in updates {
                         self.alternate_advancement.apply(update);
                     }
-                } else {
-                    news.ignored = true;
                 }
             }
             AdvancementAnswer::Refused { reason, refusal } => {
@@ -555,7 +561,7 @@ impl ClientWorld {
             } => {
                 // Its echo never revives a dead player.
                 if self.dying.dead() || !self.generation.models_unconscious() {
-                    news.ignored = true;
+                    news.ignore(Ignored::ByDesign);
                 } else {
                     self.control
                         .project_unconscious(*revision, *unconscious, *basis, news);
@@ -571,7 +577,7 @@ impl ClientWorld {
                         message_type: Some(STUN_SAVED_COLOUR),
                     });
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
         }
@@ -587,7 +593,7 @@ impl ClientWorld {
                 if self.connected {
                     self.popup.close(*serial);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
         }
@@ -619,7 +625,7 @@ impl ClientWorld {
                         lines: Vec::new(),
                     });
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             InspectionAnswer::Refused { reason } => {
@@ -627,7 +633,7 @@ impl ClientWorld {
                     news.notices
                         .push(Notice::PlayerInspectionRefused(reason.clone()));
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
         }
@@ -643,14 +649,14 @@ impl ClientWorld {
                 if self.connected {
                     self.zone.boat_control = *state;
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             BoatAnswer::Arrival { arrival } => {
                 if self.connected {
                     self.zone.arrival = Some(arrival.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
         }
@@ -783,7 +789,7 @@ impl ClientWorld {
                     self.wallet.purse = None;
                     news.trade = true;
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             CoinAnswer::Refused { reason, string_id } => {
@@ -815,7 +821,7 @@ impl ClientWorld {
                 if self.connected {
                     self.moving.options_answered(*request_id, Ok(*options));
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             MotionAnswer::OptionsRefused { request_id, reason } => {
@@ -823,7 +829,7 @@ impl ClientWorld {
                     self.moving
                         .options_answered(*request_id, Err(reason.clone()));
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             MotionAnswer::State {
@@ -869,7 +875,7 @@ impl ClientWorld {
                 if self.connected && !self.dying.dead() {
                     news.swim = Some((*position, *created, *basis));
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
             MotionAnswer::Refused { created, reason } => {
@@ -909,7 +915,26 @@ impl ClientWorld {
                 (*request_id, Err(reason.clone()))
             }
         };
-        news.ignored = !self.connected || !self.casting.book_options_answered(id, result, now);
+        if let Some(why) = self.unlinked() {
+            news.ignore(why);
+        } else if !self.casting.book_options_answered(id, result, now) {
+            news.ignore(Ignored::Unexpected);
+        }
+    }
+
+    /// What became of a change to the casting options.
+    fn casting_options_answered(
+        &mut self,
+        request_id: u64,
+        result: Result<crate::CastingOptions, String>,
+        now: Instant,
+        news: &mut Changes,
+    ) {
+        if let Some(why) = self.unlinked() {
+            news.ignore(why);
+        } else if !self.casting.options_answered(request_id, result, now) {
+            news.ignore(Ignored::Unexpected);
+        }
     }
 
     /// The session's answers about the player's own casting and songs.
@@ -931,7 +956,11 @@ impl ClientWorld {
                     | CastProducerOutcome::StatePublished
                     | CastProducerOutcome::NoCastWait
                     | CastProducerOutcome::Unconfirmed => {
-                        news.ignored = !self.connected || !self.casting.producer_settled(*producer);
+                        if let Some(why) = self.unlinked() {
+                            news.ignore(why);
+                        } else if !self.casting.producer_settled(*producer) {
+                            news.ignore(Ignored::Unexpected);
+                        }
                     }
                 }
             }
@@ -939,16 +968,10 @@ impl ClientWorld {
                 request_id,
                 options,
             } => {
-                news.ignored = !self.connected
-                    || !self
-                        .casting
-                        .options_answered(*request_id, Ok(*options), now);
+                self.casting_options_answered(*request_id, Ok(*options), now, news);
             }
             CastAnswer::OptionsRefused { request_id, reason } => {
-                news.ignored = !self.connected
-                    || !self
-                        .casting
-                        .options_answered(*request_id, Err(reason.clone()), now);
+                self.casting_options_answered(*request_id, Err(reason.clone()), now, news);
             }
             // A Bard's song stopped, with the program's line for the stop
             // (0x40f06d, read R49-21).
@@ -971,7 +994,7 @@ impl ClientWorld {
                         string_id: *string_id,
                     });
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             CastAnswer::Pending { spell_id, gem } => {
@@ -987,13 +1010,16 @@ impl ClientWorld {
             // cleared locally (mode 1 of 0x40f8a0, read R49-50; 6.645 S2):
             // the bar drops, with no line.
             CastAnswer::Superseded { spell_id } | CastAnswer::Cleared { spell_id } => {
-                news.ignored = !self.release_cast_hold(*spell_id);
+                if !self.release_cast_hold(*spell_id) {
+                    // Usually the bar dropped already.
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::ByDesign));
+                }
             }
             CastAnswer::Singing { spell_id } => {
                 if self.connected {
                     self.casting.singing = *spell_id;
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
             CastAnswer::SongStopUnconfirmed { spell_id } => {
@@ -1010,7 +1036,7 @@ impl ClientWorld {
                 if self.connected {
                     self.spellbook.memorizing(*progress);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
                 }
             }
         }
@@ -1066,7 +1092,7 @@ impl ClientWorld {
                     // The host owns the single retry and reports only a final
                     // stop; an initial refusal can still finish successfully.
                 } else {
-                    news.ignored = true;
+                    news.ignore(Ignored::Unexpected);
                 }
             }
             ZoningAnswer::LineZones { zones } => {
@@ -1077,7 +1103,7 @@ impl ClientWorld {
                             self.zone.line_zones.revision.wrapping_add(1);
                     }
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
         }

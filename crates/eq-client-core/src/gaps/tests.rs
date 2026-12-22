@@ -252,3 +252,30 @@ fn past_the_entry_cap_arrivals_count_in_one_overflow_entry() {
     assert_eq!(first.count, 3);
     assert!(report(&[file], false).contains("| overflow | past the 4096 entries"));
 }
+
+/// News is counted on the drawing thread, which must not wait for the disk.
+#[test]
+fn news_is_counted_while_the_file_is_being_written() {
+    let directory =
+        std::env::temp_dir().join(format!("eq-client-gaps-write-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    let path = begin(&directory, at(0)).unwrap();
+    client("Ding", Kind::Unshown);
+    let counted_meanwhile = std::cell::Cell::new(false);
+    write_when_due(&|file| {
+        let (done, counted) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            client("Spun", Kind::Unshown);
+            let _ = done.send(());
+        });
+        counted_meanwhile.set(counted.recv_timeout(Duration::from_secs(5)).is_ok());
+        Ok(format!("{} entries", file.entries.len()))
+    })
+    .unwrap();
+    assert!(counted_meanwhile.get());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "1 entries");
+    // What came meanwhile is in the next write.
+    end(&|file| Ok(format!("{} entries", file.entries.len()))).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "2 entries");
+    fs::remove_dir_all(&directory).unwrap();
+}

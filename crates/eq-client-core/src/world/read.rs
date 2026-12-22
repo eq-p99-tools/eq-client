@@ -1,16 +1,15 @@
 //! What the world knows, for any front end to read; only the session's news
 //! and the player's own choices change it.
 use super::{
-    Camp, CastDone, Casting, Changes, CharacterList, ClientWorld, Exchange, Landing, Loot,
-    Merchant, Motion, MotionGrant, NpcConsider, ServerList, Spawn, Target, Vitals,
+    Camp, CastDone, Casting, CharacterList, ClientWorld, Exchange, Landing, Loot, Merchant, Motion,
+    MotionGrant, NpcConsider, ServerList, Spawn, Target, Vitals,
 };
 use crate::{
-    BookActionStatus, Coins, Death, PlayerState, PostureState, SpellBook, WorldUpdate, ZoneOffer,
+    BookActionStatus, Coins, Death, PlayerState, PostureState, SpellBook, ZoneOffer,
     buffs::BuffTracker,
     combat::ConColor,
     confirmations::{ConsentClosure, ConsentId, ConsentOffer, TranslocateOffer},
     doors::DoorTable,
-    gaps::Kind,
     ground::Objects,
     inventory::Inventory,
     resurrection::ResurrectionOffer,
@@ -1266,43 +1265,6 @@ impl ClientWorld {
     #[must_use]
     pub fn accepts_reply(&self, session_id: u64) -> bool {
         self.connected && self.session_id == Some(session_id)
-    }
-
-    /// What `update` leaves for the session's gap file once applied: news
-    /// this client does not show yet, or news the world dropped, by its
-    /// kind's name and never by what it holds. Nothing for an update that
-    /// was used.
-    #[must_use]
-    pub fn left(&self, update: &WorldUpdate, changes: &Changes) -> Option<(&'static str, Kind)> {
-        if let Some(name) = changes.unshown {
-            return Some((name, Kind::Unshown));
-        }
-        let WorldUpdate::Game(event) = update else {
-            return None;
-        };
-        if !changes.ignored {
-            return None;
-        }
-        // An ignored update changed nothing, so the world still stands as it
-        // did when it dropped the news.
-        let reason = if self.transfers.pending() {
-            "it came during a zone change"
-        } else if !self.connected {
-            "it came while not connected"
-        } else if self.session_id.is_none() {
-            "it came before the zone let the player in"
-        } else if self.dying.dead() {
-            "it came while the player was dead"
-        } else {
-            "it was for an earlier zone entry, or nothing waited for it"
-        };
-        let name = crate::gaps::variant_name(event).unwrap_or("unnamed news");
-        Some((
-            name,
-            Kind::Dropped {
-                reason: reason.to_owned(),
-            },
-        ))
     }
 }
 
