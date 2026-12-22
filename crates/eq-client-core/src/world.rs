@@ -459,6 +459,7 @@ impl ClientWorld {
             changes.merchant_trade = self.follow_trade(update);
         }
         self.void_requests();
+        self.looted_item_arrived();
         self.attack.news(changes.reset, changes.attack_ended);
         changes
     }
@@ -473,6 +474,7 @@ impl ClientWorld {
         self.bazaar.tick(now);
         self.casting.gems.resolve(spells);
         self.expire_casts(now);
+        self.looted_item_overdue(now);
     }
 
     /// The player's choice, from their options, of what a session may leave
@@ -1291,7 +1293,7 @@ impl ClientWorld {
                 self.wallet.bank = Some(banker.bank);
                 news.trade = true;
             }
-            WorldEvent::Loot(update) => self.loot_news(update, news),
+            WorldEvent::Loot(update) => self.loot_news(update, now, news),
             WorldEvent::Bazaar(event) => self.bazaar_event(event, now, news),
             WorldEvent::BazaarAnswer(answer) => self.bazaar_answer(answer, news),
             WorldEvent::Merchant(update) => self.merchant_news(update, news),
