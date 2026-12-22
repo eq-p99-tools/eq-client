@@ -154,6 +154,9 @@ struct MeshSearch {
     fallback: Option<Fallback>,
     /// The mesh's shores, once no dry way was found for a walker who swims.
     shores: Option<Arc<Shores>>,
+    /// The water as the searches so far know it, with the doors they may open
+    /// out of it and with every door shut.
+    waters: [Option<Box<Water>>; 2],
     refused: Refusals,
     longest_check: Duration,
     /// Polygons, leg checks and repairs, in grid expansions' worth.
@@ -468,6 +471,7 @@ impl MeshSearch {
             failed: None,
             fallback: None,
             shores: None,
+            waters: [None, None],
             refused: Refusals::default(),
             longest_check: Duration::ZERO,
             expanded: 0,
@@ -638,9 +642,17 @@ impl MeshSearch {
 
     /// A polygon search of the whole way that may open `doors` and no
     /// others.
-    fn polygons(&self, world: &CollisionWorld, doors: &[u8]) -> Result<PolygonSearch, Fallback> {
+    fn polygons(
+        &mut self,
+        world: &CollisionWorld,
+        doors: &[u8],
+    ) -> Result<PolygonSearch, Fallback> {
         let SearchRequest { start, goal, .. } = self.request;
+        let known = self.waters[usize::from(doors.is_empty())].take();
         let mut water = self.shores.as_ref().zip(self.request.swims).map(|way| {
+            if let Some(known) = known {
+                return known;
+            }
             let (shores, breath) = (Arc::clone(way.0), way.1);
             let world = world.without_doors(doors);
             let height = self.request.height;
@@ -649,13 +661,13 @@ impl MeshSearch {
         // On the mesh, or else in water.
         let mut place = |at| match self.mesh.locate(at) {
             Some((polygon, _)) => Some(polygon),
-            None => water.as_mut()?.enter(at),
+            None => water.as_mut()?.end(at),
         };
         let (Some(from), Some(to)) = (place(start), place(goal)) else {
             return Err(Fallback::OffMesh);
         };
         if let Some(water) = &mut water {
-            water.ends((start, from), (goal, to));
+            water.sets_out((start, from), (goal, to));
         }
         let mut links = super::doors::links(&self.mesh, world, doors, self.request.low_height());
         let pads = super::pads::links(
@@ -1185,16 +1197,18 @@ impl RouteSearch for MeshSearch {
                     let before = search.expanded();
                     let progress = search.advance(&self.mesh, left);
                     self.expanded += search.expanded() - before;
-                    match progress {
+                    let corridor = match progress {
                         Corridor::Searching => {
                             self.stage = Stage::Polygons(search, rival);
                             return PathProgress::Searching;
                         }
-                        Corridor::Failed => self.found(world, &search, None, rival),
-                        Corridor::Found(corridor) => {
-                            self.found(world, &search, Some(corridor), rival)
-                        }
-                    }
+                        Corridor::Failed => None,
+                        Corridor::Found(corridor) => Some(corridor),
+                    };
+                    let shut = rival.is_some() || self.request.doors.is_empty();
+                    let stage = self.found(world, &search, corridor, rival);
+                    self.waters[usize::from(shut)] = search.water_back();
+                    stage
                 }
                 Stage::Legs { legs, next, repair } => {
                     match self.legs(world, left, (legs, next, repair)) {

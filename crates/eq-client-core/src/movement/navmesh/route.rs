@@ -343,6 +343,11 @@ impl PolygonSearch {
         self
     }
 
+    /// The water it went through, for the next search of the same way.
+    pub const fn water_back(&mut self) -> Option<Box<Water>> {
+        self.water.take()
+    }
+
     /// Gives up once every way left is estimated longer than `limit`.
     pub const fn with_limit(mut self, limit: f32) -> Self {
         self.limit = limit;

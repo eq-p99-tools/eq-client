@@ -21,8 +21,8 @@ const FLOAT: f32 = 0.25;
 const DEEPEST: f32 = 512.0;
 /// The steps down a column at which an opening beside it is looked for.
 const OPENING: f32 = 2.0;
-/// How many columns one search looks at: a lake or a zone's sewers many times
-/// over, and a few seconds' work.
+/// How many columns one search looks at, however often it goes round again: a
+/// lake or a zone's sewers many times over, and a few seconds' work.
 const MOST_COLUMNS: usize = 60_000;
 /// How far apart shores are looked for along the mesh's outline.
 const SHORE: f32 = 2.0;
@@ -243,6 +243,17 @@ pub(super) struct Stroke {
     pub over: [Vec3; 2],
 }
 
+/// The way from one column over to another.
+#[derive(Clone, Copy, Debug)]
+struct Across {
+    to: u32,
+    over: [Vec3; 2],
+    /// How long it is, from the height the one is kept at to the other's, and
+    /// how much of that has the head under.
+    length: f32,
+    ducked: f32,
+}
+
 /// How a swimmer is off for breath at a place on the way.
 #[derive(Clone, Copy, Debug, Default)]
 struct Held {
@@ -253,7 +264,9 @@ struct Held {
 }
 
 /// The water as one search comes to know it. Its columns are numbered on from
-/// the mesh's polygons.
+/// the mesh's polygons. A search that goes round again takes it along, with all
+/// it knows of the water, which is most of the work: only the breath held on
+/// the way is of the one round.
 pub(super) struct Water {
     world: CollisionWorld,
     height: f32,
@@ -263,6 +276,10 @@ pub(super) struct Water {
     /// up: about as far as the nearest air is, where the breath doesn't last
     /// that far. They gain nothing by staying.
     first_breath: f32,
+    /// The columns the way's ends are in, by where those are.
+    entered: Vec<(Vec3, Option<u32>)>,
+    /// How far the nearest air is, for a start with the head under.
+    air: Option<f32>,
     /// Where the way ends, if that is in a column.
     last: Option<(u32, Vec3)>,
     first: u32,
@@ -275,6 +292,8 @@ pub(super) struct Water {
     beside: HashMap<u32, Vec<u32>>,
     /// The column each shore leads to.
     leads: HashMap<u32, u32>,
+    /// The ways over to other columns from each one a search went on from.
+    across: HashMap<u32, Arc<[Across]>>,
     /// The breath held where the best way to a column gets there.
     held: HashMap<u32, Held>,
 }
@@ -316,6 +335,8 @@ impl Water {
             height,
             breath,
             first_breath: breath,
+            entered: Vec::new(),
+            air: None,
             last: None,
             first,
             columns: Vec::new(),
@@ -324,6 +345,7 @@ impl Water {
             unseen,
             beside,
             leads: HashMap::new(),
+            across: HashMap::new(),
             held: HashMap::new(),
         }
     }
@@ -340,9 +362,19 @@ impl Water {
         at + Vec3::Y * self.height
     }
 
+    /// The column one end of the way is in, if it is in water.
+    pub fn end(&mut self, at: Vec3) -> Option<u32> {
+        if let Some(&(_, column)) = self.entered.iter().find(|(end, _)| *end == at) {
+            return column;
+        }
+        let column = self.enter(at);
+        self.entered.push((at, column));
+        column
+    }
+
     /// The column at `at`, where a swimmer's feet are.
-    pub fn enter(&mut self, at: Vec3) -> Option<u32> {
-        if !self.world.in_swimmable_water(at, self.height) {
+    fn enter(&mut self, at: Vec3) -> Option<u32> {
+        if self.columns.len() >= MOST_COLUMNS || !self.world.in_swimmable_water(at, self.height) {
             return None;
         }
         let up = Vec3::Y * DEEPEST;
@@ -391,9 +423,11 @@ impl Water {
         Some(id)
     }
 
-    /// The way leads from the point `start`, at place `from`, to `goal`, at
+    /// A search sets out from the point `start`, at place `from`, to `goal`, at
     /// place `to`.
-    pub fn ends(&mut self, (start, from): (Vec3, u32), (goal, to): (Vec3, u32)) {
+    pub fn sets_out(&mut self, (start, from): (Vec3, u32), (goal, to): (Vec3, u32)) {
+        self.held.clear();
+        self.last = None;
         if self.holds(from) {
             let up = self.column(from).at;
             let held = Held {
@@ -401,7 +435,11 @@ impl Water {
                 first: self.submerged(start) && self.submerged(up),
             };
             if held.first && self.breath < f32::MAX {
-                let air = self.nearest_air(from, held.under);
+                let air = match self.air {
+                    Some(air) => air,
+                    None => self.nearest_air(from, held.under),
+                };
+                self.air = Some(air);
                 self.first_breath = if air > self.breath {
                     air * FARTHER
                 } else {
@@ -487,9 +525,6 @@ impl Water {
 
     /// The strokes off place `at` of the search.
     pub fn strokes(&mut self, at: u32) -> Vec<Stroke> {
-        if self.columns.len() >= MOST_COLUMNS {
-            return Vec::new();
-        }
         if self.holds(at) {
             self.swim(at)
         } else {
@@ -518,7 +553,10 @@ impl Water {
 
     /// From column `at` to those beside it, and to the shore.
     fn swim(&mut self, at: u32) -> Vec<Stroke> {
-        let from = self.column(at).clone();
+        // Those it meets on the way over to the columns beside it are among
+        // its own shores then.
+        let across = self.all_across(at);
+        let from = self.column(at);
         let mut strokes: Vec<Stroke> = from
             .shores
             .iter()
@@ -531,6 +569,17 @@ impl Water {
                 over: [from.at, shore.stand],
             })
             .collect();
+        strokes.extend(across.iter().filter_map(|across| self.stroke(at, across)));
+        strokes
+    }
+
+    /// The ways from column `at` over to those beside it.
+    fn all_across(&mut self, at: u32) -> Arc<[Across]> {
+        if let Some(known) = self.across.get(&at) {
+            return Arc::clone(known);
+        }
+        let from = self.column(at).clone();
+        let mut ways = Vec::new();
         for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
             let cell = from.cell + IVec2::new(x, z);
             for index in self.unseen.remove(&cell).unwrap_or_default() {
@@ -543,10 +592,9 @@ impl Water {
                 levels.push((beside.low, beside.high));
                 let (low, high) = (from.low.max(beside.low), from.high.min(beside.high));
                 let place = beside.at;
-                strokes.extend(self.across(&from, place, (low, high), &[]).and_then(|y| {
-                    let entry = self.column(to).at;
-                    self.stroke(at, &from, y, to, entry)
-                }));
+                if let Some(y) = self.across(&from, place, (low, high), &[]) {
+                    ways.push(self.way(&from, y, to));
+                }
             }
             // What is not known of that cell yet: an opening of its own at any
             // height, though straight across alone at a corner.
@@ -564,11 +612,25 @@ impl Water {
                 };
                 let beside = self.column(to);
                 levels.push((beside.low, beside.high));
-                let entry = beside.at;
-                strokes.extend(self.stroke(at, &from, y, to, entry));
+                ways.push(self.way(&from, y, to));
             }
         }
-        strokes
+        let ways: Arc<[Across]> = ways.into();
+        self.across.insert(at, Arc::clone(&ways));
+        ways
+    }
+
+    /// The way from column `from` over at height `y` to column `to`.
+    fn way(&self, from: &Column, y: f32, to: u32) -> Across {
+        let entry = self.column(to).at;
+        let over = [from.level(y), entry.with_y(y)];
+        let way = [from.at, over[0], over[1], entry];
+        Across {
+            to,
+            over,
+            length: way.windows(2).map(|leg| leg[0].distance(leg[1])).sum(),
+            ducked: self.ducked(&way),
+        }
     }
 
     /// A height within `window` at which the body gets across from column
@@ -636,21 +698,19 @@ impl Water {
             .sum()
     }
 
-    /// The stroke from column `at` over at height `y` to `entry` in column
-    /// `to`, where the breath lasts for it.
-    fn stroke(&mut self, at: u32, from: &Column, y: f32, to: u32, entry: Vec3) -> Option<Stroke> {
-        let over = [from.level(y), entry.with_y(y)];
-        let way = [from.at, over[0], over[1], entry];
-        let length: f32 = way.windows(2).map(|leg| leg[0].distance(leg[1])).sum();
-        let ducked = self.ducked(&way);
+    /// The stroke from column `at` by one of its ways over, where the breath
+    /// lasts for it.
+    fn stroke(&self, at: u32, across: &Across) -> Option<Stroke> {
+        let Across { to, over, .. } = *across;
+        let entry = self.column(to).at;
         let held = self.held.get(&at).copied().unwrap_or_default();
         let onward = self.last.filter(|&(last, _)| last == to);
         let (_, most) = self.dive(
             held.under,
             &[
-                way[0],
-                way[1],
-                way[2],
+                self.column(at).at,
+                over[0],
+                over[1],
                 entry,
                 onward.map_or(entry, |(_, goal)| goal),
             ],
@@ -659,7 +719,7 @@ impl Water {
         (most <= self.lasts(held.first)).then_some(Stroke {
             to,
             entry,
-            cost: length * STROKE_TOLL + ducked * toll,
+            cost: across.length * STROKE_TOLL + across.ducked * toll,
             over,
         })
     }
