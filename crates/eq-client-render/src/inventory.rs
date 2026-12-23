@@ -922,7 +922,70 @@ fn tell(
 /// advancement and Skills buttons, and the purse's coin boxes.
 pub(crate) struct Skin;
 
+/// The inventory's figure: the paperdoll in the skin's frame. An item
+/// dropped on it goes where it fits, as the skin's tooltip says.
+fn figure(
+    window: &mut ChildSpawnerCommands,
+    view: &eq_client_assets::sidl::View,
+    inside: &eq_client_assets::ui::Area,
+) {
+    let area = view.area;
+    let mut node = crate::skinned::at(
+        inside.x + area.x,
+        inside.y + area.y,
+        area.width,
+        area.height,
+    );
+    node.justify_content = JustifyContent::Center;
+    node.align_items = AlignItems::Center;
+    node.overflow = Overflow::clip();
+    let mut figure = window.spawn((
+        crate::controls_base::Button,
+        StoreCursor,
+        // The figure takes the cursor's item as the press begins, as a place
+        // does.
+        crate::clicks::OnPress,
+        node,
+        BackgroundColor(theme::WELL),
+    ));
+    if let Some(tooltip) = &view.tooltip {
+        figure.insert(crate::tooltip::Tooltip(tooltip.clone()));
+    }
+    let figure = figure.id();
+    window.commands().queue(move |world: &mut World| {
+        let Some(paperdoll) = world.get_resource::<crate::paperdoll::PaperdollImage>() else {
+            return;
+        };
+        // The figure keeps its proportions inside the frame.
+        let scale = (area.width / paperdoll.size.x).min(area.height / paperdoll.size.y);
+        let picture = (
+            ImageNode::new(paperdoll.handle.clone()),
+            Node {
+                width: px(paperdoll.size.x * scale),
+                height: px(paperdoll.size.y * scale),
+                ..default()
+            },
+        );
+        if let Ok(mut figure) = world.get_entity_mut(figure) {
+            figure.with_child(picture);
+        }
+    });
+}
+
 impl crate::skinned::SkinWindow for Skin {
+    fn draws_view(
+        &self,
+        window: &mut ChildSpawnerCommands<'_>,
+        view: &eq_client_assets::sidl::View,
+        inside: &eq_client_assets::ui::Area,
+    ) -> bool {
+        let ours = view.name == "IW_CharacterView";
+        if ours {
+            figure(window, view, inside);
+        }
+        ours
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         match id {
             "IW_Destroy" => Some(crate::skinned::Bound::carries(destruction::Action::Select)),

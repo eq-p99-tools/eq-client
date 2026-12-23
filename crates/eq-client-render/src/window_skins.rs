@@ -13,6 +13,7 @@ pub(crate) const fn all() -> Skins {
 /// binds nothing.
 fn skin(id: WindowId) -> &'static dyn SkinWindow {
     match id {
+        WindowId::Chat | WindowId::ChatGroup(_) => &crate::chat::boxes::Skin,
         WindowId::BazaarSearch => &crate::bazaar::Skin,
         WindowId::AlternateAdvancement => &crate::purchases::aa_skin::Skin,
         WindowId::Map => &crate::map::Skin,

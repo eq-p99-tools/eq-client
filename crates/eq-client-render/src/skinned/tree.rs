@@ -1,15 +1,12 @@
 //! Builds the installed skin's window, page, tab and scrolling-container trees.
 //! Widget behavior and live values remain with the skin owner and presentation module.
 use super::{
-    Context, Owner, ScrolledText, ScrolledView, Shows, SkinPage, SkinTab, TabFace, TabWords,
+    Context, Owner, Place, ScrolledText, ScrolledView, Shows, SkinPage, SkinTab, TabFace, TabWords,
     WORD_TAB_HEIGHT, at, border, border_insets, button, controls, drop_downs, frame, frame_tab,
-    gauge, items, label, looks, reflow::Geometry, rgb, scrollbar, spell_gem, title, to_f32,
+    gauge, items, label, looks, reflow::Geometry, rgb, scrollbar, title, to_f32,
 };
 use crate::controls_base::{Button, Interaction};
-use crate::{
-    theme::{self, Size},
-    windows::WindowId,
-};
+use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_assets::{
     sidl::{Element, Screen},
@@ -103,9 +100,9 @@ pub(super) fn draw(
             .template
             .as_ref()
             .is_some_and(|template| template.title[1].is_some());
-    if matches!(context.owner.id, WindowId::ChatGroup(_)) && !authored_title {
+    if context.owner.skin.always_closes(context.owner.id) && !authored_title {
         let tall = 18.0;
-        super::chat_close_box(
+        super::plain_close_box(
             window,
             (&inside, tall, Vec2::new(width, height)),
             context.owner,
@@ -154,7 +151,15 @@ pub(super) fn pieces(
         }
         match element {
             Element::Gauge(gauge) if let Some(shows) = skin.gauge(name) => {
-                super::gauge_showing(window, art, gauge, &inside, shows);
+                super::gauge_showing(
+                    window,
+                    art,
+                    gauge,
+                    &inside,
+                    (shows, |frame| {
+                        skin.gauge_frame(name, frame);
+                    }),
+                );
             }
             Element::Gauge(gauge) => self::gauge(window, art, gauge, &inside),
             Element::Label(label) if skin.draws_label(window, label, &inside) => {}
@@ -174,7 +179,7 @@ pub(super) fn pieces(
                     tag_picture(&mut picture, context.owner, id.as_deref());
                 }
             }
-            Element::SpellGem(gem) => spell_gem(window, art, gem, &inside),
+            Element::SpellGem(gem) => skin.spell_gem(window, art, gem, &inside),
             Element::Button(button) => {
                 self::button(window, art, button, &inside, context.owner, pieces);
             }
@@ -186,21 +191,16 @@ pub(super) fn pieces(
                 drop_downs::combobox(window, art, combobox, &inside, context.owner);
             }
             Element::Listbox(list) => controls::listbox(window, art, list, &inside, context.owner),
-            Element::TextBox(text) if context.owner.id.is_chat() => {
-                if text.id.as_deref() == Some("CWChatInput")
-                    && chat_needs_divider(art, text, pieces)
-                {
-                    chat_divider(window, text, &inside);
+            Element::TextBox(text) => {
+                let place = Place {
+                    inside: &inside,
+                    pieces,
+                    tab_frame: context.tab_frame,
+                };
+                if !skin.draws_text_box(context.owner.id, window, art, text, &place) {
+                    text_box(window, art, text, &inside, context.owner);
                 }
-                chat_box(
-                    window,
-                    art,
-                    text,
-                    (&inside, context.tab_frame),
-                    context.owner.id,
-                );
             }
-            Element::TextBox(text) => text_box(window, art, text, &inside, context.owner),
             Element::Tabs(tabs) if skin.tabs().is_some() => {
                 // A tab box the skin places sits there; one it stretches
                 // fills its container.
@@ -214,9 +214,7 @@ pub(super) fn pieces(
             }
             // The first page shows; the client has nothing for the others yet.
             Element::Tabs(tabs) => first_page(window, art, tabs, &inside, context),
-            Element::View(view) if view.name == "IW_CharacterView" => {
-                items::figure(window, view, &inside, context.paperdoll);
-            }
+            Element::View(view) if skin.draws_view(window, view, &inside) => {}
             // The map draws in its render area, over the skin's parchment.
             Element::View(view) if skin.draws_in(&view.name) => {
                 let area = view.anchors.map_or(view.area, |anchors| {
@@ -441,170 +439,6 @@ fn text_view(client: Area, bar_width: f32, single_line: bool) -> (Node, Node, Li
             LineBreak::WordBoundary,
         )
     }
-}
-
-/// A skin's input top or adjacent transcript bottom already separates the
-/// two boxes when the skin supplies a drawable edge there.
-fn chat_needs_divider(
-    art: &mut crate::sheets::Art,
-    input: &eq_client_assets::sidl::TextBox,
-    pieces: &[(String, Element)],
-) -> bool {
-    let top = input
-        .template
-        .as_ref()
-        .and_then(|frame| frame.border.top.as_ref());
-    let bottom = pieces.iter().find_map(|(_, element)| match element {
-        Element::TextBox(output) if output.id.as_deref() == Some("CWChatOutput") => output
-            .template
-            .as_ref()
-            .and_then(|frame| frame.border.bottom.as_ref()),
-        _ => None,
-    });
-    [top, bottom]
-        .into_iter()
-        .flatten()
-        .all(|edge| art.cut(edge).is_none())
-}
-
-/// The line the client draws between the chat's lines and its input box.
-#[derive(Component)]
-pub(super) struct ChatDivider;
-
-/// The line between the chat's lines and the input box, along the input's
-/// top edge and across the window's whole client width, so it meets the
-/// window's frame on both sides however the skin insets the input.
-fn chat_divider(
-    window: &mut ChildSpawnerCommands,
-    input: &eq_client_assets::sidl::TextBox,
-    inside: &Area,
-) {
-    use eq_client_assets::sidl::Anchor;
-    let (top, bottom) = match input.anchors.map(|anchors| anchors.top) {
-        Some(Anchor::End(offset)) => (Anchor::End(offset), Anchor::End(offset - 1.0)),
-        Some(Anchor::Start(offset)) => (Anchor::Start(offset), Anchor::Start(offset + 1.0)),
-        None => (
-            Anchor::Start(input.area.y),
-            Anchor::Start(input.area.y + 1.0),
-        ),
-    };
-    let y = top.along(inside.height);
-    window.spawn((
-        at(inside.x, inside.y + y, inside.width, 1.0),
-        Geometry(eq_client_assets::sidl::Anchors {
-            left: Anchor::Start(inside.x),
-            top,
-            right: Anchor::End(0.0),
-            bottom,
-        }),
-        BackgroundColor(crate::chat::divider()),
-        ChatDivider,
-    ));
-}
-
-/// One of the chat window's boxes, filled with the client's chat: its tabs
-/// and lines in the output box, and the line the player types in the input
-/// box.
-pub(super) fn chat_box(
-    window: &mut ChildSpawnerCommands,
-    art: &mut crate::sheets::Art,
-    text: &eq_client_assets::sidl::TextBox,
-    (inside, tab_frame): (&Area, Option<&eq_client_assets::sidl::FrameLook>),
-    group: WindowId,
-) {
-    let area = text.anchors.map_or(text.area, |anchors| {
-        anchors.within(inside.width, inside.height)
-    });
-    window
-        .spawn((
-            at(
-                inside.x + area.x,
-                inside.y + area.y,
-                area.width,
-                area.height,
-            ),
-            Geometry(text.anchors.unwrap_or(eq_client_assets::sidl::Anchors {
-                left: eq_client_assets::sidl::Anchor::Start(area.x),
-                top: eq_client_assets::sidl::Anchor::Start(area.y),
-                right: eq_client_assets::sidl::Anchor::Start(area.x + area.width),
-                bottom: eq_client_assets::sidl::Anchor::Start(area.y + area.height),
-            })),
-        ))
-        .with_children(|frame| {
-            let insets = text
-                .template
-                .as_ref()
-                .map_or_else(frame::Insets::default, |template| {
-                    border_insets(&template.border)
-                });
-            let client = text.template.as_ref().map_or(
-                Area {
-                    x: 0.0,
-                    y: 0.0,
-                    width: area.width,
-                    height: area.height,
-                },
-                |template| border(frame, art, &template.border, (area.width, area.height)),
-            );
-            // A dedicated client container makes every nested anchor relative
-            // to the same clipped inset rectangle, including input and bar.
-            frame
-                .spawn((
-                    at(client.x, client.y, client.width, client.height),
-                    Geometry::inset(client.x, client.y, insets.right, insets.bottom),
-                ))
-                .with_children(|frame| {
-                    let client = Area {
-                        x: 0.0,
-                        y: 0.0,
-                        ..client
-                    };
-                    match text.id.as_deref() {
-                        // The output scrolls, with the skin's scrollbar beside its
-                        // lines where the skin gives it one.
-                        Some("CWChatOutput") => {
-                            let bar = text.scrollbar.as_ref();
-                            let width = bar.map_or(0.0, scrollbar::width);
-                            let lines = crate::chat::skinned_output(
-                                frame,
-                                Node {
-                                    left: px(0),
-                                    top: px(0),
-                                    right: px(width),
-                                    bottom: px(0),
-                                    position_type: PositionType::Absolute,
-                                    ..default()
-                                },
-                                (art, tab_frame),
-                                group,
-                            );
-                            if let Some(look) = bar {
-                                scrollbar::retained(
-                                    frame,
-                                    art,
-                                    look,
-                                    &client,
-                                    (lines, Some(group)),
-                                    Vec2::new(client.width, client.height),
-                                );
-                            }
-                        }
-                        Some("CWChatInput") => crate::chat::skinned_input(
-                            frame,
-                            Node {
-                                left: px(0),
-                                top: px(0),
-                                right: px(0),
-                                bottom: px(0),
-                                position_type: PositionType::Absolute,
-                                ..default()
-                            },
-                            group,
-                        ),
-                        _ => (),
-                    }
-                });
-        });
 }
 
 /// A window within the window, such as the pet window's buffs: its frame,
@@ -938,6 +772,7 @@ fn tabbed_pages(
         };
         let mut viewport = window.spawn((
             SkinPage(tab(index)),
+            super::PageName(page.name.clone()),
             Node {
                 display: Display::None,
                 ..node

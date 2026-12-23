@@ -13,10 +13,7 @@ use crate::{
     windows::{Shown, Stack, WindowId},
 };
 use bevy::prelude::*;
-use eq_client_assets::{
-    sidl::{InvSlot, View},
-    ui::Area,
-};
+use eq_client_assets::{sidl::InvSlot, ui::Area};
 use eq_client_core::inventory::InventorySlot;
 use std::collections::BTreeSet;
 
@@ -205,50 +202,6 @@ pub(crate) fn loot(
             node,
             items.and_then(|items| items.get(&place.0)),
         );
-    }
-}
-
-/// The inventory's figure: the paperdoll in the skin's frame. An item
-/// dropped on it goes where it fits, as the skin's tooltip says.
-pub(super) fn figure(
-    window: &mut ChildSpawnerCommands,
-    view: &View,
-    inside: &Area,
-    paperdoll: Option<&crate::paperdoll::PaperdollImage>,
-) {
-    let area = view.area;
-    let mut node = at(
-        inside.x + area.x,
-        inside.y + area.y,
-        area.width,
-        area.height,
-    );
-    node.justify_content = JustifyContent::Center;
-    node.align_items = AlignItems::Center;
-    node.overflow = Overflow::clip();
-    let mut figure = window.spawn((
-        Button,
-        crate::inventory::StoreCursor,
-        // The figure takes the cursor's item as the press begins, as a place
-        // does.
-        crate::clicks::OnPress,
-        node,
-        BackgroundColor(theme::WELL),
-    ));
-    if let Some(tooltip) = &view.tooltip {
-        figure.insert(crate::tooltip::Tooltip(tooltip.clone()));
-    }
-    if let Some(paperdoll) = paperdoll {
-        // The figure keeps its proportions inside the frame.
-        let scale = (area.width / paperdoll.size.x).min(area.height / paperdoll.size.y);
-        figure.with_child((
-            ImageNode::new(paperdoll.handle.clone()),
-            Node {
-                width: px(paperdoll.size.x * scale),
-                height: px(paperdoll.size.y * scale),
-                ..default()
-            },
-        ));
     }
 }
 

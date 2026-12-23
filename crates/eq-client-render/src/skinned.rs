@@ -42,7 +42,7 @@ pub(crate) fn bazaar_client(area: &mut EntityCommands<'_>) {
 pub(crate) use bazaar_fit::minimum_height as bazaar_minimum_height;
 
 pub(crate) use window::{
-    Bound, Labelled, Listed, Look, Owner, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
+    Bound, Labelled, Listed, Look, Owner, Place, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
 };
 mod buttons;
 pub(crate) mod color_picker;
@@ -99,14 +99,16 @@ pub(crate) use drop_downs::{
     Choice, Chooses, DropDown, DropDownChoice, choice, drop_downs, light_choices, open_lists,
     plain as plain_drop_down, show_choices,
 };
+pub(crate) use frame::Insets;
 pub(crate) use option_choices::{KeyFilter, OptionChoice};
+pub(crate) use reflow::Geometry;
 
 pub(crate) use items::{
     BagSkin, Closes, Content as SlotContent, TheirSlot, close, contents, draw as draw_item, frames,
     loot, loot_slot, theirs, toggle_bag,
 };
 
-use super::{hud::hotbar, windows::WindowId};
+use super::windows::WindowId;
 use crate::chat::commands::{Handled, Line, Runner, SlashCommands};
 use crate::theme::{self, Size};
 use bevy::prelude::*;
@@ -293,12 +295,10 @@ pub(crate) enum Shows {
     RaidLevel,
 }
 
-/// What a skinned window is drawn for: the window, and the paperdoll's
-/// picture for the inventory's figure.
+/// What a skinned window is drawn for.
 #[derive(Clone, Copy)]
 struct Context<'a> {
     owner: Owner,
-    paperdoll: Option<&'a super::paperdoll::PaperdollImage>,
     /// How many tab boxes the pieces lie in: a tab box on a page has its
     /// own tabs and its own page shown.
     depth: u8,
@@ -498,9 +498,9 @@ pub(crate) fn cursor_look(
 #[derive(Component)]
 pub(crate) struct Drawn(String, Option<u8>);
 
-/// Help's service-page mode when drawn; other windows have no such mode.
+/// The form a window took when it was drawn ([`SkinWindow::form`]).
 #[derive(Component)]
-pub(crate) struct TicketMode(Option<bool>);
+pub(crate) struct Form(Option<bool>);
 
 /// The windows drawn from the skin.
 #[derive(Resource, Default)]
@@ -560,10 +560,14 @@ type Frames<'w, 's> = Query<
         &'static mut BorderColor,
         Option<&'static Drawn>,
         &'static mut super::windows::Frame,
-        Option<&'static TicketMode>,
+        Option<&'static Form>,
     ),
-    Without<crate::map::FallbackMap>,
+    Without<KeepsPanel>,
 >;
+
+/// A window's frame that keeps the client's own panel, whatever the skin has.
+#[derive(Component, Clone, Copy, Default)]
+pub(crate) struct KeepsPanel;
 
 /// The skin a window is drawn from: the player's, or the default skin where
 /// the player's sizes the window to nothing and the player asks to see the
@@ -597,11 +601,7 @@ pub(crate) fn apply(
     (mut screens, skins): (ResMut<Screens>, Res<Skins>),
     mut frames: Frames,
     mut art: crate::sheets::Art,
-    (paperdoll, mut skinned, online): (
-        Option<Res<super::paperdoll::PaperdollImage>>,
-        ResMut<Skinned>,
-        Option<Res<crate::online::OnlineState>>,
-    ),
+    (mut skinned, online): (ResMut<Skinned>, Option<Res<crate::online::OnlineState>>),
 ) {
     let Some(directory) = settings.0.eq_directory.as_deref() else {
         return;
@@ -615,16 +615,18 @@ pub(crate) fn apply(
             &mut screens,
             directory,
             (&skin.0, *id),
-            hidden_too || owner.skin.always_drawn() || id.is_chat(),
+            hidden_too || owner.skin.always_drawn(),
         );
         let places = online
             .as_deref()
             .and_then(|online| fit::places(online.world(), *id));
-        let ticket_mode = crate::help::frame_mode(*id, online.as_deref());
+        let form = owner
+            .skin
+            .form(online.as_deref().map(crate::online::OnlineState::world));
         let canvas_changed =
             state.placement_canvas_changed(windows.single().ok().map(Window::physical_size));
         if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places)
-            && mode.and_then(|mode| mode.0) == ticket_mode
+            && mode.and_then(|mode| mode.0) == form
         {
             if canvas_changed && !state.placed() {
                 refresh_placement(
@@ -633,7 +635,7 @@ pub(crate) fn apply(
                     (&skin.0, &from, *id),
                     &options.options.qol,
                     (defaults.as_deref(), viewport.size(*id)),
-                    ticket_mode,
+                    form,
                     (&mut node, &mut state),
                 );
             }
@@ -657,13 +659,9 @@ pub(crate) fn apply(
         let Some(screen) = screen else {
             continue;
         };
-        // Keep a recoverable chat if neither skin defines a usable screen.
-        if id.is_chat() && (screen.area.width <= 0.0 || screen.area.height <= 0.0) {
-            continue;
-        }
         let fitted = places.and_then(|places| fit::fitted(screen, places));
         let screen = fitted.as_ref().unwrap_or(screen);
-        let mut effective = effective_screen(screen, owner, ticket_mode);
+        let mut effective = effective_screen(screen, owner, form);
         // Retain the authored frame/list while offering only received roster
         // fields. Unimplemented management widgets and sample labels are omitted.
         if !owner.skin.adapt(&mut effective) {
@@ -686,7 +684,7 @@ pub(crate) fn apply(
                 node.height = px(current.max(height));
             }
         }
-        commands.entity(frame).insert(TicketMode(ticket_mode));
+        commands.entity(frame).insert(Form(form));
         apply_skin_size(owner, &state, &mut node);
         super::windows::drag_anywhere(&mut commands, frame, *id);
         background.0 = Color::NONE;
@@ -699,7 +697,6 @@ pub(crate) fn apply(
             &mut art,
             &Context {
                 owner,
-                paperdoll: paperdoll.as_deref(),
                 depth: 0,
                 tab_frame: screen.tab_frame.as_deref(),
             },
@@ -852,7 +849,7 @@ fn refresh_placement(
     (skin, from, id): (&str, &str, WindowId),
     qol: &eq_client_core::qol::Settings,
     (defaults, viewport): (Option<&eq_client_assets::ui::WindowDefaults>, Option<UVec2>),
-    ticket_mode: Option<bool>,
+    form: Option<bool>,
     (node, state): (&mut Node, &mut crate::windows::Frame),
 ) {
     if id.describe().opening != crate::windows::Opening::Skin {
@@ -884,7 +881,7 @@ fn refresh_placement(
     let Some(screen) = screens.cached(directory, from, id) else {
         return;
     };
-    let screen = effective_screen(screen, skins.owner(id), ticket_mode);
+    let screen = effective_screen(screen, skins.owner(id), form);
     let place = default_place(defaults, viewport, id, screen.area).or(arranged);
     state.clear_position_fit();
     open_by_default(node, &screen, place);
@@ -921,10 +918,10 @@ fn drawn_size(
 }
 
 /// Apply the window's existing effective size and its received content mode.
-fn effective_screen(screen: &Screen, owner: Owner, ticket_mode: Option<bool>) -> Screen {
+fn effective_screen(screen: &Screen, owner: Owner, form: Option<bool>) -> Screen {
     let mut effective = screen.clone();
-    if ticket_mode == Some(false) {
-        crate::help::text_mode_screen(&mut effective);
+    if let Some(form) = form {
+        owner.skin.take_form(form, &mut effective);
     }
     let size = effects_size(owner, screen);
     effective.area.width = size.x;
@@ -1123,6 +1120,10 @@ pub(crate) struct SkinTab {
 #[derive(Component, Clone, PartialEq, Eq)]
 pub(crate) struct SkinPage(SkinTab);
 
+/// The name the skin gives a page.
+#[derive(Component, Clone, Debug)]
+pub(crate) struct PageName(String);
+
 /// One of a tab's two pictures: the active one shows on the page shown.
 #[derive(Component, Clone)]
 pub(crate) struct TabFace {
@@ -1143,12 +1144,14 @@ pub(crate) struct TabWords {
 #[derive(Resource, Default)]
 pub(crate) struct Tabs(
     std::collections::BTreeMap<(WindowId, std::sync::Arc<str>), usize>,
-    Option<crate::help::TicketTab>,
+    /// A page asked for by its name in the skin, until [`tabs`] shows it.
+    Option<(WindowId, &'static str)>,
 );
 
 impl Tabs {
-    pub(crate) fn request_ticket_page(&mut self, page: crate::help::TicketTab) {
-        self.1 = Some(page);
+    /// Shows the page the skin names so, in whichever place it has it.
+    pub(crate) fn request(&mut self, window: WindowId, page: &'static str) {
+        self.1 = Some((window, page));
     }
 
     /// Selects a page by the identity attached while the actual skin was built.
@@ -1233,12 +1236,14 @@ pub(crate) fn tabs(
     mut pages: Query<(&SkinPage, &mut Node), Without<TabFace>>,
     mut faces: Query<(&TabFace, &mut Node), Without<SkinPage>>,
     mut words: Query<(&TabWords, &mut TextColor)>,
-    tickets: Query<(&crate::help::TicketTab, &SkinPage)>,
+    names: Query<(&PageName, &SkinPage)>,
 ) {
     // Resolve once against this frame. Missing custom pages leave the
     // selection alone, and a later manual click always wins.
-    if let Some(wanted) = chosen.1.take()
-        && let Some((_, page)) = tickets.iter().find(|(kind, _)| **kind == wanted)
+    if let Some((window, wanted)) = chosen.1.take()
+        && let Some((_, page)) = names
+            .iter()
+            .find(|(name, page)| page.0.window == window && name.0 == wanted)
     {
         chosen.choose_page(page);
     }
@@ -1266,59 +1271,6 @@ pub(crate) fn tabs(
             color.0 = wanted;
         }
     }
-}
-
-/// A gem in the skin's holder uses the same cast and right-click forget
-/// gestures as the fallback gems. It greys out where the server takes no casts.
-fn spell_gem(
-    window: &mut ChildSpawnerCommands,
-    art: &mut crate::sheets::Art,
-    gem: &eq_client_assets::sidl::SpellGem,
-    inside: &Area,
-) {
-    let Some(index) = gem
-        .id
-        .as_deref()
-        .and_then(|id| id.strip_prefix("CSPW_Spell"))
-        .and_then(|number| number.parse::<u8>().ok())
-        .filter(|index| *index < 8)
-    else {
-        return;
-    };
-    let area = gem.area;
-    let mut node = at(
-        inside.x + area.x,
-        inside.y + area.y,
-        area.width,
-        area.height,
-    );
-    node.justify_content = JustifyContent::Center;
-    node.align_items = AlignItems::Center;
-    window
-        .spawn((
-            Button,
-            super::hud::SpellGem(index),
-            hotbar::Pickable(hotbar::Source::Gem(index)),
-            crate::outbox::Needs::Capability(eq_client_core::Capability::Casting),
-            BackgroundColor(Color::NONE),
-            node,
-        ))
-        .with_children(|gem_node| {
-            let skin = art.drawing_skin();
-            let whole = at(0.0, 0.0, area.width, area.height);
-            let mut piece = |gem_node: &mut ChildSpawnerCommands, part: Option<&Piece>, which| {
-                if let Some(image) = part.and_then(|part| art.cut(part)) {
-                    gem_node.spawn((image, whole.clone(), which));
-                }
-            };
-            piece(gem_node, gem.background.as_ref(), gem::GemPiece::Background);
-            gem_node.spawn((
-                super::spell_icons::gem_artwork(usize::from(index), gem, skin),
-                gem::GemPiece::Icon,
-            ));
-            piece(gem_node, gem.highlight.as_ref(), gem::GemPiece::Highlight);
-            piece(gem_node, gem.holder.as_ref(), gem::GemPiece::Holder);
-        });
 }
 
 /// The gem, counted from 0, whose spell a label names, by the label's number
@@ -1673,7 +1625,7 @@ pub(crate) fn slash(
 
 /// The client area starts beyond the largest authored piece on each side.
 /// Transparent pixels remain part of a piece's dimensions.
-fn border_insets(border: &eq_client_assets::sidl::Border) -> frame::Insets {
+pub(crate) fn border_insets(border: &eq_client_assets::sidl::Border) -> frame::Insets {
     let size = |piece: &Option<Piece>| {
         piece.as_ref().map_or((0.0, 0.0), |piece| {
             (to_f32(piece.width), to_f32(piece.height))
@@ -1855,7 +1807,7 @@ fn title_looks(
         template
             .close_box
             .as_ref()
-            .filter(|_| bar.close_box || matches!(owner.id, WindowId::ChatGroup(_))),
+            .filter(|_| bar.close_box || owner.skin.always_closes(owner.id)),
         template
             .minimize_box
             .as_ref()
@@ -1887,8 +1839,8 @@ fn title_boxes(
             Some((look, width, height, art.cut(normal)?))
         });
         let Some((look, width, height, image)) = button else {
-            if close && matches!(owner.id, WindowId::ChatGroup(_)) {
-                chat_close_box(window, (inside, tall, parent), owner);
+            if close && owner.skin.always_closes(owner.id) {
+                plain_close_box(window, (inside, tall, parent), owner);
             }
             continue;
         };
@@ -1934,9 +1886,6 @@ fn title_boxes(
         match (close, closes) {
             // A window that ends something as it closes says so itself.
             (true, _) if owner.skin.close(owner.id, &mut drawn) => &mut drawn,
-            (true, _) if matches!(owner.id, WindowId::ChatGroup(_)) => {
-                drawn.insert(crate::chat::CloseGroup(owner.id))
-            }
             (true, true) => drawn.insert(items::Closes(owner.id)),
             // The client keeps this window open: its close box is one more
             // control the client does not have yet.
@@ -1946,8 +1895,8 @@ fn title_boxes(
     }
 }
 
-/// Keeps the detached window's close action reachable when the skin omits its art.
-fn chat_close_box(
+/// Keeps a window's close action reachable where the skin omits its art.
+fn plain_close_box(
     window: &mut ChildSpawnerCommands,
     (inside, tall, parent): (&Area, f32, Vec2),
     owner: Owner,
@@ -1959,25 +1908,24 @@ fn chat_close_box(
         width,
         height: tall,
     };
-    window
-        .spawn((
-            Button,
-            ZIndex(super::windows::RESIZE_BORDER + 1),
-            TitleBox {
-                window: owner.id,
-                close: true,
-            },
-            crate::chat::CloseGroup(owner.id),
-            owner.id.close_tooltip(),
-            Node {
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..at(area.x, area.y, area.width, area.height)
-            },
-            reflow::Geometry::from_area(area, parent, reflow::Axis::End, reflow::Axis::Start),
-            BackgroundColor(theme::BUTTON),
-        ))
-        .with_child(theme::text("×", Size::Body, theme::INK_BRIGHT));
+    let mut drawn = window.spawn((
+        Button,
+        ZIndex(super::windows::RESIZE_BORDER + 1),
+        TitleBox {
+            window: owner.id,
+            close: true,
+        },
+        owner.id.close_tooltip(),
+        Node {
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..at(area.x, area.y, area.width, area.height)
+        },
+        reflow::Geometry::from_area(area, parent, reflow::Axis::End, reflow::Axis::Start),
+        BackgroundColor(theme::BUTTON),
+    ));
+    owner.skin.close(owner.id, &mut drawn);
+    drawn.with_child(theme::text("×", Size::Body, theme::INK_BRIGHT));
 }
 
 /// Whose a gauge is, for one that shows only while its owner is there, by
@@ -2087,17 +2035,18 @@ fn gauge(
         art,
         gauge,
         inside,
-        gauge.eq_type.map_or(Shows::Fill(0), Shows::Fill),
+        (gauge.eq_type.map_or(Shows::Fill(0), Shows::Fill), |_| {}),
     );
 }
 
-/// A gauge whose fill shows this.
+/// A gauge whose fill shows this, its frame given what the window keeps for
+/// it.
 fn gauge_showing(
     window: &mut ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
     gauge: &Gauge,
     inside: &Area,
-    fill: Shows,
+    (fill, keeps): (Shows, impl FnOnce(&mut EntityCommands)),
 ) {
     let area = gauge.area;
     let parts = bar_parts(gauge);
@@ -2115,14 +2064,7 @@ fn gauge_showing(
             area.height,
         )
     });
-    if fill == Shows::SongTime {
-        // A click seeks the song to where it lands.
-        root.insert((
-            Interaction::default(),
-            bevy::ui::RelativeCursorPosition::default(),
-            crate::music_player::SongTimer,
-        ));
-    }
+    keeps(&mut root);
     if let Some(shows) = gauge.eq_type.and_then(owned_gauge) {
         root.insert((shows, Visibility::Hidden));
     }
@@ -2161,6 +2103,10 @@ enum Layer {
 #[derive(Component)]
 pub(crate) struct LinesFillTint(pub(crate) u32, pub(crate) Color);
 
+/// The fill of a breath gauge the skin gives a size.
+#[derive(Component)]
+pub(crate) struct NativeGauge;
+
 /// Both fill layers clip their natural artwork to the live value.
 fn gauge_fill(
     bar: &mut ChildSpawnerCommands,
@@ -2198,7 +2144,7 @@ fn gauge_fill(
                 image.insert(HpFillTint(kind, tint.map_or(Color::WHITE, rgb)));
             }
             if shows == Shows::Fill(8) && gauge.area.width > 0.0 && gauge.area.height > 0.0 {
-                image.insert(crate::breath::NativeGauge);
+                image.insert(NativeGauge);
             }
         }
     });
@@ -2234,7 +2180,7 @@ fn gauge_layer(
         } else if (-gauge.area.width..gauge.area.width).contains(&x) {
             // Some skins park the gauge's name outside it and supply a
             // separate label. Leave that gauge name hidden.
-            super::target::centered_line(
+            theme::centered_line(
                 parent,
                 at(0.0, y, gauge.area.width, 12.0),
                 (
@@ -2322,7 +2268,7 @@ fn label(
     };
     let node = label_node(label, inside);
     if skin.centers(label.eq_type) {
-        super::target::centered_line(
+        theme::centered_line(
             window,
             node,
             (

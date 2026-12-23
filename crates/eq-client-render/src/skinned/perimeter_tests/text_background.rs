@@ -610,7 +610,6 @@ fn draw_frame(app: &mut App, owner: WindowId, screen: Screen) -> (Entity, Option
                         &mut art,
                         &Context {
                             owner: crate::window_skins::owner(owner),
-                            paperdoll: None,
                             depth: 0,
                             tab_frame: None,
                         },

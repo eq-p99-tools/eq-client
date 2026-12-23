@@ -16,6 +16,16 @@ pub(crate) struct Site<'a> {
     pub(crate) owner: WindowId,
 }
 
+/// Where a piece the window draws itself lies.
+pub(crate) struct Place<'a> {
+    /// The area the skin places it in.
+    pub(crate) inside: &'a Area,
+    /// The pieces beside it.
+    pub(crate) pieces: &'a [(String, sidl::Element)],
+    /// The skin's frame for tabs the client draws itself.
+    pub(crate) tab_frame: Option<&'a sidl::FrameLook>,
+}
+
 /// How one window binds the controls its skin draws. A window answers only
 /// for what it has; the toolkit's common controls answer for the rest.
 pub(crate) trait SkinWindow: Send + Sync {
@@ -116,6 +126,40 @@ pub(crate) trait SkinWindow: Send + Sync {
         false
     }
 
+    /// Draws the skin's text box itself, in place of the toolkit; false where
+    /// the window has nothing of its own for it.
+    fn draws_text_box(
+        &self,
+        _owner: WindowId,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _art: &mut crate::sheets::Art,
+        _text: &sidl::TextBox,
+        _place: &Place<'_>,
+    ) -> bool {
+        false
+    }
+
+    /// Draws the skin's view itself, in place of the toolkit; false where the
+    /// window has nothing of its own for it.
+    fn draws_view(
+        &self,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _view: &sidl::View,
+        _inside: &Area,
+    ) -> bool {
+        false
+    }
+
+    /// Draws one of the skin's spell gems, in the window that has them.
+    fn spell_gem(
+        &self,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _art: &mut crate::sheets::Art,
+        _gem: &sidl::SpellGem,
+        _inside: &Area,
+    ) {
+    }
+
     /// Gives the window's backdrop what the window keeps for it.
     fn backdrop(&self, _backdrop: &mut EntityCommands<'_>) {}
 
@@ -132,6 +176,10 @@ pub(crate) trait SkinWindow: Send + Sync {
     fn gauge(&self, _name: &str) -> Option<Shows> {
         None
     }
+
+    /// Gives the frame of the skin's gauge with this name what the window
+    /// keeps for it, as what a click on it does.
+    fn gauge_frame(&self, _name: &str, _frame: &mut EntityCommands<'_>) {}
 
     /// Draws the skin's label itself, in place of the toolkit; false where
     /// the window has nothing of its own for it.
@@ -237,6 +285,26 @@ pub(crate) trait SkinWindow: Send + Sync {
     fn close(&self, _owner: WindowId, _drawn: &mut EntityCommands<'_>) -> bool {
         false
     }
+
+    /// Whether the window has a close box even where its skin gives it none.
+    fn always_closes(&self, _owner: WindowId) -> bool {
+        false
+    }
+
+    /// Whether every piece of the window follows its size, its lists and
+    /// labels too.
+    fn follows_size(&self) -> bool {
+        false
+    }
+
+    /// Which of its two forms the window takes now, for one drawn anew as the
+    /// session changes it.
+    fn form(&self, _world: Option<&eq_client_core::world::ClientWorld>) -> Option<bool> {
+        None
+    }
+
+    /// Fits the skin's screen to the form the window takes.
+    fn take_form(&self, _form: bool, _screen: &mut sidl::Screen) {}
 
     /// Whether the window grows to hold the buttons its skin places that
     /// the toolkit stacks.

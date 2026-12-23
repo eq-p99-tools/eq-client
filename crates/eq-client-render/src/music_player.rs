@@ -1217,6 +1217,17 @@ impl crate::skinned::SkinWindow for Skin {
         is_song_timer(name).then_some(crate::skinned::Shows::SongTime)
     }
 
+    /// A click on the timer seeks the song to where it lands.
+    fn gauge_frame(&self, name: &str, frame: &mut bevy::ecs::system::EntityCommands<'_>) {
+        if is_song_timer(name) {
+            frame.insert((
+                Interaction::default(),
+                bevy::ui::RelativeCursorPosition::default(),
+                SongTimer,
+            ));
+        }
+    }
+
     fn slider(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
         (id == "Volume").then(|| crate::skinned::Sets::carries(VolumeSlider))
     }

@@ -18,6 +18,7 @@ use eq_client_core::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
+pub(crate) mod boxes;
 pub(crate) mod commands;
 mod draft;
 mod drag;

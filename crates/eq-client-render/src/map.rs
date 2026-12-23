@@ -43,7 +43,7 @@ pub(crate) use presentation::{
 };
 pub(crate) use target::{input as target_input, show as show_target};
 pub(crate) use watch::{WatchState, alert as watch_alert, persist as persist_watches};
-pub(crate) use window::{FallbackMap, ensure_window};
+pub(crate) use window::ensure_window;
 #[cfg(test)]
 pub(crate) use {
     controls::{Control, chrome as control_chrome},

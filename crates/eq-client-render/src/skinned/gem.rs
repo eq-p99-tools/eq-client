@@ -1,10 +1,14 @@
 //! A spell gem's skin pieces, drawn as the installed client's program draws
 //! them where that is read ([`eq_client_assets::ui::InstalledClient::gem_draw`]).
 use crate::changes::SetField;
-use crate::controls_base::Interaction;
+use crate::controls_base::{Button, Interaction};
+use crate::skinned::at;
 use crate::{hud::SpellGem, online::OnlineState, spellbook::SpellNames};
 use bevy::prelude::*;
-use eq_client_assets::ui::{GemDraw, InstalledClient};
+use eq_client_assets::{
+    sidl::Piece,
+    ui::{Area, GemDraw, InstalledClient},
+};
 use std::time::Instant;
 
 /// Presentation only: no clock, cast permission or custody is retained here.
@@ -227,10 +231,73 @@ pub(crate) fn pieces(
 #[path = "gem_refresh_tests.rs"]
 mod refresh_tests;
 
-/// How the spell gems window binds its spellbook button.
+/// A gem in the skin's holder uses the same cast and right-click forget
+/// gestures as the fallback gems. It greys out where the server takes no casts.
+fn draw(
+    window: &mut ChildSpawnerCommands,
+    art: &mut crate::sheets::Art,
+    gem: &eq_client_assets::sidl::SpellGem,
+    inside: &Area,
+) {
+    let Some(index) = gem
+        .id
+        .as_deref()
+        .and_then(|id| id.strip_prefix("CSPW_Spell"))
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|index| *index < 8)
+    else {
+        return;
+    };
+    let area = gem.area;
+    let mut node = at(
+        inside.x + area.x,
+        inside.y + area.y,
+        area.width,
+        area.height,
+    );
+    node.justify_content = JustifyContent::Center;
+    node.align_items = AlignItems::Center;
+    window
+        .spawn((
+            Button,
+            crate::hud::SpellGem(index),
+            crate::hud::hotbar::Pickable(crate::hud::hotbar::Source::Gem(index)),
+            crate::outbox::Needs::Capability(eq_client_core::Capability::Casting),
+            BackgroundColor(Color::NONE),
+            node,
+        ))
+        .with_children(|gem_node| {
+            let skin = art.drawing_skin();
+            let whole = at(0.0, 0.0, area.width, area.height);
+            let mut piece = |gem_node: &mut ChildSpawnerCommands, part: Option<&Piece>, which| {
+                if let Some(image) = part.and_then(|part| art.cut(part)) {
+                    gem_node.spawn((image, whole.clone(), which));
+                }
+            };
+            piece(gem_node, gem.background.as_ref(), GemPiece::Background);
+            gem_node.spawn((
+                crate::spell_icons::gem_artwork(usize::from(index), gem, skin),
+                GemPiece::Icon,
+            ));
+            piece(gem_node, gem.highlight.as_ref(), GemPiece::Highlight);
+            piece(gem_node, gem.holder.as_ref(), GemPiece::Holder);
+        });
+}
+
+/// How the spell gems window binds its gems and its spellbook button.
 pub(crate) struct Skin;
 
 impl super::SkinWindow for Skin {
+    fn spell_gem(
+        &self,
+        window: &mut ChildSpawnerCommands<'_>,
+        art: &mut crate::sheets::Art,
+        gem: &eq_client_assets::sidl::SpellGem,
+        inside: &Area,
+    ) {
+        draw(window, art, gem, inside);
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<super::Bound> {
         (id == "CSPW_SpellBook").then(|| super::toggles(crate::windows::WindowId::Spellbook))
     }

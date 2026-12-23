@@ -538,7 +538,7 @@ pub(super) fn listbox(
 /// or a page under tabs that wrap.
 pub(super) fn lists_follow(owner: Owner) -> bool {
     let skin = owner.skin;
-    owner.id.is_chat() || skin.resizes_lists() || skin.tabs().is_some_and(|tabs| tabs.wraps)
+    skin.follows_size() || skin.resizes_lists() || skin.tabs().is_some_and(|tabs| tabs.wraps)
 }
 
 fn list_scrollbar(

@@ -54,7 +54,6 @@ fn spawn_tab_box(
                         },
                         &Context {
                             owner: crate::window_skins::owner(owner),
-                            paperdoll: None,
                             depth: 0,
                             tab_frame: None,
                         },
@@ -1162,7 +1161,6 @@ fn spawn_window(app: &mut App, id: WindowId, screen: eq_client_assets::sidl::Scr
                         &mut art,
                         &Context {
                             owner: crate::window_skins::owner(id),
-                            paperdoll: None,
                             depth: 0,
                             tab_frame: None,
                         },

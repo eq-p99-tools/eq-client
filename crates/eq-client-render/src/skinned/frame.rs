@@ -8,11 +8,11 @@ use eq_client_assets::sidl::{FrameLook, Piece};
 
 /// How far in from each edge of its node a frame reaches.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Insets {
-    pub(super) left: f32,
-    pub(super) top: f32,
-    pub(super) right: f32,
-    pub(super) bottom: f32,
+pub(crate) struct Insets {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) right: f32,
+    pub(crate) bottom: f32,
 }
 
 /// A piece's size; one with no area draws nothing and takes no room, as

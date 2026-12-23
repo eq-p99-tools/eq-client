@@ -19,7 +19,7 @@ pub(super) enum Axis {
 
 impl Geometry {
     /// An inset client box, backdrop, or other box stretched with its parent.
-    pub(super) fn inset(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+    pub(crate) fn inset(left: f32, top: f32, right: f32, bottom: f32) -> Self {
         Self(Anchors {
             left: Anchor::Start(left),
             top: Anchor::Start(top),
@@ -276,12 +276,12 @@ pub(super) fn floor(owner: super::Owner, authored: Vec2) -> Vec2 {
 /// These windows keep child anchors when their outer frame changes size.
 /// Retaining geometry alone does not admit a resize or a saved size.
 pub(super) fn retains_geometry(owner: super::Owner) -> bool {
-    owner.id.is_chat() || owner.skin.resizing().is_some()
+    owner.skin.follows_size() || owner.skin.resizing().is_some()
 }
 
-/// Whether a window's labels keep their anchors too: only the chat's do.
+/// Whether a window's labels keep their anchors too.
 pub(super) fn labels_follow(owner: super::Owner) -> bool {
-    owner.id.is_chat()
+    owner.skin.follows_size()
 }
 
 #[cfg(test)]

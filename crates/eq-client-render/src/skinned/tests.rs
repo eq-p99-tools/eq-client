@@ -324,7 +324,6 @@ fn a_title_bar_shows_the_title_the_skin_gives_its_window() {
                 move |mut commands: Commands, mut art: crate::sheets::Art| {
                     let context = Context {
                         owner: crate::window_skins::owner(WindowId::ActionsWindow),
-                        paperdoll: None,
                         depth: 0,
                         tab_frame: None,
                     };
@@ -537,7 +536,6 @@ fn the_actions_windows_buttons_run_what_their_hotbuttons_run_and_a_hold_picks_th
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(WindowId::ActionsWindow),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };
@@ -548,19 +546,26 @@ fn the_actions_windows_buttons_run_what_their_hotbuttons_run_and_a_hold_picks_th
         );
     app.update();
     let mut controls = app.world_mut().query::<(
-        &hotbar::Pickable,
+        &crate::hud::hotbar::Pickable,
         &crate::outbox::Needs,
         Option<&SlashButton>,
         Has<AttackButton>,
     )>();
     let mut drawn = Vec::new();
     for (pickable, needs, slash, attack) in controls.iter(app.world()) {
-        let hotbar::Source::Fixed(binding) = pickable.0 else {
+        let crate::hud::hotbar::Source::Fixed(binding) = pickable.0 else {
             panic!("{pickable:?}");
         };
         // Each runs what its hotbutton runs, and is veiled as it is.
-        assert_eq!(*needs, hotbar::need(Some(binding)), "{binding:?}");
-        assert_eq!(slash.map(|slash| slash.0), hotbar::command(binding));
+        assert_eq!(
+            *needs,
+            crate::hud::hotbar::need(Some(binding)),
+            "{binding:?}"
+        );
+        assert_eq!(
+            slash.map(|slash| slash.0),
+            crate::hud::hotbar::command(binding)
+        );
         assert_eq!(attack, binding == Binding::Attack, "{binding:?}");
         drawn.push(format!("{binding:?}"));
     }
@@ -622,7 +627,6 @@ fn a_hot_buttons_pictures_fill_where_the_skin_puts_its_decal() {
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(WindowId::Actions),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };
@@ -713,7 +717,6 @@ fn a_bags_icon_sits_where_the_skin_puts_its_decal_over_its_normal_piece() {
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(WindowId::Bag(23)),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };
@@ -802,7 +805,6 @@ fn no_window_draws_a_grid_decals_sheet_or_a_do_nothing_buttons_sample_text() {
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(id),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };
@@ -885,7 +887,6 @@ fn a_button_the_client_does_not_have_yet_says_so_on_hover() {
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(WindowId::Actions),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };
@@ -992,7 +993,6 @@ fn a_containers_augment_section_is_not_drawn() {
                 ] {
                     let context = Context {
                         owner: crate::window_skins::owner(id),
-                        paperdoll: None,
                         depth: 0,
                         tab_frame: None,
                     };
@@ -1385,7 +1385,6 @@ fn a_window_the_skin_makes_transparent_draws_no_background() {
                     };
                     let context = Context {
                         owner: crate::window_skins::owner(WindowId::Options),
-                        paperdoll: None,
                         depth: 0,
                         tab_frame: None,
                     };
@@ -1416,7 +1415,6 @@ fn every_part_of_a_skinned_window_a_press_lands_on_keeps_it_from_the_frame() {
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(WindowId::Options),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };
@@ -1743,7 +1741,6 @@ fn item_icon_boxes(
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
                     owner: crate::window_skins::owner(WindowId::Item),
-                    paperdoll: None,
                     depth: 0,
                     tab_frame: None,
                 };

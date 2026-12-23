@@ -56,7 +56,7 @@ pub(super) fn spawn(commands: &mut Commands) {
     super::windows::passive(commands, frame);
     super::windows::identify(commands, frame, super::windows::WindowId::Target);
     commands.entity(frame).with_children(|panel| {
-        centered_line(
+        theme::centered_line(
             panel,
             Node::default(),
             (
@@ -86,7 +86,7 @@ pub(super) fn spawn(commands: &mut Commands) {
                     BackgroundColor(theme::HP),
                 ));
             });
-        centered_line(
+        theme::centered_line(
             panel,
             Node::default(),
             (
@@ -95,26 +95,6 @@ pub(super) fn spawn(commands: &mut Commands) {
             ),
         );
     });
-}
-
-/// Centers a line in its box. Auto margins absorb spare room and leave an
-/// oversized name at the left edge so clipping keeps the start readable.
-pub(super) fn centered_line(parent: &mut ChildSpawnerCommands, bounds: Node, text: impl Bundle) {
-    parent
-        .spawn(Node {
-            align_items: AlignItems::Center,
-            overflow: Overflow::clip(),
-            ..bounds
-        })
-        .with_child((
-            text,
-            Node {
-                flex_shrink: 0.0,
-                margin: UiRect::axes(Val::Auto, px(0)),
-                ..default()
-            },
-            TextLayout::new(Justify::Left, LineBreak::NoWrap),
-        ));
 }
 
 /// Picks visible model triangles or cycles the stable ID order of nearby rendered entities.

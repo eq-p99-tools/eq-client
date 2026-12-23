@@ -332,7 +332,6 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
                             &mut art,
                             &Context {
                                 owner: crate::window_skins::owner(id),
-                                paperdoll: None,
                                 depth: 0,
                                 tab_frame: None,
                             },
@@ -375,7 +374,7 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
         let old_input = bounds(world, input);
         let old_lines = bounds(world, lines);
         let divider = world
-            .query_filtered::<Entity, With<super::tree::ChatDivider>>()
+            .query_filtered::<Entity, With<crate::chat::boxes::ChatDivider>>()
             .single(world)
             .unwrap();
         // The divider runs along the input's top across its container's
@@ -904,7 +903,6 @@ fn check_map_reflow(screen: Screen) {
                     &mut art,
                     &Context {
                         owner: crate::window_skins::owner(WindowId::Map),
-                        paperdoll: None,
                         depth: 0,
                         tab_frame: None,
                     },
