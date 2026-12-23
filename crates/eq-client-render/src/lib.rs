@@ -369,8 +369,11 @@ pub fn run(
     source: Source,
 ) -> i32 {
     profile_files::save_in_background();
-    let (renderer, compiler) = shader_compiler::render_plugin(&config);
+    let choice = shader_compiler::Choice::start(&config);
+    let mut compiler = None;
     match assemble(zone, character, config, source, |platform| {
+        let (renderer, note) = choice.finish();
+        compiler = note;
         platform.set(renderer)
     }) {
         Ok((mut app, final_status)) => {

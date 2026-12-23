@@ -8,6 +8,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    thread::{self, JoinHandle},
     time::Instant,
 };
 
@@ -27,35 +28,56 @@ use wgpu::DeviceType;
 const FOLDER: &str = "shader-compiler";
 const FILE: &str = "dxcompiler.dll";
 
-/// The renderer's plugin with the compiler for this PC, and a line for the log,
-/// which starts later.
-pub(crate) fn render_plugin(config: &ViewerConfig) -> (RenderPlugin, Option<String>) {
-    let mut settings = WgpuSettings::default();
-    let mut note = None;
-    if cfg!(windows) && Dx12Compiler::from_env().is_none() {
-        let started = Instant::now();
-        // The engine has already chosen a compiler that lies in the working
-        // directory; it goes before the packed one.
-        let newer = || match &settings.dx12_shader_compiler {
-            Dx12Compiler::DynamicDxc { dxc_path } => Some(Ok(dxc_path.into())),
-            _ => Some(unpack(
-                config.shader_compiler?,
-                config.settings_directory.as_deref()?,
-            )),
-        };
-        let backends = settings.backends.unwrap_or(Backends::all());
-        let (compiler, reason) = choose(backends, newer, cards);
-        settings.dx12_shader_compiler = compiler;
-        note = Some(format!(
-            "Compiler for Direct3D 12: {reason} ({} ms)",
-            started.elapsed().as_millis()
-        ));
+/// The choice while it is made. Asking the drivers takes a tenth of a second or
+/// more, so it runs beside the start's other work.
+pub(crate) struct Choice(JoinHandle<(WgpuSettings, Option<String>)>);
+
+impl Choice {
+    pub(crate) fn start(config: &ViewerConfig) -> Self {
+        let (packed, folder) = (config.shader_compiler, config.settings_directory.clone());
+        Self(thread::spawn(move || settings(packed, folder.as_deref())))
     }
-    let plugin = RenderPlugin {
-        render_creation: settings.into(),
-        ..RenderPlugin::default()
+
+    /// The renderer's plugin with the compiler for this PC, and a line for the
+    /// log, which starts later.
+    pub(crate) fn finish(self) -> (RenderPlugin, Option<String>) {
+        let asked = Instant::now();
+        // A panic in there has been reported; the engine's own choice remains.
+        let (settings, note) = self.0.join().unwrap_or_default();
+        let plugin = RenderPlugin {
+            render_creation: settings.into(),
+            ..RenderPlugin::default()
+        };
+        let waited = asked.elapsed().as_millis();
+        (
+            plugin,
+            note.map(|note| format!("{note}, waited {waited} ms")),
+        )
+    }
+}
+
+/// The renderer's settings, and what to log about them.
+fn settings(
+    packed: Option<PackedCompiler>,
+    folder: Option<&Path>,
+) -> (WgpuSettings, Option<String>) {
+    let mut settings = WgpuSettings::default();
+    if !cfg!(windows) || Dx12Compiler::from_env().is_some() {
+        return (settings, None);
+    }
+    let started = Instant::now();
+    // The engine has already chosen a compiler that lies in the working
+    // directory; it goes before the packed one.
+    let newer = || match &settings.dx12_shader_compiler {
+        Dx12Compiler::DynamicDxc { dxc_path } => Some(Ok(dxc_path.into())),
+        _ => Some(unpack(packed?, folder?)),
     };
-    (plugin, note)
+    let backends = settings.backends.unwrap_or(Backends::all());
+    let (compiler, reason) = choose(backends, newer, cards);
+    settings.dx12_shader_compiler = compiler;
+    let took = started.elapsed().as_millis();
+    let note = format!("Compiler for Direct3D 12: {reason}; chosen in {took} ms");
+    (settings, Some(note))
 }
 
 /// The compiler to use, and why. `newer` finds the newer one's file, and `cards`
