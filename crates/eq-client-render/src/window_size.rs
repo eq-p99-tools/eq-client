@@ -419,4 +419,57 @@ mod tests {
             assert!(!app.world().contains_resource::<Geometry>());
         }
     }
+
+    #[test]
+    fn only_the_frame_margin_may_extend_past_a_monitor_edge() {
+        for (corner, fits) in [
+            (IVec2::new(-16, 0), true),
+            (IVec2::new(0, -16), true),
+            (IVec2::new(836, 0), true),
+            (IVec2::new(0, 396), true),
+            (IVec2::new(-17, 0), false),
+            (IVec2::new(0, -17), false),
+            (IVec2::new(837, 0), false),
+            (IVec2::new(0, 397), false),
+        ] {
+            let folder = Folder(crate::profile_files::Scratch::new());
+            let saved = Saved {
+                size: UVec2::new(1100, 700),
+                corner: Some(corner),
+            };
+            std::fs::write(folder.0.0.join(FILE), saved.text()).unwrap();
+            let (app, id) = folder.start(1.5, false, None);
+            assert_eq!(physical(&app, id), saved.size);
+            let expected = if fits {
+                WindowPosition::At(corner)
+            } else {
+                WindowPosition::Automatic
+            };
+            assert_eq!(app.world().get::<Window>(id).unwrap().position, expected);
+        }
+    }
+
+    #[test]
+    fn the_frame_margin_does_not_wrap_on_a_wide_virtual_display() {
+        let folder = Folder(crate::profile_files::Scratch::new());
+        let saved = Saved {
+            size: UVec2::new(1100, 700),
+            corner: Some(IVec2::new(0, 5)),
+        };
+        std::fs::write(folder.0.0.join(FILE), saved.text()).unwrap();
+        let (mut app, id) = folder.start(1.5, false, None);
+        let world = app.world_mut();
+        world
+            .query::<&mut Monitor>()
+            .single_mut(world)
+            .unwrap()
+            .physical_width = u32::MAX;
+        world.get_mut::<Window>(id).unwrap().position = WindowPosition::Automatic;
+        world.write_message(WindowCreated { window: id });
+        app.update();
+        assert_eq!(
+            app.world().get::<Window>(id).unwrap().position,
+            WindowPosition::At(IVec2::new(0, 5))
+        );
+    }
 }
