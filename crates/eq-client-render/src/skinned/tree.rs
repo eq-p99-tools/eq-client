@@ -132,7 +132,10 @@ pub(super) fn draw(
         area.insert(grid);
     }
     context.owner.skin.client(&mut area);
-    area.with_children(|area| pieces(area, art, &screen.pieces, &client, context));
+    area.with_children(|area| {
+        pieces(area, art, &screen.pieces, &client, context);
+        context.owner.skin.client_controls(area, &screen.pieces);
+    });
     title_bottom
 }
 
