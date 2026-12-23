@@ -404,8 +404,8 @@ fn stairs_join_at_the_riser_limit_and_not_past_it() {
 #[test]
 fn a_ramp_joins_where_a_walker_goes_up_it_and_no_steeper() {
     // A platform ten high whose one way up is a ramp along +x: 30, 63 and 84
-    // degrees. The second is over the floor limit's 45.6, and walked all the
-    // same, as a ladder is.
+    // degrees. The second is over the floor limit's 45.6, and short enough to
+    // be walked all the same, as a ladder is.
     for (run, joins) in [(17.3, true), (5.0, true), (1.0, false)] {
         let mut triangles = floor(0.0, -40.0, 40.0);
         triangles.extend(block([0.0, 0.0, -5.0], [30.0, 10.0, 5.0]));

@@ -8,7 +8,7 @@ use super::ledges::{THINNING, outward, over, samples};
 use super::{NavMesh, Outline, Seam, cell_of};
 use crate::movement::{
     CollisionWorld, MAX_GROUNDED_STEP,
-    path::{CELL, clear_leg, walk},
+    path::{CELL, HEIGHT_REACH, clear_leg, walk},
 };
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
@@ -21,10 +21,10 @@ const TRIES: usize = 4;
 const RUNG: f32 = 0.4;
 /// The turns from the first way found that they are tried at, nearest first.
 const TURNS: [f32; 7] = [0.0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45];
-/// How near in height a floor beside the mesh's edge is to it.
-const STRIP: f32 = 1.0;
 /// This many straight ways side by side are all of a ladder's.
 const ABREAST: usize = 3;
+/// How far apart ways up between the same two pieces start.
+const ALONG: f32 = 16.0;
 /// The most places a way up is looked for from.
 const RUNGS: usize = 64;
 
@@ -50,15 +50,15 @@ pub(super) fn links(
         let fits = seam.fits(mesh);
         let pair = (mesh.island_of(seam.from), mesh.island_of(seam.to), fits);
         let starts = by_pair.entry(pair).or_default();
-        if starts.iter().all(|at| at.distance(seam.start) >= THINNING) {
+        let apart = if long(&seam) { ALONG } else { THINNING };
+        if starts.iter().all(|at| at.distance(seam.start) >= apart) {
             starts.push(seam.start);
             kept.push(seam);
         }
     }
     let (kept, lost) = over(&kept, threads, cancelled, &|&seam| {
-        let far = (seam.end - seam.start).with_y(0.0).length();
         let seam = match seam.fits(mesh) {
-            Some(fits) if far > REACH => {
+            Some(fits) if long(&seam) => {
                 centred(mesh, world, seam, sizes[usize::from(fits.tallest())])
             }
             _ => seam,
@@ -66,6 +66,11 @@ pub(super) fn links(
         vec![seam, seam.back()]
     })?;
     Some((kept, refused + lost))
+}
+
+/// Whether `seam` is one of [`ways_up`], longer than any walk over a strip.
+fn long(seam: &Seam) -> bool {
+    (seam.end - seam.start).with_y(0.0).length() > REACH
 }
 
 /// The walks from one stretch of outline to other pieces, from each of its
@@ -149,7 +154,7 @@ fn ways_up(
                     end.y - feet.y >= RUNG
                         && places[floors.len()..]
                             .iter()
-                            .all(|(at, _)| at.distance(end) >= CELL / 2.0)
+                            .all(|(at, _)| at.distance(end) >= CELL * 0.75)
                 }
             };
             let back = || {
@@ -176,6 +181,12 @@ fn ways_up(
 /// `seam`, a way up, moved to the middle one of the straight ways side by side
 /// between its two pieces, where there are any, turned as most of them go.
 fn centred(mesh: &NavMesh, world: &CollisionWorld, seam: Seam, height: f32) -> Seam {
+    // As up most hillsides.
+    if clear_leg(world, seam.start, seam.end, height)
+        && clear_leg(world, seam.end, seam.start, height)
+    {
+        return seam;
+    }
     let mut most: Vec<Seam> = Vec::new();
     for turn in TURNS {
         let ways = abreast(mesh, world, seam, Vec2::from_angle(turn), height);
@@ -245,22 +256,56 @@ fn rung_above(
     // Rays tell most floors apart from a rung before a walk does, and show
     // where between two of them it lies.
     let at = [1.0, 0.8, 1.2, 0.6].iter().find_map(|&share| {
-        // As much as the walk below rises, a step for each unit.
-        let rise = (feet.distance(far) * share).ceil() * MAX_GROUNDED_STEP;
+        // A step for each unit, and a rung's own unevenness. Walked in shorter
+        // steps the steepest hillside would pass.
+        let rise = feet.distance(far) * share * MAX_GROUNDED_STEP + RUNG;
         let over = feet.lerp(far, share) + Vec3::Y * rise;
         let down = world.ray_distance(over, Vec3::NEG_Y, rise - RUNG)?;
         Some(over - Vec3::Y * down)
     })?;
-    // Floors go on past the mesh's edge to the wall there.
-    let strip = AROUND.iter().any(|&(x, z)| {
-        let beside = at + Vec3::new(x, 0.0, z);
-        mesh.locate(beside)
-            .is_some_and(|(polygon, y)| mesh.island_of(polygon) == on && (y - at.y).abs() <= STRIP)
+    let over = |at: Vec3| mesh.floor_among(at, |polygon| mesh.island_of(polygon) == on);
+    // The mesh lies off curved ground by several units, so floor it covers can
+    // look like none of it, but for the one floor there is.
+    let covered = over(at).is_some_and(|y| {
+        let down = at.y - y;
+        down.abs() <= HEIGHT_REACH
+            && world
+                .ray_distance(at - Vec3::Y * RUNG, Vec3::NEG_Y, down.max(0.0) + 1.0)
+                .is_none()
     });
-    if strip {
+    // A floor goes on past the mesh's edge to the wall there, as steep as any
+    // the mesh keeps.
+    let strip = || {
+        AROUND.iter().any(|&(x, z)| {
+            let far = Vec2::new(x, z).length();
+            over(at + Vec3::new(x, 0.0, z))
+                .is_some_and(|y| (y - at.y).abs() <= far * MAX_GROUNDED_STEP)
+        })
+    };
+    if covered || strip() || hillside(world, at) {
         return None;
     }
-    walk(world, feet, Vec2::new(at.x, at.z), height).filter(|end| end.y - feet.y >= RUNG)
+    walk(world, feet, Vec2::new(at.x, at.z), height)
+        .filter(|end| end.y - feet.y >= RUNG && (end.y - at.y).abs() <= 1.0)
+}
+
+/// Whether the ground at `at` is one even slope steeper than the mesh keeps, as
+/// a canyon's wall is: nothing to climb, though a walk slantwise might.
+fn hillside(world: &CollisionWorld, at: Vec3) -> bool {
+    const ASIDE: f32 = 0.3;
+    let height = |x: f32, z: f32| {
+        world
+            .ray_distance(at + Vec3::new(x, 2.0, z), Vec3::NEG_Y, 4.0)
+            .map(|down| 2.0 - down)
+    };
+    // How steep it is along one axis, where it is even.
+    let along = |x: f32, z: f32| {
+        let (fore, aft) = (height(x, z)?, height(-x, -z)?);
+        ((fore + aft).abs() < 0.25).then_some((fore - aft) / (2.0 * ASIDE))
+    };
+    along(ASIDE, 0.0)
+        .zip(along(0.0, ASIDE))
+        .is_some_and(|(x, z)| x.hypot(z) > 0.95 * MAX_GROUNDED_STEP)
 }
 
 /// A step's directions on the grid.
