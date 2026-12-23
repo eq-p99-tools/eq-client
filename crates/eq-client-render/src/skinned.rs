@@ -1370,8 +1370,9 @@ pub(crate) fn words_with(
         return;
     };
     if area.height >= 30.0 && area.width < area.height * 1.5 {
-        // The words wrap, and stand in the middle of the button's height
-        // (0x5bb604; format 0x30, read 12-23).
+        // The words wrap over the button, centred across it (0x5bb604; format
+        // 0x30, whose bit 0x10 is read as that). That they also stand in the
+        // middle of its height is inferred from the other bit, 0x20.
         inner
             .spawn((
                 Node {
