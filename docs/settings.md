@@ -53,8 +53,10 @@ There is no shared-history fallback or import from another settings directory.
 Only a connected, living character in a ready matching zone scene updates its
 record. Movement writes are coalesced to once a second, with the latest observed
 position saved on camp or zoning; an abrupt stop can lose the most recent second.
-`last-played.txt` there names the record of the character last played, whose
-look and place the live scene behind the login screen uses.
+`last-played.txt` there names the records of the characters last played, one for
+each login profile and world, the latest first. The live scene behind the login
+screen uses the look and place of the latest, and character selection starts on
+the one for its login profile and world.
 Malformed, unsupported-version or out-of-bounds records use the curated preview.
 Delete this directory to clear the preview history. Old settings without it need
 no migration.
@@ -707,7 +709,7 @@ Always-on improvements:
 | Keep Hotbar Items to Their Item | Prevents activating a replacement item in an old slot |
 | Show Buff Time Left | Displays estimated remaining duration |
 | Show Weapon Ratio | Displays damage divided by delay |
-| Open Windows Apart | Avoids overlap in the initial layout |
+| Open Windows Apart | Windows you have not moved avoid overlap in the initial layout; the merchant, bank, give, trade and loot windows open beside the inventory, which the original lets them cover |
 
 The legacy `map_where_off` key is accepted for file compatibility but cannot
 turn maps off.
