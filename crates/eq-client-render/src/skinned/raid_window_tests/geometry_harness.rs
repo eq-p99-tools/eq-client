@@ -61,7 +61,7 @@ pub(super) fn app(
     app.add_systems(
         Update,
         (
-            (crate::windows::toggle, frames, apply, tabs)
+            (crate::windows::toggle, items::frames, apply, tabs)
                 .chain()
                 .before(crate::Slot::Buttons),
             crate::raid::buttons.in_set(crate::Slot::Buttons),

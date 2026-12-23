@@ -116,7 +116,7 @@ pub(super) fn mode_label(labels: &[String], mode: eq_client_core::filters::Filte
 }
 
 /// Preserve authored widgets and append the missing rows below them.
-pub(super) fn pages(pages: &[Page], owner: WindowId, page_width: f32) -> Cow<'_, [Page]> {
+pub(crate) fn pages(pages: &[Page], owner: WindowId, page_width: f32) -> Cow<'_, [Page]> {
     if owner != WindowId::Options || pages.is_empty() || pages.iter().any(|page| page.name == PAGE)
     {
         return Cow::Borrowed(pages);
@@ -262,11 +262,11 @@ fn placed(pages: &[Page], rows: Vec<(String, Element)>) -> Vec<Page> {
 }
 
 /// The generated page's full height, for its scrolling viewport.
-pub(super) fn content_height(page: &Page) -> Option<f32> {
+pub(crate) fn content_height(page: &Page) -> Option<f32> {
     (page.name == PAGE).then(|| {
         page.pieces
             .iter()
-            .filter_map(|(_, element)| super::tree::placed_area(element))
+            .filter_map(|(_, element)| crate::skinned::tree::placed_area(element))
             .map(|area| area.y + area.height)
             .fold(0.0, f32::max)
             + MARGIN

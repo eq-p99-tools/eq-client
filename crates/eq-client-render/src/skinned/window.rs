@@ -230,6 +230,17 @@ pub(crate) trait SkinWindow: Send + Sync {
     /// Gives the page of a tab box what the window keeps for it.
     fn page(&self, _page: &eq_client_assets::sidl::Page, _viewport: &mut EntityCommands<'_>) {}
 
+    /// Where the client's own controls begin on a page it adds to.
+    fn page_additions(&self, _page: &eq_client_assets::sidl::Page) -> Option<usize> {
+        None
+    }
+
+    /// The height of a page the client makes or adds to, for its scroll
+    /// range.
+    fn page_height(&self, _page: &eq_client_assets::sidl::Page) -> Option<f32> {
+        None
+    }
+
     /// How the player resizes the window, where they may.
     fn resizing(&self) -> Option<Resizing> {
         None
@@ -295,6 +306,28 @@ pub(crate) trait SkinWindow: Send + Sync {
     /// labels too.
     fn follows_size(&self) -> bool {
         false
+    }
+
+    /// How many places the container the window shows has.
+    fn places(&self, _owner: WindowId, _world: &eq_client_core::world::ClientWorld) -> Option<u8> {
+        None
+    }
+
+    /// The skin's screen fitted to a container of this many places, where
+    /// that changes its size.
+    fn fitted(&self, _screen: &sidl::Screen, _places: u8) -> Option<sidl::Screen> {
+        None
+    }
+
+    /// Draws the places its skin leaves out, and grows the frame for them.
+    fn adds_places(
+        &self,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _art: &mut crate::sheets::Art,
+        _owner: Owner,
+        _screen: &sidl::Screen,
+        _frame: &mut Node,
+    ) {
     }
 
     /// Which of its two forms the window takes now, for one drawn anew as the
@@ -468,20 +501,32 @@ pub(crate) struct TabRules {
     pub(crate) named: bool,
 }
 
-/// Every window's module, as the app lists them.
+/// Draws one of a window's item slots.
+pub(crate) type DrawSlot =
+    fn(&mut ChildSpawnerCommands, &mut crate::sheets::Art, &sidl::InvSlot, &Area, Owner);
+
+/// Every window's module, and what draws their item slots, as the app lists
+/// them.
 #[derive(Resource, Clone, Copy)]
-pub(crate) struct Skins(fn(WindowId) -> &'static dyn SkinWindow);
+pub(crate) struct Skins {
+    windows: fn(WindowId) -> &'static dyn SkinWindow,
+    slots: DrawSlot,
+}
 
 impl Skins {
-    pub(crate) const fn new(windows: fn(WindowId) -> &'static dyn SkinWindow) -> Self {
-        Self(windows)
+    pub(crate) const fn new(
+        windows: fn(WindowId) -> &'static dyn SkinWindow,
+        slots: DrawSlot,
+    ) -> Self {
+        Self { windows, slots }
     }
 
     /// The window with what its module says of its skin.
     pub(crate) fn owner(self, id: WindowId) -> Owner {
         Owner {
             id,
-            skin: (self.0)(id),
+            skin: (self.windows)(id),
+            slots: self.slots,
         }
     }
 }
@@ -491,6 +536,7 @@ impl Skins {
 pub(crate) struct Owner {
     pub(crate) id: WindowId,
     pub(crate) skin: &'static dyn SkinWindow,
+    pub(crate) slots: DrawSlot,
 }
 
 /// A window that binds nothing of its own.
@@ -714,7 +760,7 @@ impl Bound {
     }
 
     /// Gives the drawn button its components.
-    pub(super) fn attach(&self, drawn: &mut EntityCommands, site: &Site) {
+    pub(crate) fn attach(&self, drawn: &mut EntityCommands, site: &Site) {
         (self.attach)(drawn, site);
     }
 

@@ -421,7 +421,7 @@ pub(crate) fn toggle(
 
 /// Hides the HUD windows the player hid, such as the hotbar, and shows them
 /// again; a floating one has no frame while hidden (see
-/// [`crate::skinned::frames`]).
+/// [`crate::item_slots::frames`]).
 pub(crate) fn hide(
     shown: Res<Shown>,
     mut frames: Query<(&WindowId, &mut Node), With<super::Frame>>,

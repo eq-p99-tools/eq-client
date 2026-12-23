@@ -3,29 +3,16 @@
 //! FPS, Mouselook Sensitivity and Sound Volume sliders, its key list with the filter above
 //! it, and the quantity window's slider and number box. A control the client
 //! keeps nothing for is drawn greyed out, as its buttons are.
-use super::{Area, KeyFilter, Owner, at, border, picture, to_f32};
+use super::{Area, Owner, at, border, picture, to_f32};
 use crate::controls_base::{Button, Interaction};
-use crate::keys::{Chord, KeyGroup, KeyMap};
 use crate::options::OptionsState;
 use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::RelativeCursorPosition};
 use eq_client_assets::sidl::{Listbox, Slider};
 use eq_client_core::options::Level;
 
-/// The quality-of-life page's interface scale slider and the label that shows its
-/// value, cut from the skin's own.
-pub(super) const UI_SCALE_SLIDER: &str = "EQC_QoL_UiScaleSlider";
-pub(super) const UI_SCALE_VALUE: &str = "EQC_QoL_UiScaleValueLabel";
-pub(super) const RUN_SPEED_SLIDER: &str = "EQC_QoL_RunSpeedSlider";
-pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
-
-/// The Keyboard page's list of key assignments, and the drop-down that
-/// filters it.
-pub(super) const KEY_LIST: &str = "OKP_KeyboardAssignmentList";
-pub(super) const KEY_FILTER: &str = "OKP_KeyboardFilterCombobox";
-
 /// How tall a list's heading and each of its rows are.
-const ROW_HEIGHT: f32 = 15.0;
+pub(crate) const ROW_HEIGHT: f32 = 15.0;
 
 /// What a skin's slider sets, as its window says.
 pub(crate) enum Sets {
@@ -280,10 +267,15 @@ type SliderInputs<'w, 's> = Query<
         &'static Interaction,
         &'static mut SkinSlider,
         &'static RelativeCursorPosition,
-        Has<super::color_picker::ScriptChannel>,
+        Has<OnlyScripted>,
         Has<crate::tooltip::ScriptPressed>,
     ),
 >;
+
+/// A slider only a script's pointer sets, as one drawn over by a control of
+/// the window's own.
+#[derive(Component, Clone, Copy, Default)]
+pub(crate) struct OnlyScripted;
 
 /// Sets a slider's setting from where the pointer presses or drags it.
 ///
@@ -394,27 +386,6 @@ pub(crate) fn show_sliders(
         let words = level.words(shown(*level));
         if text.0 != words {
             text.0 = words;
-        }
-    }
-}
-
-/// The key list's rows, which follow the key filter.
-#[derive(Component, Clone, Debug)]
-pub(crate) struct KeyRows {
-    /// Each column's width, from the left.
-    columns: Vec<f32>,
-    /// Whether the rows were filled yet.
-    filled: bool,
-    /// The key filter the rows were last filled for.
-    filter: Option<String>,
-}
-
-impl KeyRows {
-    pub(super) const fn new(columns: Vec<f32>) -> Self {
-        Self {
-            columns,
-            filled: false,
-            filter: None,
         }
     }
 }
@@ -610,114 +581,28 @@ pub(crate) fn headings(
     height
 }
 
-/// Fills the key list with the keys the filter chooses, again whenever they
-/// change.
-pub(crate) fn fill_keys(
-    mut commands: Commands,
-    filter: Res<KeyFilter>,
-    keys: Res<KeyMap>,
-    bindings: Res<crate::keys::bindings::Bindings>,
-    messages: Option<Res<crate::hud::messages::Messages>>,
-    mut lists: Query<(Entity, &mut KeyRows, Option<&Children>)>,
-) {
-    for (entity, mut rows, children) in &mut lists {
-        let wanted = filter.0.clone();
-        if rows.filled && rows.filter == wanted && !keys.is_changed() && !bindings.is_changed() {
-            continue;
-        }
-        if let Some(children) = children {
-            for child in children {
-                commands.entity(*child).despawn();
-            }
-        }
-        let group = wanted.as_deref().and_then(KeyGroup::named);
-        for (act, chords) in keys.assignments() {
-            if group.is_some_and(|group| act.group() != group) {
-                continue;
-            }
-            let cells = [
-                act.command_label(messages.as_deref()),
-                chords[0].map(Chord::label).unwrap_or_default(),
-                chords[1].map(Chord::label).unwrap_or_default(),
-            ];
-            let row = commands
-                .spawn((
-                    Node {
-                        height: px(ROW_HEIGHT),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    ChildOf(entity),
-                ))
-                .id();
-            for (column, (mut words, width)) in cells.into_iter().zip(&rows.columns).enumerate() {
-                let assignment = crate::keys::bindings::Assignment {
-                    act,
-                    slot: column.saturating_sub(1),
-                };
-                if column > 0 && bindings.active == Some(assignment) {
-                    "Press key...".clone_into(&mut words);
-                }
-                let mut cell = commands.spawn((
-                    crate::list_cells::cell(words, theme::INK_BRIGHT, *width, ()),
-                    ChildOf(row),
-                ));
-                if column > 0 {
-                    cell.insert((
-                        Button,
-                        assignment,
-                        crate::tooltip::Tooltip(
-                            "Click to assign a key. Escape cancels; Delete clears.".to_owned(),
-                        ),
-                    ));
-                }
-            }
-        }
-        rows.filled = true;
-        rows.filter = wanted;
-    }
-}
-
-impl KeyGroup {
-    /// The group a key filter's choice names; None for "All" and for a
-    /// name the client has no group for.
-    fn named(choice: &str) -> Option<Self> {
-        Some(match choice {
-            "Movement" => Self::Movement,
-            "Commands" => Self::Commands,
-            "Spell casting" => Self::SpellCasting,
-            "Target" => Self::Target,
-            "Camera" => Self::Camera,
-            "Chat" => Self::Chat,
-            "UI" => Self::Ui,
-            "Hotbar 1" => Self::Hotbar(1),
-            "Hotbar 2" => Self::Hotbar(2),
-            "Hotbar 3" => Self::Hotbar(3),
-            "Hotbar 4" => Self::Hotbar(4),
-            _ => return None,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
 /// The setting a slider sets, as its window says, for tests.
 #[cfg(test)]
-pub(super) fn slider_level(id: Option<&str>, owner: crate::windows::WindowId) -> Option<Level> {
+pub(crate) fn slider_level(id: Option<&str>, owner: crate::windows::WindowId) -> Option<Level> {
     let sets = crate::window_skins::owner(owner).skin.slider(id?, owner)?;
     sets.level()
 }
 
 /// What a label shows of a slider or setting, as its window says, for tests.
 #[cfg(test)]
-pub(super) fn value_label(name: &str, owner: crate::windows::WindowId) -> Option<ValueLabel> {
+pub(crate) fn value_label(name: &str, owner: crate::windows::WindowId) -> Option<ValueLabel> {
     crate::window_skins::owner(owner).skin.value_label(name)
 }
 
 /// The option a drop-down chooses, as its window says, for tests.
 #[cfg(test)]
-fn choosing(id: Option<&str>, owner: crate::windows::WindowId) -> Option<super::OptionChoice> {
+fn choosing(
+    id: Option<&str>,
+    owner: crate::windows::WindowId,
+) -> Option<crate::options_windows::OptionChoice> {
     let chooses = crate::window_skins::owner(owner)
         .skin
         .drop_down(id?, owner)?;

@@ -1,7 +1,12 @@
 //! Installation-wide pack preferences on the Options window's General page.
 //! Save changes the next start. Apply changes only graphics for this run.
-use super::{Bound, Labelled, extensions};
-use crate::{ViewerSettings, clicks::Clicks, packs::Selection};
+use super::extensions;
+use crate::{
+    ViewerSettings,
+    clicks::Clicks,
+    packs::Selection,
+    skinned::{Bound, Labelled},
+};
 use bevy::prelude::*;
 use eq_client_assets::{
     pack_paths::PackKind,

@@ -15,7 +15,7 @@ fn area(x: f32, y: f32, width: f32, height: f32) -> Area {
 
 /// Invented skin geometry, including anchors which a transplanted control
 /// must replace. No installed skin or captured artwork is included.
-pub(in crate::skinned) fn source() -> Page {
+pub(crate) fn source() -> Page {
     let anchors = Some(Anchors {
         left: Anchor::End(50.0),
         right: Anchor::End(5.0),
@@ -76,7 +76,7 @@ pub(in crate::skinned) fn source() -> Page {
     }
 }
 
-pub(in crate::skinned) fn page_frame() -> FrameLook {
+pub(crate) fn page_frame() -> FrameLook {
     let piece = |width, height| {
         Some(Piece {
             texture: "synthetic-missing-frame.tga".into(),
@@ -258,11 +258,11 @@ fn check_section_sliders(page: &Page, ordinary: &Label, warning: &Label, map: &L
         assert_eq!(slider.id.as_deref(), Some(slider_id.as_str()));
         assert_eq!(level.key(), key);
         assert_eq!(
-            controls::slider_level(slider.id.as_deref(), WindowId::Options),
+            crate::skinned::controls::slider_level(slider.id.as_deref(), WindowId::Options),
             Some(level)
         );
         assert!(
-            matches!(controls::value_label(&value_id, WindowId::Options), Some(controls::ValueLabel::Shows(bound)) if bound == level)
+            matches!(crate::skinned::controls::value_label(&value_id, WindowId::Options), Some(crate::skinned::ValueLabel::Shows(bound)) if bound == level)
         );
         assert!(
             slider.area.y >= caption.area.y + caption.area.height
@@ -384,10 +384,10 @@ fn wrapped_slider_values_extend_the_sections_and_scroll_extent() {
     );
     let page = made.last().unwrap();
     let warning = label(page, "EQC_QoL_UnsafeCaption");
-    let scale = slider(page, controls::UI_SCALE_SLIDER).area;
-    let scale_value = label(page, controls::UI_SCALE_VALUE).area;
-    let speed = slider(page, controls::RUN_SPEED_SLIDER).area;
-    let speed_value = label(page, controls::RUN_SPEED_VALUE).area;
+    let scale = slider(page, UI_SCALE_SLIDER).area;
+    let scale_value = label(page, UI_SCALE_VALUE).area;
+    let speed = slider(page, RUN_SPEED_SLIDER).area;
+    let speed_value = label(page, RUN_SPEED_VALUE).area;
     assert!((scale.width - warning.area.width).abs() < f32::EPSILON);
     assert!((speed.width - warning.area.width).abs() < f32::EPSILON);
     assert!(scale_value.y > scale.y + scale.height);

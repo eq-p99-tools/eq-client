@@ -1424,7 +1424,14 @@ type Observed<'w, 's> = (
         Option<Res<'w, crate::report_windows::ReportWindows>>,
         Option<Res<'w, crate::select_preview::Preview>>,
         crate::skills::ListInputs<'w>,
-        Query<'w, 's, (&'static crate::skinned::pack_options::Line, &'static Text)>,
+        Query<
+            'w,
+            's,
+            (
+                &'static crate::options_windows::pack_options::Line,
+                &'static Text,
+            ),
+        >,
         Option<Res<'w, super::doors::Models>>,
         Option<ResMut<'w, crate::zone_ways::ZoneWays>>,
     ),

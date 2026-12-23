@@ -7,22 +7,21 @@
 use crate::controls_base::{Button, Interaction};
 #[cfg(test)]
 mod aa_tests;
-mod extensions;
-mod filters;
 #[cfg(test)]
 mod hotbar_drag_tests;
-mod option_choices;
-pub(crate) mod option_lists;
-mod qol;
 #[cfg(test)]
 mod raid_window_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod toolkit_rule_tests;
-mod tree;
+pub(crate) mod tree;
 #[cfg(test)]
-use qol::pages as with_qol_page;
+use crate::{
+    bazaar::fit as bazaar_fit,
+    item_slots as items,
+    options_windows::{bindings, extensions, qol, qol::pages as with_qol_page},
+};
 use tree::draw;
 #[cfg(test)]
 use tree::text_box;
@@ -31,36 +30,16 @@ use tree::text_box;
 #[derive(Component)]
 pub(crate) struct HpFillTint(pub(crate) u32, pub(crate) Color);
 
-pub(crate) mod actions_main;
-mod bindings;
 mod window;
-/// Marks the area a resizable search window's pieces lie in.
-pub(crate) fn bazaar_client(area: &mut EntityCommands<'_>) {
-    area.insert(bazaar_fit::Client);
-}
-
-pub(crate) use bazaar_fit::minimum_height as bazaar_minimum_height;
-
 pub(crate) use window::{
     Bound, Labelled, Listed, Look, Owner, Place, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
 };
-mod buttons;
-pub(crate) mod color_picker;
-mod colors;
-mod controls;
-mod drop_downs;
-mod fit;
-mod frame;
-pub(crate) mod gem;
-mod items;
-pub(crate) mod options_window;
-pub(crate) mod pack_options;
-pub(crate) mod pack_refresh;
-#[cfg(test)]
-pub(crate) use items::testing_loot_slot;
-mod bazaar_fit;
 #[cfg(test)]
 mod bazaar_tests;
+mod buttons;
+pub(crate) mod controls;
+mod drop_downs;
+pub(crate) mod frame;
 pub(crate) mod looks;
 #[cfg(test)]
 mod merchant_grid_tests;
@@ -77,39 +56,32 @@ pub(crate) mod task_offer_tests;
 #[cfg(test)]
 mod trade_accept_tests;
 pub(crate) use reflow::update as reflow_layout;
-mod pixel_edges;
+pub(crate) mod pixel_edges;
 /// The laid-out frames are fitted to whole pixels and to their pictures.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Fitted;
 pub(crate) fn register_border_pixels(app: &mut App) {
     app.configure_sets(PostUpdate, Fitted.after(bevy::ui::UiSystems::Layout));
     pixel_edges::register(app);
-    bazaar_fit::register(app);
 }
 #[cfg(test)]
-mod perimeter_tests;
+pub(crate) mod perimeter_tests;
 pub(crate) mod scrollbar;
 
 use buttons::EmptyFace;
 pub(crate) use buttons::{DrawsItself, SkinButton, Standing, Stands, buttons, stand};
 pub(crate) use controls::{
-    Sets, SkinSlider, Slid, ValueLabel, fill_keys, headings, show_sliders, slide,
+    OnlyScripted, ROW_HEIGHT as LIST_ROW_HEIGHT, Sets, SkinSlider, Slid, ValueLabel, headings,
+    show_sliders, slide,
 };
 pub(crate) use drop_downs::{
     Choice, Chooses, DropDown, DropDownChoice, choice, drop_downs, light_choices, open_lists,
     plain as plain_drop_down, show_choices,
 };
 pub(crate) use frame::Insets;
-pub(crate) use option_choices::{KeyFilter, OptionChoice};
 pub(crate) use reflow::Geometry;
 
-pub(crate) use items::{
-    BagSkin, Closes, Content as SlotContent, TheirSlot, close, contents, draw as draw_item, frames,
-    loot, loot_slot, theirs, toggle_bag,
-};
-
 use super::windows::WindowId;
-use crate::chat::commands::{Handled, Line, Runner, SlashCommands};
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_assets::{
@@ -123,7 +95,6 @@ use eq_client_core::{
     money::{Coin, CoinPlace},
     qol::Fix,
 };
-use eq_client_state::{ask, asks::Asks};
 use std::collections::HashMap;
 
 /// The skin's file for a window the client draws from the skin, and the
@@ -619,7 +590,7 @@ pub(crate) fn apply(
         );
         let places = online
             .as_deref()
-            .and_then(|online| fit::places(online.world(), *id));
+            .and_then(|online| owner.skin.places(*id, online.world()));
         let form = owner
             .skin
             .form(online.as_deref().map(crate::online::OnlineState::world));
@@ -659,7 +630,7 @@ pub(crate) fn apply(
         let Some(screen) = screen else {
             continue;
         };
-        let fitted = places.and_then(|places| fit::fitted(screen, places));
+        let fitted = places.and_then(|places| owner.skin.fitted(screen, places));
         let screen = fitted.as_ref().unwrap_or(screen);
         let mut effective = effective_screen(screen, owner, form);
         // Retain the authored frame/list while offering only received roster
@@ -738,7 +709,7 @@ fn draw_contents(
     }
     commands.entity(frame).with_children(|window| {
         title_bottom = draw(window, screen, art, context);
-        fit::bag_footer(window, art, owner, screen, node);
+        owner.skin.adds_places(window, art, owner, screen, node);
         draw_frame_controls(window, frame, owner, screen, resizable);
     });
     art.draw_in(None);
@@ -1196,38 +1167,6 @@ pub(crate) fn frame_tab(
     });
 }
 
-/// A `/filter`, waiting for [`open_filters`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FilterPage;
-ask!(FilterPage, Replaces, Taken, AnyWorld);
-
-/// `/filter`, which reads no words and sends nothing (eqgame.exe 0x46a245,
-/// read R49-2a).
-pub(crate) fn command_line(line: &mut Line) -> Option<Handled> {
-    line.words("filter").map(|_| line.ask(FilterPage))
-}
-
-/// Shows the Options window on its Filters page when `/filter` asks, as the
-/// original's `/filter` shows the window and chooses its filter page
-/// (eqgame.exe 0x46a245).
-pub(crate) fn open_filters(
-    mut asks: ResMut<Asks>,
-    (mut shown, mut stack): (ResMut<crate::windows::Shown>, ResMut<crate::windows::Stack>),
-    mut chosen: ResMut<Tabs>,
-    pages: Query<&SkinPage, With<filters::FiltersPage>>,
-) {
-    if asks.take::<FilterPage>().is_none() {
-        return;
-    }
-    shown.open(WindowId::Options);
-    stack.raise(WindowId::Options);
-    for SkinPage(tab) in &pages {
-        chosen
-            .0
-            .insert((tab.window, tab.tab_box.clone()), tab.index);
-    }
-}
-
 /// Shows the page each tabbed window has chosen, and its tab lit; a clicked
 /// tab chooses its page.
 pub(crate) fn tabs(
@@ -1287,7 +1226,7 @@ fn gem_label(kind: u32) -> Option<u8> {
 
 /// A skin's button: what the client does with it, or greyed out where it
 /// does nothing yet.
-fn button(
+pub(crate) fn button(
     window: &mut ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
     button: &eq_client_assets::sidl::Button,
@@ -1433,9 +1372,33 @@ pub(crate) fn words_with(
     }
 }
 
+/// A button that closes its window, as each window's Done button does.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct Closes(pub(crate) WindowId);
+
+/// Closes a window when its Done button or close box is clicked, and a bag
+/// or the bank when Escape finds it in front; one something else opens, such
+/// as the pet window, is hidden instead.
+pub(crate) fn close(
+    mut shown: ResMut<super::windows::Shown>,
+    escape: Res<crate::escape::Escape>,
+    buttons: crate::clicks::Clicks<Closes>,
+) {
+    for Closes(window) in buttons.iter() {
+        shown.dismiss(*window);
+    }
+    // Closing the give or trade window cancels the exchange; see
+    // `give::window`.
+    if let crate::escape::Escape::Close(id) = *escape
+        && id.closes_here()
+    {
+        shown.dismiss(id);
+    }
+}
+
 /// A button that closes its window, as any Done does.
 pub(crate) fn closes(owner: WindowId) -> Bound {
-    Bound::makes("Closes", move || items::Closes(owner))
+    Bound::makes("Closes", move || Closes(owner))
 }
 
 /// A button that opens and closes a window, greyed where the session lacks
@@ -1566,62 +1529,6 @@ fn attack_stands(world: &World, _button: Entity) -> Standing {
 /// A skin button that runs a game slash command.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct SlashButton(pub(crate) &'static str);
-
-/// Runs a clicked slash button's command, as typing it would; a refusal
-/// shows in chat.
-pub(crate) fn slash(
-    mut online: ResMut<super::online::OnlineState>,
-    outbox: ResMut<crate::outbox::Outbox>,
-    (mut chat, mut asks, commands): (
-        ResMut<super::chat::ChatState>,
-        ResMut<Asks>,
-        Res<SlashCommands>,
-    ),
-    (buttons, actions): (
-        crate::clicks::Clicks<SlashButton>,
-        crate::clicks::Clicks<actions_main::Button>,
-    ),
-    (options, mut controls): (
-        Option<Res<crate::options::OptionsState>>,
-        Option<ResMut<crate::motion::Controls>>,
-    ),
-    mut guide: Option<ResMut<crate::map::find::Guide>>,
-) {
-    let mut buttons = buttons.iter().peekable();
-    let mut actions = actions.iter().peekable();
-    if buttons.peek().is_none() && actions.peek().is_none() {
-        return;
-    }
-    let qol = options
-        .as_ref()
-        .map_or_else(Default::default, |options| options.options.qol);
-    let mut runner = Runner {
-        chat: &mut chat,
-        asks: &mut asks,
-        commands: &commands,
-        online: &mut online,
-        outbox: &outbox,
-        qol: &qol,
-    };
-    for SlashButton(command) in buttons {
-        if crate::tracking::skin::filter_bit(command).is_some()
-            && !crate::tracking::skin::Select::Sort.available(runner.online.world())
-        {
-            continue;
-        }
-        runner.button(command);
-    }
-    for action in actions {
-        if !runner.outbox.current(runner.online.world()) {
-            break;
-        }
-        actions_main::activate(
-            *action,
-            &mut runner,
-            (controls.as_deref_mut(), guide.as_deref_mut()),
-        );
-    }
-}
 
 /// The client area starts beyond the largest authored piece on each side.
 /// Transparent pixels remain part of a piece's dimensions.
@@ -1886,7 +1793,7 @@ fn title_boxes(
         match (close, closes) {
             // A window that ends something as it closes says so itself.
             (true, _) if owner.skin.close(owner.id, &mut drawn) => &mut drawn,
-            (true, true) => drawn.insert(items::Closes(owner.id)),
+            (true, true) => drawn.insert(Closes(owner.id)),
             // The client keeps this window open: its close box is one more
             // control the client does not have yet.
             (true, false) => drawn.insert((Greyed, missing())),
@@ -2575,7 +2482,7 @@ pub(crate) fn rgb([red, green, blue]: [u8; 3]) -> Color {
 }
 
 #[allow(clippy::cast_precision_loss, reason = "texture sizes are small")]
-const fn to_f32(value: u32) -> f32 {
+pub(crate) const fn to_f32(value: u32) -> f32 {
     value as f32
 }
 

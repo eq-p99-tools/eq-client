@@ -1,5 +1,8 @@
 use super::*;
-use crate::skinned::OptionChoice;
+use crate::options_windows::{
+    OptionChoice,
+    key_rows::{self, KEY_FILTER, KEY_LIST},
+};
 use crate::windows::WindowId;
 use eq_client_core::options::DisplayChoice;
 
@@ -229,52 +232,6 @@ fn the_held_interface_scale_waits_for_the_left_button() {
 }
 
 #[test]
-fn camera_key_rows_offer_editable_bindings_and_show_the_captured_key() {
-    use crate::keys::{Act, bindings};
-    let mut app = crate::testing::app();
-    app.world_mut()
-        .resource_mut::<crate::windows::Shown>()
-        .open(WindowId::Options);
-    app.world_mut().resource_mut::<KeyFilter>().0 = Some("Camera".to_owned());
-    let list = app
-        .world_mut()
-        .spawn((Node::default(), KeyRows::new(vec![180.0, 90.0, 90.0])))
-        .id();
-    app.add_systems(Update, (bindings::capture, fill_keys).chain());
-    app.update();
-    // Free Camera and its movement, the look keys, zoom and the attached views.
-    assert_eq!(app.world().get::<Children>(list).unwrap().len(), 11);
-    let world = app.world_mut();
-    let mut cells = world.query::<(Entity, &bindings::Assignment)>();
-    let (button, _) = cells
-        .iter(world)
-        .find(|(_, cell)| cell.act == Act::FreeCamera && cell.slot == 0)
-        .unwrap();
-    assert_eq!(crate::list_cells::words(world, button), "");
-    crate::clicks::testing::click(&mut app, button);
-    let world = app.world_mut();
-    assert!(
-        world
-            .query::<&Text>()
-            .iter(world)
-            .any(|text| text.0 == "Press key...")
-    );
-    world
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::F8);
-    app.update();
-    let world = app.world_mut();
-    assert!(
-        world
-            .query::<(Entity, &bindings::Assignment)>()
-            .iter(world)
-            .any(|(entity, cell)| cell.act == Act::FreeCamera
-                && cell.slot == 0
-                && crate::list_cells::words(world, entity) == "F8")
-    );
-}
-
-#[test]
 fn a_scripted_press_lands_where_the_setting_is() {
     let slider = SkinSlider {
         width: 100.0,
@@ -367,37 +324,6 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
     assert!(listed(Some("MemberList"), WindowId::Guild));
     assert!(!listed(Some("NoteList"), WindowId::Guild));
     assert!(!listed(Some("TributeList"), WindowId::Guild));
-}
-
-#[test]
-fn the_filters_names_choose_their_groups_and_all_chooses_none() {
-    assert_eq!(
-        KeyGroup::named("Spell casting"),
-        Some(KeyGroup::SpellCasting)
-    );
-    assert_eq!(KeyGroup::named("Hotbar 1"), Some(KeyGroup::Hotbar(1)));
-    assert_eq!(KeyGroup::named("All"), None);
-    // The key list keeps every act under one of the filter's groups.
-    let keys = KeyMap::default();
-    for (act, _) in keys.assignments() {
-        let group = act.group();
-        assert!(!act.command().is_empty(), "{act:?}");
-        assert!(
-            [
-                "Movement",
-                "Commands",
-                "Spell casting",
-                "Target",
-                "Camera",
-                "Chat",
-                "UI",
-                "Hotbar 1",
-            ]
-            .iter()
-            .any(|name| KeyGroup::named(name) == Some(group)),
-            "{act:?}"
-        );
-    }
 }
 
 /// Every list the client fills, by the window and the name the skin gives it.
@@ -502,4 +428,55 @@ fn the_wheel_scrolls_every_list_the_client_fills() {
             "{owner:?} {id}"
         );
     }
+}
+
+#[test]
+fn camera_key_rows_offer_editable_bindings_and_show_the_captured_key() {
+    use crate::keys::{Act, bindings};
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(WindowId::Options);
+    app.world_mut()
+        .resource_mut::<crate::options_windows::KeyFilter>()
+        .0 = Some("Camera".to_owned());
+    let list = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            key_rows::KeyRows::new(vec![180.0, 90.0, 90.0]),
+        ))
+        .id();
+    app.add_systems(Update, (bindings::capture, key_rows::fill).chain());
+    app.update();
+    // Free Camera and its movement, the look keys, zoom and the attached views.
+    assert_eq!(app.world().get::<Children>(list).unwrap().len(), 11);
+    let world = app.world_mut();
+    let mut cells = world.query::<(Entity, &bindings::Assignment)>();
+    let (button, _) = cells
+        .iter(world)
+        .find(|(_, cell)| cell.act == Act::FreeCamera && cell.slot == 0)
+        .unwrap();
+    assert_eq!(crate::list_cells::words(world, button), "");
+    crate::clicks::testing::click(&mut app, button);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.0 == "Press key...")
+    );
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::F8);
+    app.update();
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<(Entity, &bindings::Assignment)>()
+            .iter(world)
+            .any(|(entity, cell)| cell.act == Act::FreeCamera
+                && cell.slot == 0
+                && crate::list_cells::words(world, entity) == "F8")
+    );
 }

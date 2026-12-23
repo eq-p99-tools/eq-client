@@ -6,7 +6,7 @@ use crate::windows::WindowId;
 
 /// The windows of the app.
 pub(crate) const fn all() -> Skins {
-    Skins::new(skin)
+    Skins::new(skin, crate::item_slots::slot)
 }
 
 /// The module that answers for a window; one with no controls of its own
@@ -52,11 +52,11 @@ fn skin(id: WindowId) -> &'static dyn SkinWindow {
         WindowId::Bank => &crate::coins::BankSkin,
         WindowId::Give | WindowId::Trade => &crate::give::Skin,
         WindowId::LoadSkin => &crate::skin::browser::Skin,
-        WindowId::ActionsWindow => &skinned::actions_main::Skin,
-        WindowId::Bag(_) | WindowId::WorldContainer => &skinned::BagSkin,
-        WindowId::Spells => &skinned::gem::Skin,
-        WindowId::Options => &skinned::options_window::Skin,
-        WindowId::AdvancedDisplay => &skinned::options_window::AdvancedSkin,
+        WindowId::ActionsWindow => &crate::actions_window::Skin,
+        WindowId::Bag(_) | WindowId::WorldContainer => &crate::item_slots::BagSkin,
+        WindowId::Spells => &crate::spell_gems::Skin,
+        WindowId::Options => &crate::options_windows::Skin,
+        WindowId::AdvancedDisplay => &crate::options_windows::AdvancedSkin,
         WindowId::Target => &crate::target::Skin,
         WindowId::Compass => &crate::compass::Skin,
         WindowId::Note => &crate::reading::NoteSkin,

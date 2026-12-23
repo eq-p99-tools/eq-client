@@ -1,6 +1,6 @@
 //! Keep a tight authored Bazaar Query on its perimeter's physical grid.
 //! This moves complete computed subtrees before clipping, never logical layout.
-use super::super::{SkinId, pixel_edges};
+use crate::skinned::{SkinId, pixel_edges};
 use crate::windows::WindowId;
 use bevy::{ecs::system::SystemParam, prelude::*, ui::ui_surface::UiSurface};
 use std::collections::BTreeMap;

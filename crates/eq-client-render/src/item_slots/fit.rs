@@ -8,7 +8,7 @@
 //! windows is inferred from how such skins anchor their pieces, unchecked
 //! against it (recording-checklist item 6.229).
 
-use super::WindowId;
+use crate::windows::WindowId;
 use eq_client_assets::sidl::{Anchor, Element, Screen};
 use eq_client_core::{inventory::InventorySlot, world::ClientWorld};
 
@@ -102,7 +102,7 @@ pub(super) fn fitted(screen: &Screen, places: u8) -> Option<Screen> {
 pub(super) fn bag_footer(
     parent: &mut bevy::prelude::ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
-    owner: super::Owner,
+    owner: crate::skinned::Owner,
     screen: &Screen,
     node: &mut bevy::prelude::Node,
 ) {
@@ -128,7 +128,7 @@ pub(super) fn bag_footer(
             height: size,
         };
         parent.spawn((
-            super::at(x, y, size, size),
+            crate::skinned::at(x, y, size, size),
             BackgroundColor(crate::theme::WELL),
             BorderColor::all(crate::theme::EDGE),
         ));
@@ -139,7 +139,7 @@ pub(super) fn bag_footer(
             slot: Some(FIRST_PLACE + index),
             background: None,
         };
-        super::items::slot(
+        super::slot(
             parent,
             art,
             &slot,
@@ -305,7 +305,7 @@ mod tests {
         let world = app.world_mut();
         assert_eq!(
             world
-                .query::<&crate::skinned::items::SkinSlot>()
+                .query::<&crate::item_slots::SkinSlot>()
                 .iter(world)
                 .count(),
             6

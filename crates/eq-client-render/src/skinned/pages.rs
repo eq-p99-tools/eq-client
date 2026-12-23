@@ -5,7 +5,7 @@
 //!
 //! The original never has a second row: it draws equal tabs in one and cuts
 //! their names short (0x5a3c80). Keeping whole names is this client's choice.
-use super::{Owner, SkinPage, controls, extensions, frame::Insets, reflow};
+use super::{Owner, SkinPage, controls, frame::Insets, reflow, tree};
 use bevy::prelude::*;
 use eq_client_assets::{
     sidl::{Anchor, Anchors, Element},
@@ -85,7 +85,7 @@ const fn anchors(element: &Element) -> Option<Anchors> {
 /// Where a piece lies in a page this high; None for one that fills it.
 fn area(element: &Element, height: f32) -> Option<Area> {
     anchors(element).map_or_else(
-        || extensions::placed(element),
+        || tree::placed(element),
         |anchors| Some(anchors.within(0.0, height)),
     )
 }

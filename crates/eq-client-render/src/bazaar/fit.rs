@@ -1,8 +1,9 @@
 //! Inferred minimum fit for Bazaar's authored Query, without adding a footer.
-use super::{Anchor, Element, Screen, border_insets, frame, to_f32};
+use crate::skinned::{border_insets, frame, to_f32};
+use eq_client_assets::sidl::{Anchor, Element, Screen};
 
 mod alignment;
-pub(super) use alignment::{Client, register};
+pub(crate) use alignment::{Client, register};
 
 /// Keep the original size where it fits. Only the named Query can require room;
 /// parked controls and other offscreen pieces never enlarge a window. This is a

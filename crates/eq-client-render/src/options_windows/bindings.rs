@@ -65,7 +65,7 @@ pub(super) fn option_checkbox(id: &str) -> Option<eq_client_core::options::Toggl
 const QOL_CHECKBOX: &str = "EQC_QoL_";
 
 /// The screen ID of a quality-of-life setting's checkbox.
-pub(super) fn qol_checkbox_id(fix: eq_client_core::qol::Fix) -> String {
+pub(crate) fn qol_checkbox_id(fix: eq_client_core::qol::Fix) -> String {
     format!("{QOL_CHECKBOX}{}", fix.key())
 }
 

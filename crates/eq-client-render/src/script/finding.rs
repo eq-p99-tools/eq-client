@@ -300,7 +300,7 @@ pub(super) fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> O
             ClickTarget::Filter(category) => filter.is_some_and(|button| button.0 == category),
             ClickTarget::Slider(name, _) => slider.is_some_and(|slider| slides(name, slider)),
             ClickTarget::KeyFilter => drop_down.is_some_and(|drop_down| {
-                drop_down.chooses() == Some(&crate::skinned::OptionChoice::KeyFilter)
+                drop_down.chooses() == Some(&crate::options_windows::OptionChoice::KeyFilter)
             }),
             ClickTarget::BugType => drop_down.is_some_and(|drop_down| {
                 drop_down

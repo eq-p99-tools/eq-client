@@ -1,8 +1,14 @@
 //! Actions main-page buttons. Titanium's installed alternatives occupy the
 //! same slots and are selected before painting or accepting a click.
-use crate::{chat::commands::Runner, map::find::Guide, motion::Controls, online::OnlineState};
+use crate::{
+    chat::commands::{Runner, SlashCommands},
+    map::find::Guide,
+    motion::Controls,
+    online::OnlineState,
+};
 use bevy::prelude::*;
 use eq_client_core::{Capability, SpawnKind, world::ClientWorld};
+use eq_client_state::asks::Asks;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[require(crate::skinned::Stands(action_stands))]
@@ -31,7 +37,7 @@ fn action_stands(world: &World, button: Entity) -> crate::skinned::Standing {
 }
 
 impl Button {
-    pub(super) fn shown(self, world: &ClientWorld, walking: bool, finding: bool) -> bool {
+    fn shown(self, world: &ClientWorld, walking: bool, finding: bool) -> bool {
         let invited = world.group_invitation().is_some();
         match self {
             Self::Invite => !invited,
@@ -43,12 +49,7 @@ impl Button {
         }
     }
 
-    pub(super) fn enabled(
-        self,
-        world: &ClientWorld,
-        controls: Option<&Controls>,
-        finding: bool,
-    ) -> bool {
+    fn enabled(self, world: &ClientWorld, controls: Option<&Controls>, finding: bool) -> bool {
         if !world.in_world()
             || !self.shown(world, controls.is_some_and(|c| c.choices.walking), finding)
         {
@@ -89,7 +90,7 @@ fn invites_target(world: &ClientWorld) -> bool {
             .is_none_or(|group| world.leads_group() && group.members.len() < 5)
 }
 
-pub(super) fn activate(
+fn activate(
     button: Button,
     runner: &mut Runner,
     (controls, guide): (Option<&mut Controls>, Option<&mut Guide>),
@@ -119,6 +120,47 @@ pub(super) fn activate(
     }
 }
 
+/// Does what a clicked button says, while the session takes it.
+pub(crate) fn press(
+    mut online: ResMut<OnlineState>,
+    outbox: ResMut<crate::outbox::Outbox>,
+    (mut chat, mut asks, commands): (
+        ResMut<crate::chat::ChatState>,
+        ResMut<Asks>,
+        Res<SlashCommands>,
+    ),
+    actions: crate::clicks::Clicks<Button>,
+    (options, mut controls): (
+        Option<Res<crate::options::OptionsState>>,
+        Option<ResMut<Controls>>,
+    ),
+    mut guide: Option<ResMut<Guide>>,
+) {
+    let mut actions = actions.iter().peekable();
+    if actions.peek().is_none() {
+        return;
+    }
+    let qol = options.map_or_else(Default::default, |options| options.options.qol);
+    let mut runner = Runner {
+        chat: &mut chat,
+        asks: &mut asks,
+        commands: &commands,
+        online: &mut online,
+        outbox: &outbox,
+        qol: &qol,
+    };
+    for action in actions {
+        if !runner.outbox.current(runner.online.world()) {
+            break;
+        }
+        activate(
+            *action,
+            &mut runner,
+            (controls.as_deref_mut(), guide.as_deref_mut()),
+        );
+    }
+}
+
 /// Apply visibility to the authored alternatives, including transparent
 /// skins. Disabled art is selected by the ordinary skin buttons system.
 pub(crate) fn show(
@@ -128,7 +170,7 @@ pub(crate) fn show(
     // skin owns their visibility. The Actions window's main closure below
     // creates hidden buttons that rely on this system to reveal them.
     // Giving those buttons a Shows twin would skip their checks here.
-    mut buttons: Query<(&Button, &mut Visibility), Without<super::Shows>>,
+    mut buttons: Query<(&Button, &mut Visibility), Without<crate::skinned::Shows>>,
 ) {
     let walking = controls.is_some_and(|controls| controls.choices.walking);
     let finding = guide.as_deref().is_some_and(Guide::active);

@@ -43,6 +43,7 @@ fn resize_app(
     layout(&mut app);
     // The production pass that keeps the skin's boxes on whole pixels.
     register_border_pixels(&mut app);
+    crate::bazaar::fit::register(&mut app);
     app.insert_resource(UiScale(scale));
     // The window's place is worked out at the chosen scale, as in the client:
     // it then opens with room on its right for the drag.

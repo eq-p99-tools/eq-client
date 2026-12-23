@@ -645,7 +645,7 @@ fn right_click(
         return;
     }
     if item.bag_slots > 0 {
-        crate::skinned::toggle_bag(shown, slot);
+        crate::item_slots::toggle_bag(shown, slot);
     } else if item.book.is_some() {
         // Outbox owns posting refusals and shows them in chat. A successful
         // post opens nothing; the book or note waits for the server's text.

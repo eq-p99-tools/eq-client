@@ -1,5 +1,6 @@
 //! Append client-only controls after authored content, respecting authored IDs anywhere in the skin.
-use super::{bindings::qol_checkbox, controls};
+use super::{bindings::qol_checkbox, qol};
+use crate::skinned::tree::pieces_bottom;
 use eq_client_assets::{
     sidl::{Align, Element, Label, Page},
     ui::Area,
@@ -21,7 +22,7 @@ fn named((name, e): &Piece, id: &str) -> bool {
         }
 }
 
-pub(super) fn contains(pages: &[Page], id: &str) -> bool {
+pub(crate) fn contains(pages: &[Page], id: &str) -> bool {
     pages
         .iter()
         .flat_map(|p| &p.pieces)
@@ -37,28 +38,6 @@ pub(super) fn begin(page: &mut Page) {
 }
 pub(super) fn bottom(page: &Page) -> f32 {
     pieces_bottom(&page.pieces)
-}
-
-pub(super) fn pieces_bottom(pieces: &[Piece]) -> f32 {
-    pieces
-        .iter()
-        .filter_map(|(_, e)| placed(e))
-        .map(|a| a.y + a.height)
-        .fold(0.0, f32::max)
-}
-
-/// Where the skin places a piece in its page, unless it only stretches.
-pub(super) const fn placed(element: &Element) -> Option<Area> {
-    match element {
-        Element::Tabs(t) => t.area,
-        Element::Listbox(l) => l.area,
-        Element::View(v) => Some(v.area),
-        Element::Combobox(c) => Some(c.area),
-        Element::Slider(s) => Some(s.area),
-        Element::TextBox(t) => Some(t.area),
-        Element::SpellGem(g) => Some(g.area),
-        _ => super::tree::placed_area(element),
-    }
 }
 
 pub(super) fn mark(page: &mut Page, id: &str, risk: bool, x: f32, y: f32, font: Option<u8>) {
@@ -161,7 +140,10 @@ pub(super) fn page_client_width(
     width: f32,
     look: Option<&eq_client_assets::sidl::FrameLook>,
 ) -> f32 {
-    let insets = look.map_or_else(super::frame::Insets::default, super::frame::insets);
+    let insets = look.map_or_else(
+        crate::skinned::frame::Insets::default,
+        crate::skinned::frame::insets,
+    );
     width - insets.left - insets.right
 }
 
@@ -238,10 +220,10 @@ fn relocate_scale(pages: &mut [Page], controls: &mut Vec<Piece>, width: f32) {
     };
     let ids = [
         "EQC_QoL_UiScaleLabel",
-        controls::UI_SCALE_SLIDER,
-        controls::UI_SCALE_VALUE,
+        qol::UI_SCALE_SLIDER,
+        qol::UI_SCALE_VALUE,
     ];
-    if contains(pages, controls::UI_SCALE_SLIDER) {
+    if contains(pages, qol::UI_SCALE_SLIDER) {
         controls.retain(|(id, _)| !ids.contains(&id.as_str()));
         return;
     }
@@ -259,7 +241,7 @@ fn relocate_scale(pages: &mut [Page], controls: &mut Vec<Piece>, width: f32) {
                 l.area.x = 18.0;
                 l.area.y = y;
                 l.area.width = (width - 28.0).max(1.0);
-                if id == controls::UI_SCALE_VALUE {
+                if id == qol::UI_SCALE_VALUE {
                     l.area.x = (width - 52.0).max(0.0);
                     l.area.width = 44.0;
                     l.area.y += 20.0;
@@ -313,8 +295,8 @@ fn annotate(pieces: &mut Vec<Piece>) {
                 ));
                 (id, b.area, b.anchors, b.font, risk)
             }
-            Element::Slider(s) if s.id.as_deref() == Some(controls::UI_SCALE_SLIDER) => {
-                (controls::UI_SCALE_SLIDER, s.area, None, None, false)
+            Element::Slider(s) if s.id.as_deref() == Some(qol::UI_SCALE_SLIDER) => {
+                (qol::UI_SCALE_SLIDER, s.area, None, None, false)
             }
             Element::Label(l)
                 if super::color_picker::CLIENT_COLORS
@@ -359,7 +341,7 @@ fn annotate(pieces: &mut Vec<Piece>) {
 }
 
 /// Bind the authored pages first, then append any missing client controls.
-pub(super) fn options_pages(
+pub(crate) fn options_pages(
     tabs: &eq_client_assets::sidl::TabBox,
     size: bevy::prelude::Vec2,
 ) -> Vec<Page> {

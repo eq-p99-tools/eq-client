@@ -3,8 +3,10 @@
 //! inventory's own slot button, so a click moves an item, a shifted click
 //! moves a whole stack, and a right tap uses it while a hold inspects it, as in the client's own inventory window. Corpse and
 //! merchant cells retain their separate loot and catalog actions.
-use super::{at, picture};
+mod fit;
+
 use crate::controls_base::Button;
+use crate::skinned::{at, picture};
 use crate::{
     hud::hotbar,
     inventory::SlotButton,
@@ -52,17 +54,13 @@ pub(crate) enum BagPart {
     WorldIcon,
 }
 
-/// A button that closes its window, as each window's Done button does.
-#[derive(Component, Clone, Copy)]
-pub(crate) struct Closes(pub(crate) WindowId);
-
 /// An item slot: the skin's empty picture, with the item drawn over it.
-pub(super) fn slot(
+pub(crate) fn slot(
     window: &mut ChildSpawnerCommands,
     art: &mut Art,
     slot: &InvSlot,
     inside: &Area,
-    owner: super::Owner,
+    owner: crate::skinned::Owner,
 ) {
     if owner.skin.slot(window, art, slot, inside, owner.id) {
         return;
@@ -490,26 +488,6 @@ fn world_name(
         .map_or_else(String::new, |(id, messages)| messages.text(id, ""))
 }
 
-/// Closes a window when its Done button or close box is clicked, and a bag
-/// or the bank when Escape finds it in front; one something else opens, such
-/// as the pet window, is hidden instead.
-pub(crate) fn close(
-    mut shown: ResMut<Shown>,
-    escape: Res<crate::escape::Escape>,
-    buttons: crate::clicks::Clicks<Closes>,
-) {
-    for Closes(window) in buttons.iter() {
-        shown.dismiss(*window);
-    }
-    // Closing the give or trade window cancels the exchange; see
-    // `give::window`.
-    if let crate::escape::Escape::Close(id) = *escape
-        && id.closes_here()
-    {
-        shown.dismiss(id);
-    }
-}
-
 /// How a bag or a world container binds its skin's buttons: its icon
 /// replaces the icon button's decal, a cell of the skin's item icons where
 /// the skin puts the decal, over the Normal piece (a recessed box in the
@@ -518,13 +496,36 @@ pub(crate) fn close(
 /// what it holds.
 pub(crate) struct BagSkin;
 
-impl super::SkinWindow for BagSkin {
+impl crate::skinned::SkinWindow for BagSkin {
+    fn places(&self, owner: WindowId, world: &eq_client_core::world::ClientWorld) -> Option<u8> {
+        fit::places(world, owner)
+    }
+
+    fn fitted(
+        &self,
+        screen: &eq_client_assets::sidl::Screen,
+        places: u8,
+    ) -> Option<eq_client_assets::sidl::Screen> {
+        fit::fitted(screen, places)
+    }
+
+    fn adds_places(
+        &self,
+        window: &mut ChildSpawnerCommands<'_>,
+        art: &mut Art,
+        owner: crate::skinned::Owner,
+        screen: &eq_client_assets::sidl::Screen,
+        frame: &mut Node,
+    ) {
+        fit::bag_footer(window, art, owner, screen, frame);
+    }
+
     /// A container window's augment section is left out: its list, its
     /// two labels (named by piece, as labels keep no `ScreenID`) and its
     /// Insert, Remove and Delete buttons. The client does not augment, so
     /// the section is not drawn at all rather than drawn greyed, as the
     /// project owner asked; a skin parks it beside the slots, where a
-    /// window fitted to its bag ([`super::fit`]) would otherwise show its
+    /// window fitted to its bag ([`fit`]) would otherwise show its
     /// edge.
     fn leaves_out_piece(&self, name: &str, element: &eq_client_assets::sidl::Element) -> bool {
         use eq_client_assets::sidl::Element;
@@ -569,14 +570,16 @@ impl super::SkinWindow for BagSkin {
             return None;
         }
         match owner {
-            WindowId::Bag(bag) => Some(super::Labelled::carries(BagPart::Name(InventorySlot(bag)))),
-            WindowId::WorldContainer => Some(super::Labelled::carries(BagPart::WorldName)),
+            WindowId::Bag(bag) => Some(crate::skinned::Labelled::carries(BagPart::Name(
+                InventorySlot(bag),
+            ))),
+            WindowId::WorldContainer => Some(crate::skinned::Labelled::carries(BagPart::WorldName)),
             _ => None,
         }
     }
 
-    fn button(&self, id: &str, owner: WindowId) -> Option<super::Bound> {
-        use super::{Bound, at};
+    fn button(&self, id: &str, owner: WindowId) -> Option<crate::skinned::Bound> {
+        use crate::skinned::Bound;
         let (part, container) = match owner {
             WindowId::Bag(bag) => (BagPart::Icon(InventorySlot(bag)), InventorySlot(bag)),
             WindowId::WorldContainer => (
@@ -588,12 +591,15 @@ impl super::SkinWindow for BagSkin {
         match id {
             "Container_Icon" => Some(Bound::new("BagIcon", |_, _| ()).sets_picture().inside(
                 move |inner, site, _| {
-                    let place = site.button.decal_area.unwrap_or(super::Area {
-                        x: 0.0,
-                        y: 0.0,
-                        width: site.area.width,
-                        height: site.area.height,
-                    });
+                    let place = site
+                        .button
+                        .decal_area
+                        .unwrap_or(eq_client_assets::ui::Area {
+                            x: 0.0,
+                            y: 0.0,
+                            width: site.area.width,
+                            height: site.area.height,
+                        });
                     inner.spawn((
                         part,
                         ImageNode::default(),

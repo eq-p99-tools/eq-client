@@ -3123,7 +3123,7 @@ fn common_escape_app(
                 input,
                 crate::skinned::close,
                 crate::inventory::update,
-                crate::skinned::frames,
+                crate::item_slots::frames,
             )
                 .chain(),
         );

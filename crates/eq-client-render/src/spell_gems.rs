@@ -228,7 +228,6 @@ pub(crate) fn pieces(
 }
 
 #[cfg(test)]
-#[path = "gem_refresh_tests.rs"]
 mod refresh_tests;
 
 /// A gem in the skin's holder uses the same cast and right-click forget
@@ -287,7 +286,7 @@ fn draw(
 /// How the spell gems window binds its gems and its spellbook button.
 pub(crate) struct Skin;
 
-impl super::SkinWindow for Skin {
+impl crate::skinned::SkinWindow for Skin {
     fn spell_gem(
         &self,
         window: &mut ChildSpawnerCommands<'_>,
@@ -298,8 +297,9 @@ impl super::SkinWindow for Skin {
         draw(window, art, gem, inside);
     }
 
-    fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<super::Bound> {
-        (id == "CSPW_SpellBook").then(|| super::toggles(crate::windows::WindowId::Spellbook))
+    fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
+        (id == "CSPW_SpellBook")
+            .then(|| crate::skinned::toggles(crate::windows::WindowId::Spellbook))
     }
 }
 

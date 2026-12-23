@@ -983,7 +983,7 @@ fn named_end_find_clicks_release_only_the_requested_window_button() {
         let (mut app, _, map, actions) = fixture(steps);
         app.world_mut().entity_mut(map).insert(EndFind);
         app.world_mut().entity_mut(actions).insert((
-            crate::skinned::actions_main::Button::EndFind,
+            crate::actions_window::Button::EndFind,
             SkinId {
                 window: WindowId::ActionsWindow,
                 id: "AMP_EndFindButton".into(),

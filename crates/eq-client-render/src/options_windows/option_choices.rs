@@ -1,6 +1,11 @@
 //! What the Options windows' drop-downs choose.
-use super::{Chooses, DropDown, filters, option_lists::Selection};
-use crate::{online::OnlineState, options::OptionsState, theme};
+use super::{filters, option_lists::Selection};
+use crate::{
+    online::OnlineState,
+    options::OptionsState,
+    skinned::{Chooses, DropDown},
+    theme,
+};
 use bevy::prelude::*;
 use eq_client_core::{
     exchange::PlayerTrade,

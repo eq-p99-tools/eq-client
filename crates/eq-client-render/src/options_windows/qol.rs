@@ -1,9 +1,6 @@
 //! The client-added `QoL` page, using the installed skin's controls and text.
-use super::{
-    bindings::{LOOK_SPRING_CHECKBOX, qol_checkbox_id},
-    controls, frame, to_f32,
-    tree::tab_strip,
-};
+use super::bindings::{LOOK_SPRING_CHECKBOX, qol_checkbox_id};
+use crate::skinned::{frame, to_f32, tree::tab_strip};
 use crate::windows::WindowId;
 use bevy::prelude::Vec2;
 use eq_client_assets::{
@@ -13,11 +10,18 @@ use eq_client_assets::{
 use eq_client_core::qol::Fix;
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;
+
+/// The quality-of-life page's interface scale slider and the label that shows its
+/// value, cut from the skin's own.
+pub(super) const UI_SCALE_SLIDER: &str = "EQC_QoL_UiScaleSlider";
+pub(super) const UI_SCALE_VALUE: &str = "EQC_QoL_UiScaleValueLabel";
+pub(super) const RUN_SPEED_SLIDER: &str = "EQC_QoL_RunSpeedSlider";
+pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 
 /// This client's Look Spring checkbox, for a skin without one.
 pub(super) const LOOK_SPRING_FALLBACK: &str = "EQC_LookSpringCheckbox";
-pub(super) const OUTLINE_TRACKED: &str = "EQC_OutlineTrackedNames";
+pub(crate) const OUTLINE_TRACKED: &str = "EQC_OutlineTrackedNames";
 const LOOK_SPRING_TEXT: &str = "Look Spring";
 const LOOK_SPRING_TOOLTIP: &str = "Bring the first-person view back level when no look key or mouse look holds it, as the official client's Look Spring does.";
 
@@ -86,7 +90,7 @@ fn add_look_spring(pages: &mut [eq_client_assets::sidl::Page]) -> bool {
 /// The skin's pages of a tab box, and for the Options window a last page,
 /// its quality-of-life page, with checkboxes and sliders drawn from the skin,
 /// within the page frame's client width.
-pub(super) fn pages<'a>(
+pub(crate) fn pages<'a>(
     pages: &'a [eq_client_assets::sidl::Page],
     owner: WindowId,
     size: Vec2,
@@ -188,22 +192,14 @@ fn option_sliders<'a>(slider: &'a Slider, value: &'a Label) -> [Control<'a>; 2] 
             section: Section::Ordinary,
             slider,
             value,
-            ids: (
-                "EQC_QoL_UiScaleLabel",
-                controls::UI_SCALE_SLIDER,
-                controls::UI_SCALE_VALUE,
-            ),
+            ids: ("EQC_QoL_UiScaleLabel", UI_SCALE_SLIDER, UI_SCALE_VALUE),
             text: "Interface scale",
         },
         Control::Slider {
             section: Section::Dangerous,
             slider,
             value,
-            ids: (
-                "EQC_QoL_RunSpeedLabel",
-                controls::RUN_SPEED_SLIDER,
-                controls::RUN_SPEED_VALUE,
-            ),
+            ids: ("EQC_QoL_RunSpeedLabel", RUN_SPEED_SLIDER, RUN_SPEED_VALUE),
             text: "Run a Little Faster",
         },
     ]
@@ -368,7 +364,7 @@ impl Control<'_> {
                 }
                 super::extensions::destination(fix)
             }
-            Self::Slider { ids, .. } if ids.1 == controls::UI_SCALE_SLIDER => Some("Display"),
+            Self::Slider { ids, .. } if ids.1 == UI_SCALE_SLIDER => Some("Display"),
             _ => None,
         };
         tab.is_some_and(|title| pages.iter().any(|p| super::extensions::page_is(p, title)))
@@ -513,7 +509,7 @@ impl Layout {
 }
 
 /// Generated content needs its full bottom edge and margin in the scroll range.
-pub(super) fn content_height(page: &eq_client_assets::sidl::Page) -> Option<f32> {
+pub(crate) fn content_height(page: &eq_client_assets::sidl::Page) -> Option<f32> {
     (page.name == "EQC_QoLPage"
         || page.name == super::colors::PAGE
         || page
@@ -525,7 +521,7 @@ pub(super) fn content_height(page: &eq_client_assets::sidl::Page) -> Option<f32>
             .iter()
             .filter_map(|(_, element)| match element {
                 eq_client_assets::sidl::Element::Slider(slider) => Some(slider.area),
-                _ => super::tree::placed_area(element),
+                _ => crate::skinned::tree::placed_area(element),
             })
             .map(|area| area.y + area.height)
             .fold(0.0, f32::max)

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 pub(super) const PAGE: &str = "EQC_ColorsPage";
 
-pub(super) fn pages(pages: &[Page], owner: WindowId, width: f32) -> Cow<'_, [Page]> {
+pub(crate) fn pages(pages: &[Page], owner: WindowId, width: f32) -> Cow<'_, [Page]> {
     if owner != WindowId::Options || pages.iter().any(|p| p.name == PAGE) {
         return Cow::Borrowed(pages);
     }
@@ -215,11 +215,11 @@ impl Rows<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skinned::color_picker::binding;
+    use crate::options_windows::color_picker::binding;
 
     #[test]
     fn empty_authored_colors_page_is_populated_in_place_with_unique_editable_rows() {
-        let general = crate::skinned::qol::tests::source();
+        let general = crate::options_windows::qol::tests::source();
         let empty = Page {
             name: "OptionsColorPage".into(),
             title: Some("Colors".into()),
@@ -263,7 +263,9 @@ mod tests {
     #[test]
     #[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
     fn installed_colors_tabs_contain_the_editable_rows() {
-        use super::super::perimeter_tests::tabbed::{check_options_scroll_reach, options_attempt};
+        use crate::skinned::perimeter_tests::tabbed::{
+            check_options_scroll_reach, options_attempt,
+        };
         let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
         let mut failures = Vec::new();
         for skin in ["default", "velious"] {

@@ -97,7 +97,7 @@ impl Host {
                 (
                     crate::online::receive,
                     give::buttons,
-                    items::close,
+                    close,
                     give::window,
                     stand,
                     buttons,

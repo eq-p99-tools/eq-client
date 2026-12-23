@@ -292,7 +292,7 @@ mod tests {
         let mut online = OnlineState::new(true);
         testing::admit(&mut online, 1, testing::player(7));
         app.insert_resource(online)
-            .add_systems(Update, (super::window, crate::skinned::frames).chain());
+            .add_systems(Update, (super::window, crate::item_slots::frames).chain());
         app
     }
 

@@ -27,6 +27,7 @@ fn initial_app(
     // Do not reset UiScale between first apply and first measured UI layout.
     layout_at_scale(&mut app, scale, UVec2::new(2400, 1600));
     register_border_pixels(&mut app);
+    crate::bazaar::fit::register(&mut app);
     app.update();
     app.update();
     (app, received)

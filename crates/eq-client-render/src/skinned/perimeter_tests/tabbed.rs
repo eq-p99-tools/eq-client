@@ -982,7 +982,7 @@ fn options_page_ancestor(world: &World, mut entity: Entity) -> Option<Entity> {
 }
 
 /// A failed measurement stays a failure, but cannot hide a different variant.
-pub(in crate::skinned) fn options_attempt<T>(
+pub(crate) fn options_attempt<T>(
     label: &str,
     failures: &mut Vec<String>,
     measure: impl FnOnce() -> T,
@@ -1367,7 +1367,7 @@ fn measure_options_scale(
 }
 
 /// Collect scales independently; the caller must assert the combined failures.
-pub(in crate::skinned) fn check_options_scroll_reach(
+pub(crate) fn check_options_scroll_reach(
     source: &eq_client_assets::sidl::TabBox,
     size: Vec2,
     installation: (&std::path::Path, &str),
@@ -1409,7 +1409,7 @@ fn every_options_page_scrolls_to_its_controls_including_the_last_map_section() {
 #[test]
 fn pack_buttons_edit_independent_orders_without_replacing_the_running_override() {
     use crate::clicks::testing::{click, install};
-    use crate::skinned::pack_options::{Action, Line};
+    use crate::options_windows::pack_options::{Action, Line};
     use eq_client_assets::pack_paths::PackKind::{Graphics, Maps};
 
     let root = crate::profile_files::Scratch::new();
@@ -1424,8 +1424,8 @@ fn pack_buttons_edit_independent_orders_without_replacing_the_running_override()
     config.eq_directory = Some(root.0.clone());
     config.map_packs = vec!["B".into()];
     install(&mut app);
-    app.init_resource::<crate::skinned::pack_options::Browser>()
-        .add_systems(Update, crate::skinned::pack_options::update);
+    app.init_resource::<crate::options_windows::pack_options::Browser>()
+        .add_systems(Update, crate::options_windows::pack_options::update);
     spawn_tab_box(
         &mut app,
         WindowId::Options,
@@ -1447,7 +1447,7 @@ fn pack_buttons_edit_independent_orders_without_replacing_the_running_override()
     let line = |app: &mut App, number: usize| {
         let world = app.world_mut();
         let mut query = world.query::<(&Line, &Text)>();
-        crate::skinned::pack_options::label_text(query.iter(world))[number]
+        crate::options_windows::pack_options::label_text(query.iter(world))[number]
             .unwrap()
             .to_owned()
     };

@@ -56,7 +56,7 @@ pub(crate) struct FilterValue(FilterCategory);
 #[derive(Component)]
 pub(crate) struct ColorRows;
 #[derive(Component)]
-pub(crate) struct ColorSample(pub(super) u8);
+pub(crate) struct ColorSample(pub(crate) u8);
 #[derive(Component)]
 pub(crate) struct ChangeColor;
 
@@ -77,7 +77,7 @@ fn row() -> Node {
     }
 }
 
-pub(super) fn chat_rows(rows: &mut EntityCommands, columns: &[f32]) {
+pub(crate) fn chat_rows(rows: &mut EntityCommands, columns: &[f32]) {
     rows.with_children(|list| {
         for (kind, name) in colors::chat_names() {
             list.spawn((

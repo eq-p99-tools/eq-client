@@ -125,7 +125,10 @@ fn ungrouped_window_keeps_both_controls_and_applies_the_actions_gate_on_release(
         .init_resource::<eq_client_state::asks::Asks>()
         .insert_resource(crate::slash_commands::all())
         .init_resource::<Shown>()
-        .add_systems(Update, (show, super::super::slash).chain());
+        .add_systems(
+            Update,
+            (show, crate::chat::slash_buttons::press, press).chain(),
+        );
     let invite = group_control(&mut app, "InviteButton");
     let disband = group_control(&mut app, "DisbandButton");
     assert!(app.world().resource::<Shown>().displayed(WindowId::Group));
@@ -298,7 +301,10 @@ fn an_actions_invite_click_uses_the_ordinary_command_and_ineligible_clicks_send_
         .init_resource::<ChatState>()
         .init_resource::<eq_client_state::asks::Asks>()
         .insert_resource(crate::slash_commands::all())
-        .add_systems(Update, (show, super::super::slash).chain());
+        .add_systems(
+            Update,
+            (show, crate::chat::slash_buttons::press, press).chain(),
+        );
     let invite = app
         .world_mut()
         .spawn((Interaction::None, Visibility::Hidden, Button::Invite))
@@ -471,7 +477,7 @@ fn face_button(
                 ..default()
             });
             root.with_children(|inner| {
-                super::super::button(
+                crate::skinned::button(
                     inner,
                     &mut art,
                     &button,
@@ -835,7 +841,6 @@ fn group_script_scene(online: OnlineState) -> (App, std::sync::mpsc::Receiver<Cl
     use crate::{
         clicks, group,
         script::{self, RunStatus},
-        skinned,
         windows::{Moves, Shown, WindowId},
     };
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
@@ -857,7 +862,8 @@ fn group_script_scene(online: OnlineState) -> (App, std::sync::mpsc::Receiver<Cl
                 crate::readouts::show,
                 show,
                 group::join,
-                skinned::slash,
+                crate::chat::slash_buttons::press,
+                press,
             )
                 .chain(),
         );

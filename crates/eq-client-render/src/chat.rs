@@ -31,6 +31,7 @@ mod outbound;
 mod palette;
 mod paste;
 mod recall;
+pub(crate) mod slash_buttons;
 mod words;
 
 use commands::Unsent;

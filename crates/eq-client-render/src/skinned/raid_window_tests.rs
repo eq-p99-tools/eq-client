@@ -88,7 +88,7 @@ fn fixture_xml(
     details::install(&mut app);
     app.add_systems(
         Update,
-        (crate::windows::toggle, frames, apply, tabs)
+        (crate::windows::toggle, items::frames, apply, tabs)
             .chain()
             .before(crate::Slot::Buttons),
     );

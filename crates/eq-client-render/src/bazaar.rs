@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod choices;
 mod editor;
+pub(crate) mod fit;
 use editor::{edit, focus};
 pub(crate) use editor::{native_focus, spawn as editor_field};
 mod form;
@@ -304,6 +305,7 @@ fn availability(
 }
 
 pub(super) fn install(app: &mut App) {
+    fit::register(app);
     editor::install(app);
     app.init_resource::<Form>()
         .add_systems(
@@ -376,11 +378,11 @@ impl crate::skinned::SkinWindow for Skin {
     }
 
     fn min_height(&self, screen: &eq_client_assets::sidl::Screen) -> Option<f32> {
-        crate::skinned::bazaar_minimum_height(screen)
+        fit::minimum_height(screen)
     }
 
     fn client(&self, area: &mut bevy::ecs::system::EntityCommands<'_>) {
-        crate::skinned::bazaar_client(area);
+        area.insert(fit::Client);
     }
 
     fn text_box(

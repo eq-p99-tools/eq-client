@@ -1,7 +1,7 @@
 //! Shared HSV and hex editor for byte-precision chat colors and percentage-based combat text.
-use super::{at, controls::SkinSlider};
 use crate::controls_base::{Button, Interaction};
 use crate::keys::Holder;
+use crate::skinned::{SkinSlider, at};
 use crate::{
     keys::{Typing, search},
     options::OptionsState,
@@ -15,7 +15,7 @@ use bevy::{
 };
 use eq_client_core::options::{Level, Options};
 
-pub(super) const CLIENT_COLORS: [(&str, &str, Binding); 3] = [
+pub(crate) const CLIENT_COLORS: [(&str, &str, Binding); 3] = [
     (
         "EQC_CombatOutgoingPicker",
         "Other damage",
@@ -273,6 +273,7 @@ fn swatch(ui: &mut ChildSpawnerCommands, id: Entity, width: f32, field_width: f3
 
 /// A legacy script channel's pointer target inside the preview swatch.
 #[derive(Component)]
+#[require(crate::skinned::OnlyScripted)]
 pub(crate) struct ScriptChannel;
 
 fn marker(width: f32, height: f32, left: f32) -> impl Bundle {

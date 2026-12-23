@@ -46,7 +46,7 @@ fn anchored(
 
 /// How far in from each edge of its node a frame reaches: as far as its
 /// widest pieces on each side.
-pub(super) fn insets(look: &FrameLook) -> Insets {
+pub(crate) fn insets(look: &FrameLook) -> Insets {
     let width = |piece: &Option<Piece>| size(piece.as_ref()).0;
     let height = |piece: &Option<Piece>| size(piece.as_ref()).1;
     Insets {

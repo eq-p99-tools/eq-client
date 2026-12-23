@@ -79,8 +79,8 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<skinned::Skinned>()
         .init_resource::<skinned::Tabs>()
         .init_resource::<skinned::looks::Looks>()
-        .init_resource::<skinned::KeyFilter>()
-        .init_resource::<skinned::option_lists::Selection>()
+        .init_resource::<crate::options_windows::KeyFilter>()
+        .init_resource::<crate::options_windows::option_lists::Selection>()
         .init_resource::<crate::viewport::State>()
         .init_resource::<chat::ChatState>()
         .init_resource::<eq_client_state::asks::Asks>()
@@ -99,7 +99,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<item_models::ItemLibrary>()
         .init_resource::<projectiles::Flights>()
         .init_resource::<outfit::Wardrobe>()
-        .init_resource::<skinned::pack_options::Browser>()
+        .init_resource::<crate::options_windows::pack_options::Browser>()
         .init_resource::<select_preview::Preview>()
         .init_resource::<select_preview::History>()
         .init_resource::<windows::DragState>()
@@ -108,7 +108,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<windows::Stack>()
         .init_resource::<windows::menu::Menu>()
         .init_resource::<keys::Typing>()
-        .init_resource::<skinned::color_picker::HexEdit>()
+        .init_resource::<crate::options_windows::color_picker::HexEdit>()
         .init_resource::<keys::presses::Presses>()
         .init_resource::<crate::window_mode::Windowed>()
         .init_resource::<crate::window_mode::Asked>()
@@ -269,8 +269,8 @@ pub(super) fn schedule(app: &mut App) {
                 .chain()
                 .in_set(Stage::Receive),
             (
-                skinned::pack_refresh::poll
-                    .run_if(resource_exists::<skinned::pack_refresh::Pending>),
+                crate::options_windows::pack_refresh::poll
+                    .run_if(resource_exists::<crate::options_windows::pack_refresh::Pending>),
                 item_models::poll,
                 item_models::refresh,
                 outfit::poll_materials,
@@ -303,7 +303,8 @@ pub(super) fn schedule(app: &mut App) {
                 skinned::scrollbar::scroll,
                 (
                     map::search_focus.in_set(Keyboard::Claims(Holder::MapSearch)),
-                    skinned::color_picker::focus.in_set(Keyboard::Claims(Holder::ColorHex)),
+                    crate::options_windows::color_picker::focus
+                        .in_set(Keyboard::Claims(Holder::ColorHex)),
                 )
                     .chain(),
                 spellbook::sets::follow,
@@ -326,8 +327,8 @@ pub(super) fn schedule(app: &mut App) {
                 inventory::quantity::type_amount.in_set(Keyboard::Reads(Holder::Quantity)),
                 (
                     (
-                        skinned::color_picker::manage,
-                        skinned::color_picker::edit_hex,
+                        crate::options_windows::color_picker::manage,
+                        crate::options_windows::color_picker::edit_hex,
                     )
                         .chain()
                         .in_set(Keyboard::Reads(Holder::ColorHex)),
@@ -395,7 +396,11 @@ pub(super) fn schedule(app: &mut App) {
                     abilities::picker::window,
                 )
                     .chain(),
-                skinned::slash,
+                (
+                    crate::chat::slash_buttons::press,
+                    crate::actions_window::press,
+                )
+                    .chain(),
             ),
             hud::actions,
             // A song broken off for an item is sung again as a melody's step.
@@ -408,7 +413,7 @@ pub(super) fn schedule(app: &mut App) {
                 (crate::socials::page::press, crate::socials::update)
                     .chain()
                     .after(hud::actions)
-                    .after(skinned::slash),
+                    .after(crate::actions_window::press),
                 hud::hotbar::persist,
             )
                 .chain(),
@@ -444,7 +449,7 @@ pub(super) fn schedule(app: &mut App) {
                 crate::camera::turn,
                 offline_walk::move_player,
                 options::toggle,
-                skinned::pack_options::update,
+                crate::options_windows::pack_options::update,
                 options::step_filters,
                 liquid_and_movement(),
                 spellbook::sets::ui::input,
@@ -495,7 +500,7 @@ pub(super) fn schedule(app: &mut App) {
             (
                 resources::update,
                 hud::update,
-                (skinned::gem::refresh, hud::spell_details).chain(),
+                (crate::spell_gems::refresh, hud::spell_details).chain(),
                 hud::key_help,
                 target::key_help,
                 hud::hotbar::item_artwork,
@@ -509,7 +514,7 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     (
                         spell_icons::update,
-                        skinned::gem::pieces.after(skinned::gem::refresh),
+                        crate::spell_gems::pieces.after(crate::spell_gems::refresh),
                     )
                         .chain(),
                     (options::tell_session, options::corpse_auto_consent).chain(),
@@ -517,7 +522,7 @@ pub(super) fn schedule(app: &mut App) {
                 ),
                 (inventory::say_refusals, outbox::show).chain(),
                 (hud::action_bar::cast_window, hud::action_bar::update),
-                (skinned::frames, abilities::picker::frame).in_set(Slot::Frames),
+                (crate::item_slots::frames, abilities::picker::frame).in_set(Slot::Frames),
                 (
                     chat::reconcile,
                     skinned::apply,
@@ -531,7 +536,7 @@ pub(super) fn schedule(app: &mut App) {
                     .chain(),
                 (crate::breath::fallback, crate::readouts::show).chain(),
                 (
-                    skinned::actions_main::show,
+                    crate::actions_window::show,
                     skinned::stand.after(hud::hotbar::scripts::presentation),
                     skinned::buttons,
                 )
@@ -543,10 +548,10 @@ pub(super) fn schedule(app: &mut App) {
                     (
                         (
                             skinned::slide,
-                            skinned::color_picker::pick,
+                            crate::options_windows::color_picker::pick,
                             (
-                                skinned::color_picker::present,
-                                skinned::color_picker::show_swatches,
+                                crate::options_windows::color_picker::present,
+                                crate::options_windows::color_picker::show_swatches,
                             )
                                 .chain(),
                         )
@@ -560,14 +565,23 @@ pub(super) fn schedule(app: &mut App) {
                         )
                             .chain(),
                         skinned::show_choices,
-                        (skinned::fill_keys, skinned::option_lists::update).chain(),
+                        (
+                            crate::options_windows::fill_keys,
+                            crate::options_windows::option_lists::update,
+                        )
+                            .chain(),
                         abilities::picker::fill,
                         (confirm::show, confirm::faces).chain(),
                         (skinned::scrollbar::page_layout, skinned::scrollbar::place),
                         skinned::rewind,
                     )
                         .in_set(Slot::Fill),
-                    (skinned::contents, skinned::theirs, skinned::loot).chain_ignore_deferred(),
+                    (
+                        crate::item_slots::contents,
+                        crate::item_slots::theirs,
+                        crate::item_slots::loot,
+                    )
+                        .chain_ignore_deferred(),
                     (trade::fill_wares, trade::picture, items::icon).chain_ignore_deferred(),
                     (
                         spellbook::book_frames,
@@ -576,7 +590,7 @@ pub(super) fn schedule(app: &mut App) {
                         spellbook::sets::ui::present,
                     )
                         .chain_ignore_deferred(),
-                    (skinned::open_filters, skinned::tabs).chain(),
+                    (crate::options_windows::open_filters, skinned::tabs).chain(),
                     abilities::present,
                 )
                     // Each fills its own window, so none waits for another's
@@ -714,7 +728,7 @@ pub(super) fn configure_stages(app: &mut App) {
                 .in_set(Stage::Input)
                 .after(speed::report)
                 .before(abilities::picker::right_click)
-                .before(skinned::slash),
+                .before(crate::chat::slash_buttons::press),
             Slot::Movement
                 .in_set(Stage::Input)
                 .after(options::step_filters)
@@ -745,7 +759,7 @@ pub(super) fn configure_stages(app: &mut App) {
                 .in_set(Stage::Present)
                 .after(skinned::buttons)
                 .after(skinned::open_lists)
-                .before(skinned::contents),
+                .before(crate::item_slots::contents),
         ),
     );
     app.configure_sets(

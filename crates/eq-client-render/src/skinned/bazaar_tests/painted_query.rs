@@ -65,6 +65,7 @@ fn painted_app_at_dpi(
     layout_at_scale_and_dpi(&mut app, scale, viewport, dpi);
     // Use the production registration and its real layout/clipping sets.
     register_border_pixels(&mut app);
+    crate::bazaar::fit::register(&mut app);
     app.update();
     app.update();
     (app, received)

@@ -3,7 +3,7 @@
 use super::{
     Context, Owner, Place, ScrolledText, ScrolledView, Shows, SkinPage, SkinTab, TabFace, TabWords,
     WORD_TAB_HEIGHT, at, border, border_insets, button, controls, drop_downs, frame, frame_tab,
-    gauge, items, label, looks, reflow::Geometry, rgb, scrollbar, title, to_f32,
+    gauge, label, looks, reflow::Geometry, rgb, scrollbar, title, to_f32,
 };
 use crate::controls_base::{Button, Interaction};
 use crate::theme::{self, Size};
@@ -183,7 +183,9 @@ pub(super) fn pieces(
             Element::Button(button) => {
                 self::button(window, art, button, &inside, context.owner, pieces);
             }
-            Element::InvSlot(slot) => items::slot(window, art, slot, &inside, context.owner),
+            Element::InvSlot(slot) => {
+                (context.owner.slots)(window, art, slot, &inside, context.owner);
+            }
             Element::Slider(slider) => {
                 controls::slider(window, art, slider, &inside, context.owner)
             }
@@ -307,6 +309,7 @@ pub(super) fn text_box(
     let Owner {
         id: window_id,
         skin,
+        ..
     } = owner;
     let id = text.id.as_deref();
     if skin.text_field(
@@ -563,8 +566,31 @@ pub(super) fn view(
     });
 }
 
+/// How far down these pieces reach.
+pub(crate) fn pieces_bottom(pieces: &[(String, Element)]) -> f32 {
+    pieces
+        .iter()
+        .filter_map(|(_, e)| placed(e))
+        .map(|a| a.y + a.height)
+        .fold(0.0, f32::max)
+}
+
+/// Where the skin places a piece in its page, unless it only stretches.
+pub(crate) const fn placed(element: &Element) -> Option<Area> {
+    match element {
+        Element::Tabs(t) => t.area,
+        Element::Listbox(l) => l.area,
+        Element::View(v) => Some(v.area),
+        Element::Combobox(c) => Some(c.area),
+        Element::Slider(s) => Some(s.area),
+        Element::TextBox(t) => Some(t.area),
+        Element::SpellGem(g) => Some(g.area),
+        _ => placed_area(element),
+    }
+}
+
 /// Where a piece sits in its container, when the skin places it.
-pub(super) const fn placed_area(element: &Element) -> Option<Area> {
+pub(crate) const fn placed_area(element: &Element) -> Option<Area> {
     match element {
         Element::InvSlot(slot) => Some(slot.area),
         Element::Button(button) => Some(button.area),
@@ -805,9 +831,6 @@ fn tabbed_pages(
 /// Attach page behavior by its authored identity, independently of tab order.
 fn tag_page(viewport: &mut EntityCommands, owner: Owner, page: &eq_client_assets::sidl::Page) {
     owner.skin.page(page, viewport);
-    if page.name == super::filters::PAGE || page.pieces.iter().any(|(_,e)| matches!(e, Element::Listbox(l) if matches!(l.id.as_deref(),Some("FilterList" | "OFP_FilterList")))) {
-        viewport.insert(super::filters::FiltersPage);
-    }
 }
 
 /// Keeps page coordinates intact beneath either kind of tab strip.
@@ -820,23 +843,15 @@ fn tabbed_page_contents(
     context: &Context,
 ) {
     let original_height = area.height;
-    let extension = page
-        .pieces
-        .iter()
-        .position(|(id, _)| id == super::extensions::START);
+    let extension = context.owner.skin.page_additions(page);
     let pad = tabs
         .page_frame
         .as_ref()
         .map_or_else(frame::Insets::default, frame::insets);
     let extra_y = extension.map_or(0.0, |cut| {
-        (original_height
-            - pad.top
-            - pad.bottom
-            - super::extensions::pieces_bottom(&page.pieces[..cut]))
-        .max(0.0)
+        (original_height - pad.top - pad.bottom - pieces_bottom(&page.pieces[..cut])).max(0.0)
     });
-    let generated =
-        super::qol::content_height(page).or_else(|| super::filters::content_height(page));
+    let generated = context.owner.skin.page_height(page);
     let area = if let Some(content) = generated {
         let insets = tabs
             .page_frame
@@ -951,7 +966,7 @@ fn fitted_page(
 
 /// How tall a tab box's row of tabs is: its tallest tab, each showing its
 /// page's picture or else its words, and a little room.
-pub(super) fn tab_strip<'a>(pages: impl Iterator<Item = &'a eq_client_assets::sidl::Page>) -> f32 {
+pub(crate) fn tab_strip<'a>(pages: impl Iterator<Item = &'a eq_client_assets::sidl::Page>) -> f32 {
     let height = |page: &eq_client_assets::sidl::Page| match (&page.icon[0], &page.title) {
         (Some(piece), _) => to_f32(piece.height),
         (None, Some(_)) => WORD_TAB_HEIGHT,

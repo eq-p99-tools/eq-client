@@ -6,9 +6,9 @@ use crate::{
     abilities, bazaar, cast_loot, chat_channels, combat, commands, contacts, corpses,
     device_pixels, disciplines, emotes, face_pick, fastdrop, game_commands, guild, hud, inventory,
     languages, local_settings, login, logs, map, motd, motion, music_player, names, net_stats,
-    output_file, pet, piloting, player_notes, raid, reports, safe_lock, sharing, shield, skin,
-    skinned, slash, socials, spellbook, surname, target, targeted, tracking, trade, view_words,
-    whereabouts, who,
+    options_windows, output_file, pet, piloting, player_notes, raid, reports, safe_lock, sharing,
+    shield, skin, slash, socials, spellbook, surname, target, targeted, tracking, trade,
+    view_words, whereabouts, who,
 };
 
 /// The commands of the app.
@@ -60,7 +60,7 @@ pub(crate) const fn all() -> SlashCommands {
             emotes::command_line,
             who::command_line,
             bazaar::command_line,
-            skinned::command_line,
+            options_windows::command_line,
             logs::command_line,
             skin::command_line,
             raid::command_line,

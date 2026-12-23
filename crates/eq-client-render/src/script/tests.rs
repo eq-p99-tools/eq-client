@@ -4207,7 +4207,7 @@ fn scripts_set_each_combat_color_through_the_ordinary_slider_input() {
             .add_systems(Update, slide.after(drive));
         app.world_mut().spawn((
             Button,
-            crate::skinned::color_picker::ScriptChannel,
+            crate::options_windows::color_picker::ScriptChannel,
             SkinSlider::channel(level),
             RelativeCursorPosition::default(),
             laid_out(Vec2::new(240.0, 360.0), 80.0, 1),
