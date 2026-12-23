@@ -15,7 +15,7 @@ pub struct Spot {
     /// How far down it looks, in radians.
     pub pitch: f32,
     /// The zone's sky, time type and fog, as Project 1999 sends them where
-    /// that is known, or else from `EQEmu`'s zone table.
+    /// that is known, or else worked out from `EQEmu`'s zone table; or `HAZE`.
     pub sky: ZoneSky,
     /// How far the zone is drawn at most.
     pub clip: f32,
@@ -54,16 +54,109 @@ const fn looks(
     (sky, clip)
 }
 
+/// One light haze in the sky's own colour under a clear sky, for the spots Adam
+/// liked better so: East Commons, and the forests whose own fog hides them.
+const HAZE: (ZoneSky, f32) = looks((1, 1), [0; 3], (350.0, 1150.0), 1150.0);
+
+/// The deserts' looks, south of Freeport.
+const DESERT: (ZoneSky, f32) = looks((2, 2), [250, 250, 180], (10.0, 800.0), 1400.0);
+
+/// The looks of Kunark's open zones.
+const KUNARK: (ZoneSky, f32) = looks((1, 1), [235, 235, 235], (200.0, 800.0), 1000.0);
+
 /// The spots. A number a run names one by is its place here, from 1.
 pub const SPOTS: &[Spot] = &[
-    // By the path under East Commons' trees, as Adam liked it. More spots, one
-    // picked at random at each start, come in the next change.
+    // By the path under East Commons' trees.
+    spot("ecommons", [-8.3, -55.3, -1619.6], (0.6283, 0.2), HAZE),
+    // South Karana, by the Aviaks' houses.
+    spot(
+        "southkarana",
+        [-6033.9, -3.8, -703.1],
+        (4.1015, 0.2),
+        looks((1, 1), [200, 200, 220], (10.0, 800.0), 1400.0),
+    ),
+    // North Ro.
+    spot("nro", [3626.3, -28.0, -285.2], (5.236, 0.2), DESERT),
+    // Oasis of Marr.
+    spot("oasis", [427.4, 2.4, 163.9], (5.236, 0.2), DESERT),
+    // Steamfont.
+    spot(
+        "steamfont",
+        [147.7, -61.6, -1052.8],
+        (2.618, 0.2),
+        looks((1, 2), [200, 200, 220], (10.0, 800.0), 800.0),
+    ),
+    // Everfrost.
+    spot(
+        "everfrost",
+        [1305.5, -63.9, 6345.2],
+        (4.1888, 0.2),
+        looks((1, 1), [200, 230, 255], (10.0, 500.0), 550.0),
+    ),
+    // Toxxulia Forest.
+    spot("tox", [303.9, -13.7, 395.7], (1.5708, 0.2), HAZE),
+    // The Feerrott.
+    spot("feerrott", [1109.3, 24.3, -922.1], (4.1888, 0.2), HAZE),
+    // Nektulos.
+    spot(
+        "nektulos",
+        [-1210.5, -8.8, 191.2],
+        (2.618, 0.2),
+        looks((1, 1), [80, 90, 70], (10.0, 350.0), 350.0),
+    ),
+    // The Field of Bone.
+    spot(
+        "fieldofbone",
+        [-781.6, -78.7, -1204.9],
+        (5.236, 0.2),
+        KUNARK,
+    ),
+    // Lake of Ill Omen.
+    spot(
+        "lakeofillomen",
+        [341.9, 138.9, 2569.9],
+        (4.7124, 0.26),
+        KUNARK,
+    ),
+    // Firiona Vie.
+    spot("firiona", [-3167.1, -80.9, -3084.8], (5.7596, 0.2), KUNARK),
+    // The Swamp of No Hope.
+    spot(
+        "swampofnohope",
+        [1069.1, -9.1, 1302.2],
+        (0.0, 0.2),
+        looks((1, 1), [210, 200, 210], (60.0, 400.0), 500.0),
+    ),
+    // Eastern Wastes.
+    spot(
+        "eastwastes",
+        [-4540.1, 556.6, 5817.8],
+        (3.1416, 0.2),
+        looks((1, 1), [200, 200, 200], (200.0, 1800.0), 1800.0),
+    ),
+    // Innothule.
+    spot(
+        "innothule",
+        [-1759.7, -28.9, -932.2],
+        (1.0472, 0.26),
+        looks((1, 2), [170, 160, 90], (10.0, 500.0), 550.0),
+    ),
+    // Lavastorm.
+    spot(
+        "lavastorm",
+        [-985.2, 3.1, 752.9],
+        (3.6652, 0.2),
+        looks((1, 2), [255, 50, 10], (10.0, 800.0), 1400.0),
+    ),
+    // An orc camp in East Commons.
     spot(
         "ecommons",
-        [-8.3, -55.3, -1619.6],
-        (0.6283, 0.2),
+        [981.6, -55.3, -2674.6],
+        (0.3354, 0.2),
         looks((1, 2), [200, 200, 220], (10.0, 800.0), 1400.0),
     ),
+    // A dervish camp in North Ro.
+    spot("nro", [-1196.0, 4.1, -1238.2], (4.0906, 0.2), DESERT),
 ];
 
 /// Every spot once, in an order `seed` gives.
