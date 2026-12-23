@@ -61,7 +61,9 @@ tests help and version output outside the checkout, and hashes the signed
 bytes. Collection waits for this check, all four Linux smoke tests and,
 when enabled, both Mac receipts. It checks each package digest against its
 producing job and [stages the release metadata](../contrib/release-metadata.md)
-without running the downloads. Only the shared draft job can write a
+without running the downloads. The `draft` job in
+[release.yml](../.github/workflows/release.yml) lists the exact files and the
+title. Only the shared workflow it calls can write a
 release. It checks the artifact, attests every file and creates a draft
 for review.
 The workflow does not publish it.
@@ -77,7 +79,7 @@ release and keep it as long as anyone may run that version.
 ## Windows signing
 
 Restrict the `windows-signing` environment to protected release tags.
-Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/a9c1392bcde0b3aef97188e2825bd34a1124d910/actions/sign-windows)
+Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/10dfcc75448024f2adcfedbf1ed9370dcf6c4918/actions/sign-windows)
 and bind a dedicated GitHub OIDC identity to this environment. Limit Azure
 signing rights to the intended Public Trust profile.
 
@@ -89,7 +91,7 @@ as the executable's publisher and timestamp before running it.
 ## Mac signing
 
 Restrict `macos-signing` to the protected release tags. Configure the
-[Apple credentials](https://github.com/eq-p99-tools/release-workflows/tree/a9c1392bcde0b3aef97188e2825bd34a1124d910/actions/sign-macos)
+[Apple credentials](https://github.com/eq-p99-tools/release-workflows/tree/10dfcc75448024f2adcfedbf1ed9370dcf6c4918/actions/sign-macos)
 in that environment. Review the source and unsigned archive digest before
 approval. A fresh runner verifies the archive, signs both the app and DMG
 with Developer ID, notarizes the image and staples its ticket. Each native
@@ -151,11 +153,9 @@ For an RC, verify **Set as a pre-release** stays checked. Share its pins
 only with the opt-in Launcher preview index. A stable release requires
 a new reviewed version and its own tag and build. Never relabel an RC.
 
-Mark Linux and any
-included Mac download **unsupported**. Adapt this notice to list only
-the platforms included in the release.
-
-> macOS and Linux builds are unsupported while development continues.
+Every draft ends with [the release footer](../.github/RELEASE_FOOTER.md),
+which marks the Linux and Mac downloads **unsupported**. Update that file
+when platform support changes.
 
 1. Recheck tag resolution and main ancestry. Review the draft notes.
    Include the source, workflow and run links, target, size, digest and

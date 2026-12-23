@@ -44,10 +44,10 @@ python3 -B contrib/release_metadata.py stage \
     --tag "$TAG" --source "$SOURCE" --run-id "$GITHUB_RUN_ID"
 ```
 
-The output directory must be new. Staging checks the exact input filenames, both executable digests, Windows checksums, notices and source. It preserves both packages byte for byte and writes `eq-client-release.json`. The combined `SHA256SUMS` covers the EXE, AppImage, LICENSE, THIRD-PARTY-NOTICES.md, SOURCE_COMMIT and JSON in that order. The shared draft workflow verifies this seven-file inventory when `include-macos` is false and no Mac receipt digest is supplied. The command does not publish or authenticate the inputs.
+The output directory must be new. Staging checks the exact input filenames, both executable digests, Windows checksums, notices and source. It preserves both packages byte for byte and writes `eq-client-release.json`. The combined `SHA256SUMS` covers the EXE, AppImage, LICENSE, THIRD-PARTY-NOTICES.md, SOURCE_COMMIT and JSON in that order. The draft job in `release.yml` lists these seven files. The shared workflow requires exactly that list and checks the checksums and source commit. This command alone checks the contents of `eq-client-release.json`. It does not publish or authenticate the inputs.
 
 ### Include the universal Mac package when enabled
 
 With `ENABLE_MACOS` set to `true`, add `--macos "$mac"`, `--macos-sha256 "$DMG_SHA256"` and `--mac-record-sha256 "$RECORD_SHA256"` to the stage command. Supply all three together. The Mac directory must contain only the versioned DMG and `mac-record.json` from the post-eject verifier. Take the DMG digest from the signing job. Require identical Apple Silicon and Intel receipts and check against the native verification output digest.
 
-Staging checks the record against the source and DMG, includes the installed app executable digest in the release metadata, and inserts the DMG after the AppImage in the checksum list. The record stays private to the build. Set `include-macos` to true and pass the receipt digest to the shared draft workflow to require the eight-file inventory and verify all eight attestations.
+Staging checks the record against the source and DMG, includes the installed app executable digest in the release metadata, and inserts the DMG after the AppImage in the checksum list. The record stays private to the build. The draft job then lists the DMG as an eighth file, and the shared workflow verifies all eight attestations.
