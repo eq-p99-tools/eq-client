@@ -1004,7 +1004,7 @@ impl Script {
         let shut = self
             .route
             .as_ref()
-            .is_some_and(|route| !route.refused_doors().is_empty());
+            .is_some_and(eq_client_core::movement::Route::met_shut_door);
         let reason = if shut {
             &format!("{reason}; a door on the way did not open and may be locked")
         } else {

@@ -7,7 +7,7 @@ use super::lift::ABOARD;
 use super::navigator::{Ducked, low_height};
 use super::{
     CollisionWorld, GridNavigator, Ledges, LiftEnd, Lifts, Liquid, MAX_GROUNDED_STEP, Navigator,
-    PadLink, Passage, PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
+    Obstruction, PadLink, Passage, PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::{
@@ -371,8 +371,9 @@ pub struct Route {
     in_way: Option<LiftEnd>,
     /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
-    /// A refused door remains a wall during the route's one recovery.
-    refused_doors: Vec<u8>,
+    /// The doors that did not open, each with its collider as last seen: a
+    /// wall for the rest of the route, also where the world has unloaded it.
+    refused_doors: Vec<(u8, Option<Obstruction>)>,
     /// Where searches run when not a budget at a time in [`Route::next`].
     background: Option<Arc<dyn Background>>,
     /// Whether the last search of the whole way reached nothing beyond the start.
@@ -634,7 +635,7 @@ impl Route {
             let (index, bit) = passage_bit(id);
             if self.door_geometry[index] & bit != 0 {
                 loaded[index] |= bit;
-            } else if !self.refused_doors.contains(&id) && eligible(id) {
+            } else if !self.has_refused(id) && eligible(id) {
                 loaded[index] |= bit;
                 added.push(id);
                 if !self.doors.contains(&id) {
@@ -690,18 +691,42 @@ impl Route {
     /// spends none of a stall's one replan.
     pub fn refused(&mut self, door: u8, feet: Vec3, goal: Vec3) {
         self.doors.retain(|open| *open != door);
-        if self.refused_doors.contains(&door) {
+        if self.has_refused(door) {
             self.replan = Replan::Stalled;
         } else {
-            self.refused_doors.push(door);
+            self.refused_doors.push((door, None));
             self.replan(feet, goal);
         }
     }
 
-    /// The doors [refused](Self::refused) on the way so far.
+    /// Whether a door on the way was [refused](Self::refused).
     #[must_use]
-    pub fn refused_doors(&self) -> &[u8] {
-        &self.refused_doors
+    pub fn met_shut_door(&self) -> bool {
+        !self.refused_doors.is_empty()
+    }
+
+    fn has_refused(&self, door: u8) -> bool {
+        self.refused_doors.iter().any(|(id, _)| *id == door)
+    }
+
+    /// The world with the refused doors it has unloaded put back, or None
+    /// where it has them all. Without them a way planned from afar would lead
+    /// through the same shut door again.
+    fn with_refused(&mut self, world: &CollisionWorld) -> Option<CollisionWorld> {
+        let mut unloaded = Vec::new();
+        for (door, seen) in &mut self.refused_doors {
+            match world.obstacles.iter().find(|(id, ..)| *id == Some(*door)) {
+                Some(stands) => *seen = Some(stands.clone()),
+                None => unloaded.extend(seen.clone()),
+            }
+        }
+        (!unloaded.is_empty()).then(|| {
+            let obstacles = world.obstacles.iter().cloned().chain(unloaded);
+            CollisionWorld {
+                obstacles: obstacles.collect(),
+                ..world.clone()
+            }
+        })
     }
 
     /// A lift the follower could not bring: the route takes it no more, and
@@ -930,6 +955,8 @@ impl Route {
         if self.replan == Replan::Stalled {
             return RouteStep::Stalled;
         }
+        let refused_world = self.with_refused(world);
+        let world = refused_world.as_ref().unwrap_or(world);
         let exit_world = self.leaf_exit.as_ref().and_then(|exit| {
             if falling || !exit.near(feet) || !exit.overlaps(world, feet, self.height) {
                 return None;
@@ -1098,6 +1125,10 @@ impl Route {
                 (None, Some(legs)) => {
                     self.detoured = None;
                     self.partial = !finished.found;
+                    // With every way tried, the one place left to go is the
+                    // door that did not open.
+                    let (_, untried) = finished.searched;
+                    self.unreachable = self.partial && !untried && self.met_shut_door();
                     (self.waypoints, self.crossings) = legs.into_iter().unzip();
                     self.reached = 0;
                 }

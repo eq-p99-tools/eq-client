@@ -1101,16 +1101,52 @@ fn a_door_that_does_not_open_turns_the_route_back_once() {
         let (step, feet) = follow_to_door(&mut route, &world, start, goal, 0);
         assert_eq!(step, RouteStep::OpenDoor(7));
         route.refused(7, feet, goal);
-        // Searched again without the door: only a partial route is left.
-        let (step, _) = follow_to_door(&mut route, &world, feet, goal, 1000);
-        assert_eq!(step, RouteStep::Arrived);
-        assert!(route.partial());
+        // Searched again without the door: no way is left, and it stays there.
+        let (step, at) = follow_to_door(&mut route, &world, feet, goal, 1000);
+        assert_eq!((step, at), (RouteStep::Unreachable, feet));
+        assert!(route.met_shut_door());
         // Refused again, it was no wall after all, and the walk ends.
         route.refused(7, feet, goal);
         assert_eq!(
             route.next(&world, feet, goal, 256, Duration::from_mins(15)),
             RouteStep::Stalled
         );
+    }
+}
+
+#[test]
+fn a_door_that_did_not_open_stays_shut_once_it_is_too_far_away_to_be_loaded() {
+    let (world, _) = doorway(true);
+    let mut unloaded = world.clone();
+    unloaded.set_door_obstacles(Vec::new());
+    for planner in planners(&world) {
+        let (start, goal) = (Vec3::new(10.5, 0.0, -10.0), Vec3::new(10.5, 0.0, 10.0));
+        let mut route = planner.route(start, goal, 1.0, 6.0).with_doors(vec![7]);
+        route.refused(7, start, goal);
+        assert_eq!(
+            route.next(&world, start, goal, 0, Duration::ZERO),
+            RouteStep::Searching
+        );
+        // Searched afresh with the door gone from the world, the way still
+        // goes round by the gap.
+        route.replan(start, goal);
+        let mut feet = start;
+        let mut widest = f32::MIN;
+        for tick in 1..500 {
+            match route.next(&unloaded, feet, goal, 256, Duration::from_millis(tick * 50)) {
+                RouteStep::Searching => (),
+                RouteStep::Toward(next) => {
+                    let to = (next - feet).with_y(0.0).clamp_length_max(1.0);
+                    feet = unloaded.step(feet, to, 6.0);
+                    widest = widest.max(feet.x);
+                }
+                end => {
+                    assert_eq!(end, RouteStep::Arrived);
+                    break;
+                }
+            }
+        }
+        assert!(feet.z > 8.0 && widest > 16.0, "{feet:?} {widest}");
     }
 }
 
