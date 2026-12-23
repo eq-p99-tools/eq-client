@@ -192,8 +192,8 @@ impl Groups {
                 }
             }
             // An invitation needs an identity; an accepted member's preceding
-            // join already supplies its update.
-            // The health of a target's target is not shown by rank yet.
+            // join already supplies its update. Nothing here goes by the rank
+            // for a target's target yet.
             GroupUpdate::Invited { id: None, .. }
             | GroupUpdate::Accepted { .. }
             | GroupUpdate::TargetsTargetRank { .. } => None,

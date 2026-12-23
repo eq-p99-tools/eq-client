@@ -331,8 +331,9 @@ impl Raids {
                 self.invitation = None;
                 Some(RaidNotice::Declining(inviter.clone()))
             }
-            // The server's answer says what came of it.
-            RaidUpdate::Leaving => None,
+            // The server's answer says what came of leaving. Nothing here goes
+            // by the rank for a target's target yet.
+            RaidUpdate::Leaving | RaidUpdate::TargetsTargetRank { .. } => None,
             RaidUpdate::Invited { inviter } => {
                 self.invitation = Some(inviter.clone());
                 Some(RaidNotice::Invited(inviter.clone()))
@@ -346,9 +347,7 @@ impl Raids {
                 }
                 None
             }
-            // The health of a target's target is not shown by rank yet.
-            RaidUpdate::TargetsTargetRank { .. }
-            | RaidUpdate::FindPcRank { .. }
+            RaidUpdate::FindPcRank { .. }
             | RaidUpdate::Leadership { .. }
             | RaidUpdate::Delegation(_)
             | RaidUpdate::LootType { .. }

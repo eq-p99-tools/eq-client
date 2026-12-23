@@ -313,7 +313,10 @@ fn ceiling_contacts(
     let mut contacts = Vec::new();
     for index in surface.mesh.bvh().intersect_aabb(&bounds) {
         let triangle = surface.mesh.triangle(index);
-        if triangle.scaled_normal().dot(up) >= 0.0 || is_ladder(index) {
+        let normal = triangle.scaled_normal();
+        // Its back is no ceiling to a body behind it: the far side of a wall
+        // that leans back, say (EQGraphicsDX9.dll 0x1019d160).
+        if normal.dot(up) >= 0.0 || normal.dot(begin - triangle.a) <= 0.0 || is_ladder(index) {
             continue;
         }
         let hit = cast_shapes(
@@ -582,6 +585,43 @@ mod tests {
             [[0.0, 0.0, -20.0], [0.0, top, -20.0], [0.0, top, 20.0]],
             [[0.0, 0.0, -20.0], [0.0, top, 20.0], [0.0, 0.0, 20.0]],
         ]
+    }
+
+    #[test]
+    fn the_far_side_of_a_wall_that_leans_away_is_no_ceiling() {
+        // A wall from the floor at x = 0 that leans to the east as it rises,
+        // drawn from both sides and in two rows, as zone walls are. A body
+        // to its west whose sphere, 1.9 over the origin, just touches it:
+        // the probe's own sphere at the origin reaches through the wall's
+        // plane, and on its way up meets the lower edge of the upper row,
+        // whose far side faces down.
+        let wide = HeadroomProbe {
+            ceiling_radius: 1.78,
+            ..probe()
+        };
+        for degrees in [4.0_f32, 10.0] {
+            let lean = degrees.to_radians();
+            let (seam, top) = (5.0 * lean.tan(), 30.0 * lean.tan());
+            let far = [
+                [[0.0, 0.0, -20.0], [seam, 5.0, -20.0], [seam, 5.0, 20.0]],
+                [[0.0, 0.0, -20.0], [seam, 5.0, 20.0], [0.0, 0.0, 20.0]],
+                [[seam, 5.0, -20.0], [top, 30.0, -20.0], [top, 30.0, 20.0]],
+                [[seam, 5.0, -20.0], [top, 30.0, 20.0], [seam, 5.0, 20.0]],
+            ];
+            let near = far.map(|[a, b, c]| [a, c, b]);
+            let world = CollisionWorld::new(
+                plane(0.0, true)
+                    .into_iter()
+                    .chain(plane(12.0, false))
+                    .chain(far)
+                    .chain(near),
+            )
+            .unwrap();
+            let x = (5.65 * lean.sin() - 1.785) / lean.cos();
+            let bounds = world.probe_headroom(Vec3::new(x, 3.75, 0.0), wide);
+            assert!(bounds.ceiling.unwrap() > 11.9, "{degrees}: {bounds:?}");
+            assert!(wide.fits(bounds, 7.5, 0.5), "{degrees}: {bounds:?}");
+        }
     }
 
     #[test]
