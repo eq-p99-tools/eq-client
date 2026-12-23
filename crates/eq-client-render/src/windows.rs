@@ -376,7 +376,7 @@ impl Frame {
             && self
                 .position_fit
                 .as_ref()
-                .is_none_or(|fit| !fit.moved(node))
+                .is_none_or(|fit| !fit.settled_elsewhere(node))
     }
 
     pub(crate) fn refresh_position_fit(&mut self, node: &Node) {
