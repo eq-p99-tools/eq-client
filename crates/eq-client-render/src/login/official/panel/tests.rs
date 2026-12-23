@@ -89,8 +89,8 @@ fn the_moon_goes_and_the_logo_beside_it_stays() {
         for x in LEFT + 6..RIGHT - 6 {
             let pixel = at(&form, x, y);
             assert_eq!(pixel[3], 255, "{x},{y}");
-            if x < 296 || (warmth(&pixel) <= 0 && x < 310) {
-                assert!(light(&pixel) <= 60, "{x},{y}: {pixel:?}");
+            if x < 296 || (warmth(pixel) <= 0 && x < 310) {
+                assert!(light(pixel) <= 60, "{x},{y}: {pixel:?}");
             }
         }
     }
@@ -102,7 +102,7 @@ fn the_moon_goes_and_the_logo_beside_it_stays() {
     }
     // The trademark sign stays on its own side.
     assert_eq!(at(&form, 613, 100), GOLD);
-    assert!(warmth(&at(&form, AXIS * 2 - 613, 100)) <= 0);
+    assert!(warmth(at(&form, AXIS * 2 - 613, 100)) <= 0);
 }
 
 #[test]

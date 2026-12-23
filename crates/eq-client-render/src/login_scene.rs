@@ -18,9 +18,14 @@ use crate::{
     zone::{self, Scene},
 };
 use bevy::{ecs::system::SystemParam, prelude::*, time::Real};
-use eq_client_assets::characters::{CharacterArchives, CharacterAsset};
+use eq_client_assets::{
+    characters::{CharacterArchives, CharacterAsset},
+    items::{ActorItems, ItemModels},
+};
 use eq_client_core::{
-    login_chase::{Act, Actor, CREATURES, Chase, PLACES, Size, Stranger, creature, stranger},
+    login_chase::{
+        Act, Actor, CREATURES, Chase, PLACES, Size, Stranger, creature, stranger, weapons_from,
+    },
     movement::CollisionWorld,
     outfit::{Appearance, TextureSlot},
     qol::Fix,
@@ -82,6 +87,21 @@ pub(crate) struct LoginScene {
     /// Set for a load nobody waits for any more, which then stops early.
     stop: Arc<AtomicBool>,
     pace: Pace,
+}
+
+/// Whether a run asked for the scene, for the picture it takes.
+#[derive(SystemParam)]
+pub(crate) struct Asked<'w> {
+    scene: Option<Res<'w, LoginScene>>,
+    settings: Option<Res<'w, ViewerSettings>>,
+}
+
+impl Asked<'_> {
+    /// Whether the scene asked for may still come.
+    pub(crate) fn unsettled(&self) -> bool {
+        self.settings.as_ref().is_some_and(|run| run.0.login_scene)
+            && self.scene.as_ref().is_some_and(|scene| !scene.settled())
+    }
 }
 
 /// How far the scene has come.
@@ -292,6 +312,7 @@ impl Source {
     /// Reads the scene in the first place that has it all and room to run.
     fn load(&self, hunter: &Hunter, seed: u64) -> Result<Loaded, String> {
         let mut why = "no place to run".to_owned();
+        let hunter = &self.armed(hunter.clone());
         let last = hunter.last.clone().map(|(zone, at)| (zone, Some(at)));
         for (zone, at) in last
             .into_iter()
@@ -309,6 +330,25 @@ impl Source {
             }
         }
         Err(why)
+    }
+
+    /// Gives a stranger the first weapon the installation has a model for. A
+    /// character who has played keeps their own.
+    fn armed(&self, mut hunter: Hunter) -> Hunter {
+        if hunter.last.is_some() {
+            return hunter;
+        }
+        let models = ItemModels::open(&self.directory).ok();
+        let mut actors = ActorItems::open(&self.directory).ok().flatten();
+        let held = &mut hunter.look.appearance.materials[TextureSlot::Primary as usize];
+        let found = weapons_from(*held).find(|weapon| {
+            let name = format!("IT{weapon}");
+            models.as_ref().is_some_and(|models| models.contains(&name))
+                || (actors.as_mut())
+                    .is_some_and(|actors| matches!(actors.model(&name), Ok(Some(_))))
+        });
+        *held = found.unwrap_or(*held);
+        hunter
     }
 
     fn place(
@@ -685,6 +725,15 @@ fn next_creature(
     stage.over = false;
 }
 
+/// The actors as they are drawn, and what they are seen through.
+#[derive(SystemParam)]
+pub(crate) struct Drawn<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    cameras: Query<'w, 's, Entity, With<crate::OrbitCamera>>,
+    actors: Query<'w, 's, (&'static mut Acting, &'static AnimatedCharacter, Has<Corpse>)>,
+    placed: Query<'w, 's, &'static mut Transform>,
+}
+
 /// Moves the actors and the camera, after everything else that would place
 /// them, and judges once whether the computer keeps up.
 pub(crate) fn play(
@@ -692,20 +741,14 @@ pub(crate) fn play(
     mut live: ResMut<LoginScene>,
     (time, clock): (Res<Time>, Res<Time<Real>>),
     (options, ground): (Option<Res<OptionsState>>, Option<Res<crate::Collision>>),
-    (windows, cameras): (
-        Query<&Window, With<bevy::window::PrimaryWindow>>,
-        Query<Entity, With<crate::OrbitCamera>>,
-    ),
-    (mut actors, mut placed): (
-        Query<(&mut Acting, &AnimatedCharacter, Has<Corpse>)>,
-        Query<&mut Transform>,
-    ),
+    mut drawn: Drawn,
     real: crate::real_clock::RealClock,
 ) {
     let live = &mut *live;
     let shown = live.shown();
     if shown
-        && windows
+        && drawn
+            .windows
             .single()
             .is_ok_and(|window| window.physical_width() > 0)
     {
@@ -730,11 +773,11 @@ pub(crate) fn play(
         (stage.hunter, frame.hunter, stage.feet[0]),
         (stage.quarry, frame.quarry, stage.feet[1]),
     ] {
-        if let Ok(mut transform) = placed.get_mut(entity) {
+        if let Ok(mut transform) = drawn.placed.get_mut(entity) {
             transform.translation = actor.feet + Vec3::Y * feet;
             transform.rotation = Quat::from_rotation_y(actor.yaw);
         }
-        let Ok((mut acting, character, fallen)) = actors.get_mut(entity) else {
+        let Ok((mut acting, character, fallen)) = drawn.actors.get_mut(entity) else {
             continue;
         };
         if let Some(motion) = motion(actor, character) {
@@ -747,8 +790,8 @@ pub(crate) fn play(
             });
         }
     }
-    if let Ok(camera) = cameras.single()
-        && let Ok(mut transform) = placed.get_mut(camera)
+    if let Ok(camera) = drawn.cameras.single()
+        && let Ok(mut transform) = drawn.placed.get_mut(camera)
     {
         *transform = Transform::from_translation(frame.eye).looking_at(frame.look_at, Vec3::Y);
     }

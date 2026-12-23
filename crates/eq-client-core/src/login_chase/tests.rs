@@ -321,6 +321,8 @@ fn everyone_in_the_chase_has_a_model_and_every_place_a_spot() {
     for someone in &strangers {
         assert!(crate::races::race_name(someone.race).is_some());
         assert!(someone.gender < 2 && someone.face < 8 && someone.weapon > 0);
+        let weapons: Vec<_> = weapons_from(someone.weapon).collect();
+        assert_eq!((weapons[0], weapons.len()), (someone.weapon, WEAPONS.len()));
     }
     let kinds: std::collections::HashSet<_> =
         strangers.iter().map(|one| (one.race, one.gender)).collect();

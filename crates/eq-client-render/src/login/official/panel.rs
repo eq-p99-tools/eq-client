@@ -186,9 +186,9 @@ impl Picture {
             .filter_map(|y| {
                 let peak = (632 * s..638 * s)
                     .map(|x| *self.pixels.get_pixel(x, y * s))
-                    .max_by_key(light)?;
-                let beyond = light(self.pixels.get_pixel(639 * s, y * s));
-                (light(&peak) > 110 && warmth(&peak) > 0 && beyond < BLACK).then_some(peak)
+                    .max_by_key(|pixel| light(*pixel))?;
+                let beyond = light(*self.pixels.get_pixel(639 * s, y * s));
+                (light(peak) > 110 && warmth(peak) > 0 && beyond < BLACK).then_some(peak)
             })
             .collect();
         (peaks.len() * 10 >= rows.len() * 9).then(|| {
@@ -206,7 +206,7 @@ impl Picture {
             rows.flat_map(|y| columns.clone().map(move |x| (x, y)))
                 .filter(|(x, y)| {
                     let pixel = self.pixels.get_pixel(x * s, y * s);
-                    light(pixel) > 100 && warmth(pixel) > 0
+                    light(*pixel) > 100 && warmth(*pixel) > 0
                 })
                 .count()
         };
@@ -235,7 +235,7 @@ fn close(pixels: &RgbaImage, scale: u32) -> RgbaImage {
             let column = units(x);
             let own = *pixels.get_pixel(x, y);
             let mirrored = *strip.get_pixel(twin(x), y);
-            let warm = warmth(&own) > 18;
+            let warm = warmth(own) > 18;
             let share = if !between {
                 f32::from(u8::from(column < as_f32(CORNER)))
             } else if column <= side + 1.0 {
@@ -245,21 +245,21 @@ fn close(pixels: &RgbaImage, scale: u32) -> RgbaImage {
             } else {
                 0.0
             };
-            let mut mixed = mix(&own, &mirrored, share);
+            let mut mixed = mix(own, mirrored, share);
             let from = if between { side } else { as_f32(CORNER) };
             let past = (column - from).max(0.0);
             // The logo is gold; the moon and its glow are grey. The ornate
             // corners have bright greys of their own, so they are left be.
             let below = (46 * scale..BETWEEN.end * scale).contains(&y)
-                || ((30 * scale..46 * scale).contains(&y) && light(&mixed) < 64);
-            if below && share < 1.0 && past < GLOW && warmth(&mixed) <= 14 {
+                || ((30 * scale..46 * scale).contains(&y) && light(mixed) < 64);
+            if below && share < 1.0 && past < GLOW && warmth(mixed) <= 14 {
                 let shaded = strip.get_pixel(twin(floor((side + 3.0) * as_f32(scale)).min(x)), y);
-                let most = f32::from(light(shaded)) + 2.0 + 0.8 * past;
-                let lit = f32::from(light(&mixed));
+                let most = f32::from(light(*shaded)) + 2.0 + 0.8 * past;
+                let lit = f32::from(light(mixed));
                 // The last few columns let the glow back in.
                 let most = most + (lit - most).max(0.0) * ((past - 10.0) / (GLOW - 10.0)).max(0.0);
                 if lit > most {
-                    mixed = mix(&Rgba([0, 0, 0, u8::MAX]), &mixed, most / lit);
+                    mixed = mix(Rgba([0, 0, 0, u8::MAX]), mixed, most / lit);
                 }
             }
             closed.put_pixel(x, y, mixed);
@@ -276,7 +276,7 @@ fn without_logo(pixels: &RgbaImage, scale: u32) -> RgbaImage {
     let rows = rows.start * scale..rows.end * scale;
     let reach = 2 * scale;
     let logo = |x: u32, y: u32| {
-        let warm = |x: u32, y: u32| rows.contains(&y) && warmth(pixels.get_pixel(x, y)) > 8;
+        let warm = |x: u32, y: u32| rows.contains(&y) && warmth(*pixels.get_pixel(x, y)) > 8;
         (x.saturating_sub(reach)..=x + reach)
             .filter(|x| *x < pixels.width())
             .any(|x| (y.saturating_sub(reach)..=y + reach).any(|y| warm(x, y)))
@@ -293,7 +293,7 @@ fn without_logo(pixels: &RgbaImage, scale: u32) -> RgbaImage {
             let (above, below) = (*painted.get_pixel(x, y - 1), *pixels.get_pixel(x, end));
             for at in y..end {
                 let share = as_f32(at - y + 1) / as_f32(end - y + 1);
-                painted.put_pixel(x, at, mix(&above, &below, share));
+                painted.put_pixel(x, at, mix(above, below, share));
             }
             y = end;
         }
@@ -325,7 +325,7 @@ fn outside(pixels: &RgbaImage) -> Vec<bool> {
         .collect();
     while let Some((x, y)) = next.pop() {
         let at = index(width, (x, y));
-        if found[at] || light(pixels.get_pixel(x, y)) >= BLACK {
+        if found[at] || light(*pixels.get_pixel(x, y)) >= BLACK {
             continue;
         }
         found[at] = true;
@@ -359,7 +359,7 @@ fn clear(mut pixels: RgbaImage, outside: &[bool]) -> RgbaImage {
                 continue;
             }
             let pixel = pixels.get_pixel_mut(x, y);
-            let share = (f32::from(light(pixel)) / RIM).min(1.0);
+            let share = (f32::from(light(*pixel)) / RIM).min(1.0);
             for channel in 0..3 {
                 pixel[channel] = byte(f32::from(pixel[channel]) / share.max(0.01));
             }
@@ -370,17 +370,17 @@ fn clear(mut pixels: RgbaImage, outside: &[bool]) -> RgbaImage {
 }
 
 /// A pixel's strongest channel.
-fn light(pixel: &Rgba<u8>) -> u8 {
+fn light(pixel: Rgba<u8>) -> u8 {
     pixel[0].max(pixel[1]).max(pixel[2])
 }
 
 /// How much redder than blue a pixel is, as gold is and moonlight is not.
-fn warmth(pixel: &Rgba<u8>) -> i16 {
+fn warmth(pixel: Rgba<u8>) -> i16 {
     i16::from(pixel[0]) - i16::from(pixel[2])
 }
 
 /// `share` of the way from one pixel to another.
-fn mix(from: &Rgba<u8>, to: &Rgba<u8>, share: f32) -> Rgba<u8> {
+fn mix(from: Rgba<u8>, to: Rgba<u8>, share: f32) -> Rgba<u8> {
     let [red, green, blue] = [0, 1, 2].map(|channel: usize| {
         byte(f32::from(from[channel]) * (1.0 - share) + f32::from(to[channel]) * share)
     });

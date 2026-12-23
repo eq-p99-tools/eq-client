@@ -62,10 +62,25 @@ pub fn creature(seed: u64, last: Option<usize>) -> usize {
 /// The playable races of the classic game.
 const PEOPLE: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
-/// The basic one-handed weapons a stranger may hold, by item model number.
-/// Only models something names are here: `IT1`, which this client's offline
-/// warrior also holds, is the plain short sword.
-pub const WEAPONS: &[(u32, &str)] = &[(1, "short sword")];
+/// The basic one-handed weapons a stranger may hold, by item model number: the
+/// models of the plain items of these names (`EQEmu`'s item table, 12-23), and
+/// `IT1`, the sword this client's offline warrior holds. An older installation
+/// may lack some ([`weapons_from`]).
+pub const WEAPONS: &[(u32, &str)] = &[
+    (1, "sword"),
+    (7, "mace"),
+    (18, "club"),
+    (10_650, "dagger"),
+    (10_653, "short sword"),
+    (10_728, "axe"),
+];
+
+/// Every weapon's model, this one first: the first an installation has is the
+/// one to hold.
+pub fn weapons_from(weapon: u32) -> impl Iterator<Item = u32> {
+    let first = WEAPONS.iter().position(|(model, _)| *model == weapon);
+    (0..WEAPONS.len()).map(move |step| WEAPONS[(first.unwrap_or(0) + step) % WEAPONS.len()].0)
+}
 
 /// Someone to hunt where no character has played yet: no armour, and a basic
 /// weapon in the right hand.

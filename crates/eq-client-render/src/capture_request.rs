@@ -21,11 +21,8 @@ pub(crate) fn schedule_screenshot(
     time: Res<Time>,
     request: Option<ResMut<CaptureRequest>>,
     (online, front): (Res<online::OnlineState>, Res<login::FrontEnd>),
-    (loading, login, settings): (
-        Option<Res<loading::Loading>>,
-        Option<Res<crate::login_scene::LoginScene>>,
-        Option<Res<ViewerSettings>>,
-    ),
+    loading: Option<Res<loading::Loading>>,
+    login: crate::login_scene::Asked,
     offline: Option<Res<preview::Switches>>,
     selection: Res<select_preview::Preview>,
     audit: Option<Res<select_preview::AuditCaptures>>,
@@ -48,9 +45,7 @@ pub(crate) fn schedule_screenshot(
     }
     // A picture of the live login scene waits for it, or for the still picture
     // to be all there will be.
-    if settings.is_some_and(|settings| settings.0.login_scene)
-        && login.is_some_and(|login| !login.settled())
-    {
+    if login.unsettled() {
         return;
     }
     let Some(mut request) = request else {

@@ -13,7 +13,7 @@ mod tests;
 mod track;
 mod view;
 
-pub use cast::{CREATURES, Creature, PLACES, Stranger, WEAPONS, creature, stranger};
+pub use cast::{CREATURES, Creature, PLACES, Stranger, WEAPONS, creature, stranger, weapons_from};
 
 /// What an actor is seen doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
