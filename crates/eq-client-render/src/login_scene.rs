@@ -718,17 +718,20 @@ fn next_creature(
     scene: &mut Scene,
 ) -> bool {
     let job = live.job;
+    let unasked = live
+        .stage()
+        .is_some_and(|stage| stage.ready.is_none() && !stage.asked);
     // The zone is read already, so which of its layouts doesn't matter.
-    let source = source(live, settings, default(), scene.stages());
+    let source = unasked
+        .then(|| source(live, settings, default(), scene.stages()))
+        .flatten();
     let Some(stage) = live.stage() else {
         return true;
     };
     if stage.ready.is_none() {
         if let Some(read) = stage.next.poll(Some(job)) {
             stage.ready = read;
-        } else if !stage.asked
-            && let Some(source) = source
-        {
+        } else if let Some(source) = source {
             stage.asked = true;
             let (zone, last, seed) = (stage.zone.clone(), stage.creature, seed());
             stage.next.start(job, move || {
