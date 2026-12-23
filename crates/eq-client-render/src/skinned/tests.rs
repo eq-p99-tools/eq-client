@@ -3901,3 +3901,64 @@ fn self_target_skin_reserve_clears_on_other_unknown_unavailable_and_real_death()
     view.app.update();
     check_skin_hp(&view, 0.0, normal, "");
 }
+
+/// A drop-down of two choices that keeps none.
+#[derive(Debug)]
+struct Pick;
+
+impl Chooses for Pick {
+    fn listed(&self, _: &[String]) -> Vec<String> {
+        vec!["One".into(), "Two".into()]
+    }
+
+    fn choose(&self, _: &mut World, _: usize, _: &str) {}
+
+    fn chosen(&self, _: &World, _: &DropDown) -> Option<String> {
+        None
+    }
+}
+
+/// Another page chosen over a drop-down, or its window hidden, closes its
+/// open list, so it isn't still open when the page or window comes back.
+#[test]
+fn an_open_list_closes_when_its_page_or_window_is_hidden() {
+    let mut app = crate::testing::app();
+    app.add_systems(Update, (drop_downs, open_lists).chain());
+    let window = app.world_mut().spawn(Node::default()).id();
+    let page = app
+        .world_mut()
+        .spawn((Node::default(), ChildOf(window)))
+        .id();
+    app.world_mut()
+        .commands()
+        .entity(page)
+        .with_children(|page| {
+            let id = SkinId {
+                window: WindowId::Options,
+                id: "Pick".into(),
+            };
+            plain_drop_down(page, id, Pick, Node::default());
+        });
+    app.world_mut().flush();
+    let drop_down = app.world().get::<Children>(page).unwrap()[0];
+    let open = |app: &mut App| {
+        let world = app.world_mut();
+        world.query::<&DropDownChoice>().iter(world).count() > 0
+    };
+    let show = |app: &mut App, holder, display| {
+        app.world_mut().get_mut::<Node>(holder).unwrap().display = display;
+        app.update();
+    };
+    for holder in [page, window] {
+        crate::clicks::testing::click(&mut app, drop_down);
+        app.update();
+        assert!(open(&mut app));
+        app.update();
+        assert!(open(&mut app), "it stays open while its page shows");
+
+        show(&mut app, holder, Display::None);
+        assert!(!open(&mut app));
+        show(&mut app, holder, Display::Flex);
+        assert!(!open(&mut app));
+    }
+}

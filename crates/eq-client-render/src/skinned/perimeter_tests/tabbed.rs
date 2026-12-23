@@ -400,6 +400,65 @@ fn a_wrapped_tab_row_shortens_the_list_and_never_scrolls_the_page() {
     }
 }
 
+/// A window whose tabs wrap draws nothing in the frame that opens it, when
+/// its list still lies as for one row of tabs, and is complete in the next.
+#[test]
+fn a_window_whose_tabs_wrap_is_first_drawn_with_its_list_in_place() {
+    let (_, pixels) = fixture();
+    let mut app = app(1.0, pixels);
+    crate::clicks::testing::install(&mut app);
+    app.init_resource::<Tabs>()
+        .add_systems(
+            Update,
+            (
+                tabs,
+                crate::skinned::scrollbar::page_layout,
+                crate::skinned::scrollbar::place,
+            )
+                .chain(),
+        )
+        .add_systems(PostUpdate, crate::windows::keep_back.before(pages::fit));
+    let owner = WindowId::AlternateAdvancement;
+    let tab_box = eq_client_assets::sidl::TabBox {
+        name: "Tabs".into(),
+        area: None,
+        pages: (0..9)
+            .map(|index| list_page(index, "List1", (None, None), None))
+            .collect(),
+        tab_frame: None,
+        page_frame: None,
+    };
+    let (root, _) = spawn_tab_box(&mut app, owner, tab_box, Vec2::new(386.0, 180.0));
+    app.world_mut()
+        .entity_mut(root)
+        .insert((crate::windows::Frame::default(), owner));
+    let (page, rows) = page_and_rows(&mut app, 0);
+    app.world_mut().spawn((
+        Node {
+            height: px(600),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        ChildOf(rows),
+    ));
+    let drawn = |app: &App| *app.world().get::<Visibility>(root).unwrap() == Visibility::Inherited;
+    let reaches_past =
+        |app: &App| bounds(app.world(), rows).max.y > bounds(app.world(), page).max.y + 0.5;
+    let thumb = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Node, With<crate::skinned::scrollbar::Thumb>>()
+            .iter(world)
+            .any(|node| node.display == Display::Flex)
+    };
+    app.update();
+    assert!(reaches_past(&app) && !thumb(&mut app));
+    assert!(!drawn(&app));
+    app.update();
+    assert!(drawn(&app));
+    assert!(!reaches_past(&app) && thumb(&mut app));
+}
+
 /// The Quest Journal as skins shape it: a tab box that follows the window, and
 /// on each page a stack of lists, the words under them on the first, over a
 /// button kept to the page's bottom.

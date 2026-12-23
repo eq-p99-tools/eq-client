@@ -50,6 +50,8 @@ mod merchant_grid_tests;
 mod outline_checkbox_tests;
 mod pages;
 pub(crate) use pages::fit as fit_pages;
+/// The parts of a window placed from how the last frame laid them out.
+pub(crate) type MeasuredPart = Or<(With<scrollbar::Scrollbar>, With<pages::Inside>)>;
 mod perimeter;
 mod reflow;
 #[cfg(test)]

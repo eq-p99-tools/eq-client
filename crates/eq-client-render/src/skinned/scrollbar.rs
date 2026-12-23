@@ -538,6 +538,16 @@ fn wheel_surface(
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// A scrollbar for this box.
+    pub(crate) fn bar(scrolled: Entity) -> Scrollbar {
+        Scrollbar { scrolled }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use bevy::window::PrimaryWindow;
