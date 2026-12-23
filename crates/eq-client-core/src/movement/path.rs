@@ -279,7 +279,7 @@ impl PathSearch {
             let steps = NEIGHBORS.map(|(di, dj)| {
                 let (i, j) = (key.0.checked_add(di)?, key.1.checked_add(dj)?);
                 let target = self.origin + Vec2::new(f32::from(i), f32::from(j)) * CELL;
-                let next_feet = walk(world, feet, target, self.height)?;
+                let next_feet = walk_floor(world, feet, target, self.height)?;
                 Some((i, j, next_feet, None))
             });
             // A position a wall or ledge stands beside costs more to leave, so
@@ -431,8 +431,25 @@ fn level(y: f32) -> i16 {
 }
 
 /// Walks toward a horizontal position in short collision steps; None when a wall,
-/// ledge or steep slope stops the character short of it.
+/// ledge or steep slope stops the character short of it. A gap narrower than a
+/// stride doesn't, on a walk straight ahead.
 pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) -> Option<Vec3> {
+    walk_over(world, (from, to), height, CELL)
+}
+
+/// [`walk`] for one step of a search, which may turn at the next: no walker
+/// turns between a ladder's rungs, so a gap stops it.
+fn walk_floor(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) -> Option<Vec3> {
+    walk_over(world, (from, to), height, 0.0)
+}
+
+/// [`walk`] over gaps up to `gap` wide.
+fn walk_over(
+    world: &CollisionWorld,
+    (from, to): (Vec3, Vec2),
+    height: f32,
+    gap: f32,
+) -> Option<Vec3> {
     let mut feet = from;
     if let Some(exit) = &world.route_exit
         && exit.near(feet)
@@ -491,7 +508,7 @@ pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) ->
                 // It stands at a gap, as between two rungs of a ladder. A body
                 // on its way is over one narrower than this before it falls.
                 let left = Vec3::new(to.x - feet.x, 0.0, to.y - feet.z);
-                next = world.step(feet, left.clamp_length_max(CELL), height);
+                next = world.step(feet, left.clamp_length_max(gap), height);
                 if next.distance_squared(feet) < SUBSTEP * SUBSTEP {
                     break;
                 }

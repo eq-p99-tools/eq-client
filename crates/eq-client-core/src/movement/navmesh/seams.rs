@@ -23,6 +23,8 @@ const RUNG: f32 = 0.4;
 const TURNS: [f32; 7] = [0.0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45];
 /// This many straight ways side by side are all of a ladder's.
 const ABREAST: usize = 3;
+/// The room either side that a way up needs with fewer beside it.
+const ROOM: f32 = 0.35;
 /// How far apart ways up between the same two pieces start.
 const ALONG: f32 = 16.0;
 /// The most places a way up is looked for from.
@@ -56,16 +58,8 @@ pub(super) fn links(
             kept.push(seam);
         }
     }
-    let (kept, lost) = over(&kept, threads, cancelled, &|&seam| {
-        let seam = match seam.fits(mesh) {
-            Some(fits) if long(&seam) => {
-                centred(mesh, world, seam, sizes[usize::from(fits.tallest())])
-            }
-            _ => seam,
-        };
-        vec![seam, seam.back()]
-    })?;
-    Some((kept, refused + lost))
+    let both = kept.into_iter().flat_map(|seam| [seam, seam.back()]);
+    Some((both.collect(), refused))
 }
 
 /// Whether `seam` is one of [`ways_up`], longer than any walk over a strip.
@@ -102,7 +96,8 @@ fn stretch_links(
 
 /// The ways up from one stretch of outline over what is no part of the mesh,
 /// such as a ladder's rungs, onto higher pieces: a walker's own steps, each
-/// higher than the last, that lead back down as well.
+/// higher than the last, that lead back down as well. A route takes one as a
+/// straight line, so a way that turns is none (see [`centred`]).
 fn ways_up(
     mesh: &NavMesh,
     world: &CollisionWorld,
@@ -157,9 +152,16 @@ fn ways_up(
                             .all(|(at, _)| at.distance(end) >= CELL * 0.75)
                 }
             };
+            // Down onto a floor that ends under the first rungs, a stride goes
+            // on past its edge.
             let back = || {
-                walk(world, end, Vec2::new(feet.x, feet.z), height)
-                    .is_some_and(|at| (at.y - feet.y).abs() <= MAX_GROUNDED_STEP)
+                (0_i8..=if up { 0 } else { 2 }).any(|on| {
+                    let far = Vec2::new(feet.x, feet.z) - way.normalize() * f32::from(on);
+                    walk(world, end, far, height).is_some_and(|at| {
+                        (at.y - feet.y).abs() <= MAX_GROUNDED_STEP
+                            && (on == 0 || mesh.locate(at).is_some())
+                    })
+                })
             };
             if !new || !back() {
                 continue;
@@ -176,16 +178,29 @@ fn ways_up(
         }
     }
     found
+        .into_iter()
+        .filter_map(|seam| {
+            let tallest = seam.fits(mesh)?.tallest();
+            centred(mesh, world, seam, sizes[usize::from(tallest)])
+        })
+        .collect()
 }
 
 /// `seam`, a way up, moved to the middle one of the straight ways side by side
-/// between its two pieces, where there are any, turned as most of them go.
-fn centred(mesh: &NavMesh, world: &CollisionWorld, seam: Seam, height: f32) -> Seam {
-    // As up most hillsides.
-    if clear_leg(world, seam.start, seam.end, height)
-        && clear_leg(world, seam.end, seam.start, height)
-    {
-        return seam;
+/// between its two pieces, turned as most of them go; None where none is
+/// straight.
+fn centred(mesh: &NavMesh, world: &CollisionWorld, seam: Seam, height: f32) -> Option<Seam> {
+    // As up most hillsides. One no longer than a walk over a strip has no
+    // middle to look for.
+    let straight = |from: Vec3, to: Vec3| {
+        if long(&seam) {
+            return clear_leg(world, from, to, height);
+        }
+        walk(world, from, Vec2::new(to.x, to.z), height)
+            .is_some_and(|end| (end.y - to.y).abs() <= MAX_GROUNDED_STEP)
+    };
+    if straight(seam.start, seam.end) && straight(seam.end, seam.start) {
+        return Some(seam);
     }
     let mut most: Vec<Seam> = Vec::new();
     for turn in TURNS {
@@ -197,7 +212,7 @@ fn centred(mesh: &NavMesh, world: &CollisionWorld, seam: Seam, height: f32) -> S
             break;
         }
     }
-    *most.get(most.len() / 2).unwrap_or(&seam)
+    most.get(most.len() / 2).copied()
 }
 
 /// The straight ways side by side, all `turn`ed from `seam`'s own, between the
@@ -240,7 +255,15 @@ fn abreast(
         let down = walk(world, end, flat(start), height).filter(|_| same)?;
         ((down.y - start.y).abs() <= MAX_GROUNDED_STEP).then_some(there)
     };
-    (-4_i8..=4).filter_map(|n| one(f32::from(n))).collect()
+    let mut ways: Vec<(f32, Seam)> = (-4_i8..=4)
+        .map(f32::from)
+        .filter_map(|aside| Some((aside, one(aside)?)))
+        .collect();
+    // One alone may run along an edge that a walker a little aside falls off.
+    if ways.len() < ABREAST {
+        ways.retain(|(aside, _)| [-ROOM, ROOM].iter().all(|by| one(aside + by).is_some()));
+    }
+    ways.into_iter().map(|(_, way)| way).collect()
 }
 
 /// Where a walker `height` tall comes to stand about as far as `to` from `feet`,
@@ -274,12 +297,20 @@ fn rung_above(
                 .is_none()
     });
     // A floor goes on past the mesh's edge to the wall there, as steep as any
-    // the mesh keeps.
+    // the mesh keeps. A rung as near stands over it with nothing between.
+    let slopes = |edge: Vec3| {
+        let middle = (at + edge) / 2.0;
+        (at.y - edge.y).abs() < RUNG
+            || world
+                .ray_distance(middle + Vec3::Y, Vec3::NEG_Y, 2.0)
+                .is_some_and(|down| (down - 1.0).abs() <= 0.25)
+    };
     let strip = || {
         AROUND.iter().any(|&(x, z)| {
-            let far = Vec2::new(x, z).length();
-            over(at + Vec3::new(x, 0.0, z))
-                .is_some_and(|y| (y - at.y).abs() <= far * MAX_GROUNDED_STEP)
+            let (beside, far) = (at + Vec3::new(x, 0.0, z), Vec2::new(x, z).length());
+            over(beside).is_some_and(|y| {
+                (y - at.y).abs() <= far * MAX_GROUNDED_STEP && slopes(beside.with_y(y))
+            })
         })
     };
     if covered || strip() || hillside(world, at) {
