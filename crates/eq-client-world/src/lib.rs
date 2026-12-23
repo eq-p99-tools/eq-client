@@ -40,6 +40,7 @@ pub mod staged;
 pub mod static_batch;
 pub mod static_scene;
 pub mod surface_shapes;
+pub mod transforms;
 pub mod underwater;
 pub mod water;
 pub mod weather;
