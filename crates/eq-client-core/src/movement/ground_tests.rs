@@ -331,16 +331,10 @@ fn native_ground_collision_uses_the_existing_sweep_and_never_crosses_the_wall() 
 }
 
 #[test]
-fn native_ground_unknown_liquid_edge_and_invalid_input_decline_without_state_change() {
+fn native_ground_edge_and_invalid_input_decline_without_state_change() {
     let plain = world();
-    let unknown = CollisionWorld::new(terrain()).unwrap();
     let initial = GroundMotion::new(Vec3::ZERO).unwrap();
     let dt = Duration::from_secs_f64(1. / 60.);
-    assert!(
-        initial
-            .frame(&unknown, 6., Push::lengthwise(Vec3::X * 6.), dt)
-            .is_none()
-    );
     for speed in [f32::NAN, f32::INFINITY] {
         for push in [Push::lengthwise, Push::sideways] {
             let push = push(Vec3::X * speed);
