@@ -555,10 +555,12 @@ impl Store {
     /// Protects `name` because `unread` could not be read, and says so the
     /// first time.
     fn refuse(&mut self, name: &str, unread: &str, error: &io::Error) {
-        self.protected.insert(name.to_owned());
+        // A shared file is news again for each character it stands in for.
+        let kept_from = self.protected.insert(name.to_owned());
+        let news = self.unread.insert(unread.to_owned()) || kept_from;
         // A reader can still reject the contents after a successful disk read.
         // Cancel that recovery without repeating the original warning.
-        if self.unread.insert(unread.to_owned()) && !self.recovered.remove(unread) {
+        if news && !self.recovered.remove(unread) {
             warn!("Could not read {unread}, so nothing is saved to {name}: {error}");
             self.warnings.insert(
                 unread.to_owned(),

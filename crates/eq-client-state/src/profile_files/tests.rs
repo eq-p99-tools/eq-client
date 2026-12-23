@@ -442,6 +442,19 @@ fn a_shared_seed_reports_its_own_name_on_recovery_but_not_on_removal() {
 }
 
 #[test]
+fn each_character_hears_of_a_shared_seed_that_keeps_theirs_from_saving() {
+    let scratch = Scratch::new();
+    std::fs::write(scratch.0.join("options.txt"), UNREADABLE).unwrap();
+    let (mut store, now) = (Store::default(), Instant::now());
+    for (who, told) in [("Me", true), ("Other", true), ("Me", false)] {
+        let found = frame(&mut store, &scratch, Some(&someone(who)), now, "");
+        assert_eq!(found, Some(Found::Unreadable));
+        assert_eq!(store.take_notice().is_some(), told, "{who}");
+        assert!(store.take_notice().is_none());
+    }
+}
+
+#[test]
 fn a_successful_read_that_the_owner_rejects_is_not_a_recovery() {
     let scratch = Scratch::new();
     let mut store = Store::default();
