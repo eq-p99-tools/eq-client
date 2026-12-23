@@ -160,12 +160,12 @@ pub const SPOTS: &[Spot] = &[
     ),
     // A dervish camp in North Ro.
     spot("nro", [-1196.0, 4.1, -1238.2], (4.0906, 0.2), DESERT),
-    // Before Crushbone's tunnel in Greater Faydark.
+    // Before Crushbone's tunnel in Greater Faydark, in less fog than its own.
     spot(
         "gfaydark",
         [2275.4, -11.8, 24.5],
         (2.0323, -0.12),
-        looks((1, 2), [230, 255, 200], (10.0, 300.0), 325.0),
+        looks((1, 2), [230, 255, 200], (100.0, 700.0), 725.0),
     ),
     // The wizard spires in the Dreadlands.
     spot(
