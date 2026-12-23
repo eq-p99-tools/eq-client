@@ -391,6 +391,10 @@ fn an_unreadable_file_is_never_saved_over_and_loads_once_it_can_be_read() {
     assert_eq!(at(&mut store, &me, 2, "defaults"), None);
     let mine = Some(Found::Own("mine".into()));
     assert_eq!(at(&mut store, &me, 3, "defaults"), mine);
+    assert_eq!(
+        store.take_notice().as_deref(),
+        Some("Loaded options-World-Me.txt. Changes can be saved again.")
+    );
     assert_eq!(at(&mut store, &me, 3, "edited"), None);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "edited");
     assert!(store.take_notice().is_none(), "said once");
@@ -428,7 +432,7 @@ fn a_file_that_stays_unreadable_is_reported_once() {
         assert_eq!(minutes(0, 10), 1, "{unreadable}");
         // Failing again after it could be read is news.
         std::fs::write(&path, "readable").unwrap();
-        assert_eq!(minutes(10, 12), 0, "{unreadable}");
+        assert_eq!(minutes(10, 12), 1, "one recovery for {unreadable}");
         // Coming back to the character reads the files again.
         frame(&mut store, &scratch, None, start, "defaults");
         store.take_notice();
