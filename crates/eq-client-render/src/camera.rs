@@ -195,7 +195,9 @@ pub(crate) fn look(
         && !online.world().is_dead()
         && !online.world().is_unconscious()
         && (!online.enabled || online.world().connected());
-    let walking = script.as_ref().is_some_and(|script| script.walking());
+    let walking = script
+        .as_ref()
+        .is_some_and(|script| script.walks_character());
     let available =
         window.is_some() && playing && !script.is_some_and(|script| script.background_owns_input());
     aim.acquired = false;

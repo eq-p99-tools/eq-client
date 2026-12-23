@@ -482,3 +482,36 @@ fn a_look_held_past_the_end_of_a_walk_goes_on_turning_only_the_view() {
             > 0.1
     );
 }
+
+/// Paused, a walk leaves the character standing and to the player.
+#[test]
+fn a_right_button_look_steers_a_character_whose_walk_is_paused() {
+    let mut scene = walking(100.);
+    for _ in 0..30 {
+        scene.step(false);
+    }
+    scene
+        .app
+        .world_mut()
+        .resource_mut::<crate::script::Script>()
+        .pause_for_test();
+    for _ in 0..30 {
+        scene.step(false);
+    }
+    let before = view(&mut scene).actor;
+    camera::testing::button(&mut scene.app, MouseButton::Right, true);
+    motion(&mut scene, Vec2::new(200., 0.));
+    for _ in 0..3 {
+        scene.step(false);
+    }
+    assert!(scene.app.world().resource::<MouseLook>().players());
+    assert!(
+        view(&mut scene)
+            .actor
+            .rotation
+            .angle_between(before.rotation)
+            > 0.1
+    );
+    assert!(beside(&mut scene) < 0.01);
+    assert!(walks(&scene), "the paused walk is still there to go on");
+}
