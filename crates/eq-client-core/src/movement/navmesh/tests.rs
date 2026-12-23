@@ -403,10 +403,10 @@ fn stairs_join_at_the_riser_limit_and_not_past_it() {
 
 #[test]
 fn a_ramp_joins_where_a_walker_goes_up_it_and_no_steeper() {
-    // A platform ten high whose one way up is a ramp along +x: 30, 63 and 73
+    // A platform ten high whose one way up is a ramp along +x: 30, 63 and 84
     // degrees. The second is over the floor limit's 45.6, and walked all the
     // same, as a ladder is.
-    for (run, joins) in [(17.3, true), (5.0, true), (3.0, false)] {
+    for (run, joins) in [(17.3, true), (5.0, true), (1.0, false)] {
         let mut triangles = floor(0.0, -40.0, 40.0);
         triangles.extend(block([0.0, 0.0, -5.0], [30.0, 10.0, 5.0]));
         triangles.extend(quad(
@@ -1983,7 +1983,7 @@ mod routes {
         //! Ways off ledges and up them, found at the build and taken by
         //! searches that ask for them.
 
-        use super::super::super::ledges::{THINNING, over_outline, stretch_links};
+        use super::super::super::ledges::{THINNING, over, stretch_links};
         use super::super::super::{LedgeLink, MeshNavigator, NavMesh, Settings};
         use super::super::quad;
         use super::{block, floor, found, length, request, run, settings, zone};
@@ -2457,7 +2457,7 @@ mod routes {
             let mesh = mesh_of(&navigator);
             let world = CollisionWorld::new(triangles.iter().copied()).unwrap();
             let first = AtomicBool::new(true);
-            let (found, refused) = over_outline(mesh, 1, &|| false, &|stretch| {
+            let (found, refused) = over(&mesh.outline, 1, &|| false, &|stretch| {
                 assert!(!first.swap(false, Ordering::Relaxed), "the first stretch");
                 stretch_links(mesh, &world, stretch, 6.0)
             })

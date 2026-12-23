@@ -4,7 +4,7 @@
 //! out a ladder's rungs too, which no body stands on for long. Each walk is
 //! tried once, at the build, and joins its two pieces for every route.
 
-use super::ledges::{THINNING, outward, over_outline, samples};
+use super::ledges::{THINNING, outward, over, samples};
 use super::{NavMesh, Outline, Seam, cell_of};
 use crate::movement::{
     CollisionWorld, MAX_GROUNDED_STEP,
@@ -19,10 +19,12 @@ pub(super) const REACH: f32 = 2.0 * CELL;
 const TRIES: usize = 4;
 /// The least each step of a way up rises. Less is floor beside a wall.
 const RUNG: f32 = 0.4;
-/// The most one step of a way up may rise, on the steepest ladder walked.
-const RISE: f32 = 6.0;
-/// How far apart the straight ways up are tried.
-const BESIDE: f32 = 0.5;
+/// The turns from the first way found that they are tried at, nearest first.
+const TURNS: [f32; 7] = [0.0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45];
+/// How near in height a floor beside the mesh's edge is to it.
+const STRIP: f32 = 1.0;
+/// This many straight ways side by side are all of a ladder's.
+const ABREAST: usize = 3;
 /// The most places a way up is looked for from.
 const RUNGS: usize = 64;
 
@@ -36,7 +38,7 @@ pub(super) fn links(
     threads: usize,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<(Vec<Seam>, usize)> {
-    let (found, refused) = over_outline(mesh, threads, cancelled, &|stretch| {
+    let (found, refused) = over(&mesh.outline, threads, cancelled, &|stretch| {
         let mut seams = stretch_links(mesh, world, stretch, sizes);
         seams.extend(ways_up(mesh, world, stretch, sizes));
         seams
@@ -50,10 +52,20 @@ pub(super) fn links(
         let starts = by_pair.entry(pair).or_default();
         if starts.iter().all(|at| at.distance(seam.start) >= THINNING) {
             starts.push(seam.start);
-            kept.extend([seam, seam.back()]);
+            kept.push(seam);
         }
     }
-    Some((kept, refused))
+    let (kept, lost) = over(&kept, threads, cancelled, &|&seam| {
+        let far = (seam.end - seam.start).with_y(0.0).length();
+        let seam = match seam.fits(mesh) {
+            Some(fits) if far > REACH => {
+                centred(mesh, world, seam, sizes[usize::from(fits.tallest())])
+            }
+            _ => seam,
+        };
+        vec![seam, seam.back()]
+    })?;
+    Some((kept, refused + lost))
 }
 
 /// The walks from one stretch of outline to other pieces, from each of its
@@ -122,12 +134,17 @@ fn ways_up(
                 let on = up && mesh.locate(Vec3::new(to.x, feet.y, to.y)).is_some();
                 on.then(|| walk(world, feet, to, height)).flatten()
             };
-            let Some(end) = rung_above(world, feet, to, height).or_else(level) else {
+            let Some(end) =
+                rung_above(mesh, world, island(from), (feet, to), height).or_else(level)
+            else {
                 continue;
             };
             let there = mesh.locate(end).map(|(polygon, _)| polygon);
             let new = match there {
-                Some(to) => island(to) != island(from),
+                Some(to) => {
+                    island(to) != island(from)
+                        && found.iter().all(|seam| island(seam.to) != island(to))
+                }
                 None => {
                     end.y - feet.y >= RUNG
                         && places[floors.len()..]
@@ -153,62 +170,97 @@ fn ways_up(
             }
         }
     }
-    best(mesh, world, out, &found, height)
+    found
 }
 
-/// One way up to each piece of those `found`: straight `out` where one goes
-/// with room on both sides, in the middle of the first such ways side by side.
-fn best(
+/// `seam`, a way up, moved to the middle one of the straight ways side by side
+/// between its two pieces, where there are any, turned as most of them go.
+fn centred(mesh: &NavMesh, world: &CollisionWorld, seam: Seam, height: f32) -> Seam {
+    let mut most: Vec<Seam> = Vec::new();
+    for turn in TURNS {
+        let ways = abreast(mesh, world, seam, Vec2::from_angle(turn), height);
+        if ways.len() > most.len() {
+            most = ways;
+        }
+        if most.len() >= ABREAST {
+            break;
+        }
+    }
+    *most.get(most.len() / 2).unwrap_or(&seam)
+}
+
+/// The straight ways side by side, all `turn`ed from `seam`'s own, between the
+/// two pieces it joins, a unit apart, from one side to the other.
+fn abreast(
     mesh: &NavMesh,
     world: &CollisionWorld,
-    out: Vec2,
-    found: &[Seam],
+    seam: Seam,
+    turn: Vec2,
     height: f32,
 ) -> Vec<Seam> {
-    let mut kept: Vec<Seam> = Vec::new();
-    let side = Vec3::new(-out.y, 0.0, out.x);
-    for first in found {
-        let island = mesh.island_of(first.to);
-        if kept.iter().any(|seam| mesh.island_of(seam.to) == island) {
-            continue;
-        }
-        let end = first.end - side * (first.end - first.start).dot(side);
-        let beside = |offset: i16| {
-            let aside = side * f32::from(offset) * BESIDE;
-            let (start, end) = (first.start + aside, end + aside);
-            let (from, to) = (mesh.locate(start)?.0, mesh.locate(end)?.0);
-            let seam = Seam {
-                from,
-                to,
-                start,
-                end,
-            };
-            let same = mesh.island_of(from) == mesh.island_of(first.from)
-                && mesh.island_of(to) == island
-                && seam.fits(mesh) == first.fits(mesh);
-            same.then(|| grounded(mesh, world, seam, height))?
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let way = turn.rotate(flat(seam.end - seam.start));
+    let (on, side) = (way.normalize_or_zero(), way.perp().normalize_or_zero());
+    let one = |aside: f32| {
+        // The floor ends short of a ladder's middle, so each way begins behind
+        // its foot where it has to.
+        let (from, start) = (0_i8..=3).find_map(|back| {
+            let to = side * aside - on * f32::from(back);
+            let start = seam.start + Vec3::new(to.x, 0.0, to.y);
+            let (from, _) = mesh.locate(start)?;
+            Some((from, inside(mesh, world, start, from, height)?))
+        })?;
+        // And its top may stand over the edge of the floor there.
+        let mut end = start;
+        let to = (0_i8..=3).find_map(|on_by| {
+            let far = flat(seam.start) + side * aside + way + on * f32::from(on_by);
+            end = walk(world, end, far, height)?;
+            Some(mesh.locate(end)?.0)
+        })?;
+        let there = Seam {
+            from,
+            to,
+            start,
+            end,
         };
-        let straight: Vec<Seam> = (-8..=8)
-            .map(beside)
-            .skip_while(Option::is_none)
-            .map_while(|seam| seam)
-            .collect();
-        kept.push(*straight.get(straight.len() / 2).unwrap_or(first));
-    }
-    kept
+        let same = mesh.island_of(from) == mesh.island_of(seam.from)
+            && mesh.island_of(to) == mesh.island_of(seam.to)
+            && there.fits(mesh) == seam.fits(mesh);
+        let down = walk(world, end, flat(start), height).filter(|_| same)?;
+        ((down.y - start.y).abs() <= MAX_GROUNDED_STEP).then_some(there)
+    };
+    (-4_i8..=4).filter_map(|n| one(f32::from(n))).collect()
 }
 
 /// Where a walker `height` tall comes to stand about as far as `to` from `feet`,
-/// if it is higher.
-fn rung_above(world: &CollisionWorld, feet: Vec3, to: Vec2, height: f32) -> Option<Vec3> {
+/// if it is higher and no strip along the edge of a piece it is `on`.
+fn rung_above(
+    mesh: &NavMesh,
+    world: &CollisionWorld,
+    on: u32,
+    (feet, to): (Vec3, Vec2),
+    height: f32,
+) -> Option<Vec3> {
     let far = Vec3::new(to.x, feet.y, to.y);
     // Rays tell most floors apart from a rung before a walk does, and show
     // where between two of them it lies.
-    [1.0, 0.8, 1.2, 0.6].iter().find_map(|&share| {
-        let at = feet.lerp(far, share);
-        world.ray_distance(at + Vec3::Y * RISE, Vec3::NEG_Y, RISE - RUNG)?;
-        walk(world, feet, Vec2::new(at.x, at.z), height).filter(|end| end.y - feet.y >= RUNG)
-    })
+    let at = [1.0, 0.8, 1.2, 0.6].iter().find_map(|&share| {
+        // As much as the walk below rises, a step for each unit.
+        let rise = (feet.distance(far) * share).ceil() * MAX_GROUNDED_STEP;
+        let over = feet.lerp(far, share) + Vec3::Y * rise;
+        let down = world.ray_distance(over, Vec3::NEG_Y, rise - RUNG)?;
+        Some(over - Vec3::Y * down)
+    })?;
+    // Floors go on past the mesh's edge to the wall there.
+    let strip = AROUND.iter().any(|&(x, z)| {
+        let beside = at + Vec3::new(x, 0.0, z);
+        mesh.locate(beside)
+            .is_some_and(|(polygon, y)| mesh.island_of(polygon) == on && (y - at.y).abs() <= STRIP)
+    });
+    if strip {
+        return None;
+    }
+    walk(world, feet, Vec2::new(at.x, at.z), height).filter(|end| end.y - feet.y >= RUNG)
 }
 
 /// A step's directions on the grid.

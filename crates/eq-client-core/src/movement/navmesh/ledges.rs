@@ -33,7 +33,7 @@ pub(super) fn links(
     threads: usize,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<(Vec<LedgeLink>, usize)> {
-    let (found, refused) = over_outline(mesh, threads, cancelled, &|stretch| {
+    let (found, refused) = over(&mesh.outline, threads, cancelled, &|stretch| {
         let fits = mesh.polygons[stretch.polygon as usize].fits;
         stretch_links(mesh, world, stretch, sizes[usize::from(fits.tallest())])
     })?;
@@ -43,17 +43,17 @@ pub(super) fn links(
     Some((links, refused))
 }
 
-/// What `each` finds at every stretch of `mesh`'s outline, in the outline's
-/// order, on `threads` threads, and how many stretches were refused for a
-/// panic. None when `cancelled`, asked before each stretch, turns true first.
-pub(super) fn over_outline<T: Clone + Send>(
-    mesh: &NavMesh,
+/// What `each` finds at every one of `items`, such as the stretches of a mesh's
+/// outline, in their order, on `threads` threads, and how many were refused for
+/// a panic. None when `cancelled`, asked before each, turns true first.
+pub(super) fn over<I: Sync, T: Clone + Send>(
+    items: &[I],
     threads: usize,
     cancelled: &(dyn Fn() -> bool + Sync),
-    each: &(dyn Fn(&Outline) -> Vec<T> + Sync),
+    each: &(dyn Fn(&I) -> Vec<T> + Sync),
 ) -> Option<(Vec<T>, usize)> {
     let next = AtomicUsize::new(0);
-    let mut found: Vec<Option<Vec<T>>> = vec![None; mesh.outline.len()];
+    let mut found: Vec<Option<Vec<T>>> = vec![None; items.len()];
     let mut refused = 0;
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads.max(1))
@@ -62,12 +62,11 @@ pub(super) fn over_outline<T: Clone + Send>(
                     let mut done = Vec::new();
                     while !cancelled() {
                         let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(stretch) = mesh.outline.get(i) else {
+                        let Some(item) = items.get(i) else {
                             break;
                         };
-                        // A stretch that panics is refused, and the rest go
-                        // on.
-                        let links = std::panic::catch_unwind(AssertUnwindSafe(|| each(stretch)));
+                        // One that panics is refused, and the rest go on.
+                        let links = std::panic::catch_unwind(AssertUnwindSafe(|| each(item)));
                         done.push((i, links.ok()));
                     }
                     done
@@ -87,7 +86,7 @@ pub(super) fn over_outline<T: Clone + Send>(
             }
         }
     });
-    // A stretch left untried means the pass was cancelled.
+    // One left untried means the pass was cancelled.
     let found: Vec<Vec<T>> = found.into_iter().collect::<Option<_>>()?;
     Some((found.into_iter().flatten().collect(), refused))
 }
