@@ -271,7 +271,7 @@ fn a_number_is_green_above_what_the_player_has_of_their_own_and_red_below() {
     let green = Color::srgb_u8(0, 255, 0);
     let red = Color::srgb_u8(255, 0, 0);
     let ink = |online: &OnlineState, names: &SpellNames, kind| {
-        number(online.world(), names, kind).unwrap().ink()
+        number(online.world(), names, None, kind).unwrap().ink()
     };
     let none = SpellNames::default();
     // The item raises strength; without it strength is the profile's own.
@@ -379,4 +379,61 @@ fn low_health_and_weight_over_strength_lower_agility_alone() {
     unknown.hp_percent = None;
     testing::admit(&mut online, 3, unknown);
     assert!(shown(&online, &names, 8).starts_with('~'));
+}
+
+/// A level 21 Rogue as Titanium's own inventory window showed it on `EQEmu`,
+/// which allows 84 in hand to hand and 130 in piercing where the program
+/// counts 66 and 110.
+#[test]
+fn the_armor_class_and_attack_match_the_programs_own_window() {
+    use crate::resources::number;
+    use eq_client_assets::skills::SkillCaps;
+    let mut online = state(0, 21, 0);
+    let mut player = online.world().player().unwrap().clone();
+    player.class = Some(9);
+    player.base_attributes = Some(BaseAttributes {
+        strength: 75,
+        stamina: 75,
+        dexterity: 115,
+        agility: 85,
+        wisdom: 75,
+        intelligence: 75,
+        charisma: 75,
+    });
+    let mut skills = vec![0; 100];
+    for (skill, value) in [(15, 105), (28, 84), (33, 105), (36, 130)] {
+        skills[skill] = value;
+    }
+    player.skills = Some(skills);
+    // What a stock server's profile gives every character.
+    player.titanium_environment =
+        crate::preview::character(eq_client_core::WorldPosition::default()).titanium_environment;
+    testing::admit(&mut online, 2, player);
+    testing::news(&mut online, [WorldEvent::BuffSnapshot(vec![None; 25])]);
+    advance(&mut online, vec![Update::Selections(Some(Vec::new()))]);
+    testing::empty_carried_coins(&mut online);
+    health(&mut online, 1000);
+    let caps = SkillCaps::testing(|class, skill, level| match (class, skill, level) {
+        (9, 28, 21) => 66,
+        (9, 36, 21) => 110,
+        _ => 105,
+    });
+    // A fishing pole, which counts as bare hands, then a dagger.
+    for (item_type, attack, uncapped) in [(36, "327", "~376"), (2, "446", "~500")] {
+        let mut held = equipped(0, 0);
+        held.rules.titanium_item_class = Some(0);
+        held.rules.item_type = item_type;
+        testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![held]));
+        let text = |caps, kind| {
+            number(online.world(), &SpellNames::default(), caps, kind)
+                .unwrap()
+                .text()
+        };
+        assert_eq!(
+            [22, 23].map(|kind| text(Some(&caps), kind)),
+            ["302", attack]
+        );
+        // Without the program's caps the server's values count, marked.
+        assert_eq!([22, 23].map(|kind| text(None, kind)), ["~302", uncapped]);
+    }
 }

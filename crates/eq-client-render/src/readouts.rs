@@ -86,6 +86,7 @@ type LabelResources<'w> = (
     Res<'w, crate::inventory::InventoryState>,
     Res<'w, crate::spellbook::SpellNames>,
     Res<'w, crate::hud::messages::Messages>,
+    Option<Res<'w, crate::skills::Caps>>,
 );
 
 type GaugeContentQueries<'w, 's> = (
@@ -136,6 +137,7 @@ pub(crate) fn show(
         sheet: &mut sheet,
         world,
         names: &labels.2,
+        caps: labels.4.as_ref().map(|caps| &caps.0),
         revision: Revision::of(world, &labels.2),
     };
     show_labels(&mut texts, &mut numbers, &labels, &trade, &book);
@@ -144,7 +146,7 @@ pub(crate) fn show(
 fn show_labels(
     texts: &mut Query<(&Shows, &mut Text, &mut TextColor)>,
     numbers: &mut Numbers<'_>,
-    (hud, inventory, names, messages): &LabelResources<'_>,
+    (hud, inventory, names, messages, _): &LabelResources<'_>,
     trade: &crate::trade::TradeState,
     book: &crate::spellbook::BookView,
 ) {
@@ -778,7 +780,8 @@ pub(crate) fn read_label(
     kind: u32,
     names: &crate::spellbook::SpellNames,
 ) -> String {
-    let of_sums = resources::number(world, names, numbered(kind));
+    let caps = eq_client_assets::skills::SkillCaps::testing(|_, _, _| u16::MAX);
+    let of_sums = resources::number(world, names, Some(&caps), numbered(kind));
     label_text(world, estimate, load, of_sums, kind)
 }
 
