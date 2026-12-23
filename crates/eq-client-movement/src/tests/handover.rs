@@ -1218,6 +1218,44 @@ fn a_player_going_downhill_stays_on_the_ground_frames() {
     }
 }
 
+/// A wall that leans back, met from behind, is a floor over the feet of a body
+/// whose middle has just passed it, up to five units over them, and no step
+/// the session takes rises that far. The player was held there, both ways.
+#[test]
+fn a_player_behind_a_leaning_wall_goes_out_through_it_and_back_to_it() {
+    let along = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
+    let side = Vec3::Y.cross(along) * 50.0;
+    for lean in [0.15_f32, 0.2, 0.25, 0.28] {
+        // It goes back by `lean` for each unit up, and faces along the way.
+        let foot = along * 8.0 + Vec3::Y * 38.0;
+        let top = foot + (Vec3::Y - along * lean) * 60.0;
+        let [a, b, c, d] = [foot - side, foot + side, top + side, top - side].map(|p| p.to_array());
+        let mut ground = slope(0.0);
+        ground.extend([[a, b, c], [a, c, d]]);
+        for (frame, delay) in [(4, 50), (7, 0), (7, 150), (16, 50), (33, 50)] {
+            let note = format!("lean {lean}, {frame} ms frames, answers {delay} ms late");
+            let ground = crate::bench::rest::with_body(over_water(ground.clone()));
+            let mut play = Play::new(ground, 43.0, frame, delay);
+            let gone = |play: &Play| play.bench.drawn.translation.dot(along);
+            play.hold(&[Act::Forward]).lasting(1500);
+            let out = gone(&play);
+            assert!(out > 25.0, "{note}: held at {out}");
+            // From its front the same wall stops them, but for one so slanted
+            // that the body runs up it.
+            if lean > 0.2 {
+                play.settled(&note);
+                continue;
+            }
+            play.hold(&[Act::Back]).lasting(4000);
+            let back = gone(&play);
+            assert!((6.0..14.0).contains(&back), "{note}: back at {back}");
+            play.hold(&[Act::Forward]).lasting(700);
+            assert!(gone(&play) > back + 5.0, "{note}: held at {back}");
+            play.settled(&note);
+        }
+    }
+}
+
 #[test]
 fn a_jump_goes_on_a_slope_whenever_it_is_pressed() {
     // A run downhill is off its floor by a little between two falls of the
