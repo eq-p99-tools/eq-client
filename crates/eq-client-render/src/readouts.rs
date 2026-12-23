@@ -262,18 +262,20 @@ fn label(
 }
 
 /// Whether a label of hit points, mana or endurance has an input unknown,
-/// which marks it as an attribute is.
+/// which marks it as an attribute is. A label with two numbers (70, 128 and
+/// 129) is never marked: the skins leave room for "9999/9999" and no more, so
+/// a mark would push the last digit out.
 fn doubtful(
     world: &eq_client_core::world::ClientWorld,
     resource_estimate_marked: bool,
     kind: u32,
 ) -> bool {
     match kind {
-        17 | 18 | 70 => {
+        17 | 18 => {
             crate::generations::dialect(world.generation()).attribute_text_read
                 && !world.hit_points_settled()
         }
-        125 | 127..=129 => resource_estimate_marked,
+        125 | 127 => resource_estimate_marked,
         _ => false,
     }
 }

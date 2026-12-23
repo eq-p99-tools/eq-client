@@ -353,7 +353,7 @@ fn hit_points_are_marked_while_a_swapped_item_waits_for_its_answer() {
     assert_eq!(doubtful(&online), [false; 5]);
     let item = equipped(0, 100);
     testing::inventory(&mut online, InventoryUpdate::Prediction(vec![item.clone()]));
-    assert_eq!(doubtful(&online), [true, true, true, false, false]);
+    assert_eq!(doubtful(&online), [true, true, false, false, false]);
     testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![item]));
     assert_eq!(doubtful(&online), [false; 5]);
 }
