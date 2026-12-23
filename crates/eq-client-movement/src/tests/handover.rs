@@ -275,7 +275,7 @@ impl Play {
 
     /// Changes the player's speeds by this factor at the session now, and at
     /// the client with the session's next answer.
-    fn regrant(&mut self, factor: f32) {
+    pub(super) fn regrant(&mut self, factor: f32) {
         let mut grant = swimmer_grant();
         grant.units_per_second *= factor;
         if let Some(rate) = grant.walk.as_mut() {

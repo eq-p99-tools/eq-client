@@ -282,8 +282,7 @@ fn a_jump_out_of_a_strafe_crouches_first() {
 }
 
 /// A passage too low to stand in, from 20 to 32 ahead.
-fn passage() -> CollisionWorld {
-    use eq_client_core::movement::{BodySphere, HeadroomProbe};
+fn passage() -> Vec<[[f32; 3]; 3]> {
     let at = |ahead: f32, y: f32, aside: f32| [aside, y, ahead];
     let mut faces = stretch(-60.0, 200.0, 10.0);
     let (near, far, low, high) = (20.0, 32.0, 17.9, 40.0);
@@ -309,8 +308,14 @@ fn passage() -> CollisionWorld {
             at(near, high, 20.0),
         ],
     ]);
+    faces
+}
+
+/// A player with the body of a live one on this ground, at 10.
+fn titanium(faces: Vec<[[f32; 3]; 3]>) -> Play {
+    use eq_client_core::movement::{BodySphere, HeadroomProbe};
     let radius = 1.78;
-    CollisionWorld::new(faces)
+    let ground = CollisionWorld::new(faces)
         .unwrap()
         .with_liquids(super::surface::Water)
         .with_titanium_walking(3.75)
@@ -327,19 +332,64 @@ fn passage() -> CollisionWorld {
             },
             7.5,
             0.5,
-        )
+        );
+    let mut play = Play::new(ground, 13.75, 16, 0);
+    play.bench.body = PlayerBody {
+        feet_offset: 3.75,
+        height: 6.677_319_5,
+        size: 6.0,
+    };
+    play
+}
+
+/// A wall that a placement left the body over pushes it off, and a slow
+/// player is pushed by more than they walk. The session lets no frame go
+/// further than its speed.
+#[test]
+fn a_push_off_a_wall_goes_no_faster_than_the_player() {
+    for aside in [-1.5_f32, -1.0, -0.5, 0.5, 1.0, 1.5] {
+        let at = |ahead: f32, y: f32| [aside, y, ahead];
+        // Panels in two halves: the edge between them is what pushes.
+        for turned in [false, true] {
+            let mut faces = stretch(-60.0, 200.0, 10.0);
+            for near in [-30.0, -20.0, -10.0, 0.0, 10.0, 20.0] {
+                let far = near + 10.0;
+                let [a, b, c, d] = [at(near, 11.0), at(far, 11.0), at(far, 37.0), at(near, 37.0)];
+                faces.extend(if turned {
+                    [[a, c, b], [a, d, c]]
+                } else {
+                    [[a, b, c], [a, c, d]]
+                });
+            }
+            for (acts, factor) in [&[][..], &[F], &[B], &[L], &[R]]
+                .into_iter()
+                .flat_map(|acts| [0.1_f32, 0.3].map(|factor| (acts, factor)))
+            {
+                let note = format!("{aside} aside, {acts:?} at {factor} times the speed");
+                let mut play = titanium(faces.clone());
+                play.regrant(factor);
+                play.frames(20);
+                play.hold(acts);
+                for _ in 0..120 {
+                    let from = play.bench.drawn.translation;
+                    play.frames(1);
+                    let went = (play.bench.drawn.translation - from).with_y(0.0).length();
+                    if let Some(frame) = play.bench.controls.ground.current {
+                        let speed = frame.motion.velocity().length();
+                        assert!(went <= speed * 0.016 + 0.001, "{note}: {went} {speed}");
+                    }
+                }
+                play.settled(&note);
+            }
+        }
+    }
 }
 
 /// The client's own duck goes under a low ceiling on the ground frames and
 /// ends on them where there is room, with the key held throughout.
 #[test]
 fn a_duck_the_client_took_itself_ends_where_there_is_room() {
-    let mut play = Play::new(passage(), 13.75, 16, 0);
-    play.bench.body = PlayerBody {
-        feet_offset: 3.75,
-        height: 6.677_319_5,
-        size: 6.0,
-    };
+    let mut play = titanium(passage());
     play.bench.auto.duck = true;
     play.hold(&[F]);
     let ahead = |play: &Play| play.bench.drawn.translation.with_y(0.0).length();

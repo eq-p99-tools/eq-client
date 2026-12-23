@@ -121,6 +121,10 @@ existing Titanium walking body physics and body-specific reach.
   Each frame is checked against the ducked body's room, and one that goes tests
   the return from a duck the client took itself, as each move does in the
   program (`0x48bd31..0x48be35`).
+- [I] A wall the body overlaps pushes it off on top of its own step
+  (`EQGraphicsDX9.dll` `0x1018f80d`). The session lets no frame go further
+  across than its speed, so the ground frame goes that far and leaves the rest
+  of the push to the next frames.
 - [R] A jump asks only for forward input, so out of a strafe alone it crouches
   first as from rest (`0x4aca17..0x4acbd3`), and backing up cancels it.
 - [I] The program does not turn the player for a mouse move that is almost all

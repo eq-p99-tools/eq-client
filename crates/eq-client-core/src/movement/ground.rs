@@ -244,6 +244,17 @@ impl GroundMotion {
                 height,
             },
         )?;
+        // A wall the body overlaps pushes it off on top of its own step
+        // (EQGraphicsDX9.dll 0x1018f80d). No frame goes further across than
+        // its speed, which is as far as the session lets it go: the rest of
+        // the push is left to the next frames.
+        let most = (target - feet).with_y(0.0).length();
+        let across = (landed - feet).with_y(0.0);
+        let landed = if across.length() > most {
+            (feet + across.clamp_length_max(most)).with_y(landed.y)
+        } else {
+            landed
+        };
         // Only a stationary, genuinely dry body can anchor its resolved height
         // to the static face. Re-query support every frame, including real
         // height changes and handovers to the ordinary carrier owner.
