@@ -50,8 +50,9 @@ would hang between the two. The program's ceiling probe skips doors (`0x42d123`,
 `0x42cf5c`), and its sweep doesn't, so by the read it takes such a step. [I]
 Nobody has tried it in the original. Ours came to rest there under the lift
 platforms that a server hangs over Greater Faydark's orc tents, and neither the
-way on nor the way back had room. Such a step is refused, as one without
-headroom is, and the body stays where it can still turn back.
+way on nor the way back had room. Such a floor doesn't lift the body: it goes on
+over the floor at its feet. Where there is none, the step is refused, as one
+without headroom is.
 
 A zone file gives the space inside its solids no region. A step up a stair cuts
 through the corner of the tread, so a point in no region says nothing against
