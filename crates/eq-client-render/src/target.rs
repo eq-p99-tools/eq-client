@@ -553,10 +553,11 @@ pub(crate) fn select(online: &mut OnlineState, outbox: &Outbox, selected: Option
     }
 }
 
-/// Leaves the target where a cast that came to its target puts it
-/// ([`eq_client_core::world::ClientWorld::target_after_cast`]). The server is
-/// not told, as the program names the pet or the drinker in the cast alone
-/// (0x413689); told, it would end the player's attack.
+/// Moves the target where a cast that came to its target puts it
+/// ([`eq_client_core::world::ClientWorld::target_after_cast`]), after the
+/// cast. The server is told as of any other choice: the program's next update
+/// sends a target that differs from the last one told, whoever moved it
+/// (0x4223fa, 0x42245d).
 pub(crate) fn after_cast(
     online: &mut OnlineState,
     outbox: &Outbox,
@@ -569,14 +570,7 @@ pub(crate) fn after_cast(
         .world()
         .pet_intent()
         .filter(|pet| Some(pet.spawn_id) == selected);
-    let untold = submit(online, outbox, selected, |request_id| {
-        TargetCommand::SelectUntold {
-            request_id,
-            spawn_id: selected,
-            expected_pet,
-        }
-    });
-    if let Err(refusal) = untold {
+    if let Err(refusal) = try_select(online, outbox, selected, expected_pet) {
         outbox.refused(refusal);
     }
 }
@@ -588,23 +582,6 @@ pub(super) fn try_select(
     selected: Option<u16>,
     expected_pet: Option<eq_client_core::pets::PetIdentity>,
 ) -> Result<(), crate::outbox::Refusal> {
-    submit(online, outbox, selected, |request_id| {
-        TargetCommand::Select {
-            request_id,
-            spawn_id: selected,
-            expected_pet,
-        }
-    })
-}
-
-/// Makes a new choice of target by this command, which takes the choice's
-/// number.
-fn submit(
-    online: &mut OnlineState,
-    outbox: &Outbox,
-    selected: Option<u16>,
-    command: impl FnOnce(u64) -> TargetCommand,
-) -> Result<(), crate::outbox::Refusal> {
     if selected == online.world().target().selected && !online.world().target_stale() {
         return Ok(());
     }
@@ -613,7 +590,11 @@ fn submit(
     // why a choice did not leave.
     if online.enabled {
         outbox.try_post(online.world(), |stamp| {
-            ClientCommand::Target(stamp.on(command(request_id)))
+            ClientCommand::Target(stamp.on(TargetCommand::Select {
+                request_id,
+                spawn_id: selected,
+                expected_pet,
+            }))
         })?;
     }
     // A choice sent says nothing, as in the official client.

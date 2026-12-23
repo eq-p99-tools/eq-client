@@ -768,7 +768,8 @@ target rules (its cast start, 0x411f3d):
 - A clicked potion whose spell needs a target goes to you, whatever you have
   targeted.
 - Both move your target, as the original does: to the pet, or to no one without
-  a pet, and to you for a potion. The server isn't told, so an attack goes on.
+  a pet, and to you for a potion. The server is told, so in a fight on EQEmu
+  your swings stop until you target the creature again; auto attack stays on.
 - A few rare area spells, most of which EQEmu centres on the caster but refuses
   without a target, still name you when nothing is targeted (labelled departure
   `area-spell-names-caster`).
