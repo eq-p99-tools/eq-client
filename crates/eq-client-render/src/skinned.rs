@@ -605,7 +605,7 @@ pub(crate) fn apply(
             .skin
             .form(online.as_deref().map(crate::online::OnlineState::world));
         let canvas_changed =
-            state.placement_canvas_changed(windows.single().ok().map(Window::physical_size));
+            state.placement_canvas_changed(*id, viewport.screen.zip(viewport.size(*id)));
         if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places)
             && mode.and_then(|mode| mode.0) == form
         {
@@ -820,10 +820,9 @@ fn default_place(
     Some(crate::windows::Placement::TopLeft(left, top))
 }
 
-/// Refresh only a drawn automatic frame's position on a physical canvas
-/// change. The screen/default entries are already cached by its first draw;
-/// no child, size preference or contents are rebuilt. Scale-only changes do
-/// not reselect first-run resolution keys.
+/// Refresh only a drawn automatic frame's position when its canvas changes.
+/// Reuse the cached screen and defaults without rebuilding its contents or
+/// changing its size preference.
 fn refresh_placement(
     (screens, skins): (&Screens, Skins),
     directory: &std::path::Path,
@@ -864,8 +863,8 @@ fn refresh_placement(
     };
     let screen = effective_screen(screen, skins.owner(id), form);
     let place = default_place(defaults, viewport, id, screen.area).or(arranged);
-    state.clear_position_fit();
     open_by_default(node, &screen, place);
+    state.refresh_position_fit(node);
 }
 
 /// Shared frame controls accompany the authored window contents.

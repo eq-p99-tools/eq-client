@@ -110,6 +110,14 @@ impl Fit {
         }
     }
 
+    /// Reselecting the skin's opening is not a manual edit. Keep the
+    /// obstacle-cleared position for a return to its original geometry.
+    pub fn refresh_default(&mut self, node: &Node) {
+        self.intent = Position::read(node);
+        self.display = self.intent;
+        self.basis = None;
+    }
+
     pub fn restore(&self, node: &mut Node) {
         self.intent(node).apply(node);
     }
@@ -143,11 +151,15 @@ impl Fit {
         if self.basis == Some(basis) {
             return false;
         }
-        if self.basis.is_some_and(|previous| previous.canvas != canvas) {
+        if self
+            .arranged_basis
+            .is_some_and(|previous| previous.canvas != canvas)
+        {
             self.clear_arrangement();
         }
         self.basis = Some(basis);
-        basis.fit(self.arranged.unwrap_or(self.intent)).apply(node);
+        let arranged = self.arranged.filter(|_| self.arranged_basis == Some(basis));
+        basis.fit(arranged.unwrap_or(self.intent)).apply(node);
         self.record(node);
         self.display != current
     }
@@ -297,6 +309,47 @@ mod tests {
             fit.reopen(&mut node);
             assert_eq!(Position::read(&node), opened);
         }
+    }
+
+    #[test]
+    fn a_new_default_only_reuses_a_settled_origin_on_its_original_canvas_and_scale() {
+        let mut node = Node {
+            position_type: PositionType::Absolute,
+            left: px(600),
+            top: px(300),
+            ..default()
+        };
+        let mut fit = Fit::new(&node);
+        let canvas = Vec2::new(1000., 900.);
+        let measured = ComputedNode {
+            size: Vec2::new(124., 187.),
+            inverse_scale_factor: 1.,
+            ..default()
+        };
+        fit.project(&mut node, &measured, canvas);
+        node.left = px(475);
+        fit.remember_arrangement(&node);
+        fit.record(&node);
+        let scaled = ComputedNode {
+            size: measured.size * 0.75,
+            inverse_scale_factor: 1. / 0.75,
+            ..default()
+        };
+        node.left = px(933);
+        fit.refresh_default(&node);
+        fit.project(&mut node, &scaled, canvas);
+        assert_eq!(node.left, px(933));
+        assert_eq!(fit.intent(&node).edges[0], px(933));
+        node.left = px(600);
+        fit.refresh_default(&node);
+        fit.project(&mut node, &measured, canvas);
+        assert_eq!(node.left, px(475));
+        assert_eq!(fit.intent(&node).edges[0], px(600));
+        node.left = px(700);
+        fit.refresh_default(&node);
+        fit.project(&mut node, &measured, Vec2::new(1100., 900.));
+        assert_eq!(node.left, px(700));
+        assert_eq!(fit.arranged, None);
     }
 
     #[test]
