@@ -1,0 +1,2 @@
+fixes:
+  - "See-through windows, icons and soft text edges now mix with the world the way the original mixes them. Before, a dark see-through window, such as the Velious skin's menus over bright ground, looked much paler than it should."

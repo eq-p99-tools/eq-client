@@ -982,7 +982,7 @@ pub(super) fn sync_tabs(
 /// The colour of the line the client draws between the chat's lines and the
 /// input box where the skin's layout has no edge there.
 pub(crate) fn divider() -> Color {
-    theme::EDGE_LIGHT.with_alpha(0.6)
+    theme::EDGE_LIGHT.with_alpha(0.8)
 }
 
 /// The skin's input box. Its top row is left for the divider, which the
