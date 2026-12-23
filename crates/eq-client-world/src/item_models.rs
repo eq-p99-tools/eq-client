@@ -419,6 +419,72 @@ mod tests {
     }
 
     #[test]
+    fn equipment_refresh_grows_and_shrinks_only_its_own_surfaces() {
+        use bevy::{camera::visibility::RenderLayers, ecs::system::RunSystemOnce};
+        let mut world = World::new();
+        world.insert_resource(eq_client_state::ViewerSettings::default());
+        world.init_resource::<ItemLibrary>();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut shape = |count| Shape {
+            primitives: (0..count)
+                .map(|_| {
+                    (
+                        meshes.add(Mesh::new(
+                            bevy::mesh::PrimitiveTopology::TriangleList,
+                            RenderAssetUsages::default(),
+                        )),
+                        materials.add(StandardMaterial::default()),
+                    )
+                })
+                .collect(),
+            bounds: None,
+            flat: false,
+            actor_emitters: Arc::default(),
+            rig: None,
+        };
+        let parent = world.spawn_empty().id();
+        let unrelated = world.spawn(ChildOf(parent)).id();
+        let layers = RenderLayers::layer(7);
+        let first = world
+            .spawn((
+                shape(1).surfaces("IT63").next().unwrap(),
+                ChildOf(parent),
+                layers.clone(),
+            ))
+            .id();
+        for count in [3, 2, 1] {
+            let next = shape(count);
+            let expected = next.primitives.clone();
+            let mut library = world.resource_mut::<ItemLibrary>();
+            library.reload_graphics(&["same".into()]);
+            library.insert("IT63", next);
+            world.run_system_once(refresh).unwrap();
+            let children = world.get::<Children>(parent).unwrap();
+            assert_eq!(children.len(), count + 1);
+            assert!(children.contains(&unrelated));
+            assert!(children.contains(&first));
+            for &child in children {
+                if child == unrelated {
+                    continue;
+                }
+                assert_eq!(world.get::<RenderLayers>(child), Some(&layers));
+                let surface = world.get::<Surface>(child).unwrap();
+                assert_eq!(surface.count, count);
+                let (mesh, material) = &expected[surface.index];
+                assert_eq!(&world.get::<Mesh3d>(child).unwrap().0, mesh);
+                assert_eq!(
+                    &world
+                        .get::<MeshMaterial3d<StandardMaterial>>(child)
+                        .unwrap()
+                        .0,
+                    material
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_incomplete_equipment_switch_keeps_every_drawn_material() {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
