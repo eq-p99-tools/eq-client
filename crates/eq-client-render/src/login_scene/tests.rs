@@ -566,3 +566,17 @@ fn a_stranger_holds_a_weapon_and_wears_nothing() {
     assert!(materials.iter().all(|material| *material == 0));
     assert!(!hunter.played);
 }
+
+#[test]
+fn a_zone_installed_only_as_its_newer_version_is_passed_over() {
+    let install = std::env::temp_dir().join(format!("login-scene-zones-{}", std::process::id()));
+    std::fs::create_dir_all(&install).unwrap();
+    for file in ["lavastorm.eqg", "nektulos.eqg", "nektulos.s3d"] {
+        std::fs::write(install.join(file), b"").unwrap();
+    }
+    let newer = pictured(&install, "lavastorm");
+    let both = pictured(&install, "nektulos");
+    std::fs::remove_dir_all(&install).unwrap();
+    assert!(newer.is_err());
+    assert_eq!(both, Ok(()));
+}

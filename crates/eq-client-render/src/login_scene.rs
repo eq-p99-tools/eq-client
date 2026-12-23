@@ -20,8 +20,10 @@ use crate::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*, time::Real};
 use eq_client_assets::{
+    ZoneLayout,
     characters::{CharacterArchives, CharacterAsset},
     items::{ActorItems, ItemModels},
+    zone_source,
 };
 use eq_client_core::{
     login_chase::{
@@ -41,7 +43,7 @@ use eq_client_world::{
     zone::SceneSource,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -329,7 +331,6 @@ impl From<Stranger> for Hunter {
 struct Source {
     directory: PathBuf,
     packs: Vec<String>,
-    layout: eq_client_assets::ZoneLayout,
     client: eq_client_assets::ui::InstalledClient,
     /// This load's own, so nothing of them stays while the scene runs.
     archives: CharacterArchives,
@@ -338,12 +339,25 @@ struct Source {
     clear: Clear,
 }
 
+/// The version of a zone the spots were picked in.
+const PICTURED: ZoneLayout = ZoneLayout::Classic;
+
+/// Refuses a zone installed only as its newer version, where a spot's ground
+/// is somewhere else.
+fn pictured(directory: &Path, zone: &str) -> Result<(), String> {
+    let source = zone_source(directory, zone, PICTURED).map_err(|error| error.to_string())?;
+    if source.is_eqg() {
+        return Err("only the newer version of the zone is installed".to_owned());
+    }
+    Ok(())
+}
+
 impl Source {
     fn scene(&self) -> SceneSource<'_> {
         SceneSource {
             directory: &self.directory,
             packs: &self.packs,
-            layout: self.layout,
+            layout: PICTURED,
             archives: &self.archives,
         }
     }
@@ -398,6 +412,7 @@ impl Source {
 
     fn place(&self, hunter: &Hunter, spot: Spot, seed: u64) -> Result<Loaded, String> {
         let zone = spot.zone;
+        pictured(&self.directory, zone)?;
         let race = hunter.look.race;
         let gender = u8::try_from(hunter.gender).unwrap_or(0);
         let mut entry = zone::Entry::preview(zone, (race, gender), self.scene())?;
@@ -626,16 +641,10 @@ fn leave(commands: &mut Commands, front: &FrontEnd, online: &mut OnlineState, sc
     }
 }
 
-fn source(
-    live: &LoginScene,
-    settings: &ViewerSettings,
-    layout: eq_client_assets::ZoneLayout,
-    stages: Stages,
-) -> Option<Source> {
+fn source(live: &LoginScene, settings: &ViewerSettings, stages: Stages) -> Option<Source> {
     Some(Source {
         directory: settings.0.eq_directory.clone()?,
         packs: settings.0.graphics_packs.clone(),
-        layout,
         client: settings.0.installed_client,
         archives: CharacterArchives::default(),
         stages,
@@ -647,8 +656,7 @@ fn source(
 /// Starts reading the scene, unless the player turned it off.
 fn start(live: &mut LoginScene, wanting: &mut Wanting, scene: &Scene) {
     let (played, options) = wanting.hunter();
-    let layout = zone::layout(&options.qol);
-    let source = source(live, &wanting.settings, layout, scene.stages());
+    let source = source(live, &wanting.settings, scene.stages());
     let (true, Some(source)) = (options.qol.on(Fix::LiveLoginScene), source) else {
         live.phase = Phase::Picture;
         return;
@@ -734,9 +742,8 @@ fn next_creature(
     let unasked = live
         .stage()
         .is_some_and(|stage| stage.ready.is_none() && !stage.asked);
-    // The zone is read already, so which of its layouts doesn't matter.
     let source = unasked
-        .then(|| source(live, settings, default(), scene.stages()))
+        .then(|| source(live, settings, scene.stages()))
         .flatten();
     let Some(stage) = live.stage() else {
         return true;

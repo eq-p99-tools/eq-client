@@ -65,6 +65,15 @@ const DESERT: (ZoneSky, f32) = looks((2, 2), [250, 250, 180], (10.0, 800.0), 140
 /// The looks of Kunark's open zones.
 const KUNARK: (ZoneSky, f32) = looks((1, 1), [235, 235, 235], (200.0, 800.0), 1000.0);
 
+/// Lavastorm's looks.
+const LAVASTORM: (ZoneSky, f32) = looks((1, 2), [255, 50, 10], (10.0, 800.0), 1400.0);
+
+/// The looks of the Karanas and Qeynos Hills.
+const KARANA: (ZoneSky, f32) = looks((1, 1), [200, 200, 220], (10.0, 800.0), 1400.0);
+
+/// The looks of the Eastern Wastes.
+const WASTES: (ZoneSky, f32) = looks((1, 1), [200, 200, 200], (200.0, 1800.0), 1800.0);
+
 /// The spots. A number a run names one by is its place here, from 1.
 pub const SPOTS: &[Spot] = &[
     // By the path under East Commons' trees.
@@ -74,7 +83,7 @@ pub const SPOTS: &[Spot] = &[
         "southkarana",
         [-6033.9, -3.8, -703.1],
         (4.1015, 0.2),
-        looks((1, 1), [200, 200, 220], (10.0, 800.0), 1400.0),
+        KARANA,
     ),
     // North Ro.
     spot("nro", [3626.3, -28.0, -285.2], (5.236, 0.2), DESERT),
@@ -129,12 +138,7 @@ pub const SPOTS: &[Spot] = &[
         looks((1, 1), [210, 200, 210], (60.0, 400.0), 500.0),
     ),
     // Eastern Wastes.
-    spot(
-        "eastwastes",
-        [-4540.1, 556.6, 5817.8],
-        (PI, 0.2),
-        looks((1, 1), [200, 200, 200], (200.0, 1800.0), 1800.0),
-    ),
+    spot("eastwastes", [-4540.1, 556.6, 5817.8], (PI, 0.2), WASTES),
     // Innothule.
     spot(
         "innothule",
@@ -143,12 +147,7 @@ pub const SPOTS: &[Spot] = &[
         looks((1, 2), [170, 160, 90], (10.0, 500.0), 550.0),
     ),
     // Lavastorm.
-    spot(
-        "lavastorm",
-        [-985.2, 3.1, 752.9],
-        (3.6652, 0.2),
-        looks((1, 2), [255, 50, 10], (10.0, 800.0), 1400.0),
-    ),
+    spot("lavastorm", [-985.2, 3.1, 752.9], (3.6652, 0.2), LAVASTORM),
     // An orc camp in East Commons.
     spot(
         "ecommons",
@@ -158,6 +157,47 @@ pub const SPOTS: &[Spot] = &[
     ),
     // A dervish camp in North Ro.
     spot("nro", [-1196.0, 4.1, -1238.2], (4.0906, 0.2), DESERT),
+    // Before Crushbone's tunnel in Greater Faydark.
+    spot(
+        "gfaydark",
+        [2275.4, -11.8, 24.5],
+        (2.0323, -0.12),
+        looks((1, 2), [230, 255, 200], (10.0, 300.0), 325.0),
+    ),
+    // The wizard spires in the Dreadlands.
+    spot(
+        "dreadlands",
+        [2891.0, 1045.5, -9970.0],
+        (0.4636, 0.05),
+        looks((1, 1), [235, 235, 235], (200.0, 600.0), 650.0),
+    ),
+    // The path to Unrest's manor.
+    spot(
+        "unrest",
+        [343.3, 0.0, 0.0],
+        (1.4208, 0.2),
+        looks((0, 5), [40, 10, 60], (10.0, 300.0), 325.0),
+    ),
+    // Before the Temple of Veeshan in the Western Wastes.
+    spot(
+        "westwastes",
+        [1154.4, -199.7, -723.8],
+        (5.026, 0.1),
+        looks((1, 1), [128, 128, 160], (200.0, 1800.0), 1800.0),
+    ),
+    // Firiona Vie's docks and keep.
+    spot("firiona", [-3243.9, -97.1, -3444.7], (5.4978, 0.15), KUNARK),
+    // By the lava in Lavastorm.
+    spot(
+        "lavastorm",
+        [-1053.2, -7.8, -1215.3],
+        (5.3478, 0.2),
+        LAVASTORM,
+    ),
+    // The bridge in East Karana.
+    spot("eastkarana", [0.2, -28.2, -754.6], (2.9442, 0.2), KARANA),
+    // The Sleeper's Tomb ruins in the Eastern Wastes.
+    spot("eastwastes", [-7162.0, 142.9, -237.0], (5.589, 0.2), WASTES),
 ];
 
 /// Every spot once, in an order `seed` gives.
