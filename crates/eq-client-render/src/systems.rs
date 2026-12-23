@@ -1152,6 +1152,23 @@ mod tests {
     /// Handing the frame's short systems to other threads costs more than running
     /// them.
     #[test]
+    fn one_system_places_children_and_it_is_not_bevys() {
+        let mut app = App::new();
+        assert!(eq_client_world::transforms::install(&mut app).is_err());
+        app.add_plugins((TaskPoolPlugin::default(), TransformPlugin));
+        eq_client_world::transforms::install(&mut app).unwrap();
+        app.update();
+        let schedule = app.get_schedule(PostUpdate).unwrap();
+        let names: Vec<_> = schedule
+            .systems()
+            .unwrap()
+            .map(|(_, system)| system.name().to_string())
+            .filter(|name| name.contains("propagate"))
+            .collect();
+        assert_eq!(names, ["eq_client_world::transforms::propagate"]);
+    }
+
+    #[test]
     fn the_frame_runs_on_one_thread() {
         #[derive(Resource, Default)]
         struct Elsewhere(std::sync::atomic::AtomicUsize);

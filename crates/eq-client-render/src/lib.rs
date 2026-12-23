@@ -540,6 +540,9 @@ fn assemble(
     // The crash watchdog counts the window stuck when frames stop.
     .add_systems(Last, eq_client_crash::frame_drawn);
     schedule(&mut app);
+    if let Err(error) = eq_client_world::transforms::install(&mut app) {
+        warn!(%error, "Bevy's own transform system stays");
+    }
     features(&mut app);
     scene(&mut app);
     navigation::install(&mut app);
