@@ -9,7 +9,9 @@ use super::{
 use crate::{Act, Vec3};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::PostureState;
+use eq_client_core::movement::navmesh::{NavMesh, Settings};
 use eq_client_core::movement::{AirborneController, CollisionWorld, Ledges, smooth_ladder};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -57,6 +59,17 @@ fn scene_under(
     room: Option<f32>,
     gap: f32,
 ) -> (Triangles, CollisionWorld) {
+    scene_with(degrees, shaft, room, gap, &[])
+}
+
+/// The same with `more` ground.
+fn scene_with(
+    degrees: f32,
+    shaft: bool,
+    room: Option<f32>,
+    gap: f32,
+    more: &[[[f32; 3]; 3]],
+) -> (Triangles, CollisionWorld) {
     let lean = degrees.to_radians().tan();
     let at = |y: f32, z: f32| Vec3::new(FOOT + y * lean, y, z);
     let brink = FOOT + TOP * lean + gap;
@@ -69,6 +82,7 @@ fn scene_under(
         )
     };
     let mut ground = level(0.0, -50.0).to_vec();
+    ground.extend(more);
     ground.extend(level(TOP, brink));
     if let Some(room) = room {
         ground.extend(level(TOP + room, -50.0).map(|[a, b, c]| [a, c, b]));
@@ -318,5 +332,32 @@ fn a_routed_walk_goes_up_a_ladder_that_the_map_knows() {
             map.reaches(low, high, ladders)
         };
         assert!(up(1.0) && !up(4.75), "{lean}");
+    }
+}
+
+#[test]
+fn a_landing_with_room_for_the_short_alone_leaves_the_tall_one_beside_it() {
+    let brink = FOOT + TOP * 5.0_f32.to_radians().tan() + 0.5;
+    let at = |x: f32, z: f32| Vec3::new(brink + x, TOP + 4.8, z);
+    let beam = face(at(1.2, -1.2), at(12.0, -1.2), at(12.0, 1.2), at(1.2, 1.2));
+    let (ground, world) = scene_with(5.0, false, None, 0.5, &beam);
+    let settings = Settings {
+        steps_over: 1.9,
+        room: [4.1, 5.35, 7.225],
+        ..Settings::sized([4.0, 6.0, 9.0])
+    };
+    let map = NavMesh::build_in(&ground, Some(&world), &settings, 2, &AtomicBool::new(false));
+    let map = map.unwrap().0;
+    let ladders = Ledges {
+        ladders: true,
+        ..Ledges::default()
+    };
+    for size in 0..3 {
+        let map = map.for_size(size);
+        let on = |x, y| map.locate(Vec3::new(x, y, 8.0)).unwrap().0;
+        assert!(
+            map.reaches(on(-30.0, 0.0), on(30.0, TOP), ladders),
+            "{size}"
+        );
     }
 }

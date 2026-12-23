@@ -128,16 +128,30 @@ fn ways_up(mesh: &NavMesh, world: &CollisionWorld, ladder: &Range<u32>) -> Optio
     let front = Front::of(faces.as_flattened(), &faces)?;
     let side = front.outward.cross(Vec3::Y);
     let foot = front.ends[0];
-    BACK.iter()
+    let starts = BACK
+        .iter()
         .flat_map(|&back| ASIDE.map(|aside| foot + front.outward * back + side * aside))
         .filter_map(|at| {
             let (from, floor) = [0.0, -FOOT / 2.0, FOOT / 2.0]
                 .iter()
                 .find_map(|&up| mesh.locate(at + Vec3::Y * up))?;
             let start = at.with_y(world.nearest_ground(at.with_y(floor), 1.0, 1.0)?);
-            Some(climbs(mesh, world, &front, (from, start)))
-        })
-        .find(|ways| !ways.is_empty())
+            Some((from, start))
+        });
+    let mut ways: Vec<LedgeLink> = Vec::new();
+    for (from, start) in starts {
+        if !ways.iter().any(|way| serves(mesh, way.from, from)) {
+            ways.extend(climbs(mesh, world, &front, (from, start)));
+        }
+    }
+    Some(ways)
+}
+
+/// Whether polygon `a` has room for every size that `b` has room for: a way
+/// from or to it is then as good for them all.
+fn serves(mesh: &NavMesh, a: u32, b: u32) -> bool {
+    let [a, b] = [a, b].map(|polygon| mesh.polygons[polygon as usize].fits);
+    a.both(b) == Some(b)
 }
 
 /// The ways up the ladder with this `front` from `start` on polygon `from`.
@@ -169,7 +183,8 @@ fn climbs(
                     continue;
                 };
                 let led = |link: &LedgeLink| {
-                    mesh.island_of(link.to) == mesh.island_of(to)
+                    serves(mesh, link.to, to)
+                        && mesh.island_of(link.to) == mesh.island_of(to)
                         && (link.end.y - floor).abs() < APART
                 };
                 let up = floor - start.y >= APART / 2.0;
