@@ -206,8 +206,13 @@ pub const SPOTS: &[Spot] = &[
         (4.7124, 0.0),
         looks((1, 2), [200, 200, 220], (10.0, 450.0), 450.0),
     ),
-    // The wizard spires in North Karana.
-    spot("northkarana", [-3250.0, 0.0, -350.0], (3.8264, 0.0), KARANA),
+    // The guard tower and the wizard spires in North Karana.
+    spot(
+        "northkarana",
+        [-3867.3, 43.0, -747.0],
+        (3.395, 0.08),
+        KARANA,
+    ),
     // The standing stones round the Splitpaw mound in South Karana.
     spot(
         "southkarana",
