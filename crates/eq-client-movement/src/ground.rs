@@ -13,8 +13,8 @@ use eq_client_core::{
     ClientCommand, GroundState, HeadingUpdate, MovementMode, MovementRequest, PostureState,
     StepCommand, WorldPosition,
     movement::{
-        CollisionWorld, GroundMotion, MAX_GROUNDED_STEP, Push, VerticalPhysics, climb_reach,
-        program_steps,
+        CollisionWorld, GroundMotion, MAX_GROUNDED_STEP, MIN_SAMPLE_INTERVAL, Push,
+        VerticalPhysics, climb_reach, program_steps,
     },
     stamp::{Stamp, Stamped},
     world::ClientWorld,
@@ -433,8 +433,8 @@ impl Control {
         })
     }
 
-    /// Report the last completed state, once it is over and again before the
-    /// next input where the outbox did not take it.
+    /// Report the last completed state where it has not been told: once it is
+    /// over, and before the next input where it was too soon by a ship.
     /// This never changes its creation stamp to manufacture an interval.
     ///
     /// # Errors
@@ -502,6 +502,8 @@ impl Control {
 
     /// A stalled result bounds speculation by the unchanged maximum cycle.
     /// Waiting freezes simulation; it never catches up missed held time later.
+    /// The session never answers a frame made sooner after the last it took
+    /// than its shortest interval, so such a frame is not waited for.
     pub fn timed_out(&self, now: Instant) -> bool {
         let Some(epoch) = self.epoch.filter(|_| self.active()) else {
             return false;
@@ -510,9 +512,11 @@ impl Control {
             .iter()
             .find(|sent| {
                 sent.frame.at >= epoch
-                    && self
-                        .accepted
-                        .is_none_or(|accepted| !sent.frame.same_state(accepted))
+                    && self.accepted.is_none_or(|accepted| {
+                        !sent.frame.same_state(accepted)
+                            && sent.frame.at.saturating_duration_since(accepted.at)
+                                >= MIN_SAMPLE_INTERVAL
+                    })
             })
             .is_some_and(|sent| now.saturating_duration_since(sent.frame.at) >= MOVE_RESULT_WAIT)
     }
@@ -1156,6 +1160,7 @@ pub(crate) fn input(
     });
     controls.ground.observe(paused.as_ref());
     controls.sample.held = Some(Held::Waiting);
+    tell(controls, &context);
     Ok(())
 }
 
