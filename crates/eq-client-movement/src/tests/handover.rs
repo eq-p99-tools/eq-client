@@ -121,6 +121,8 @@ impl Play {
             scene: |_| {},
             ship: None,
         };
+        // The frame has work to do before it sends anything.
+        play.bench.sent.late.set(Duration::from_micros(600));
         play.lasting(350);
         play.shown.clear();
         play
@@ -178,7 +180,7 @@ impl Play {
     }
 
     fn take(&mut self, command: ClientCommand) {
-        let now = self.bench.now;
+        let now = self.bench.now + self.bench.sent.late.get();
         let (stamp, step) = match command {
             ClientCommand::Motion(Stamped {
                 command: MotionCommand::ClimbReach { per_step },
@@ -594,6 +596,50 @@ fn a_run_comes_back_to_the_ground_frames_after_a_jump() {
         assert_comes_back(&mut play, 700, RUN, &note);
         assert!(slowest(&play, count) > RUN * 0.7, "{note}");
         play.settled(&note);
+    }
+}
+
+/// A script's walk and a follow go by the older path alone, which tells the
+/// session of each step as it takes it. The ground frames take the player
+/// over at the speed the session reckons they had, or it refuses the first.
+#[test]
+fn a_walk_that_ends_slides_out_on_the_ground_frames() {
+    for (frame, delay) in ground_pacings() {
+        // A follow starts only from standing.
+        for (follows, ducked, ran) in [(false, false), (false, true), (true, false)]
+            .into_iter()
+            .flat_map(|(follows, ducked)| (40..43).map(move |ran| (follows, ducked, ran)))
+        {
+            let note = format!(
+                "{frame} ms frames, answers {delay} ms late, follows {follows}, ducked {ducked}, {ran}"
+            );
+            let mut play = Play::new(zone(10.0), 13.0, frame, delay);
+            if ducked {
+                play.duck(true);
+                play.frames(10);
+            }
+            if follows {
+                let mut friend = crate::bench::follow::target(150.0);
+                friend.position.z = 13.0;
+                let id = friend.spawn_id;
+                play.bench.news([WorldEvent::Spawns(vec![friend])]);
+                play.bench.online.world.select_target(Some(id));
+                play.bench.controls.following =
+                    crate::follow::start(&play.bench.online.world, true).ok();
+                assert!(play.bench.controls.following.is_some(), "{note}");
+            } else {
+                play.bench.script.walk = crate::bench::ScriptWalk::Routed;
+                play.hold(&[Act::Forward]);
+            }
+            play.frames(ran);
+            assert_eq!(play.physics(), Some(Physics::Ordinary), "{note}");
+            let gone = play.shown.last().unwrap().at - play.shown[0].at;
+            assert!(gone.length() > 1.0, "{note}: {gone}");
+            play.bench.script.walk = crate::bench::ScriptWalk::None;
+            play.bench.controls.following = None;
+            play.settled(&note);
+            assert_eq!(play.physics(), Some(Physics::Ground), "{note}");
+        }
     }
 }
 
