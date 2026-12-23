@@ -38,14 +38,6 @@ struct BaseLightIndices {
 @group(constants::MATERIAL_BIND_GROUP) @binding(50) var<uniform> base_light: BaseLight;
 }
 
-@if(GROUND) {
-// Ground blended from two pictures (blended_ground.rs). The first is the
-// standard material's own.
-@group(constants::MATERIAL_BIND_GROUP) @binding(51) var second_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(52) var second_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(53) var coverage_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(54) var coverage_sampler: sampler;
-
 fn to_gamma(linear: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92,
         linear <= vec3(0.0031308));
@@ -55,6 +47,14 @@ fn to_linear(gamma: vec3<f32>) -> vec3<f32> {
     return select(pow((gamma + 0.055) / 1.055, vec3(2.4)), gamma / 12.92,
         gamma <= vec3(0.04045));
 }
+
+@if(GROUND) {
+// Ground blended from two pictures (blended_ground.rs). The first is the
+// standard material's own.
+@group(constants::MATERIAL_BIND_GROUP) @binding(51) var second_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(52) var second_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(53) var coverage_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(54) var coverage_sampler: sampler;
 
 // EQGraphicsDX9.dll's RegionTerrain effect, in gamma space as it works:
 // each picture by the vertex's share of it, each share held to 0-1 but the
@@ -127,13 +127,9 @@ fn fragment(
             }
         }
         var out: FragmentOutput;
-@if(GROUND) {
-        // In gamma space too: the ground is dark, where a product of linear
-        // values comes out darker still.
+        // In gamma space, as the engine multiplies: in the dark a product of
+        // linear values comes out darker still.
         let plain = to_linear(to_gamma(surface.rgb) * to_gamma(base));
-} @else {
-        let plain = surface.rgb * base;
-}
         out.color = main_pass_post_lighting_processing(pbr_input,
             vec4(plain * mix(0.55, 1.0, shadow), surface.a));
         return out;
