@@ -1069,8 +1069,8 @@ fn a_player_going_downhill_stays_on_the_ground_frames() {
             for delay in [0, 50] {
                 let note = format!("down {fall}, {frame} ms frames, answers {delay} ms late");
                 // Going up, the floor a frame clamps to is the last one's.
-                #[allow(clippy::cast_precision_loss)] // A few milliseconds.
-                let behind = fall.abs() * 30.0 * frame as f32 / 1000.0 + 0.05;
+                let span = std::time::Duration::from_millis(frame).as_secs_f32();
+                let behind = fall.abs() * 30.0 * span + 0.05;
                 let ground = crate::bench::rest::with_body(over_water(slope(fall)));
                 let mut play = Play::new(ground, 43.0, frame, delay);
                 play.hold(&[Act::Forward]).frames(2);
