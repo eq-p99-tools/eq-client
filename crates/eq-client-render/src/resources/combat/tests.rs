@@ -165,19 +165,10 @@ fn the_attack_adds_offence_and_the_strike() {
 }
 
 #[test]
-fn an_items_type_names_the_skill_and_the_best_share_counts() {
+fn an_items_type_names_the_skill() {
     let skills = [0, 1, 2, 3, 4, 5, 7, 9, 10, 35, 45].map(weapon_skill);
     assert_eq!(
         skills,
         [1, 3, 36, 0, 2, 7, 51, -1, 15, 36, 28].map(|skill| u32::try_from(skill).ok())
     );
-    let share = |skill, percent, limit| SkillModifier {
-        skill,
-        percent,
-        limit,
-    };
-    let worn = [share(1, 5, 0), share(1, 10, 15), share(15, 50, 0)];
-    assert_eq!(best_share(&worn, 1, 200), 15);
-    assert_eq!(best_share(&worn, 1, 100), 10);
-    assert_eq!(best_share(&worn, 33, 200), 0);
 }

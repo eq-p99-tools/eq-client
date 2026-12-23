@@ -530,6 +530,9 @@ A server may let a skill rise further than the program counts: EQEmu gives a
 level 21 Rogue 84 in hand to hand, the program takes 66. So the skills behind AC
 and ATK are held to the program's own caps, read from your `eqgame.exe`; without
 that program the server's values count and both numbers carry a ~.
+The Skills window shows the counted value in red where it is under the server's
+and in green where an item or your race lifts it over; the rank beside it stays
+the server's.
 A **~** marks a number with a part the client can't read, such as an augment in
 a worn item, or can't be sure of yet, as just after a swap. A label with two
 numbers in one, like Velious's "214/268", has no room for the mark. Green is above what is your own, red below it; what your class adds

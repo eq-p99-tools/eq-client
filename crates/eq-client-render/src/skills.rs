@@ -1,13 +1,14 @@
 //! The skin's Skills window, following the installed generation's list,
 //! rank and numeric-column rules. Installed strings supply the words;
 //! unknown profile/session inputs remain unknown.
-use crate::online::OnlineState;
+use crate::{online::OnlineState, resources::skill_values::SkillValues, theme::INK_BRIGHT};
 use bevy::prelude::*;
 use eq_client_assets::{
     skills::{LookAhead, Presence, RankText, SkillCaps, SkillInputs, SkillRules},
     ui::InstalledClient,
 };
-use eq_client_core::world::ClientWorld;
+use eq_client_core::{items::SkillModifier, world::ClientWorld};
+use std::cmp::Ordering;
 
 /// Optional facts supplied only when their authoritative session fields are
 /// mapped. Missing facts never acquire a guessed level bound.
@@ -33,6 +34,7 @@ pub(crate) struct ListFacts {
 pub(crate) struct ListInputs<'w> {
     settings: Option<Res<'w, crate::ViewerSettings>>,
     facts: Option<Res<'w, SkillWindowInputs>>,
+    caps: Option<Res<'w, Caps>>,
 }
 
 impl ListInputs<'_> {
@@ -47,11 +49,13 @@ impl ListInputs<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Projection {
     revision: u64,
     client: InstalledClient,
     inputs: SkillWindowInputs,
+    /// What the worn items add to skills.
+    modifiers: Vec<SkillModifier>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +64,20 @@ struct Row {
     name: String,
     rank: String,
     value: Option<i32>,
+    /// The value as the program counts it over, under or at the server's
+    /// (0x554b07).
+    counted: Ordering,
+}
+
+impl Row {
+    /// Green above the server's value, red under it, else white.
+    fn ink(&self) -> Color {
+        match self.counted {
+            Ordering::Greater => Color::srgb_u8(0, 255, 0),
+            Ordering::Less => Color::srgb_u8(255, 0, 0),
+            Ordering::Equal => INK_BRIGHT,
+        }
+    }
 }
 
 /// The Skills window's list, which the client fills from the player's
@@ -93,6 +111,7 @@ fn rows(
     world: &ClientWorld,
     client: InstalledClient,
     facts: SkillWindowInputs,
+    counting: Option<&SkillValues<'_>>,
     messages: &crate::hud::messages::Messages,
 ) -> Vec<Row> {
     let Some(player) = world.player() else {
@@ -128,7 +147,13 @@ fn rows(
                 },
                 str::to_owned,
             );
-        if let Some(row) = row(id, name, *raw, inputs, rules, messages) {
+        if let Some(mut row) = row(id, name, *raw, inputs, rules, messages) {
+            // The rank stays the server's value's (0x55475a).
+            if let (Some(counting), Some(value)) = (counting, row.value) {
+                let counted = counting.counted(id, i64::from(value));
+                row.counted = counted.cmp(&i64::from(value));
+                row.value = i32::try_from(counted).ok();
+            }
             rows.push(row);
         }
     }
@@ -191,6 +216,7 @@ fn row(
         name,
         rank,
         value: text.value,
+        counted: Ordering::Equal,
     })
 }
 
@@ -205,23 +231,50 @@ pub(crate) fn fill(
     facts: ListInputs,
     messages: Res<crate::hud::messages::Messages>,
     mut lists: Query<(Entity, &mut SkillsList, Option<&Children>)>,
+    mut looked: Local<Option<((u64, u64), ListFacts)>>,
 ) {
-    let facts = facts.read();
-    let input = Projection {
-        revision: online.world().skills_revision(),
-        client: facts.client,
-        inputs: facts.inputs,
-    };
-    // No list, or every existing list is current: no row allocation or sorting.
-    if !messages.is_changed() && lists.iter().all(|(_, list, _)| list.checked == Some(input)) {
+    let (caps, facts) = (facts.caps.as_deref(), facts.read());
+    let world = online.world();
+    // Nothing the list is made from has changed: the worn items aren't read.
+    let now = Some((world.facts_revision(), facts));
+    let current = *looked == now && !messages.is_changed();
+    if current && lists.iter().all(|(_, list, _)| list.checked.is_some()) {
         return;
     }
-    let wanted = rows(online.world(), input.client, input.inputs, &messages);
+    *looked = now;
+    // The installed program counts skills its own way only where its caps
+    // could be read.
+    let counting = caps
+        .zip(world.player())
+        .map(|(caps, player)| SkillValues::new(world, Some(&caps.0), player));
+    let input = Projection {
+        revision: world.skills_revision(),
+        client: facts.client,
+        inputs: facts.inputs,
+        modifiers: counting
+            .as_ref()
+            .map_or_else(Vec::new, |counting| counting.modifiers.clone()),
+    };
+    // No list, or every existing list is current: no row allocation or sorting.
+    if !messages.is_changed()
+        && lists
+            .iter()
+            .all(|(_, list, _)| list.checked.as_ref() == Some(&input))
+    {
+        return;
+    }
+    let wanted = rows(
+        world,
+        input.client,
+        input.inputs,
+        counting.as_ref(),
+        &messages,
+    );
     for (entity, mut list, children) in &mut lists {
-        if !messages.is_changed() && list.checked == Some(input) {
+        if !messages.is_changed() && list.checked.as_ref() == Some(&input) {
             continue;
         }
-        list.checked = Some(input);
+        list.checked = Some(input.clone());
         if list.drawn.as_ref() == Some(&wanted) {
             continue;
         }
@@ -231,11 +284,13 @@ pub(crate) fn fill(
             }
         }
         for row in &wanted {
+            let value = row
+                .value
+                .map_or_else(String::new, |value| value.to_string());
             let cells = [
-                row.name.clone(),
-                row.rank.clone(),
-                row.value
-                    .map_or_else(String::new, |value| value.to_string()),
+                (row.name.clone(), INK_BRIGHT),
+                (row.rank.clone(), INK_BRIGHT),
+                (value, row.ink()),
             ];
             let line = commands
                 .spawn((
@@ -247,7 +302,12 @@ pub(crate) fn fill(
                     ChildOf(entity),
                 ))
                 .id();
-            crate::list_cells::text(&mut commands, line, cells, list.columns.iter().copied());
+            for ((words, ink), width) in cells.into_iter().zip(&list.columns) {
+                commands.spawn((
+                    crate::list_cells::cell(words, ink, *width, ()),
+                    ChildOf(line),
+                ));
+            }
         }
         list.drawn = Some(wanted.clone());
     }

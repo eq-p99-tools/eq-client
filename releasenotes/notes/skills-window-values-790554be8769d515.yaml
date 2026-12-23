@@ -1,0 +1,2 @@
+fixes:
+  - "The Skills window now shows each skill as the original does. A value is **red** where the server lets a skill rise further than the game counts, and **green** where an item or your race raises it."

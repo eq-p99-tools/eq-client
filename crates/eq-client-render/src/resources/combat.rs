@@ -9,11 +9,12 @@
 use super::{
     Number, SkillCaps,
     attributes::{Attribute, Terms, berserk, cut, parts, real, whole},
+    skill_values::SkillValues,
 };
 use crate::spellbook::SpellNames;
 use eq_client_core::{
-    PlayerState, hazards::TitaniumEnvironment, inventory::InventorySlot, items::SkillModifier,
-    resources::eqemu_current_equipment, skills::RESET, world::ClientWorld,
+    PlayerState, hazards::TitaniumEnvironment, inventory::InventorySlot, skills::RESET,
+    world::ClientWorld,
 };
 
 const DEFENSE: u32 = 15;
@@ -31,9 +32,8 @@ const REDUCE_SKILL: Attribute = Attribute::Effect(122);
 struct Inputs<'a> {
     world: &'a ClientWorld,
     names: &'a SpellNames,
-    caps: Option<&'a SkillCaps>,
     player: &'a PlayerState,
-    modifiers: Vec<SkillModifier>,
+    skills: SkillValues<'a>,
     known: bool,
 }
 
@@ -44,22 +44,11 @@ impl<'a> Inputs<'a> {
         caps: Option<&'a SkillCaps>,
         player: &'a PlayerState,
     ) -> Self {
-        let worn = eqemu_current_equipment(
-            world.worker_inventory(),
-            player.class.unwrap_or_default(),
-            player.race,
-            u16::from(player.level),
-        );
         let mut inputs = Self {
             world,
             names,
-            caps,
             player,
-            modifiers: worn
-                .items
-                .iter()
-                .filter_map(|(_, item)| item.bonuses.skill_modifier)
-                .collect(),
+            skills: SkillValues::new(world, caps, player),
             known: player.skills.is_some()
                 && player.class.is_some()
                 && player.intoxication.is_some()
@@ -75,23 +64,15 @@ impl<'a> Inputs<'a> {
         (value, terms)
     }
 
-    /// A skill as the program's sums take it (0x41ace9): the player's own,
-    /// held to the program's cap for the class and level, with the best worn
-    /// item's share of it. `EQEmu` allows a Rogue more hand to hand than the
-    /// program counts.
+    /// A skill as the program counts it.
     fn skill(&mut self, skill: u32) -> i64 {
-        let own = usize::try_from(skill)
+        let raw = usize::try_from(skill)
             .ok()
             .and_then(|skill| self.player.skills.as_ref()?.get(skill).copied())
             .filter(|value| *value < RESET)
             .map_or(0, i64::from);
-        let class = self.player.class.unwrap_or_default();
-        let cap = self
-            .caps
-            .and_then(|caps| caps.cap(class, skill, self.player.level));
-        self.known &= cap.is_some();
-        let own = cap.map_or(own, |cap| own.min(i64::from(cap)));
-        own + best_share(&self.modifiers, skill, own)
+        self.known &= self.skills.cap(skill).is_some();
+        self.skills.counted(skill, raw)
     }
 
     fn profile(&self, add: impl Fn(&TitaniumEnvironment) -> i32) -> i64 {
@@ -120,23 +101,6 @@ impl<'a> Inputs<'a> {
     fn drunk(&self) -> i64 {
         self.player.intoxication.map_or(0, i64::from)
     }
-}
-
-/// The most any one item adds to a skill (0x5e3210).
-fn best_share(modifiers: &[SkillModifier], skill: u32, own: i64) -> i64 {
-    modifiers
-        .iter()
-        .filter(|modifier| u32::try_from(modifier.skill) == Ok(skill))
-        .map(|modifier| {
-            let share = i64::from(modifier.percent) * own / 100;
-            if modifier.limit > 0 {
-                share.min(i64::from(modifier.limit))
-            } else {
-                share
-            }
-        })
-        .max()
-        .unwrap_or(0)
 }
 
 /// The skill an item type is swung by (0x479d99).

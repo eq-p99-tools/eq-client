@@ -4,7 +4,7 @@ use crate::online::testing;
 fn messages(client: InstalledClient) -> crate::hud::messages::Messages {
     let rules = client.skill_rules();
     crate::hud::messages::Messages::parse(&format!(
-        "EQST0002\n12\n{} Alpha\n{} Beta\n3224 Low\n3225 Next\n3228 Middle\n3234 Last\n2161 Later %1\n3200 Test Language\n3114 Default speech\n3113 Alternate speech\n",
+        "EQST0002\n12\n{} Alpha\n{} Beta\n3224 Low\n3225 Next\n3228 Middle\n3230 Fair\n3232 Good\n3234 Last\n2161 Later %1\n3200 Test Language\n3114 Default speech\n3113 Alternate speech\n",
         rules.name_string(10).unwrap(),
         rules.name_string(30).unwrap()
     ))
@@ -28,6 +28,7 @@ fn names_and_rank_words_come_from_strings_and_values_keep_their_column() {
             online.world(),
             client,
             SkillWindowInputs::default(),
+            None,
             &messages(client),
         );
         let alpha = rows.iter().find(|row| row.id == 10).unwrap();
@@ -60,7 +61,7 @@ fn skill_lists_refresh_on_changes_and_recreation_but_not_unrelated_news() {
     let list = app.world_mut().spawn(SkillsList::new(vec![100.0; 3])).id();
     app.update();
     let children = app.world().get::<Children>(list).unwrap().to_vec();
-    let revision = app.world().get::<SkillsList>(list).unwrap().checked;
+    let revision = app.world().get::<SkillsList>(list).unwrap().checked.clone();
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [WorldEvent::Coins(eq_client_core::Coins::default())],
@@ -532,4 +533,78 @@ fn list_inputs_default_to_unknown_facts_without_resources_and_read_only_actual_r
             inputs,
         }
     );
+}
+
+/// A level 21 Rogue's list as Titanium's own window showed it on `EQEmu`:
+/// what the program counts lower is red, beside the rank of the server's.
+#[test]
+fn a_value_the_program_counts_otherwise_is_coloured_beside_the_servers_rank() {
+    use eq_client_assets::skills::SkillCaps;
+    let mut app = crate::testing::app();
+    app.insert_resource(messages(InstalledClient::Titanium))
+        .insert_resource(Caps(SkillCaps::testing(|_, skill, _| match skill {
+            28 => 66,
+            39 => 94,
+            _ => 110,
+        })))
+        .add_systems(Update, fill);
+    let mut player = testing::player(7);
+    player.level = 21;
+    player.class = Some(9);
+    player.race = 1;
+    let mut skills = vec![0; 100];
+    for (skill, value) in [(28, 84), (34, 60), (36, 130), (39, 110)] {
+        skills[skill] = value;
+    }
+    player.skills = Some(skills);
+    testing::admit(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        1,
+        player,
+    );
+    let list = app.world_mut().spawn(SkillsList::new(vec![100.0; 3])).id();
+    let shown = |app: &App, skill| {
+        let drawn = &app.world().get::<SkillsList>(list).unwrap().drawn;
+        let mut rows = drawn.as_ref().unwrap().iter();
+        let row = rows.find(|row| row.id == skill).unwrap();
+        (row.value.unwrap(), row.ink(), row.rank.clone())
+    };
+    let (red, green) = (Color::srgb_u8(255, 0, 0), Color::srgb_u8(0, 255, 0));
+    app.update();
+    for (skill, value, ink) in [
+        (28, 66, red),
+        (34, 60, INK_BRIGHT),
+        (36, 110, red),
+        (39, 94, red),
+    ] {
+        assert_eq!(shown(&app, skill).0, value, "{skill}");
+        assert_eq!(shown(&app, skill).1, ink, "{skill}");
+    }
+    // The rank is that of 84, not of 66.
+    assert_eq!(shown(&app, 28).2, "Good");
+    // An item that raises a skill shows at once, in green.
+    let mut item = crate::preview::items().remove(0);
+    item.slot = eq_client_core::inventory::InventorySlot(13);
+    item.details.slots = 1 << 13;
+    item.details.classes = u32::MAX;
+    item.details.races = u32::MAX;
+    item.details.equipment = Some(eq_client_core::EquipmentRules {
+        required_level: 0,
+        recommended_level: 0,
+        worn: None,
+    });
+    item.details.bonuses = Some(eq_client_core::ItemBonuses {
+        skill_modifier: Some(SkillModifier {
+            skill: 34,
+            percent: 10,
+            limit: 0,
+        }),
+        ..Default::default()
+    });
+    testing::inventory(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        eq_client_core::inventory::InventoryUpdate::Snapshot(vec![item]),
+    );
+    app.update();
+    assert_eq!((shown(&app, 34).0, shown(&app, 34).1), (66, green));
 }

@@ -13,6 +13,7 @@ pub(crate) mod attributes;
 mod combat;
 mod log;
 pub(crate) mod sheet;
+pub(crate) mod skill_values;
 
 /// One of the inventory's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
