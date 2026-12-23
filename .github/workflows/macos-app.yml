@@ -154,7 +154,7 @@ jobs:
           tar -xf unsigned/app.tar -C volume
           ln -s /Applications volume/Applications
       - name: Sign the app and disk image, notarize and staple
-        uses: eq-p99-tools/release-workflows/actions/sign-macos@80630d9fb29ef6dbd5e07671381d6750ca4bf915
+        uses: eq-p99-tools/release-workflows/actions/sign-macos@a9c1392bcde0b3aef97188e2825bd34a1124d910
         with:
           volume-directory: ${{ runner.temp }}/volume
           app-path: ${{ runner.temp }}/volume/Marginal Advantage.app

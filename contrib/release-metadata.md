@@ -21,6 +21,12 @@ python3 -B contrib/release_metadata.py collect \
     --output "$dist/eq-client-release.json"
 ```
 
+Keep the complete Cargo version (for example `0.1.2-rc.1`) in the metadata,
+package names, `--version` output, and Windows file and product strings.
+Windows numeric fields use `0.1.2.0`. The two numeric macOS bundle versions
+use `0.1.2` and `MAClientVersion` carries the full version. Numeric fields
+alone cannot distinguish candidates from a stable build.
+
 Schema 1 identifies the product, Cargo version, tag, full commit and decimal run ID. Each asset records its target, Rust triples, format, filename, byte count and lowercase SHA-256. The nested executable path is relative to the portable installation root. Windows and Linux keep the versioned download name. The AppImage is itself the executable. Both Mac architectures share the same app and executable digest. Linux and macOS builds are unsupported during development.
 
 Collection checks source and package identity against the requested inputs. The release workflow must verify the complete inventory, tag protection, signatures and provenance separately. Treat metadata from an unauthenticated download as untrusted. Launchers should use independently authenticated pins for detection without executing files.
