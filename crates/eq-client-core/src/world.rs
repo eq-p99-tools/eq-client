@@ -306,7 +306,7 @@ pub struct ClientWorld {
     rules: ruleset::Ruleset,
     /// The last revision given to a spawn, which never repeats.
     revision: u64,
-    /// How many updates may have changed a fact, which never goes back.
+    /// How many changes the facts may have had, which never goes back.
     facts: u64,
     /// The last count given to a spawn's motion, which never repeats.
     motion_count: u64,
@@ -421,8 +421,9 @@ impl ClientWorld {
     }
 
     /// What tells one state of the player's facts from the next: it differs
-    /// after every update but a movement, so a sum over gear, buffs, skills and
-    /// the like holds while it stays the same.
+    /// after every update but a movement and after an item move the player
+    /// queues, so a sum over gear, buffs, skills and the like holds while it
+    /// stays the same.
     #[must_use]
     pub const fn facts_revision(&self) -> (u64, u64) {
         (self.facts, self.buffs.revision())
