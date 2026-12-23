@@ -282,6 +282,40 @@ fn a_jump_out_of_a_strafe_crouches_first() {
     }
 }
 
+/// Up a slope the ground of the next step is over the feet as a jump leaves
+/// it, which must not end the jump, with or without a crouch before it.
+#[test]
+fn a_jump_uphill_goes_up_on_whatever_frame_it_leaves() {
+    for (rise, acts) in [0.05_f32, 0.2]
+        .into_iter()
+        .flat_map(|rise| [&[F][..], &[F, L], &[L], &[R]].map(|acts| (rise, acts)))
+    {
+        let height = |ahead: f32| 10.0 + rise * ahead.max(0.0);
+        let world = crate::bench::rest::with_body(over_water(profile(height)));
+        let uphill = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
+        for (frame, ran) in [7, 16]
+            .into_iter()
+            .flat_map(|frame| [20, 21, 22, 23].map(|ran| (frame, ran)))
+        {
+            let mut play = along(world.clone(), acts);
+            play.frame = Duration::from_millis(frame);
+            play.hold(acts).frames(ran);
+            play.hold(&[acts, &[Act::Jump]].concat()).frames(1);
+            play.hold(acts);
+            let mut most = 0.0_f32;
+            for _ in 0..1000 / frame {
+                play.frames(1);
+                let at = play.bench.drawn.translation;
+                most = most.max(at.y - 3.0 - height(at.dot(uphill)));
+            }
+            let note = format!("{rise} {acts:?} in {frame} ms after {ran}");
+            assert_eq!(play.jumps, 1, "{note}");
+            assert!(most > 2.0, "{note}: {most}");
+            play.settled(&note);
+        }
+    }
+}
+
 /// A passage too low to stand in, from 20 to 32 ahead.
 fn passage() -> Vec<[[f32; 3]; 3]> {
     let at = |ahead: f32, y: f32, aside: f32| [aside, y, ahead];
