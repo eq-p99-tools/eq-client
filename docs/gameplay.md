@@ -556,10 +556,11 @@ until the last one closes. You can still close or open it yourself meanwhile.
 The window's numbers are worked out as the Titanium program does (program read
 of 2026-12-22): the seven attributes, the five resists, AC, ATK and the weight,
 from your profile, worn items, food and drink, buffs and alternate advancement.
-A server may let a skill rise further than the program counts: EQEmu gives a
-level 21 Rogue 84 in hand to hand, the program takes 66. So the skills behind AC
-and ATK are held to the program's own caps, read from your `eqgame.exe`; without
-that program the server's values count and both numbers carry a ~.
+The skills behind AC and ATK are the server's values, as the Skills window shows
+them. The program also holds them to a cap of its own for each class and level,
+which matters only on a server that lets a skill rise further (labelled departure
+`server-skill-values`): EQEmu gives a level 21 Rogue 84 in hand to hand, the
+program counts 66.
 A **~** marks a number with a part the client can't read, such as an augment in
 a worn item. An item you move counts where you put it at once, before the server
 has answered, as in the original. A label with two
@@ -630,13 +631,19 @@ The saved original option is `NoSafeDrop`, default 0 for the question,
 
 Where the inventory policy supports it, **Destroy cursor item** asks before
 destroying the whole cursor item or stack. **No**, Escape, closing inventory,
-or any inventory or admission change cancels that confirmation. Place queued
-cursor items and empty containers first.
+a new admission or any change to that item cancels the confirmation; other
+items changing does not. Place queued cursor items and empty containers first.
 A submission removes the item only as a local prediction. It is never retried,
 and elapsed time does not confirm destruction. Until a received cursor update or
 new inventory snapshot, the original item's weight remains in a conservative
 load bound and another destruction is unavailable. Re-entering the world obtains
 a fresh inventory snapshot when no such update arrives.
+
+After a move the server has about two seconds to refuse it. **Destroy cursor
+item** pressed before it is sure which item the cursor holds waits for that,
+then goes on for the item it was pressed for, with its question as usual (none
+with Fast Item Destroy on). The press is dropped if that item changes or leaves
+the cursor, or if Inventory closes. After five seconds it gives up and says so.
 
 Inventory requests carry the admission and expected item state. Sent moves can
 be predicted, but server corrections override them. Contradictory or unsupported

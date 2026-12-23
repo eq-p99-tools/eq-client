@@ -18,6 +18,7 @@ use eq_client_core::{
     render_position,
     stamp::Admitted,
     world::NoSpells,
+    zones::ZoneDescription,
 };
 use std::{
     sync::mpsc::{Receiver, SyncSender},
@@ -34,9 +35,10 @@ pub struct Preview {
     /// The zone's sky and fog, as its server's header gives them. Without
     /// them a zone is lit as noon outdoors, below ground too.
     pub sky: Option<ZoneSky>,
-    /// How far the zone's header lets the view reach. The original's fog ends
-    /// there.
-    pub far_clip: Option<f32>,
+    /// The least and greatest distance the zone's header lets the view be
+    /// clipped at. The original's fog ends between them, by the Far Clip Plane
+    /// setting.
+    pub clip: Option<[f32; 2]>,
     /// Synthetic moving entities, with synthetic chat.
     pub entities: bool,
     /// A synthetic inventory.
@@ -179,10 +181,26 @@ impl News {
 #[derive(Resource)]
 pub(super) struct Switches(pub(super) Preview);
 
-/// What the preview shows once its player is admitted: an admission
-/// starts the windows over, as a session's does, so they fill after it.
+/// What the preview shows once its player is admitted and the windows have
+/// taken their places: a player opens a bag or a merchant long after that,
+/// and the windows on screen make no room for what opens then.
 #[derive(bevy::ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Shows;
+
+/// How long, and for how many frames, no window may move before the preview
+/// opens its own. Frames too, as one may take long while the zone loads.
+const STILL: (Duration, u32) = (Duration::from_millis(500), 10);
+
+/// Whether the preview has opened what it shows.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Opening {
+    /// The player isn't admitted yet, or windows still find their places.
+    #[default]
+    Waiting,
+    /// On this frame.
+    Now,
+    Done,
+}
 
 /// Installs what the preview shows, and returns the news it sends for the
 /// viewer to read as a session's; nothing if it shows nothing.
@@ -198,10 +216,17 @@ pub(crate) fn install(app: &mut App, preview: Preview) -> Option<Receiver<WorldU
     {
         app.insert_resource(super::select_preview::AuditCaptures::new(selection));
     }
-    app.insert_resource(News(sender))
-        .configure_sets(Update, Shows.run_if(admitted).in_set(Stage::Scene));
+    app.insert_resource(News(sender));
     if preview.admits() {
-        app.add_systems(Startup, admit.after(super::start_scene::setup_scene));
+        app.init_resource::<Opening>()
+            .add_systems(Startup, admit.after(super::start_scene::setup_scene))
+            .add_systems(Update, wait_for_places.in_set(Stage::Scene).before(Shows))
+            .configure_sets(
+                Update,
+                Shows
+                    .run_if(resource_equals(Opening::Now))
+                    .in_set(Stage::Scene),
+            );
     }
     if preview.character_select || preview.selection.is_some() || preview.creation.is_some() {
         app.add_systems(Startup, characters);
@@ -264,11 +289,48 @@ fn creation(
     }
 }
 
-/// True on one frame: the first on which the world has the preview's player.
-fn admitted(online: Res<super::online::OnlineState>, mut done: Local<bool>) -> bool {
-    let now = !*done && in_world(online);
-    *done |= now;
-    now
+/// Opens what the preview shows once no window on screen has moved for
+/// [`STILL`].
+fn wait_for_places(
+    online: Res<super::online::OnlineState>,
+    time: Res<Time>,
+    windows: Query<
+        (
+            Entity,
+            &UiGlobalTransform,
+            &ComputedNode,
+            &InheritedVisibility,
+        ),
+        With<super::windows::Frame>,
+    >,
+    mut opening: ResMut<Opening>,
+    mut last: Local<Vec<(Entity, Vec2, Vec2)>>,
+    mut still: Local<(Duration, u32)>,
+) {
+    match *opening {
+        Opening::Waiting => {}
+        Opening::Now => {
+            *opening = Opening::Done;
+            return;
+        }
+        Opening::Done => return,
+    }
+    let mut places: Vec<_> = windows
+        .iter()
+        .filter(|(.., visible)| visible.get())
+        .map(|(window, at, node, _)| (window, at.translation, node.size()))
+        .collect();
+    places.sort_unstable_by_key(|(window, ..)| *window);
+    if !in_world(online) || *last != places {
+        *last = places;
+        *still = default();
+        return;
+    }
+    still.0 += time.delta();
+    still.1 += 1;
+    if still.0 >= STILL.0 && still.1 >= STILL.1 {
+        *opening = Opening::Now;
+    }
 }
 
 /// Whether the world has the preview's player.
@@ -455,7 +517,7 @@ fn admit(
         } else {
             player(origin, [None; 8])
         }),
-        far_clip: switches.0.far_clip,
+        far_clip: switches.0.clip.map(|[_, max]| max),
         server: eq_client_core::stand_in_server(crate::generations::speaks(
             settings.0.installed_client,
         )),
@@ -472,6 +534,30 @@ fn admit(
     let weather = switches.0.weather.map(|_| outdoors);
     if let Some(sky) = switches.0.sky.or(weather) {
         news.game(WorldEvent::Sky(sky));
+    }
+    if let Some(clip) = switches.0.clip {
+        news.game(WorldEvent::ZoneDescription(header(clip)));
+    }
+}
+
+/// A zone header with these clip distances, as a server sends one after the
+/// zone's sky. The rest leaves the zone as it is without a header.
+fn header([min_clip, max_clip]: [f32; 2]) -> ZoneDescription {
+    ZoneDescription {
+        long_name: String::new(),
+        zone_type: 0,
+        gravity: 0.4,
+        safe_point: [0.0; 3],
+        max_z: 0.0,
+        underworld: f32::MIN,
+        min_clip,
+        max_clip,
+        experience_multiplier: 1.0,
+        weather: default(),
+        music: None,
+        sky_lock: None,
+        graveyard_minutes: None,
+        classic_model_scale_flag: None,
     }
 }
 
@@ -1017,6 +1103,82 @@ mod tests {
             assert_eq!(shown, world_position(at.to_array(), shown.heading));
             let off = (shown.heading - heading + 256.0).rem_euclid(512.0) - 256.0;
             assert!(off.abs() < 0.01, "faces {} not {heading}", shown.heading);
+        }
+    }
+
+    /// A zone whose least and greatest clip are the same draws as far at any
+    /// Far Clip Plane setting, as the program does.
+    #[test]
+    fn the_previewed_zone_keeps_both_its_clip_distances() {
+        use super::super::online::{OnlineState, testing};
+        use std::time::Instant;
+
+        let mut online = OnlineState::new(false);
+        testing::admit(&mut online, 1, player(WorldPosition::default(), [None; 8]));
+        let update = WorldUpdate::Game(WorldEvent::ZoneDescription(header([175.0, 175.0])));
+        online.world.apply(&update, Instant::now(), &NoSpells);
+        let world = online.world();
+        assert_eq!(
+            (world.min_clip(), world.far_clip()),
+            (Some(175.0), Some(175.0))
+        );
+        let falls = eq_client_assets::falls::TITANIUM;
+        assert_eq!(falls.zone_gravity(header([0.0; 2]).gravity), falls.gravity);
+    }
+
+    /// The windows find their places over several frames, some of them drawn
+    /// late. What the preview opens comes after that, once.
+    #[test]
+    fn the_preview_opens_its_windows_once_the_others_stand_still() {
+        use super::super::online::{OnlineState, testing};
+
+        let mut app = App::new();
+        app.insert_resource(OnlineState::new(false))
+            .init_resource::<Time>()
+            .init_resource::<Opening>()
+            .add_systems(Update, wait_for_places);
+        let step = |app: &mut App, milliseconds| {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(milliseconds));
+            app.update();
+            *app.world().resource::<Opening>()
+        };
+        let window = |app: &mut App| {
+            let node = ComputedNode {
+                size: Vec2::splat(50.0),
+                ..default()
+            };
+            app.world_mut()
+                .spawn((
+                    super::super::windows::Frame::default(),
+                    UiGlobalTransform::default(),
+                    node,
+                    InheritedVisibility::VISIBLE,
+                ))
+                .id()
+        };
+        let first = window(&mut app);
+        for _ in 0..30 {
+            assert_eq!(step(&mut app, 100), Opening::Waiting, "no player yet");
+        }
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::admit(&mut online, 1, player(WorldPosition::default(), [None; 8]));
+        for at in 0u8..30 {
+            *app.world_mut().get_mut(first).unwrap() =
+                UiGlobalTransform::from_xy(f32::from(at) + 1.0, 0.0);
+            assert_eq!(step(&mut app, 100), Opening::Waiting, "it still moves");
+        }
+        for _ in 0..3 {
+            assert_eq!(step(&mut app, 400), Opening::Waiting, "too few frames");
+        }
+        window(&mut app);
+        for _ in 0..10 {
+            assert_eq!(step(&mut app, 100), Opening::Waiting, "one more came");
+        }
+        assert_eq!(step(&mut app, 100), Opening::Now);
+        for _ in 0..30 {
+            assert_eq!(step(&mut app, 100), Opening::Done, "only once");
         }
     }
 
