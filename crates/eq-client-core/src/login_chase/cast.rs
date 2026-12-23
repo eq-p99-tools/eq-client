@@ -109,19 +109,6 @@ pub fn stranger(seed: u64) -> Stranger {
     }
 }
 
-/// Open classic zones the chase can run in where the character's own place
-/// has no room. Each starts at its spot in [`crate::select_spots`].
-pub const PLACES: &[&str] = &[
-    "qeytoqrg",
-    "northkarana",
-    "southkarana",
-    "eastkarana",
-    "commons",
-    "ecommons",
-    "nro",
-    "sro",
-];
-
 /// Numbers that look random and are the same for the same seed (`SplitMix64`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Dice(u64);

@@ -326,7 +326,9 @@ impl Track {
                 .collect();
             passes.sort_by(|a, b| a.0.total_cmp(&b.0));
             let joined = passes.into_iter().step_by(3).find_map(|(_, index, point)| {
-                straight(bounds.ground, hunter, point).map(|way| (index, way))
+                straight(bounds.ground, hunter, point)
+                    .filter(|way| way.iter().all(|at| bounds.stage.sees(bounds.ground, *at)))
+                    .map(|way| (index, way))
             });
             let Some((index, mut way)) = joined else {
                 continue;

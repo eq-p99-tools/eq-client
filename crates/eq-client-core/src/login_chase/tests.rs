@@ -9,7 +9,26 @@ const PEOPLE: Size = Size {
 const FRAME: f32 = 1.0 / 30.0;
 
 fn chase(ground: &CollisionWorld, start: Vec3, seed: u64) -> Option<Chase> {
-    Chase::new(ground, start, seed, PEOPLE, Clear::default())
+    views(start).find_map(|spot| Chase::new(ground, &spot, seed, PEOPLE, Clear::default()))
+}
+
+/// Ways to look at the ground at and round `at`.
+fn views(at: Vec3) -> impl Iterator<Item = Spot> {
+    let round = [
+        [0.0, 0.0],
+        [30.0, 0.0],
+        [0.0, 30.0],
+        [-30.0, 0.0],
+        [0.0, -30.0],
+    ];
+    round.into_iter().flat_map(move |[x, z]| {
+        (0..40_u8).map(move |view| Spot {
+            zone: "",
+            at: (at + Vec3::new(x, 0.0, z)).to_array(),
+            bearing: f32::from(view % 10) * 0.63,
+            pitch: 0.2 + f32::from(view / 10) * 0.18,
+        })
+    })
 }
 
 type Triangle = [[f32; 3]; 3];
@@ -289,7 +308,9 @@ fn both_run_about_whole_left_of_the_form_in_every_window() {
     for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
         let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
         for ground in [&plain, &slope] {
-            let mut chase = Chase::new(ground, Vec3::ZERO, 2, PEOPLE, clear).unwrap();
+            let mut chase = (views(Vec3::ZERO)
+                .find_map(|spot| Chase::new(ground, &spot, 2, PEOPLE, clear)))
+            .unwrap();
             let (mut comes, mut least, mut most) = (false, Vec3::INFINITY, Vec3::NEG_INFINITY);
             for turn in 0..4500 {
                 let frame = chase.step(FRAME, ground);
@@ -406,7 +427,7 @@ fn hills_and_trunks_never_hide_the_chase() {
 }
 
 #[test]
-fn everyone_in_the_chase_has_a_model_and_every_place_a_spot() {
+fn everyone_in_the_chase_has_a_model() {
     for (index, creature) in CREATURES.iter().enumerate() {
         let model = crate::races::model(creature.race, creature.gender);
         assert!(model.is_some(), "{}", creature.name);
@@ -426,7 +447,16 @@ fn everyone_in_the_chase_has_a_model_and_every_place_a_spot() {
     let kinds: std::collections::HashSet<_> =
         strangers.iter().map(|one| (one.race, one.gender)).collect();
     assert_eq!(kinds.len(), 24);
-    for place in PLACES {
-        assert!(crate::select_spots::Spots::built_in().get(place).is_some());
+}
+
+#[test]
+fn every_start_may_take_any_spot_and_tries_each_once() {
+    let mut first = Vec::new();
+    for seed in 0..SPOTS.len() as u64 {
+        let order: Vec<_> = spots(seed).copied().collect();
+        assert_eq!(order.len(), SPOTS.len());
+        assert!(SPOTS.iter().all(|spot| order.contains(spot)));
+        first.push(order[0]);
     }
+    assert_eq!(first, SPOTS);
 }

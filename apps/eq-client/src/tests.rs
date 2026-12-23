@@ -724,6 +724,10 @@ fn the_login_scene_demo_opens_the_login_screen_without_a_server() {
     let args = Arguments::try_parse_from(picture.into_iter().chain([demo])).unwrap();
     assert_eq!(mode(&args, None), Ok(Mode::Login));
     assert_eq!(mode(&args, Some(&script)), Ok(Mode::Login));
+    assert_eq!(args.demo_login_scene, Some(0));
+    let args = Arguments::try_parse_from(["eq-client", demo, "1"]).unwrap();
+    assert_eq!(args.demo_login_scene, Some(1));
+    assert!(Arguments::try_parse_from(["eq-client", demo, "200"]).is_err());
     // Without it such a run still opens the offline viewer.
     let args = Arguments::try_parse_from(picture).unwrap();
     assert_eq!(mode(&args, None), Ok(Mode::Offline));

@@ -7,6 +7,13 @@ use eq_client_state::online::testing as session;
 use std::time::Duration;
 
 const FIELD: f32 = 2000.0;
+/// A spot in the middle of it.
+const MIDDLE: Spot = Spot {
+    zone: "field",
+    at: [0.0; 3],
+    bearing: 0.0,
+    pitch: 0.2,
+};
 
 impl LoginScene {
     /// A scene on screen, or none, for the login screens' own tests.
@@ -22,7 +29,7 @@ impl LoginScene {
         };
         Self {
             phase: Phase::Shown(Box::new(Stage {
-                chase: Chase::new(&ground, Vec3::ZERO, 1, size, Clear::default())
+                chase: Chase::new(&ground, &MIDDLE, 1, size, Clear::default())
                     .expect("room to run"),
                 hunter: Entity::PLACEHOLDER,
                 quarry: Entity::PLACEHOLDER,
@@ -112,7 +119,7 @@ fn loaded(app: &mut App) -> Loaded {
             entry.stand(None);
             let chase = Chase::new(
                 entry.collision.0.as_ref().unwrap(),
-                Vec3::ZERO,
+                &MIDDLE,
                 1,
                 Size {
                     hunter: 6.0,
@@ -511,15 +518,5 @@ fn a_stranger_holds_a_weapon_and_wears_nothing() {
     assert_eq!(materials[TextureSlot::Primary as usize], chosen.weapon);
     materials[TextureSlot::Primary as usize] = 0;
     assert!(materials.iter().all(|material| *material == 0));
-    assert!(hunter.last.is_none());
-}
-
-#[test]
-fn places_differ_by_the_run_and_never_repeat_in_one() {
-    let first = places(0).collect::<Vec<_>>();
-    assert_ne!(first[0], places(1).next().unwrap());
-    let mut once = first.clone();
-    once.sort();
-    once.dedup();
-    assert_eq!(once.len(), first.len());
+    assert!(!hunter.played);
 }

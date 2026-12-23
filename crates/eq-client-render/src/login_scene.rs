@@ -25,13 +25,12 @@ use eq_client_assets::{
 use eq_client_core::clock::{Fog, ZoneSky};
 use eq_client_core::{
     login_chase::{
-        Act, Actor, CREATURES, Chase, Clear, PLACES, Size, Stranger, creature, stranger,
-        weapons_from,
+        Act, Actor, CREATURES, Chase, Clear, SPOTS, Size, Spot, Stranger, creature, spots,
+        stranger, weapons_from,
     },
     movement::CollisionWorld,
     outfit::{Appearance, TextureSlot},
     qol::Fix,
-    select_spots::Spots,
     world::Motion,
 };
 use eq_client_state::ViewerSettings;
@@ -56,7 +55,7 @@ mod tests;
 const FIRST_FRAMES: u8 = 10;
 /// The most frames the picture waits for the character's gear.
 const DRESSING_FRAMES: u8 = 60;
-/// How many places are tried before the picture stays.
+/// How many spots are tried before the picture stays.
 const TRIES: usize = 4;
 
 /// The frames a second the scene is held to once it has shown it can keep
@@ -119,7 +118,9 @@ pub(crate) struct Asked<'w> {
 impl Asked<'_> {
     /// Whether the scene asked for may still come.
     pub(crate) fn unsettled(&self) -> bool {
-        self.settings.as_ref().is_some_and(|run| run.0.login_scene)
+        self.settings
+            .as_ref()
+            .is_some_and(|run| run.0.login_scene.is_some())
             && self.scene.as_ref().is_some_and(|scene| !scene.settled())
     }
 }
@@ -270,12 +271,13 @@ impl Pace {
     }
 }
 
-/// Who is shown running, and where it is tried first.
+/// Who is shown running.
 #[derive(Clone, Debug)]
 struct Hunter {
     look: Look,
     gender: u32,
-    last: Option<(String, eq_client_core::WorldPosition)>,
+    /// Someone who has played, in their own gear.
+    played: bool,
 }
 
 impl From<LastPlayed> for Hunter {
@@ -283,7 +285,7 @@ impl From<LastPlayed> for Hunter {
         Self {
             look: played.look,
             gender: played.gender,
-            last: Some((played.zone, played.position)),
+            played: true,
         }
     }
 }
@@ -302,7 +304,7 @@ impl From<Stranger> for Hunter {
                 appearance,
             },
             gender: stranger.gender,
-            last: None,
+            played: false,
         }
     }
 }
@@ -339,22 +341,20 @@ impl Source {
         eq_client_world::drawn::Drawn::by(self.client, None, (race, gender, 0.0)).scale
     }
 
-    /// Reads the scene in the first place that has it all and room to run.
-    fn load(&self, hunter: &Hunter, seed: u64) -> Result<Loaded, String> {
+    /// Reads the scene at the first spot that has it all and room to run; the
+    /// `asked` one alone where a run names it.
+    fn load(&self, hunter: &Hunter, asked: Option<Spot>, seed: u64) -> Result<Loaded, String> {
         let mut why = "no place to run".to_owned();
         let hunter = &self.armed(hunter.clone());
-        let last = hunter.last.clone().map(|(zone, at)| (zone, Some(at)));
-        for (zone, at) in last
-            .into_iter()
-            .chain(places(seed).map(|zone| (zone, None)))
-        {
+        let others = spots(seed).filter(|_| asked.is_none()).take(TRIES).copied();
+        for spot in asked.into_iter().chain(others) {
             if self.stopped() {
                 return Err("no longer wanted".to_owned());
             }
-            match self.place(hunter, &zone, at, seed) {
+            match self.place(hunter, spot, seed) {
                 Ok(loaded) => return Ok(loaded),
                 Err(error) => {
-                    info!(zone, "No login scene here: {error}");
+                    info!(spot.zone, "No login scene here: {error}");
                     why = error;
                 }
             }
@@ -365,7 +365,7 @@ impl Source {
     /// Gives a stranger the first weapon the installation has a model for. A
     /// character who has played keeps their own.
     fn armed(&self, mut hunter: Hunter) -> Hunter {
-        if hunter.last.is_some() {
+        if hunter.played {
             return hunter;
         }
         let models = ItemModels::open(&self.directory).ok();
@@ -381,13 +381,8 @@ impl Source {
         hunter
     }
 
-    fn place(
-        &self,
-        hunter: &Hunter,
-        zone: &str,
-        at: Option<eq_client_core::WorldPosition>,
-        seed: u64,
-    ) -> Result<Loaded, String> {
+    fn place(&self, hunter: &Hunter, spot: Spot, seed: u64) -> Result<Loaded, String> {
+        let zone = spot.zone;
         let race = hunter.look.race;
         let gender = u8::try_from(hunter.gender).unwrap_or(0);
         let mut entry = zone::Entry::preview(zone, (race, gender), self.scene())?;
@@ -405,16 +400,14 @@ impl Source {
         if entry.character.is_none() {
             return Err("the character can't be drawn".to_owned());
         }
-        if !at.is_some_and(|at| entry.preview_place(at)) {
-            entry.stand(Spots::built_in().get(zone));
-        }
-        let start = entry.placed.translation - Vec3::Y * entry.body.feet_offset;
+        // Zone files are read round here; the chase says where they stand.
+        entry.placed.translation = Vec3::from_array(spot.at) + Vec3::Y * entry.body.feet_offset;
         let size = cast.chased_by(height);
         let chase = entry
             .collision
             .0
             .as_ref()
-            .and_then(|ground| Chase::new(ground, start, seed, size, self.clear))
+            .and_then(|ground| Chase::new(ground, &spot, seed, size, self.clear))
             .ok_or("no room to run")?;
         Ok(Loaded {
             entry,
@@ -484,13 +477,6 @@ fn across(asset: &CharacterAsset) -> f32 {
         .fold(0.0, |most, (behind, ahead)| ahead.max(-behind).max(most))
 }
 
-/// Some of the places the scene may be set in, in an order `seed` gives.
-fn places(seed: u64) -> impl Iterator<Item = String> {
-    let count = PLACES.len();
-    let first = usize::try_from(seed % count.max(1) as u64).unwrap_or(0);
-    (0..count.min(TRIES)).map(move |step| PLACES[(first + step) % count].to_owned())
-}
-
 /// A number no run repeats.
 fn seed() -> u64 {
     use std::hash::{BuildHasher, Hasher};
@@ -531,7 +517,7 @@ pub(crate) fn watch(
 ) {
     let run = &settings.0;
     let wanted = login::up(&front, &online)
-        && (run.login_scene || (run.screenshot.is_none() && run.script.is_none()));
+        && (run.login_scene.is_some() || (run.screenshot.is_none() && run.script.is_none()));
     if live.wanted != wanted {
         live.wanted = wanted;
     }
@@ -645,10 +631,12 @@ fn start(live: &mut LoginScene, wanting: &mut Wanting, scene: &Scene) {
         return;
     };
     let seed = seed();
+    let asked = (wanting.settings.0.login_scene)
+        .and_then(|number| SPOTS.get(usize::from(number).checked_sub(1)?).copied());
     let hunter = played.map_or_else(|| stranger(seed).into(), Hunter::from);
     live.job += 1;
     live.loading
-        .start(live.job, move || source.load(&hunter, seed));
+        .start(live.job, move || source.load(&hunter, asked, seed));
     live.phase = Phase::Loading;
 }
 

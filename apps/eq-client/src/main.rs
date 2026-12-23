@@ -194,16 +194,21 @@ struct Arguments {
     demo_weather: Option<DemoWeather>,
     /// Show the login screen with its live scene in a run that takes a
     /// screenshot or plays a script, which otherwise keeps the still picture.
-    /// Nothing connects until someone logs in.
+    /// Nothing connects until someone logs in. A number shows that one of the
+    /// scene's spots; without one the scene picks its own.
     #[arg(
         long,
+        value_name = "SPOT",
+        num_args = 0..=1,
+        default_missing_value = "0",
+        value_parser = login_spot,
         conflicts_with_all = [
             "online", "offline", "inspect_only", "bench", "demo_player", "demo_entities",
             "demo_inventory", "demo_spellbook", "demo_character_select",
             "demo_character_creation", "demo_trade", "demo_weather"
         ]
     )]
-    demo_login_scene: bool,
+    demo_login_scene: Option<u8>,
 
     /// Select the nearest rendered player once, without moving or attacking.
     #[arg(long)]
@@ -566,7 +571,7 @@ fn mode(arguments: &Arguments, script: Option<&Program>) -> Result<Mode, &'stati
         };
     }
     if !logs_in
-        && !arguments.demo_login_scene
+        && arguments.demo_login_scene.is_none()
         && (script.is_some() || arguments.screenshot.is_some())
     {
         return Ok(Mode::Offline);
@@ -954,6 +959,16 @@ fn crash_reports(settings_directory: Option<&Path>, test: Option<CrashTest>) {
             report.display()
         );
     }
+}
+
+/// The number of one of the live login scene's spots, or 0 for any.
+fn login_spot(value: &str) -> Result<u8, String> {
+    let spots = eq_client_core::login_chase::SPOTS.len();
+    value
+        .parse()
+        .ok()
+        .filter(|spot| usize::from(*spot) <= spots)
+        .ok_or_else(|| format!("expected a number from 0 to {spots}"))
 }
 
 /// Reject a face the editor would otherwise silently reset to its default.

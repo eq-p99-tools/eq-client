@@ -1,7 +1,7 @@
 //! The stage: the piece of ground the chase stays on, and the camera that
 //! stands still before it. The ground is picked so that all of it lies in the
 //! part of the window the login form leaves clear, with nothing in the way.
-use super::Clear;
+use super::{Clear, Spot};
 use crate::movement::CollisionWorld;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -19,18 +19,9 @@ const DEEP: f32 = 0.9;
 /// at the stage's edge.
 const TALL: f32 = 8.0;
 pub(super) const REACH: f32 = 3.0;
-/// The bearings the camera is tried from, and how steeply it looks down, in
-/// radians, with how much each step down is minded.
-const BEARINGS: u8 = 10;
-const PITCHES: [(f32, f32); 4] = [(0.2, 0.0), (0.32, 0.03), (0.5, 0.1), (0.75, 0.25)];
-/// How far round a place other stages are looked for: this many each way
-/// round, this far off.
-const ROUND: u8 = 8;
-const RINGS: [f32; 2] = [30.0, 60.0];
-/// How much of a stage must be open, and how much is enough to look no
-/// further.
-const OPEN: f32 = 0.55;
-const ENOUGH: f32 = 0.92;
+/// How much of a stage must be open and in view: less, in a window of an odd
+/// shape or a zone file that differs, and another spot is taken.
+const OPEN: f32 = 0.7;
 /// How near the camera, as a share of the way to the stage, something solid
 /// spoils the picture, and how much each such place in it is minded.
 const LOOMING: f32 = 0.35;
@@ -93,69 +84,22 @@ pub(super) struct Stage {
 }
 
 impl Stage {
-    /// Stages near `start`, the best first; none where the ground has no room.
-    pub(super) fn near(ground: &CollisionWorld, start: Vec3, clear: Clear) -> Vec<Self> {
-        let mut found: Vec<(f32, Self)> = Vec::new();
-        let round = RINGS.into_iter().flat_map(|ring| {
-            (0..ROUND).map(move |step| {
-                let way = f32::from(step) * TAU / f32::from(ROUND);
-                Vec3::new(way.sin(), 0.0, way.cos()) * ring
-            })
-        });
-        for aside in std::iter::once(Vec3::ZERO).chain(round) {
-            let Some(floor) = ground.ground(start + aside, UNEVEN, UNEVEN) else {
-                continue;
-            };
-            let middle = (start + aside).with_y(floor);
-            if let Some(best) = Self::best(ground, middle, clear) {
-                let enough = best.0 >= ENOUGH;
-                found.push(best);
-                if enough {
-                    break;
-                }
-            }
+    /// The stage at `spot`, for this part of the window; None where the ground
+    /// there isn't open.
+    pub(super) fn new(ground: &CollisionWorld, spot: &Spot, clear: Clear) -> Option<Self> {
+        let at = Vec3::from_array(spot.at);
+        if !at.is_finite() {
+            return None;
         }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        found.into_iter().map(|(_, stage)| stage).collect()
-    }
-
-    /// The best view of the ground round `middle`, and how good it is.
-    fn best(ground: &CollisionWorld, middle: Vec3, clear: Clear) -> Option<(f32, Self)> {
-        let mut best: Option<(f32, Self)> = None;
-        for bearing in 0..BEARINGS {
-            let bearing = f32::from(bearing) * TAU / f32::from(BEARINGS);
-            for (pitch, minded) in PITCHES {
-                if best
-                    .as_ref()
-                    .is_some_and(|(worth, _)| *worth >= 1.0 - minded)
-                {
-                    break;
-                }
-                let stage = Self::facing(ground, middle, bearing, pitch, clear);
-                let worth = stage.worth(ground) - minded;
-                if worth >= OPEN && best.as_ref().is_none_or(|(least, _)| worth > *least) {
-                    best = Some((worth, stage));
-                }
-            }
-        }
-        best
-    }
-
-    fn facing(
-        ground: &CollisionWorld,
-        middle: Vec3,
-        bearing: f32,
-        pitch: f32,
-        clear: Clear,
-    ) -> Self {
-        let away = Vec3::new(bearing.sin(), 0.0, bearing.cos());
+        let middle = at.with_y(ground.ground(at, UNEVEN, UNEVEN)?);
+        let away = Vec3::new(spot.bearing.sin(), 0.0, spot.bearing.cos());
         let wide = (clear.half() * USUAL * 0.9 - REACH).clamp(ACROSS.0, ACROSS.1);
         let mut stage = Self {
             middle,
             across: away.cross(Vec3::Y),
             deep: away,
             half: Vec2::new(wide, wide * DEEP),
-            pitch,
+            pitch: spot.pitch,
             rim: Vec::new(),
             clear,
             eye: middle,
@@ -170,7 +114,7 @@ impl Stage {
             })
             .collect();
         stage.draw_in(clear);
-        stage
+        (stage.worth(ground) >= OPEN).then_some(stage)
     }
 
     /// A place on it, from its middle to its edge at 1, at its middle's height.

@@ -1,7 +1,7 @@
 //! The chase behind the login form: a character runs down a fleeing creature,
-//! strikes it, and starts on another once it falls. They run about one piece of
-//! ground, which the camera stands still before (Adam, 12-23). Only positions, headings
-//! and what each does; the scene draws them. Our own idea (Adam, 12-22), not
+//! strikes it, and starts on another once it falls. They run about one of a few
+//! picked spots, which the camera stands still before (Adam, 12-23). Only
+//! positions, headings and what each does; the scene draws them. Our own idea (Adam, 12-22), not
 //! the official client's.
 use crate::movement::CollisionWorld;
 use glam::Vec3;
@@ -9,12 +9,14 @@ use stage::Stage;
 use track::{Bounds, Track};
 
 mod cast;
+mod spots;
 mod stage;
 #[cfg(test)]
 mod tests;
 mod track;
 
-pub use cast::{CREATURES, Creature, PLACES, Stranger, WEAPONS, creature, stranger, weapons_from};
+pub use cast::{CREATURES, Creature, Stranger, WEAPONS, creature, stranger, weapons_from};
+pub use spots::{SPOTS, Spot, spots};
 
 /// What an actor is seen doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,8 +175,6 @@ const LIES: f32 = 3.0;
 const STEP: f32 = 1.0 / 30.0;
 /// The longest frame followed; the rest of a longer one is dropped.
 const LONGEST: f32 = 1.0;
-/// How many of the places found are tried.
-const STAGES: usize = 4;
 /// How long a creature with nowhere to run waits before it looks again.
 const LOOK_AGAIN: f32 = 0.5;
 
@@ -237,33 +237,24 @@ pub struct Chase {
 }
 
 impl Chase {
-    /// Starts a chase at or near `start`, a place for soles in the renderer's
-    /// frame, drawn in this part of the window; None where there is no room to
-    /// run.
+    /// Starts a chase at `spot`, drawn in this part of the window; None where
+    /// there is no room to run.
     #[must_use]
     pub fn new(
         ground: &CollisionWorld,
-        start: Vec3,
+        spot: &Spot,
         seed: u64,
         size: Size,
         clear: Clear,
     ) -> Option<Self> {
-        if !start.is_finite() {
-            return None;
-        }
-        let (stage, track) = Stage::near(ground, start, clear)
-            .into_iter()
-            .take(STAGES)
-            .find_map(|stage| {
-                let bounds = Bounds {
-                    ground,
-                    stage: &stage,
-                    beyond: size.beyond(),
-                    hunter: None,
-                };
-                let track = Track::new(&bounds, seed, ROOM)?;
-                Some((stage, track))
-            })?;
+        let stage = Stage::new(ground, spot, clear)?;
+        let bounds = Bounds {
+            ground,
+            stage: &stage,
+            beyond: size.beyond(),
+            hunter: None,
+        };
+        let track = Track::new(&bounds, seed, ROOM)?;
         let runner = |at| {
             Some(Runner {
                 at,
