@@ -53,8 +53,12 @@ their pickers are unread.
 | Own jump selector on RoF2 | Titanium's rule and unscaled strength are inferred for RoF2; read its picker and actor strength. |
 | Remote running jump | The remote picker is unchanged and still treats horizontal reports as locomotion. The historical #680 observer result is separate from this own-player change; read and validate remote selection independently. |
 
-The ground clips are to be compared with the original client side by side, at
-the same frame rate, for a strafe, backing up and both diagonals.
+The ground clips were compared with recordings of the original client (a human
+on the older skeleton, 30 frames a second) for forward, back, both strafes and
+both diagonals, at a run and at a walk. Every one plays the same clip the same
+way round. The six measured in both clients (five at a run, and forward at a
+walk) take the same time for a cycle to within 4 %. Held against a wall, both
+run on the spot. The newer skeleton has not been compared.
 
 The after-merge visual check is one standing and one running jump on each
 of two races, plus a walk off a dry ledge. Code tests and installed clip
