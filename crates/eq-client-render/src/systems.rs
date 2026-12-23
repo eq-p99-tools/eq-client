@@ -697,6 +697,7 @@ fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store
     owner::<spellbook::sets::Sets>(world, visit);
     owner::<crate::story::Stories>(world, visit);
     owner::<crate::viewport::State>(world, visit);
+    owner::<crate::window_size::Geometry>(world, visit);
     owner::<windows::ShownFiles>(world, visit);
     owner::<windows::LayoutFiles>(world, visit);
     owner::<crate::zone_ways::ZoneWays>(world, visit);
@@ -1076,6 +1077,11 @@ mod tests {
     #[test]
     fn profile_exit_saves_viewport() {
         pending_profile::<crate::viewport::State>();
+    }
+
+    #[test]
+    fn profile_exit_saves_game_window() {
+        pending_profile::<crate::window_size::Geometry>();
     }
 
     #[test]
