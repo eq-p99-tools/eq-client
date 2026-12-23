@@ -10,7 +10,10 @@ use crate::{
     spell_icons, spellbook, status_box, surname, target, tooltip, tracking, trade, tradeskills,
     training, translocate, weather, whereabouts, who, windows, zone_audio,
 };
-use bevy::prelude::*;
+use bevy::{
+    ecs::schedule::{InternedScheduleLabel, ScheduleLabel, SingleThreadedExecutor},
+    prelude::*,
+};
 pub(crate) use eq_client_state::{InputPhase, Slot, Stage};
 use keys::{Holder, Keyboard};
 /// Starts the presentation state (HUD, windows, chat, targeting, inventory,
@@ -689,16 +692,30 @@ fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store
     }
 }
 
-/// Orders the stages and slots of `Update`, and runs them on one thread.
+/// The schedules that hold the frame's systems.
+fn frame_schedules() -> [InternedScheduleLabel; 5] {
+    [
+        First.intern(),
+        PreUpdate.intern(),
+        Update.intern(),
+        PostUpdate.intern(),
+        Last.intern(),
+    ]
+}
+
+/// Orders the stages and slots of `Update`, and runs the frame's systems on
+/// one thread.
 ///
 /// The frame has hundreds of short systems. Handing each to another thread
-/// costs more than running it: one thread takes a quarter off the frame in a
+/// costs more than running it: one thread takes a third off the frame in a
 /// crowded zone. Work that is long enough to share belongs in a task, or in a
 /// parallel query inside its system.
 pub(super) fn configure_stages(app: &mut App) {
-    app.edit_schedule(Update, |schedule| {
-        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-    });
+    for schedule in frame_schedules() {
+        app.edit_schedule(schedule, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
+    }
     app.configure_sets(
         Update,
         (
@@ -1145,14 +1162,16 @@ mod tests {
         app.add_plugins(TaskPoolPlugin::default())
             .init_resource::<Elsewhere>();
         configure_stages(&mut app);
-        for _ in 0..64 {
-            app.add_systems(Update, move |elsewhere: Res<Elsewhere>| {
-                if std::thread::current().id() != here {
-                    elsewhere
-                        .0
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-            });
+        for schedule in frame_schedules() {
+            for _ in 0..64 {
+                app.add_systems(schedule, move |elsewhere: Res<Elsewhere>| {
+                    if std::thread::current().id() != here {
+                        elsewhere
+                            .0
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                });
+            }
         }
         app.update();
         let elsewhere = app.world().resource::<Elsewhere>();

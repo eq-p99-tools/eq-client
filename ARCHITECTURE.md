@@ -193,9 +193,10 @@ The frame stages (`Stage`, in `eq-client-state`) run begin, receive, settings,
 scene, typing, route, input, then present. Text entry must consume keys before
 gameplay acts on them; scene reconciliation must see the reduced world. Existing
 chains also order focus and deferred entity changes. Preserve these edges when
-extracting feature systems. `Update` runs on one thread, because its hundreds
-of short systems cost more to hand out than to run. So removing a chain gains no
-time; put long work in a task or a parallel query.
+extracting feature systems. `First`, `PreUpdate`, `Update`, `PostUpdate` and
+`Last` each run on one thread, because their hundreds of short systems cost more
+to hand out than to run. So removing a chain gains no time; put long work in a
+task or a parallel query.
 
 Raw input is ready before the stages. In `PreUpdate` the phases of `InputPhase`
 stand around Bevy's own systems: `Devices`, then Bevy reads the devices,
