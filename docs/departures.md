@@ -28,6 +28,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `destroyed-coins-shown` | Cosmetic | After one kind of coin on the cursor is destroyed, the other kinds stay shown, as the server still holds them |
 | `environment-hp-once` | Cosmetic | An environmental damage record does not take the amount off the shown HP a second time |
 | `floor-in-steps` | Cosmetic | Where a zone is lit by its own baked light, stepping from dark ground to bright changes the least light around the player in steps; the original eases it over a second or two |
+| `fog-dark-at-night` | Cosmetic | In a hall whose fog the night dims to nothing, the fog is black; the original's step that turns black into light grey may apply there |
 | `lost-report-kept` | Cosmetic | A bug report lost with its connection keeps its words, and no line says it was sent |
 | `model-keys-each-zone` | Cosmetic | The choice of newer player models is read again at each zone, not only at start-up |
 | `model-keys-past-mask` | Cosmetic | A set choice of newer player models holds on every server, whatever expansions it offers |
@@ -36,6 +37,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `one-chat-font-size` | Cosmetic | One font size for the whole chat, kept per character |
 | `options-resizes` | Cosmetic | The Options window can be resized where the skin allows it; the original's has one fixed size |
 | `rain-through-doors` | Cosmetic | Rain does not stop on doors |
+| `server-skill-values` | Cosmetic | The skills behind AC and ATK are the server's values; the original holds them to its own caps, so on a server that allows more its ATK is lower |
 | `steady-sun-colour` | Cosmetic | In a zone without a sky, the sun and ambient colours follow the hour; the original keeps those of the last zone that had a sky, or black after login |
 | `report-without-window` | Cosmetic | Bug reports and feedback say so in chat where the skin has no window for them |
 | `track-options-per-character` | Cosmetic | The Track window's sort and filters are kept per character |
