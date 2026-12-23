@@ -90,6 +90,7 @@ type LabelResources<'w> = (
     Res<'w, crate::spellbook::SpellNames>,
     Res<'w, crate::hud::messages::Messages>,
     Option<Res<'w, crate::skills::Caps>>,
+    Option<Res<'w, crate::options::OptionsState>>,
 );
 
 type GaugeContentQueries<'w, 's> = (
@@ -115,7 +116,16 @@ pub(crate) fn show(
     let now = real.now();
     let world = online.world();
     let estimate = labels.0.resource_estimate;
-    let reads = |kind| reading(world, estimate, kind, now);
+    let options = labels.5.as_deref().map(|options| &options.options);
+    let reads = |kind| {
+        let hidden = gauges::option(kind)
+            .is_some_and(|bars| options.is_some_and(|options| !options.get(bars)));
+        if hidden {
+            Reading::Nothing
+        } else {
+            reading(world, estimate, kind, now)
+        }
+    };
     for (tint, mut image) in &mut hp_images {
         let color = if reads(tint.0) == Reading::Away {
             AWAY
@@ -154,7 +164,7 @@ pub(crate) fn show(
 fn show_labels(
     texts: &mut Query<(&Shows, &mut Text, &mut TextColor)>,
     numbers: &mut Numbers<'_>,
-    (hud, inventory, names, messages, _): &LabelResources<'_>,
+    (hud, inventory, names, messages, ..): &LabelResources<'_>,
     trade: &crate::trade::TradeState,
     book: &crate::spellbook::BookView,
 ) {

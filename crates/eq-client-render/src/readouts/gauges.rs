@@ -1,6 +1,6 @@
 //! What a gauge draws besides a level, by the original's numbering. Its value
 //! function (0x5598bc) has a code for each, which its drawing (0x5049fe) reads.
-use eq_client_core::{SpawnKind, world::ClientWorld};
+use eq_client_core::{SpawnKind, options::Toggle, world::ClientWorld};
 use std::time::Instant;
 
 /// How much of a gauge is drawn.
@@ -49,6 +49,16 @@ pub(crate) fn reading(
             Reading::Nothing,
         ),
         _ => Reading::Level,
+    }
+}
+
+/// The option that shows this gauge or hides it whatever it reads, for one that
+/// has any: the pets' bars.
+pub(crate) const fn option(kind: u32) -> Option<Toggle> {
+    match kind {
+        16 => Some(Toggle::PlayerPetBars),
+        17..=21 => Some(Toggle::GroupPetBars),
+        _ => None,
     }
 }
 

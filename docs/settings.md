@@ -361,6 +361,14 @@ comes with Windows, and the world then appears several seconds later. The log
 names the compiler in use. Set `WGPU_DX12_COMPILER` to `fxc` to always use the one
 from Windows.
 
+## Pet bars
+
+The group window shows a member's pet's health under the member's, and the
+player window shows your own pet's. Right-click either window's background or
+title bar and choose **Hide pet bars** or **Show pet bars**. Each window has its
+own choice, as in the original, kept with the character's options as
+`group_pet_bars` and `player_pet_bars`, both on at first.
+
 ## Inspect Others
 
 **Inspect Others** (`inspect_others`, on) is the original client's
