@@ -1540,7 +1540,7 @@ pub(crate) fn user_color_fallback(kind: u16) -> [u8; 3] {
 /// Titanium's fixed chat colors for the types used by consider summaries.
 /// `eqgame.exe` 0x491e30 converts native NPC categories to chat types.
 /// The fixed palette at 0x4f2bbe resolves those types and the gray extension.
-const fn consider_rgb(kind: u16) -> Option<[u8; 3]> {
+pub(crate) const fn consider_rgb(kind: u16) -> Option<[u8; 3]> {
     match kind {
         2 => Some([0, 128, 0]),
         4 => Some([0, 64, 255]),
