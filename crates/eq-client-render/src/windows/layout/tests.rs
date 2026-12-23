@@ -1763,9 +1763,9 @@ mod first_picture {
             .spawn((Frame::default(), WindowId::Merchant, Node::default()))
             .id();
         if part {
-            let body = app.world_mut().spawn(ChildOf(window)).id();
+            let page = app.world_mut().spawn(ChildOf(window)).id();
             app.world_mut()
-                .spawn((crate::skinned::scrollbar::testing::bar(body), ChildOf(body)));
+                .spawn((crate::skinned::page_inside(page), ChildOf(page)));
         }
         window
     }
@@ -1782,7 +1782,7 @@ mod first_picture {
     }
 
     #[test]
-    fn a_window_with_a_scrollbar_is_drawn_once_it_has_been_laid_out() {
+    fn a_window_with_pages_is_drawn_once_it_has_been_laid_out() {
         let mut app = app();
         let merchant = window(&mut app, true);
         app.update();

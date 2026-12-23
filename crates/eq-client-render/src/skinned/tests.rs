@@ -3044,8 +3044,9 @@ fn a_gauge_cuts_off_what_lies_outside_it() {
     let (root, _, root_node) = find(Shows::Pet);
     assert_eq!(root_node.overflow, Overflow::clip());
     assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
+    // The text is drawn last, over the bar.
     let (text, ..) = find(Shows::GaugeText(16));
-    assert_eq!(world.get::<ChildOf>(text).unwrap().parent(), root);
+    assert_eq!(world.get::<Children>(root).unwrap().last(), Some(&text));
     // The bar keeps its pieces' size from where the skin starts it, so
     // only its rows inside the line show.
     let (fill, _, fill_node) = find(Shows::Fill(16));
@@ -3305,8 +3306,8 @@ fn a_steps_fill_alone_crosses_its_box_from_the_bars_start() {
     );
     let bar_node = world.get::<Node>(bar).unwrap();
     assert_eq!((bar_node.left, bar_node.width), (px(-30), px(120)));
-    // Everything else lies in a node cut at the box: the text and the
-    // background under the fill, the lines and the ends over it.
+    // Everything else lies in a node cut at the box: the background and the
+    // ends under the fill, the lines and the text over it.
     let layers = world.get::<Children>(root).unwrap().to_vec();
     let [under, middle, over] = layers[..] else {
         panic!("three layers: {layers:?}");
@@ -3326,7 +3327,7 @@ fn a_steps_fill_alone_crosses_its_box_from_the_bars_start() {
         .find(|(_, shows)| **shows == Shows::GaugeText(1))
         .map(|(entity, _)| entity)
         .unwrap();
-    assert_eq!(world.get::<ChildOf>(text).unwrap().parent(), under);
+    assert_eq!(world.get::<Children>(over).unwrap().last(), Some(&text));
 }
 
 #[test]

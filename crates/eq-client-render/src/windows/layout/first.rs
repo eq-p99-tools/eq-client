@@ -1,6 +1,6 @@
-//! A window's first picture. Its scrollbars and the pages under its tabs are
-//! placed from how large the last frame laid it out, so in the frame that
-//! opens it they are not where they belong yet.
+//! A window's first picture. The pages under its tabs are placed from how
+//! large the last frame laid it out, so in the frame that opens it they are
+//! not where they belong yet.
 use super::{super::WindowId, Frame};
 use crate::skinned::MeasuredPart;
 use bevy::prelude::*;

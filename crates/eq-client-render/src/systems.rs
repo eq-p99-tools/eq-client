@@ -580,7 +580,6 @@ pub(super) fn schedule(app: &mut App) {
                             .chain(),
                         abilities::picker::fill,
                         (confirm::show, confirm::faces).chain(),
-                        (skinned::scrollbar::page_layout, skinned::scrollbar::place),
                         skinned::rewind,
                     )
                         .in_set(Slot::Fill),

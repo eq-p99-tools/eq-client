@@ -50,8 +50,10 @@ mod merchant_grid_tests;
 mod outline_checkbox_tests;
 mod pages;
 pub(crate) use pages::fit as fit_pages;
+#[cfg(test)]
+pub(crate) use pages::testing::inside as page_inside;
 /// The parts of a window placed from how the last frame laid them out.
-pub(crate) type MeasuredPart = Or<(With<scrollbar::Scrollbar>, With<pages::Inside>)>;
+pub(crate) type MeasuredPart = With<pages::Inside>;
 mod perimeter;
 mod reflow;
 #[cfg(test)]
@@ -68,6 +70,7 @@ pub(crate) struct Fitted;
 pub(crate) fn register_border_pixels(app: &mut App) {
     app.configure_sets(PostUpdate, Fitted.after(bevy::ui::UiSystems::Layout));
     pixel_edges::register(app);
+    scrollbar::register(app);
 }
 #[cfg(test)]
 pub(crate) mod perimeter_tests;
@@ -1965,11 +1968,11 @@ impl Step {
     }
 }
 
-/// A gauge: its text, then its bar, filled as far as its fraction. The
-/// gauge cuts off whatever lies outside it, as the skins expect (inferred):
-/// both skins move the pet gauge's text out of its two pixel high box. A
-/// [`Step`]'s fill is the one thing that crosses its box's sides, drawn
-/// between what lies under it and over it, both still cut.
+/// A gauge, in the original's order (0x5049fe): its bar, filled as far as its
+/// fraction, then its text over it. The gauge cuts off whatever lies outside
+/// it, as the skins expect: both skins move the pet gauge's text out of its
+/// two pixel high box. A [`Step`]'s fill is the one thing that crosses its
+/// box's sides, drawn between what lies under it and over it, both still cut.
 fn gauge(
     window: &mut ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
@@ -2034,14 +2037,14 @@ fn gauge_showing(
 /// The pieces of a gauge one drawing pass puts down.
 #[derive(Clone, Copy)]
 enum Layer {
-    /// Everything, in order: the text, the background, the fill, the lines
-    /// and the ends.
+    /// Everything, in order: the background and the ends, the fill, the
+    /// lines, and the text.
     Whole,
-    /// The text and the background.
+    /// The background and the ends.
     Under,
     /// The fill alone, a step's.
     Fill(Option<Step>),
-    /// The lines and the ends.
+    /// The lines and the text.
     Over,
 }
 
@@ -2113,29 +2116,11 @@ fn gauge_layer(
         Layer::Fill(step) => (false, Some(step), false),
         Layer::Over => (false, None, true),
     };
-    if under && let Some(kind) = gauge.eq_type {
-        let ink = gauge.text_color.map_or(theme::INK_BRIGHT, rgb);
-        let (x, y) = gauge.text_offset;
-        if kind != 6 {
-            parent.spawn((
-                Shows::GaugeText(kind),
-                theme::text("", Size::Small, ink),
-                at(x, y, gauge.area.width, 12.0),
-                TextLayout::new(Justify::Left, LineBreak::NoWrap),
-            ));
-        } else if (-gauge.area.width..gauge.area.width).contains(&x) {
-            // Some skins park the gauge's name outside it and supply a
-            // separate label. Leave that gauge name hidden.
-            theme::centered_line(
-                parent,
-                at(0.0, y, gauge.area.width, 12.0),
-                (
-                    Shows::GaugeText(kind),
-                    Text::default(),
-                    theme::bold_font(Size::Small),
-                    TextColor(ink),
-                ),
-            );
+    if under {
+        for (piece, place) in [(&look.cap_left, parts.left), (&look.cap_right, parts.right)] {
+            if let (Some(piece), Some(place)) = (piece, place) {
+                picture(parent, art, piece, placed(place));
+            }
         }
     }
     parent.spawn(placed(parts.bar)).with_children(|bar| {
@@ -2162,11 +2147,29 @@ fn gauge_layer(
             );
         }
     });
-    if over {
-        for (piece, place) in [(&look.cap_left, parts.left), (&look.cap_right, parts.right)] {
-            if let (Some(piece), Some(place)) = (piece, place) {
-                picture(parent, art, piece, placed(place));
-            }
+    if over && let Some(kind) = gauge.eq_type {
+        let ink = gauge.text_color.map_or(theme::INK_BRIGHT, rgb);
+        let (x, y) = gauge.text_offset;
+        if kind != 6 {
+            parent.spawn((
+                Shows::GaugeText(kind),
+                theme::text("", Size::Small, ink),
+                at(x, y, gauge.area.width, 12.0),
+                TextLayout::new(Justify::Left, LineBreak::NoWrap),
+            ));
+        } else if (-gauge.area.width..gauge.area.width).contains(&x) {
+            // Some skins park the gauge's name outside it and supply a
+            // separate label. Leave that gauge name hidden.
+            theme::centered_line(
+                parent,
+                at(0.0, y, gauge.area.width, 12.0),
+                (
+                    Shows::GaugeText(kind),
+                    Text::default(),
+                    theme::bold_font(Size::Small),
+                    TextColor(ink),
+                ),
+            );
         }
     }
 }

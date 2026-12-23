@@ -677,6 +677,9 @@ fn the_window_pauses_and_resumes_a_script_without_a_checklist() {
     let greyed = BackgroundColor(crate::theme::button(false, false, Interaction::None));
     let pause = button(&mut app, "Pause").expect("the window has a Pause button");
     assert_eq!(app.world().get(pause), Some(&greyed), "no script runs");
+    let words = app.world().get::<Children>(pause).unwrap()[0];
+    let dim = TextColor(crate::theme::INK_DIM);
+    assert_eq!(app.world().get(words), Some(&dim), "its words are too");
     click(&mut app, pause);
     assert!(
         app.world_mut()
@@ -689,6 +692,7 @@ fn the_window_pauses_and_resumes_a_script_without_a_checklist() {
     frame(&mut app, 0);
     assert!(status(&app)["runbook"].is_null());
     assert_ne!(app.world().get(pause), Some(&greyed));
+    assert_ne!(app.world().get(words), Some(&dim));
     click(&mut app, pause);
     frame(&mut app, 0);
     // It pauses once the statement under way ends.

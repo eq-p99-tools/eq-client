@@ -202,7 +202,7 @@ fn pause(
     clicks: crate::clicks::Clicks<PauseButton>,
     (status, mut control): (Res<RunStatus>, ResMut<RunControl>),
     mut button: Query<(&Interaction, &mut BackgroundColor, &Children), With<PauseButton>>,
-    mut words: Query<&mut Text>,
+    mut words: Query<(&mut Text, &mut TextColor)>,
 ) {
     let Ok((interaction, mut color, children)) = button.single_mut() else {
         return;
@@ -211,11 +211,17 @@ fn pause(
     let paused = status.phase() == Phase::Paused;
     color.set_if_neq(BackgroundColor(theme::button(usable, false, *interaction)));
     let label = if paused { "Resume" } else { "Pause" };
+    let ink = if usable {
+        theme::INK_BRIGHT
+    } else {
+        theme::INK_DIM
+    };
     for child in children {
-        if let Ok(mut text) = words.get_mut(*child)
-            && text.0 != label
-        {
-            label.clone_into(&mut text.0);
+        if let Ok((mut text, mut color)) = words.get_mut(*child) {
+            color.set_if_neq(TextColor(ink));
+            if text.0 != label {
+                label.clone_into(&mut text.0);
+            }
         }
     }
     if usable && clicks.any() {
