@@ -174,6 +174,74 @@ fn an_item_use_carries_the_song_test_for_its_spell_and_the_players_class() {
     }
 }
 
+/// Clicks an item of this type whose effect is a spell of this target type:
+/// whom the use names, if one goes, and the program's line refused with.
+fn aimed_click(
+    item_type: u8,
+    charges: i32,
+    target_type: &str,
+    chosen: Option<u16>,
+) -> (Option<u16>, Option<u32>) {
+    use eq_client_core::inventory::{ClickEffect, ClickKind, ItemActivation};
+    let mut fields = vec!["0"; 183];
+    fields[0] = "73";
+    fields[98] = target_type;
+    fields[150] = "1234";
+    let spells = crate::spellbook::SpellNames::parse(&fields.join("^"));
+    let mut bench = Bench::demo(9);
+    let mut item = bench.data().items().values().next().unwrap().clone();
+    item.slot = InventorySlot(13);
+    item.rules.item_type = item_type;
+    item.charges = charges;
+    item.activation = ItemActivation {
+        effect: Some(ClickEffect {
+            spell_id: 73,
+            kind: ClickKind::Click,
+            required_level: 1,
+            effect_level: 1,
+            cast_time_ms: 3000,
+            recast_delay_seconds: 0,
+            recast_type: 0,
+        }),
+        maximum_charges: 5,
+        ..ItemActivation::default()
+    };
+    bench.tell(InventoryUpdate::Snapshot(vec![item]));
+    let Bench { state, online } = &mut bench;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    state.use_slot(
+        InventorySlot(13),
+        (online, &spells, &eq_client_core::qol::Settings::default()),
+        &crate::outbox::Outbox::new(Some(sender)),
+        chosen,
+        Vec::new,
+    );
+    let named = receiver.try_iter().find_map(|command| match command {
+        ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Use(request),
+            ..
+        }) => Some(request.target_id),
+        _ => None,
+    });
+    (named, state.refused_line.take().map(|line| line.string_id))
+}
+
+#[test]
+fn a_clicked_item_is_aimed_by_the_same_target_rules_as_a_gem() {
+    let own = test_player().spawn_id;
+    // Its spell needs a target: refused with the program's line, not cast at
+    // the player.
+    assert_eq!(aimed_click(0, 5, "5", None), (None, Some(214)));
+    // One the program keeps off the caster, on the caster.
+    assert_eq!(aimed_click(0, 5, "5", Some(own)), (None, Some(210)));
+    // A self spell needs no target.
+    assert_eq!(aimed_click(0, 5, "6", None), (Some(0), None));
+    // A potion still goes at its drinker.
+    assert_eq!(aimed_click(21, 5, "5", None), (Some(own), None));
+    // The item's own checks speak first, as in the program.
+    assert_eq!(aimed_click(0, 0, "5", None), (None, None));
+}
+
 /// The session settles a refused item use's own hold.
 fn use_settled(online: &mut OnlineState, request_id: u64) {
     use eq_client_core::{CastAnswer, CastProducerKey, CastProducerOutcome, WorldEvent};

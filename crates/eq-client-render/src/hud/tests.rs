@@ -16,6 +16,8 @@ use eq_client_core::{
 };
 use eq_client_core::{group::GroupCommand, stamp::Stamp, stamp::Stamped};
 
+mod cast_targets;
+
 #[test]
 fn fallback_hp_fill_uses_the_signed_purple_scale_and_restores_normal_tint() {
     let mut online = OnlineState::new(true);
@@ -1573,7 +1575,7 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     let mut chat = ChatState::default();
     let request = |gem, target_id| requests::Request {
         gem,
-        target_id,
+        target: Ok(target_id),
         forgetting: false,
         linked_timer: None,
         checks: requests::CastChecks::default(),
@@ -1649,7 +1651,7 @@ fn a_cast_short_of_mana_goes_to_the_server_as_the_programs_does() {
     testing::resources(&mut online, 0, 0);
     let request = requests::Request {
         gem: 0,
-        target_id: 12,
+        target: Ok(12),
         forgetting: false,
         linked_timer: None,
         checks: requests::CastChecks::default(),
@@ -1694,7 +1696,7 @@ fn a_gem_cast_meets_the_programs_checks_in_its_order() {
     };
     let request = |checks| requests::Request {
         gem: 0,
-        target_id: 12,
+        target: Ok(12),
         forgetting: false,
         linked_timer: None,
         checks,
@@ -1714,6 +1716,7 @@ fn a_gem_cast_meets_the_programs_checks_in_its_order() {
     let plain = requests::CastChecks::default();
     let standing = requests::Checked {
         spell_id: 73,
+        target_id: 12,
         stand_first: false,
     };
     assert_eq!(words(check(&online, plain)), Ok(standing));

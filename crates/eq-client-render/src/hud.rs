@@ -603,11 +603,10 @@ pub(super) fn press_gem(
         auto_stand: options.is_none_or(|options| options.options.allow_auto_stand),
     };
     let target = match press {
-        GemIntent::Again(song) => song_target(world, player.spawn_id, song, names),
-        GemIntent::Cast(_) | GemIntent::Forget(_) => {
-            world.target().selected.unwrap_or(player.spawn_id)
-        }
+        GemIntent::Again(song) => song_target(world, song, names),
+        GemIntent::Cast(_) | GemIntent::Forget(_) => world.target().selected,
     };
+    let aim = spell.and_then(|spell| names.aim(spell));
     let sent = requests::spell_at(
         chat,
         world,
@@ -615,7 +614,7 @@ pub(super) fn press_gem(
         outbox,
         &requests::Request {
             gem,
-            target_id: target,
+            target: world.cast_target(aim, target, false),
             forgetting,
             linked_timer: spell.and_then(|spell| names.linked_timer(spell)),
             checks,
@@ -632,26 +631,26 @@ pub(super) fn press_gem(
 
 /// Whom a song broken off for an item is sung at again: the target it had,
 /// whoever is chosen now. Where that one is gone, a song centred on the
-/// singer takes the singer; any other keeps it, and the session refuses it
-/// with its line.
+/// singer takes none; any other keeps it, and the session refuses it with
+/// its line.
 fn song_target(
     world: &eq_client_core::world::ClientWorld,
-    own: u16,
     song: PressedGem,
     names: &super::spellbook::SpellNames,
-) -> u16 {
+) -> Option<u16> {
     use eq_client_core::world::SpellCatalog;
     /// The spell data's target types that need no target: the group (3 and
     /// 41), the area around the caster (4), a Bard's area (40) and the
     /// caster (6), as `EQEmu` names them (spdat.h).
     const CENTRED: [u32; 5] = [3, 4, 6, 40, 41];
+    let target = song.target?;
     let here = world
-        .spawn(song.target)
+        .spawn(target)
         .is_some_and(|spawn| world.can_see(&spawn.state));
     let centred = names
         .target_type(song.spell)
         .is_some_and(|kind| CENTRED.contains(&kind));
-    if here || !centred { song.target } else { own }
+    (here || !centred).then_some(target)
 }
 
 /// Sends fresh admitted spell/posture requests; server events determine results.

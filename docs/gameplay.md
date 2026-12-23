@@ -554,9 +554,10 @@ until the last one closes. You can still close or open it yourself meanwhile.
   not say which were tasks.
 - Right-click a note or book to request its text where reading is offered;
   the reading window opens when the server replies. A right-button tap on a
-  worn or top-level carried item uses its click effect where available, on the
-  selected target or yourself. Hold the right button over an item for more
-  than 750 ms to inspect it. Releasing over that slot closes the inspection.
+  worn or top-level carried item uses its click effect where available, by the
+  same target rules as a [cast](#whom-a-cast-is-aimed-at). Hold the right
+  button over an item for more than 750 ms to inspect it. Releasing over that
+  slot closes the inspection.
 - Filled bags carry their contents. Equipment eligibility, bag capacity/size,
   quivers, dual-wield requirements and two-handed conflicts are checked.
 
@@ -695,8 +696,7 @@ updates govern the result.
 Select a spell and destination gem to memorize. Left-click a populated gem or
 use its binding to cast, and right-click the gem to forget it (a press and
 release over the same gem, as the official client is seen to do; its source is
-unread, inferred, recording checklist 6.405). Casts use the
-selected target or self when none is selected. Movement and posture changes can
+unread, inferred, recording checklist 6.405). Movement and posture changes can
 interrupt a cast. The cast timer estimates progress while the server reports
 the result. On P99 and Titanium EQEmu, Bards can type `/stopsong` during a
 song's cast or while the song is pulsing. The next gem or item can go at once,
@@ -723,6 +723,30 @@ holds it. A song
 that can't be sung again then, such as one still on its timer, says why as any
 gem press does. The option leaves the refusal in place while you sit and for a
 song that an item started, since no gem can bring it back.
+
+### Whom a cast is aimed at
+
+On P99 and Titanium EQEmu, gems, songs and clicked items follow the original's
+target rules (its cast start, 0x411f3d):
+
+- With nothing targeted, a spell that needs a target is refused with the
+  original's line and nothing is sent. It never falls back to you.
+- Self, group and caster-centred spells need no target.
+- A spell for your pet goes to your pet, whatever you have targeted. Your target
+  stays where it was; the original moves it to the pet (labelled departure
+  `pet-spell-keeps-target`).
+- With yourself targeted, a spell the original won't cast on its caster is
+  refused with its line. The spell file marks most of them (field 150); the
+  others call temporary pets (effect 152).
+- A clicked potion whose spell needs a target still goes to you when you have
+  none. The original sends some potions to you whatever is targeted; which ones
+  is only partly read.
+- A few rarer area spells, which EQEmu centres on the caster but refuses without a
+  target, still name you when nothing is targeted (labelled departure
+  `area-spell-names-caster`).
+
+The Mac-era program's rules are unread, so on TAKP and Quarm a cast with nothing
+targeted still goes at you.
 
 On P99 and Titanium EQEmu, a bash from a player, or a kick from a Warrior above
 level 54, can also stun you or interrupt your cast or song on your side alone,

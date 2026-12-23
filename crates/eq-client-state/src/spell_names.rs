@@ -285,6 +285,24 @@ impl SpellNames {
         })
     }
 
+    /// What the cast start's target rules read of the spell; None where its
+    /// table gives no target type. A field the table leaves out counts as
+    /// clear, so it refuses nothing.
+    pub fn aim(&self, id: u32) -> Option<eq_client_core::world::SpellAim> {
+        /// `EQEmu`'s name for it is temporary pets.
+        const CALLS_PETS: u32 = 152;
+        let spell = self.spell(id)?;
+        Some(eq_client_core::world::SpellAim {
+            target_type: spell.target_type?,
+            discipline: spell.discipline().unwrap_or(false),
+            never_on_caster: spell.never_on_caster.unwrap_or(false),
+            calls_pets: spell
+                .mechanics
+                .as_ref()
+                .is_some_and(|data| data.effects.iter().any(|effect| effect.id == CALLS_PETS)),
+        })
+    }
+
     /// The spell's recovery and recast times.
     pub fn timing(&self, id: u32) -> Option<SpellTiming> {
         self.spell(id)?.timing.map(|timing| SpellTiming {

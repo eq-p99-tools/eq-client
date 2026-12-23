@@ -10,7 +10,9 @@ use std::time::Instant;
 #[derive(Clone, Copy)]
 pub(super) struct Request {
     pub gem: u8,
-    pub target_id: u16,
+    /// Whom the cast names, or why the program refuses it for its target
+    /// ([`eq_client_core::world::ClientWorld::cast_target`]).
+    pub target: Result<u16, eq_client_core::world::TargetRefusal>,
     pub forgetting: bool,
     pub linked_timer: Option<u32>,
     /// What the program's cast start tests of the spell and the options.
@@ -73,6 +75,8 @@ impl From<crate::chat::Said> for Feedback {
 pub(super) struct Checked {
     pub spell_id: u32,
     pub stand_first: bool,
+    /// The spawn the cast names, 0 for none.
+    pub target_id: u16,
 }
 
 /// Why a cast can't start now because one is under way: casting, or a
@@ -134,12 +138,14 @@ pub(super) fn check(
         forgetting,
         linked_timer,
         checks,
-        ..
+        target,
     } = *request;
     let line = |id, ours: &str| messages.said_text(id, ours).typed(CAST_COLOUR);
+    // Neither a forget nor a press that stops a song is cast at anyone.
     let pass = |spell_id| Checked {
         spell_id,
         stand_first: false,
+        target_id: target.unwrap_or(0),
     };
     let spell_id = player
         .memorized_spells
@@ -215,9 +221,15 @@ pub(super) fn check(
             line(DUCKING, "You must be standing to cast that.").into(),
         ));
     }
+    // The checks of the target come last (0x412b54).
+    let target_id = target.map_err(|refusal| {
+        let (id, ours) = refusal.line();
+        Some(line(id, ours).into())
+    })?;
     Ok(Checked {
         spell_id,
         stand_first,
+        target_id,
     })
 }
 
@@ -262,10 +274,7 @@ pub(super) fn spell_at(
     now: Instant,
 ) -> bool {
     let Request {
-        gem,
-        target_id,
-        forgetting,
-        ..
+        gem, forgetting, ..
     } = *request;
     if world.ability_reply_pending() {
         return false;
@@ -295,6 +304,7 @@ pub(super) fn spell_at(
         Ok(Checked {
             spell_id,
             stand_first,
+            target_id,
         }) => {
             if stand_first {
                 let _ = outbox.post(world, |stamp| {
