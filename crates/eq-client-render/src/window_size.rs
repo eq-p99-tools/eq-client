@@ -64,6 +64,10 @@ pub(crate) fn launch(app: &mut App) {
 
 const FILE: &str = "game-window.txt";
 const MAX_BYTES: usize = 256;
+/// How far a window's corner may lie outside its monitor. Windows counts an
+/// invisible border into it, 8 pixels on an unscaled desktop, so one snapped to
+/// an edge or maximized starts outside.
+const BORDER: i32 = 16;
 
 #[derive(Default, Resource)]
 pub(crate) struct Geometry {
@@ -115,12 +119,9 @@ impl Saved {
             size = Some(self.size);
             if let Some(corner) = self.corner {
                 let offset = corner.saturating_sub(monitor.physical_position);
-                if offset.min_element() >= 0
-                    && offset
-                        .as_uvec2()
-                        .cmple(monitor.physical_size() - self.size)
-                        .all()
-                {
+                let room = (monitor.physical_size() - self.size).as_ivec2();
+                let border = IVec2::splat(BORDER);
+                if offset.cmpge(-border).all() && offset.cmple(room + border).all() {
                     window.position = WindowPosition::At(corner);
                     break;
                 }
@@ -368,6 +369,26 @@ mod tests {
             app.world().get::<Window>(id).unwrap().position,
             WindowPosition::Automatic
         );
+    }
+
+    #[test]
+    fn a_window_snapped_to_an_edge_or_maximized_opens_there_again() {
+        for (size, corner) in [
+            (UVec2::new(946, 1033), IVec2::new(-7, 0)),
+            (UVec2::new(946, 1033), IVec2::new(953, 0)),
+            (UVec2::new(1920, 1017), IVec2::splat(-8)),
+        ] {
+            let folder = Folder(crate::profile_files::Scratch::new());
+            let saved = Saved {
+                size,
+                corner: Some(corner),
+            };
+            std::fs::write(folder.0.0.join(FILE), saved.text()).unwrap();
+            let (app, id) = folder.start(1.0, true, None);
+            assert_eq!(physical(&app, id), size);
+            let window = app.world().get::<Window>(id).unwrap();
+            assert_eq!(window.position, WindowPosition::At(corner));
+        }
     }
 
     #[test]
