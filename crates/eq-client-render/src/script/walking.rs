@@ -14,7 +14,7 @@ use eq_client_assets::{
 use eq_client_core::{
     WorldPosition,
     movement::{
-        CollisionWorld, Ducked, GridNavigator, Ledges, Navigator, PathProgress, Route,
+        CollisionWorld, Ducked, GridNavigator, Leap, Ledges, Navigator, PathProgress, Route,
         Scope as SearchScope, SearchRequest,
         navmesh::{MeshNavigator, NavMesh},
         water::WetCaps,
@@ -257,6 +257,7 @@ pub(super) fn prepare(
     meshes: Option<&ZoneNavMesh>,
     models: Option<&crate::doors::Models>,
     falls: bool,
+    leap: Option<Leap>,
     swims: Option<f32>,
     range: f32,
 ) -> Result<bool, String> {
@@ -268,7 +269,10 @@ pub(super) fn prepare(
         } else {
             eq_client_movement::harmless_drop(client, online.world())
         };
-        eq_client_movement::ledges(client, online.world(), &body, down)
+        Ledges {
+            leap,
+            ..eq_client_movement::ledges(client, online.world(), &body, down)
+        }
     } else {
         Ledges::default()
     };

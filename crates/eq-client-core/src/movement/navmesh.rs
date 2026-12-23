@@ -13,6 +13,7 @@ pub mod cache;
 mod doors;
 mod holes;
 mod ladders;
+mod leaps;
 mod ledges;
 mod navigator;
 mod pads;
@@ -825,13 +826,24 @@ impl NavMesh {
         links: &[(u32, u32)],
         shores: Option<&Shores>,
     ) -> bool {
+        let (seen, swum) = self.spread(from, ledges, links, shores);
+        to.map_or(swum, |to| seen[to as usize])
+    }
+
+    /// Every island that anything at all leads to from island `from`, or from
+    /// the water, as for [`leads`](Self::leads), and whether anything leads
+    /// into the water.
+    fn spread(
+        &self,
+        from: Option<u32>,
+        ledges: Ledges,
+        links: &[(u32, u32)],
+        shores: Option<&Shores>,
+    ) -> (Vec<bool>, bool) {
         let mut seen = vec![false; self.islands];
         let mut swum = false;
         let mut stack = vec![from];
         while let Some(at) = stack.pop() {
-            if at == to {
-                return true;
-            }
             let Some(at) = at else {
                 if !std::mem::replace(&mut swum, true) {
                     stack.extend(shores.into_iter().flat_map(|s| &s.out).map(|&on| Some(on)));
@@ -853,7 +865,7 @@ impl NavMesh {
             let over = links.iter().filter(|link| link.0 == at);
             stack.extend(over.map(|link| Some(link.1)));
         }
-        false
+        (seen, swum)
     }
 
     /// The shores for a body `height` tall in this mesh's zone.
@@ -1316,5 +1328,7 @@ fn nearest_in(vertices: &[Vec3], at: Vec3) -> Option<Vec3> {
     })
 }
 
+#[cfg(test)]
+mod leaps_tests;
 #[cfg(test)]
 mod tests;

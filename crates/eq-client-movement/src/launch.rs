@@ -406,7 +406,7 @@ fn consent(reads: &InputReads, controls: &mut Controls, before: &Before, trial: 
                     delta,
                     seconds: span,
                     height: body.height,
-                    jump,
+                    jump: jump.then_some(span),
                     physics,
                 },
                 allowed,

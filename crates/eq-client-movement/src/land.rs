@@ -169,7 +169,7 @@ fn diagonal(
                 delta: displacement,
                 seconds: span,
                 height: body.height,
-                jump: false,
+                jump: None,
                 physics,
             },
             allowed,

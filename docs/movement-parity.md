@@ -427,6 +427,21 @@ room: in Permafrost the nearest landing has room for the short alone. A walk
 that stalls is planned again for the walker's own body, which may be wider than
 the one the map was built for.
 
+## Gaps on automatic walks
+
+**Ours**; the original walks nowhere by itself. A walk jumps a gap only where
+nothing else leads on, water, doors, pads and lifts included. The search flies
+the player's own jump, at their speed and strength, once over nothing and lays
+that arc over the gaps at the end of what it reached. It takes a gap where the
+arc comes down on the far floor and meets nothing on the way, no deeper than a
+harmless fall, and never over lava or where a miss would find no floor.
+
+The walker goes to the place the jump sets out from and presses for it only once
+their own movement, tried from where they stand at the speed they have just then,
+ends unhurt within 4 units of the landing. Until then they stand still, and after
+a while the walk is planned again without jumps. The far zone line of Lower Guk
+leads to the rest of the zone over one such gap, 14 units wide.
+
 ## Walls with one side
 
 [R] The Titanium wall sweep (`EQGraphicsDX9.dll` `0x10185660`, visitor

@@ -136,6 +136,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 observed.6.as_deref(),
                 observed.14.7.as_deref(),
                 observed.3.vertical.airborne.is_some(),
+                observed.3.leap(client, online.world(), &body),
                 walking::swims(&*online, &observed.3, observed.7.as_deref()),
                 range,
             ) {
@@ -554,30 +555,47 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     let heading = eq_client_core::world_heading(to.x.atan2(to.z));
                     script.guidance = Some(heading);
                     script.stroke = stroke;
+                    // A running jump, once it is sure to end over there.
+                    let leaps = route.leaps().filter(|_| !falling).map(|over| {
+                        controls.leaps_to(
+                            client,
+                            online.world(),
+                            body,
+                            world,
+                            (feet, over),
+                            real.now(),
+                        )
+                    });
+                    script.acts.retain(|act| *act != Act::Jump);
+                    if leaps == Some(true) {
+                        script.acts.push(Act::Jump);
+                    }
                     let advance = falling
-                        || snaps && end.is_some()
-                        || online.world().player().is_some_and(|player| {
-                            // The way the next sample goes: the way there, or
-                            // as far as the turn has come.
-                            let turned = controls.guided_heading().filter(|_| stroke.is_none());
-                            let facing = if snaps {
-                                heading
-                            } else {
-                                turned.unwrap_or(player.position.heading)
-                            };
-                            route.can_advance_facing(
-                                &crate::scene_collision::player_view(
-                                    world,
-                                    bare_terrain.as_deref(),
-                                    observed.8.as_deref(),
-                                    &*online,
-                                ),
-                                feet,
-                                next,
-                                eq_client_core::render_heading(facing),
-                            )
-                        });
-                    if advance && script.acts.is_empty() {
+                        || leaps == Some(true)
+                        || leaps.is_none() && snaps && end.is_some()
+                        || leaps.is_none()
+                            && online.world().player().is_some_and(|player| {
+                                // The way the next sample goes: the way there, or
+                                // as far as the turn has come.
+                                let turned = controls.guided_heading().filter(|_| stroke.is_none());
+                                let facing = if snaps {
+                                    heading
+                                } else {
+                                    turned.unwrap_or(player.position.heading)
+                                };
+                                route.can_advance_facing(
+                                    &crate::scene_collision::player_view(
+                                        world,
+                                        bare_terrain.as_deref(),
+                                        observed.8.as_deref(),
+                                        &*online,
+                                    ),
+                                    feet,
+                                    next,
+                                    eq_client_core::render_heading(facing),
+                                )
+                            });
+                    if advance && !script.acts.contains(&Act::Forward) {
                         script.acts.push(Act::Forward);
                     } else if !advance {
                         script.acts.retain(|act| *act != Act::Forward);

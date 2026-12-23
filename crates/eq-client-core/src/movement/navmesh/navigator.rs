@@ -4,7 +4,7 @@
 //! the whole way handed to the grid.
 
 use super::route::{
-    Areas, Corridor, Crossing, PolygonSearch, entry, funnel, passage_cost, straight,
+    Areas, Corridor, Crossing, GroundLink, PolygonSearch, entry, funnel, passage_cost, straight,
 };
 use super::water::{STROKE_TOLL, Shores, Water};
 use super::{LedgeLink, NavMesh};
@@ -159,6 +159,10 @@ struct MeshSearch {
     fallback: Option<Fallback>,
     /// The mesh's shores, once no dry way was found for a walker who swims.
     shores: Option<Arc<Shores>>,
+    /// The jumps over its gaps, looked for so often: once no other way was
+    /// found for a walker who takes them, then from where those lead.
+    leaps: Vec<GroundLink>,
+    gaps: usize,
     /// The water as the searches so far know it, with the doors they may open
     /// out of it and with every door shut.
     waters: [Option<Box<Water>>; 2],
@@ -487,6 +491,8 @@ impl MeshSearch {
             failed: None,
             fallback: None,
             shores: None,
+            leaps: Vec::new(),
+            gaps: 0,
             waters: [None, None],
             refused: Refusals::default(),
             longest_check: Duration::ZERO,
@@ -576,22 +582,88 @@ impl MeshSearch {
         Stage::Grid(GridNavigator.search(self.request.clone()))
     }
 
-    /// The stage once no dry way is left, for the reason `why`: the same search
-    /// through the zone's water, for a walker who may swim, then the grid.
-    fn dry_failed(&mut self, world: &CollisionWorld, why: Fallback) -> Stage {
+    /// The stage once no way is left, for the reason `why`: the same search
+    /// through the zone's water, for a walker who may swim, then over its gaps
+    /// for one who jumps, then the grid. The search that failed got to the
+    /// polygons `reached`, if it tells.
+    fn no_way(
+        &mut self,
+        world: &CollisionWorld,
+        why: Fallback,
+        mut reached: Option<Vec<bool>>,
+    ) -> Stage {
+        /// The most gaps one way lies behind.
+        const MOST_GAPS: usize = 4;
         if self.shores.is_none() && self.request.swims.is_some() && world.liquids.is_some() {
             self.shores = Some(self.mesh.shores(world, self.request.height));
-            self.shut.clear();
-            let doors = self.request.doors.clone();
-            if let Ok(search) = self.polygons(world, &doors) {
-                self.failed = Some(why);
-                self.walked = self.unwalked();
-                self.body_at = self.request.start;
-                self.repaired.clear();
-                return Stage::Polygons(Box::new(search), None);
+            reached = None;
+            if let Some(stage) = self.again(world, &why) {
+                return stage;
+            }
+        }
+        while self.request.ledges.leap.is_some() && self.gaps < MOST_GAPS {
+            self.gaps += 1;
+            let known = reached.take().or_else(|| self.reached(world));
+            let (ledges, height) = (self.request.ledges, self.request.low_height());
+            let leaps =
+                known.map(|known| super::leaps::links(&self.mesh, world, ledges, height, &known));
+            let Some(leaps) = leaps.filter(|leaps| !leaps.is_empty()) else {
+                break;
+            };
+            self.leaps.extend(leaps);
+            if let Some(stage) = self.again(world, &why) {
+                return stage;
             }
         }
         self.fall_back(why)
+    }
+
+    /// The polygons of every island that something leads to from the start;
+    /// None where that takes in the goal's.
+    fn reached(&self, world: &CollisionWorld) -> Option<Vec<bool>> {
+        let island = |at| Some(self.mesh.island_of(self.mesh.locate(at)?.0));
+        let (from, to) = (island(self.request.start), island(self.request.goal));
+        let over = self.over(&self.links(world, &self.request.doors));
+        let (ledges, shores) = (self.request.ledges, self.shores.as_deref());
+        let (islands, wet) = self.mesh.spread(from, ledges, &over, shores);
+        (!to.map_or(wet, |to| islands[to as usize])).then(|| {
+            let on = self.mesh.island.iter();
+            on.map(|&island| islands[island as usize]).collect()
+        })
+    }
+
+    /// The search from its start once more, with more ways than it had; None
+    /// where they don't lead to the goal either.
+    fn again(&mut self, world: &CollisionWorld, why: &Fallback) -> Option<Stage> {
+        self.shut.clear();
+        let doors = self.request.doors.clone();
+        let search = self.polygons(world, &doors).ok()?;
+        self.failed = Some(why.clone());
+        self.walked = self.unwalked();
+        self.body_at = self.request.start;
+        self.repaired.clear();
+        Some(Stage::Polygons(Box::new(search), None))
+    }
+
+    /// The ways between polygons but over floor, ledges and through water: the
+    /// `doors` that may be opened, pads, lifts, and jumps once they are looked
+    /// for.
+    fn links(&self, world: &CollisionWorld, doors: &[u8]) -> Vec<GroundLink> {
+        let (mesh, height) = (&*self.mesh, self.request.low_height());
+        let mut links = super::doors::links(mesh, world, doors, height);
+        links.extend(super::pads::links(mesh, world, &self.request.pads, height));
+        links.extend(super::pads::rides(mesh, &self.request.lifts));
+        links.extend(&self.leaps);
+        links
+    }
+
+    /// The islands these lead from and to.
+    fn over(&self, links: &[GroundLink]) -> Vec<(u32, u32)> {
+        let island = |polygon| self.mesh.island_of(polygon);
+        links
+            .iter()
+            .map(|link| (island(link.from), island(link.to)))
+            .collect()
     }
 
     /// The doors' boxes: a listed door's widened by the walker's reach and
@@ -675,7 +747,7 @@ impl MeshSearch {
         let doors = self.request.doors.clone();
         match self.polygons(world, &doors) {
             Ok(search) => Stage::Polygons(Box::new(search), None),
-            Err(why) => self.dry_failed(world, why),
+            Err(why) => self.no_way(world, why, None),
         }
     }
 
@@ -708,28 +780,17 @@ impl MeshSearch {
         if let Some(water) = &mut water {
             water.sets_out((start, from), (goal, to));
         }
-        let mut links = super::doors::links(&self.mesh, world, doors, self.request.low_height());
-        let pads = super::pads::links(
-            &self.mesh,
-            world,
-            &self.request.pads,
-            self.request.low_height(),
-        );
+        let links = self.links(world, doors);
         let weight = if water.is_some() {
             SWIM_WEIGHT
         } else {
             MESH_WEIGHT
         };
-        links.extend(pads);
-        links.extend(super::pads::rides(&self.mesh, &self.request.lifts));
         let island = |place| {
             let afloat = water.as_ref().is_some_and(|water| water.holds(place));
             (!afloat).then(|| self.mesh.island_of(place))
         };
-        let over: Vec<_> = links
-            .iter()
-            .map(|link| (self.mesh.island_of(link.from), self.mesh.island_of(link.to)))
-            .collect();
+        let over = self.over(&links);
         let shores = water.as_ref().and(self.shores.as_deref());
         let ledges = self.request.ledges;
         if !self
@@ -829,7 +890,8 @@ impl MeshSearch {
             (Some((way, _)), None) | (None, Some(way)) => way,
             (None, None) => {
                 let why = self.failed.take().unwrap_or(Fallback::NoCorridor);
-                return self.dry_failed(world, why);
+                let reached = search.reached(&self.mesh);
+                return self.no_way(world, why, Some(reached));
             }
         };
         self.take(way)
@@ -889,11 +951,11 @@ impl MeshSearch {
     fn check(&mut self, world: &CollisionWorld, leg: Leg) -> Checked {
         let height = self.request.low_height();
         let from = self.walked.feet(self.request.start);
-        if let Some(Passage::Pad | Passage::Swim | Passage::Ladder) = leg.passage {
+        if let Some(Passage::Pad | Passage::Swim | Passage::Ladder | Passage::Leap) = leg.passage {
             // No walk joins a pad to where it lands: the last leg ended on
             // the pad, and the link was checked where it was made. A stretch
-            // of water was swept where it was found, and a ladder climbed at
-            // the build.
+            // of water was swept where it was found, a ladder climbed at the
+            // build, and a jump flown where it was found.
             self.walked.push(leg.to, leg.passage);
             return Checked::Stood;
         }
@@ -1188,7 +1250,7 @@ impl MeshSearch {
                 return Stage::Polygons(Box::new(search), None);
             }
         }
-        self.dry_failed(world, why)
+        self.no_way(world, why, None)
     }
 
     /// Where a walker sent straight from `from` to `to` comes to a stop.

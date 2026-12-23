@@ -1,0 +1,178 @@
+//! Gaps that a search jumps, and those it leaves alone.
+
+use super::{MeshNavigator, NavMesh, Settings};
+use crate::movement::{
+    CollisionWorld, HARMLESS_DROP, Leap, Ledges, Liquid, Navigator, Passage, PathProgress, Scope,
+    SearchRequest, liquids::Boxes,
+};
+use glam::Vec3;
+use std::sync::{Arc, atomic::AtomicBool};
+
+type Triangles = Vec<[[f32; 3]; 3]>;
+
+/// How far under the others the floor of a gap lies.
+const PIT: f32 = -30.0;
+
+/// The top and the four sides of a box.
+fn block(low: Vec3, high: Vec3) -> Triangles {
+    let ring = [
+        Vec3::new(low.x, low.y, low.z),
+        Vec3::new(high.x, low.y, low.z),
+        Vec3::new(high.x, low.y, high.z),
+        Vec3::new(low.x, low.y, high.z),
+    ];
+    let up = |at: Vec3| at.with_y(high.y);
+    let face = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| [[a, b, c], [a, c, d]];
+    let mut faces = face(up(ring[0]), up(ring[3]), up(ring[2]), up(ring[1])).to_vec();
+    for side in 0..4 {
+        let (a, b) = (ring[side], ring[(side + 1) % 4]);
+        faces.extend(face(a, up(a), up(b), b));
+    }
+    faces
+        .into_iter()
+        .map(|corners| corners.map(|at| at.to_array()))
+        .collect()
+}
+
+/// Floors 24 wide in a row along x over a deep one: where each begins and
+/// ends, and how high it lies.
+fn row(floors: &[(f32, f32, f32)]) -> Triangles {
+    let wide = |x: f32, y: f32, z: f32| Vec3::new(x, y, z * 12.0);
+    let mut ground = block(wide(-60.0, PIT - 5.0, -1.0), wide(90.0, PIT, 1.0));
+    for &(from, to, top) in floors {
+        ground.extend(block(wide(from, PIT, -1.0), wide(to, top, 1.0)));
+    }
+    ground
+}
+
+/// A jump 5 up at its highest that comes down 12 away at the height it began.
+fn jump() -> Option<Leap> {
+    Leap::new(
+        1.5,
+        std::array::from_fn(|point| {
+            let along = f32::from(u8::try_from(point).unwrap()) + 1.0;
+            (along, 5.0 - (along - 6.0).powi(2) * 5.0 / 36.0)
+        }),
+    )
+}
+
+/// How many gaps the way jumps from x -20 to `goal` over `ground`, for one who
+/// jumps by `leap`; None where there is no way.
+fn jumps(
+    ground: &Triangles,
+    world: &CollisionWorld,
+    goal: Vec3,
+    leap: Option<Leap>,
+) -> Option<usize> {
+    let settings = Settings {
+        cell_size: 0.25,
+        tile: 16.0,
+        ..Settings::walker(6.0)
+    };
+    let (mesh, _) = NavMesh::build(ground, &settings, 2, &AtomicBool::new(false)).unwrap();
+    let mut search = MeshNavigator::new(Arc::new(mesh)).search(SearchRequest {
+        start: Vec3::new(-20.0, 0.0, 1.0),
+        goal,
+        reach: 1.0,
+        height: 6.0,
+        doors: Vec::new(),
+        pads: Arc::default(),
+        lifts: Arc::default(),
+        ledges: Ledges {
+            down: HARMLESS_DROP,
+            leap,
+            ..Ledges::default()
+        },
+        swims: None,
+        ducks: None,
+        body: None,
+        scope: Scope::Whole,
+        goal_height: None,
+    });
+    loop {
+        match search.advance(world, 1024) {
+            PathProgress::Searching => (),
+            PathProgress::Found(_) => {
+                let ways = search.passages();
+                return Some(
+                    ways.iter()
+                        .filter(|way| **way == Some(Passage::Leap))
+                        .count(),
+                );
+            }
+            PathProgress::Failed => return None,
+        }
+    }
+}
+
+/// The same with nothing in the way but the ground itself.
+fn over(ground: &Triangles, goal: Vec3, leap: Option<Leap>) -> Option<usize> {
+    jumps(
+        ground,
+        &CollisionWorld::new(ground.clone()).unwrap(),
+        goal,
+        leap,
+    )
+}
+
+#[test]
+fn a_gap_is_jumped_as_far_as_the_walkers_own_jump_carries() {
+    // How wide the gap is, how high the far floor, and whether it is jumped.
+    for (wide, high, jumped) in [
+        (8.0, 0.0, true),
+        (11.0, 0.0, true),
+        (13.0, 0.0, false),
+        (13.0, -4.0, true),
+        (8.0, 4.0, true),
+        (10.5, 4.0, false),
+        (4.5, 5.5, false),
+    ] {
+        let ground = row(&[(-40.0, 0.0, 0.0), (wide, wide + 40.0, high)]);
+        let goal = Vec3::new(wide + 20.0, high, -3.0);
+        let way = over(&ground, goal, jump());
+        assert_eq!(way, jumped.then_some(1), "{wide} to {high}");
+        assert_eq!(over(&ground, goal, None), None, "{wide} to {high}");
+    }
+}
+
+#[test]
+fn a_way_leads_over_one_gap_after_another() {
+    let ground = row(&[(-40.0, 0.0, 0.0), (9.0, 30.0, 0.0), (39.0, 70.0, 0.0)]);
+    let goal = Vec3::new(55.0, 0.0, 0.0);
+    assert_eq!(over(&ground, goal, jump()), Some(2));
+}
+
+#[test]
+fn no_gap_is_jumped_that_a_way_leads_round() {
+    let mut ground = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]);
+    // Far round, over floor of the same height.
+    let round = [
+        (Vec3::new(-40.0, PIT, 12.0), Vec3::new(-32.0, 0.0, 80.0)),
+        (Vec3::new(-40.0, PIT, 80.0), Vec3::new(50.0, 0.0, 88.0)),
+        (Vec3::new(42.0, PIT, 12.0), Vec3::new(50.0, 0.0, 80.0)),
+    ];
+    for (low, high) in round {
+        ground.extend(block(low, high));
+    }
+    let goal = Vec3::new(20.0, 0.0, 0.0);
+    assert_eq!(over(&ground, goal, jump()), Some(0));
+}
+
+#[test]
+fn nobody_jumps_into_a_beam_or_over_lava() {
+    let ground = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]);
+    let goal = Vec3::new(20.0, 0.0, 0.0);
+    let mut barred = ground.clone();
+    barred.extend(block(Vec3::new(4.0, 6.5, -12.0), Vec3::new(5.0, 9.0, 12.0)));
+    assert_eq!(over(&barred, goal, jump()), None);
+    for (liquid, jumped) in [(Liquid::Water, Some(1)), (Liquid::Lava, None)] {
+        let pool = (
+            Vec3::new(0.0, PIT, -12.0),
+            Vec3::new(9.0, PIT + 4.0, 12.0),
+            liquid,
+        );
+        let world = CollisionWorld::new(ground.clone()).unwrap();
+        let world = world.with_liquids(Boxes(vec![pool]));
+        assert_eq!(jumps(&ground, &world, goal, jump()), jumped, "{liquid:?}");
+    }
+}

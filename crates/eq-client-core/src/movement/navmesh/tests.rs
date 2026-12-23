@@ -2323,6 +2323,7 @@ mod routes {
                             down: crate::movement::HARMLESS_DROP,
                             up: 4.0,
                             ladders: false,
+                            ..Default::default()
                         },
                         ..request(start, goal, Vec::new())
                     });
@@ -2369,6 +2370,7 @@ mod routes {
                             down: crate::movement::HARMLESS_DROP,
                             up: 4.0,
                             ladders: false,
+                            ..Default::default()
                         },
                         ..request(start, goal, Vec::new())
                     });

@@ -23,6 +23,8 @@ use std::{
 /// a follower may head straight for the one after it if that is walkable from
 /// here, so a step never overshoots a corner and turns back.
 const WAYPOINT_REACH: f32 = 3.5;
+/// How near the walker stands to where they set out for a running jump.
+const SET_OUT: f32 = 0.3;
 /// A waypoint is reached within half a movement sample, so a route ends where
 /// it was found to end without one step overshooting past it.
 const FINAL_REACH: f32 = 1.5;
@@ -1058,6 +1060,7 @@ impl Route {
                             self.ledges.up = (edge.y - feet.y - MAX_GROUNDED_STEP / 4.0).max(0.0);
                         }
                         (Some(Some(Passage::Ladder)), _) => self.ledges.ladders = false,
+                        (Some(Some(Passage::Leap)), _) => self.ledges.leap = None,
                         _ => (),
                     }
                     self.replan(feet, goal);
@@ -1119,6 +1122,14 @@ impl Route {
             self.crossings.front(),
             Some(Some(Passage::Climb | Passage::Ladder))
         )
+    }
+
+    /// Where on the far side of a gap the walker is to come down, once they
+    /// stand where they press for a running jump over it.
+    #[must_use]
+    pub fn leaps(&self) -> Option<Vec3> {
+        let over = self.crossings.front() == Some(&Some(Passage::Leap));
+        self.waypoints.front().copied().filter(|_| over)
     }
 
     /// Which waypoint ahead is the next one a pad or a lift leads to, if the
@@ -1417,6 +1428,10 @@ impl Route {
             let near = |reach: f32| {
                 flat(waypoint - feet) <= reach && (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
             };
+            // The run before a jump is as long as it is: it starts right there.
+            if self.crossings.get(1) == Some(&Some(Passage::Leap)) && (falling || !near(SET_OUT)) {
+                break;
+            }
             // A sample is longer than the reach circle is wide, so it can
             // end beyond a waypoint it walked through; its path counts.
             let crossed = || {
@@ -1444,6 +1459,9 @@ impl Route {
             {
                 // As high as where they get off it, or on its floor already.
                 feet.y >= waypoint.y - 0.1
+            } else if passage == Some(Passage::Leap) {
+                // Anywhere about there, on their feet again.
+                !falling && near(STRIDE_PROBE)
             } else if matches!(passage, Some(Passage::Ride(_))) {
                 // They have arrived wherever on it they stand.
                 (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
@@ -1679,9 +1697,9 @@ impl Route {
         let first = self.crossings.front();
         let off = first == Some(&Some(Passage::Ladder)) && self.crossings.get(1) != first;
         let turns = match self.crossings.get(1) {
-            Some(next) => {
-                next.is_none_or(|next| matches!(next, Passage::Door(_) | Passage::Ladder))
-            }
+            Some(next) => next.is_none_or(|next| {
+                matches!(next, Passage::Door(_) | Passage::Ladder | Passage::Leap)
+            }),
             None => self.done_within.is_some() && !self.partial,
         };
         if self.waypoints.front() != Some(&toward)

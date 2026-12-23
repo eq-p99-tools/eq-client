@@ -1,9 +1,10 @@
 //! Edges higher than a step, which the program's own stride takes a body up
 //! onto and a script's route leads them to.
 
-use super::{Bench, ScriptWalk, moved, rest::with_body};
-use crate::{Act, InstalledClient, Vec3};
+use super::{Bench, ScriptWalk, moved, rest::with_body, stepped};
+use crate::{Act, InstalledClient, RouteStride, Vec3};
 use eq_client_assets::regions::ZoneRegions;
+use eq_client_core::StepCommand;
 use eq_client_core::movement::{
     AirborneController, CollisionWorld, Ledges, Route, RouteStep,
     navmesh::{MeshNavigator, NavMesh, Settings},
@@ -72,33 +73,69 @@ pub(super) fn routed(
     start: Vec3,
     goal: Vec3,
 ) -> Result<Vec3, String> {
-    let mut bench = Bench::new(world, start + Vec3::Y * 3.0, 0.0);
+    let bench = Bench::new(world, start + Vec3::Y * 3.0, 0.0);
+    followed(bench, mesh, goal, |_, _| ())
+}
+
+/// The same for the player of `bench`, whose frames `each` sees first, with
+/// where the feet are.
+pub(super) fn followed(
+    mut bench: Bench,
+    mesh: NavMesh,
+    goal: Vec3,
+    mut each: impl FnMut(&mut Bench, Vec3),
+) -> Result<Vec3, String> {
+    let client = InstalledClient::Titanium;
+    let start = bench.origin() - Vec3::Y * 3.0;
     bench.controls.vertical.airborne = Some(AirborneController::default());
     bench.script.walk = ScriptWalk::Routed;
     // A script's own walk, which takes no drop that does harm.
     bench.script.drops = Some((Arc::default(), false));
-    let down = Ledges::default().down;
-    let mut route = Route::new(start, goal, 1.0, bench.body.height)
+    let (seen, body) = (&bench.online.world, &bench.body);
+    let ledges = Ledges {
+        leap: bench.controls.leap(client, seen, body),
+        ..crate::ledges(client, seen, body, Ledges::default().down)
+    };
+    let mut route = Route::new(start, goal, 2.0, bench.body.height)
         .with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))))
         .with_exact_height()
-        .with_ledges(crate::ledges(
-            InstalledClient::Titanium,
-            &bench.online.world,
-            &bench.body,
-            down,
-        ));
+        .with_ledges(ledges);
     let mut now = Duration::ZERO;
     for _ in 0..4_000 {
         let feet = bench.origin() - Vec3::Y * 3.0;
-        let world = crate::body_model::route_world(InstalledClient::Titanium, &bench.collision);
-        match route.next(&world, feet, goal, 4096, now) {
+        each(&mut bench, feet);
+        let world = crate::body_model::route_world(client, &bench.collision);
+        let airborne = bench.controls.vertical.airborne.as_ref();
+        let falling = airborne.is_some_and(|flight| flight.peak().is_some());
+        match route.next_with(&world, (feet, falling), goal, 4096, now) {
             RouteStep::Arrived if !route.partial() => return Ok(feet),
             RouteStep::Searching => bench.release(),
             RouteStep::Toward(next) => {
                 let to = next - feet;
                 let yaw = to.x.atan2(to.z);
-                bench.script.faces = Some(eq_client_core::world_heading(yaw));
-                if route.can_advance_facing(&world, feet, next, yaw) {
+                bench.script.guides = Some(eq_client_core::world_heading(yaw));
+                let end = route.stride_end(&world, feet, next, None);
+                bench.script.stride = RouteStride {
+                    end: end.filter(|_| !falling),
+                    snaps: false,
+                };
+                let jumps = route.leaps().filter(|_| !falling).map(|over| {
+                    let (seen, way) = (&bench.online.world, (feet, over));
+                    let controls = &bench.controls;
+                    controls.leaps_to(client, seen, bench.body, &world, way, bench.now)
+                });
+                // The way the next sample goes: as far as the turn has come.
+                let sent = bench
+                    .online
+                    .world
+                    .player()
+                    .map(|player| player.position.heading);
+                let turned = bench.controls.guided_heading().or(sent);
+                let faced = turned.map_or(yaw, eq_client_core::render_heading);
+                let ahead = || falling || route.can_advance_facing(&world, feet, next, faced);
+                if jumps == Some(true) {
+                    bench.hold(&[Act::Forward, Act::Jump]);
+                } else if jumps.is_none() && ahead() {
                     bench.hold(&[Act::Forward]);
                 } else {
                     bench.release();
@@ -106,8 +143,14 @@ pub(super) fn routed(
             }
             other => return Err(format!("{other:?} at {feet}, {:?}", route.planned())),
         }
-        for request in bench.frame(FRAME).into_iter().filter_map(moved) {
-            bench.accept(&request);
+        for sent in bench.frame(FRAME) {
+            if let Some(request) = moved(sent.clone()) {
+                bench.accept(&request);
+            } else if let Some(turned) = stepped(sent)
+                && let StepCommand::Turn { heading, .. } = turned.command
+            {
+                bench.accept_turn(turned.stamp, heading);
+            }
         }
         if let Some((_, _, why)) = bench.controls.sample.script_drop_refused {
             return Err(format!("{why} at {feet}"));

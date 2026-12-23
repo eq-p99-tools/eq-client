@@ -54,6 +54,9 @@ pub enum Passage {
     /// A way up a ladder: to the place in it they press toward until they are
     /// as high, or from there to the floor they get off onto.
     Ladder,
+    /// A running jump over a gap: the position before it is where the walker
+    /// presses for it, and this one is on the far side.
+    Leap,
 }
 
 impl Passage {
@@ -70,6 +73,7 @@ impl Passage {
                 | Self::Swim
                 | Self::Climb
                 | Self::Ladder
+                | Self::Leap
         )
     }
 
@@ -101,6 +105,9 @@ pub struct Ledges {
     pub up: f32,
     /// Whether the walker's body slides up a ladder they press into.
     pub ladders: bool,
+    /// The walker's running jump, for one who takes it over a gap where no
+    /// other way leads on.
+    pub leap: Option<super::Leap>,
 }
 
 impl Ledges {
@@ -111,6 +118,7 @@ impl Ledges {
             down,
             up: 0.0,
             ladders: false,
+            leap: None,
         }
     }
 

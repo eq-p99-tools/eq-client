@@ -1743,10 +1743,55 @@ impl Controls {
 
     /// How far forward the next sample goes at most, were it sent `now`.
     pub fn next_stride(&self, now: Instant) -> f32 {
+        self.pace() * self.next_span(now)
+    }
+
+    /// How fast the player goes forward, in units a second.
+    fn pace(&self) -> f32 {
         let walks = self.granted.walk_speed.filter(|_| self.choices.walking);
         walks.or(self.granted.speed).unwrap_or(0.0)
             * self.choices.movement_options.run_speed_multiplier.factor()
-            * self.next_span(now)
+    }
+
+    /// How far a running jump carries the player over a gap, at their own
+    /// speed; None for one it carries nowhere.
+    pub fn leap(
+        &self,
+        client: InstalledClient,
+        world: &ClientWorld,
+        body: &PlayerBody,
+    ) -> Option<eq_client_core::movement::Leap> {
+        drops::flight(world, client, body, self.pace(), self.granted.jump_factor)
+    }
+
+    /// Whether a jump pressed for `now` at `from`, the way the player faces,
+    /// ends unhurt on the floor about `to`: told by their own body's flight at
+    /// the speed they go.
+    pub fn leaps_to(
+        &self,
+        client: InstalledClient,
+        world: &ClientWorld,
+        body: PlayerBody,
+        collision: &CollisionWorld,
+        (from, to): (Vec3, Vec3),
+        now: Instant,
+    ) -> bool {
+        let Some(heading) = self
+            .guided_heading()
+            .or_else(|| world.player().map(|player| player.position.heading))
+        else {
+            return false;
+        };
+        let facing = eq_client_core::render_heading(heading);
+        let along = Vec3::new(facing.sin(), 0.0, facing.cos());
+        // Straight at it, so that the way the far floor was looked at holds.
+        let turned = (to - from).with_y(0.0).normalize_or_zero().dot(along);
+        let run = (
+            along * self.next_stride(now),
+            self.next_span(now),
+            self.granted.jump_factor,
+        );
+        turned > 0.99 && drops::leap(collision, world, client, body, (from, to), run)
     }
 
     /// The heading a script's guidance has turned the player to so far, which
@@ -3703,6 +3748,7 @@ pub fn ledges(
         ladders: client
             .falls()
             .is_some_and(|falls| falls.edge_lift.is_some()),
+        leap: None,
     }
 }
 
