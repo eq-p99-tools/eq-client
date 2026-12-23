@@ -550,10 +550,11 @@ presentation only, not item data sent to the server.
 The window's numbers are worked out as the Titanium program does (program read
 of 2026-12-22): the seven attributes, the five resists, AC, ATK and the weight,
 from your profile, worn items, food and drink, buffs and alternate advancement.
-A server may let a skill rise further than the program counts: EQEmu gives a
-level 21 Rogue 84 in hand to hand, the program takes 66. So the skills behind AC
-and ATK are held to the program's own caps, read from your `eqgame.exe`; without
-that program the server's values count and both numbers carry a ~.
+The skills behind AC and ATK are the server's values, as the Skills window shows
+them. The program also holds them to a cap of its own for each class and level,
+which matters only on a server that lets a skill rise further (labelled departure
+`server-skill-values`): EQEmu gives a level 21 Rogue 84 in hand to hand, the
+program counts 66.
 A **~** marks a number with a part the client can't read, such as an augment in
 a worn item, or can't be sure of yet, as just after a swap. A label with two
 numbers in one, like Velious's "214/268", has no room for the mark. Green is above what is your own, red below it; what your class adds
