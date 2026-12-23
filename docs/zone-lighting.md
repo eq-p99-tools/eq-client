@@ -116,7 +116,7 @@ colours is white with full alpha (0x1004d6f0).
 | Drawn | Effect | Its sum |
 | --- | --- | --- |
 | An EQG's terrain | RegionC1 | max(0, (Amb × A + Spec − 0.12) × 1.111) + V + max(0, (Dir − 0.01) × 1.087) × max(0, N·L) × A |
-| Classic terrain | RegionOldDetailSingle, RegionOldPalette; RegionOldA where see-through | V + Spec + Amb × A + Dir × max(0, N·L) × A |
+| Classic terrain | RegionOldA where see-through; the rest by pictures, below | V + Spec + Amb × A + Dir × max(0, N·L) × A |
 | Placed models | SModelC1 | the same, plus up to three point lights |
 | Additive terrain | RegionC1 | none: its texture alone |
 
@@ -133,8 +133,11 @@ lets the 0.5 ambient in, and the palace's vertices have none. So indoor walls ar
 their own baked light, the floor and the file's ambient.
 
 **Checked against pictures** of the original with an unlit Human, by dividing each by the
-bare textures drawn from the same spot. That RegionOldA takes the plain sum is read [R];
-that the solid classic effects do too is measured. The light beside the baked colour:
+bare textures drawn from the same spot. [R] The program's tables name RegionC1 for solid
+classic terrain too, but its sum leaves Befallen's floors black where the pictures show
+them, so this client draws them by the plain sum, which fits. Why the two differ isn't
+known: the inputs are the same as for the character in those pictures, whose dark side is
+black as its own effect gives. The light beside the baked colour:
 
 | Zone | The original's pictures | The plain sum | RegionC1's |
 | --- | --- | --- | --- |
@@ -319,9 +322,9 @@ sky it draws, with the original's distances.
   unlit materials, which keep the zone's distance fog.
 - The engine multiplies the texture by the light in gamma space, where Bevy multiplies
   linear values, which leaves next to nothing of a dark texture in a dark hall: 8 of 255
-  come out as 2. So an edit to Bevy's shader multiplies the surfaces of a zone as the
-  engine does (`actor_light::takes_vertex_light`). Between vertices the light is still
-  blended as linear values, which differs slightly.
+  come out as 2. So the vertex colours of a zone hold the light in the display's
+  values, blended between vertices as the engine blends it, and an edit to Bevy's shader
+  multiplies the texture by them as the engine does (`actor_light::takes_vertex_light`).
 - The scene camera has no tone curve, as the original has none. Colour
   grading, such as the night's exposure outdoors, still applies.
 

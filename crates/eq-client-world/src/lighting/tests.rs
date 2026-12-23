@@ -601,16 +601,13 @@ fn a_carried_light_writes_only_what_shows_it_move() {
             else {
                 panic!("no colours");
             };
-            all[lit.offset..lit.offset + 100]
-                .iter()
-                .map(|&[red, green, blue, _]| Color::linear_rgb(red, green, blue).to_srgba())
-                .collect::<Vec<_>>()
+            all[lit.offset..lit.offset + 100].to_vec()
         };
         for (kept, new) in colours(&meshes, kept)
             .iter()
             .zip(colours(&fresh_meshes, new))
         {
-            for (kept, new) in kept.to_f32_array().into_iter().zip(new.to_f32_array()) {
+            for (kept, new) in kept.iter().zip(new) {
                 assert!((kept - new).abs() <= UNSEEN + 1e-4, "{kept} for {new}");
             }
         }

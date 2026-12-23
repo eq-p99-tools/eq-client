@@ -155,8 +155,9 @@ pub enum Effect {
     /// alone offsets and scales the ambient and the sun.
     #[default]
     Region,
-    /// `RegionOldDetailSingle`, `RegionOldPalette` and `RegionOldA`, a classic
-    /// zone's terrain, see-through or not.
+    /// A classic zone's terrain: the sum of `RegionOldA`, which the program
+    /// draws the see-through kind with. Pictures of the original show the solid
+    /// kind lit by it too, though the program's tables name `RegionC1` for it.
     Classic,
     /// `RegionTerrain`, the ground blended from two pictures: its baked
     /// colour multiplies the light besides adding a little to it.
@@ -211,7 +212,7 @@ impl Effect {
             return vertex_colour(light);
         }
         let [red, green, blue] = std::array::from_fn(|channel| {
-            linear(light[channel].clamp(0.0, 1.0) * f32::from(baked[channel]) / GROUND_GREY)
+            light[channel].clamp(0.0, 1.0) * f32::from(baked[channel]) / GROUND_GREY
         });
         [red, green, blue, 1.0]
     }
@@ -244,24 +245,14 @@ pub fn point_light(light: &PassLight, at: [f32; 3], normal: [f32; 3]) -> [f32; 3
 }
 
 /// The colour the texture is multiplied by: the vertex's sum, saturated to
-/// 0-1 by the colour interpolator, as a linear vertex colour (alpha 1).
+/// 0-1 by the colour interpolator, as a vertex colour (alpha 1).
 ///
-/// The engine multiplies and interpolates the colour in gamma space. The shader
-/// multiplies the two there too ([`crate::actor_light::takes_vertex_light`]),
-/// so a vertex shows the engine's own product; between vertices this renderer
-/// interpolates linear values, which differs slightly.
+/// It holds the display's own values, which the engine interpolates across a
+/// triangle and multiplies. The shaders that draw a zone's surfaces do the same
+/// ([`crate::actor_light::takes_vertex_light`]).
 pub fn vertex_colour(light: [f32; 3]) -> [f32; 4] {
-    let [red, green, blue] = light.map(|channel| linear(channel.clamp(0.0, 1.0)));
+    let [red, green, blue] = light.map(|channel| channel.clamp(0.0, 1.0));
     [red, green, blue, 1.0]
-}
-
-/// The sRGB curve from gamma to linear.
-fn linear(channel: f32) -> f32 {
-    if channel <= 0.040_45 {
-        channel / 12.92
-    } else {
-        ((channel + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 #[cfg(test)]
@@ -378,19 +369,7 @@ mod tests {
         assert!(light[0] > 1.0);
         assert_eq!(vertex_colour(light), [1.0; 4]);
         assert_eq!(vertex_colour([0.0; 3]), [0.0, 0.0, 0.0, 1.0]);
-        assert!((vertex_colour([0.5; 3])[0] - 0.214_041).abs() < 1e-5);
-    }
-
-    /// On the display's 0-255 scale, as the engine writes it.
-    fn shown(texture: [f32; 3], colour: [f32; 4]) -> [f32; 3] {
-        let gamma = |linear: f32| {
-            if linear <= 0.003_130_8 {
-                linear * 12.92
-            } else {
-                1.055 * linear.powf(1.0 / 2.4) - 0.055
-            }
-        };
-        std::array::from_fn(|channel| texture[channel] * gamma(colour[channel]))
+        assert_eq!(vertex_colour([0.5; 3]), [0.5, 0.5, 0.5, 1.0]);
     }
 
     #[test]
@@ -402,7 +381,8 @@ mod tests {
         let lit = |ambient| {
             let inputs = BaseInputs::new(ambient, [0.08; 3], [0.0; 3], None);
             let light = Effect::Ground.base_light(baked, inputs, None);
-            shown(rock, Effect::Ground.vertex_colour(light, baked))
+            let colour = Effect::Ground.vertex_colour(light, baked);
+            std::array::from_fn(|channel| rock[channel] * colour[channel])
         };
         let near = |shown: [f32; 3], seen: [f32; 3]| {
             shown.iter().zip(seen).all(|(a, b)| (a - b).abs() < 5.0)
@@ -429,17 +409,13 @@ mod tests {
         let colour = Effect::Ground.vertex_colour(light, baked);
         assert!(close(
             [colour[0], colour[1], colour[2]],
-            [
-                linear(0.48 * 255.0 / 128.0),
-                linear(0.32 * 51.0 / 128.0),
-                0.0
-            ]
+            [0.48 * 255.0 / 128.0, 0.32 * 51.0 / 128.0, 0.0]
         ));
         // Past full light only the baked colour is left, up to twice over.
         let colour = Effect::Ground.vertex_colour([3.0; 3], baked);
         assert!(close(
             [colour[0], colour[1], colour[2]],
-            [linear(255.0 / 128.0), linear(51.0 / 128.0), 0.0]
+            [255.0 / 128.0, 51.0 / 128.0, 0.0]
         ));
     }
 

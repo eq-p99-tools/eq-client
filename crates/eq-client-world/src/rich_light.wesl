@@ -1,6 +1,6 @@
 // Rich Lighting (rich_light.rs): a zone surface lit per pixel. The zone's
-// own light reaches the pixel as the vertex colour (the base), which the
-// unlit draw would multiply the texture by. Bevy's point lights (the zone's
+// own light reaches the pixel as the vertex colour (the base) in the display's
+// values, which the unlit draw would multiply the texture by. Bevy's point lights (the zone's
 // lamps, carried lights) are worked out on a white surface, softly capped,
 // and added to the base before the texture multiplies both.
 import bevy_pbr::render::{
@@ -100,7 +100,7 @@ fn fragment(
     let base_tint = own.tint;
     let limits = own.limits;
 @if(VERTEX_COLORS) {
-    let base = in.color.rgb * base_tint.rgb;
+    let base = to_linear(in.color.rgb) * base_tint.rgb;
     // The texture alone, as the surface's colour under the lights.
     in.color = vec4<f32>(1.0, 1.0, 1.0, in.color.a);
 } @else {

@@ -114,8 +114,9 @@ fn display_linear(seen: vec3<f32>) -> vec3<f32> {
         seen <= vec3(0.04045));
 }
 
-// A zone surface: Bevy has multiplied its texture by the light in its vertices
-// as linear values, where the engine multiplies the display's own.
+// A zone surface: its vertices hold light in the display's own values, which
+// the engine multiplies the texture by. Bevy has multiplied the linear texture
+// by them.
 fn zone_lit(in: VertexOutput, color: vec4<f32>) -> vec4<f32> {
 @if(VERTEX_COLORS) {
 @if(BINDLESS) {
@@ -129,7 +130,7 @@ fn zone_lit(in: VertexOutput, color: vec4<f32>) -> vec4<f32> {
     if marked > 0.5 {
         let light = in.color.rgb;
         let surface = saturate(color.rgb / max(light, vec3(0.000001)));
-        return vec4<f32>(display_linear(display_value(surface) * display_value(light)), color.a);
+        return vec4<f32>(display_linear(display_value(surface) * light), color.a);
     }
 }
     return color;
@@ -146,8 +147,9 @@ pub fn takes_light(material: &mut StandardMaterial) {
     material.emissive_texture = Some(LIGHTS);
 }
 
-/// Has an unlit material multiply its texture by its vertices' colour in the
-/// display's own values, as the engine does, where Bevy multiplies linear ones.
+/// Has an unlit material take its vertices' colour as the display's own values
+/// and multiply its texture by it there, as the engine does, where Bevy
+/// multiplies linear ones.
 /// The mark is the weight of an emissive colour, which such a material has none
 /// of.
 pub const fn takes_vertex_light(material: &mut StandardMaterial) {

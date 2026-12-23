@@ -296,24 +296,31 @@ fn draw_zone_surface(settings: bevy::render::settings::WgpuSettings) {
         Msaa::Off,
     ));
     let wall = app.world_mut().spawn_empty().id();
-    // A dark texture in a hall's light: the engine shows a fifth of it, and a
-    // product of linear values next to nothing.
-    for (texture, light, marked) in [
-        ([40, 60, 200], [0.2; 3], true),
-        ([40, 60, 200], [0.2; 3], false),
-        ([200, 120, 80], [1.0, 0.5, 0.0], true),
+    // A dark texture in a hall's light, one light for each channel, and light
+    // that grows from the wall's left edge to its right: halfway it is half of
+    // the right's.
+    for (texture, sides) in [
+        ([40, 60, 200], [[0.2; 3]; 2]),
+        ([200, 120, 80], [[1.0, 0.5, 0.0]; 2]),
+        ([200, 200, 40], [[0.0; 3], [0.8; 3]]),
     ] {
         let mut mesh = Mesh::from(Rectangle::new(40.0, 40.0));
-        let colour = crate::zone_light::vertex_colour(light);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![colour; 4]);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(corners)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no corners");
+        };
+        let colours: Vec<_> = corners
+            .iter()
+            .map(|at| crate::zone_light::vertex_colour(sides[usize::from(at[0] > 0.0)]))
+            .collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
         let mut material = StandardMaterial {
             base_color: Color::srgb_u8(texture[0], texture[1], texture[2]),
             unlit: true,
             ..default()
         };
-        if marked {
-            takes_vertex_light(&mut material);
-        }
+        takes_vertex_light(&mut material);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
         let material = app
             .world_mut()
@@ -323,17 +330,15 @@ fn draw_zone_surface(settings: bevy::render::settings::WgpuSettings) {
             .entity_mut(wall)
             .insert((Mesh3d(mesh), MeshMaterial3d(material)));
         let drawn = testing::pixel(&mut app, &target);
-        println!("{texture:?} by {light:?}: {drawn:?}");
+        println!("{texture:?} by {sides:?}: {drawn:?}");
         for channel in 0..3 {
-            let engine = f32::from(texture[channel]) * light[channel];
-            let off = f32::from(drawn[channel]) - engine;
-            // The darker the texture, the more a linear product loses.
-            let lost = if marked {
-                0.0
-            } else {
-                [6.0, 7.0, 2.0][channel]
-            };
-            assert!((off + lost).abs() <= 1.0, "{} for {engine}", drawn[channel]);
+            let light = f32::midpoint(sides[0][channel], sides[1][channel]);
+            let engine = f32::from(texture[channel]) * light;
+            assert!(
+                (f32::from(drawn[channel]) - engine).abs() <= 2.0,
+                "{} for {engine}",
+                drawn[channel]
+            );
         }
     }
 }
