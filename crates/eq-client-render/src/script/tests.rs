@@ -589,6 +589,57 @@ fn a_walk_sends_for_a_lift_only_when_it_stands_at_its_other_end() {
 }
 
 #[test]
+fn a_walk_reaches_a_wide_door_from_the_middle_of_its_leaf() {
+    use crate::online::testing;
+    use eq_client_core::doors::{Door, DoorUpdate};
+    use eq_client_core::movement::{CollisionMesh, CollisionWorld};
+    // A leaf 24 wide whose own place is its left edge, and the player five
+    // before the far end of it.
+    let place = Vec3::new(0.0, 0.0, 10.0);
+    let feet = Vec3::new(23.0, 0.0, 5.0);
+    let at = |place: Vec3| eq_client_core::world_position(place.to_array(), 0.0);
+    let mut online = crate::online::OnlineState::new(true);
+    let mut player = testing::player(7);
+    (player.position, player.size) = (at(feet), 0.0);
+    testing::admit(&mut online, 1, player);
+    let door = Door {
+        id: 4,
+        model: "WIDE".into(),
+        position: at(place),
+        incline: 0,
+        size: 100,
+        open_type: 5,
+        state_at_spawn: 0,
+        invert_state: 0,
+        parameter: 0,
+        action: None,
+    };
+    testing::doors(
+        &mut online,
+        &DoorUpdate::Spawn(vec![door]),
+        std::time::Instant::now(),
+    );
+    let quad = |z: f32| {
+        [
+            [[0.0, -5.0, z], [24.0, -5.0, z], [24.0, 15.0, z]],
+            [[0.0, -5.0, z], [24.0, 15.0, z], [0.0, 15.0, z]],
+        ]
+    };
+    let mut world = CollisionWorld::new(quad(50.0)).unwrap();
+    // Without a collider there is only its own place to go by.
+    assert_eq!(leaf(&world, &online, 4), Some(place));
+    assert!(!crate::doors::reaches(4, place, &online));
+    world.set_door_obstacles(vec![(
+        4,
+        std::sync::Arc::new(CollisionMesh::new(quad(10.0)).unwrap()),
+    )]);
+    let near = leaf(&world, &online, 4).unwrap();
+    assert!(near.distance(Vec3::new(23.0, 0.0, 10.0)) < 1e-3, "{near}");
+    assert!(crate::doors::reaches(4, near, &online));
+    assert_eq!(leaf(&world, &online, 5), None);
+}
+
+#[test]
 fn a_walk_clicks_a_shut_door_once_then_waits_for_it_to_swing_open() {
     let at = Duration::from_secs;
     let mut wait = DoorWait::new(4);
@@ -950,6 +1001,8 @@ fn scripted_keyboard() -> App {
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<Queued>()
         .init_resource::<crate::chat::ChatState>()
+        .init_resource::<eq_client_state::asks::Asks>()
+        .insert_resource(crate::slash_commands::all())
         .init_resource::<crate::windows::pointer::Wheel>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(online)
@@ -1034,11 +1087,7 @@ fn a_scripts_enter_never_submits_a_social_command_and_the_players_does() {
         for _ in 0..2 {
             run_keys(&mut app, &[(KeyCode::Enter, true), (KeyCode::Enter, false)]);
         }
-        let chat = app.world().resource::<crate::chat::ChatState>();
-        let cancelled = chat
-            .socials
-            .request
-            .as_ref()
+        let cancelled = crate::chat::commands::testing::waiting::<crate::socials::Queued>(&app)
             .is_some_and(|queued| matches!(queued.request, crate::socials::Request::Cancel));
         assert_eq!(cancelled, !scripted);
     }
@@ -2517,6 +2566,8 @@ fn confirmation(app: &mut App, yes: bool) {
 
     app.init_resource::<Asked>()
         .init_resource::<crate::chat::ChatState>()
+        .init_resource::<eq_client_state::asks::Asks>()
+        .insert_resource(crate::slash_commands::all())
         .init_resource::<crate::spellbook::SpellNames>()
         .add_systems(
             Update,
@@ -6197,6 +6248,8 @@ fn a_script_presses_the_button_of_the_server_dialog_it_names() {
         app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
             .insert_resource(online)
             .init_resource::<crate::chat::ChatState>()
+            .init_resource::<eq_client_state::asks::Asks>()
+            .insert_resource(crate::slash_commands::all())
             .add_systems(Update, dialogs::buttons.after(guard_scope));
         app.world_mut()
             .resource_mut::<crate::windows::Shown>()

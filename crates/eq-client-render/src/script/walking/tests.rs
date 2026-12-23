@@ -196,16 +196,20 @@ fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
         );
         std::thread::yield_now();
     }
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        eq_client_core::ClientCommand::Door(eq_client_core::stamp::Stamped {
-            stamp: eq_client_core::stamp::Stamp { session_id: 1, .. },
-            command: eq_client_core::doors::DoorCommand::Click {
+    let eq_client_core::ClientCommand::Door(eq_client_core::stamp::Stamped {
+        stamp: eq_client_core::stamp::Stamp { session_id: 1, .. },
+        command:
+            eq_client_core::doors::DoorCommand::Click {
                 door_id: 26,
-                point: None
-            }
-        })
-    ));
+                point: Some(point),
+            },
+    }) = receiver.try_recv().unwrap()
+    else {
+        panic!("the walk clicks the door's leaf");
+    };
+    // On the leaf itself, which lies along x -3.
+    let clicked = eq_client_core::render_position(point);
+    assert!((clicked[0] + 3.0).abs() < 1e-3, "{clicked:?}");
     assert!(receiver.try_recv().is_err());
 }
 
@@ -851,8 +855,7 @@ fn an_exit_walk_ends_well_in_a_run_for_the_zone_it_leaves() {
         let source = format!("walk_exit(3, 1, 20000)\n{more}");
         let program = crate::script::Program::parse(&source, std::path::Path::new(".")).unwrap();
         let mut script = Script::from_program(program).offline_preview(true);
-        script.progress.expected_world =
-            crate::script::scope::current(app.world().resource::<OnlineState>());
+        script.progress.expected_world = app.world().resource::<OnlineState>().script_world();
         assert!(script.progress.expected_world.is_some());
         app.insert_resource(script);
         finish_lookup(&mut app, false);

@@ -114,8 +114,8 @@ fn aa_menu_routes(app: &mut App, entry: Entity, allowed: bool) {
     }
     app.world_mut().resource_mut::<Shown>().close(aa);
     app.world_mut()
-        .resource_mut::<crate::chat::ChatState>()
-        .toggled = Some(aa);
+        .resource_mut::<eq_client_state::asks::Asks>()
+        .ask(crate::windows::Toggled(aa));
     app.update();
     assert_eq!(app.world().resource::<Shown>().displayed(aa), allowed);
 }
@@ -706,16 +706,16 @@ fn advanced_display_is_listed_and_toggles_from_menu_keys_and_typed_requests() {
     aa_key(&mut app, KeyCode::F6);
     assert!(app.world().resource::<Shown>().displayed(id));
     app.world_mut()
-        .resource_mut::<crate::chat::ChatState>()
-        .toggled = Some(id);
+        .resource_mut::<eq_client_state::asks::Asks>()
+        .ask(crate::windows::Toggled(id));
     app.update();
     assert!(!app.world().resource::<Shown>().displayed(id));
     for never in [WindowId::Training, WindowId::CastBar] {
         assert!(!lists(never, true, app.world().resource::<Shown>()));
         assert!(!entries.iter().any(|(_, id)| *id == never));
         app.world_mut()
-            .resource_mut::<crate::chat::ChatState>()
-            .toggled = Some(never);
+            .resource_mut::<eq_client_state::asks::Asks>()
+            .ask(crate::windows::Toggled(never));
         app.update();
         assert!(!app.world().resource::<Shown>().displayed(never));
     }
@@ -760,4 +760,16 @@ fn advanced_display_script_window_key_reaches_the_normal_menu_entry() {
             .resource::<Shown>()
             .displayed(WindowId::Inventory)
     );
+}
+
+#[test]
+fn the_menu_at_rest_is_not_laid_out_again() {
+    let (mut app, _receiver, _) = aa_window_fixture(None, None, false);
+    for open in [false, true] {
+        app.world_mut().resource_mut::<Menu>().open = open;
+        app.update();
+        assert_eq!(crate::testing::touched::<Node>(&mut app), 0);
+        assert_eq!(crate::testing::touched::<BackgroundColor>(&mut app), 0);
+        assert_eq!(crate::testing::touched::<GlobalZIndex>(&mut app), 0);
+    }
 }

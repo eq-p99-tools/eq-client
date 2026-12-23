@@ -82,6 +82,8 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<skinned::option_lists::Selection>()
         .init_resource::<crate::viewport::State>()
         .init_resource::<chat::ChatState>()
+        .init_resource::<eq_client_state::asks::Asks>()
+        .insert_resource(crate::slash_commands::all())
         .init_resource::<chat::ChatLook>()
         .init_resource::<profile_files::Profile>()
         .init_resource::<crate::dialogs::note::Notes>()
@@ -239,8 +241,8 @@ pub(super) fn scene(app: &mut App) {
 /// Orders world reduction before scene reconciliation, then text entry before
 /// routing and gameplay input, and finally presentation. The chained groups
 /// also serialize shared focus/consumption and deferred entity changes. Keep
-/// those edges when extracting feature registration; parallelism needs a
-/// measured benefit and an explicit audit of input arbitration first.
+/// those edges when extracting feature registration. One thread doesn't make
+/// them spare: without an edge, an unrelated change can swap two systems.
 #[allow(
     clippy::too_many_lines,
     reason = "one declarative listing of every system in its stage"
@@ -669,7 +671,16 @@ fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store
     }
 }
 
+/// Orders the stages and slots of `Update`, and runs them on one thread.
+///
+/// The frame has hundreds of short systems. Handing each to another thread
+/// costs more than running it: one thread takes a quarter off the frame in a
+/// crowded zone. Work that is long enough to share belongs in a task, or in a
+/// parallel query inside its system.
 pub(super) fn configure_stages(app: &mut App) {
+    app.edit_schedule(Update, |schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    });
     app.configure_sets(
         Update,
         (
@@ -1092,6 +1103,33 @@ mod tests {
         features(&mut app);
         scene(&mut app);
         assert_eq!(refusal(&mut app), None, "the frame's schedule has no order");
+    }
+
+    /// Handing the frame's short systems to other threads costs more than running
+    /// them.
+    #[test]
+    fn the_frame_runs_on_one_thread() {
+        #[derive(Resource, Default)]
+        struct Elsewhere(std::sync::atomic::AtomicUsize);
+
+        let here = std::thread::current().id();
+        let mut app = App::new();
+        // Without a pool of threads every executor would pass.
+        app.add_plugins(TaskPoolPlugin::default())
+            .init_resource::<Elsewhere>();
+        configure_stages(&mut app);
+        for _ in 0..64 {
+            app.add_systems(Update, move |elsewhere: Res<Elsewhere>| {
+                if std::thread::current().id() != here {
+                    elsewhere
+                        .0
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        }
+        app.update();
+        let elsewhere = app.world().resource::<Elsewhere>();
+        assert_eq!(elsewhere.0.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     /// Every feature's plugin runs beside the others in the slots, and none

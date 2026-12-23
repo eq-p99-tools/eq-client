@@ -1459,9 +1459,11 @@ fn the_loot_windows_done_ends_the_loot_and_its_places_are_the_corpses_slots() {
         does("IW_AltAdvBtn", WindowId::Inventory),
         said(("Toggles", WindowId::AlternateAdvancement))
     );
-    // Link All edits chat. The unused Velious Loot All stub is a separate control.
+    // Link All edits chat.
     assert_eq!(does("BroadcastButton", WindowId::Loot), said("LinkLoot"));
-    assert_eq!(does("LootAllButton", WindowId::Loot), said("Nothing"));
+    for id in ["LootAllButton", "EQC_LootAllButton"] {
+        assert_eq!(does(id, WindowId::Loot), said(Action::TakeAll));
+    }
     // Elsewhere a Done button closes its window.
     assert_eq!(does("DoneButton", WindowId::Training), said("Closes"));
     // The track window's Cancel also stops tracking, as the program's
@@ -3572,10 +3574,8 @@ fn authored_raid_dump_button_uses_the_existing_local_file_request() {
     app.add_systems(Update, crate::raid::dump);
     crate::clicks::testing::click(&mut app, button);
     assert_eq!(
-        app.world()
-            .resource::<crate::chat::ChatState>()
-            .output_file_asked,
-        Some(crate::output_file::Asked::Write(
+        crate::chat::commands::testing::waiting(&app),
+        Some(&crate::output_file::Asked::Write(
             crate::output_file::Dump::Raid,
             None
         ))
