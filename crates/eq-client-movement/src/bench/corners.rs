@@ -112,7 +112,11 @@ fn walk(speed: f32, answers: usize, efficient: bool) -> Walk {
             RouteStep::Toward(next) => {
                 let reach = snaps.then(|| bench.controls.next_stride(bench.now + FRAME));
                 let end = route.stride_end(world, feet, next, reach);
-                bench.script.stride = RouteStride { end, snaps };
+                bench.script.stride = RouteStride {
+                    end,
+                    snaps,
+                    ..RouteStride::default()
+                };
                 let to = end.filter(|_| snaps).unwrap_or(next) - feet;
                 let yaw = to.x.atan2(to.z);
                 bench.script.guides = Some(eq_client_core::world_heading(yaw));

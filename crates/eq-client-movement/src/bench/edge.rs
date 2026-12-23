@@ -6,13 +6,13 @@ use crate::{Act, InstalledClient, RouteStride, Vec3};
 use eq_client_assets::regions::ZoneRegions;
 use eq_client_core::StepCommand;
 use eq_client_core::movement::{
-    AirborneController, CollisionWorld, Ledges, Route, RouteStep,
+    AirborneController, CollisionWorld, Leap, Ledges, Route, RouteStep,
     navmesh::{MeshNavigator, NavMesh, Settings},
 };
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
-const FRAME: Duration = Duration::from_micros(16_667);
+pub(super) const FRAME: Duration = Duration::from_micros(16_667);
 
 /// A floor 40 wide at `y`, from `a` to `b` along `x`.
 fn floor(y: f32, a: f32, b: f32) -> [[[f32; 3]; 3]; 2] {
@@ -74,15 +74,27 @@ pub(super) fn routed(
     goal: Vec3,
 ) -> Result<Vec3, String> {
     let bench = Bench::new(world, start + Vec3::Y * 3.0, 0.0);
-    followed(bench, mesh, goal, |_, _| ())
+    let scene = bench.collision.clone();
+    followed(
+        bench,
+        (mesh, &scene),
+        goal,
+        FRAME,
+        std::convert::identity,
+        |_, _| (),
+    )
 }
 
-/// The same for the player of `bench`, whose frames `each` sees first, with
-/// where the feet are.
+/// The same for the player of `bench`, by frames of `length`: the route is
+/// planned and led in `scene`, and jumps by what `leap` makes of the player's.
+/// Before each step `each` sees it, with where the feet are; the script has
+/// looked by then, as before the client takes the session's news.
 pub(super) fn followed(
     mut bench: Bench,
-    mesh: NavMesh,
+    (mesh, scene): (NavMesh, &CollisionWorld),
     goal: Vec3,
+    length: Duration,
+    leap: impl FnOnce(Leap) -> Leap,
     mut each: impl FnMut(&mut Bench, Vec3),
 ) -> Result<Vec3, String> {
     let client = InstalledClient::Titanium;
@@ -93,7 +105,10 @@ pub(super) fn followed(
     bench.script.drops = Some((Arc::default(), false));
     let (seen, body) = (&bench.online.world, &bench.body);
     let ledges = Ledges {
-        leap: bench.controls.leap(client, seen, body),
+        leap: bench
+            .controls
+            .leap(client, seen, body, bench.collision.body_sphere())
+            .map(leap),
         ..crate::ledges(client, seen, body, Ledges::default().down)
     };
     let mut route = Route::new(start, goal, 2.0, bench.body.height)
@@ -103,8 +118,8 @@ pub(super) fn followed(
     let mut now = Duration::ZERO;
     for _ in 0..4_000 {
         let feet = bench.origin() - Vec3::Y * 3.0;
-        each(&mut bench, feet);
-        let world = crate::body_model::route_world(client, &bench.collision);
+        let world = crate::body_model::route_world(client, scene);
+        route.walks_as(bench.collision.body_sphere(), Vec::new());
         let airborne = bench.controls.vertical.airborne.as_ref();
         let falling = airborne.is_some_and(|flight| flight.peak().is_some());
         match route.next_with(&world, (feet, falling), goal, 4096, now) {
@@ -118,6 +133,7 @@ pub(super) fn followed(
                 bench.script.stride = RouteStride {
                     end: end.filter(|_| !falling),
                     snaps: false,
+                    over: route.leaps().filter(|_| !falling),
                 };
                 let jumps = route.leaps().filter(|_| !falling).map(|over| {
                     let (seen, way) = (&bench.online.world, (feet, over));
@@ -143,7 +159,8 @@ pub(super) fn followed(
             }
             other => return Err(format!("{other:?} at {feet}, {:?}", route.planned())),
         }
-        for sent in bench.frame(FRAME) {
+        each(&mut bench, feet);
+        for sent in bench.frame(length) {
             if let Some(request) = moved(sent.clone()) {
                 bench.accept(&request);
             } else if let Some(turned) = stepped(sent)
@@ -155,7 +172,7 @@ pub(super) fn followed(
         if let Some((_, _, why)) = bench.controls.sample.script_drop_refused {
             return Err(format!("{why} at {feet}"));
         }
-        now += FRAME;
+        now += length;
     }
     Err("still on the way".into())
 }

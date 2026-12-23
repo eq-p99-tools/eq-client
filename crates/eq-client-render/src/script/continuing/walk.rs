@@ -126,6 +126,8 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 | Step::WalkPlace { range, .. } => *range,
                 _ => unreachable!(),
             };
+            let shape = observed.14.9.single().ok();
+            let shape = shape.and_then(|shape| body_sphere(*shape, client, &*online));
             match walking::prepare(
                 script,
                 step,
@@ -136,7 +138,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 observed.6.as_deref(),
                 observed.14.7.as_deref(),
                 observed.3.vertical.airborne.is_some(),
-                observed.3.leap(client, online.world(), &body),
+                observed.3.leap(client, online.world(), &body, shape),
                 walking::swims(&*online, &observed.3, observed.7.as_deref()),
                 range,
             ) {
@@ -245,15 +247,9 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 route.refresh_passages(world, feet, goal, |id| route_door(&*online, id));
             }
             route.lifts_leaving(leaving_lifts(&*online));
-            route.walks_as(
-                observed
-                    .14
-                    .9
-                    .single()
-                    .ok()
-                    .and_then(|body| body_sphere(*body, client, &*online)),
-                shut_doors(&*online),
-            );
+            let shape = observed.14.9.single().ok();
+            let shape = shape.and_then(|shape| body_sphere(*shape, client, &*online));
+            route.walks_as(shape, shut_doors(&*online));
             let speed = observed.3.speeds().units_per_second;
             route.bridges_rising(rising_bridges(world, &*online, speed, real.now()));
             let searching = route.is_searching();
@@ -549,14 +545,15 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                             route.stride_end(world, feet, next, reach)
                         })
                         .flatten();
-                    script.stride = eq_client_movement::RouteStride { end, snaps };
+                    let over = route.leaps().filter(|_| !falling);
+                    script.stride = eq_client_movement::RouteStride { end, snaps, over };
                     // Snapped, the stride heads for its own end, past the corner.
                     let to = end.filter(|_| snaps).unwrap_or(next) - feet;
                     let heading = eq_client_core::world_heading(to.x.atan2(to.z));
                     script.guidance = Some(heading);
                     script.stroke = stroke;
                     // A running jump, once it is sure to end over there.
-                    let leaps = route.leaps().filter(|_| !falling).map(|over| {
+                    let leaps = over.map(|over| {
                         controls.leaps_to(
                             client,
                             online.world(),

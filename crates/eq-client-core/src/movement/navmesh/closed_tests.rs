@@ -114,6 +114,27 @@ fn an_opening_the_mesh_misses_is_found_from_beside_the_goal() {
 }
 
 #[test]
+fn the_grid_looks_for_the_goal_itself_once_the_way_beside_it_is_barred() {
+    let known = [ground(), pen(0.0)].concat();
+    // The mesh misses the pen's opening, and a bay of walls round the start that
+    // opens the other way too: more than a leg finds its way round.
+    let bay = [
+        block(Vec3::new(20.0, 0.0, -70.0), Vec3::new(22.0, 12.0, 70.0)),
+        block(Vec3::new(-84.0, 0.0, -72.0), Vec3::new(22.0, 12.0, -70.0)),
+        block(Vec3::new(-84.0, 0.0, 70.0), Vec3::new(22.0, 12.0, 72.0)),
+    ];
+    let (there, end, fallback, _) = walk_to(
+        &known,
+        [ground(), pen(10.0), bay.concat()].concat(),
+        (PEN, 2.0),
+        Ledges::off(4.0),
+    );
+    assert!(fallback.is_some());
+    assert!(there, "{end:?}");
+    assert!(end.distance(PEN) <= 2.0, "{end:?}");
+}
+
+#[test]
 fn a_goal_with_no_place_near_it_is_left_to_the_grid() {
     let far = Vec3::new(160.0, 0.0, 0.0);
     let isle = block(
@@ -147,4 +168,28 @@ fn nobody_jumps_a_gap_to_a_place_that_is_not_the_goal() {
     assert!(!there);
     assert_eq!(fallback, Some(Fallback::OtherIsland));
     assert!((-6.0..=0.0).contains(&end.x), "{end:?}");
+}
+
+#[test]
+fn nobody_jumps_to_that_place_either_where_the_way_to_it_is_barred() {
+    // Two floors with a gap between them and a way round, which a wall bars
+    // that the mesh misses; the goal is a block on the far one, too high to get
+    // onto.
+    let known = [
+        row(&[(-60.0, 0.0, 0.0), (10.0, 40.0, 0.0)]),
+        block(Vec3::new(-20.0, -35.0, 12.0), Vec3::new(40.0, 0.0, 30.0)),
+        block(Vec3::new(20.0, -5.0, -8.0), Vec3::new(28.0, 12.0, 0.0)),
+    ]
+    .concat();
+    let wall = block(Vec3::new(4.0, 0.0, 12.0), Vec3::new(6.0, 12.0, 30.0));
+    let world = [known.clone(), wall].concat();
+    let ledges = Ledges {
+        leap: jump(),
+        ..Ledges::off(4.0)
+    };
+    let top = Vec3::new(24.0, 12.0, -4.0);
+    let (there, end, ..) = walk_to(&known, known.clone(), (top, 2.0), ledges);
+    assert!(!there && end.x > 10.0, "{end:?}");
+    let (there, end, ..) = walk_to(&known, world, (top, 2.0), ledges);
+    assert!(!there && end.x < 6.0, "{end:?}");
 }

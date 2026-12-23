@@ -2,11 +2,13 @@
 
 use super::{
     Bench,
-    edge::{followed, mapped},
+    edge::{FRAME, followed, mapped},
     rest::with_body,
 };
 use crate::Vec3;
-use eq_client_core::movement::CollisionWorld;
+use eq_client_assets::ui::InstalledClient;
+use eq_client_core::movement::{BodySphere, CollisionWorld, Leap, RunSpeedMultiplier};
+use std::time::Duration;
 
 /// How fast an unhurried player runs, in units a second.
 const RUN: f32 = 29.6;
@@ -25,12 +27,12 @@ fn gap(wide: f32, high: f32) -> Triangles {
     let wall = |x: f32, top: f32, out: f32| {
         [
             [
-                [x, -30.0, -20.0 * out],
-                [x, -30.0, 20.0 * out],
+                [x, -5.0, -20.0 * out],
+                [x, -5.0, 20.0 * out],
                 [x, top, 20.0 * out],
             ],
             [
-                [x, -30.0, -20.0 * out],
+                [x, -5.0, -20.0 * out],
                 [x, top, 20.0 * out],
                 [x, top, -20.0 * out],
             ],
@@ -38,9 +40,33 @@ fn gap(wide: f32, high: f32) -> Triangles {
     };
     let floors = [floor(0.0, -40.0, 0.0), floor(high, wide, wide + 40.0)];
     let mut ground = floors.concat();
-    ground.extend(floor(-30.0, 0.0, wide));
+    ground.extend(floor(-5.0, 0.0, wide));
     ground.extend(wall(0.0, 0.0, -1.0));
     ground.extend(wall(wide, high, 1.0));
+    ground
+}
+
+/// [`gap`] with a wall along its near floor at z `beside`, over which the far
+/// floor is only 3.5 wide, so that a jump has to set out close to the wall.
+fn beside_a_wall(wide: f32, beside: f32) -> Triangles {
+    let near = |corner: [f32; 3]| [corner[0], corner[1], corner[2].max(beside)];
+    let far = |corner: [f32; 3]| [corner[0], corner[1], corner[2].clamp(beside, beside + 3.5)];
+    let across = |face: &[[f32; 3]; 3]| face.iter().all(|corner| corner[0] >= wide);
+    let mut ground: Triangles = gap(wide, 0.0)
+        .iter()
+        .map(|face| face.map(|at| if across(face) { far(at) } else { near(at) }))
+        .collect();
+    let (back, brink) = (-40.0, 0.0);
+    ground.push([
+        [back, -5.0, beside],
+        [brink, -5.0, beside],
+        [brink, 12.0, beside],
+    ]);
+    ground.push([
+        [back, -5.0, beside],
+        [brink, 12.0, beside],
+        [back, 12.0, beside],
+    ]);
     ground
 }
 
@@ -54,12 +80,36 @@ fn over(
 ) -> (Result<Vec3, String>, f32) {
     let ground = gap(wide, high);
     let world = with_body(CollisionWorld::new(ground.clone()).unwrap());
-    let map = mapped(&ground, &world);
+    let places = (start, end);
+    walk(
+        (&ground, world),
+        (wide, high),
+        places,
+        (speed, slowed),
+        Leap::over_any_gap,
+    )
+}
+
+/// The scene as the route has it: with the body told apart.
+fn scene(world: &CollisionWorld) -> CollisionWorld {
+    world.clone().with_body_sphere(None)
+}
+
+/// The same over this `ground`, in this `world` of it, by a player whose jumps
+/// are what `leap` makes of theirs.
+fn walk(
+    (ground, world): (&Triangles, CollisionWorld),
+    (wide, high): (f32, f32),
+    (start, end): (f32, f32),
+    (speed, slowed): (f32, Option<f32>),
+    leap: fn(Leap) -> Leap,
+) -> (Result<Vec3, String>, f32) {
+    let map = (mapped(ground, &world), &scene(&world));
     let mut bench = Bench::new(world, Vec3::new(-25.0, 3.0, start), 0.0);
     bench.controls.granted.speed = Some(speed);
     let mut lowest = 0.0_f32;
     let goal = Vec3::new(wide + 25.0, high, end);
-    let ends = followed(bench, map, goal, |bench, feet| {
+    let ends = followed(bench, map, goal, FRAME, leap, |bench, feet| {
         lowest = lowest.min(feet.y);
         if slowed.is_some_and(|at| feet.x > at) {
             bench.controls.granted.speed = Some(speed / 4.0);
@@ -88,6 +138,116 @@ fn a_routed_walk_jumps_a_gap_and_goes_on() {
             );
         }
     }
+}
+
+#[test]
+fn a_jump_beside_a_wall_sets_out_where_the_body_fits() {
+    // A Barbarian's, a good deal wider than the walker the map is made for.
+    let sphere = BodySphere::new(2.08, 3.0, 1.9);
+    let mirrored = |[a, b, c]: [[f32; 3]; 3]| [a, c, b].map(|[x, y, z]| [x, y, -z]);
+    for beside in (0..12_u8).map(|n| -8.0 + f32::from(n) * 0.25) {
+        let left = beside_a_wall(12.0, beside);
+        let right: Triangles = left.iter().copied().map(mirrored).collect();
+        for (ground, side) in [(left, 1.0), (right, -1.0)] {
+            let world = with_body(CollisionWorld::new(ground.clone()).unwrap());
+            let world = world.with_body_sphere(sphere);
+            let places = (4.0 * side, (beside + 1.5) * side);
+            let (end, lowest) = walk(
+                (&ground, world),
+                (12.0, 0.0),
+                places,
+                (RUN, None),
+                Leap::over_any_gap,
+            );
+            let end = end.unwrap_or_else(|why| panic!("{beside} to {side}: {why}"));
+            assert!(end.y.abs() < 0.1 && lowest > -2.0, "{end}, {lowest}");
+        }
+    }
+}
+
+/// The lowest the feet of a walk over a gap `wide` get, by frames `length` ms
+/// long: from the brink on, `late` frames after it comes near, the player goes
+/// at `slowed` of their speed.
+fn lowest(wide: f32, start: f32, length: u64, (late, slowed): (u32, f32)) -> f32 {
+    let ground = gap(wide, 0.0);
+    let world = with_body(CollisionWorld::new(ground.clone()).unwrap());
+    let map = (mapped(&ground, &world), &scene(&world));
+    let mut bench = Bench::new(world, Vec3::new(-14.0, 3.0, start), 0.0);
+    bench.controls.granted.speed = Some(RUN);
+    let (mut lowest, mut near) = (0.0_f32, 0);
+    let goal = Vec3::new(wide + 12.0, 0.0, -start);
+    let _ = followed(
+        bench,
+        map,
+        goal,
+        Duration::from_millis(length),
+        Leap::over_any_gap,
+        |bench, feet| {
+            lowest = lowest.min(feet.y);
+            near += u32::from(feet.x > -2.0);
+            if near > late && feet.y > -0.1 && feet.x < 0.0 {
+                bench.controls.granted.speed = Some(RUN * slowed);
+            }
+        },
+    );
+    lowest
+}
+
+#[test]
+fn a_jump_the_step_would_miss_is_not_taken() {
+    // The script looks a frame before the step here, by when the sample has
+    // grown longer.
+    for length in [4, 7, 16, 25, 33, 55, 70, 90] {
+        for start in [-6.0, -2.6, 0.8, 4.2] {
+            for wide in [8.0, 12.0] {
+                let low = lowest(wide, start, length, (u32::MAX, 1.0));
+                assert!(low > -2.0, "{length} ms, {wide} from {start}: {low}");
+            }
+        }
+    }
+    // Slowed after the look, in the very frame of the step or near it.
+    for late in 0..15 {
+        let low = lowest(12.0, 3.0, 16, (late, 0.75));
+        assert!(low > -2.0, "after {late} frames: {low}");
+    }
+}
+
+#[test]
+fn nobody_jumps_a_gap_they_would_take_harm_in() {
+    let deep = |[x, y, z]: [f32; 3]| [x, if y < -4.0 { -30.0 } else { y }, z];
+    let ground: Triangles = gap(8.0, 0.0).iter().map(|face| face.map(deep)).collect();
+    let world = with_body(CollisionWorld::new(ground.clone()).unwrap());
+    let over = |leap: fn(Leap) -> Leap| {
+        let ground = (&ground, world.clone());
+        walk(ground, (8.0, 0.0), (0.0, 0.0), (RUN, None), leap)
+    };
+    let (end, lowest) = over(std::convert::identity);
+    assert!(end.is_err() && lowest > -0.1, "{end:?} {lowest}");
+    let (end, _) = over(Leap::over_any_gap);
+    end.unwrap();
+}
+
+#[test]
+fn run_a_little_faster_carries_a_walker_no_further() {
+    let mut bench = Bench::new(
+        with_body(CollisionWorld::new(gap(12.0, 0.0)).unwrap()),
+        Vec3::new(-14.0, 3.0, 0.0),
+        0.0,
+    );
+    bench.controls.granted.speed = Some(RUN);
+    bench.controls.granted.walk_speed = Some(RUN / 1.4);
+    let mut run = |walking, faster| {
+        bench.controls.choices.walking = walking;
+        bench.controls.choices.movement_options.run_speed_multiplier = faster;
+        let (seen, body) = (&bench.online.world, &bench.body);
+        let leap = bench
+            .controls
+            .leap(InstalledClient::Titanium, seen, body, None);
+        leap.unwrap().run()
+    };
+    let (plain, most) = (RunSpeedMultiplier::default(), RunSpeedMultiplier::MAX);
+    assert!(run(false, most) > run(false, plain) * 1.1);
+    assert!((run(true, most) - run(true, plain)).abs() < 1e-4);
 }
 
 #[test]

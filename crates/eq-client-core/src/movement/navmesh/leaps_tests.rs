@@ -45,15 +45,17 @@ pub(super) fn row(floors: &[(f32, f32, f32)]) -> Triangles {
     ground
 }
 
-/// A jump 5 up at its highest that comes down 12 away at the height it began.
+/// A jump 5 up at its highest that comes down 12 away at the height it began,
+/// for a walker who takes any gap.
 pub(super) fn jump() -> Option<Leap> {
-    Leap::new(
+    let leap = Leap::new(
         1.5,
         std::array::from_fn(|point| {
             let along = f32::from(u8::try_from(point).unwrap()) + 1.0;
             (along, 5.0 - (along - 6.0).powi(2) * 5.0 / 36.0)
         }),
-    )
+    );
+    leap.map(Leap::over_any_gap)
 }
 
 /// How many gaps the way jumps from x -20 to `goal` over `ground`, for one who
@@ -156,6 +158,47 @@ fn no_gap_is_jumped_that_a_way_leads_round() {
     }
     let goal = Vec3::new(20.0, 0.0, 0.0);
     assert_eq!(over(&ground, goal, jump()), Some(0));
+}
+
+/// Steps up out of the gap from x 0 to 9, beside the floor before it.
+fn steps() -> Triangles {
+    let step = |n: u8| {
+        let n = f32::from(n);
+        let (x, y) = (6.0 - 2.0 * n, PIT + 1.5 * n);
+        block(Vec3::new(x, PIT, 12.0), Vec3::new(x + 2.0, y, 16.0))
+    };
+    let landing = block(Vec3::new(-2.0, PIT - 5.0, 12.0), Vec3::new(9.0, PIT, 16.0));
+    (1..=20).flat_map(step).chain(landing).collect()
+}
+
+#[test]
+fn a_gap_nothing_leads_out_of_is_jumped_only_by_who_takes_any() {
+    let closed = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]);
+    let open = [closed.clone(), steps()].concat();
+    let goal = Vec3::new(20.0, 0.0, 0.0);
+    let careful = jump().map(|leap| leap.over_gaps(-PIT + 1.0));
+    assert_eq!(over(&open, goal, careful), Some(1));
+    assert_eq!(over(&closed, goal, careful), None);
+    assert_eq!(over(&closed, goal, jump()), Some(1));
+}
+
+#[test]
+fn no_gap_is_jumped_that_is_too_deep_to_fall_into() {
+    let ground = [row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]), steps()].concat();
+    let goal = Vec3::new(20.0, 0.0, 0.0);
+    for (down, jumped) in [(-PIT + 1.0, Some(1)), (-PIT - 1.0, None)] {
+        let leap = jump().map(|leap| leap.over_gaps(down));
+        assert_eq!(over(&ground, goal, leap), jumped, "{down}");
+        // Water takes the fall however deep it is.
+        let pool = (
+            Vec3::new(0.0, PIT, -12.0),
+            Vec3::new(9.0, PIT + 4.0, 12.0),
+            Liquid::Water,
+        );
+        let world = CollisionWorld::new(ground.clone()).unwrap();
+        let world = world.with_liquids(Boxes(vec![pool]));
+        assert_eq!(jumps(&ground, &world, goal, leap), Some(1), "{down}");
+    }
 }
 
 #[test]

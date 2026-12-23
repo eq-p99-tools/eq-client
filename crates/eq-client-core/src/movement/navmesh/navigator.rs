@@ -19,7 +19,7 @@ use crate::movement::{
     Passage, PathProgress, PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
 };
 use glam::{Vec2, Vec3};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -613,9 +613,7 @@ impl MeshSearch {
         while jumps && self.gaps < MOST_GAPS {
             self.gaps += 1;
             let known = reached.take().or_else(|| self.reached(world));
-            let (ledges, height) = (self.request.ledges, self.request.low_height());
-            let leaps =
-                known.map(|known| super::leaps::links(&self.mesh, world, ledges, height, &known));
+            let leaps = known.map(|known| self.jumps(world, &known));
             let Some(leaps) = leaps.filter(|leaps| !leaps.is_empty()) else {
                 break;
             };
@@ -628,6 +626,31 @@ impl MeshSearch {
             return stage;
         }
         self.fall_back(why)
+    }
+
+    /// The jumps over gaps from the polygons `known`.
+    fn jumps(&self, world: &CollisionWorld, known: &[bool]) -> Vec<GroundLink> {
+        let (mesh, ledges) = (&*self.mesh, self.request.ledges);
+        let height = self.request.low_height();
+        let island = |polygon| mesh.island_of(polygon);
+        let back: HashSet<u32> = (0..)
+            .zip(known)
+            .filter(|(_, known)| **known)
+            .map(|(polygon, _)| island(polygon))
+            .collect();
+        let over = std::cell::OnceCell::new();
+        let tried = std::cell::RefCell::new(HashMap::new());
+        let leads_out = |polygon: u32, to: u32| {
+            let (from, to) = (island(polygon), island(to));
+            *tried.borrow_mut().entry((from, to)).or_insert_with(|| {
+                let over = over.get_or_init(|| self.over(&self.links(world, &self.request.doors)));
+                let (out, _) = mesh.spread(Some(from), ledges, over, self.shores.as_deref());
+                (0..)
+                    .zip(out)
+                    .any(|(at, out)| out && (at == to || back.contains(&at)))
+            })
+        };
+        super::leaps::links(mesh, world, ledges, height, known, &leads_out)
     }
 
     /// The search to the place nearest a goal that no way leads to, such as the

@@ -693,8 +693,8 @@ impl Route {
             {
                 request.doors.clone_from(&self.doors);
             } else if self.search.is_some()
-                || self.partial
                 || self.unreachable
+                || self.partial && added.iter().any(|&door| world.is_bridge(door))
                 || self.passes_new_doors(world, &added, feet, goal)
             {
                 self.replan(feet, goal);
@@ -703,7 +703,9 @@ impl Route {
     }
 
     /// A completed route only needs a new search if a newly loaded door can
-    /// obstruct one of its remaining legs, including the final approach.
+    /// obstruct one of its remaining legs, including the final approach of one
+    /// that gets to its goal. Nor does a door open a way that wasn't there
+    /// before it, unless it is a drawbridge.
     fn passes_new_doors(
         &self,
         world: &CollisionWorld,
@@ -712,7 +714,8 @@ impl Route {
         goal: Vec3,
     ) -> bool {
         let legs = self.waypoints.iter().copied().zip(self.crossings.iter());
-        for (to, passage) in legs.chain([(goal, &None)]) {
+        let last = (!self.partial).then_some((goal, &None));
+        for (to, passage) in legs.chain(last) {
             if passage.is_some_and(Passage::whole) {
                 from = to;
                 continue;
@@ -1672,7 +1675,7 @@ impl Route {
     /// turns there: the corner itself, since a sample can be longer than the
     /// way to it, and one that ends beyond has the walker turn too far and
     /// come back. None where the way doesn't turn on foot there, as at a pad,
-    /// in the water, up an edge or in mid-air, or leads on past the goal.
+    /// into open water, up an edge or in mid-air, or leads on past the goal.
     ///
     /// With `reach`, how far the stride can go, a walker who faces any way at
     /// once goes on past the corner in the same stride. It then ends that far
@@ -1697,10 +1700,17 @@ impl Route {
         let first = self.crossings.front();
         let off = first == Some(&Some(Passage::Ladder)) && self.crossings.get(1) != first;
         let turns = match self.crossings.get(1) {
+            // Into the water a stride goes on past the edge, where that is
+            // water: a quay's corner can have a wall there.
+            Some(Some(Passage::Swim)) => {
+                let past = feet + (toward - feet).with_y(0.0).normalize_or_zero() * STRIDE_PROBE;
+                flat(toward - feet) < STRIDE_PROBE && !world.falls_afloat(past, self.height)
+            }
             Some(next) => next.is_none_or(|next| {
                 matches!(next, Passage::Door(_) | Passage::Ladder | Passage::Leap)
             }),
-            None => self.done_within.is_some() && !self.partial,
+            // A way that ends short of its goal ends right there.
+            None => self.partial || self.done_within.is_some(),
         };
         if self.waypoints.front() != Some(&toward)
             || !(off || first.is_some_and(on_foot))

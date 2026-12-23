@@ -269,6 +269,14 @@ pub(super) fn prepare(
         } else {
             eq_client_movement::harmless_drop(client, online.world())
         };
+        // With leave to take harm, whatever gap it may fall into.
+        let leap = leap.map(|leap| {
+            if script.allow_drops {
+                leap.over_any_gap()
+            } else {
+                leap
+            }
+        });
         Ledges {
             leap,
             ..eq_client_movement::ledges(client, online.world(), &body, down)

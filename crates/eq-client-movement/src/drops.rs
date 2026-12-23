@@ -248,9 +248,6 @@ pub fn leap(
     (from, to): (Vec3, Vec3),
     (stride, seconds, factor): (Vec3, f32, f32),
 ) -> bool {
-    /// How far from where it was to land a jump may end, for the route to take
-    /// it as over.
-    const ABOUT: f32 = 4.0;
     let walking = motion::carrier_walking_world(collision, client, body.feet_offset, false, false);
     let collision = walking.as_ref().unwrap_or(collision);
     let mut physics = physics(collision, world, client, &body, from);
@@ -263,7 +260,22 @@ pub fn leap(
         jump: Some(seconds),
         physics,
     };
-    forecast(collision, world, client, None, probe, false)
+    lands(collision, world, client, None, probe, to)
+}
+
+/// Whether this input sets the body down unhurt on the floor about `to`.
+pub(crate) fn lands(
+    collision: &CollisionWorld,
+    world: &ClientWorld,
+    client: InstalledClient,
+    previous: Option<&AirborneController>,
+    probe: Probe,
+    to: Vec3,
+) -> bool {
+    /// How far from where it was to land a jump may end, for the route to take
+    /// it as over.
+    const ABOUT: f32 = 4.0;
+    forecast(collision, world, client, previous, probe, false)
         .ok()
         .and_then(|forecast| forecast.landing)
         .is_some_and(|landing| {
@@ -273,8 +285,9 @@ pub fn leap(
 }
 
 /// The running jump of the player's body at `speed`, from a stand: flown off
-/// the brink of a floor over nothing, with `factor` as for [`leap`]. None for
-/// one who can't jump so.
+/// the brink of a floor over nothing, with `factor` as for [`leap`]. It goes over
+/// gaps they can bear to fall into (`bearable_fall`). None for one who can't
+/// jump so.
 #[must_use]
 pub fn flight(
     world: &ClientWorld,
@@ -321,7 +334,9 @@ pub fn flight(
         let at = slice(point == 0);
         (at.x - run, at.y)
     });
-    Leap::new(run, arc)
+    // Who misses falls from the height of the jump.
+    let leap = Leap::new(run, arc)?;
+    Some(leap.over_gaps(motion::bearable_fall(client, world) - leap.rise()))
 }
 
 #[cfg(test)]

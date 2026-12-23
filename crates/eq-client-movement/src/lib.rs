@@ -1755,25 +1755,31 @@ impl Controls {
 
     /// How fast the player goes forward, in units a second.
     fn pace(&self) -> f32 {
-        let walks = self.granted.walk_speed.filter(|_| self.choices.walking);
-        walks.or(self.granted.speed).unwrap_or(0.0)
-            * self.choices.movement_options.run_speed_multiplier.factor()
+        if self.choices.walking {
+            // The option for a faster run leaves a walk as it is.
+            return self.granted.walk_speed.unwrap_or(0.0);
+        }
+        self.run_speed()
     }
 
     /// How far a running jump carries the player over a gap, at their own
-    /// speed; None for one it carries nowhere.
+    /// speed and with this body, if it is known; None for one it carries
+    /// nowhere.
     pub fn leap(
         &self,
         client: InstalledClient,
         world: &ClientWorld,
         body: &PlayerBody,
+        sphere: Option<eq_client_core::movement::BodySphere>,
     ) -> Option<eq_client_core::movement::Leap> {
         drops::flight(world, client, body, self.pace(), self.granted.jump_factor)
+            .map(|leap| leap.with_body(sphere))
     }
 
     /// Whether a jump pressed for `now` at `from`, the way the player faces,
     /// ends unhurt on the floor about `to`: told by their own body's flight at
-    /// the speed they go.
+    /// the speed they go. The step looks once more, at the very sample that
+    /// takes the jump ([`RouteStride::over`]).
     pub fn leaps_to(
         &self,
         client: InstalledClient,
@@ -1783,6 +1789,11 @@ impl Controls {
         (from, to): (Vec3, Vec3),
         now: Instant,
     ) -> bool {
+        // Pressed before the session takes one, it would wait for a later one.
+        let due = self.next_elapsed(now) >= JUMP_CYCLE_DURATION;
+        if !due || self.sample.pending.is_some() {
+            return false;
+        }
         let Some(heading) = self
             .guided_heading()
             .or_else(|| world.player().map(|player| player.position.heading))
@@ -2834,6 +2845,10 @@ pub struct RouteStride {
     pub end: Option<Vec3>,
     /// The walk faces each new way at once ([`snaps_to_route`]).
     pub snaps: bool,
+    /// Where on the far side of a gap the walk is to come down, for one that
+    /// stands at its brink ([`eq_client_core::movement::Route::leaps`]): it
+    /// goes on by a jump that ends there, or not at all.
+    pub over: Option<Vec3>,
 }
 
 /// Whether a walk along a route faces each new way at once and takes corners
@@ -3709,10 +3724,26 @@ fn speed_cost(falls: &ClientFalls, impact_speed: f32, world: &ClientWorld) -> Op
 /// unknown, only as far as hurts nobody.
 #[must_use]
 pub fn harmless_drop(client: InstalledClient, world: &ClientWorld) -> f32 {
-    let most = eq_client_core::movement::HARMLESS_DROP;
-    client.falls().map_or(most, |falls| {
+    fall_costing(client, world, eq_client_core::movement::HARMLESS_DROP, 0)
+}
+
+/// How far the player may fall over a gap they jump, for one who misses: as far
+/// as costs them at most a tenth of the health they have now.
+fn bearable_fall(client: InstalledClient, world: &ClientWorld) -> f32 {
+    /// The part of their health it may cost: one in so many.
+    const SHARE: u32 = 10;
+    /// No fall deeper than this is looked at.
+    const DEEPEST: f32 = 200.0;
+    let health = world.hit_points().map_or(0, |(now, _)| now);
+    fall_costing(client, world, DEEPEST, health / SHARE)
+}
+
+/// How far the player may fall, up to `most`, for no more than `damage`.
+fn fall_costing(client: InstalledClient, world: &ClientWorld, most: f32, damage: u32) -> f32 {
+    let known = most.min(eq_client_core::movement::HARMLESS_DROP);
+    client.falls().map_or(known, |falls| {
         physics(client, world.zone_gravity()).harmless_fall(most, |speed| {
-            speed_cost(&falls, speed, world).is_some_and(|cost| cost.damage == 0)
+            speed_cost(&falls, speed, world).is_some_and(|cost| cost.damage <= damage)
         })
     })
 }
