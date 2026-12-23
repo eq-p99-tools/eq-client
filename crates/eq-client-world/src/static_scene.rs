@@ -34,7 +34,7 @@ struct Terrain {
 pub struct StaticScene {
     bindings: ZoneTextures,
     lights: SceneLights,
-    levels: water::Levels,
+    sheets: water::Sheets,
     doors: doors::Models,
     terrain: Vec<Terrain>,
     /// Placed objects: merged ones stand at the origin.
@@ -64,7 +64,7 @@ impl StaticScene {
         let mut scene = Self {
             bindings,
             lights,
-            levels: water::Levels::of(&zone.primitives, &liquids),
+            sheets: water::Sheets::join(&mut zone.primitives, &zone.terrain_materials, &liquids),
             doors: doors::Models::default(),
             terrain: Vec::new(),
             objects: Vec::new(),
@@ -338,7 +338,7 @@ impl StaticScene {
             commands.spawn((SceneEntity, animation));
         }
         commands.insert_resource(self.lights);
-        commands.insert_resource(self.levels);
+        commands.insert_resource(self.sheets);
         commands.insert_resource(self.doors);
     }
 }

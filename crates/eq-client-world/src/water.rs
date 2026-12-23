@@ -18,7 +18,6 @@ use crate::underwater::UnderwaterView;
 use bevy::{
     asset::embedded_asset,
     core_pipeline::prepass::DepthPrepass,
-    ecs::system::SystemParam,
     pbr::{
         DistanceFog, ExtendedMaterial, FogFalloff, MaterialExtension, MaterialPlugin,
         ScreenSpaceTransmission,
@@ -31,6 +30,9 @@ use bevy::{
 use eq_client_assets::{ZonePrimitive, regions::Liquid, regions::ZoneRegions};
 use eq_client_core::qol::Fix;
 use std::collections::{HashMap, HashSet};
+
+mod sheets;
+pub use sheets::{DrawnLiquids, Sheets};
 
 /// A zone material wearing the water look.
 pub type WaterMaterial = ExtendedMaterial<StandardMaterial, WaterLook>;
@@ -135,78 +137,6 @@ impl WaterSurface {
             shown: None,
         }
     }
-}
-
-/// The heights a zone draws the tops of its liquids at.
-#[derive(Resource, Default)]
-pub struct Levels(Vec<f32>);
-
-impl Levels {
-    /// The heights of the primitives that `liquids` (from
-    /// [`surface_liquids`]) says are the top of one.
-    #[must_use]
-    pub fn of(primitives: &[ZonePrimitive], liquids: &[Option<Liquid>]) -> Self {
-        let mut levels: Vec<f32> = primitives
-            .iter()
-            .zip(liquids)
-            .filter(|(_, liquid)| liquid.is_some())
-            .flat_map(|(primitive, _)| level_triangles(primitive))
-            .map(|(_, centre)| centre.y)
-            .collect();
-        levels.sort_unstable_by(f32::total_cmp);
-        levels.dedup();
-        Self(levels)
-    }
-
-    /// The height nearest to `height`, if one is within [`REGION_SLACK`].
-    fn near(&self, height: f32) -> Option<f32> {
-        let above = self.0.partition_point(|level| *level < height);
-        let nearest = above.checked_sub(1).into_iter().chain([above]);
-        nearest
-            .filter_map(|index| self.0.get(index).copied())
-            .filter(|level| (level - height).abs() <= REGION_SLACK)
-            .min_by(|a, b| (a - height).abs().total_cmp(&(b - height).abs()))
-    }
-}
-
-/// Which side of the drawn water or lava a point is on, for what the camera
-/// shows.
-#[derive(SystemParam)]
-pub struct DrawnLiquids<'w> {
-    collision: Option<Res<'w, crate::scene_collision::Collision>>,
-    levels: Option<Res<'w, Levels>>,
-}
-
-impl DrawnLiquids<'_> {
-    /// The liquid a point is in, as the zone draws it.
-    #[must_use]
-    pub fn at(&self, point: Vec3) -> Option<eq_client_core::movement::Liquid> {
-        let world = self.collision.as_ref()?.0.as_ref()?;
-        drawn_liquid(|at| world.liquid_at(at), self.levels.as_deref(), point)
-    }
-}
-
-/// How far a zone's regions may put the top of a liquid from where the zone
-/// draws it. The zones looked at are up to 0.03 out.
-const REGION_SLACK: f32 = 0.1;
-
-/// The liquid at `point` by the zone's regions, with the top of the liquid
-/// where the zone draws it. Between the two heights, the regions would have
-/// the view above the surface while it is drawn over the camera, or below it
-/// while it is drawn under.
-fn drawn_liquid<L: Copy>(
-    regions: impl Fn(Vec3) -> Option<L>,
-    levels: Option<&Levels>,
-    point: Vec3,
-) -> Option<L> {
-    let below = regions(point - Vec3::Y * REGION_SLACK);
-    if below.is_some()
-        && regions(point + Vec3::Y * REGION_SLACK).is_none()
-        && let Some(level) = levels.and_then(|levels| levels.near(point.y))
-    {
-        return below.filter(|_| point.y < level);
-    }
-    regions(point)
 }
 
 /// Which kind of terrain a liquid's surface merges as, never 0 (ordinary
@@ -324,17 +254,24 @@ pub fn surface_liquids<S: std::hash::BuildHasher>(
 
 /// A primitive's level triangles: their normals and centres.
 fn level_triangles(primitive: &ZonePrimitive) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
-    primitive
-        .indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .filter_map(|triangle| {
-            let [a, b, c] = triangle.map(|index| primitive.positions.get(index as usize).copied());
-            let [a, b, c] = [Vec3::from(a?), Vec3::from(b?), Vec3::from(c?)];
-            let normal = (b - a).cross(c - a).normalize_or_zero();
-            (normal.y.abs() >= LEVEL).then_some((normal, (a + b + c) / 3.0))
-        })
+    level_corners(primitive).map(|(normal, [(_, a), (_, b), (_, c)])| (normal, (a + b + c) / 3.0))
+}
+
+/// The same triangles by their corners: each one's vertex and place.
+fn level_corners(
+    primitive: &ZonePrimitive,
+) -> impl Iterator<Item = (Vec3, [(usize, Vec3); 3])> + '_ {
+    let corner = |index: u32| {
+        let index = index as usize;
+        Some((index, Vec3::from(*primitive.positions.get(index)?)))
+    };
+    let triangles = primitive.indices.as_chunks::<3>().0;
+    triangles.iter().filter_map(move |&[a, b, c]| {
+        let corners = [corner(a)?, corner(b)?, corner(c)?];
+        let [a, b, c] = corners.map(|(_, at)| at);
+        let normal = (b - a).cross(c - a).normalize_or_zero();
+        (normal.y.abs() >= LEVEL).then_some((normal, corners))
+    })
 }
 
 #[allow(clippy::cast_possible_truncation)] // Zone heights are small.
@@ -1758,6 +1695,42 @@ pub(crate) mod tests {
         assert!(!app.world().entity(camera).contains::<Haze>());
     }
 
+    /// At night the ground and the surface fade to the haze and are then
+    /// graded down with the hour. The sky behind the far end of the ground
+    /// is drawn as graded, or it stands out there as a bright band. Where
+    /// the whole picture is graded afterwards, the sky is too.
+    #[test]
+    fn the_sky_behind_the_haze_is_as_dark_as_the_hour_makes_the_haze() {
+        use bevy::render::view::ColorGrading;
+        let (mut app, camera) = diver();
+        let mut night = ColorGrading::default();
+        night.global.exposure = -2.0;
+        night.global.post_saturation = 0.6;
+        app.world_mut().entity_mut(camera).insert(night.clone());
+        for _ in 0..3 {
+            app.update();
+        }
+        let parts = far_colours(&app, camera);
+        let haze = parts[0].1;
+        let dark = crate::sky::graded(
+            Vec3::from_array(haze.map(|channel| f32::from(channel) / 255.0)),
+            &night,
+        );
+        let dark = Color::srgb(dark.x, dark.y, dark.z)
+            .to_srgba()
+            .to_u8_array_no_alpha();
+        assert!(dark[2] < haze[2] / 2, "{dark:?} {haze:?}");
+        assert_eq!(
+            parts.map(|(_, colour)| colour),
+            [haze, haze, dark, haze],
+            "{parts:?}"
+        );
+        app.world_mut().entity_mut(camera).insert(bevy::camera::Hdr);
+        app.update();
+        let parts = far_colours(&app, camera);
+        assert_eq!(parts.map(|(_, colour)| colour), [haze; 4], "{parts:?}");
+    }
+
     /// A camera at rest under water keeps its own haze apart from the zone's
     /// fog when nothing writes the zone's afresh, as offline.
     #[test]
@@ -1773,40 +1746,6 @@ pub(crate) mod tests {
                 .is_some_and(|zone| same_fog(zone, &pale_fog(600.0)))
         );
         assert!(!same_fog(&haze.fog, &pale_fog(600.0)));
-    }
-
-    /// The regions of Rivervale, Runnyeye and Lavastorm end up to 0.03 above
-    /// or below the sheets those zones draw: the sheet decides which side
-    /// the view is on.
-    #[test]
-    fn the_drawn_sheet_is_the_top_of_a_liquid_whose_region_ends_near_it() {
-        let levels = Levels::of(
-            &[square(5.0, true), square(-12.0, true), square(40.0, true)],
-            &[Some(Liquid::Water), Some(Liquid::Water), None],
-        );
-        assert_eq!(levels.0, [-12.0, 5.0]);
-        let ends = |top: f32| move |at: Vec3| (at.y < top).then_some(());
-        for top in [-12.03, -12.0, -11.97] {
-            for (height, wet) in [
-                (-12.2, true),
-                (-12.05, true),
-                (-12.001, true),
-                (-11.999, false),
-                (-11.95, false),
-                (-11.8, false),
-            ] {
-                assert_eq!(
-                    drawn_liquid(ends(top), Some(&levels), Vec3::Y * height).is_some(),
-                    wet,
-                    "{top} {height}"
-                );
-            }
-        }
-        // Without a sheet near it, as at the side of a fall, the region says.
-        let at = Vec3::Y * 40.01;
-        assert!(drawn_liquid(ends(40.03), Some(&levels), at).is_some());
-        assert!(drawn_liquid(ends(39.98), Some(&levels), at).is_none());
-        assert!(drawn_liquid(ends(40.03), None, at).is_some());
     }
 
     #[test]

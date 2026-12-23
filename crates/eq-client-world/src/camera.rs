@@ -265,60 +265,50 @@ const CLOSE_NEAR: f32 = 0.1;
 const LEAST_NEAR: f32 = 0.001;
 
 /// The near plane's distance, `near` at most, that keeps the whole plane on
-/// the camera's side of any water or lava. A plane across the surface cuts
-/// the surface away in front of the camera, and what lies beyond shows there
-/// as if it were dry.
-fn near_plane<L: PartialEq>(
+/// the camera's side of any water or lava: `clear` gives the share of the way
+/// from the eye to a corner that is free of a drawn surface. A plane across
+/// the surface cuts it away in front of the camera, and what lies beyond
+/// shows there as if it were dry.
+fn near_plane(
     perspective: &PerspectiveProjection,
     view: &Transform,
     near: f32,
-    liquid_at: impl Fn(Vec3) -> Option<L>,
+    clear: impl Fn(Vec3, Vec3) -> f32,
 ) -> f32 {
-    /// Halvings that find the surface along a line to a corner.
-    const STEPS: u32 = 12;
-    let eye = view.translation;
-    let own = liquid_at(eye);
-    let same = |point: Vec3| liquid_at(point) == own;
+    /// A little short of the surface, which the plane would cut on touching.
+    const SHORT: f32 = 0.98;
     let tall = near * (perspective.fov / 2.0).tan();
     let wide = tall * perspective.aspect_ratio;
     let share = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-        .into_iter()
         .map(|(x, y)| {
             let corner = view.rotation * Vec3::new(x * wide, y * tall, -near);
-            if same(eye + corner) {
-                return 1.0;
-            }
-            let (mut this, mut other) = (0.0, 1.0);
-            for _ in 0..STEPS {
-                let middle = f32::midpoint(this, other);
-                if same(eye + corner * middle) {
-                    this = middle;
-                } else {
-                    other = middle;
-                }
-            }
-            this
+            clear(view.translation, corner)
         })
+        .into_iter()
         .fold(1.0, f32::min);
-    (near * share).max(LEAST_NEAR)
+    if share < 1.0 {
+        (near * share * SHORT).max(LEAST_NEAR)
+    } else {
+        near
+    }
 }
 
 /// Fits scene reach and leaves nearby surfaces visible in a close view and
 /// at the surface of a liquid.
-pub fn fit_view_projection<L: PartialEq>(
+pub fn fit_view_projection(
     projection: &mut Projection,
     radius: f32,
     clip: Option<f32>,
     close: bool,
     view: &Transform,
-    liquid_at: impl Fn(Vec3) -> Option<L>,
+    clear: impl Fn(Vec3, Vec3) -> f32,
 ) {
     if !fitted(projection, radius, clip) {
         fit_projection(projection, radius, clip);
     }
     if let Projection::Perspective(perspective) = projection {
         let near = if close { CLOSE_NEAR } else { NEAR };
-        perspective.near = near_plane(perspective, view, near, liquid_at);
+        perspective.near = near_plane(perspective, view, near, clear);
     }
 }
 
@@ -594,8 +584,13 @@ mod tests {
             pitch.to_radians(),
             0.0,
         ));
-        fit_view_projection(&mut projection, 35.0, None, close, &view, |at| {
-            (at.y < 0.0).then_some(())
+        fit_view_projection(&mut projection, 35.0, None, close, &view, |eye, reach| {
+            let end = eye.y + reach.y;
+            if (eye.y >= 0.0) == (end >= 0.0) {
+                1.0
+            } else {
+                eye.y / (eye.y - end)
+            }
         });
         let Projection::Perspective(view_of) = &projection else {
             panic!("a perspective view")

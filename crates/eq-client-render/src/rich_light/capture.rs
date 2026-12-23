@@ -276,7 +276,7 @@ fn capture() {
                     None,
                     false,
                     view,
-                    |at| liquids.at(at),
+                    |eye, reach| liquids.clear(eye, reach),
                 );
             }
         })
