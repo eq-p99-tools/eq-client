@@ -233,6 +233,9 @@ pub(crate) fn fill(
     mut lists: Query<(Entity, &mut SkillsList, Option<&Children>)>,
     mut looked: Local<Option<((u64, u64), ListFacts)>>,
 ) {
+    if lists.is_empty() {
+        return;
+    }
     let (caps, facts) = (facts.caps.as_deref(), facts.read());
     let world = online.world();
     // Nothing the list is made from has changed: the worn items aren't read.
@@ -255,7 +258,7 @@ pub(crate) fn fill(
             .as_ref()
             .map_or_else(Vec::new, |counting| counting.modifiers.clone()),
     };
-    // No list, or every existing list is current: no row allocation or sorting.
+    // Every list is current: no row allocation or sorting.
     if !messages.is_changed()
         && lists
             .iter()
