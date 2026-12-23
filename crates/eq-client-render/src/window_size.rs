@@ -346,6 +346,12 @@ mod tests {
     struct Folder(crate::profile_files::Scratch);
     impl Folder {
         fn start(&self, scale: f32, second: bool, cli: Option<(u32, u32)>) -> (App, Entity) {
+            let (mut app, entity) = self.opening(scale, second, cli);
+            app.update();
+            (app, entity)
+        }
+
+        fn opening(&self, scale: f32, second: bool, cli: Option<(u32, u32)>) -> (App, Entity) {
             let mut app = App::new();
             app.add_message::<WindowCreated>();
             app.insert_resource(crate::ViewerSettings(crate::ViewerConfig {
@@ -372,7 +378,6 @@ mod tests {
             let entity = app.world_mut().spawn((window, PrimaryWindow)).id();
             app.world_mut()
                 .write_message(WindowCreated { window: entity });
-            app.update();
             (app, entity)
         }
 
@@ -647,11 +652,30 @@ mod tests {
 
     #[test]
     fn leaving_fullscreen_maximizes_again_over_the_original_normal_bounds() {
-        use crate::window_mode::{self, Wanted};
-        use bevy::ecs::system::RunSystemOnce;
         let folder = Folder(crate::profile_files::Scratch::new());
         folder.save();
-        let (mut app, id) = folder.start(1.5, true, None);
+        let (app, id) = folder.start(1.5, true, None);
+        fullscreen_round_trip(&folder, app, id);
+    }
+
+    #[test]
+    fn an_already_maximized_first_desktop_report_preserves_the_restore_bounds() {
+        let folder = Folder(crate::profile_files::Scratch::new());
+        std::fs::write(folder.0.0.join(FILE), "1111 777 -1720 42 maximized\n").unwrap();
+        let (mut app, id) = folder.opening(1.5, true, None);
+        // Deliver creation, but report a desktop already maximized before
+        // PostUpdate has ever seen normal bounds.
+        app.world_mut().run_schedule(Update);
+        let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
+        assert_eq!(window.internal.take_maximize_request(), Some(true));
+        assert_eq!(window.position, WindowPosition::At(IVec2::new(-1720, 42)));
+        assert_eq!(window.resolution.physical_size(), UVec2::new(1111, 777));
+        fullscreen_round_trip(&folder, app, id);
+    }
+
+    fn fullscreen_round_trip(folder: &Folder, mut app: App, id: Entity) {
+        use crate::window_mode::{self, Wanted};
+        use bevy::ecs::system::RunSystemOnce;
         crate::clicks::testing::install(&mut app);
         app.init_resource::<window_mode::Windowed>();
         let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
