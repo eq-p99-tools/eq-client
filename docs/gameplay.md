@@ -101,6 +101,16 @@ is supported, a portcullis included; a lift, and a mechanism whose motion the
 client does not know, remain obstacles. A door request is not
 confirmation that the server unlocked or opened it.
 
+A walk on foot turns at the corners of its route. One movement sample is often
+longer than the way left to the next corner, so the sample is cut to end there.
+Running on past it would have the player turn too far and come back. The turn
+itself goes at the turn keys' pace, and the player stands while the way they
+face so far leads into something. With **Efficient Pathing** on, the player
+faces each new way at once and never stands to turn. A sample that would end at
+a gentle corner then goes on along the next leg instead, where the straight line
+there passes the corner within a unit and holds. Swims, pads, lifts and climbs
+keep their own rules.
+
 A walk to a zone line goes on into it and ends when the server takes the player
 on to the next zone. If it stands in the line and the server does not answer in
 15 seconds, or no way leads there, it stops with that reason. A walk that begins
