@@ -462,8 +462,9 @@ fn every_start_may_take_any_spot_and_tries_each_once() {
     assert_eq!(first, SPOTS);
 }
 
-#[test]
-fn between_hedges_every_creature_still_comes_from_outside() {
+/// A garden path this much to each side between two hedges, with a house
+/// across its end, and the ways to look along it in windows of three shapes.
+fn garden(half: f32) -> (CollisionWorld, Spot, [(f32, Clear); 3]) {
     let spot = Spot {
         zone: "",
         at: [0.0; 3],
@@ -471,27 +472,47 @@ fn between_hedges_every_creature_still_comes_from_outside() {
         pitch: 0.25,
         ..SPOTS[0]
     };
-    // A garden path between two hedges, with a house across its end.
     let along = track::direction(spot.bearing);
     let side = Vec3::new(along.z, 0.0, -along.x);
     let corner = |right: f32, deep: f32| {
         let at = side * right + along * deep;
         [at.x, at.z]
     };
-    for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
-        for half in [24.0, 30.0, 40.0] {
-            let mut garden = floor(300.0, |_, _| 0.0);
-            garden.extend(wall(corner(-half, -200.0), corner(-half, 200.0), 12.0));
-            garden.extend(wall(corner(half, -200.0), corner(half, 200.0), 12.0));
-            garden.extend(wall(corner(-half, 45.0), corner(half, 45.0), 40.0));
-            let ground = world(garden);
-            let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
-            let mut chase = Chase::new(&ground, &spot, 3, PEOPLE, clear).expect("room to run");
+    let mut garden = floor(300.0, |_, _| 0.0);
+    garden.extend(wall(corner(-half, -200.0), corner(-half, 200.0), 12.0));
+    garden.extend(wall(corner(half, -200.0), corner(half, 200.0), 12.0));
+    garden.extend(wall(corner(-half, 45.0), corner(half, 45.0), 40.0));
+    let windows =
+        [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)].map(|(wide, free)| {
+            (
+                wide,
+                Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4),
+            )
+        });
+    (world(garden), spot, windows)
+}
+
+const SPIDER: Size = Size {
+    across: 9.0,
+    ..PEOPLE
+};
+
+#[test]
+fn between_hedges_every_creature_still_comes_from_outside() {
+    for (half, size) in [
+        (24.0, PEOPLE),
+        (30.0, PEOPLE),
+        (40.0, PEOPLE),
+        (60.0, SPIDER),
+    ] {
+        let (ground, spot, windows) = garden(half);
+        for (wide, clear) in windows {
+            let mut chase = Chase::new(&ground, &spot, 3, size, clear).expect("room to run");
             let mut fell = 0;
             for turn in 0..9000 {
                 if chase.step(FRAME, &ground).over {
                     fell += 1;
-                    assert!(chase.next(&ground, turn, PEOPLE), "{wide} {half}: {fell}");
+                    assert!(chase.next(&ground, turn, size), "{wide} {half}: {fell}");
                     let at = drawn(&chase.step(0.0, &ground), wide)[2];
                     assert!(at.x.abs() > 1.0 || at.z < 0.0, "{wide} {half}: {at}");
                 }
@@ -499,6 +520,19 @@ fn between_hedges_every_creature_still_comes_from_outside() {
             assert!(fell > 5, "{wide} {half}: {fell}");
         }
     }
+}
+
+#[test]
+fn a_creature_too_wide_to_pass_beside_the_camera_leaves_the_last_one_lying() {
+    let (ground, spot, [.., (_, wide)]) = garden(24.0);
+    let mut chase = Chase::new(&ground, &spot, 3, PEOPLE, wide).unwrap();
+    while !chase.step(FRAME, &ground).over {}
+    let before = chase.step(0.0, &ground);
+    for seed in 0..20 {
+        assert!(!chase.next(&ground, seed, SPIDER));
+        assert_eq!(chase.step(0.0, &ground), before);
+    }
+    assert!(chase.next(&ground, 1, PEOPLE));
 }
 
 #[test]

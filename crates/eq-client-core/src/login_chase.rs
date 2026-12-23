@@ -287,36 +287,30 @@ impl Chase {
         }
     }
 
-    /// Brings in the next creature, from outside the window where the ground
-    /// lets it, and says whether it did. The hunter stays where they are.
+    /// Brings in the next creature from outside the window. The hunter stays
+    /// where they are. False where no way in is wide enough for it: the last
+    /// one then lies on.
     pub fn next(&mut self, ground: &CollisionWorld, seed: u64, size: Size) -> bool {
-        self.size = size;
-        self.blows = blows(seed);
-        self.look_again = 0.0;
         let bounds = Bounds {
             ground,
             stage: &self.stage,
             beyond: size.beyond(),
             hunter: Some(self.track.feet(self.hunter.at)),
         };
-        let (at, pace);
-        if let Some(start) = self.track.enter(&bounds, self.hunter.at, size.across()) {
-            self.hunter.at = track::STANDS;
-            self.phase = Phase::Comes;
-            (at, pace) = (start, FLEE);
-        } else {
-            // It stands on the stage then, as far off as there is a way to.
-            self.track.cut(self.hunter.at);
-            let far = self.hunter.at + 2.0 * FIRST;
-            self.phase = Phase::Runs(0.0);
-            (at, pace) = (self.track.extend(&bounds, far + LEAD).min(far), 0.0);
-        }
+        let Some(at) = self.track.enter(&bounds, self.hunter.at, size.across()) else {
+            return false;
+        };
+        self.size = size;
+        self.blows = blows(seed);
+        self.look_again = 0.0;
+        self.hunter.at = track::STANDS;
+        self.phase = Phase::Comes;
         self.quarry = Runner {
             at,
-            speed: pace,
+            speed: FLEE,
             yaw: self.track.creature_yaw(at).unwrap_or(self.hunter.yaw),
         };
-        self.phase == Phase::Comes
+        true
     }
 
     /// Carries the chase on by `seconds`. Once [`Frame::over`], it stays so

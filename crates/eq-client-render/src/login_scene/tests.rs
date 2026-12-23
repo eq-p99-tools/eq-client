@@ -46,6 +46,7 @@ impl LoginScene {
                 zone: "field".to_owned(),
                 looks: LOOKS,
                 over: false,
+                refused: 0,
                 next: Background::default(),
                 asked: false,
                 ready: None,
@@ -582,14 +583,57 @@ fn a_zone_installed_only_as_its_newer_version_is_passed_over() {
     assert_eq!(both, Ok(()));
 }
 
-/// Plays every spot of the list on its own ground, and names those where a
-/// creature after the first didn't come in from outside the window.
+#[test]
+fn a_creature_that_finds_no_way_in_leaves_its_turn_to_another() {
+    let mut app = shown();
+    let ready = |app: &mut App, ready: Cast| {
+        let mut live = app.world_mut().resource_mut::<LoginScene>();
+        live.stage().unwrap().ready = Some(ready);
+    };
+    let now = |app: &mut App| {
+        let mut live = app.world_mut().resource_mut::<LoginScene>();
+        let stage = live.stage().unwrap();
+        (stage.quarry, stage.refused, stage.creature)
+    };
+    let (last, ..) = now(&mut app);
+    let first = cast(&mut app, 1);
+    ready(&mut app, first);
+    let mut turns = (0..12000).take_while(|_| {
+        frame(&mut app, 0.02);
+        count::<Corpse>(&mut app) == 0
+    });
+    assert!(turns.by_ref().count() < 12000, "the creature never fell");
+    // Ground far from where the scene plays, so nothing leads into it.
+    let away = [[[9e3, 0.0, 9e3], [9e3, 0.0, 9.1e3], [9.1e3, 0.0, 9e3]]];
+    let away = crate::Collision(CollisionWorld::new(away.to_vec()).ok());
+    let ground = app.world_mut().resource_mut::<crate::Collision>();
+    let ground = std::mem::replace(ground.into_inner(), away);
+    for _ in 0..500 {
+        frame(&mut app, 0.02);
+        if now(&mut app).1 > 0 {
+            break;
+        }
+    }
+    assert_eq!(now(&mut app), (last, 1, 1));
+    assert_eq!(count::<Corpse>(&mut app), 1, "the last one lies on");
+    *app.world_mut().resource_mut::<crate::Collision>() = ground;
+    let next = cast(&mut app, 2);
+    ready(&mut app, next);
+    frame(&mut app, 0.02);
+    let (quarry, refused, creature) = now(&mut app);
+    assert!(quarry != last && (refused, creature) == (0, 2));
+}
+
+/// Plays every spot of the list on its own ground in three shapes of window.
+/// One that has no room there is passed over; at the others creatures of
+/// a person's width must always come in after the first. How often a giant
+/// spider does is printed.
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL with the zones of the login scene"]
-fn every_next_creature_comes_from_outside_at_every_spot() {
+fn a_next_creature_can_come_from_outside_at_every_spot() {
     let install =
         PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").expect("set EQ_PROBE_INSTALL"));
-    let mut popped = Vec::new();
+    let mut stuck = Vec::new();
     for (number, spot) in SPOTS.iter().enumerate() {
         let asset = eq_client_assets::load_zone_collision(&install, spot.zone).unwrap();
         let ground = eq_client_world::scene_collision::zone_collision(&asset).unwrap();
@@ -609,7 +653,10 @@ fn every_next_creature_comes_from_outside_at_every_spot() {
                     for turn in 0..20_000 {
                         if chase.step(1.0 / 30.0, &ground).over {
                             all += 1;
-                            came += u32::from(chase.next(&ground, seed + turn, size));
+                            if !chase.next(&ground, seed + turn, size) {
+                                break;
+                            }
+                            came += 1;
                         }
                     }
                 }
@@ -618,11 +665,11 @@ fn every_next_creature_comes_from_outside_at_every_spot() {
                     number + 1,
                     spot.zone
                 );
-                if came < all || all == 0 {
-                    popped.push((number + 1, spot.zone, across));
+                if came < all && across < 5.0 {
+                    stuck.push((number + 1, spot.zone));
                 }
             }
         }
     }
-    assert!(popped.is_empty(), "{popped:?}");
+    assert!(stuck.is_empty(), "{stuck:?}");
 }

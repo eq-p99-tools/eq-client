@@ -171,6 +171,8 @@ struct Stage {
     looks: StagedZone,
     /// The creature has lain long enough.
     over: bool,
+    /// How many creatures in a row found no way in.
+    refused: usize,
     /// The next creature, read while this one runs.
     next: Background<Option<Cast>>,
     /// The next was asked for already: a read that fails isn't tried again.
@@ -627,7 +629,7 @@ pub(crate) fn run(
         Phase::Shown(_) => {
             if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref())
                 && !next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene)
-                && live.give_up("no other creature could be read")
+                && live.give_up("no other creature could come")
             {
                 leave(&mut commands, &front, &mut online, &mut scene);
             }
@@ -707,6 +709,7 @@ fn raise(
         zone,
         looks,
         over: false,
+        refused: 0,
         next: Background::default(),
         asked: false,
         ready: None,
@@ -735,7 +738,7 @@ fn spawn(commands: &mut Commands, cast: &Cast, placed: Transform) -> (Entity, f3
 
 /// Reads the next creature while this one runs, and brings it in once this
 /// one has lain long enough. Until it is read the character stands. Gives
-/// false where none could be read.
+/// false where none could be read or none finds a way in.
 fn next_creature(
     commands: &mut Commands,
     live: &mut LoginScene,
@@ -782,8 +785,13 @@ fn next_creature(
     stage.asked = false;
     let size = cast.chased_by(stage.hunter_height);
     if !stage.chase.next(ground, seed(), size) {
-        info!(zone = %stage.zone, "No way in from outside for the next creature");
+        // The last one lies on while another is read.
+        debug!(zone = %stage.zone, creature = CREATURES[cast.creature].name, "No way in");
+        stage.creature = cast.creature;
+        stage.refused += 1;
+        return stage.refused < CREATURES.len();
     }
+    stage.refused = 0;
     if let Some(staged) = cast.staged.take() {
         scene.install(staged);
     }
