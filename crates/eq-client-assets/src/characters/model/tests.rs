@@ -676,9 +676,9 @@ fn chest_point_uses_authored_alias_priority_independent_of_bone_order() {
 }
 
 // A real WLD with one bone, an authored material and a translated skin.
-fn pack_rig(tag: &str, shift: i16, method: u32) -> Vec<u8> {
+fn rig_world(tag: &str, shift: i16, method: u32) -> Vec<u8> {
     use crate::test_world::{
-        Coordinates, OLD_FORMAT, WorldFile, archive, material, palette, skinned_triangle,
+        Coordinates, OLD_FORMAT, WorldFile, material, palette, skinned_triangle,
     };
     let words = |v: &[u32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
     let mut w = WorldFile::new(OLD_FORMAT);
@@ -725,7 +725,67 @@ fn pack_rig(tag: &str, shift: i16, method: u32) -> Vec<u8> {
             0,
         ]),
     );
-    archive(&[("global_chr.wld", w.bytes())])
+    w.bytes()
+}
+
+fn pack_rig(tag: &str, shift: i16, method: u32) -> Vec<u8> {
+    crate::test_world::archive(&[("global_chr.wld", rig_world(tag, shift, method))])
+}
+
+#[test]
+fn damaged_character_worlds_never_expose_invalid_draws() {
+    let root = crate::graphics_packs::tests::Installation::new();
+    let path = root.0.join("global_chr.s3d");
+    let original = rig_world("HUM", 0, 0x8000_0001);
+    // The rig has no external textures. Reuse the same S3D for the archive
+    // reader and vary just the parsed model, without thousands of file writes.
+    std::fs::write(&path, pack_rig("HUM", 0, 0x8000_0001)).unwrap();
+    let read = |bytes: &[u8]| {
+        let world = Wld::from(WldDoc::parse(bytes).ok()?);
+        let parsed = super::super::CharacterArchives::default();
+        let entry = super::super::Parsed::default();
+        *entry.lock().unwrap() = Some(Arc::new(world));
+        parsed.archives.lock().unwrap().insert(path.clone(), entry);
+        load_with_donors(&path, "HUM", &[], &parsed).ok()
+    };
+    let intact = read(&original).unwrap();
+    assert_eq!(intact.primitives[0].indices.len(), 3);
+    let mut damaged = original.clone();
+    for (offset, &byte) in original.iter().enumerate() {
+        if let Some(asset) = read(&original[..offset]) {
+            check_draws(&asset, offset, None);
+        }
+        for replacement in [0, 255, byte ^ 1, byte ^ 128, byte.wrapping_add(1), 127] {
+            if replacement != byte {
+                damaged[offset] = replacement;
+                if let Some(asset) = read(&damaged) {
+                    check_draws(&asset, offset, Some(replacement));
+                }
+            }
+        }
+        damaged[offset] = byte;
+    }
+}
+
+fn check_draws(asset: &CharacterAsset, offset: usize, replacement: Option<u8>) {
+    for part in &asset.primitives {
+        let count = part.positions.len();
+        assert_eq!(part.normals.len(), count);
+        assert_eq!(part.texture_coordinates.len(), count);
+        assert!(part.light.is_empty() || part.light.len() == count);
+        assert!(part.texture.is_none_or(|i| i < asset.textures.len()));
+        assert_eq!(part.indices.len() % 3, 0);
+        assert!(
+            part.indices.iter().all(|&i| (i as usize) < count),
+            "invalid triangle at {offset}, {replacement:?}"
+        );
+        assert!(
+            part.positions.iter().flatten().all(|p| p.is_finite()),
+            "invalid position at {offset}, {replacement:?}"
+        );
+    }
+    let _ = asset.pose("", 0.0);
+    let _ = asset.pose_held("C01", 3.0);
 }
 
 #[test]
