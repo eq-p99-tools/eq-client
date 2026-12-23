@@ -23,9 +23,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@a9c1392bcde0b3aef97188e2825bd34a1124d910
-    with:
-      app: ma
+    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
 
   linux:
     needs: validate
@@ -133,7 +131,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath "unsigned/$env:WINDOWS_EXE" -Algorithm SHA256).Hash
           if ($hash -cne $env:EXPECTED) { throw 'Unsigned executable changed' }
       - name: Sign the Windows executable
-        uses: eq-p99-tools/release-workflows/actions/sign-windows@a9c1392bcde0b3aef97188e2825bd34a1124d910
+        uses: eq-p99-tools/release-workflows/actions/sign-windows@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
         with:
           path: ${{ github.workspace }}/unsigned/${{ env.WINDOWS_EXE }}
         env:
@@ -291,8 +289,16 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@a9c1392bcde0b3aef97188e2825bd34a1124d910
+    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
     with:
-      app: ma
-      include-macos: ${{ vars.ENABLE_MACOS == 'true' }}
-      ma-mac-record-sha256: ${{ vars.ENABLE_MACOS == 'true' && needs.macos.outputs.record || '' }}
+      title: Marginal Advantage {tag}
+      artifacts: ma-release
+      files: |
+        eq-client-{tag}-x86_64-pc-windows-msvc.exe
+        eq-client-{tag}-x86_64-unknown-linux-gnu.AppImage
+        ${{ vars.ENABLE_MACOS == 'true' && 'eq-client-{tag}-universal-apple-darwin.dmg' || '' }}
+        LICENSE
+        THIRD-PARTY-NOTICES.md
+        SOURCE_COMMIT
+        eq-client-release.json
+        SHA256SUMS
