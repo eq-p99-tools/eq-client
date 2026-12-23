@@ -264,17 +264,9 @@ fn camera_key_rows_offer_editable_bindings_and_show_the_captured_key() {
     app.world_mut().resource_mut::<KeyFilter>().0 = Some("Camera".to_owned());
     let list = app
         .world_mut()
-        .spawn((
-            Node::default(),
-            ListRows {
-                listing: Listing::Keys,
-                columns: vec![180.0, 90.0, 90.0],
-                filled: false,
-                filter: None,
-            },
-        ))
+        .spawn((Node::default(), KeyRows::new(vec![180.0, 90.0, 90.0])))
         .id();
-    app.add_systems(Update, (bindings::capture, fill_lists).chain());
+    app.add_systems(Update, (bindings::capture, fill_keys).chain());
     app.update();
     // Free Camera and its movement, the look keys, zoom and the attached views.
     assert_eq!(app.world().get::<Children>(list).unwrap().len(), 11);
@@ -405,21 +397,12 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
         Some(Choosing::BugType)
     );
     assert_eq!(choosing(Some("BugTypes"), WindowId::Options), None);
-    assert_eq!(
-        listing(Some(KEY_LIST), WindowId::Options),
-        Some(Listing::Keys)
-    );
-    assert_eq!(
-        listing(Some("OFP_FilterList"), WindowId::Options),
-        Some(Listing::FilterCategories)
-    );
-    assert_eq!(listing(Some("FilterList"), WindowId::Inventory), None);
-    assert_eq!(
-        listing(Some("MemberList"), WindowId::Guild),
-        Some(Listing::Guild)
-    );
-    assert_eq!(listing(Some("NoteList"), WindowId::Guild), None);
-    assert_eq!(listing(Some("TributeList"), WindowId::Guild), None);
+    assert!(listed(Some(KEY_LIST), WindowId::Options));
+    assert!(listed(Some("OFP_FilterList"), WindowId::Options));
+    assert!(!listed(Some("FilterList"), WindowId::Inventory));
+    assert!(listed(Some("MemberList"), WindowId::Guild));
+    assert!(!listed(Some("NoteList"), WindowId::Guild));
+    assert!(!listed(Some("TributeList"), WindowId::Guild));
 }
 
 #[test]
@@ -582,7 +565,13 @@ fn the_wheel_scrolls_every_list_the_client_fills() {
     use crate::windows::pointer::{TakesWheel, Wheel, scroll};
     use bevy::ecs::system::RunSystemOnce;
     for (owner, id) in LISTS {
-        assert!(crate::window_skins::owner(owner).skin.list(id, owner).is_some(), "{owner:?} {id}");
+        assert!(
+            crate::window_skins::owner(owner)
+                .skin
+                .list(id, owner)
+                .is_some(),
+            "{owner:?} {id}"
+        );
         let mut app = crate::testing::app();
         app.init_resource::<Wheel>().add_systems(Update, scroll);
         app.world_mut()
@@ -608,7 +597,13 @@ fn the_wheel_scrolls_every_list_the_client_fills() {
                     header: None,
                 };
                 commands.spawn(Node::default()).with_children(|window| {
-                    listbox(window, &mut art, &list, &area, crate::window_skins::owner(owner));
+                    listbox(
+                        window,
+                        &mut art,
+                        &list,
+                        &area,
+                        crate::window_skins::owner(owner),
+                    );
                 });
             })
             .unwrap();

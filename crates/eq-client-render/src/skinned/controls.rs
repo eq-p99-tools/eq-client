@@ -1302,53 +1302,25 @@ pub(crate) fn show_choices(
     }
 }
 
-/// What a list shows, if the client fills it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Listing {
-    /// Received read-only search rows; never a purchase control.
-    Bazaar,
-    FilterCategories,
-    ChatColors,
-    InstalledSkins,
-    /// The client's key assignments, as the key filter chooses.
-    Keys,
-    /// The skills a guildmaster teaches.
-    Training,
-    /// Ranks for one received AA category.
-    Advancement(u32),
-    /// The spawns Tracking finds.
-    Tracking,
-    /// What an Actions window ability button can hold.
-    SkillSelect,
-    /// The player's skills.
-    Skills,
-    /// A merchant's wares.
-    Merchant,
-    /// The members of the player's raid in a raid group, or in none.
-    Raid(crate::raid::RaidList),
-    /// The received guild roster.
-    Guild,
-    /// Friends or Ignore names in native list order.
-    Contacts(crate::contacts::window::Page),
-    /// The installation's storyline articles.
-    Story,
-    /// The file window's folders and files.
-    Files,
-    /// Rows the list's own window fills, as its
-    /// [`list_rows`](super::SkinWindow::list_rows) says.
-    Window,
-}
-
-/// A list's rows, which the client fills and the wheel scrolls.
+/// The key list's rows, which follow the key filter.
 #[derive(Component, Clone, Debug)]
-pub(crate) struct ListRows {
-    listing: Listing,
+pub(crate) struct KeyRows {
     /// Each column's width, from the left.
     columns: Vec<f32>,
     /// Whether the rows were filled yet.
     filled: bool,
     /// The key filter the rows were last filled for.
     filter: Option<String>,
+}
+
+impl KeyRows {
+    pub(super) const fn new(columns: Vec<f32>) -> Self {
+        Self {
+            columns,
+            filled: false,
+            filter: None,
+        }
+    }
 }
 
 /// A list: its frame, its columns' headings, and its rows under them.
@@ -1449,7 +1421,7 @@ pub(super) fn listbox(
         let scrolled = rows.id();
         if let Some(listing) = listing {
             let columns = list.columns.iter().map(|column| column.width).collect();
-            filled_by(&mut rows, listing, columns, (list.id.as_deref(), owner));
+            listing.fill(&mut rows, columns);
             // Whatever fills it, a list the client fills scrolls.
             rows.insert(crate::windows::pointer::TakesWheel);
         }
@@ -1486,47 +1458,6 @@ fn list_scrollbar(
     } else {
         super::scrollbar::spawn(frame, art, look, client, (scrolled, Some(owner.id)));
     }
-}
-
-/// Marks a list's rows for what fills them, with each column's width.
-fn filled_by(
-    rows: &mut EntityCommands,
-    listing: Listing,
-    columns: Vec<f32>,
-    (id, owner): (Option<&str>, Owner),
-) {
-    match listing {
-        Listing::Bazaar => rows.insert(crate::bazaar::Rows::new(columns)),
-        Listing::FilterCategories => rows.insert(super::option_lists::FilterRows::new(&columns)),
-        Listing::ChatColors => {
-            super::option_lists::chat_rows(rows, &columns);
-            rows.insert(super::option_lists::ColorRows)
-        }
-        Listing::Keys => rows.insert(ListRows {
-            listing,
-            columns,
-            filled: false,
-            filter: None,
-        }),
-        Listing::Advancement(kind) => {
-            rows.insert(crate::purchases::aa_skin::Rows::new(kind, columns))
-        }
-        Listing::Training => rows.insert(crate::training::SkillRows::new(columns)),
-        Listing::Tracking => rows.insert(crate::tracking::TrackRows::new(columns)),
-        Listing::SkillSelect => rows.insert(crate::abilities::picker::PickRows::new(columns)),
-        Listing::InstalledSkins => rows.insert(crate::skin::browser::List),
-        Listing::Skills => rows.insert(crate::skills::SkillsList::new(columns)),
-        Listing::Merchant => rows.insert(crate::trade::MerchantRows::new(columns)),
-        Listing::Raid(list) => rows.insert(crate::raid::RaidRows::new(list, columns)),
-        Listing::Contacts(page) => rows.insert(crate::contacts::window::Rows::new(page)),
-        Listing::Guild => rows.insert(crate::guild::roster::GuildRows::new(columns)),
-        Listing::Story => rows.insert(crate::story::StoryRows::new(columns)),
-        Listing::Files => rows.insert(crate::file_window::FileRows::default()),
-        Listing::Window => {
-            owner.skin.list_rows(id.unwrap_or_default(), columns, rows);
-            rows
-        }
-    };
 }
 
 /// Each of a list's column headings across the top of its inside, on the
@@ -1583,38 +1514,18 @@ pub(crate) fn headings(
     height
 }
 
-/// Fills each list the client fills, again whenever what it shows changes:
-/// the key list with the keys the filter chooses.
-pub(crate) fn fill_lists(
+/// Fills the key list with the keys the filter chooses, again whenever they
+/// change.
+pub(crate) fn fill_keys(
     mut commands: Commands,
     filter: Res<KeyFilter>,
     keys: Res<KeyMap>,
     bindings: Res<crate::keys::bindings::Bindings>,
     messages: Option<Res<crate::hud::messages::Messages>>,
-    mut lists: Query<(Entity, &mut ListRows, Option<&Children>)>,
+    mut lists: Query<(Entity, &mut KeyRows, Option<&Children>)>,
 ) {
     for (entity, mut rows, children) in &mut lists {
-        let wanted = match rows.listing {
-            Listing::Keys => filter.0.clone(),
-            // The Training, Skills, merchant, Raid and Guild windows' lists fill
-            // themselves.
-            Listing::ChatColors
-            | Listing::Bazaar
-            | Listing::FilterCategories
-            | Listing::Advancement(_)
-            | Listing::Training
-            | Listing::Tracking
-            | Listing::SkillSelect
-            | Listing::Skills
-            | Listing::InstalledSkins
-            | Listing::Merchant
-            | Listing::Contacts(_)
-            | Listing::Guild
-            | Listing::Story
-            | Listing::Files
-            | Listing::Window
-            | Listing::Raid(_) => continue,
-        };
+        let wanted = filter.0.clone();
         if rows.filled && rows.filter == wanted && !keys.is_changed() && !bindings.is_changed() {
             continue;
         }
@@ -1715,6 +1626,9 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
 
 /// What a list shows, as its window says, for tests.
 #[cfg(test)]
-fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
-    crate::window_skins::owner(owner).skin.list(id?, owner)
+fn listed(id: Option<&str>, owner: WindowId) -> bool {
+    crate::window_skins::owner(owner)
+        .skin
+        .list(id.unwrap_or_default(), owner)
+        .is_some()
 }

@@ -76,7 +76,8 @@ fn fixture_xml(
                 Some(library.screen(xml, name).unwrap()),
             );
         }
-        app.insert_resource(screens);
+        app.insert_resource(screens)
+            .insert_resource(crate::window_skins::all());
     }
     app.world_mut().resource_mut::<Shown>().open(WindowId::Raid);
     app.world_mut()

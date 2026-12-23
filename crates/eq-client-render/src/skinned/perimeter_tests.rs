@@ -835,7 +835,13 @@ fn a_lists_rows_end_where_its_scrollbar_begins() {
                         width: 200.0,
                         height: 100.0,
                     };
-                    controls::listbox(root, &mut art, &list, &inside, crate::window_skins::owner(owner));
+                    controls::listbox(
+                        root,
+                        &mut art,
+                        &list,
+                        &inside,
+                        crate::window_skins::owner(owner),
+                    );
                 });
                 root.id()
             })
@@ -965,7 +971,10 @@ fn installed_map_skins_reflow_through_the_real_window_tree() {
         let screen = library
             .window(&directory, skin, "EQUI_MapViewWnd.xml", "MapViewWnd")
             .unwrap();
-        assert!(reflow::eligible_scope(skin, crate::window_skins::owner(WindowId::Map), &screen).is_some());
+        assert!(
+            reflow::eligible_scope(skin, crate::window_skins::owner(WindowId::Map), &screen)
+                .is_some()
+        );
         check_map_reflow(screen);
         text_background::check_installed_frame_backdrops(&directory, skin);
     }

@@ -121,8 +121,8 @@ impl crate::skinned::SkinWindow for Skin {
             _ => None,
         }
     }
-    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
-        (id == "TRW_TrackingList").then_some(crate::skinned::Listing::Tracking)
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listed> {
+        (id == "TRW_TrackingList").then(|| crate::skinned::Listed::carries(super::TrackRows::new))
     }
 
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {

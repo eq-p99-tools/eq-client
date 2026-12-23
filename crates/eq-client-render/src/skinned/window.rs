@@ -60,15 +60,10 @@ pub(crate) trait SkinWindow: Send + Sync {
         None
     }
 
-    /// What the skin's list with this id shows, if the client fills it.
-    fn list(&self, _id: &str, _owner: WindowId) -> Option<super::Listing> {
+    /// What fills the skin's list with this id, if the client fills it.
+    fn list(&self, _id: &str, _owner: WindowId) -> Option<Listed> {
         None
     }
-
-    /// Gives the rows of the skin's list with this id what fills them, with
-    /// each column's width, where [`list`](Self::list) answered
-    /// [`Listing::Window`](super::Listing::Window).
-    fn list_rows(&self, _id: &str, _columns: Vec<f32>, _rows: &mut EntityCommands<'_>) {}
 
     /// Whether the window leaves the skin's list with this id out.
     fn leaves_out_list(&self, _id: &str) -> bool {
@@ -357,6 +352,32 @@ impl Labelled {
     pub(crate) const fn at_top(mut self) -> Self {
         self.from_top = true;
         self
+    }
+}
+
+/// What gives a list's rows their contents, from each column's width.
+type Fill = Box<dyn FnOnce(&mut EntityCommands, Vec<f32>)>;
+
+/// What fills a list the skin draws, as its window says.
+pub(crate) struct Listed(Fill);
+
+impl Listed {
+    /// Rows that carry this, made of each column's width, which the
+    /// window's systems fill.
+    pub(crate) fn carries<C: Component>(make: impl FnOnce(Vec<f32>) -> C + 'static) -> Self {
+        Self::draws(|rows, columns| {
+            rows.insert(make(columns));
+        })
+    }
+
+    /// Rows the window draws at once.
+    pub(crate) fn draws(fill: impl FnOnce(&mut EntityCommands, Vec<f32>) + 'static) -> Self {
+        Self(Box::new(fill))
+    }
+
+    /// Gives the drawn rows what fills them.
+    pub(super) fn fill(self, rows: &mut EntityCommands, columns: Vec<f32>) {
+        (self.0)(rows, columns);
     }
 }
 

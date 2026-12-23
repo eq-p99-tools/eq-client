@@ -394,8 +394,8 @@ impl crate::skinned::SkinWindow for Skin {
     ) -> Option<crate::skinned::Choosing> {
         Filter::of(owner, Some(id)).map(crate::skinned::Choosing::Bazaar)
     }
-    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
-        (id == "BZR_ItemList").then_some(crate::skinned::Listing::Bazaar)
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listed> {
+        (id == "BZR_ItemList").then(|| crate::skinned::Listed::carries(Rows::new))
     }
     fn resizes_lists(&self) -> bool {
         true

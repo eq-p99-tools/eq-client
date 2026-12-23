@@ -85,13 +85,20 @@ fn fixture_with_setup(
             (key, "BazaarSearchWnd"),
             Some(library.screen(xml, "BazaarSearchWnd").unwrap()),
         );
-        app.insert_resource(screens);
+        app.insert_resource(screens)
+            .insert_resource(crate::window_skins::all());
     }
     crate::systems::configure_stages(&mut app);
     crate::bazaar::install(&mut app);
     app.add_systems(
         Update,
-        (apply, crate::readouts::show, drop_downs, show_choices, buttons)
+        (
+            apply,
+            crate::readouts::show,
+            drop_downs,
+            show_choices,
+            buttons,
+        )
             .chain()
             .after(crate::bazaar::window)
             .in_set(crate::Stage::Present),

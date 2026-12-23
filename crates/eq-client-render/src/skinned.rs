@@ -41,7 +41,7 @@ pub(crate) fn bazaar_client(area: &mut EntityCommands<'_>) {
 pub(crate) use bazaar_fit::minimum_height as bazaar_minimum_height;
 
 pub(crate) use window::{
-    Bound, Labelled, Look, Owner, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
+    Bound, Labelled, Listed, Look, Owner, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
 };
 pub(crate) mod color_picker;
 mod colors;
@@ -88,9 +88,9 @@ mod perimeter_tests;
 pub(crate) mod scrollbar;
 
 pub(crate) use controls::{
-    AMOUNT_BOX, Amount, AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Listing,
-    QUANTITY_SLIDER, Sets, SkinSlider, ValueLabel, bazaar_combo, drop_downs, fill_lists, headings,
-    light_choices, show_amount, show_choices, show_sliders, slide, type_amount,
+    AMOUNT_BOX, Amount, AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, QUANTITY_SLIDER,
+    Sets, SkinSlider, ValueLabel, bazaar_combo, drop_downs, fill_keys, headings, light_choices,
+    show_amount, show_choices, show_sliders, slide, type_amount,
 };
 
 pub(crate) use items::{

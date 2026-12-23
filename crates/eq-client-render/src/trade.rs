@@ -1369,9 +1369,9 @@ impl crate::skinned::SkinWindow for Skin {
         true
     }
 
-    fn list(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+    fn list(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Listed> {
         (owner == crate::windows::WindowId::Merchant && id == "ItemList")
-            .then_some(crate::skinned::Listing::Merchant)
+            .then(|| crate::skinned::Listed::carries(MerchantRows::new))
     }
 
     fn label(

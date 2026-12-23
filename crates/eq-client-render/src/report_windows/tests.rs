@@ -394,6 +394,7 @@ fn without_an_installation_the_command_says_there_is_no_window() {
     app.init_resource::<ChatState>()
         .init_resource::<eq_client_state::asks::Asks>()
         .init_resource::<crate::skinned::Screens>()
+        .insert_resource(crate::window_skins::all())
         .add_systems(Update, open);
     app.world_mut()
         .resource_mut::<eq_client_state::asks::Asks>()

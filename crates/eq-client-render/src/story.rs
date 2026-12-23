@@ -480,8 +480,8 @@ impl crate::skinned::SkinWindow for Skin {
         }
     }
 
-    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
-        (id == "StoryList").then_some(crate::skinned::Listing::Story)
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listed> {
+        (id == "StoryList").then(|| crate::skinned::Listed::carries(StoryRows::new))
     }
 
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {

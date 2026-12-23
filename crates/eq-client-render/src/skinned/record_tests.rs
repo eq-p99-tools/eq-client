@@ -34,15 +34,12 @@ fn piece(world: &World, entity: Entity, depth: usize, out: &mut String) {
         .map_or_else(String::new, |drop_down| {
             format!(" {:?}", drop_down.choosing())
         });
-    let lists = world
-        .get::<controls::ListRows>(entity)
-        .map_or_else(String::new, |rows| format!(" {rows:?}"));
     let hidden = world
         .get::<Visibility>(entity)
         .is_some_and(|visibility| *visibility == Visibility::Hidden);
     let _ = writeln!(
         out,
-        "{:depth$}{depth}{id}{shows}{needs}{slider}{chooses}{lists}{} [{}]",
+        "{:depth$}{depth}{id}{shows}{needs}{slider}{chooses}{} [{}]",
         "",
         if hidden { " hidden" } else { "" },
         names.join(", "),

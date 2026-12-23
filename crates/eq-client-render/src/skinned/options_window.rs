@@ -179,12 +179,17 @@ impl SkinWindow for Skin {
         })
     }
 
-    fn list(&self, id: &str, _owner: WindowId) -> Option<super::Listing> {
-        use super::Listing;
+    fn list(&self, id: &str, _owner: WindowId) -> Option<super::Listed> {
+        use super::{Listed, controls, option_lists};
         match id {
-            "ColorChooseList" | "OCP_ColorChooseList" => Some(Listing::ChatColors),
-            "FilterList" | "OFP_FilterList" => Some(Listing::FilterCategories),
-            super::controls::KEY_LIST => Some(Listing::Keys),
+            "ColorChooseList" | "OCP_ColorChooseList" => Some(Listed::draws(|rows, columns| {
+                option_lists::chat_rows(rows, &columns);
+                rows.insert(option_lists::ColorRows);
+            })),
+            "FilterList" | "OFP_FilterList" => Some(Listed::carries(|columns| {
+                option_lists::FilterRows::new(&columns)
+            })),
+            controls::KEY_LIST => Some(Listed::carries(controls::KeyRows::new)),
             _ => None,
         }
     }

@@ -555,7 +555,7 @@ pub(super) fn schedule(app: &mut App) {
                         options::show_filters,
                         skinned::show_amount,
                         skinned::show_choices,
-                        (skinned::fill_lists, skinned::option_lists::update).chain(),
+                        (skinned::fill_keys, skinned::option_lists::update).chain(),
                         abilities::picker::fill,
                         (confirm::show, confirm::faces).chain(),
                         (skinned::scrollbar::page_layout, skinned::scrollbar::place),

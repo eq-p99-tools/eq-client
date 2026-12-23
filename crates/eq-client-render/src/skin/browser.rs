@@ -136,8 +136,8 @@ pub(super) fn input(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
-    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
-        (id == "SkinList").then_some(crate::skinned::Listing::InstalledSkins)
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listed> {
+        (id == "SkinList").then(|| crate::skinned::Listed::carries(|_| List))
     }
 
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {

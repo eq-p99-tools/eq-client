@@ -117,7 +117,8 @@ pub(super) fn fixture(
     screens
         .screens
         .insert((key, window), Some(library.screen(xml, window).unwrap()));
-    app.insert_resource(screens);
+    app.insert_resource(screens)
+        .insert_resource(crate::window_skins::all());
     crate::systems::configure_stages(&mut app);
     app.add_systems(
         Update,

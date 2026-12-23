@@ -39,7 +39,8 @@ pub(super) fn app(
     app.insert_resource(online)
         .insert_resource(Outbox::new(Some(sender)))
         .insert_resource(crate::skin::UiSkin(skin.into()))
-        .insert_resource(screens);
+        .insert_resource(screens)
+        .insert_resource(crate::window_skins::all());
     app.world_mut()
         .resource_mut::<crate::ViewerSettings>()
         .0

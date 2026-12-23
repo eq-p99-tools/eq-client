@@ -291,7 +291,13 @@ mod tests {
             .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let mut node = Node::default();
                 commands.spawn(Node::default()).with_children(|children| {
-                    bag_footer(children, &mut art, crate::window_skins::owner(WindowId::Bag(22)), &skin, &mut node);
+                    bag_footer(
+                        children,
+                        &mut art,
+                        crate::window_skins::owner(WindowId::Bag(22)),
+                        &skin,
+                        &mut node,
+                    );
                 });
                 assert_eq!(node.height, px(skin.area.height + 3.0 * 34.0));
             })

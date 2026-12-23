@@ -51,7 +51,8 @@ fn painted_app_at_dpi(
             screens
                 .screens
                 .insert((key, "BazaarSearchWnd"), Some(screen));
-            app.insert_resource(screens);
+            app.insert_resource(screens)
+                .insert_resource(crate::window_skins::all());
             crate::sheets::testing::sheet(
                 app,
                 "query-fit-test.tga",
