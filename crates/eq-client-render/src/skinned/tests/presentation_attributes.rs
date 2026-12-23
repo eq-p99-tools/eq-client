@@ -89,9 +89,9 @@ fn the_inventory_previews_character_has_every_number_known() {
     );
     let world = online.world();
     let load = crate::speed::display_load(world, &names);
-    let rest = [17, 18, 24, 25]
+    let rest = [17, 18, 70, 24, 25]
         .map(|kind| crate::skinned::presentation::read_label(world, None, load, kind, &names));
-    assert_eq!(rest, ["214", "268", "7", "98"]);
+    assert_eq!(rest, ["214", "268", "214/268", "7", "98"]);
     // The resists, 25 and 15 before a Warrior's magic and the sword's 5, then
     // the armor class and the attack.
     let sums = [12, 13, 14, 15, 16, 22, 23].map(|kind| shown(&online, &names, kind));

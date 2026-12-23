@@ -262,7 +262,7 @@ fn label(
     let number = numbers.number(numbered(kind));
     let load = matches!(kind, 24 | 25).then(|| numbers.load()).flatten();
     // A maximum with an input unknown is marked as an attribute is.
-    let mark = if matches!(kind, 125 | 127) && hud.resource_estimate_marked {
+    let mark = if matches!(kind, 125 | 127 | 128) && hud.resource_estimate_marked {
         "~"
     } else {
         ""
@@ -463,6 +463,14 @@ fn price_text(
         .join(prices.coin_separator)
 }
 
+/// The server-reported level progress in whole percent, never rounded up to
+/// a level that isn't reached.
+fn percent_down(ratio: Option<f64>) -> String {
+    ratio.map_or_else(String::new, |value| {
+        format!("{:.0}", (value.clamp(0.0, 1.0) * 100.0).floor())
+    })
+}
+
 /// Format only the server-reported level progress, without deriving hidden XP.
 fn experience_percent(ratio: Option<f64>) -> String {
     ratio.map_or_else(String::new, |value| {
@@ -639,6 +647,17 @@ pub(super) fn label_text(
     };
     let player = world.player();
     let number = |value: Option<u32>| value.map_or_else(String::new, |value| value.to_string());
+    // A label with two numbers, as Velious's "0000/0000": the first alone
+    // while the maximum is unknown.
+    let pair = |current: u32, maximum: u32| {
+        let [current, maximum] =
+            [current, maximum].map(|kind| label_text(world, estimate, load, None, kind));
+        if maximum.is_empty() {
+            current
+        } else {
+            format!("{current}/{maximum}")
+        }
+    };
     let vitals = world.vitals();
     let in_force = crate::generations::dialect(world.generation()).attribute_text_read;
     if let Some(of_sums) = of_sums {
@@ -694,6 +713,8 @@ pub(super) fn label_text(
         // (inferred: the program always knows it).
         20 => share(vitals.mana, estimate.map(|(mana, _)| mana)),
         21 => share(vitals.endurance, estimate.map(|(_, endurance)| endurance)),
+        // Progress through the level, in whole percent.
+        26 => percent_down(vitals.experience_ratio()),
         // The target's name, in the skin's colour; whether the official
         // client tints it by consider colour, as the target gauge's text is
         // tinted, is inferred.
@@ -707,6 +728,10 @@ pub(super) fn label_text(
         35..=39 => world
             .group_health((kind - 35) as usize)
             .map_or_else(String::new, |health| health.to_string()),
+        // Hit points and mana over their maxima (inferred from the samples in
+        // Velious's inventory and Group windows, and 26 from the latter's).
+        70 => pair(17, 18),
+        128 => pair(124, 125),
         124 => number(vitals.mana),
         125 => number(estimate.map(|(mana, _)| mana)),
         126 => number(vitals.endurance),
@@ -742,7 +767,7 @@ fn label_ink(
         return None;
     }
     match kind {
-        18 => world
+        18 | 70 => world
             .hit_points()
             .map(|(_, maximum)| numbers.hit_point_ink(maximum)),
         24 => load.map(|load| {
@@ -785,24 +810,25 @@ pub(super) fn target_health(world: &eq_client_core::world::ClientWorld) -> Optio
 
 #[cfg(test)]
 mod experience_percent_tests {
-    use super::experience_percent;
+    use super::{experience_percent, percent_down};
     use eq_client_core::world::Vitals;
 
     #[test]
     fn unknown_progress_is_blank_and_reported_steps_keep_their_precision() {
-        for (raw, expected) in [
-            (None, ""),
-            (Some(0), "0.00%"),
-            (Some(1), "0.30%"),
-            (Some(123), "37.27%"),
-            (Some(329), "99.70%"),
-            (Some(330), "100.00%"),
+        for (raw, expected, whole) in [
+            (None, "", ""),
+            (Some(0), "0.00%", "0"),
+            (Some(1), "0.30%", "0"),
+            (Some(123), "37.27%", "37"),
+            (Some(329), "99.70%", "99"),
+            (Some(330), "100.00%", "100"),
         ] {
             let vitals = Vitals {
                 experience: raw,
                 ..Default::default()
             };
             assert_eq!(experience_percent(vitals.experience_ratio()), expected);
+            assert_eq!(percent_down(vitals.experience_ratio()), whole);
         }
     }
 }
