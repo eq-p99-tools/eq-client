@@ -108,13 +108,13 @@ impl Host {
                     crate::trade::present,
                     crate::give::window,
                     crate::inventory::alongside::follow,
+                    crate::item_slots::frames,
                 )
                     .chain(),
             );
-        app.world_mut()
-            .resource_mut::<crate::ViewerSettings>()
-            .0
-            .installed_client = eq_client_assets::ui::InstalledClient::Titanium;
+        let settings = &mut app.world_mut().resource_mut::<crate::ViewerSettings>().0;
+        settings.installed_client = eq_client_assets::ui::InstalledClient::Titanium;
+        settings.eq_directory = Some("synthetic-install".into());
         crate::keys::testing::install(&mut app);
         for (act, key) in [
             (Act::Loot, KeyCode::KeyL),
@@ -522,18 +522,56 @@ fn the_inventory_stays_while_one_window_gives_way_to_another() {
     }
 }
 
-/// Escape closes the front window first, so the shop goes before the
-/// inventory it brought.
+/// Escape closes the front window first, so each of those windows goes before
+/// the inventory it brought, however often it opens.
 #[test]
 fn a_window_opens_in_front_of_the_inventory_it_brings() {
+    for (what, open, end) in beside_the_inventory() {
+        let mut host = Host::new();
+        for time in 1..=3 {
+            open(&mut host);
+            host.frame(None);
+            let stack = host.app.world().resource::<crate::windows::Stack>();
+            let front = stack.front_to_back().next().unwrap();
+            assert!(front != WindowId::Inventory, "{what}, time {time}");
+            host.tell(end.clone());
+            host.tell(testing::motion_sent(
+                1,
+                std::time::Instant::now(),
+                WorldPosition {
+                    x: 400.0,
+                    ..WorldPosition::default()
+                },
+                None,
+            ));
+            host.frame(None);
+            host.frame(None);
+            assert!(!host.shows_inventory(), "{what}, time {time}");
+            host.tell(testing::motion_sent(
+                1,
+                std::time::Instant::now(),
+                WorldPosition::default(),
+                None,
+            ));
+            host.frame(None);
+        }
+    }
+}
+
+/// A corpse the server doesn't let the player loot brings nothing.
+#[test]
+fn the_inventory_waits_until_the_server_lets_the_player_loot() {
     let mut host = Host::new();
-    host.shop();
+    host.select(CORPSE);
+    host.frame(Some(KeyCode::KeyL));
     host.frame(None);
-    let stack = host.app.world().resource::<crate::windows::Stack>();
-    let front = stack
-        .front_to_back()
-        .find(|id| matches!(id, WindowId::Merchant | WindowId::Inventory));
-    assert_eq!(front, Some(WindowId::Merchant));
+    assert!(!host.shows_inventory(), "asked for");
+    host.tell(WorldEvent::Loot(LootUpdate::Opened {
+        response: LootResponse::SomeoneElse,
+        coins: eq_client_core::Coins::default(),
+    }));
+    host.frame(None);
+    assert!(!host.shows_inventory(), "refused");
 }
 
 #[test]
