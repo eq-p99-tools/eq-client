@@ -47,7 +47,7 @@ pub(super) struct Play {
     delay: Duration,
     answers: VecDeque<Answer>,
     shown: Vec<Shown>,
-    refused: Vec<String>,
+    pub(super) refused: Vec<String>,
     /// Leave out the refused steps the older path took from a place the
     /// session had, which this file does not test.
     forgives: bool,
@@ -874,7 +874,17 @@ fn a_jump_onto_a_ships_deck_lands_and_rides() {
             play.frames(1);
         }
         play.hold(&[Act::Forward, Act::Jump]).frames(1);
-        play.hold(&[Act::Forward]).lasting(1000);
+        play.hold(&[Act::Forward]);
+        play.lasting(900);
+        for _ in 0..lasting(&play, 300) {
+            play.frames(1);
+            // On the way down to the deck, with late answers, or over it.
+            let drawn = play.bench.controls.drawn_stride();
+            let runs = drawn.is_some_and(|drawn| {
+                drawn.forward == crate::pose::Forward::Run && drawn.horizontal.length() > 20.0
+            });
+            assert!(runs, "{note}: {drawn:?}");
+        }
         assert_eq!(play.jumps, 1, "{note}");
         play.settled(&note);
         assert!(play.bench.controls.carrier.boat.is_some(), "{note}");
