@@ -320,8 +320,8 @@ fn show_labels(
     }
 }
 
-// Mark the displayed name only. The roster excludes the player, whose
-// name appears on the Player window instead.
+// Cosmetic, labelled departure `group-leader-mark`. Mark the displayed
+// name only. The roster excludes the player, whose name appears in Player.
 fn mark_leader(world: &eq_client_core::world::ClientWorld, shows: Shows, name: &mut String) {
     if matches!(shows, Shows::GaugeText(1 | 11..=15) | Shows::Label(30..=34))
         && !name.is_empty()
