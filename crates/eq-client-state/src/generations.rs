@@ -34,6 +34,9 @@ pub const fn installed(client: InstalledClient) -> &'static Installed {
 /// effects ([`eq_client_core::vision::SightCatalog`]).
 pub const SIGHT_CATALOG: GameDialect = GameDialect::Titanium;
 
+/// The client whose way of counting a skill, its race's own included, is read.
+pub const COUNTED_SKILLS: InstalledClient = InstalledClient::Titanium;
+
 /// The wire generation an installed client speaks.
 pub const fn speaks(client: InstalledClient) -> GameDialect {
     match client {

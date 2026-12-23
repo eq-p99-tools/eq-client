@@ -3,7 +3,6 @@
 //! advancement that raises a cap (effect 247), a buff that lowers a skill
 //! (effect 122) and the most of 252 that some skills keep to.
 use super::SkillCaps;
-use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{
     PlayerState, items::SkillModifier, resources::eqemu_current_equipment, world::ClientWorld,
 };
@@ -54,7 +53,7 @@ impl<'a> SkillValues<'a> {
     /// Rogue more hand to hand than the program counts.
     pub(crate) fn counted(&self, skill: u32, raw: i64) -> i64 {
         let held = self.cap(skill).map_or(raw, |cap| raw.min(i64::from(cap)));
-        let rules = InstalledClient::Titanium.skill_rules();
+        let rules = crate::generations::COUNTED_SKILLS.skill_rules();
         let own = held.max(i64::from(rules.racial_base(skill, self.race)));
         own + self.best_share(skill, own)
     }
