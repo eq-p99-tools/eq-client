@@ -78,8 +78,10 @@ const REFUSED_COLOUR: u32 = 10;
 const LONGEST: usize = 30;
 
 const ROW_HEIGHT: f32 = 16.0;
-const CARRIED: Color = Color::srgba(0.0, 1.0, 0.0, 0.35);
-const MISSING: Color = Color::srgba(1.0, 0.0, 0.0, 0.35);
+/// What fills a picture's button, under the button's own art and the item's
+/// icon (0x4db1a2, 0x5a1070).
+const CARRIED: Color = Color::srgb(0.0, 1.0, 0.0);
+const MISSING: Color = Color::srgb(1.0, 0.0, 0.0);
 
 /// A `/bandolier` with the words after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -436,17 +438,11 @@ fn pictures(
     online: Res<OnlineState>,
     highlighted: Res<Highlighted>,
     mut art: crate::sheets::Art,
-    mut pictures: Query<(
-        &mut Picture,
-        &mut ImageNode,
-        &mut Node,
-        &mut BackgroundColor,
-        &ChildOf,
-    )>,
+    mut pictures: Query<(&mut Picture, &mut ImageNode, &mut Node, &ChildOf)>,
 ) {
     let world = online.world();
     let set = world.bandolier().set(highlighted.0);
-    for (mut picture, mut image, mut node, mut behind, button) in &mut pictures {
+    for (mut picture, mut image, mut node, button) in &mut pictures {
         let wanted = set
             .and_then(|set| set.items.get(picture.place)?.as_ref())
             .map(|item| (item.clone(), carries(world, item)));
@@ -457,11 +453,13 @@ fn pictures(
         if let Some((item, carried)) = &wanted {
             *image = art.item(item.icon).unwrap_or_default();
             node.display = Display::Flex;
-            behind.0 = if *carried { CARRIED } else { MISSING };
-            button.insert(Tooltip(item.name.clone()));
+            let behind = if *carried { CARRIED } else { MISSING };
+            button.insert((Tooltip(item.name.clone()), BackgroundColor(behind)));
         } else {
             node.display = Display::None;
-            button.remove::<Tooltip>();
+            button
+                .insert(BackgroundColor(Color::NONE))
+                .remove::<Tooltip>();
         }
         picture.drawn = wanted;
     }
@@ -510,7 +508,6 @@ impl crate::skinned::SkinWindow for Skin {
                             display: Display::None,
                             ..default()
                         },
-                        BackgroundColor(Color::NONE),
                         bevy::ui::FocusPolicy::Pass,
                     ));
                 })

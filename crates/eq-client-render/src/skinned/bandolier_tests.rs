@@ -203,16 +203,17 @@ fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
     let first = |app: &mut App| {
         let world = app.world_mut();
         let mut pictures: Vec<_> = world
-            .query_filtered::<(&Node, &BackgroundColor, &ChildOf), With<Picture>>()
+            .query_filtered::<(&Node, &ChildOf), With<Picture>>()
             .iter(world)
-            .map(|(node, color, button)| (node.display, color.0, button.parent()))
+            .map(|(node, button)| (node.display, button.parent()))
             .collect();
         assert_eq!(pictures.len(), 2);
         pictures.retain(|(display, ..)| *display == Display::Flex);
         assert!(pictures.len() <= 1, "an empty place shows no picture");
-        pictures
-            .pop()
-            .map(|(_, color, button)| (color, world.get::<Tooltip>(button).unwrap().0.clone()))
+        pictures.pop().map(|(_, button)| {
+            let name = world.get::<Tooltip>(button).unwrap().0.clone();
+            (world.get::<BackgroundColor>(button).unwrap().0, name)
+        })
     };
     let (missing, name) = first(&mut app).unwrap();
     assert_eq!(name, "A sword");
