@@ -794,6 +794,29 @@ fn a_run_into_water_goes_on_to_its_edge_and_in() {
     }
 }
 
+/// A jump from standing leaves the ground at the end of a sample that covers
+/// the wait before it too, and the next goes only once that is answered.
+#[test]
+fn a_jump_from_standing_is_not_refused_for_late_answers() {
+    for frame in [7, 16, 33, 50] {
+        for delay in [0, 100, 150, 200] {
+            for held in [1, 3, 8] {
+                let note = format!("{frame} ms frames, answers {delay} ms late, {held} held");
+                let mut play = Play::new(zone(10.0), 13.0, frame, delay);
+                play.hold(&[Act::Jump]).frames(held);
+                let from = play.shown.len();
+                play.hold(&[]).lasting(1500);
+                assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+                assert_eq!(play.jumps, 1, "{note}");
+                let height = |shown: &Shown| shown.at.y;
+                let top = play.shown[from..].iter().map(height).fold(0.0, f32::max);
+                assert!(top > 13.0 + 4.0, "{note}: {top}");
+                play.settled(&note);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_refused_sample_puts_the_player_back_and_they_go_on() {
     for (frame, delay) in pacings() {
