@@ -57,6 +57,7 @@ impl BodySphere {
             mesh: surface.mesh,
             from: relative.translation,
             along: local_velocity,
+            radius: self.radius,
         };
         let (index, hit) = CompositeShapeRef(&facing as &dyn CompositeShape).cast_shape(
             &DefaultQueryDispatcher,
