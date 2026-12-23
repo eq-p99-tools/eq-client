@@ -363,6 +363,12 @@ fn a_character_scale_loaded_after_the_shared_scale_uses_the_same_anchors_as_a_fr
         ..default()
     }
     .text();
+    let shared = eq_client_core::options::Options {
+        ui_scale: 100,
+        ..default()
+    }
+    .text();
+    std::fs::write(directory.0.join("options.txt"), shared).unwrap();
     let own = directory.0.join("options-ExampleWorld-Example.txt");
     std::fs::write(&own, &saved).unwrap();
     app.world_mut()
@@ -411,4 +417,38 @@ fn a_character_scale_loaded_after_the_shared_scale_uses_the_same_anchors_as_a_fr
         app.world().get::<Children>(entity).unwrap().to_vec()
     );
     assert_eq!(std::fs::read_to_string(own).unwrap(), saved);
+}
+
+#[test]
+fn untouched_options_keeps_its_open_position_when_the_slider_changes_scale() {
+    let install = Install::new(
+        "options-slider",
+        "[OptionsWindow]\nXPos1920x1200=310\nYPos1920x1200=202\nXPos1280x800=110\nYPos1280x800=66\n",
+    );
+    std::fs::write(
+        install.0.join("uifiles/default/EQUI_OptionsWindow.xml"),
+        r#"<XML><Screen item="OptionsWindow"><Location><X>0</X><Y>0</Y></Location><Size><CX>270</CX><CY>240</CY></Size></Screen></XML>"#,
+    ).unwrap();
+    let (mut app, _) = app(&install, 1.0, 100, false);
+    measured_layout(&mut app, 1.0);
+    let entity = app
+        .world_mut()
+        .run_system_once(|mut commands: Commands| {
+            frame(&mut commands, WindowId::Options, Node::default())
+        })
+        .unwrap();
+    for percent in [100, 150, 100] {
+        app.world_mut().resource_mut::<UiScale>().0 = f32::from(percent) / 100.0;
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .set_level(eq_client_core::options::Level::UiScale, percent);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(position(&app, entity), (px(310), px(202)));
+        let saved = app.world().resource::<Layouts>().0[&WindowId::Options];
+        assert_eq!(saved.edges, [px(310), px(202), Val::Auto, Val::Auto]);
+        assert!(!saved.placed);
+    }
 }
