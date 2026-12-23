@@ -13,6 +13,12 @@ const MIDDLE: Spot = Spot {
     at: [0.0; 3],
     bearing: 0.0,
     pitch: 0.2,
+    ..SPOTS[0]
+};
+
+const LOOKS: StagedZone = StagedZone {
+    sky: MIDDLE.sky,
+    clip: MIDDLE.clip,
 };
 
 impl LoginScene {
@@ -37,6 +43,7 @@ impl LoginScene {
                 hunter_height: size.hunter,
                 creature: 0,
                 zone: "field".to_owned(),
+                looks: LOOKS,
                 over: false,
                 next: Background::default(),
                 asked: false,
@@ -141,6 +148,7 @@ fn loaded(app: &mut App) -> Loaded {
                     staged: None,
                 },
                 zone: "field".to_owned(),
+                looks: LOOKS,
             }
         })
         .unwrap()
@@ -379,7 +387,7 @@ fn each_next_creature_takes_the_last_ones_place() {
 fn it_goes_with_the_login_screens_and_comes_back_with_them() {
     let mut app = shown();
     let sky = |app: &App| app.world().resource::<StagedSky>().0;
-    assert_eq!(sky(&app), Some(SKY));
+    assert_eq!(sky(&app), Some(LOOKS));
     // On to a character list, whose own scene follows.
     app.insert_resource(logins::past_login());
     app.world_mut().resource_mut::<LoginScene>().wanted = false;

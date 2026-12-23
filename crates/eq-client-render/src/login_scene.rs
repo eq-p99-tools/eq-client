@@ -23,7 +23,6 @@ use eq_client_assets::{
     characters::{CharacterArchives, CharacterAsset},
     items::{ActorItems, ItemModels},
 };
-use eq_client_core::clock::{Fog, ZoneSky};
 use eq_client_core::{
     login_chase::{
         Act, Actor, CREATURES, Chase, Clear, SPOTS, Size, Spot, Stranger, creature, spots,
@@ -36,7 +35,7 @@ use eq_client_core::{
 };
 use eq_client_state::ViewerSettings;
 use eq_client_world::{
-    daylight::StagedSky,
+    daylight::{StagedSky, StagedZone},
     scene::SceneEntity,
     staged::{Staged, Stages},
     zone::SceneSource,
@@ -74,21 +73,6 @@ const HELD_FPS: u32 = 30;
 const UNJUDGED: u32 = 30;
 /// Frames the rate is judged by.
 const JUDGED: u32 = 90;
-
-/// The scene's sky: an open zone's by day, with the haze its far hills fade
-/// in, before the camera's far plane.
-const SKY: ZoneSky = {
-    let haze = Fog {
-        color: [0; 3],
-        near: 350.0,
-        far: 1150.0,
-    };
-    ZoneSky {
-        sky: 1,
-        time_type: 1,
-        fog: [haze; 4],
-    }
-};
 
 /// The servers' animation numbers for what the actors do.
 const ONE_HAND_SWING: u16 = 5;
@@ -181,6 +165,7 @@ struct Stage {
     /// The creature running, in [`CREATURES`].
     creature: usize,
     zone: String,
+    looks: StagedZone,
     /// The creature has lain long enough.
     over: bool,
     /// The next creature, read while this one runs.
@@ -219,6 +204,7 @@ struct Loaded {
     chase: Chase,
     cast: Cast,
     zone: String,
+    looks: StagedZone,
 }
 
 impl LoginScene {
@@ -444,6 +430,10 @@ impl Source {
             chase,
             cast,
             zone: zone.to_owned(),
+            looks: StagedZone {
+                sky: spot.sky,
+                clip: spot.clip,
+            },
         })
     }
 
@@ -686,6 +676,7 @@ fn raise(
         chase,
         cast,
         zone,
+        looks,
     } = loaded;
     let hunter_feet = entry.body.feet_offset;
     let hunter_height = entry.body.height * entry.scale;
@@ -702,6 +693,7 @@ fn raise(
         hunter_height,
         creature: cast.creature,
         zone,
+        looks,
         over: false,
         next: Background::default(),
         asked: false,
@@ -831,7 +823,7 @@ pub(crate) fn play(
     let clear = drawn.clear().unwrap_or(live.clear);
     live.clear = clear;
     if let Some(sky) = drawn.sky.as_mut() {
-        let over = StagedSky(live.stage().map(|_| SKY));
+        let over = StagedSky(live.stage().map(|stage| stage.looks));
         sky.set_if_neq(over);
     }
     if shown
