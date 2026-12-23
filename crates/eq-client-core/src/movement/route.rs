@@ -1126,9 +1126,12 @@ impl Route {
         let height = self.low_height();
         let walk = |to: Vec3| path::walk(world, feet, Vec2::new(to.x, to.z), height);
         let toward = match (self.waypoints.front(), self.crossings.front()) {
-            // A door still shut across the next leg is opened before going on.
+            // A door still shut across the next leg is opened before going on. A
+            // drawbridge is asked for where the floor ends, below: its leg may
+            // go on over the next one, which is then near enough to ask for.
             (Some(next), Some(Some(Passage::Door(door))))
-                if walk(*next).is_none_or(|end| (end.y - next.y).abs() > MAX_GROUNDED_STEP) =>
+                if !world.is_bridge(*door)
+                    && walk(*next).is_none_or(|end| (end.y - next.y).abs() > MAX_GROUNDED_STEP) =>
             {
                 return RouteStep::OpenDoor(*door);
             }
@@ -1428,10 +1431,26 @@ impl Route {
         let along =
             Vec3::new(toward.x - feet.x, 0.0, toward.z - feet.z).clamp_length_max(STRIDE_PROBE);
         let ahead = feet + along;
-        if path::walk(world, feet, Vec2::new(ahead.x, ahead.z), self.low_height()).is_some() {
+        let passes = |world: &CollisionWorld| {
+            path::walk(world, feet, Vec2::new(ahead.x, ahead.z), self.low_height()).is_some()
+        };
+        if passes(world) {
             return None;
         }
-        world.door_between(&self.doors, feet, ahead, DOOR_MARGIN)
+        // Of several, the one that makes the way: a lowered drawbridge
+        // underfoot ends where the next one still stands raised.
+        let doors: Vec<u8> = world
+            .doors_between(&self.doors, feet, ahead, DOOR_MARGIN)
+            .collect();
+        match doors[..] {
+            [] => None,
+            [door] => Some(door),
+            [first, ..] => doors
+                .iter()
+                .copied()
+                .find(|door| passes(&world.with_doors_open(&[*door])))
+                .or(Some(first)),
+        }
     }
 
     /// The lift that alone bars the next few units of the way, if it leaves by
@@ -1506,7 +1525,7 @@ impl Route {
             return None;
         }
         // A nearby eligible door must actually account for the blockage.
-        let opened = world.without_doors(&[door]);
+        let opened = world.with_doors_open(&[door]);
         path::walk(&opened, reached, to, self.low_height()).map(|_| door)
     }
 }

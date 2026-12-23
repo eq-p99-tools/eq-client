@@ -1006,6 +1006,79 @@ fn a_door_whose_open_leaf_still_blocks_the_doorway_is_asked_for_again() {
     }
 }
 
+/// Two floors with a gap from x = -20 to x = 20 between them, and a pit under
+/// it. Doors 21 and 22 are the halves of a drawbridge, hinged at either edge,
+/// each standing raised unless it is in `down`.
+fn drawbridge(down: &[u8]) -> CollisionWorld {
+    let floor = |from: f32, to: f32, y: f32| {
+        let corner = |x: f32, z: f32| [x, y, z];
+        quad(
+            corner(from, -5.0),
+            corner(from, 5.0),
+            corner(to, 5.0),
+            corner(to, -5.0),
+        )
+    };
+    let slab = |x: f32| {
+        let corner = |y: f32, z: f32| [x, y, z];
+        quad(
+            corner(0.0, -5.0),
+            corner(0.0, 5.0),
+            corner(20.0, 5.0),
+            corner(20.0, -5.0),
+        )
+    };
+    let mesh = |triangles: [[[f32; 3]; 3]; 2]| {
+        Arc::new(crate::movement::CollisionMesh::new(triangles.to_vec()).unwrap())
+    };
+    let ground = [
+        floor(-50.0, -20.0, 0.0),
+        floor(20.0, 50.0, 0.0),
+        floor(-50.0, 50.0, -60.0),
+    ];
+    let mut world = CollisionWorld::new(ground.concat()).unwrap();
+    let lying = |id| match id {
+        21 => mesh(floor(-20.0, 0.0, 0.0)),
+        _ => mesh(floor(0.0, 20.0, 0.0)),
+    };
+    let stands = |id: u8| match id {
+        _ if down.contains(&id) => lying(id),
+        21 => mesh(slab(-20.0)),
+        _ => mesh(slab(20.0)),
+    };
+    world.set_door_obstacles(vec![(21, stands(21)), (22, stands(22))]);
+    world.set_bridges(vec![(21, lying(21)), (22, lying(22))]);
+    world
+}
+
+#[test]
+fn a_route_lowers_both_halves_of_a_drawbridge_from_either_side() {
+    let (west, east) = (Vec3::new(-35.0, 0.0, 0.0), Vec3::new(35.0, 0.0, 0.0));
+    let world = drawbridge(&[]);
+    for planner in planners(&world) {
+        for (start, goal, [first, second]) in [(west, east, [21, 22]), (east, west, [22, 21])] {
+            let mut route = planner
+                .route(start, goal, 1.0, 6.0)
+                .with_doors(vec![21, 22]);
+            let (step, feet) = follow_to_door(&mut route, &world, start, goal, 0);
+            assert_eq!(step, RouteStep::OpenDoor(first));
+            assert!(!route.partial() && feet.x.abs() > 20.0, "{feet:?}");
+            // With one half down, the walk goes to its end for the other.
+            let half = drawbridge(&[first]);
+            let (step, feet) = follow_to_door(&mut route, &half, feet, goal, 1000);
+            assert_eq!(step, RouteStep::OpenDoor(second), "{feet:?}");
+            assert!(feet.x.abs() < 6.0 && feet.y.abs() < 1.0, "{feet:?}");
+            let (step, feet) = follow_to_door(&mut route, &drawbridge(&[21, 22]), feet, goal, 2000);
+            assert_eq!(step, RouteStep::Arrived);
+            assert!(feet.distance(goal) < 2.0, "{feet:?}");
+        }
+        // Where one half may not be lowered, half the gap is still there.
+        let mut route = planner.route(west, east, 1.0, 6.0).with_doors(vec![21]);
+        follow_to_door(&mut route, &world, west, east, 0);
+        assert!(route.partial());
+    }
+}
+
 #[test]
 fn a_door_the_route_may_not_open_is_a_wall() {
     let (world, _) = doorway(false);

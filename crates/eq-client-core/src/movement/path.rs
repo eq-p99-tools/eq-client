@@ -275,7 +275,7 @@ impl PathSearch {
             // obstacles are tested: the same answers, without visiting every
             // door's mesh on every probe.
             let world = &world.near(feet, NEAR);
-            let opened = (!self.doors.is_empty()).then(|| world.without_doors(&self.doors));
+            let opened = (!self.doors.is_empty()).then(|| world.with_doors_open(&self.doors));
             let steps = NEIGHBORS.map(|(di, dj)| {
                 let (i, j) = (key.0.checked_add(di)?, key.1.checked_add(dj)?);
                 let target = self.origin + Vec2::new(f32::from(i), f32::from(j)) * CELL;
