@@ -3,6 +3,7 @@
 use eq_client_core::CastCommand;
 use eq_client_core::PostureCommand;
 use eq_client_core::SpellbookCommand;
+use eq_client_core::world::TargetRefusal;
 use eq_client_core::{ClientCommand, PlayerState};
 use std::time::Instant;
 
@@ -12,7 +13,7 @@ pub(super) struct Request {
     pub gem: u8,
     /// Whom the cast names, or why the program refuses it for its target
     /// ([`eq_client_core::world::ClientWorld::cast_target`]).
-    pub target: Result<u16, eq_client_core::world::TargetRefusal>,
+    pub target: Result<u16, TargetRefusal>,
     pub forgetting: bool,
     pub linked_timer: Option<u32>,
     /// What the program's cast start tests of the spell and the options.
@@ -75,8 +76,21 @@ impl From<crate::chat::Said> for Feedback {
 pub(super) struct Checked {
     pub spell_id: u32,
     pub stand_first: bool,
-    /// The spawn the cast names, 0 for none.
-    pub target_id: u16,
+    /// Whom the cast names, or its refusal.
+    pub target: Result<u16, TargetRefusal>,
+    /// Whether the press casts at anyone: not a forget, nor one that finds
+    /// a song to stop. The session may still cast the latter, where a stop
+    /// went just before it, so it names its target, never a refusal.
+    pub aimed: bool,
+}
+
+/// How far a gem press came.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Pressed {
+    /// It passed every check up to its target's, which come last (0x412b54).
+    pub aimed: bool,
+    /// It was sent.
+    pub sent: bool,
 }
 
 /// Why a cast can't start now because one is under way: casting, or a
@@ -141,11 +155,11 @@ pub(super) fn check(
         target,
     } = *request;
     let line = |id, ours: &str| messages.said_text(id, ours).typed(CAST_COLOUR);
-    // Neither a forget nor a press that stops a song is cast at anyone.
     let pass = |spell_id| Checked {
         spell_id,
         stand_first: false,
-        target_id: target.unwrap_or(0),
+        target: Ok(target.unwrap_or(0)),
+        aimed: false,
     };
     let spell_id = player
         .memorized_spells
@@ -221,15 +235,11 @@ pub(super) fn check(
             line(DUCKING, "You must be standing to cast that.").into(),
         ));
     }
-    // The checks of the target come last (0x412b54).
-    let target_id = target.map_err(|refusal| {
-        let (id, ours) = refusal.line();
-        Some(line(id, ours).into())
-    })?;
     Ok(Checked {
         spell_id,
         stand_first,
-        target_id,
+        target,
+        aimed: true,
     })
 }
 
@@ -259,6 +269,7 @@ pub(super) fn spell(
         before,
         Instant::now(),
     )
+    .sent
 }
 
 /// The normal request path with an injected clock for exact boundary checks.
@@ -272,12 +283,12 @@ pub(super) fn spell_at(
     wording: (&super::messages::Messages, &crate::keys::KeyMap),
     before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
     now: Instant,
-) -> bool {
+) -> Pressed {
     let Request {
         gem, forgetting, ..
     } = *request;
     if world.ability_reply_pending() {
-        return false;
+        return Pressed::default();
     }
     if !forgetting
         && player
@@ -298,13 +309,14 @@ pub(super) fn spell_at(
             } else {
                 chat.refuse(said);
             }
-            false
+            Pressed::default()
         }
-        Err(None) => false,
+        Err(None) => Pressed::default(),
         Ok(Checked {
             spell_id,
             stand_first,
-            target_id,
+            target,
+            aimed,
         }) => {
             if stand_first {
                 let _ = outbox.post(world, |stamp| {
@@ -315,18 +327,28 @@ pub(super) fn spell_at(
                 });
             }
             if forgetting {
-                return outbox
+                let sent = outbox
                     .post(world, |stamp| {
                         ClientCommand::Spellbook(
                             stamp.on(SpellbookCommand::Forget { gem, spell_id }),
                         )
                     })
                     .is_ok();
+                return Pressed { aimed, sent };
             }
-            let Some(request_id) = world.reserve_cast_producer_id() else {
-                return false;
+            let target_id = match target {
+                Ok(target_id) => target_id,
+                Err(refusal) => {
+                    let (id, ours) = refusal.line();
+                    let line = wording.0.said_text(id, ours);
+                    chat.refuse(line.typed(TargetRefusal::COLOUR));
+                    return Pressed { aimed, sent: false };
+                }
             };
-            outbox
+            let Some(request_id) = world.reserve_cast_producer_id() else {
+                return Pressed { aimed, sent: false };
+            };
+            let sent = outbox
                 .post(world, |stamp| {
                     ClientCommand::Casting(stamp.on(CastCommand::Spell {
                         request_id,
@@ -335,7 +357,8 @@ pub(super) fn spell_at(
                         target_id,
                     }))
                 })
-                .is_ok()
+                .is_ok();
+            Pressed { aimed, sent }
         }
     }
 }

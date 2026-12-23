@@ -53,8 +53,8 @@ impl ClientWorld {
     /// none, or why it isn't sent. `potion` is whether it comes from a
     /// clicked potion (item type 21).
     ///
-    /// Where the spell or the client's program is unread, a cast with no
-    /// target goes at the player, as this client has always sent it.
+    /// Where the client's program is unread, a cast with no target goes at
+    /// the player, as this client has always sent it.
     ///
     /// # Errors
     /// Refuses a spell that needs a target without one, and one that can't
@@ -66,10 +66,13 @@ impl ClientWorld {
         potion: bool,
     ) -> Result<u16, TargetRefusal> {
         let own = self.player().map_or(0, |player| player.spawn_id);
-        let Some(spell) =
-            spell.filter(|_| crate::generations::dialect(self.generation()).cast_target_rules_read)
-        else {
+        if !self.cast_target_rules_read() {
             return Ok(chosen.unwrap_or(own));
+        }
+        // One the installed table lacks meets no rule here: the request
+        // carries the target as it stands, as the program's does.
+        let Some(spell) = spell else {
+            return Ok(chosen.unwrap_or(0));
         };
         let needs_one = if spell.discipline {
             TargetRefusal::AbilityNeedsOne
@@ -78,9 +81,8 @@ impl ClientWorld {
         };
         let target = match spell.target_type {
             // A pet's spell takes the player's own pet, whatever is chosen
-            // (0x41287a). The program leaves it targeted, which this client
-            // does not: labelled departure `pet-spell-keeps-target`.
-            14 | 38 => self.pet().map(|pet| pet.state.spawn_id),
+            // (0x41287a).
+            _ if spell.for_own_pet() => self.pet().map(|pet| pet.state.spawn_id),
             _ => chosen,
         };
         match (target, spell.target_type) {
@@ -107,16 +109,39 @@ impl ClientWorld {
                     Err(needs_one)
                 }
             }
+            // The program sends 0 for these too. `EQEmu` centres 33 and 42
+            // on the caster, and 32, 36 and 37 where the spell has no range,
+            // but refuses them all without a target. They go on naming the
+            // player: labelled departure `area-spell-names-caster`. Type 7's
+            // own path is unread, so it stays as it was.
+            (None, 7 | 32 | 33 | 36 | 37 | 42) => Ok(own),
             // The program sends 0 for every other type. `EQEmu` takes the
-            // caster for 2, 3, 4, 6, 40 and 41. It refuses the optional
-            // target of 0 and 1, which would otherwise hit the player.
-            (None, 0..=4 | 6 | 40 | 41) => Ok(0),
-            // `EQEmu` refuses 0 for the rest too, though it centres 24, 25,
-            // 32, 33, 36, 37 and 42 on the caster, and type 7 is unread.
-            // They go on naming the player: labelled departure
-            // `area-spell-names-caster`.
-            (None, _) => Ok(own),
+            // caster for the self, group and caster-centred ones, and
+            // refuses the rest rather than hit the player.
+            (None, _) => Ok(0),
         }
+    }
+
+    /// The target a cast of this spell leaves chosen once it came to its
+    /// target, sent or refused: the own pet for a pet's spell, and no one
+    /// without a pet (0x41287a). None leaves the player's choice alone.
+    #[must_use]
+    pub fn target_after_cast(&self, spell: Option<SpellAim>) -> Option<Option<u16>> {
+        spell
+            .filter(|spell| self.cast_target_rules_read() && spell.for_own_pet())
+            .map(|_| self.pet().map(|pet| pet.state.spawn_id))
+    }
+
+    /// Whether this client's program's target rules are read.
+    fn cast_target_rules_read(&self) -> bool {
+        crate::generations::dialect(self.generation()).cast_target_rules_read
+    }
+}
+
+impl SpellAim {
+    /// Whether the spell is always cast at the player's own pet.
+    const fn for_own_pet(self) -> bool {
+        matches!(self.target_type, 14 | 38)
     }
 }
 
@@ -159,8 +184,8 @@ mod tests {
                 5 | 8..=18 | 20..=23 | 27 | 28 | 34 | 35 | 38 | 39 | 43 => {
                     Err(TargetRefusal::SpellNeedsOne)
                 }
-                0..=4 | 6 | 40 | 41 => Ok(0),
-                _ => Ok(own),
+                7 | 32 | 33 | 36 | 37 | 42 => Ok(own),
+                _ => Ok(0),
             };
             assert_eq!(
                 world.cast_target(Some(spell(kind)), None, false),
@@ -197,6 +222,13 @@ mod tests {
                     Err(TargetRefusal::SpellNeedsOne)
                 );
             }
+            // The pet stays chosen, and without one no one does.
+            let aim = Some(spell(kind));
+            assert_eq!(caster(true).target_after_cast(aim), Some(Some(PET)));
+            assert_eq!(caster(false).target_after_cast(aim), Some(None));
+        }
+        for aim in [None, Some(spell(5)), Some(spell(6))] {
+            assert_eq!(caster(true).target_after_cast(aim), None);
         }
     }
 
@@ -276,12 +308,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unread_spell_or_program_keeps_naming_the_caster() {
+    fn an_unread_spell_names_no_one_and_an_unread_program_the_caster() {
         let world = caster(false);
-        assert_eq!(world.cast_target(None, None, false), Ok(own(&world)));
+        assert_eq!(world.cast_target(None, None, false), Ok(0));
         assert_eq!(world.cast_target(None, Some(FOE), false), Ok(FOE));
-        let mut mac = caster(false);
+        let mut mac = caster(true);
         mac.carry_as(crate::GameDialect::EqMac);
         assert_eq!(mac.cast_target(Some(spell(5)), None, false), Ok(own(&mac)));
+        assert_eq!(mac.cast_target(None, None, false), Ok(own(&mac)));
+        assert_eq!(mac.cast_target(Some(spell(14)), Some(FOE), false), Ok(FOE));
+        assert_eq!(mac.target_after_cast(Some(spell(14))), None);
     }
 }

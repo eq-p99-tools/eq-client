@@ -607,7 +607,7 @@ pub(super) fn press_gem(
         GemIntent::Cast(_) | GemIntent::Forget(_) => world.target().selected,
     };
     let aim = spell.and_then(|spell| names.aim(spell));
-    let sent = requests::spell_at(
+    let requests::Pressed { aimed, sent } = requests::spell_at(
         chat,
         world,
         player,
@@ -625,6 +625,9 @@ pub(super) fn press_gem(
     );
     if let Some(spell) = spell.filter(|_| sent && !forgetting) {
         online.pressed_gem(PressedGem { gem, spell, target });
+    }
+    if aimed {
+        super::target::after_cast(online, outbox, aim);
     }
     sent
 }

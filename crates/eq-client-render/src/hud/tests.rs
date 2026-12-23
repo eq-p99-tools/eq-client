@@ -1359,7 +1359,7 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
             command: CastCommand::Spell {
                 gem: 0,
                 spell_id: 73,
-                target_id: 12,
+                target_id: 0,
                 ..
             }
         })
@@ -1716,7 +1716,8 @@ fn a_gem_cast_meets_the_programs_checks_in_its_order() {
     let plain = requests::CastChecks::default();
     let standing = requests::Checked {
         spell_id: 73,
-        target_id: 12,
+        target: Ok(12),
+        aimed: true,
         stand_first: false,
     };
     assert_eq!(words(check(&online, plain)), Ok(standing));

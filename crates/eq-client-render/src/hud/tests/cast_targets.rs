@@ -100,8 +100,129 @@ fn a_spell_the_original_keeps_off_the_caster_is_refused_with_them_targeted() {
 }
 
 #[test]
-fn an_unread_spell_table_casts_as_before() {
+fn a_spell_the_table_lacks_names_no_one_with_nothing_targeted() {
     let names = crate::spellbook::SpellNames::default();
     let ours = messages::Messages::default();
-    assert_eq!(press(&names, &ours, None, cast).0, Some(12));
+    assert_eq!(press(&names, &ours, None, cast).0, Some(0));
+}
+
+#[test]
+fn a_pets_spell_leaves_the_pet_targeted_and_without_one_no_one() {
+    use eq_client_core::targets::TargetCommand;
+    const PET: u16 = 41;
+    let heal = spells(&[(98, "14")]);
+    // The target a press leaves chosen, and whom the server is told of.
+    let after = |owner, intent: fn(PressedGem) -> GemIntent| {
+        let mut online = admitted();
+        testing::spawns(
+            &mut online,
+            vec![testing::pet(FOE, 0), testing::pet(PET, owner)],
+        );
+        online.select_target(Some(FOE));
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        press_gem(
+            intent(PressedGem {
+                gem: 0,
+                spell: 73,
+                target: Some(FOE),
+            }),
+            (
+                &mut ChatState::default(),
+                &mut online,
+                &Outbox::new(Some(tx)),
+            ),
+            (
+                &heal,
+                &messages::Messages::default(),
+                &crate::ViewerSettings::default(),
+            ),
+            (&crate::keys::KeyMap::default(), None),
+            std::time::Instant::now(),
+        );
+        let told = rx.try_iter().find_map(|command| match command {
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::Select { spawn_id, .. },
+                ..
+            }) => Some(spawn_id),
+            _ => None,
+        });
+        (online.world().target().selected, told)
+    };
+    assert_eq!(after(12, cast), (Some(PET), Some(Some(PET))));
+    assert_eq!(after(0, cast), (None, Some(None)));
+    // Forgetting the gem casts nothing, so the target stays.
+    let forget = |song: PressedGem| GemIntent::Forget(song.gem);
+    assert_eq!(after(12, forget), (Some(FOE), None));
+}
+
+#[test]
+fn a_song_sung_again_after_its_target_has_gone_names_none_where_it_needs_none() {
+    const GONE: u16 = 77;
+    let ours = messages::Messages::default();
+    let again = |target: u16| {
+        move |song: PressedGem| {
+            GemIntent::Again(PressedGem {
+                target: Some(target),
+                ..song
+            })
+        }
+    };
+    for kind in ["3", "4", "6", "40", "41"] {
+        let names = spells(&[(98, kind)]);
+        assert_eq!(
+            press(&names, &ours, None, again(GONE)).0,
+            Some(0),
+            "type {kind}"
+        );
+        // Still here, the one it had is named, whoever is chosen now.
+        assert_eq!(
+            press(&names, &ours, None, again(FOE)).0,
+            Some(FOE),
+            "type {kind}"
+        );
+    }
+    // Any other kind keeps the one it had, for the session to refuse.
+    let bolt = spells(&[(98, "5")]);
+    assert_eq!(press(&bolt, &ours, None, again(GONE)).0, Some(GONE));
+}
+
+#[test]
+fn a_sitting_player_stands_even_where_the_cast_is_refused_for_its_target() {
+    use eq_client_core::{Posture, PostureState};
+    let mut online = admitted();
+    testing::news(
+        &mut online,
+        [WorldEvent::Posture {
+            spawn_id: 12,
+            posture: PostureState::Sitting,
+        }],
+    );
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let sent = press_gem(
+        GemIntent::Cast(0),
+        (
+            &mut ChatState::default(),
+            &mut online,
+            &Outbox::new(Some(tx)),
+        ),
+        (
+            &spells(&[(98, "5")]),
+            &messages::Messages::default(),
+            &crate::ViewerSettings::default(),
+        ),
+        (&crate::keys::KeyMap::default(), None),
+        std::time::Instant::now(),
+    );
+    assert!(!sent);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                spawn_id: 12,
+                posture: Posture::Standing,
+            },
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
 }

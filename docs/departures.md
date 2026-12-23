@@ -16,7 +16,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `camera-through-no-hit` | Permissive | The camera passes through placed models the player walks through; the original's camera stops at them |
 | `skill-reply-limit` | Permissive | A beg or pick pocket the server never answers holds spells and items for 10 seconds at most; the original holds them until the answer |
 | `chat-keeps-autorun` | Permissive | Opening the chat line with a turn key held keeps autorun going under the turn; in the original the turn takes its place |
-| `area-spell-names-caster` | Permissive | A spell of a rarer area kind cast with nothing targeted names the player as its target, as EQEmu centres it on the caster but refuses it with none; the original names none |
+| `area-spell-names-caster` | Permissive | An area spell of a rare kind (target types 32, 33, 36, 37 and 42) cast with nothing targeted names the player, as EQEmu centres most of these on the caster but refuses them with no target; the original names none, and there they fail |
 | `no-jam-under-doors` | Permissive | Where a door or a hung platform leaves the body no room to rise to a floor over its feet, it goes on over the floor at its feet; by the read the original jams it between the two |
 | `strafe-through-turns` | Permissive | A sidestep goes on at its own speed while a key or the mouse turns the player who runs or backs up; the original drops it until the turn ends |
 | `unread-resist-left-out` | Stricter | Lava and cold damage is worked out without a resist change the client cannot read: more damage than the original's where that is a bonus, less where it is a penalty; each time is counted in the gap log |
@@ -34,7 +34,6 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `floor-in-steps` | Cosmetic | Where a zone is lit by its own baked light, stepping from dark ground to bright changes the least light around the player in steps; the original eases it over a second or two |
 | `fog-dark-at-night` | Cosmetic | In a hall or a pool of slime whose fog the dark dims to nothing, the fog is black; the original's step that turns black into light grey may apply there |
 | `last-character-by-world` | Cosmetic | Character selection starts on the character last played with that login profile on that world; the original keeps one place in the list for all servers and accounts |
-| `pet-spell-keeps-target` | Cosmetic | A spell for the player's pet goes to the pet and leaves the target where it was; the original moves the target to the pet |
 | `lost-report-kept` | Cosmetic | A bug report lost with its connection keeps its words, and no line says it was sent |
 | `model-keys-each-zone` | Cosmetic | The choice of newer player models is read again at each zone, not only at start-up |
 | `initial-interface-scale` | Cosmetic | With no saved options, the interface starts larger in tall, wide windows after desktop scaling. The original has no interface scale setting. |

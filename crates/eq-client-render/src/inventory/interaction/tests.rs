@@ -156,7 +156,7 @@ fn an_item_use_carries_the_song_test_for_its_spell_and_the_players_class() {
         let sender = crate::outbox::Outbox::new(Some(sender));
         fields[104] = level;
         let spells = crate::spellbook::SpellNames::parse(&fields.join("^"));
-        state.use_slot(
+        let _ = state.use_slot(
             InventorySlot(13),
             (online, &spells, &eq_client_core::qol::Settings::default()),
             &sender,
@@ -209,7 +209,7 @@ fn aimed_click(
     bench.tell(InventoryUpdate::Snapshot(vec![item]));
     let Bench { state, online } = &mut bench;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    state.use_slot(
+    let cast = state.use_slot(
         InventorySlot(13),
         (online, &spells, &eq_client_core::qol::Settings::default()),
         &crate::outbox::Outbox::new(Some(sender)),
@@ -223,6 +223,9 @@ fn aimed_click(
         }) => Some(request.target_id),
         _ => None,
     });
+    // The host hears of the spell only once it came to its target.
+    let line = state.refused_line.as_ref();
+    assert_eq!(cast.is_some(), named.is_some() || line.is_some());
     (named, state.refused_line.take().map(|line| line.string_id))
 }
 
@@ -281,12 +284,11 @@ fn item_use_queues_current_instance_without_consuming_it_and_rejects_duplicate_o
     bench.tell(InventoryUpdate::Snapshot(vec![item]));
     let before = bench.data().clone();
     let Bench { state, online } = &mut bench;
-    let own_id = online.world().player().unwrap().spawn_id;
     let (sender, receiver) = std::sync::mpsc::sync_channel(2);
     let sender = crate::outbox::Outbox::new(Some(sender));
     let spells = crate::spellbook::SpellNames::default();
     let used = |state: &mut InventoryState, online: &OnlineState, target| {
-        state.use_slot(
+        let _ = state.use_slot(
             InventorySlot(13),
             (online, &spells, &eq_client_core::qol::Settings::default()),
             &sender,
@@ -314,7 +316,7 @@ fn item_use_queues_current_instance_without_consuming_it_and_rejects_duplicate_o
     assert_eq!(request.command.slot, InventorySlot(13));
     assert_eq!(request.stamp.session_id, 9);
     assert_eq!(request.command.revision, before.revision());
-    assert_eq!(request.command.target_id, own_id);
+    assert_eq!(request.command.target_id, 0);
     assert_eq!(online.world().inventory(), &before);
     used(state, online, None);
     assert!(receiver.try_recv().is_err());
@@ -347,7 +349,7 @@ fn item_use_queues_current_instance_without_consuming_it_and_rejects_duplicate_o
     };
     assert_eq!(next.request_id, request.command.request_id + 1);
     state.cancel_actions();
-    state.use_slot(
+    let _ = state.use_slot(
         InventorySlot(13),
         (online, &spells, &eq_client_core::qol::Settings::default()),
         &crate::outbox::Outbox::new(None),
