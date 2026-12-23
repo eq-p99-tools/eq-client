@@ -317,6 +317,19 @@ fn seed_endpoint(protocol: ServerProtocol) -> (Option<&'static str>, u16) {
     ((!protocol.is_stock()).then_some(host), port)
 }
 
+/// Whether the login screen starts on this server type for a player who has
+/// chosen none. It is a public server, so a script logs in there only where
+/// the launch names it.
+pub const fn is_default(protocol: ServerProtocol) -> bool {
+    match protocol {
+        ServerProtocol::Project1999 => true,
+        ServerProtocol::Quarm
+        | ServerProtocol::EqEmu
+        | ServerProtocol::EqEmuRof2
+        | ServerProtocol::Takp => false,
+    }
+}
+
 /// The name a first run gives a server type's preset; none for a server type
 /// this client offers no preset of.
 pub const fn seed_name(protocol: ServerProtocol) -> Option<&'static str> {

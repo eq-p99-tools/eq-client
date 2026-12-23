@@ -166,8 +166,16 @@ pub(crate) struct LastPlayed {
 pub(crate) struct History {
     known: BTreeMap<Key, Known>,
     active: Option<Key>,
-    /// Holds [`LAST_PLAYED`], once a character has played.
-    last_played: Option<profile_files::Store>,
+    /// Holds [`LAST_PLAYED`].
+    last_played: profile_files::Store,
+}
+
+/// The file naming the character last played. [`History::stores`] has the
+/// characters' own.
+impl AsMut<profile_files::Store> for History {
+    fn as_mut(&mut self) -> &mut profile_files::Store {
+        &mut self.last_played
+    }
 }
 
 impl History {
@@ -178,10 +186,7 @@ impl History {
 
     /// Includes the stores for previously selected characters.
     pub(crate) fn stores(&mut self) -> impl Iterator<Item = &mut profile_files::Store> {
-        self.known
-            .values_mut()
-            .map(|entry| &mut entry.store)
-            .chain(&mut self.last_played)
+        self.known.values_mut().map(|entry| &mut entry.store)
     }
 
     fn known(&mut self, root: Option<&std::path::PathBuf>, key: &Key) -> &mut Known {
@@ -275,6 +280,7 @@ impl History {
         for store in self.stores() {
             store.retry(now);
         }
+        self.last_played.retry(now);
     }
 
     /// Notes whose record is the last one played.
@@ -288,12 +294,12 @@ impl History {
         &mut self,
         root: Option<&std::path::PathBuf>,
     ) -> &mut profile_files::Store {
-        self.last_played.get_or_insert_with(|| {
-            let mut store = profile_files::Store::default();
+        let store = &mut self.last_played;
+        if !store.loaded {
             store.open(root.map(|root| root.join(FOLDER)).as_ref());
             store.protect_existing_size(FILE_BYTES);
-            store
-        })
+        }
+        store
     }
 
     /// The character last played on any login profile. None before one has
@@ -649,7 +655,7 @@ mod tests {
         history.observe(Some(&root), None, now);
         let noted = std::fs::read_to_string(root.join(FOLDER).join(LAST_PLAYED)).unwrap();
         assert_eq!(noted, "[1,[\"scope\",\"World\",\"Two\"]]");
-        assert_eq!(history.stores().count(), 3);
+        assert_eq!(history.stores().count(), 2);
         std::fs::remove_dir_all(root).unwrap();
     }
 

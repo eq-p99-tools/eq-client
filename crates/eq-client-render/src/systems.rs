@@ -682,6 +682,7 @@ fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store
     owner::<map::WatchState>(world, visit);
     owner::<options::OptionsState>(world, visit);
     owner::<crate::player_notes::Notes>(world, visit);
+    owner::<select_preview::History>(world, visit);
     owner::<skin::Loaded>(world, visit);
     owner::<crate::socials::State>(world, visit);
     owner::<spellbook::sets::Sets>(world, visit);
@@ -1056,6 +1057,11 @@ mod tests {
     #[test]
     fn profile_exit_saves_window_layout() {
         pending_profile::<windows::LayoutFiles>();
+    }
+
+    #[test]
+    fn profile_exit_saves_the_character_last_played() {
+        pending_profile::<select_preview::History>();
     }
 
     #[test]

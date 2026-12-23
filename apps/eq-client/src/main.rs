@@ -614,7 +614,7 @@ fn launch_preset(
             presets
                 .list
                 .iter()
-                .position(|preset| preset.protocol == ServerProtocol::Project1999)
+                .position(|preset| presets::is_default(preset.protocol))
         })
         .unwrap_or(0))
 }
