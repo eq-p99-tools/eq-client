@@ -308,9 +308,10 @@ fn both_run_about_whole_left_of_the_form_in_every_window() {
     // Each window's shape, and the share of it the form leaves clear.
     for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
         let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
-        for ground in [&plain, &slope] {
+        // With the ground in the middle of the picture, and at its foot.
+        for (ground, low) in [(&plain, 0.0), (&slope, 0.0), (&plain, 1.0), (&slope, 1.0)] {
             let mut chase = (views(Vec3::ZERO)
-                .find_map(|spot| Chase::new(ground, &spot, 2, PEOPLE, clear)))
+                .find_map(|spot| Chase::new(ground, &Spot { low, ..spot }, 2, PEOPLE, clear)))
             .unwrap();
             let (mut comes, mut least, mut most) = (false, Vec3::INFINITY, Vec3::NEG_INFINITY);
             for turn in 0..4500 {
@@ -334,6 +335,26 @@ fn both_run_about_whole_left_of_the_form_in_every_window() {
             // They run all about it, not on one spot.
             assert!((most - least).x > free, "{least} to {most}");
         }
+    }
+}
+
+#[test]
+fn a_camera_aimed_up_shows_the_same_ground_lower() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
+        let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
+        let feet = [0.0, 0.5, 1.0].map(|low| {
+            let spot = Spot {
+                at: [0.0; 3],
+                pitch: 0.05,
+                low,
+                ..SPOTS[0]
+            };
+            let mut chase = Chase::new(&ground, &spot, 2, PEOPLE, clear).unwrap();
+            drawn(&chase.step(0.0, &ground), wide)[0].y
+        });
+        assert!(feet[1] < feet[0] - 0.1, "{feet:?}");
+        assert!(feet[2] < feet[1] - 0.1, "{feet:?}");
     }
 }
 
