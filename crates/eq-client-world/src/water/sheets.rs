@@ -21,12 +21,11 @@ const CELL: f32 = 256.0;
 #[derive(Resource, Default)]
 pub struct Sheets {
     triangles: Vec<[Vec3; 3]>,
-    cells: HashMap<[i32; 2], Vec<usize>>,
+    cells: HashMap<IVec2, Vec<usize>>,
 }
 
-#[allow(clippy::cast_possible_truncation)] // Zone coordinates are small.
-fn cell(x: f32, z: f32) -> [i32; 2] {
-    [x, z].map(|at| (at / CELL).floor() as i32)
+fn cell(at: Vec3) -> IVec2 {
+    (at.xz() / CELL).floor().as_ivec2()
 }
 
 impl Sheets {
@@ -74,11 +73,11 @@ impl Sheets {
     fn push(&mut self, triangle: [Vec3; 3]) {
         let [a, b, c] = triangle;
         let (low, high) = (a.min(b).min(c), a.max(b).max(c));
-        let ([west, south], [east, north]) = (cell(low.x, low.z), cell(high.x, high.z));
-        for x in west..=east {
-            for z in south..=north {
+        let (first, last) = (cell(low), cell(high));
+        for x in first.x..=last.x {
+            for z in first.y..=last.y {
                 self.cells
-                    .entry([x, z])
+                    .entry(IVec2::new(x, z))
                     .or_default()
                     .push(self.triangles.len());
             }
@@ -91,7 +90,7 @@ impl Sheets {
     fn near(&self, at: Vec3) -> Option<f32> {
         let off = |height: &f32| (height - at.y).abs();
         self.cells
-            .get(&cell(at.x, at.z))?
+            .get(&cell(at))?
             .iter()
             .filter_map(|&index| triangle_height_at(self.triangles[index], at.x, at.z))
             .filter(|height| off(height) <= APART)
@@ -112,10 +111,9 @@ impl Sheets {
     /// any sheet.
     fn clear(&self, eye: Vec3, reach: Vec3) -> f32 {
         let end = eye + reach;
-        let mut cells = [cell(eye.x, eye.z), cell(end.x, end.z), [0; 2], [0; 2]];
-        cells[2] = [cells[0][0], cells[1][1]];
-        cells[3] = [cells[1][0], cells[0][1]];
-        cells
+        let (from, to) = (cell(eye), cell(end));
+        // Each cell the way touches; one named twice changes nothing.
+        [from, to, IVec2::new(from.x, to.y), IVec2::new(to.x, from.y)]
             .iter()
             .filter_map(|cell| self.cells.get(cell))
             .flatten()
