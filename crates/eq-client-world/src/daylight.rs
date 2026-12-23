@@ -239,6 +239,41 @@ pub fn find_path_fog_range(
     (start.is_finite() && end.is_finite() && start < end).then_some((start, end))
 }
 
+/// The sky over a scene this client stages with no world behind it, such as
+/// the login screen's, always seen at noon; None leaves such a scene as it is
+/// lit at launch. A world's own sky is shown over it.
+#[derive(Resource, Default, Debug, PartialEq)]
+pub struct StagedSky(pub Option<StagedZone>);
+
+/// What a staged zone's server would send for how it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StagedZone {
+    /// The sky, the time type and the fog.
+    pub sky: ZoneSky,
+    /// How far it is drawn.
+    pub clip: f32,
+}
+
+/// The sky drawn: the world's, or else a staged scene's.
+pub fn drawn_sky(
+    world: &eq_client_core::world::ClientWorld,
+    staged: Option<&StagedSky>,
+) -> Option<ZoneSky> {
+    world.sky().or_else(|| Some(staged?.0?.sky))
+}
+
+/// How far a staged scene is drawn; None once a world shows its own zone.
+pub fn staged_clip(
+    world: &eq_client_core::world::ClientWorld,
+    staged: Option<&StagedSky>,
+) -> Option<f32> {
+    world
+        .sky()
+        .is_none()
+        .then(|| Some(staged?.0?.clip))
+        .flatten()
+}
+
 /// The scene's camera, with the fog and grading the time of day sets.
 type Cameras<'w, 's> = Query<
     'w,
@@ -276,7 +311,10 @@ pub fn update(
     mut lit: Local<bool>,
     settings: Res<eq_client_state::ViewerSettings>,
     scene_lights: Option<Res<crate::lighting::SceneLights>>,
-    names: Option<Res<eq_client_state::spell_names::SpellNames>>,
+    (names, staged): (
+        Option<Res<eq_client_state::spell_names::SpellNames>>,
+        Option<Res<StagedSky>>,
+    ),
     real: eq_client_state::real_clock::RealClock,
 ) {
     let world = online.world();
@@ -285,7 +323,7 @@ pub fn update(
     // the zone's sky: the scene goes back to the light it had at launch, so
     // the character shown at select (item 6.256) stands in the same light
     // after a camp as after a fresh login, not in the last zone's.
-    let Some(sky) = world.sky() else {
+    let Some(sky) = drawn_sky(world, staged.as_deref()) else {
         if std::mem::take(&mut *lit) {
             for mut sun in &mut suns {
                 sun.illuminance = DAY_SUN;
@@ -321,7 +359,12 @@ pub fn update(
     let lit_minute = if clearly { None } else { minute };
     let day_night = day_night(clock);
     let mut lit = lighting(&sky, lit_minute, &day_night);
-    let interior = crate::lighting::interior(scene_lights.as_deref(), world, &settings, clearly);
+    let interior = crate::lighting::interior(
+        scene_lights.as_deref(),
+        (world, staged.as_deref()),
+        &settings,
+        clearly,
+    );
     let observer_dark =
         eq_client_state::generations::installed(settings.0.installed_client).observer_dark;
     if !clearly && observer_dark {
@@ -344,7 +387,8 @@ pub fn update(
             darkness,
         );
     }
-    let clip = crate::camera::clip_distance(settings.0.installed_client, &options.options, world);
+    let clip = crate::camera::clip_distance(settings.0.installed_client, &options.options, world)
+        .or_else(|| staged_clip(world, staged.as_deref()));
     let fog_read = eq_client_state::generations::installed(settings.0.installed_client).fog_read;
     let sky_off = options
         .options

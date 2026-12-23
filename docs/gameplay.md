@@ -323,8 +323,9 @@ limits and deferred live checks.
 
 Use the current [key bindings](controls.md#keyboard). Autorun stops on the relevant
 movement/posture input or when free camera takes control. While you type, the
-movement keys are not read, and switching to another window lets go of the keys
-you hold. Autorun, a follow and a fall go on either way, by the same physics. The
+movement keys are not read, but opening the chat line
+[keeps you moving](controls.md#keep-moving-while-you-type) the way you went.
+Switching to another window lets go of the keys you hold. Autorun, a follow and a fall go on either way, by the same physics. The
 viewer does not impose a fixed safe-area bounding box.
 
 Falling and jumping are separate capabilities, both offered by all four server
@@ -521,6 +522,11 @@ Inventory shows equipment, carried slots and bags together. A bag and its
 contents share a tinted group; the small **+** control opens its color palette.
 Colors belong to storage slots and last for the application session. They are
 presentation only, not item data sent to the server.
+
+The inventory opens with a merchant, the bank, a give or trade window and a
+corpse you loot, as in the original, and closes with it if it was closed
+before. If one of those opens while another is still open, the inventory stays
+until the last one closes. You can still close or open it yourself meanwhile.
 
 - Left-click an item to pick it up onto the real EQ cursor, then click a slot to
   place, swap or merge it. Escape does not discard the cursor item.

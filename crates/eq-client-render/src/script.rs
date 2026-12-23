@@ -17,7 +17,7 @@
 //! the player's own would; the server decides what a `#` line does (6.584).
 //! Only the `gm("depop")` helper for a selected NPC is local-test only.
 pub(crate) mod control;
-mod input;
+pub(crate) mod input;
 use crate::controls_base::Interaction;
 use crate::outbox::Issuer;
 pub(crate) use eq_client_script::language;
@@ -584,9 +584,27 @@ impl Script {
                     .is_some_and(|step| walking::is_step(&step.step)))
     }
 
+    /// Whether a walk moves the character now: one paused leaves them to the
+    /// player.
+    pub(crate) fn walks_character(&self) -> bool {
+        self.walking() && self.progress.phase.active() && !matches!(self.mode, RunMode::Paused(_))
+    }
+
     /// The movement commands the script holds itself.
     pub(crate) fn acts(&self) -> &[Act] {
         &self.acts
+    }
+
+    /// The keys the script holds that the player does not.
+    pub(crate) fn holds_alone(
+        &self,
+        player: Option<&input::BackgroundInput>,
+    ) -> impl Iterator<Item = KeyCode> {
+        self.held
+            .iter()
+            .chain(&self.latched)
+            .copied()
+            .filter(move |key| !player.is_some_and(|input| input.keys.contains(key)))
     }
 
     /// Whether a `walk` step steers by a route this client chose. Its moves
@@ -769,6 +787,14 @@ impl Script {
     pub(crate) fn guidance_for_test(mut self, heading: f32) -> Self {
         self.guidance = Some(heading);
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_for_test(&mut self) {
+        self.mode = RunMode::Paused(Duration::ZERO);
+        self.progress.phase = Phase::Paused;
+        self.acts.clear();
+        self.guidance = None;
     }
 
     #[cfg(test)]
@@ -1458,6 +1484,7 @@ type Observed<'w, 's> = (
         >,
         Option<Res<'w, super::doors::Models>>,
         Option<ResMut<'w, crate::zone_ways::ZoneWays>>,
+        Query<'w, 's, &'static crate::motion::body_model::Selected, With<super::Player>>,
     ),
 );
 
@@ -2164,6 +2191,15 @@ fn run<'w, 's>(
             }
         }
     }
+    // A window that closes under a resting pointer takes the hover with it.
+    if let Some(entity) = script.hovering
+        && !displayed(entity, &layout)
+    {
+        script.hovering = None;
+        if let Ok((_, mut interaction, ..)) = buttons.get_mut(entity) {
+            interaction.set_if_neq(Interaction::None);
+        }
+    }
     // The focus system clears a hover no pointer is over; a hovered control
     // stays hovered.
     if script.background_owns_input()
@@ -2238,15 +2274,18 @@ fn run<'w, 's>(
         {
             interaction.set_if_neq(Interaction::Hovered);
         }
-        if matches!(
-            script.current,
-            Some((Step::Click(ClickTarget::Button("selector", "EQButton")), _))
-        ) && let Some(MenuOpening::Clicking(target)) = script.menu_opening
+        if let Some((Step::Click(ClickTarget::Button("selector", clicked)), _)) = script.current
+            && let Some(MenuOpening::Clicking { target, opener }) = script.menu_opening
+            && clicked == opener
         {
             // The click's pointer wait and glide have their own bounds.
             // The response budget starts only now, before this frame's
             // ordinary click/menu handlers observe the release.
-            script.menu_opening = Some(MenuOpening::Released { target, since: now });
+            script.menu_opening = Some(MenuOpening::Released {
+                target,
+                opener,
+                since: now,
+            });
         }
         let social_button = matches!(
             script.current,

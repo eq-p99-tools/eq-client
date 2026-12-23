@@ -3,7 +3,7 @@ pub(crate) use eq_client_world::camera::*;
 mod look_keys;
 pub(super) mod shake;
 pub(super) use crate::motion::{behind, camera_relative_direction};
-pub(crate) use crate::mouse::MouseLook;
+pub(crate) use crate::mouse::{LookRole, MouseLook};
 use crate::{
     Collision, Player, PlayerBody, ProjectionStyle, chat, inventory, items, online, options,
     sounds, windows,
@@ -12,6 +12,7 @@ use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use eq_client_core::movement::CollisionWorld;
+use eq_client_world::daylight::{StagedSky, staged_clip};
 pub(crate) use look_keys::look_keys;
 /// A detached view. Its transform is the camera's alone; the orbit keeps
 /// following the real player so returning never changes the player's position.
@@ -195,12 +196,16 @@ pub(crate) fn look(
         && !online.world().is_dead()
         && !online.world().is_unconscious()
         && (!online.enabled || online.world().connected());
+    let walking = script
+        .as_ref()
+        .is_some_and(|script| script.walks_character());
     let available =
         window.is_some() && playing && !script.is_some_and(|script| script.background_owns_input());
     aim.acquired = false;
     // A script's look ends where the player takes the input back, and their
     // press begins one of their own.
-    aim.interrupted = !available || ownership.admission != admission || look.scripted;
+    aim.interrupted =
+        !available || ownership.admission != admission || look.role == LookRole::Scripted;
     if aim.interrupted {
         *look = MouseLook::default();
     }
@@ -234,6 +239,13 @@ pub(crate) fn look(
     }
     if mask_left {
         buttons.reset(MouseButton::Left);
+    }
+    // Both buttons run the character along the view, so they take it over.
+    if look.round() && look.left {
+        look.role = LookRole::Steering;
+        aim.acquired = true;
+    } else if look.players() && !look.left && walking {
+        look.role = LookRole::Round;
     }
 }
 
@@ -301,9 +313,9 @@ pub(super) fn turn(
                 .is_some_and(|controller| controller.melee_camera_locked(online.world()))
         {
             camera.yaw += yaw;
-        } else if online.enabled && online.world().seat_holds_facing() {
-            // A seat holds the body's facing; the look turns the view
-            // round them and aims nothing.
+        } else if online.enabled && (look.round() || online.world().seat_holds_facing()) {
+            // A seat holds the body's facing, and a walk of its own turns the
+            // body; the look turns the view round them and aims nothing.
             camera.yaw += yaw;
         } else if online.enabled {
             aim.horizontal = Some(yaw);
@@ -383,13 +395,14 @@ pub(super) fn orbit_camera(
     chat: Res<chat::ChatState>,
     items: Res<items::ItemState>,
     inventory: Res<inventory::InventoryState>,
-    look: Res<MouseLook>,
+    (look, mut looked_round): (Res<MouseLook>, Local<bool>),
     mut motion: MessageReader<MouseMotion>,
     scripted: Option<Res<crate::script::WorldInput>>,
-    (wheel, options, settings): (
+    (wheel, options, settings, staged): (
         Res<windows::pointer::Wheel>,
         Res<options::OptionsState>,
         Option<Res<crate::ViewerSettings>>,
+        Option<Res<StagedSky>>,
     ),
     online: Res<online::OnlineState>,
     mut cameras: Query<(
@@ -441,7 +454,17 @@ pub(super) fn orbit_camera(
     let program = client.camera_limits();
     let limits = program.on_leash(leash(&options.options)).with_tilt(tilt());
     let rise = if options.options.invert_y { -1.0 } else { 1.0 };
-    let clip = clip_distance(client, &options.options, online.world());
+    let clip = clip_distance(client, &options.options, online.world())
+        .or_else(|| staged_clip(online.world(), staged.as_deref()));
+    // Let go, a look round a walking character comes back behind them.
+    let mut behind = std::mem::replace(&mut *looked_round, look.round()) && !look.held;
+    behind |= look.held
+        && !look.round()
+        && !controller
+            .as_deref()
+            .is_some_and(|controller| controller.melee_camera_locked(online.world()))
+        && !online.world().generation().supports_heading_snapshots()
+        && !online.world().seat_holds_facing();
     let turn = options
         .options
         .turn_per_pixel(screen_width(windows.single().ok()));
@@ -454,14 +477,9 @@ pub(super) fn orbit_camera(
             }
             continue;
         }
-        if playing
+        if behind
+            && playing
             && online.enabled
-            && !controller
-                .as_deref()
-                .is_some_and(|controller| controller.melee_camera_locked(online.world()))
-            && !online.world().generation().supports_heading_snapshots()
-            && !online.world().seat_holds_facing()
-            && look.held
             && let Some((_, player)) = player
         {
             start_behind(&mut camera, player);
