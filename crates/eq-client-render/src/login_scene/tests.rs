@@ -253,6 +253,44 @@ fn the_picture_stays_until_the_scenes_character_is_in_place() {
 }
 
 #[test]
+fn the_picture_stays_until_every_graphics_program_is_built() {
+    let mut app = login();
+    let programs = Programs::default();
+    app.insert_resource(programs.clone());
+    programs.set(3);
+    let send = reading(&mut app);
+    let loaded = loaded(&mut app);
+    send.send(Ok(loaded)).ok().unwrap();
+    until(&mut app, "in place", |live| {
+        matches!(live.phase, Phase::Dressing(..))
+    });
+    // The gear alone doesn't do.
+    for _ in 0..2 * DRESSING_FRAMES {
+        frame(&mut app, 0.01);
+        assert!(!live(&app).shown() && !live(&app).settled());
+    }
+    // The sky's own come a moment after the others are done.
+    for waiting in [0, 0, 1] {
+        programs.set(waiting);
+        frame(&mut app, 0.01);
+    }
+    programs.set(0);
+    for _ in 1..BUILT_FRAMES {
+        frame(&mut app, 0.01);
+        assert!(!live(&app).shown());
+    }
+    frame(&mut app, 0.01);
+    assert!(live(&app).shown());
+}
+
+#[test]
+fn a_program_that_never_comes_holds_the_scene_ten_seconds_at_most() {
+    let mut dressing = Dressing::default();
+    let shows = (1..1000).find(|_| dressing.frame(true, 1));
+    assert_eq!(shows, Some(BUILDING_FRAMES));
+}
+
+#[test]
 fn the_actors_run_strike_and_fall_before_a_camera_that_stays_put() {
     let mut app = shown();
     let camera = |app: &mut App| {

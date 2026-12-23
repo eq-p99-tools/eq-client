@@ -14,6 +14,7 @@ use crate::{
     login::{self, FrontEnd, Screen},
     online::OnlineState,
     options::OptionsState,
+    programs::Programs,
     select_preview::{History, LastPlayed, Look},
     zone::{self, Scene},
 };
@@ -54,7 +55,13 @@ mod tests;
 /// How many frames the login screen draws before the scene is read.
 const FIRST_FRAMES: u8 = 10;
 /// The most frames the picture waits for the character's gear.
-const DRESSING_FRAMES: u8 = 60;
+const DRESSING_FRAMES: u16 = 60;
+/// How many frames in a row no graphics program may be missing before the scene
+/// shows: its sky and fog ask for the ground's anew, a few frames in.
+const BUILT_FRAMES: u8 = 6;
+/// The most frames the picture waits for the graphics programs, about ten
+/// seconds. One no surface here needs may never come.
+const BUILDING_FRAMES: u16 = 600;
 /// How many spots are tried before the picture stays.
 const TRIES: usize = 4;
 
@@ -135,10 +142,32 @@ enum Phase {
     /// The picture stays for as long as these login screens do.
     Picture,
     Loading,
-    /// In place behind the picture for this many frames, until its character
-    /// is dressed.
-    Dressing(u8, Box<Stage>),
+    /// In place behind the picture until its character is dressed and all of
+    /// it can be drawn.
+    Dressing(Dressing, Box<Stage>),
     Shown(Box<Stage>),
+}
+
+/// How long the scene has stood behind the picture, in frames.
+#[derive(Clone, Copy, Debug, Default)]
+struct Dressing {
+    frames: u16,
+    /// How many of the last had every graphics program.
+    built: u8,
+}
+
+impl Dressing {
+    /// Counts a frame. Gives whether the scene can show now.
+    fn frame(&mut self, dressed: bool, unbuilt: usize) -> bool {
+        self.frames = self.frames.saturating_add(1);
+        self.built = if unbuilt == 0 {
+            self.built.saturating_add(1)
+        } else {
+            0
+        };
+        let dressed = dressed || self.frames >= DRESSING_FRAMES;
+        dressed && (self.built >= BUILT_FRAMES || self.frames >= BUILDING_FRAMES)
+    }
 }
 
 /// The scene in place.
@@ -532,7 +561,7 @@ pub(crate) fn run(
     mut wanting: Wanting,
     mut scene: Scene,
     ground: Option<Res<crate::Collision>>,
-    dressed: Query<&AnimatedCharacter>,
+    (dressed, programs): (Query<&AnimatedCharacter>, Option<Res<Programs>>),
 ) {
     let live = &mut *live;
     if !live.wanted {
@@ -560,19 +589,23 @@ pub(crate) fn run(
                         "Login scene"
                     );
                     let stage = raise(&mut commands, loaded, &mut online, &mut scene);
-                    live.phase = Phase::Dressing(0, Box::new(stage));
+                    live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
                 }
                 Some(Err(why)) => {
                     live.give_up(&why);
                 }
             }
         }
-        Phase::Dressing(frames, stage) => {
-            *frames += 1;
-            let ready = dressed
+        Phase::Dressing(dressing, stage) => {
+            let dressed = dressed
                 .get(stage.hunter)
                 .is_ok_and(|hunter| hunter.dressed.is_some());
-            if ready || *frames >= DRESSING_FRAMES {
+            let unbuilt = programs.map_or(0, |programs| programs.waiting());
+            if dressing.frame(dressed, unbuilt) {
+                info!(
+                    frames = dressing.frames,
+                    unbuilt, "The login scene takes the picture's place"
+                );
                 let Phase::Dressing(_, stage) = std::mem::take(&mut live.phase) else {
                     unreachable!("the phase was just matched")
                 };

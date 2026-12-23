@@ -149,6 +149,7 @@ mod options_windows;
 mod order_tests;
 mod output_file;
 mod player_notes;
+mod programs;
 mod purchases;
 pub(crate) use eq_client_state::real_clock;
 pub(crate) use eq_client_state::told;
@@ -556,6 +557,7 @@ fn assemble(
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
     counters::install(&mut app);
+    programs::install(&mut app);
     frame_trace::install(&mut app);
     ui_replay::install(&mut app);
     frame_limit::install(&mut app);
