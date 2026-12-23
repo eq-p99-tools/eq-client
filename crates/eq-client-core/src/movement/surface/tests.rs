@@ -453,6 +453,25 @@ fn a_swimmers_frame_leaves_the_water_by_its_side() {
     // Never into lava.
     let (out, wet) = end(Some(side(0.2, 60., Liquid::Lava)));
     assert!(out <= 0. && wet, "{out}");
+    // Nor with only the middle of the body through it, nor only the soles.
+    for (low, high) in [(-18., 0.), (-60., -19.5)] {
+        let lava = (
+            Vec3::new(0.2, low, -60.),
+            Vec3::new(60., high, 60.),
+            Liquid::Lava,
+        );
+        let (out, wet) = end(Some(lava));
+        assert!(out <= 0. && wet, "{low} to {high}: {out}");
+    }
+    // Nor out of the world, where nothing is known.
+    let edge = Boxes::KNOWN;
+    let (low, high) = (Vec3::new(-60., -60., edge - 60.), Vec3::new(60., 0., edge));
+    let world = walled_with(90., Boxes(vec![(low, high, Liquid::Water)]));
+    let end = world.wet_sample(Vec3::new(0., -20., edge - 0.1), Vec3::Z * 3., 0.1, height);
+    assert!(
+        end.z <= edge && world.in_swimmable_water(end, height),
+        "{end}"
+    );
 }
 
 #[test]

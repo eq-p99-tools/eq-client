@@ -455,6 +455,12 @@ pub(super) fn submerged_in(liquids: &dyn Liquids, feet: Vec3, height: f32) -> bo
 pub(super) struct Boxes(pub(super) Vec<(Vec3, Vec3, Liquid)>);
 
 #[cfg(test)]
+impl Boxes {
+    /// How far out they know what is there, as a zone's map ends.
+    pub(super) const KNOWN: f32 = 10_000.0;
+}
+
+#[cfg(test)]
 fn box_span(from: Vec3, to: Vec3, low: Vec3, high: Vec3) -> Option<Range<f64>> {
     let from = from.as_dvec3();
     let path = to.as_dvec3() - from;
@@ -494,7 +500,9 @@ impl Liquids for Boxes {
     }
 
     fn segment_known(&self, from: Vec3, to: Vec3) -> bool {
-        from.is_finite() && to.is_finite()
+        [from, to]
+            .iter()
+            .all(|at| at.abs().max_element() <= Self::KNOWN)
     }
 
     fn passes_through(&self, from: Vec3, to: Vec3, liquid: Liquid) -> bool {

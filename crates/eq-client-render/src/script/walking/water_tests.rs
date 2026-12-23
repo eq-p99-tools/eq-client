@@ -74,22 +74,25 @@ fn a_spot_across_or_on_the_water_is_a_swimmers_to_walk_to() {
     assert!(home.distance(bank) < 0.5, "{home}");
 }
 
+/// A wall 20 tall round a floor twelve wide on a bank, about this far along x.
+fn trunk(middle: f32) -> Vec<[[f32; 3]; 3]> {
+    let corners = [[-6.0, -6.0], [-6.0, 6.0], [6.0, 6.0], [6.0, -6.0]]
+        .map(|[x, z]: [f32; 2]| [x + middle, z]);
+    (0..4)
+        .flat_map(|side| {
+            let ([ax, az], [bx, bz]) = (corners[side], corners[(side + 1) % 4]);
+            let (a, b) = ([ax, -1.0, az], [bx, -1.0, bz]);
+            let (over_a, over_b) = ([ax, 20.0, az], [bx, 20.0, bz]);
+            [[a, b, over_b], [a, over_b, over_a]]
+        })
+        .collect()
+}
+
 #[test]
 fn a_spot_in_a_hollow_trunk_is_no_swimmer_s_either_but_the_place_beside_it() {
-    // Twelve wide, with floor inside, on the bank the walker stands on and on
-    // the one across.
+    // On the bank the walker stands on and on the one across.
     for middle in [-50.0_f32, 50.0] {
-        let corners = [[-6.0, -6.0], [-6.0, 6.0], [6.0, 6.0], [6.0, -6.0]]
-            .map(|[x, z]: [f32; 2]| [x + middle, z]);
-        let trunk: Vec<_> = (0..4)
-            .flat_map(|side| {
-                let ([ax, az], [bx, bz]) = (corners[side], corners[(side + 1) % 4]);
-                let (a, b) = ([ax, -1.0, az], [bx, -1.0, bz]);
-                let (over_a, over_b) = ([ax, 40.0, az], [bx, 40.0, bz]);
-                [[a, b, over_b], [a, over_b, over_a]]
-            })
-            .collect();
-        let (world, mesh) = lake_with(&trunk);
+        let (world, mesh) = lake_with(&trunk(middle));
         let from = Vec3::new(-56.0, 0.0, 20.0);
         let spot = Vec3::new(middle, 0.0, 0.0);
         assert!(mesh.locate(spot).is_some(), "the trunk holds floor");
@@ -98,6 +101,32 @@ fn a_spot_in_a_hollow_trunk_is_no_swimmer_s_either_but_the_place_beside_it() {
         let off = place.distance(spot);
         assert!((6.0..9.0).contains(&off), "{middle}: {place}");
     }
+}
+
+#[test]
+fn a_roof_nobody_comes_onto_is_no_place_to_walk_to_however_large_it_is() {
+    // Over a hollow trunk and far round it, with a hole in every fourth part.
+    let part = |x: u8, z: u8| {
+        let [x, z] = [x, z].map(|at| f32::from(at) * 12.0 - 180.0);
+        let at = |x: f32, z: f32| [x, 40.0, z];
+        let (low, high) = (at(x, z), at(x + 12.0, z + 12.0));
+        [[low, at(x, z + 12.0), high], [low, high, at(x + 12.0, z)]]
+    };
+    let roof: Vec<_> = (0..30_u8)
+        .flat_map(|x| (0..30_u8).map(move |z| (x, z)))
+        .filter(|(x, z)| x % 2 == 1 || z % 2 == 1)
+        .flat_map(|(x, z)| part(x, z))
+        .collect();
+    let (world, mesh) = lake_with(&[trunk(50.0), roof].concat());
+    let swimmer = Some((&world, HEIGHT));
+    let from = Vec3::new(-50.0, 0.0, 0.0);
+    let spot = Vec3::new(50.0, 0.0, 0.0);
+    assert!(
+        mesh.locate(spot.with_y(40.0)).is_some(),
+        "the roof is floor"
+    );
+    let place = same_floor(&mesh, from, spot, &Ways::default(), swimmer).unwrap();
+    assert!(place.y.abs() < 1.0, "{place}");
 }
 
 #[test]

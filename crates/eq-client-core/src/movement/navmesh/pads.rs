@@ -63,7 +63,7 @@ impl NavMesh {
     /// out of the water of `world`: over ledges, by the zone's `joins` (see
     /// [`joins`](Self::joins), asked for only if ledges don't do), or where a
     /// swimmer `height` tall gets out. The floor in a hollow trunk is closed to
-    /// all. One too large to look all round counts as open.
+    /// all, and so are roofs that only other roofs lead to.
     #[must_use]
     pub fn opens_to<'a>(
         &self,
@@ -73,16 +73,14 @@ impl NavMesh {
         world: &CollisionWorld,
         height: f32,
     ) -> bool {
-        const LARGE: usize = 400;
         let open = |from: &[u32]| {
-            let round = || {
-                let all = self.outline.iter();
-                all.filter(|edge| from.contains(&self.island_of(edge.polygon)))
-            };
+            let mut round = self.outline.iter();
             from.iter().any(|island| reached.contains(island))
                 || world.liquids.is_some()
-                    && (round().nth(LARGE).is_some()
-                        || round().any(|edge| super::water::comes_out(self, world, height, edge)))
+                    && round.any(|edge| {
+                        from.contains(&self.island_of(edge.polygon))
+                            && super::water::comes_out(self, world, height, edge)
+                    })
         };
         open(&self.leading_to(on, &[])) || open(&self.leading_to(on, joins()))
     }
