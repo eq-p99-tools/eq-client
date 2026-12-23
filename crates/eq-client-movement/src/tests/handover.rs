@@ -1060,6 +1060,45 @@ fn slope(fall: f32) -> Vec<[[f32; 3]; 3]> {
 }
 
 #[test]
+fn a_player_going_downhill_stays_on_the_ground_frames() {
+    // The floor falls away from the feet at every frame, and only gravity
+    // brings them down after it.
+    let along = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
+    for fall in [-0.3_f32, 0.0, 0.02, 0.05, 0.1, 0.25, 0.4] {
+        for frame in [4, 7, 16, 33] {
+            for delay in [0, 50] {
+                let note = format!("down {fall}, {frame} ms frames, answers {delay} ms late");
+                // Going up, the floor a frame clamps to is the last one's.
+                #[allow(clippy::cast_precision_loss)] // A few milliseconds.
+                let behind = fall.abs() * 30.0 * frame as f32 / 1000.0 + 0.05;
+                let ground = crate::bench::rest::with_body(over_water(slope(fall)));
+                let mut play = Play::new(ground, 43.0, frame, delay);
+                play.hold(&[Act::Forward]).frames(2);
+                for keys in [
+                    &[Act::Forward][..],
+                    &[Act::Forward, Act::StrafeRight],
+                    &[Act::Forward],
+                    &[Act::Forward, Act::StrafeLeft],
+                    &[Act::Forward],
+                    &[Act::Back],
+                ] {
+                    play.hold(keys);
+                    for _ in 0..600 / frame {
+                        play.frames(1);
+                        assert_eq!(play.physics(), Some(Physics::Ground), "{note}: {keys:?}");
+                        let at = play.bench.drawn.translation;
+                        let over = at.y - 3.0 - (40.0 - fall * at.dot(along));
+                        assert!((-behind..0.9).contains(&over), "{note}: {keys:?} {over}");
+                    }
+                }
+                play.hold(&[]);
+                play.settled(&note);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_jump_goes_on_a_slope_whenever_it_is_pressed() {
     // A run downhill is off its floor by a little between two falls of the
     // body, and a jump pressed then was taken from the keys and never went.

@@ -297,17 +297,21 @@ fn profile(height: impl Fn(f32) -> f32) -> Vec<[[f32; 3]; 3]> {
 #[test]
 fn slopes_are_the_same_whichever_way_the_player_goes() {
     // Down as far as stays over the lake.
-    for rise in [-0.25, 0.5] {
+    for (rise, acts) in [-0.25, -0.05, 0.5]
+        .into_iter()
+        .flat_map(|rise| DIRECTIONS.map(|acts| (rise, acts)))
+    {
         let height = |ahead: f32| 10.0 + rise * (ahead - 5.0).max(0.0);
-        for acts in DIRECTIONS {
-            let (way, ground) = travel(over_water(profile(height)), acts, 1000);
+        let bare = over_water(profile(height));
+        for body in [bare.clone(), crate::bench::rest::with_body(bare)] {
+            let (way, ground) = travel(body, acts, 1000);
             assert!(ground, "{rise} {acts:?}");
             let last = way.last().unwrap();
             let pace = led(acts, false, false);
             let pace = pace.0.hypot(pace.1) * SCALE * 0.8 / 0.375;
             assert!(f64::from(last.x) > 0.85 * pace, "{rise} {acts:?} {last}");
             assert!(
-                way.iter().all(|at| (at.y - height(at.x)).abs() < 0.3),
+                way.iter().all(|at| (at.y - height(at.x)).abs() < 0.5),
                 "{rise} {acts:?} {way:?}"
             );
         }

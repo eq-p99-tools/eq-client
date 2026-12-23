@@ -28,6 +28,14 @@ place meanwhile, for up to about 0.2 s. A run with a strafe goes faster than
 the run, so a jump out of one waits a frame or two with its word, and slows to
 half for that time.
 
+[R] Gravity acts on a walk on every frame, and only the floor under the body
+stops it (`0x4c0391`, `0x48b6c5`). The body is on the ground while its feet,
+moved by the speed they fall at, are within 0.501 of that floor (`0x48a2f4`).
+The ground frame does the same, so a player running downhill comes down a
+little behind the floor and stays on the ground frame. On a slope so steep
+that the feet leave that reach, or over a ledge, the player falls by the
+ordinary path. The ordinary path moves the body down once in 50 ms.
+
 The renderer's debug log says what moves the player and why, whenever that
 changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.
 
@@ -236,8 +244,8 @@ a walk on the ground (`0x48a2f4`): the feet, moved by the speed they fall at,
 within 0.501 of the floor. It asks on every frame, after that frame's gravity
 (`0x4c0391`), so a run downhill passes nearly always.
 
-[I] The client's body falls once in 50 ms, and a run downhill is over its floor
-by all the ground fell away since. `AirborneController::near_floor` therefore
+[I] On the ordinary path the client's body falls once in 50 ms, and a run
+downhill is over its floor by all the ground fell away since. `AirborneController::near_floor` therefore
 asks the program's question of the feet and the speed that the step ends with.
 Difference: a floor more than 2 units under the feet never counts, and a fall
 under way ends on the floor before the jump, at its full harm. The program has

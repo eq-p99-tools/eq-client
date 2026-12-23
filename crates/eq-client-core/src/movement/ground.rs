@@ -58,6 +58,10 @@ pub struct GroundMotion {
     // drawn/network position still uses the same f32 scene coordinates.
     position: DVec3,
     velocity: Vec3,
+    /// How fast the feet come down behind a floor that falls away, in scene
+    /// units a second, never up. The program adds gravity to a walk on every
+    /// frame and only the floor stops it (eqgame.exe 0x4c0391, 0x48b6c5).
+    fall: f32,
     body_floor: Option<super::airborne::BodyFloor>,
 }
 
@@ -69,6 +73,7 @@ impl GroundMotion {
         feet.is_finite().then_some(Self {
             position: feet.as_dvec3(),
             velocity: Vec3::ZERO,
+            fall: 0.0,
             body_floor: None,
         })
     }
@@ -117,7 +122,8 @@ impl GroundMotion {
     }
 
     /// Uses the same grounded body physics as the ordinary walking controller.
-    /// An airborne result declines; no new vertical velocity owner is created.
+    /// A body the program no longer counts as on the ground (0x48a2f4)
+    /// declines: it falls by the ordinary controller.
     #[must_use]
     pub fn frame_with_physics(
         self,
@@ -153,25 +159,25 @@ impl GroundMotion {
         world: &CollisionWorld,
         physics: Option<VerticalPhysics>,
         step: MotionStep,
-    ) -> Option<(Vec3, Option<super::airborne::BodyFloor>)> {
+    ) -> Option<(Vec3, f32, Option<super::airborne::BodyFloor>)> {
         let feet = self.feet();
         let Some(physics) = physics else {
-            return Some((
-                world.step(feet, step.horizontal, step.height),
-                self.body_floor,
-            ));
+            let landed = world.step(feet, step.horizontal, step.height);
+            world.support(landed)?;
+            return Some((landed, 0.0, self.body_floor));
         };
-        let mut airborne = AirborneController::using_body_floor(self.body_floor);
+        let mut airborne = self.airborne();
         let landed = airborne.step(world, feet, physics, step);
         // A refusal hands back the unconsumed trial so the persistent ordinary
         // controller exposes the actual candidate to automatic posture.
-        if airborne.body_refusal().is_some()
-            || airborne.velocity() != 0.0
-            || airborne.peak().is_some()
-        {
+        if airborne.body_refusal().is_some() || !airborne.stands(world, landed, physics) {
             return None;
         }
-        Some((landed, airborne.body_floor))
+        Some((landed, airborne.velocity(), airborne.body_floor))
+    }
+
+    fn airborne(self) -> AirborneController {
+        AirborneController::on_ground(self.body_floor, self.fall)
     }
 
     fn frame_using(
@@ -191,7 +197,10 @@ impl GroundMotion {
         if !push.steady.is_finite()
             || !height.is_finite()
             || height < 1.0
-            || world.support(feet).is_none()
+            || !physics.map_or_else(
+                || world.support(feet).is_some(),
+                |physics| self.airborne().stands(world, feet, physics),
+            )
             || world.liquid_support
             || !matches!(world.liquid_contact(feet, height), LiquidContact::Unmarked)
             || static_ground && !world.plain_ground(feet, height, climb)
@@ -225,7 +234,7 @@ impl GroundMotion {
         }
         // The existing ordinary sweep is the collision owner. Its diagnostic
         // first-contact query is deliberately not used as movement evidence.
-        let (landed, body_floor) = self.land_step(
+        let (landed, fall, body_floor) = self.land_step(
             world,
             physics,
             MotionStep {
@@ -246,7 +255,6 @@ impl GroundMotion {
         {
             landed.with_y(world.resting_support(landed)?)
         } else {
-            world.support(landed)?;
             landed
         };
         if static_ground && !world.plain_ground(landed, height, climb)
@@ -262,6 +270,7 @@ impl GroundMotion {
         Some(Self {
             position,
             velocity,
+            fall,
             body_floor,
         })
     }
