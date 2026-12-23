@@ -358,6 +358,33 @@ fn a_camera_aimed_up_shows_the_same_ground_lower() {
     }
 }
 
+#[test]
+fn from_farther_off_creatures_still_come_in_from_outside() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let spot = Spot {
+        at: [0.0; 3],
+        pitch: 0.05,
+        low: 1.0,
+        off: 100.0,
+        ..SPOTS[0]
+    };
+    for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
+        let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
+        let mut chase = Chase::new(&ground, &spot, 2, PEOPLE, clear).unwrap();
+        let mut frame = chase.step(0.0, &ground);
+        assert!(frame.eye.distance(Vec3::ZERO) > 95.0, "{}", frame.eye);
+        for _ in 0..3 {
+            while !frame.over {
+                frame = chase.step(FRAME, &ground);
+            }
+            assert!(chase.next(&ground, 3, PEOPLE));
+            frame = chase.step(0.0, &ground);
+            let feet = drawn(&frame, wide)[2];
+            assert!(feet.x.abs() > 1.0, "seen at {feet}");
+        }
+    }
+}
+
 /// Whether a place is drawn in the share `free` of the window.
 fn inside(at: Vec3, free: f32) -> bool {
     at.z > 0.0 && (-1.0..2.0 * free - 1.0).contains(&at.x) && at.y.abs() < 1.0

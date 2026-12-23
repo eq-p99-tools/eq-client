@@ -18,6 +18,9 @@ pub struct Spot {
     /// How low in the picture the ground lies, from 0 in the middle to 1 at the
     /// bottom; the camera is aimed up for it, for what stands behind.
     pub low: f32,
+    /// How far off the camera stands at least; it goes back farther where the
+    /// ground doesn't fit the window otherwise.
+    pub off: f32,
     /// The zone's sky, time type and fog, as Project 1999 sends them where
     /// that is known, or else worked out from `EQEmu`'s zone table; or `HAZE`.
     pub sky: ZoneSky,
@@ -37,6 +40,7 @@ const fn spot(
         bearing,
         pitch,
         low: 0.0,
+        off: 0.0,
         sky,
         clip,
     }
@@ -46,6 +50,12 @@ impl Spot {
     /// The same spot with the camera aimed up by this much, as `low`.
     const fn low(mut self, low: f32) -> Self {
         self.low = low;
+        self
+    }
+
+    /// The same spot from at least this far off, as `off`.
+    const fn off(mut self, off: f32) -> Self {
+        self.off = off;
         self
     }
 }
@@ -120,8 +130,8 @@ pub const SPOTS: &[Spot] = &[
     // By the bridge in Nektulos.
     spot(
         "nektulos",
-        [-1147.7, -8.8, 134.9],
-        (2.618, 0.2),
+        [-1178.8, -8.8, 127.2],
+        (2.75, 0.28),
         looks((1, 1), [80, 90, 70], (10.0, 350.0), 350.0),
     )
     .low(0.3),
@@ -189,11 +199,12 @@ pub const SPOTS: &[Spot] = &[
     // Before the tunnel to the Temple of Veeshan in the Western Wastes.
     spot(
         "westwastes",
-        [400.0, -231.2, -698.0],
-        (FRAC_PI_2, 0.02),
+        [350.0, -231.2, -698.0],
+        (FRAC_PI_2, -0.03),
         looks((1, 1), [128, 128, 160], (200.0, 1800.0), 1800.0),
     )
-    .low(1.0),
+    .low(1.0)
+    .off(100.0),
     // By the lava in Lavastorm.
     spot(
         "lavastorm",
