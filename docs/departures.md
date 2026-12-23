@@ -17,6 +17,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `skill-reply-limit` | Permissive | A beg or pick pocket the server never answers holds spells and items for 10 seconds at most; the original holds them until the answer |
 | `chat-keeps-autorun` | Permissive | Opening the chat line with a turn key held keeps autorun going under the turn; in the original the turn takes its place |
 | `no-jam-under-doors` | Permissive | Where a door or a hung platform leaves the body no room to rise to a floor over its feet, it goes on over the floor at its feet; by the read the original jams it between the two |
+| `slides-on-in-corners` | Permissive | A step that meets a second face goes on along both, so a body pushed into a corner still jumps and falls; the original ends the step at the second face |
 | `strafe-through-turns` | Permissive | A sidestep goes on at its own speed while a key or the mouse turns the player who runs or backs up; the original drops it until the turn ends |
 | `unread-resist-left-out` | Stricter | Lava and cold damage is worked out without a resist change the client cannot read: more damage than the original's where that is a bonus, less where it is a penalty; each time is counted in the gap log |
 | `server-resource-maxima` | Permissive | The maximum mana and endurance are worked out as EQEmu does for Titanium, up to 14 points under the program's own sum at high attributes, so that a full bar reads as full |
