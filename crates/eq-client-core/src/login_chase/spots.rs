@@ -176,11 +176,11 @@ pub const SPOTS: &[Spot] = &[
     ),
     // The path to Unrest's manor.
     spot("unrest", [343.3, 0.0, 0.0], (1.4208, 0.2), UNREST),
-    // Before the Temple of Veeshan in the Western Wastes.
+    // Before the tunnel to the Temple of Veeshan in the Western Wastes.
     spot(
         "westwastes",
-        [1154.4, -199.7, -723.8],
-        (5.026, 0.1),
+        [400.0, -231.2, -698.0],
+        (FRAC_PI_2, 0.02),
         looks((1, 1), [128, 128, 160], (200.0, 1800.0), 1800.0),
     ),
     // By the lava in Lavastorm.
