@@ -242,7 +242,7 @@ fn a_group_gauge_shows_a_member_in_another_zone_and_hides_an_empty_place() {
         eq_type: Some(kind),
         ..test_gauge(look.clone(), 0.0, 0.0)
     });
-    draw_gauges(&mut app, gauges.into());
+    draw_gauges(&mut app, WindowId::Group, gauges.into());
     let tinted = app
         .world_mut()
         .spawn((HpFillTint(11, Color::WHITE), ImageNode::default()))
@@ -267,6 +267,71 @@ fn a_group_gauge_shows_a_member_in_another_zone_and_hides_an_empty_place() {
         world.get::<ImageNode>(tinted).unwrap().color,
         Color::srgb_u8(128, 0, 0)
     );
+}
+
+/// The player window and the group window each hide their own pets' bars, by
+/// their own option or without a pet; the pet's own window shows its gauge
+/// whatever they do.
+#[test]
+fn a_window_hides_its_own_pet_bars_and_no_others() {
+    use eq_client_core::{group::GroupUpdate, options::Toggle};
+    let mut app = crate::testing::app();
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    let mut friend = testing::pet(9, 7);
+    friend.name = "Friend".into();
+    friend.kind = eq_client_core::SpawnKind::Player;
+    friend.pet_owner = None;
+    testing::spawn_entry(&mut online, 9, friend);
+    testing::news(
+        &mut online,
+        [WorldEvent::Group(GroupUpdate::Members {
+            leader: "Friend".into(),
+            members: vec!["Friend".into()],
+        })],
+    );
+    app.insert_resource(online).add_systems(Update, show);
+    let mut drawn = Vec::new();
+    for (window, kind) in [
+        (WindowId::Player, 16),
+        (WindowId::Group, 17),
+        (WindowId::PetInfo, 16),
+    ] {
+        let bar = Gauge {
+            eq_type: Some(kind),
+            ..test_gauge(eq_client_assets::sidl::GaugeLook::default(), 0.0, 0.0)
+        };
+        draw_gauges(&mut app, window, vec![bar]);
+        let world = app.world_mut();
+        let root = world
+            .query::<(Entity, &Shows)>()
+            .iter(world)
+            .find(|(entity, shows)| {
+                matches!(shows, Shows::Gauge(_) | Shows::PetBar(..)) && !drawn.contains(entity)
+            })
+            .unwrap()
+            .0;
+        drawn.push(root);
+    }
+    let shown = |app: &mut App| {
+        app.update();
+        drawn
+            .iter()
+            .map(|root| *app.world().get::<Visibility>(*root).unwrap() == Visibility::Inherited)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&mut app), [false, false, true]);
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::spawn_entry(&mut online, 8, testing::pet(8, 7));
+    testing::spawn_entry(&mut online, 10, testing::pet(10, 9));
+    for (own, members) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut options = app
+            .world_mut()
+            .resource_mut::<crate::options::OptionsState>();
+        options.options.set(Toggle::PlayerPetBars, own);
+        options.options.set(Toggle::GroupPetBars, members);
+        assert_eq!(shown(&mut app), [own, members, true]);
+    }
 }
 
 #[test]
@@ -3053,9 +3118,10 @@ fn a_gauge_cuts_off_what_lies_outside_it() {
         .insert_resource(crate::ViewerSettings(crate::ViewerConfig::default()));
     app.world_mut()
         .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
-            commands
-                .spawn(Node::default())
-                .with_children(|window| gauge(window, &mut art, &line, &inside));
+            commands.spawn(Node::default()).with_children(|window| {
+                let player = crate::window_skins::owner(WindowId::Player);
+                gauge(window, &mut art, &line, &inside, player);
+            });
         })
         .unwrap();
     let world = app.world_mut();
@@ -3073,7 +3139,10 @@ fn a_gauge_cuts_off_what_lies_outside_it() {
     };
     // The gauge cuts off what lies outside its box, its text included;
     // it hides while the player has no pet.
-    let (root, _, root_node) = find(Shows::Gauge(16));
+    let (root, _, root_node) = find(Shows::PetBar(
+        16,
+        eq_client_core::options::Toggle::PlayerPetBars,
+    ));
     assert_eq!(root_node.overflow, Overflow::clip());
     assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
     // The text is drawn last, over the bar.
@@ -3092,8 +3161,8 @@ fn a_gauge_cuts_off_what_lies_outside_it() {
     );
 }
 
-/// Draws these gauges into one window, in their order.
-fn draw_gauges(app: &mut App, gauges: Vec<Gauge>) {
+/// Draws these gauges into this window, in their order.
+fn draw_gauges(app: &mut App, window: WindowId, gauges: Vec<Gauge>) {
     use bevy::ecs::system::RunSystemOnce;
     let inside = Area {
         x: 0.0,
@@ -3101,11 +3170,12 @@ fn draw_gauges(app: &mut App, gauges: Vec<Gauge>) {
         width: 200.0,
         height: 50.0,
     };
+    let owner = crate::window_skins::owner(window);
     app.world_mut()
         .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
             commands.spawn(Node::default()).with_children(|window| {
                 for each in &gauges {
-                    gauge(window, &mut art, each, &inside);
+                    gauge(window, &mut art, each, &inside, owner);
                 }
             });
         })
@@ -3128,7 +3198,7 @@ fn the_lines_fill_layer_is_created_only_when_the_skin_enables_it() {
     enabled.draw_lines_fill = true;
     let mut disabled = enabled.clone();
     disabled.draw_lines_fill = false;
-    draw_gauges(&mut app, vec![enabled, disabled]);
+    draw_gauges(&mut app, WindowId::Group, vec![enabled, disabled]);
     let world = app.world_mut();
     assert_eq!(
         world
@@ -3146,6 +3216,7 @@ fn a_target_gauge_name_parked_outside_its_box_stays_hidden() {
     let mut app = crate::testing::app();
     draw_gauges(
         &mut app,
+        WindowId::Player,
         [8.0, -100.0, 200.0]
             .into_iter()
             .map(|x| Gauge {
@@ -3207,7 +3278,7 @@ fn embedded_target_cast_gauge_uses_native_remaining_time_without_changing_other_
     gauge.eq_type = Some(7);
     for dialect in [GameDialect::Titanium, GameDialect::EqMac, GameDialect::Rof2] {
         let mut app = crate::testing::app();
-        draw_gauges(&mut app, vec![gauge.clone()]);
+        draw_gauges(&mut app, WindowId::Group, vec![gauge.clone()]);
         let mut online = OnlineState::new(true);
         let mut world = eq_client_core::world::ClientWorld::default();
         world.carry_as(dialect);
@@ -3287,7 +3358,7 @@ fn a_gauge_started_left_of_its_box_stays_cut_unless_its_fill_is_wider() {
     );
     assert_eq!(Step::of(&lone, &bar_parts(&lone)), None);
     let mut app = crate::testing::app();
-    draw_gauges(&mut app, vec![lone]);
+    draw_gauges(&mut app, WindowId::Group, vec![lone]);
     let world = app.world_mut();
     let fills = gauge_fills(world);
     let [(fill, _, root)] = fills[..] else {
@@ -3323,7 +3394,7 @@ fn a_steps_fill_alone_crosses_its_box_from_the_bars_start() {
         Some(Step { from: 0.25 })
     );
     let mut app = crate::testing::app();
-    draw_gauges(&mut app, vec![step]);
+    draw_gauges(&mut app, WindowId::Group, vec![step]);
     let world = app.world_mut();
     let fills = gauge_fills(world);
     let [(fill, bar, root)] = fills[..] else {
@@ -3400,7 +3471,7 @@ fn a_bar_coloured_in_steps_takes_the_colour_of_the_highest_step_reached() {
         player.hp_percent = Some(level);
         testing::admit(&mut online, 1, player);
         app.insert_resource(online).add_systems(Update, show);
-        draw_gauges(&mut app, steps.clone());
+        draw_gauges(&mut app, WindowId::Group, steps.clone());
         app.update();
         let world = app.world_mut();
         let mut drawn = Vec::new();
@@ -3728,6 +3799,7 @@ fn target_hp_gauge() -> TargetHpGauge {
                         width: 90.0,
                         height: 30.0,
                     },
+                    crate::window_skins::owner(WindowId::Target),
                 );
             });
         })

@@ -341,46 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn the_group_and_player_windows_each_hide_their_own_pet_bars() {
-        use eq_client_core::{group::GroupUpdate, options::Toggle};
-        let mut app = crate::testing::app();
-        let mut online = OnlineState::new(true);
-        testing::admit(&mut online, 1, testing::player(7));
-        let mut friend = testing::pet(9, 7);
-        friend.name = "Friend".into();
-        friend.kind = eq_client_core::SpawnKind::Player;
-        friend.pet_owner = None;
-        testing::spawn_entry(&mut online, 9, friend);
-        testing::spawn_entry(&mut online, 8, testing::pet(8, 7));
-        testing::spawn_entry(&mut online, 10, testing::pet(10, 9));
-        testing::news(
-            &mut online,
-            [WorldEvent::Group(GroupUpdate::Members {
-                leader: "Friend".into(),
-                members: vec!["Friend".into()],
-            })],
-        );
-        app.insert_resource(online)
-            .add_systems(Update, crate::readouts::show);
-        let bars = [16, 17].map(|kind| {
-            let shows = crate::skinned::Shows::Gauge(kind);
-            app.world_mut().spawn((shows, Visibility::Hidden)).id()
-        });
-        for (own, members) in [(true, true), (false, true), (true, false), (false, false)] {
-            let mut options = app
-                .world_mut()
-                .resource_mut::<crate::options::OptionsState>();
-            options.options.set(Toggle::PlayerPetBars, own);
-            options.options.set(Toggle::GroupPetBars, members);
-            app.update();
-            let shown = bars.map(|bar| {
-                app.world().get::<Visibility>(bar).copied() == Some(Visibility::Inherited)
-            });
-            assert_eq!(shown, [own, members]);
-        }
-    }
-
-    #[test]
     fn the_pet_window_opens_with_a_pet_and_closes_when_it_is_gone() {
         let mut app = window_app();
         app.update();

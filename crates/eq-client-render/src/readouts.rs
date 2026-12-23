@@ -117,15 +117,7 @@ pub(crate) fn show(
     let world = online.world();
     let estimate = labels.0.resource_estimate;
     let options = labels.4.as_deref().map(|options| &options.options);
-    let reads = |kind| {
-        let hidden = gauges::option(kind)
-            .is_some_and(|bars| options.is_some_and(|options| !options.get(bars)));
-        if hidden {
-            Reading::Nothing
-        } else {
-            reading(world, estimate, kind, now)
-        }
-    };
+    let reads = |kind| reading(world, estimate, kind, now);
     for (tint, mut image) in &mut hp_images {
         let color = if reads(tint.0) == Reading::Away {
             AWAY
@@ -138,7 +130,7 @@ pub(crate) fn show(
             image.color = color;
         }
     }
-    show_boxes(&mut boxes, world, &trade, reads);
+    show_boxes(&mut boxes, world, &trade, (options, reads));
     fill_gauges(&mut fills, world, (estimate, &requests), &breath, now);
     for (tint, mut image) in &mut lines {
         let ratio = lines_source(world, (estimate, &requests), tint.0, now);
@@ -308,6 +300,7 @@ fn show_labels(
             | Shows::BuffName(..)
             | Shows::WhileSelling(_)
             | Shows::Gauge(_)
+            | Shows::PetBar(..)
             | Shows::GaugeLines(_)
             | Shows::WhileInvited(_)
             | Shows::WhileRaidInvited(_)
@@ -462,11 +455,17 @@ fn show_boxes(
     boxes: &mut Query<(&Shows, &mut Visibility)>,
     world: &eq_client_core::world::ClientWorld,
     trade: &crate::trade::TradeState,
-    reads: impl Fn(u32) -> Reading,
+    (options, reads): (
+        Option<&eq_client_core::options::Options>,
+        impl Fn(u32) -> Reading,
+    ),
 ) {
     for (shows, mut visibility) in boxes {
         let shown = match *shows {
             Shows::Gauge(kind) => Some(reads(kind) != Reading::Nothing),
+            Shows::PetBar(kind, bars) => Some(
+                options.is_none_or(|options| options.get(bars)) && reads(kind) == Reading::Level,
+            ),
             Shows::GaugeLines(kind) => Some(matches!(reads(kind), Reading::Level | Reading::Away)),
             shows => shown_now(shows, world, trade),
         };

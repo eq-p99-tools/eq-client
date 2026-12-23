@@ -170,7 +170,7 @@ pub(super) fn pieces(
                     }),
                 );
             }
-            Element::Gauge(gauge) => self::gauge(window, art, gauge, &inside),
+            Element::Gauge(gauge) => self::gauge(window, art, gauge, &inside, context.owner),
             Element::Label(label) if skin.draws_label(window, label, &inside) => {}
             Element::Label(label) => self::label(window, name, label, &inside, context.owner),
             Element::SpellGem(gem) => skin.spell_gem(window, art, gem, &inside),

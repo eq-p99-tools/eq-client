@@ -251,6 +251,9 @@ pub(crate) enum Shows {
     BookPage(bool),
     /// A whole gauge, drawn only while it has anything to show.
     Gauge(u32),
+    /// A pet's whole gauge in a window that hides it while there is no pet
+    /// (0x50bebe, 0x544f69), and whatever there is while this option is off.
+    PetBar(u32, eq_client_core::options::Toggle),
     /// The lines over a gauge's bar, drawn only while the bar has a level.
     GaugeLines(u32),
     /// The sign after a group member's health, said only while their health
@@ -1971,13 +1974,20 @@ fn gauge(
     art: &mut crate::sheets::Art,
     gauge: &Gauge,
     inside: &Area,
+    owner: Owner,
 ) {
+    let pets = gauge.eq_type.filter(|kind| matches!(kind, 16..=21));
+    let bar = pets.zip(owner.id.describe().pet_bars);
     gauge_showing(
         window,
         art,
         gauge,
         inside,
-        (gauge.eq_type.map_or(Shows::Fill(0), Shows::Fill), |_| {}),
+        (gauge.eq_type.map_or(Shows::Fill(0), Shows::Fill), |frame| {
+            if let Some((kind, option)) = bar {
+                frame.insert(Shows::PetBar(kind, option));
+            }
+        }),
     );
 }
 
@@ -2006,10 +2016,10 @@ fn gauge_showing(
             area.height,
         )
     });
-    keeps(&mut root);
     if let Some(kind) = gauge.eq_type.filter(|kind| gauge_varies(*kind)) {
         root.insert((Shows::Gauge(kind), Visibility::Hidden));
     }
+    keeps(&mut root);
     root.with_children(|root| {
         if step.is_none() {
             gauge_layer(root, art, gauge, &parts, (Layer::Whole, fill));

@@ -1,6 +1,6 @@
 //! What a gauge draws besides a level, by the original's numbering. Its value
 //! function (0x5598bc) has a code for each, which its drawing (0x5049fe) reads.
-use eq_client_core::{SpawnKind, options::Toggle, world::ClientWorld};
+use eq_client_core::{SpawnKind, world::ClientWorld};
 use std::time::Instant;
 
 /// How much of a gauge is drawn.
@@ -8,7 +8,8 @@ use std::time::Instant;
 pub(crate) enum Reading {
     /// None of it, not even its background (the program's -1).
     Nothing,
-    /// Its background, its ends and its words, as over a corpse (-3).
+    /// Its background, its ends and its words, as over a corpse or without a
+    /// pet (-3).
     NoLevel,
     /// All of it, with a full bar in dark red: a group member who is in
     /// another zone (-2).
@@ -40,25 +41,12 @@ pub(crate) fn reading(
             None => Reading::Nothing,
             Some(name) => present(world.group_member(name).is_some(), Reading::Away),
         },
-        // Without a pet the program's gauge would keep its background (-3),
-        // but the windows hide it: the group's (0x50bebe), and the player's,
-        // whose own bar shows whole under it.
-        16 => present(world.pet().is_some(), Reading::Nothing),
+        16 => present(world.pet().is_some(), Reading::NoLevel),
         17..=21 => present(
             world.group_pet((kind - 17) as usize).is_some(),
-            Reading::Nothing,
+            Reading::NoLevel,
         ),
         _ => Reading::Level,
-    }
-}
-
-/// The option that shows this gauge or hides it whatever it reads, for one that
-/// has any: the pets' bars.
-pub(crate) const fn option(kind: u32) -> Option<Toggle> {
-    match kind {
-        16 => Some(Toggle::PlayerPetBars),
-        17..=21 => Some(Toggle::GroupPetBars),
-        _ => None,
     }
 }
 
@@ -94,8 +82,11 @@ mod tests {
     fn a_gauge_without_a_value_is_not_drawn() {
         let mut state = OnlineState::new(true);
         testing::admit(&mut state, 1, testing::player(7));
-        for kind in [6, 7, 11, 15, 16, 17, 21] {
+        for kind in [6, 7, 11, 15] {
             assert_eq!(read(&state, kind), Reading::Nothing, "{kind}");
+        }
+        for kind in [16, 17, 21] {
+            assert_eq!(read(&state, kind), Reading::NoLevel, "{kind}");
         }
         testing::news(
             &mut state,
@@ -154,7 +145,7 @@ mod tests {
         assert_eq!(read(&state, 11), Reading::Level);
         assert_eq!(read(&state, 12), Reading::Away);
         assert_eq!(read(&state, 13), Reading::Nothing);
-        assert_eq!(read(&state, 17), Reading::Nothing);
+        assert_eq!(read(&state, 17), Reading::NoLevel);
         testing::spawn_entry(&mut state, 11, testing::pet(11, 7));
         testing::spawn_entry(&mut state, 12, testing::pet(12, 10));
         assert_eq!(read(&state, 16), Reading::Level);
