@@ -130,8 +130,8 @@ pub const SPOTS: &[Spot] = &[
     // By the bridge in Nektulos.
     spot(
         "nektulos",
-        [-1178.8, -8.8, 127.2],
-        (2.75, 0.28),
+        [-1193.4, -8.8, 123.6],
+        (2.6, 0.28),
         looks((1, 1), [80, 90, 70], (10.0, 350.0), 350.0),
     )
     .low(0.3),
@@ -199,7 +199,7 @@ pub const SPOTS: &[Spot] = &[
     // Before the tunnel to the Temple of Veeshan in the Western Wastes.
     spot(
         "westwastes",
-        [350.0, -231.2, -698.0],
+        [375.0, -231.2, -698.0],
         (FRAC_PI_2, -0.03),
         looks((1, 1), [128, 128, 160], (200.0, 1800.0), 1800.0),
     )
