@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use eq_client_core::{Capability, SpawnKind, world::ClientWorld};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[require(crate::skinned::Stands(action_stands))]
 pub(crate) enum Button {
     Invite,
     Follow,
@@ -12,6 +13,21 @@ pub(crate) enum Button {
     Pace { walking: bool },
     Find,
     EndFind,
+}
+
+/// Greyed out while it would do nothing.
+fn action_stands(world: &World, button: Entity) -> crate::skinned::Standing {
+    let enabled = world.get::<Button>(button).is_some_and(|action| {
+        action.enabled(
+            world.resource::<OnlineState>().world(),
+            world.get_resource::<Controls>(),
+            world.get_resource::<Guide>().is_some_and(Guide::active),
+        )
+    });
+    crate::skinned::Standing {
+        greyed: !enabled,
+        ..default()
+    }
 }
 
 impl Button {

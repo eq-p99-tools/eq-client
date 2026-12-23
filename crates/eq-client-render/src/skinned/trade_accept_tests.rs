@@ -100,6 +100,7 @@ impl Host {
                     give::buttons,
                     items::close,
                     give::window,
+                    stand,
                     buttons,
                     crate::outbox::show,
                 )

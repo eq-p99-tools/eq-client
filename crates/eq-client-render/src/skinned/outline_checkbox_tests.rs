@@ -86,6 +86,7 @@ fn controls(directory: &Path) -> (App, Entity, Entity) {
             map::presentation_actions,
             map::persist_presentation,
             map::present,
+            stand,
             buttons,
         )
             .chain(),

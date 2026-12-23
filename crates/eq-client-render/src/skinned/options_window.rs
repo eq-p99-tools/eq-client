@@ -97,6 +97,34 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
 /// How the Options window binds its skin's buttons.
 pub(crate) struct Skin;
 
+/// Checked while the group's money is split.
+fn split(world: &World, _button: Entity) -> super::Standing {
+    super::Standing::on(
+        world
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .auto_split()
+            == Some(true),
+    )
+}
+
+/// Checked while the player is anonymous.
+fn anonymous(world: &World, _button: Entity) -> super::Standing {
+    super::Standing::on(listed(world) & 1 != 0)
+}
+
+/// Checked while the player roleplays.
+fn roleplaying(world: &World, _button: Entity) -> super::Standing {
+    super::Standing::on(listed(world) & 2 != 0)
+}
+
+/// How `/who` lists the player, as the server sends it.
+fn listed(world: &World) -> u32 {
+    let online = world.resource::<crate::online::OnlineState>();
+    let player = online.world().player();
+    player.map_or(0, |player| player.listing.anonymity.wire())
+}
+
 impl SkinWindow for Skin {
     // Titanium's has one fixed size: labelled departure `options-resizes`.
     fn resizing(&self) -> Option<super::Resizing> {
@@ -260,12 +288,12 @@ impl SkinWindow for Skin {
             "OKP_DefaultKeysButton" => {
                 Bound::makes("ReloadKeys", || crate::keys::bindings::ReloadDefaults)
             }
-            "OGP_LootAutosplitCheckbox" => super::runs("/autosplit"),
+            "OGP_LootAutosplitCheckbox" => super::runs("/autosplit").and(super::Stands(split)),
             "OGP_AutoConsentGroupCheckbox" => auto_consent(ConsentAudience::Group),
             "OGP_AutoConsentRaidCheckbox" => auto_consent(ConsentAudience::Raid),
             "OGP_AutoConsentGuildCheckbox" => auto_consent(ConsentAudience::Guild),
-            "OGP_AnonymousCheckbox" => super::runs("/anonymous"),
-            "OGP_RoleplayingCheckbox" => super::runs("/roleplay"),
+            "OGP_AnonymousCheckbox" => super::runs("/anonymous").and(super::Stands(anonymous)),
+            "OGP_RoleplayingCheckbox" => super::runs("/roleplay").and(super::Stands(roleplaying)),
             "OCP_UserColorDefault" | "UserColorDefault" => {
                 Bound::makes("ResetColors", || color_picker::ResetColors)
             }

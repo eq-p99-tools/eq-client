@@ -197,7 +197,7 @@ fn empty_hotbutton_uses_the_paired_skin_background_until_bound() {
             });
         },
     )
-    .add_systems(Update, buttons);
+    .add_systems(Update, (stand, buttons).chain());
     for (binding, expected) in [
         (None, &blank),
         (Some(hotbar::Action::Sit), &filled),

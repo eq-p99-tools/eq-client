@@ -27,9 +27,15 @@ pub(crate) enum Page {
 
 /// One of the Actions window's ability buttons: its page and its place on it.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[require(crate::skinned::Stands(ability_stands))]
 pub(crate) struct AbilityButton {
     pub(crate) page: Page,
     pub(crate) index: usize,
+}
+
+/// Down while its stealth ability is selected.
+fn ability_stands(world: &World, button: Entity) -> crate::skinned::Standing {
+    crate::skinned::Standing::on(world.get::<StealthSelected>(button).is_some())
 }
 
 /// The words on an ability button: its ability's name.

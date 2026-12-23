@@ -847,6 +847,7 @@ const WINDOW: WindowId = WindowId::MusicPlayer;
 
 /// A button of the skin's Music Player window, by its screen ID.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[require(crate::skinned::Stands(control_stands))]
 pub(crate) enum Control {
     Play,
     /// Pauses or resumes.
@@ -866,6 +867,15 @@ pub(crate) enum Control {
     Clear,
     /// Opens the file window to save the list as `.m3u`.
     Save,
+}
+
+/// Its Random box is checked while the songs play in random order.
+fn control_stands(world: &World, button: Entity) -> crate::skinned::Standing {
+    let random = world
+        .get_resource::<Playlist>()
+        .is_some_and(Playlist::random);
+    let on = world.get::<Control>(button) == Some(&Control::Random) && random;
+    crate::skinned::Standing::on(on)
 }
 
 impl Control {

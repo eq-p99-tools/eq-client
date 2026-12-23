@@ -1,7 +1,7 @@
 //! Authored controls in the Titanium tracking window (`eqgame.exe` 0x566a0b..0x566b02).
 use super::{Choices, TrackOption, ranger};
 use crate::{hud::messages::Messages, online::OnlineState, options::OptionsState};
-use bevy::prelude::World;
+use bevy::prelude::{Entity, World};
 use eq_client_core::{
     track_options::{TrackPlayers, TrackSort},
     world::ClientWorld,
@@ -131,6 +131,21 @@ impl crate::skinned::Chooses for Select {
     }
 }
 
+/// Down while the list shows its colour, and greyed out for a class that
+/// cannot filter.
+fn filter_stands(world: &World, button: Entity) -> crate::skinned::Standing {
+    let bit = world
+        .get::<crate::skinned::SlashButton>(button)
+        .and_then(|command| filter_bit(command.0))
+        .unwrap_or_default();
+    let shown = world.resource::<OptionsState>().track_filter.0;
+    let online = world.resource::<OnlineState>();
+    crate::skinned::Standing {
+        greyed: !Select::Sort.available(online.world()),
+        ..crate::skinned::Standing::on(shown & bit != 0)
+    }
+}
+
 /// How the track window binds its skin's buttons: Track follows the spawn
 /// chosen, the filter buttons run their commands, and Cancel closes the
 /// window as any Done does and stops tracking too, as `/stoptracking`
@@ -174,7 +189,9 @@ impl crate::skinned::SkinWindow for Skin {
                     SkinButton(site.button.look.clone()),
                 ));
             }),
-            _ => filter_command(id).map_or_else(Bound::nothing, crate::skinned::runs),
+            _ => filter_command(id).map_or_else(Bound::nothing, |command| {
+                crate::skinned::runs(command).and(crate::skinned::Stands(filter_stands))
+            }),
         })
     }
 }

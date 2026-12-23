@@ -107,6 +107,7 @@ pub(crate) const fn window_of(report: Report) -> WindowId {
 
 /// A button of either window, by what it does.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[require(crate::skinned::Stands(report_stands))]
 pub(crate) enum ReportButton {
     /// The bug report's Location: fills the place again.
     Location,
@@ -123,6 +124,15 @@ pub(crate) enum ReportButton {
     Cancel(Report),
     /// A window's Send.
     Send(Report),
+}
+
+/// A check box shows what the report carries.
+fn report_stands(world: &World, button: Entity) -> crate::skinned::Standing {
+    let reports = world.resource::<ReportWindows>();
+    let on = world
+        .get::<ReportButton>(button)
+        .is_some_and(|report| reports.checked(*report));
+    crate::skinned::Standing::on(on)
 }
 
 impl ReportButton {

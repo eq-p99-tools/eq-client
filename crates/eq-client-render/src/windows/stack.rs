@@ -205,7 +205,20 @@ impl Shown {
 
 /// A selector button that opens and closes a window.
 #[derive(Component, Clone, Copy)]
+#[require(crate::skinned::Stands(selector_stands))]
 pub(crate) struct SelectorButton(pub WindowId);
+
+/// On while its window is open, and greyed out where it is not offered.
+fn selector_stands(world: &World, button: Entity) -> crate::skinned::Standing {
+    let Some(selector) = world.get::<SelectorButton>(button) else {
+        return default();
+    };
+    let online = world.resource::<crate::online::OnlineState>();
+    crate::skinned::Standing {
+        greyed: !selector.offered(online.world()),
+        ..crate::skinned::Standing::on(world.resource::<Shown>().displayed(selector.0))
+    }
+}
 
 impl SelectorButton {
     pub(crate) fn offered(self, world: &eq_client_core::world::ClientWorld) -> bool {

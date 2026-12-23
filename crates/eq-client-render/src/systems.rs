@@ -532,7 +532,8 @@ pub(super) fn schedule(app: &mut App) {
                 (crate::breath::fallback, crate::readouts::show).chain(),
                 (
                     skinned::actions_main::show,
-                    skinned::buttons.after(hud::hotbar::scripts::presentation),
+                    skinned::stand.after(hud::hotbar::scripts::presentation),
+                    skinned::buttons,
                 )
                     .chain(),
                 // A choice is taken before any window is filled, so each
@@ -542,7 +543,6 @@ pub(super) fn schedule(app: &mut App) {
                     (
                         (
                             skinned::slide,
-                            inventory::quantity::slide.in_set(skinned::Slid),
                             skinned::color_picker::pick,
                             (
                                 skinned::color_picker::present,
@@ -552,9 +552,13 @@ pub(super) fn schedule(app: &mut App) {
                         )
                             .chain(),
                         skinned::light_choices,
-                        skinned::show_sliders.after(skinned::Slid),
+                        skinned::show_sliders,
                         options::show_filters,
-                        inventory::quantity::show_amount,
+                        (
+                            inventory::quantity::slide.in_set(skinned::Slid),
+                            inventory::quantity::show_amount,
+                        )
+                            .chain(),
                         skinned::show_choices,
                         (skinned::fill_keys, skinned::option_lists::update).chain(),
                         abilities::picker::fill,
@@ -743,6 +747,13 @@ pub(super) fn configure_stages(app: &mut App) {
                 .after(skinned::open_lists)
                 .before(skinned::contents),
         ),
+    );
+    app.configure_sets(
+        Update,
+        skinned::Slid
+            .in_set(Slot::Fill)
+            .after(skinned::slide)
+            .before(skinned::show_sliders),
     );
     keys::order_keyboard(app);
 }

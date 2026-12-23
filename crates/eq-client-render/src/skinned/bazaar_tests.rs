@@ -98,6 +98,7 @@ fn fixture_with_setup(
             drop_downs,
             open_lists,
             show_choices,
+            stand,
             buttons,
         )
             .chain()

@@ -44,6 +44,7 @@ pub(crate) use bazaar_fit::minimum_height as bazaar_minimum_height;
 pub(crate) use window::{
     Bound, Labelled, Listed, Look, Owner, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
 };
+mod buttons;
 pub(crate) mod color_picker;
 mod colors;
 mod controls;
@@ -89,6 +90,8 @@ pub(crate) fn register_border_pixels(app: &mut App) {
 mod perimeter_tests;
 pub(crate) mod scrollbar;
 
+use buttons::EmptyFace;
+pub(crate) use buttons::{DrawsItself, SkinButton, Standing, Stands, buttons, stand};
 pub(crate) use controls::{
     Sets, SkinSlider, Slid, ValueLabel, fill_keys, headings, show_sliders, slide,
 };
@@ -523,10 +526,6 @@ pub(crate) struct SkinId {
     pub(crate) window: WindowId,
     pub(crate) id: String,
 }
-
-/// A button drawn from the skin, with its piece for each state.
-#[derive(Component, Clone)]
-pub(crate) struct SkinButton(pub(crate) ButtonLook);
 
 /// A box on a skinned window's title bar: its close box, or its minimize box.
 #[derive(Component, Clone, Copy)]
@@ -1334,50 +1333,6 @@ fn gem_label(kind: u32) -> Option<u8> {
     }
 }
 
-/// Artwork paired with a hotbutton for its unbound state, from the same skin.
-#[derive(Component)]
-pub(crate) struct EmptyHotbutton {
-    index: usize,
-    image: ImageNode,
-    skin: Option<String>,
-}
-
-impl EmptyHotbutton {
-    fn from_pieces(
-        index: usize,
-        pieces: &[(String, Element)],
-        art: &mut crate::sheets::Art,
-    ) -> Option<Self> {
-        let id = format!("HB_InvSlot{}", index + 1);
-        let piece = pieces.iter().find_map(|(_, element)| match element {
-            Element::InvSlot(slot) if slot.id.as_deref() == Some(id.as_str()) => {
-                slot.background.as_ref()
-            }
-            _ => None,
-        })?;
-        Some(Self {
-            index,
-            image: art.cut(piece)?,
-            skin: art.drawing_skin(),
-        })
-    }
-
-    fn draw(
-        &self,
-        bound: bool,
-        piece: Option<&Piece>,
-        art: &mut crate::sheets::Art,
-    ) -> Option<ImageNode> {
-        if !bound {
-            return Some(self.image.clone());
-        }
-        art.draw_in(self.skin.clone());
-        let image = piece.and_then(|piece| art.cut(piece));
-        art.draw_in(None);
-        image
-    }
-}
-
 /// A skin's button: what the client does with it, or greyed out where it
 /// does nothing yet.
 fn button(
@@ -1424,7 +1379,7 @@ fn button(
     };
     let empty = bound
         .empty_face
-        .and_then(|index| EmptyHotbutton::from_pieces(index, pieces, art));
+        .and_then(|index| EmptyFace::from_pieces(index, pieces, art));
     let image = image.or_else(|| empty.as_ref().map(|face| face.image.clone()));
     let ink = bound.ink(button, image.as_ref(), art);
     let mut drawn = match image {
@@ -1643,7 +1598,18 @@ pub(crate) fn decal_place(button: &eq_client_assets::sidl::Button, area: Area) -
 
 /// The skin's melee attack button, lit while the player attacks.
 #[derive(Component)]
+#[require(Stands(attack_stands))]
 pub(crate) struct AttackButton;
+
+fn attack_stands(world: &World, _button: Entity) -> Standing {
+    Standing::on(
+        world
+            .resource::<super::online::OnlineState>()
+            .world()
+            .attack()
+            .on(),
+    )
+}
 
 /// A skin button that runs a game slash command.
 #[derive(Component, Clone, Copy)]
@@ -1702,251 +1668,6 @@ pub(crate) fn slash(
             &mut runner,
             (controls.as_deref_mut(), guide.as_deref_mut()),
         );
-    }
-}
-
-/// The dialogs whose boxes [`buttons`] shows checked.
-type DialogStates<'w> = (
-    Option<Res<'w, crate::alarm::Alarm>>,
-    Option<Res<'w, crate::story::Stories>>,
-    Option<Res<'w, crate::music_player::Playlist>>,
-);
-
-/// The skin buttons that show a state, with what decides it.
-type Stateful<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static SkinButton,
-        Option<&'static super::windows::SelectorButton>,
-        Has<AttackButton>,
-        Option<&'static super::options::OptionCheckbox>,
-        Has<crate::map::OutlineCheckbox>,
-        (
-            Option<&'static SlashButton>,
-            Option<&'static crate::options::FilterButton>,
-            Option<&'static crate::options::AutoConsent>,
-            Has<Greyed>,
-            Has<crate::hud::hotbar::scripts::Latched>,
-            Has<crate::abilities::StealthSelected>,
-            Option<&'static crate::character_select::Action>,
-            Option<&'static crate::report_windows::ReportButton>,
-            Option<&'static actions_main::Button>,
-            Option<&'static EmptyHotbutton>,
-            Option<&'static crate::map::MapButton>,
-            Option<&'static crate::map::LabelControl>,
-            Option<&'static crate::alarm::Control>,
-            Has<crate::story::AutomaticButton>,
-            (
-                Option<&'static crate::tips::Control>,
-                Option<&'static crate::music_player::Control>,
-            ),
-        ),
-        &'static Interaction,
-        &'static mut ImageNode,
-    ),
-    Without<crate::spellbook::BookPlace>,
->;
-
-/// Draws each skin button in its state: on while its window is open, the
-/// player attacks, its option is on or its character is chosen, lit under
-/// the pointer, and in its disabled look while greyed.
-#[allow(clippy::too_many_lines)] // One query's parts, unpacked in one place.
-pub(crate) fn buttons(
-    (shown, options, online): (
-        Res<super::windows::Shown>,
-        Res<super::options::OptionsState>,
-        Res<super::online::OnlineState>,
-    ),
-    (reports, controls): (
-        Res<crate::report_windows::ReportWindows>,
-        Option<Res<crate::motion::Controls>>,
-    ),
-    (guide, bindings): (
-        Option<Res<crate::map::find::Guide>>,
-        Option<Res<hotbar::Bindings>>,
-    ),
-    mut art: crate::sheets::Art,
-    (map, view, label): (
-        Res<crate::map::Presentation>,
-        Option<Res<crate::map::MapView>>,
-        Option<Res<crate::map::LabelDialog>>,
-    ),
-    mut buttons: Stateful,
-    ((alarm, stories, playlist), mut trace): (
-        DialogStates<'_>,
-        Option<ResMut<crate::button_trace::Drawn>>,
-    ),
-) {
-    let finding = guide
-        .as_deref()
-        .is_some_and(crate::map::find::Guide::active);
-    let chosen = online
-        .selection
-        .as_ref()
-        .and_then(crate::character_select::Selection::chosen);
-    for (
-        entity,
-        SkinButton(look),
-        selector,
-        attack,
-        checkbox,
-        outline_checkbox,
-        (
-            slash,
-            filter,
-            consent,
-            greyed,
-            latched,
-            stealth,
-            character,
-            report,
-            action,
-            empty_face,
-            map_button,
-            label_control,
-            alarm_control,
-            story_automatic,
-            (tips_control, music_control),
-        ),
-        interaction,
-        mut image,
-    ) in &mut buttons
-    {
-        let on = match (selector, checkbox, character) {
-            // The map's check boxes and the active layer's radio buttons,
-            // and the label dialog's size.
-            _ if let Some(on) = map_checked(
-                (map_button, label_control),
-                (view.as_deref(), label.as_deref()),
-            ) =>
-            {
-                on
-            }
-            // The Music Player's Random box.
-            _ if music_control == Some(&crate::music_player::Control::Random) => playlist
-                .as_deref()
-                .is_some_and(crate::music_player::Playlist::random),
-            // The Tip of the Day window's "Don't show any tips" box.
-            _ if tips_control == Some(&crate::tips::Control::NoShow) => !options
-                .options
-                .get(eq_client_core::options::Toggle::ShowTipOfTheDay),
-            // The Story window's "automatically display" box.
-            _ if story_automatic => stories
-                .as_deref()
-                .is_some_and(crate::story::Stories::automatic),
-            // The Alarm window's "do not show" box.
-            _ if let Some(on) = alarm_control
-                .zip(alarm.as_deref())
-                .and_then(|(control, alarm)| alarm.checked(*control)) =>
-            {
-                on
-            }
-            // The bug report's check boxes show what they carry.
-            _ if let Some(report) = report => reports.checked(*report),
-            _ if let Some(on) = slash.and_then(|slash| match slash.0 {
-                "/autosplit" => online.world().auto_split(),
-                "/anonymous" => online
-                    .world()
-                    .player()
-                    .map(|p| p.listing.anonymity.wire() & 1 != 0),
-                "/roleplay" => online
-                    .world()
-                    .player()
-                    .map(|p| p.listing.anonymity.wire() & 2 != 0),
-                command => crate::tracking::skin::filter_bit(command)
-                    .map(|bit| options.track_filter.0 & bit != 0),
-            }) =>
-            {
-                on
-            }
-            _ if let Some(consent) = consent => consent.checked(online.world()).unwrap_or(false),
-            _ if let Some(filter) = filter => {
-                options.options.chat_filters.get(filter.0)
-                    == eq_client_core::filters::FilterMode::Show
-            }
-            _ if outline_checkbox => map.outlines(),
-            (Some(selector), ..) => shown.displayed(selector.0),
-            (None, Some(checkbox), _) => options.on(checkbox.0),
-            (None, None, Some(crate::character_select::Action::Choose(slot))) => {
-                chosen == Some(*slot)
-            }
-            (None, None, _) => latched || stealth || (attack && online.world().attack().on()),
-        };
-        let greyed = greyed
-            || selector.is_some_and(|button| !button.offered(online.world()))
-            || (slash
-                .and_then(|s| crate::tracking::skin::filter_bit(s.0))
-                .is_some()
-                && !crate::tracking::skin::Select::Sort.available(online.world()))
-            || action.is_some_and(|action| {
-                !action.enabled(online.world(), controls.as_deref(), finding)
-            });
-        let hovered = *interaction != Interaction::None;
-        let down = on || *interaction == Interaction::Pressed;
-        let piece = match (greyed, down, hovered) {
-            (true, _, _) => look.disabled.as_ref(),
-            (false, true, true) => look.pressed_flyby.as_ref().or(look.pressed.as_ref()),
-            (false, true, false) => look.pressed.as_ref(),
-            (false, false, true) => look.flyby.as_ref(),
-            (false, false, false) => None,
-        }
-        .or(look.normal.as_ref());
-        if let Some(trace) = &mut trace {
-            trace.piece(entity, look, piece, on, greyed);
-        }
-        let wanted = if let Some(face) = empty_face {
-            face.draw(
-                bindings
-                    .as_ref()
-                    .is_some_and(|bar| bar.0[face.index].is_some()),
-                piece,
-                &mut art,
-            )
-        } else {
-            piece.and_then(|piece| art.cut(piece))
-        };
-        paint_button(&mut image, wanted, empty_face.is_some());
-    }
-}
-
-/// Whether a map check box, the active layer's radio button or a size of
-/// the label dialog shows as on; None for any other button.
-fn map_checked(
-    (button, control): (
-        Option<&crate::map::MapButton>,
-        Option<&crate::map::LabelControl>,
-    ),
-    (view, label): (
-        Option<&crate::map::MapView>,
-        Option<&crate::map::LabelDialog>,
-    ),
-) -> Option<bool> {
-    button
-        .zip(view)
-        .and_then(|(button, view)| view.checked(*button))
-        .or_else(|| {
-            control
-                .zip(label)
-                .and_then(|(control, label)| label.checked(*control))
-        })
-}
-
-fn paint_button(image: &mut Mut<ImageNode>, wanted: Option<ImageNode>, swap_sheet: bool) {
-    if let Some(wanted) = wanted {
-        if swap_sheet && image.image != wanted.image {
-            image.image = wanted.image;
-        }
-        if image.rect != wanted.rect {
-            image.rect = wanted.rect;
-        }
-        if image.color.alpha() == 0.0 {
-            image.color.set_alpha(1.0);
-        }
-    } else if image.color.alpha() != 0.0 {
-        // A button the skin draws only under the pointer.
-        image.color.set_alpha(0.0);
     }
 }
 
