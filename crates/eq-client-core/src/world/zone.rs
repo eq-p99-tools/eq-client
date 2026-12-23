@@ -95,6 +95,8 @@ pub(super) struct Zone {
     /// The titles and suffixes the latest list in this zone offered.
     pub(super) titles: Option<Vec<eq_network_game::names::TitleChoice>>,
     pub(super) spawns: BTreeMap<u16, Spawn>,
+    /// Resolved on receipt. Replacing or removing that actor clears it.
+    pub(super) target_of_target: Option<u16>,
     pub(super) boat_control: crate::boats::ControlState,
     pub(super) boat_notice: Option<crate::boats::ControlBoat>,
     /// How the player is arriving aboard, as the session last said: held
@@ -211,6 +213,9 @@ impl Zone {
         }
         self.carriers
             .apply(eq_network_game::movement::CarrierUpdate::Removed(id));
+        if self.target_of_target == Some(id) {
+            self.target_of_target = None;
+        }
         self.spawns.remove(&id);
         self.considered.remove(&id);
         self.motions.remove(&id);

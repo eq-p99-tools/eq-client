@@ -1029,11 +1029,22 @@ impl ClientWorld {
                 self.gm_line(name, local_notices::GmAction::Kill, news);
             }
 
+            // The server names a current actor, independently of the
+            // player's selection. An unknown ID cannot bind on a later spawn.
+            WorldEvent::TargetOfTarget(id) if crate::generations::dialect(self.generation).target_of_target_health => {
+                if let Some(why) = self.out_of_phase() {
+                    news.ignore(why);
+                } else {
+                    self.zone.target_of_target = id.filter(|&id| {
+                        id != 0 && (self.is_player(id) || self.spawn(id).is_some())
+                    });
+                }
+            }
             // Nothing here shows the world's other rules, its chat server,
             // or the rest of the zone header. Nor does it apply charm or other server
             // control or spin players; raw stun durations
             // are interpreted by the session's OwnStun. The target
-            // the server sets and whom it targets, a quest's ding, a
+            // the server sets, a quest's ding, a
             // sacrifice offer wait for their front ends too; until
             // one answers, an offer goes unanswered, as it did unread. A
             // skill's button ready again is not shown yet either. The official client's

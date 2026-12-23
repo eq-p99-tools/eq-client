@@ -683,6 +683,9 @@ pub(crate) fn fraction_at(
             .pet()
             .and_then(|pet| world.health(pet.state.spawn_id))
             .map(|percent| f32::from(percent) / 100.0),
+        27 => world
+            .target_of_target_health()
+            .map(|percent| f32::from(percent) / 100.0),
         // The group's other members, and their pets, in their places.
         11..=15 => world
             .group_health((kind - 11) as usize)
@@ -858,6 +861,9 @@ pub(crate) fn label_text(
         // tinted, is inferred.
         28 => target_name(world),
         29 => target_health(world).map_or_else(String::new, |health| health.to_string()),
+        120 => world
+            .target_of_target_health()
+            .map_or_else(String::new, |hp| hp.to_string()),
         // The group's other members' names and health, in their places.
         30..=34 => world
             .group_place((kind - 30) as usize)
