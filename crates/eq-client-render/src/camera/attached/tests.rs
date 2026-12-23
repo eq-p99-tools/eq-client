@@ -690,3 +690,41 @@ fn zone_camp_and_death_resets_clear_first_person_and_show_the_local_model() {
         );
     }
 }
+
+/// The view that leaves the water cuts nothing of its surface away, in the
+/// chase view and the free one, and takes its usual near plane after.
+#[test]
+fn the_view_at_the_waters_surface_brings_its_near_plane_in() {
+    use eq_client_assets::regions::{Liquid, ZoneRegions};
+    use eq_client_world::scene_collision::{Collision, ZoneLiquids};
+    let (mut app, camera, _, _) = app();
+    app.update();
+    let eye = app.world().get::<Transform>(camera).unwrap().translation.y;
+    let water = |top: f32| {
+        let floor = eq_client_core::movement::CollisionWorld::new([[
+            [-9.0, -990.0, -9.0],
+            [-9.0, -990.0, 9.0],
+            [9.0, -990.0, 0.0],
+        ]])
+        .unwrap();
+        Collision(Some(floor.with_liquids(ZoneLiquids(
+            ZoneRegions::test_liquid_surface(top, Liquid::Water),
+        ))))
+    };
+    for free in [false, true] {
+        if free {
+            app.world_mut()
+                .entity_mut(camera)
+                .insert(camera::FreeCamera {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    admission: None,
+                });
+        }
+        for (top, cut) in [(eye - 0.1, true), (eye + 0.02, true), (eye - 5.0, false)] {
+            app.insert_resource(water(top));
+            app.update();
+            assert_eq!(near(&app, camera) < 0.9, cut, "{free} {top}");
+        }
+    }
+}

@@ -1,0 +1,3 @@
+fixes:
+  - "The water in front of the camera no longer disappears for a moment when the view sinks through the surface or comes up out of it. The same goes for lava, and it holds with **Better Water** on or off."
+  - "With **Better Water** on, the underwater light starts and ends exactly as the view crosses the surface. It used to come a moment late, and coming up at night could briefly tint distant trees teal."

@@ -75,13 +75,23 @@ struct Frame {
     under: bool,
 }
 
-/// Registers the sky and its refresh after the day's light is set.
+/// What the scene shows for where the camera is, once it has moved: the haze
+/// of a liquid over it, the sky and what the water mirrors.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Seen;
+
+/// Registers the sky and its refresh, once the day's light is set and the
+/// camera has moved.
 pub fn install(app: &mut App) {
-    app.init_resource::<Sky>().add_systems(
+    app.configure_sets(
         Update,
-        refresh_sky
-            .after(crate::daylight::update)
-            .in_set(eq_client_state::Slot::Ahead),
+        Seen.in_set(eq_client_state::Stage::Present)
+            .after(eq_client_state::Slot::Camera),
+    )
+    .init_resource::<Sky>()
+    .add_systems(
+        Update,
+        refresh_sky.after(crate::daylight::update).in_set(Seen),
     );
 }
 
