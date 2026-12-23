@@ -53,8 +53,10 @@ There is no shared-history fallback or import from another settings directory.
 Only a connected, living character in a ready matching zone scene updates its
 record. Movement writes are coalesced to once a second, with the latest observed
 position saved on camp or zoning; an abrupt stop can lose the most recent second.
-`last-played.txt` there names the record of the character last played, whose
-look and place the live scene behind the login screen uses.
+`last-played.txt` there names the records of the characters last played, one for
+each login profile and world, the latest first. The live scene behind the login
+screen uses the look and place of the latest, and character selection starts on
+the one for its login profile and world.
 Malformed, unsupported-version or out-of-bounds records use the curated preview.
 Delete this directory to clear the preview history. Old settings without it need
 no migration.
@@ -476,7 +478,14 @@ present. The Mac-era client has no such option.
 
 Options → QoL stores these choices per character. Availability can depend on the
 session; a setting does not manufacture an unoffered server capability.
-The Interface scale slider appears with the ordinary settings. A drag on it
+With no character or shared options file, **Interface scale** starts at
+100% in smaller windows. Larger windows start at the highest 5% step up to
+200% that leaves at least 1280 by 960 logical pixels after desktop scaling.
+For a 2560 by 1440 window this gives 150% on a 100% desktop, 120% on a
+125% desktop and 100% on a 150% desktop. Resizing the window leaves the
+current scale alone. A saved value always wins.
+
+The **Interface scale** slider appears with the ordinary settings. A drag on it
 shows the size it chooses, and the windows take that size when you let go.
 Right-click the slider to return to 100%, or type `/uiscale 150` (any 5% step
 from 50 to 200) or `/uiscale` alone for 100% when the slider is hard to reach.
@@ -488,7 +497,7 @@ windows keep their positions and receive only a temporary reachable fit.
 
 | Setting | File key | Default | Effect |
 | --- | --- | --- | --- |
-| Interface scale | `ui_scale` | 100% | Scales the interface from 50% to 200% in 5 percentage point steps |
+| Interface scale | `ui_scale` | 100–200% by window size | Scales the interface from 50% to 200% in 5 percentage point steps |
 | Skip Food With Modifiers | `skip_modified_food` | On | Leaves stat-bearing food/drink for manual consumption |
 | Draw Windows the Skin Hides | `hidden_windows` | Off | Supplies a default layout for windows the skin sizes to nothing |
 | Ask Before Deleting Spells | `ask_before_deleting_spells` | On | Confirms deletion where the server offers it |
@@ -502,7 +511,7 @@ windows keep their positions and receive only a temporary reachable fit.
 | See the World Clearly | `clear_view` | Off | Lights outdoor night as noon, brightens supported Titanium interiors and the characters in them, and hides distance fog, rain and snow |
 | Rich Lighting | `rich_lighting` | On | Experimental: lights every zone per pixel, with flickering lamps and torches, highlights and a soft glow; outdoors the lamps show at night. Departs from the original look |
 | Torch Shadows | `torch_shadows` | Off | With Rich Lighting, your own light casts shadows all around you. Six shadow views a frame: the largest part of Rich Lighting's cost at night |
-| Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
+| Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water, and its fog under water, when off |
 | Live Login Scene | `live_login_scene` | On | Shows the character you last played chasing down a creature behind the login and server screens; with none played yet, a stranger does. Off, the original client's still picture stays there. The picture opens first either way, and stays when a file is missing or the computer can't draw the scene at 30 frames a second. The last played character's setting decides, as nobody is logged in there |
 | Revamped Zones | `revamped_zones` | Off | When the game folder has two versions of a zone, such as Lavastorm, the client loads the one that matches the server's list of zone exits. This option picks the newer version where that list does not settle it. To keep the classic version everywhere, move the zone's `.eqg` file out of the game folder. It takes effect the next time you enter a zone. The original client always prefers the newer version |
 | Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting. While your cursor holds an item it waits and says so in chat |
@@ -707,7 +716,7 @@ Always-on improvements:
 | Keep Hotbar Items to Their Item | Prevents activating a replacement item in an old slot |
 | Show Buff Time Left | Displays estimated remaining duration |
 | Show Weapon Ratio | Displays damage divided by delay |
-| Open Windows Apart | Avoids overlap in the initial layout |
+| Open Windows Apart | Windows you have not moved avoid overlap in the initial layout; the merchant, bank, give, trade and loot windows open beside the inventory, which the original lets them cover |
 
 The legacy `map_where_off` key is accepted for file compatibility but cannot
 turn maps off.
