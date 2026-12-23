@@ -13,6 +13,18 @@ fn told(names: [&str; SETS]) -> WorldEvent {
     })))
 }
 
+/// The server offers to take the player to another zone.
+fn leaving() -> WorldEvent {
+    WorldEvent::ZoneTransfer(crate::ZoneOffer {
+        zone_id: 2,
+        instance_id: 0,
+        position: WorldPosition::default(),
+        reason: 0,
+        to_bind: false,
+        solicited: true,
+    })
+}
+
 /// The name of each set known, in its place.
 fn known(world: &ClientWorld) -> Option<Vec<Option<&str>>> {
     world.bandolier().sets().map(|sets| {
@@ -20,6 +32,42 @@ fn known(world: &ClientWorld) -> Option<Vec<Option<&str>>> {
             .map(|set| set.as_ref().map(|set| set.name.as_str()))
             .collect()
     })
+}
+
+/// The session tells the sets between the entry and the connection, at login
+/// and in every later zone.
+#[test]
+fn the_sets_told_with_a_zone_entry_are_kept_when_the_connection_follows() {
+    let mut world = ClientWorld::default();
+    let early = game(&mut world, told(["Early", "", "", ""]));
+    assert!(early.ignored());
+    assert_eq!(*world.bandolier(), Bandolier::Untold);
+
+    for (session_id, name) in [(1, "Melee"), (2, "Bow")] {
+        game(&mut world, entered(session_id));
+        assert_eq!(*world.bandolier(), Bandolier::Untold);
+        assert!(!world.connected());
+        assert!(!game(&mut world, told([name, "", "", ""])).ignored());
+        connection(&mut world, true, false);
+        assert_eq!(known(&world), Some(vec![Some(name), None, None, None]));
+        assert_eq!(world.bandolier().vacant(), Some(1));
+
+        // Zoning keeps them, and takes none until the next entry.
+        game(&mut world, leaving());
+        assert!(game(&mut world, told(["Late", "", "", ""])).ignored());
+        assert_eq!(world.bandolier().set(0).unwrap().name, name);
+    }
+
+    game(&mut world, entered(3));
+    assert!(!game(&mut world, WorldEvent::BandoliersUnknown).ignored());
+    connection(&mut world, true, false);
+    assert_eq!(*world.bandolier(), Bandolier::Unknown);
+
+    // A link lost during the entry closes it.
+    game(&mut world, entered(4));
+    connection(&mut world, false, true);
+    assert!(game(&mut world, told(["Late", "", "", ""])).ignored());
+    assert_eq!(*world.bandolier(), Bandolier::Untold);
 }
 
 #[test]

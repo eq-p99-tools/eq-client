@@ -302,9 +302,10 @@ impl ClientWorld {
         }
     }
 
-    /// The bandolier sets, whole, as the session has them now.
+    /// The bandolier sets, whole, as the session has them now. It first tells
+    /// them with the zone entry, before the connection.
     pub(super) fn bandolier_told(&mut self, told: crate::bandolier::Bandolier, news: &mut Changes) {
-        if let Some(why) = self.out_of_phase() {
+        if let Some(why) = self.out_of_zone_entry() {
             news.ignore(why);
         } else {
             self.bandolier = told;
@@ -1158,15 +1159,15 @@ impl ClientWorld {
                 }
             }
             ZoningAnswer::LineZones { zones, pads } => {
-                if self.accepts_zone_entry_news() {
+                if let Some(why) = self.out_of_zone_entry() {
+                    news.ignore(why);
+                } else {
                     let lines = &mut self.zone.line_zones;
                     if lines.destinations != *zones || lines.pads != *pads {
                         lines.destinations.clone_from(zones);
                         lines.pads.clone_from(pads);
                         lines.revision = lines.revision.wrapping_add(1);
                     }
-                } else {
-                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
         }

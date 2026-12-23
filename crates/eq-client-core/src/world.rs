@@ -815,10 +815,6 @@ impl ClientWorld {
         self.zone.trade.exchange = None;
     }
 
-    fn accepts_zone_entry_news(&self) -> bool {
-        self.connected || self.zone.entry_stage == zone::EntryStage::Receiving
-    }
-
     fn connection(&mut self, connected: bool, ended: bool) -> Changes {
         let transferring = self.transfers.pending();
         self.connected = connected;
@@ -990,10 +986,10 @@ impl ClientWorld {
             WorldEvent::Effect(effect @ (crate::effects::Effect::Nimbus { .. } | crate::effects::Effect::Particles { .. })) => {
                 if !crate::generations::dialect(self.generation).shows_spawn_effects {
                     news.unshown = crate::gaps::variant_name(event);
-                } else if self.session_id.is_some() && self.accepts_zone_entry_news() && !self.transfers.pending() {
-                    news.spawn_effect = Some(effect.clone());
+                } else if let Some(why) = self.out_of_zone_entry() {
+                    news.ignore(why);
                 } else {
-                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
+                    news.spawn_effect = Some(effect.clone());
                 }
             }
 
