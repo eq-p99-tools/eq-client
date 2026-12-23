@@ -310,8 +310,9 @@ pub(super) fn observe(
 /// Ends a run whose character the player takes back.
 ///
 /// Runs after text fields consume native input and before locomotion reads acts.
-/// The player's own movement keys take the character back from a walk, and
-/// from any other step. Other native input makes a run wait, or ends it where
+/// The player's own movement keys, or both mouse buttons, take the character
+/// back from a walk, and from any other step. A look with the right button
+/// alone only turns the view round a walking character. Other native input makes a run wait, or ends it where
 /// the script has a key or press of its own held.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn interrupt_walk(
@@ -321,7 +322,7 @@ pub(crate) fn interrupt_walk(
     map: Res<crate::keys::KeyMap>,
     typing: Res<crate::keys::Typing>,
     navigation: Res<crate::navigation::NavigationKeys>,
-    look: Option<Res<crate::camera::MouseLook>>,
+    mut look: Option<ResMut<crate::camera::MouseLook>>,
     cameras: Query<Has<crate::camera::FreeCamera>, With<crate::OrbitCamera>>,
 ) {
     let Some(mut script) = script else { return };
@@ -336,11 +337,8 @@ pub(crate) fn interrupt_walk(
     // Only the player's own input counts, whatever the script holds. Routed
     // acts are semantic, not synthetic key presses, but a key the script holds
     // is down here too. It is the player's if they hold it as well.
-    let theirs = keys.background.as_ref().map(|input| &input.keys);
-    for key in script.held.iter().chain(&script.latched) {
-        if !theirs.is_some_and(|theirs| theirs.contains(key)) {
-            native.reset(*key);
-        }
+    for key in script.holds_alone(keys.background.as_deref()) {
+        native.reset(key);
     }
     if !typing.gameplay_available() {
         native.reset_all();
@@ -354,6 +352,12 @@ pub(crate) fn interrupt_walk(
         };
         script.stop(&mut keys, &mut mouse, reason);
         script.retire(&mut commands);
+        // The character is the player's again, and so is what their look turns.
+        if let Some(look) = &mut look
+            && look.round()
+        {
+            look.role = crate::camera::LookRole::Steering;
+        }
     }
 }
 

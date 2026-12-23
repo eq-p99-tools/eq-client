@@ -41,6 +41,11 @@ through the corner of the tread, so a point in no region says nothing against
 the ground frame; only water or lava on the way does. A zone that marks none is
 dry throughout.
 
+A step that ends in no region is refused. The program asks about the point the
+body was swept to, with the step's lift still on, and takes the lift off after
+that (`0x48b1a5`, `0x48b390`). So a body can lean on an edge with its origin a
+little inside the solid, and there it is dry (`0x43a292`).
+
 A player who rests stays where they are, by the same test the ordinary path
 rests by: their own next step would leave them there. Where faces meet on a
 slope, the floor found from one frame to the next differs by a hair.
@@ -53,6 +58,11 @@ matter which path does. A teleport pad is a zone line too. A line in the water
 may mark no water of its own. A stroke ends at the water's edge, but goes on
 into such a line, as the program swims from any region into the next.
 
+No frame, on foot or in the water, goes further across than its own speed takes
+it. A wall the body touches turns a move aside, a fall or a swimmer's sinking
+included, and can make more way across of it than the player had. The session
+counts that as speed, so the rest is left to the next frames.
+
 The renderer's debug log says what moves the player and why, whenever that
 changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.
 
@@ -60,6 +70,16 @@ Window focus does not matter to any of this, and nothing may change when it is
 lost except obvious cues that ask for attention. While a text field has the
 keyboard the movement keys are not read, but autorun, a follow, a fall and a
 swimmer's drift go on by the same physics.
+
+[R] Opening the chat line latches the run and the turn whose keys are down, in
+the word that holds autorun (`0x494051`, `0x4630fc`, `[0x923860]`): forward or
+back, a turn either way, and a strafe under way in place of the turn. They go on
+with no key held, as if it were. A forward or back press ends the whole latch if
+it runs the player, and a turn press if it turns or strafes them; the autorun key
+and a change of posture always do. A release, a strafe key and closing the line
+do not. Here the latch is `ChoiceControls::latched`, and `frame::autorun` is the
+rule. A held turn replaces an autorun there; here autorun goes on under it
+(labelled departure `chat-keeps-autorun`).
 
 ## 6.670 — ordinary ground movement and release glide
 

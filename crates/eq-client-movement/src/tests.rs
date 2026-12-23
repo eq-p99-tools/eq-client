@@ -4,6 +4,7 @@
 mod carrier_floor;
 mod carrier_walls;
 mod handover;
+mod latch;
 mod physics;
 mod surface;
 mod surface_tail;
@@ -3232,6 +3233,13 @@ pub(crate) struct Pool {
 }
 
 impl Liquids for Pool {
+    fn body_region(&self, origin: Vec3) -> Option<u8> {
+        Some(if self.liquid_at(origin).is_some() {
+            5
+        } else {
+            0
+        })
+    }
     fn liquid_at(&self, point: Vec3) -> Option<Liquid> {
         (point.y <= self.top).then_some(self.liquid)
     }
