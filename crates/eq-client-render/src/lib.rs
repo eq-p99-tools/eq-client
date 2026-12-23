@@ -486,13 +486,6 @@ fn assemble(
     let online_state = online::OnlineState::new(online);
     outbox.set_spell_ready(spells.ready());
     app.insert_resource(spells);
-    if let Some(caps) = config
-        .eq_directory
-        .as_deref()
-        .and_then(eq_client_assets::skills::SkillCaps::read)
-    {
-        app.insert_resource(skills::Caps(caps));
-    }
     app.insert_resource(purchases::Titles::load(
         config.eq_directory.as_deref(),
         config.installed_client,
@@ -610,6 +603,7 @@ pub(crate) mod testing {
                 .disable::<bevy::audio::AudioPlugin>(),
         )
         .insert_resource(bevy::winit::WinitSettings::continuous());
+        crate::viewport::testing::interface(&mut app);
         let deadline = std::time::Instant::now()
             + std::time::Duration::from_secs(
                 std::env::var("EQ_PROBE_DEADLINE")
