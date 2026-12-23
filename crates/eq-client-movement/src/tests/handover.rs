@@ -42,7 +42,7 @@ struct Shown {
 /// screen showed.
 pub(super) struct Play {
     pub(super) bench: Bench,
-    session: MotionSession,
+    pub(super) session: MotionSession,
     pub(super) frame: Duration,
     delay: Duration,
     answers: VecDeque<Answer>,
