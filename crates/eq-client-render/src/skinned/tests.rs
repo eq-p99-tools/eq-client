@@ -4249,7 +4249,7 @@ fn the_leader_mark_follows_the_roster_even_for_a_member_in_another_zone() {
     app.insert_resource(online).add_systems(Update, show);
     let gauges = [11, 12].map(|kind| Gauge {
         eq_type: Some(kind),
-        ..test_gauge(Default::default(), 0.0, 0.0)
+        ..test_gauge(eq_client_assets::sidl::GaugeLook::default(), 0.0, 0.0)
     });
     draw_gauges(&mut app, WindowId::Group, gauges.into());
     let labels = draw_labels(&mut app, WindowId::Group, &[30, 31, 35]);
