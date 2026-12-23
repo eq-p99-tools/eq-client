@@ -760,3 +760,64 @@ fn a_wall_stops_the_player_whichever_way_they_go() {
         );
     }
 }
+
+/// Below four frames a second a frame told at the next one is too old for
+/// the session. The player still goes on, by what the program makes of so
+/// long a frame, and no frame goes further than that.
+#[test]
+fn a_player_at_two_frames_a_second_walks_on() {
+    use eq_client_core::movement::FRAME_CAP;
+    let run = 30.0;
+    for acts in DIRECTIONS {
+        for frame in [130, 200, 249, 260, 500, 1000, 3000] {
+            for delay in [5, 100] {
+                let note = format!("{acts:?}, {frame} ms frames, {delay} ms late");
+                let mut play = Play::new(plain(), 13.0, frame, delay);
+                play.hold(acts).frames(12);
+                let mut each = |frames| {
+                    let from = play.bench.drawn.translation;
+                    play.frames(frames);
+                    play.bench.drawn.translation.distance(from)
+                };
+                let steady = each(1);
+                let most = run * 1.2 * FRAME_CAP.as_secs_f32();
+                assert!((0.5..most).contains(&steady), "{note}: {steady}");
+                assert!((each(10) - steady * 10.0).abs() < 0.1, "{note}");
+                assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+            }
+        }
+    }
+}
+
+/// A frame may last a second or more among short ones, as where the next
+/// zone or its map is read. The session has had the one before it by then.
+#[test]
+fn a_long_frame_neither_holds_a_player_nor_puts_them_back() {
+    for (short, count, long) in [
+        (16, 1, 600),
+        (16, 3, 260),
+        (16, 30, 600),
+        (16, 30, 3000),
+        (100, 1, 260),
+    ] {
+        for delay in [0, 40, 120] {
+            let note = format!("{count} of {short} ms, then {long} ms, {delay} ms late");
+            let mut play = Play::new(plain(), 13.0, short, delay);
+            play.hold(&[F]).frames(60);
+            for _ in 0..10 {
+                for (frame, count) in [(long, 1), (short, count)] {
+                    play.frame = Duration::from_millis(frame);
+                    for _ in 0..count {
+                        let from = play.bench.drawn.translation;
+                        play.frames(1);
+                        let gone = (play.bench.drawn.translation - from).dot(Vec3::NEG_X);
+                        let whole = u16::try_from(frame.min(150)).unwrap();
+                        let whole = f32::from(whole) * 0.001 * 30.0;
+                        assert!((-0.001..whole * 1.1).contains(&gone), "{note}: {gone}");
+                    }
+                }
+            }
+            assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+        }
+    }
+}
