@@ -410,8 +410,9 @@ ducked step goes higher, as at the top of both ladders in Ak'Anon: a standing
 Human needs a little over 8.0 units there, and the halls are 8.0 and 7.97 high.
 The map tries every way off a ladder at a walk's stride and with the program's
 falling speed, and keeps for each size of walker one that ends where it has
-room: in Permafrost the nearest landing has room for the short alone. A walk that stalls is planned again for the walker's own body,
-which may be wider than the one the map was built for.
+room: in Permafrost the nearest landing has room for the short alone. A walk
+that stalls is planned again for the walker's own body, which may be wider than
+the one the map was built for.
 
 ## Walls with one side
 
