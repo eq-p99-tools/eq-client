@@ -2,6 +2,7 @@
 //! 12-23). Each goes in by its picture: some distance and sky, no
 //! steep slope before the camera and nothing close behind the runners.
 use crate::clock::{Fog, ZoneSky};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, PI};
 
 /// A piece of ground and how the camera stands before it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,7 +95,7 @@ pub const SPOTS: &[Spot] = &[
         looks((1, 1), [200, 230, 255], (10.0, 500.0), 550.0),
     ),
     // Toxxulia Forest.
-    spot("tox", [303.9, -13.7, 395.7], (1.5708, 0.2), HAZE),
+    spot("tox", [303.9, -13.7, 395.7], (FRAC_PI_2, 0.2), HAZE),
     // The Feerrott.
     spot("feerrott", [1109.3, 24.3, -922.1], (4.1888, 0.2), HAZE),
     // Nektulos.
@@ -131,14 +132,14 @@ pub const SPOTS: &[Spot] = &[
     spot(
         "eastwastes",
         [-4540.1, 556.6, 5817.8],
-        (3.1416, 0.2),
+        (PI, 0.2),
         looks((1, 1), [200, 200, 200], (200.0, 1800.0), 1800.0),
     ),
     // Innothule.
     spot(
         "innothule",
         [-1759.7, -28.9, -932.2],
-        (1.0472, 0.26),
+        (FRAC_PI_3, 0.26),
         looks((1, 2), [170, 160, 90], (10.0, 500.0), 550.0),
     ),
     // Lavastorm.
