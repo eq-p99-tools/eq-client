@@ -185,6 +185,21 @@ fn a_climb_goes_on_at_one_rate_however_long_the_frames_are() {
 }
 
 #[test]
+fn a_script_s_walk_takes_a_ladder_for_a_footing_however_long_the_climb() {
+    let (_, world) = scene(4.0, true);
+    // Onto it with a short fall, which a ladder brakes and never quite ends.
+    let mut bench = Bench::new(world, Vec3::new(FOOT - 1.0, 9.0, 0.0), east(0.0));
+    bench.controls.vertical.airborne = Some(AirborneController::default());
+    bench.controls.granted.speed = Some(13.6);
+    bench.script.walk = ScriptWalk::Routed;
+    bench.script.drops = Some((std::sync::Arc::default(), false));
+    bench.hold(&[Act::Forward]);
+    let up = run(&mut bench, 60, |feet| feet.y > TOP);
+    let refused = bench.controls.sample.script_drop_refused.take();
+    assert!(up && refused.is_none(), "{refused:?} at {}", bench.origin());
+}
+
+#[test]
 fn a_ladder_brakes_whoever_falls_against_it_by_the_same_share_each_step() {
     let (_, world) = scene(7.0, false);
     let mut bench = Bench::new(world, Vec3::new(6.9, 40.0, 0.0), east(0.0));

@@ -75,6 +75,8 @@ pub(super) fn routed(
     let mut bench = Bench::new(world, start + Vec3::Y * 3.0, 0.0);
     bench.controls.vertical.airborne = Some(AirborneController::default());
     bench.script.walk = ScriptWalk::Routed;
+    // A script's own walk, which takes no drop that does harm.
+    bench.script.drops = Some((Arc::default(), false));
     let down = Ledges::default().down;
     let mut route = Route::new(start, goal, 1.0, bench.body.height)
         .with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))))
@@ -106,6 +108,9 @@ pub(super) fn routed(
         }
         for request in bench.frame(FRAME).into_iter().filter_map(moved) {
             bench.accept(&request);
+        }
+        if let Some((_, _, why)) = bench.controls.sample.script_drop_refused {
+            return Err(format!("{why} at {feet}"));
         }
         now += FRAME;
     }
