@@ -134,10 +134,13 @@ their own baked light, the floor and the file's ambient.
 
 **Checked against pictures** of the original with an unlit Human, by dividing each by the
 bare textures drawn from the same spot. [R] The program's tables name RegionC1 for solid
-classic terrain too, but its sum leaves Befallen's floors black where the pictures show
-them, so this client draws them by the plain sum, which fits. Why the two differ isn't
-known: the inputs are the same as for the character in those pictures, whose dark side is
-black as its own effect gives. The light beside the baked colour:
+classic terrain too, and there are two builds of that effect. The one on the original
+CDs has the plain sum. The newer one, which current installations hold, takes the 0.12
+off, and by it Befallen's floors would be black. The pictures show those floors, though
+the installation they come from holds the newer build, so this client draws classic
+terrain by the plain sum. Why that installation doesn't follow its own file isn't known;
+the inputs are the same as for the character in those pictures, whose dark side is black
+as the newer effect for characters gives. The light beside the baked colour:
 
 | Zone | The original's pictures | The plain sum | RegionC1's |
 | --- | --- | --- | --- |
