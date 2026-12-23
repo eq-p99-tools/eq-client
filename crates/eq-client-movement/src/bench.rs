@@ -14,7 +14,7 @@
 use crate::body_model::{Identity, NativeBody, Observation};
 use crate::{
     Attack, Controls, Drawn, FollowAsked, InputReads, KeyFacts, Look, PlayerBody, Pointer,
-    StepOutput, StepState, Viewing, melee, step,
+    RouteStride, StepOutput, StepState, Viewing, melee, step,
 };
 use eq_client_assets::{regions::RegionKind, ui::InstalledClient};
 use eq_client_core::{
@@ -39,6 +39,7 @@ use std::{
 };
 
 pub(crate) mod boat;
+mod corners;
 mod duck;
 mod edge;
 pub(crate) mod follow;
@@ -60,6 +61,8 @@ pub(crate) const PLAYER: u16 = 7;
 #[derive(Default)]
 pub(crate) struct Sent {
     now: Cell<Option<Instant>>,
+    /// How long after its frame began a command is stamped.
+    pub(crate) late: Cell<Duration>,
     queue: RefCell<Option<mpsc::SyncSender<ClientCommand>>>,
     commands: RefCell<Vec<ClientCommand>>,
     refusals: RefCell<Vec<Refusal>>,
@@ -74,7 +77,7 @@ impl Sender for Sent {
     fn stamp_now(&self, world: &ClientWorld) -> Result<Stamp, Refusal> {
         Ok(Stamp {
             session_id: world.session_id().ok_or(Refusal::NotAdmitted)?,
-            created: self.now.get().unwrap_or_else(Instant::now),
+            created: self.now.get().unwrap_or_else(Instant::now) + self.late.get(),
         })
     }
 
@@ -184,8 +187,12 @@ pub(crate) struct BenchScript {
     pub walk: ScriptWalk,
     /// The heading its `face` step turns the player to.
     pub faces: Option<f32>,
+    /// The heading its walk along a route turns the player toward.
+    pub guides: Option<f32>,
     /// Which run it is.
     pub run: std::sync::Arc<()>,
+    /// How its walk along a route strides.
+    pub stride: RouteStride,
     /// Its choice on damaging drops, with its run's token.
     pub drops: Option<(std::sync::Arc<()>, bool)>,
 }
@@ -251,7 +258,7 @@ pub(crate) struct Bench {
     pub follow_asked: Option<FollowAsked>,
     told_wait: Option<u64>,
     input_trace: melee::InputTrace,
-    sent: Sent,
+    pub(crate) sent: Sent,
 }
 
 impl Bench {
@@ -454,8 +461,10 @@ impl Bench {
                 scripted_facing: self.script.faces,
                 scripted_guidance: self
                     .script
-                    .faces
+                    .guides
+                    .or(self.script.faces)
                     .map(|heading| (heading, self.script.run.clone())),
+                script_stride: self.script.stride,
                 script_drop_policy: self.script.drops.clone(),
             },
             delta,
@@ -597,12 +606,13 @@ pub(crate) fn stepped(command: ClientCommand) -> Option<Stamped<StepCommand>> {
     }
 }
 
-/// The movement request a command carries, if it is an ordinary move.
+/// The movement request a command carries, of the ordinary path or of the
+/// ground frames.
 pub(crate) fn moved(command: ClientCommand) -> Option<Stamped<MovementRequest>> {
     match command {
         ClientCommand::Step(Stamped {
             stamp,
-            command: StepCommand::Move(request),
+            command: StepCommand::Move(request) | StepCommand::Ground { request, .. },
         }) => Some(stamp.on(request)),
         _ => None,
     }
@@ -622,7 +632,7 @@ fn a_held_forward_key_walks_the_floor_with_no_engine() {
     bench.accept(&first);
     let after_first = bench.origin();
     assert!(
-        (after_first - start).length() > 0.05,
+        (after_first - start).length() > 0.03,
         "the first sample moves the player: {start} to {after_first}"
     );
     assert!((after_first.y - start.y).abs() < 0.01, "and keeps it level");

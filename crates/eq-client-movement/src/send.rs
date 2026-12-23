@@ -670,14 +670,16 @@ fn surface(controls: &mut Controls, found: &Found, sent: &Sent, surface_plan: Op
 }
 
 /// Keeps the sample's span, poses, carriers and the yaw it sent.
-fn remember(controls: &mut Controls, found: &Found, sent: &Sent, poses: pose::Path) {
+fn remember(controls: &mut Controls, found: &Found, sent: &Sent, mut poses: pose::Path) {
     let Ready {
         heading_snapshots,
         mouse_aim,
         ..
     } = *found.before.settled;
     let Placed {
-        placement_blocked, ..
+        placement_blocked,
+        carry: Carry { origin, .. },
+        ..
     } = *found.before.placed;
     let Aim {
         span,
@@ -698,12 +700,20 @@ fn remember(controls: &mut Controls, found: &Found, sent: &Sent, poses: pose::Pa
         under,
         boat_under,
         boat_sample,
+        sample,
         dry_pose,
         ..
     } = sent.built;
     let Sent { created, .. } = *sent;
     controls.sample.sent_span = span;
-    controls.display.sample_pose = (dry_pose || controls.stride.is_some()).then_some(poses);
+    // On a lift or a deck only the velocities are left of the path.
+    let carried = sample.boat || sample.lift;
+    poses.moved_by(
+        found.swum.moved.forward(),
+        (position - origin) / span.max(f32::EPSILON),
+    );
+    controls.display.sample_pose =
+        (dry_pose || carried || controls.stride.is_some()).then_some(poses);
     controls.carrier.riding = under.map(|door| (door, created, position.y));
     if controls.stride.is_none() {
         controls.carrier.boat_pending = Some((
@@ -817,7 +827,10 @@ fn preview(reads: &InputReads, controls: &mut Controls, found: &Found, sent: &Se
     // The session measures the sample after one it refused from further back,
     // so that one is told at no speed.
     if controls.sample.refused.is_none() {
-        let seconds = found.before.aimed.since_sent.as_secs_f32();
+        // It measures from stamp to stamp, and this one's may be made well
+        // after its frame began.
+        let late = created.saturating_duration_since(found.before.settled.now);
+        let seconds = (found.before.aimed.since_sent + late).as_secs_f32();
         let name = super::stride::Name::of(mode, found.launched.speed, found.swum.moved.diagonal);
         controls.sample.pace = ((position - origin).with_y(0.0) / seconds.max(f32::EPSILON))
             .clamp_length_max(name.fastest());
@@ -880,6 +893,12 @@ fn stride(reads: &InputReads, controls: &mut Controls, found: &Found, sent: &Sen
     {
         controls.turn.mouse_heading = None;
     }
+    // A step ends where it meets a zone line, and the crossing is asked for
+    // from the place the session has: the player waits there, or a thin line
+    // would be behind them before the session heard of it.
+    let in_line = |at| reads.online.regions.zone_line_at(at).is_some();
+    let met_line =
+        !in_line(origin.to_array()) && in_line(eq_client_core::render_position(position_sent));
     super::stride::take(
         controls,
         *drawn,
@@ -900,7 +919,7 @@ fn stride(reads: &InputReads, controls: &mut Controls, found: &Found, sent: &Sen
             }),
             vertical_speed,
             jumped,
-            entered: entering,
+            entered: entering || met_line,
         },
     );
 }

@@ -10,10 +10,12 @@ use crate::bench::{
     boat::{BOAT, boat},
     floor,
 };
+use eq_client_assets::regions::ZoneRegions;
 use eq_client_core::movement::physics::Physics;
+use eq_client_core::movement::{Liquid, Liquids, SurfaceRegion};
 use eq_client_core::world::MotionGrant;
 use eq_client_core::{
-    StepCommand, WorldEvent, WorldPosition,
+    StepCommand, WorldEvent, WorldPosition, ZoningCommand,
     movement::{CarrierSample, MotionCommand, SwimBasis},
 };
 use eq_network_game::movement::{GroundSampleResult, MotionSession};
@@ -51,8 +53,12 @@ pub(super) struct Play {
     forgives: bool,
     /// Refuse the next sample.
     refuse_next: bool,
-    jumps: usize,
+    /// The postures the player asked for.
+    pub(super) asked: Vec<Posture>,
+    pub(super) jumps: usize,
     falls: usize,
+    /// The places the player asked to cross a zone line from.
+    crossed: Vec<WorldPosition>,
     /// The swim samples told.
     swims: usize,
     /// What the scene does before each frame.
@@ -83,9 +89,19 @@ impl Play {
     /// A level 50 player at rest, their origin at this height, facing the
     /// way [`stretch`] goes.
     pub(super) fn new(collision: CollisionWorld, height: f32, frame: u64, delay: u64) -> Self {
+        Self::facing(384.0, collision, height, (frame, delay))
+    }
+
+    /// The same, facing this way: 0 is toward greater x.
+    fn facing(
+        heading: f32,
+        collision: CollisionWorld,
+        height: f32,
+        (frame, delay): (u64, u64),
+    ) -> Self {
         let origin = Vec3::Y * height;
-        let mut bench = Bench::new(collision, origin, 384.0);
-        let position = world_position(origin.to_array(), 384.0);
+        let mut bench = Bench::new(collision, origin, heading);
+        let position = world_position(origin.to_array(), heading);
         let start = bench.now.checked_sub(Duration::from_secs(2)).unwrap();
         let grant = swimmer_grant();
         let mut session = MotionSession::new(SESSION, PLAYER, position, start)
@@ -112,12 +128,16 @@ impl Play {
             refused: Vec::new(),
             forgives: false,
             refuse_next: false,
+            asked: Vec::new(),
             jumps: 0,
             falls: 0,
+            crossed: Vec::new(),
             swims: 0,
             scene: |_| {},
             ship: None,
         };
+        // The frame has work to do before it sends anything.
+        play.bench.sent.late.set(Duration::from_micros(600));
         play.lasting(350);
         play.shown.clear();
         play
@@ -175,26 +195,38 @@ impl Play {
     }
 
     fn take(&mut self, command: ClientCommand) {
-        let now = self.bench.now;
+        let now = self.bench.now + self.bench.sent.late.get();
         let (stamp, step) = match command {
             ClientCommand::Motion(Stamped {
                 command: MotionCommand::ClimbReach { per_step },
                 ..
             }) => return self.session.set_climb(per_step),
             ClientCommand::Posture(Stamped {
-                command: PostureCommand::Jump { .. },
+                command: PostureCommand::Jump { posture, .. },
                 ..
             }) => {
+                if posture == JumpPosture::StandIfDucked {
+                    self.duck(false);
+                }
                 self.session.check_jump().unwrap();
                 self.jumps += 1;
                 return self.session.jumped();
             }
-            // The wind-up of a jump from rest, which the guard has no say in.
-            ClientCommand::Posture(_) => return,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set { posture, .. },
+                ..
+            }) => {
+                self.asked.push(posture);
+                return self.duck(posture == Posture::Ducking);
+            }
             ClientCommand::Hazard(_) => {
                 self.falls += 1;
                 return;
             }
+            ClientCommand::Zoning(Stamped {
+                command: ZoningCommand::CrossLine { position, .. },
+                stamp,
+            }) => return self.cross(position, stamp.created),
             ClientCommand::Step(Stamped { stamp, command }) => (stamp, command),
             other => panic!("not a movement command: {other:?}"),
         };
@@ -262,9 +294,19 @@ impl Play {
         });
     }
 
+    /// The session crosses a zone line only from where it has the player, and
+    /// a teleport pad only where their last step entered it.
+    fn cross(&mut self, position: WorldPosition, created: Instant) {
+        assert_eq!(position, self.session.position());
+        let from = self.session.pad_approach(created).unwrap();
+        let from = eq_client_core::render_position(from);
+        assert!(self.bench.online.regions.zone_line_at(from).is_none());
+        self.crossed.push(position);
+    }
+
     /// Changes the player's speeds by this factor at the session now, and at
     /// the client with the session's next answer.
-    fn regrant(&mut self, factor: f32) {
+    pub(super) fn regrant(&mut self, factor: f32) {
         let mut grant = swimmer_grant();
         grant.units_per_second *= factor;
         if let Some(rate) = grant.walk.as_mut() {
@@ -280,6 +322,19 @@ impl Play {
         grant.diagonal.run = grant.diagonal.run.map(|rate| rate * factor);
         grant.diagonal.walk = grant.diagonal.walk.map(|rate| rate * factor);
         self.session.calibrate(grant, self.bench.now).unwrap();
+        self.bench.news([told(&grant)]);
+    }
+
+    /// Ducks the player or stands them up, as the session does and tells it.
+    pub(super) fn duck(&mut self, ducks: bool) {
+        let grant = stance_grant(ducks);
+        self.session.calibrate(grant, self.bench.now).unwrap();
+        let posture = if ducks {
+            eq_client_core::PostureState::Ducking
+        } else {
+            eq_client_core::PostureState::Standing
+        };
+        report_posture(&mut self.bench, posture);
         self.bench.news([told(&grant)]);
     }
 
@@ -570,6 +625,50 @@ fn a_run_comes_back_to_the_ground_frames_after_a_jump() {
         assert_comes_back(&mut play, 700, RUN, &note);
         assert!(slowest(&play, count) > RUN * 0.7, "{note}");
         play.settled(&note);
+    }
+}
+
+/// A script's walk and a follow go by the older path alone, which tells the
+/// session of each step as it takes it. The ground frames take the player
+/// over at the speed the session reckons they had, or it refuses the first.
+#[test]
+fn a_walk_that_ends_slides_out_on_the_ground_frames() {
+    for (frame, delay) in ground_pacings() {
+        // A follow starts only from standing.
+        for (follows, ducked, ran) in [(false, false), (false, true), (true, false)]
+            .into_iter()
+            .flat_map(|(follows, ducked)| (40..43).map(move |ran| (follows, ducked, ran)))
+        {
+            let note = format!(
+                "{frame} ms frames, answers {delay} ms late, follows {follows}, ducked {ducked}, {ran}"
+            );
+            let mut play = Play::new(zone(10.0), 13.0, frame, delay);
+            if ducked {
+                play.duck(true);
+                play.frames(10);
+            }
+            if follows {
+                let mut friend = crate::bench::follow::target(150.0);
+                friend.position.z = 13.0;
+                let id = friend.spawn_id;
+                play.bench.news([WorldEvent::Spawns(vec![friend])]);
+                play.bench.online.world.select_target(Some(id));
+                play.bench.controls.following =
+                    crate::follow::start(&play.bench.online.world, true).ok();
+                assert!(play.bench.controls.following.is_some(), "{note}");
+            } else {
+                play.bench.script.walk = crate::bench::ScriptWalk::Routed;
+                play.hold(&[Act::Forward]);
+            }
+            play.frames(ran);
+            assert_eq!(play.physics(), Some(Physics::Ordinary), "{note}");
+            let gone = play.shown.last().unwrap().at - play.shown[0].at;
+            assert!(gone.length() > 1.0, "{note}: {gone}");
+            play.bench.script.walk = crate::bench::ScriptWalk::None;
+            play.bench.controls.following = None;
+            play.settled(&note);
+            assert_eq!(play.physics(), Some(Physics::Ground), "{note}");
+        }
     }
 }
 
@@ -883,17 +982,23 @@ fn following_takes_over_from_a_run_and_a_strafe() {
 /// steps, a ledge and level ground, with a new speed now and then or none.
 #[test]
 fn no_mix_of_keys_is_refused() {
-    generated_walks(false);
+    generated_walks(false, false);
 }
 
 #[test]
 fn no_mix_of_keys_and_speeds_is_refused() {
-    generated_walks(true);
+    generated_walks(true, false);
+}
+
+#[test]
+fn no_mix_of_keys_and_ducking_is_refused() {
+    generated_walks(false, true);
 }
 
 /// A new speed that comes while an answer is a fifth of a second late can put
 /// more into one word than any speed covers, and the session puts that right.
-fn generated_walks(speeds: bool) {
+/// A duck is a new speed too, and so is the crouch before a jump.
+fn generated_walks(speeds: bool, ducks: bool) {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = move |below: u64| {
         seed ^= seed << 13;
@@ -922,7 +1027,7 @@ fn generated_walks(speeds: bool) {
             collision,
             3.0,
             5 + next(40),
-            [0, 50, if speeds { 120 } else { 200 }][usize::try_from(next(3)).unwrap()],
+            [0, 50, 120][usize::try_from(next(3)).unwrap()],
         );
         play.forgives = true;
         for change in 0..40 {
@@ -933,6 +1038,11 @@ fn generated_walks(speeds: bool) {
             play.frame = Duration::from_millis(5 + next(60));
             if speeds && next(6) == 0 {
                 play.regrant([0.5, 0.7, 1.0, 1.3, 1.6][usize::try_from(next(5)).unwrap()]);
+            }
+            if ducks && next(4) == 0 {
+                let ducked = play.bench.online.world.posture(PLAYER)
+                    == Some(eq_client_core::PostureState::Ducking);
+                play.duck(!ducked);
             }
             // The mouse holds the player to a heading, or lets them be.
             let mouse = next(4) == 0;
@@ -1125,4 +1235,205 @@ fn a_jump_goes_on_a_slope_whenever_it_is_pressed() {
             }
         }
     }
+}
+
+/// The player asks to cross a zone line each time they enter it, on whatever
+/// frames they came and whichever way they go. A server that refuses lets
+/// them walk on through.
+#[test]
+fn a_zone_line_is_crossed_at_every_first_touch() {
+    let mut failed = Vec::new();
+    for wet in [true, false] {
+        for thick in [0.1, 0.5, 7.0, 30.0] {
+            for (heading, acts, back) in [
+                (0.0, &[Act::Forward][..], &[Act::Back][..]),
+                (0.0, &[Act::Back], &[Act::Forward]),
+                (384.0, &[Act::StrafeLeft], &[Act::StrafeRight]),
+                (
+                    0.0,
+                    &[Act::Forward, Act::StrafeLeft],
+                    &[Act::Back, Act::StrafeRight],
+                ),
+            ] {
+                for (frame, delay) in ground_pacings() {
+                    let ground = floor(10.0);
+                    let world = if wet {
+                        over_water(ground.to_vec())
+                    } else {
+                        CollisionWorld::new(ground).unwrap()
+                    };
+                    let mut play = Play::facing(heading, world, 13.0, (frame, delay));
+                    play.hold(acts).lasting(400);
+                    let at = play.shown.last().unwrap().at.x;
+                    assert_eq!(play.physics(), Some(Physics::Ground));
+                    let near = at + at.signum() * 8.0;
+                    let far = near + at.signum() * thick;
+                    play.bench.online.regions = ZoneRegions::test_zone_line_slab(
+                        near.min(far),
+                        near.max(far),
+                        ZoneLine::Reference(7),
+                    );
+                    let mut asked = Vec::new();
+                    for way in [acts, back, acts] {
+                        play.hold(way).lasting(1000);
+                        play.bench.controls.crossing_resolved();
+                        let past = |play: &Play| {
+                            let from_middle =
+                                play.shown.last().unwrap().at.x - f32::midpoint(near, far);
+                            from_middle.abs() > thick / 2.0 + 5.0
+                        };
+                        for _ in 0..lasting(&play, 5000) {
+                            if past(&play) {
+                                break;
+                            }
+                            play.frames(1);
+                        }
+                        asked.push(play.crossed.len());
+                    }
+                    if asked != [1, 2, 3] {
+                        failed.push(format!(
+                            "wet {wet}, {thick} thick, {acts:?}, {frame} ms frames, answers {delay} ms late: {asked:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The lake with a zone line in it that marks water of its own, or none, as
+/// the way from Dagnor's Cauldron to Kedge Keep.
+#[derive(Clone, Copy)]
+struct Lined {
+    low: f32,
+    high: f32,
+    wet: bool,
+}
+
+impl Lined {
+    fn holds(self, point: Vec3) -> bool {
+        (self.low..self.high).contains(&point.x)
+    }
+
+    fn regions(self) -> ZoneRegions {
+        ZoneRegions::test_zone_line_slab(self.low, self.high, ZoneLine::Reference(7))
+    }
+}
+
+impl Liquids for Lined {
+    fn surface_water_identity(&self, point: Vec3) -> Option<usize> {
+        Water
+            .surface_water_identity(point)
+            .filter(|_| !self.holds(point))
+    }
+    fn surface_water_below(
+        &self,
+        origin: Vec3,
+        bottom: f32,
+        water: SurfaceRegion,
+        region: usize,
+    ) -> Option<f32> {
+        Water
+            .surface_water_below(origin, bottom, water, region)
+            .filter(|_| !self.holds(origin))
+    }
+    fn surface_region(&self, point: Vec3) -> Option<SurfaceRegion> {
+        Water.surface_region(point).filter(|_| !self.holds(point))
+    }
+    fn surface_segment(&self, from: Vec3, to: Vec3, water: SurfaceRegion) -> bool {
+        Water.surface_segment(from, to, water)
+            && !self.holds(from)
+            && self.line_entry(from, to).is_none()
+    }
+    fn liquid_at(&self, point: Vec3) -> Option<Liquid> {
+        Water
+            .liquid_at(point)
+            .filter(|_| self.wet || !self.holds(point))
+    }
+    fn passes_through(&self, from: Vec3, to: Vec3, liquid: Liquid) -> bool {
+        liquid == Liquid::Water && (self.liquid_at(from).is_some() || self.liquid_at(to).is_some())
+    }
+    fn region_known(&self, point: Vec3) -> bool {
+        point.is_finite()
+    }
+    fn segment_known(&self, from: Vec3, to: Vec3) -> bool {
+        from.is_finite() && to.is_finite()
+    }
+    fn first_outside(&self, from: Vec3, to: Vec3, liquid: Liquid) -> Option<std::ops::Range<f64>> {
+        if self.wet {
+            return Water.first_outside(from, to, liquid);
+        }
+        if self.liquid_at(from).is_none() {
+            return Some(0.0..1.0);
+        }
+        let at = |edge: f32| f64::from((edge - from.x) / (to.x - from.x));
+        let (near, far) = if to.x > from.x {
+            (at(self.low), at(self.high))
+        } else {
+            (at(self.high), at(self.low))
+        };
+        let above = Water.first_outside(from, to, liquid);
+        if (0.0..1.0).contains(&near) && above.as_ref().is_none_or(|above| near < above.start) {
+            return Some(near..far.min(1.0));
+        }
+        above
+    }
+    fn line_entry(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        self.regions()
+            .zone_line_entry(from.to_array(), to.to_array())
+            .map(Vec3::from_array)
+    }
+    fn water_surface_exit(&self, from: Vec3, to: Vec3) -> bool {
+        Water.water_surface_exit(from, to) && !self.holds(from) && !self.holds(to)
+    }
+    fn within(&self, _: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
+        None
+    }
+}
+
+/// On the bottom, clear of it and at the surface.
+#[test]
+fn a_swimmer_crosses_a_zone_line_that_marks_water_or_none() {
+    let mut failed = Vec::new();
+    for wet in [true, false] {
+        for up in [3.0, 5.0, 12.0, 58.0, 59.5, 62.0] {
+            for (heading, acts) in [
+                (0.0, &[Act::Forward][..]),
+                (0.0, &[Act::Forward, Act::StrafeLeft]),
+                (32.0, &[Act::Forward]),
+            ] {
+                for (frame, delay) in ground_pacings() {
+                    for near in [6.3, 17.9] {
+                        let line = Lined {
+                            low: near,
+                            high: near + 6.0,
+                            wet,
+                        };
+                        let world = CollisionWorld::new(floor(-60.0))
+                            .unwrap()
+                            .with_liquids(line)
+                            .with_swim_origin(3.0);
+                        let mut play = Play::facing(heading, world, up - 60.0, (frame, delay));
+                        play.bench.online.regions = line.regions();
+                        play.hold(acts);
+                        for _ in 0..lasting(&play, 8000) {
+                            if !play.crossed.is_empty() {
+                                break;
+                            }
+                            play.frames(1);
+                        }
+                        if play.crossed.len() != 1 || !play.refused.is_empty() {
+                            failed.push(format!(
+                                "wet {wet}, {up} up, {heading}, {acts:?}, line at {near}, {frame} ms frames, answers {delay} ms late: {:?} at {}",
+                                play.refused,
+                                play.shown.last().unwrap().at
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{} {failed:#?}", failed.len());
 }
