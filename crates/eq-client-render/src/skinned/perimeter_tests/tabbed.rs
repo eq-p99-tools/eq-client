@@ -493,13 +493,10 @@ fn stays(app: &mut App, what: &str) -> Vec<Vec<Rect>> {
     first
 }
 
-/// A scrollbar is whole in the first frame its list, or its page, is drawn:
-/// the next layouts leave every part of it where that frame has it.
-#[test]
-fn a_scrollbar_is_drawn_in_its_place_from_its_first_frame() {
-    use eq_client_assets::sidl::{Element, Piece, ScrollbarLook};
+/// A scrollbar whose thumb has all three of its pictures.
+fn thumbed() -> eq_client_assets::sidl::ScrollbarLook {
     let cut = |index: u32, height: u32| {
-        Some(Piece {
+        Some(eq_client_assets::sidl::Piece {
             texture: SHEET.into(),
             x: 2,
             y: index * 8 + 1,
@@ -507,10 +504,94 @@ fn a_scrollbar_is_drawn_in_its_place_from_its_first_frame() {
             height,
         })
     };
-    let look = ScrollbarLook {
+    eq_client_assets::sidl::ScrollbarLook {
         thumb: [cut(0, 3), cut(1, 2), cut(2, 5)],
         ..default()
-    };
+    }
+}
+
+/// The frame a line arrives in already shows it, at the end of the chat, with
+/// the scrollbar's thumb down there too.
+#[test]
+fn the_chat_shows_a_new_line_at_its_end_in_the_lines_first_frame() {
+    for scale in [0.75, 1.0, 1.1, 1.5] {
+        let (_, pixels) = fixture();
+        let mut app = app(scale, pixels);
+        app.init_resource::<crate::chat::ChatState>().add_systems(
+            PostUpdate,
+            crate::chat::scroll
+                .after(pixel_edges::snap)
+                .before(scrollbar::place),
+        );
+        let lines = app
+            .world_mut()
+            .run_system_once(|mut commands: Commands, mut art: crate::sheets::Art| {
+                let mut lines = Entity::PLACEHOLDER;
+                commands
+                    .spawn(at(7.0, 11.0, 200.0, 100.0))
+                    .with_children(|root| {
+                        let area = Area {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 200.0,
+                            height: 100.0,
+                        };
+                        lines = root
+                            .spawn((
+                                crate::chat::Viewport,
+                                ScrollPosition::default(),
+                                Node {
+                                    overflow: Overflow::scroll_y(),
+                                    flex_direction: FlexDirection::Column,
+                                    ..at(0.0, 0.0, 188.0, 100.0)
+                                },
+                            ))
+                            .id();
+                        scrollbar::spawn(root, &mut art, &thumbed(), &area, (lines, None));
+                    });
+                lines
+            })
+            .unwrap();
+        let add = |app: &mut App| {
+            let line = Node {
+                height: px(33),
+                flex_shrink: 0.0,
+                ..default()
+            };
+            let line = app.world_mut().spawn((line, ChildOf(lines))).id();
+            let word = Node {
+                width: px(9),
+                height: px(9),
+                ..default()
+            };
+            let word = app.world_mut().spawn((word, ChildOf(line))).id();
+            (line, word)
+        };
+        for _ in 0..9 {
+            add(&mut app);
+        }
+        app.update();
+        for _ in 0..3 {
+            let (line, word) = add(&mut app);
+            app.update();
+            let drawn = |app: &App| [lines, line, word].map(|entity| bounds(app.world(), entity));
+            let [view, last, first_word] = drawn(&app);
+            assert!(
+                (last.max.y - view.max.y).abs() <= 1.0,
+                "{last:?} in {view:?}"
+            );
+            stays(&mut app, &format!("a line at {scale}"));
+            assert_eq!(drawn(&app), [view, last, first_word], "at {scale}");
+        }
+    }
+}
+
+/// A scrollbar is whole in the first frame its list, or its page, is drawn:
+/// the next layouts leave every part of it where that frame has it.
+#[test]
+fn a_scrollbar_is_drawn_in_its_place_from_its_first_frame() {
+    use eq_client_assets::sidl::Element;
+    let look = thumbed();
     for scale in [0.75, 1.0, 1.1, 1.5] {
         let (_, pixels) = fixture();
         let mut app = app(scale, pixels);

@@ -2,9 +2,10 @@
 //! title bar, dragging and minimizing, the stack that orders the floating
 //! windows, and the placements kept between runs.
 
+use crate::changes::SetField;
 use crate::controls_base::{Button, Interaction};
 use crate::theme::{self, Size};
-use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
+use bevy::{math::Affine2, prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 pub(crate) mod context;
 #[cfg(test)]
 mod defaults_tests;
@@ -870,6 +871,31 @@ pub(super) fn scroll_by(position: &mut ScrollPosition, node: &ComputedNode, delt
     let y = (position.y - delta).clamp(0.0, maximum);
     if y.to_bits() != position.y.to_bits() {
         position.y = y;
+    }
+}
+
+/// Draws what a node scrolls where this position has it, for a position known
+/// only once the layout ran: moves it as far as the next layout will.
+pub(super) fn draw_scrolled(
+    entity: Entity,
+    (node, position): (&mut Mut<ComputedNode>, f32),
+    children: &Query<&Children>,
+    laid: &mut Query<&mut UiGlobalTransform>,
+) {
+    // As the layout takes it: within the content, in whole pixels.
+    let most = (node.content_size().y - node.size().y).max(0.0);
+    let to = (position * node.inverse_scale_factor().recip())
+        .clamp(0.0, most)
+        .floor();
+    let down = node.scroll_position.y - to;
+    if !node.set_field(|node| &mut node.scroll_position.y, to) {
+        return;
+    }
+    let moved = Affine2::from_translation(Vec2::new(0.0, down));
+    for inside in children.iter_descendants(entity) {
+        if let Ok(mut transform) = laid.get_mut(inside) {
+            *transform = (moved * Affine2::from(*transform)).into();
+        }
     }
 }
 
