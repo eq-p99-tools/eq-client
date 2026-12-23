@@ -659,7 +659,7 @@ fn newly_streamed_door_geometry_preserves_a_refusal_and_does_not_reset_for_hinge
     world.set_door_obstacles(vec![(26, Arc::clone(&leaf))]);
     route.refresh_passages(&world, start, goal, |_| true);
     assert_eq!(route.doors, [26]);
-    assert!(matches!(route.replan, Replan::Spent));
+    assert!(matches!(route.replan, Replan::Ready));
     route.search = None;
     world.set_door_obstacles(vec![
         (26, Arc::clone(&leaf)),
@@ -1032,7 +1032,7 @@ fn a_door_that_does_not_open_turns_the_route_back_once() {
         let (step, _) = follow_to_door(&mut route, &world, feet, goal, 1000);
         assert_eq!(step, RouteStep::Arrived);
         assert!(route.partial());
-        // A second refusal has no replan left.
+        // Refused again, it was no wall after all, and the walk ends.
         route.refused(7, feet, goal);
         assert_eq!(
             route.next(&world, feet, goal, 256, Duration::from_mins(15)),

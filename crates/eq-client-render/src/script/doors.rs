@@ -26,6 +26,8 @@ pub(super) struct DoorWait {
     pub(super) clicks: u8,
     /// Whether the walk has searched again around the door as it stands open.
     pub(super) rerouted: bool,
+    /// Whether the walk has gone on since, though the door still stands shut.
+    pub(super) left: bool,
 }
 
 /// What the walk does at a closed door this frame.
@@ -49,7 +51,16 @@ impl DoorWait {
             opened: None,
             clicks: 0,
             rerouted: false,
+            left: false,
         }
+    }
+
+    /// The walk goes on, with the door as `open` says: the wait, unless it is
+    /// over. One for a door still shut runs on, so a walk that turns back to
+    /// the same locked door finds it locked and doesn't click it for ever.
+    pub(super) fn leave(mut self, open: Option<bool>) -> Option<Self> {
+        self.left = true;
+        (self.asked.is_some() && open == Some(false)).then_some(self)
     }
 
     /// `open` is the door's state as drawn (None when unknown); a click is sent

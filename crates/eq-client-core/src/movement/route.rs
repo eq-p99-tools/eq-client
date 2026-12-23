@@ -372,7 +372,7 @@ pub struct Route {
     /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
     /// A refused door remains a wall during the route's one recovery.
-    refused_door: Option<u8>,
+    refused_doors: Vec<u8>,
     /// Where searches run when not a budget at a time in [`Route::next`].
     background: Option<Arc<dyn Background>>,
     /// Whether the last search of the whole way reached nothing beyond the start.
@@ -456,7 +456,7 @@ impl Route {
             lifts: Arc::default(),
             in_way: None,
             door_geometry: [0; 4],
-            refused_door: None,
+            refused_doors: Vec::new(),
             background: None,
             unreachable: false,
             detoured: None,
@@ -634,7 +634,7 @@ impl Route {
             let (index, bit) = passage_bit(id);
             if self.door_geometry[index] & bit != 0 {
                 loaded[index] |= bit;
-            } else if Some(id) != self.refused_door && eligible(id) {
+            } else if !self.refused_doors.contains(&id) && eligible(id) {
                 loaded[index] |= bit;
                 added.push(id);
                 if !self.doors.contains(&id) {
@@ -686,16 +686,22 @@ impl Route {
     }
 
     /// A door the follower could not open: it is a wall from now on, and the
-    /// route searches again once from `feet`, sharing the stall's one replan;
-    /// with that already spent, the route reports [`RouteStep::Stalled`].
+    /// route searches again from `feet`. Each door can be refused once, so this
+    /// spends none of a stall's one replan.
     pub fn refused(&mut self, door: u8, feet: Vec3, goal: Vec3) {
-        self.refused_door = Some(door);
         self.doors.retain(|open| *open != door);
-        if self.spend_replan() {
-            self.replan(feet, goal);
-        } else {
+        if self.refused_doors.contains(&door) {
             self.replan = Replan::Stalled;
+        } else {
+            self.refused_doors.push(door);
+            self.replan(feet, goal);
         }
+    }
+
+    /// The doors [refused](Self::refused) on the way so far.
+    #[must_use]
+    pub fn refused_doors(&self) -> &[u8] {
+        &self.refused_doors
     }
 
     /// A lift the follower could not bring: the route takes it no more, and

@@ -236,7 +236,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 script.walk_failed(&mut *keys, &mut *mouse, "walk lost its route");
                 return false;
             };
-            if script.door_wait.is_none() {
+            if script.door_wait.is_none_or(|wait| wait.left) {
                 route.refresh_passages(world, feet, goal, |id| route_door(&*online, id));
             }
             route.lifts_leaving(leaving_lifts(&*online));
@@ -452,6 +452,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         .door_wait
                         .filter(|wait| wait.id == id)
                         .unwrap_or(DoorWait::new(id));
+                    wait.left = false;
                     let open = door.and_then(eq_client_core::doors::Door::active_endpoint);
                     let hinge = observed
                         .5
@@ -512,14 +513,14 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 }
                 RouteStep::Toward(next) => {
                     script.lift_wait = None;
-                    if let Some(DoorWait {
-                        id,
-                        asked: Some(asked),
-                        ..
-                    }) = script.door_wait.take()
-                    {
-                        let waited = now.saturating_sub(asked).as_secs_f32();
-                        info!(id, waited, "Script walk door opened");
+                    if let Some(wait) = script.door_wait.take() {
+                        let door = online.world().doors().entries().get(&wait.id);
+                        script.door_wait =
+                            wait.leave(door.and_then(eq_client_core::doors::Door::active_endpoint));
+                        if let (Some(asked), None) = (wait.asked, script.door_wait) {
+                            let waited = now.saturating_sub(asked).as_secs_f32();
+                            info!(id = wait.id, waited, "Script walk door opened");
+                        }
                     }
                     let to = next - feet;
                     script.guidance = Some(eq_client_core::world_heading(to.x.atan2(to.z)));
