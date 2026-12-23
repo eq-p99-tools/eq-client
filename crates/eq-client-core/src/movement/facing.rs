@@ -4,11 +4,12 @@
 //! 0x10192400, 0x1019d160), whatever its material. So a wall with one side
 //! stops a body from that side alone.
 //!
-//! Nor does the body's sphere meet a face that it goes along and is in
-//! already, as one put too close to a wall is: only the rounding of its
-//! numbers would tell a hit from a miss there. The program does meet it
-//! (0x1019d160) and pushes the body off, unless a ceiling is in the way: then
-//! the body hangs. Ours goes on along the wall (our choice).
+//! Nor does the body's sphere, on its way straight down or up, meet a face
+//! that it goes along and is in already, as one put too close to a wall is:
+//! only the rounding of its numbers would tell a hit from a miss there. The
+//! program does meet it (0x1019d160) and pushes the body off, unless a ceiling
+//! is in the way: then the body hangs. Ours falls (our choice). A body that
+//! also moves across is pushed off as the program's is.
 use parry3d::{
     math::{Pose, Vector},
     partitioning::Bvh,
@@ -28,7 +29,8 @@ pub(super) struct Facing<'a> {
     pub mesh: &'a TriMesh,
     pub from: Vector,
     pub along: Vector,
-    /// The body's radius about its middle, where it is a sphere; else 0.
+    /// The radius about the body's middle within which it is in a face it goes
+    /// along, and so doesn't meet it; 0 where it meets every such face.
     pub radius: f32,
 }
 

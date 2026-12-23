@@ -372,10 +372,11 @@ plane is taken to agree with. The older client's capsule still meets both
 sides: its program isn't read for this.
 
 Kept departure: a body that is in a wall already, as one the server puts too
-close to it is, doesn't meet that wall on a move along it, a straight fall
-included. By the read (`0x1019d160`, `0x1018f6d0`) the program meets it at once
-and pushes the body off, and where a ceiling or another wall is in the way the
-body hangs in the air. [I] Nobody has seen that in the original. Ours falls.
+close to it is, doesn't meet that wall on a straight fall along it. By the read
+(`0x1019d160`, `0x1018f6d0`) the program meets it at once and pushes the body
+off, and where a ceiling or another wall is in the way the body hangs in the
+air. [I] Nobody has seen that in the original. Ours falls. A body that also
+moves across is pushed off, as the program's is.
 
 [R] A move that goes nowhere clears the body's vertical speed, falling or
 rising (`eqgame.exe` `0x48b3cd`), so a body held off its floor gathers no speed
