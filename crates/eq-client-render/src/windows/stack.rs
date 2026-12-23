@@ -39,7 +39,7 @@ impl Stack {
 
     /// A detached chat group stays open across HUD rebuilds. Its membership
     /// determines when it joins or leaves the stack.
-    pub(crate) fn sync_chat_groups(&mut self, groups: &crate::chat::Groups) {
+    pub(crate) fn sync_chat_groups(&mut self, groups: &super::Groups) {
         self.0
             .retain(|id| !matches!(id, WindowId::ChatGroup(_)) || groups.contains(*id));
         for id in groups.detached() {
@@ -318,11 +318,10 @@ pub(crate) fn raise_opened(
 /// Draws each floating window at its place in the stack.
 pub(crate) fn restack(
     stack: Res<Stack>,
-    front: Res<crate::login::FrontEnd>,
     online: Res<crate::online::OnlineState>,
     mut frames: Query<(&WindowId, &mut GlobalZIndex)>,
 ) {
-    let in_world = front.screen(&online) == crate::login::Screen::World;
+    let in_world = online.shows_world();
     let drawn: std::collections::BTreeSet<WindowId> = frames.iter().map(|(id, _)| *id).collect();
     for (id, mut z) in &mut frames {
         let layer = id.describe().layer;
@@ -386,7 +385,7 @@ pub(crate) fn toggle(
     let pressed = WindowId::ALL.into_iter().filter(|id| {
         id.describe().toggle != Toggle::Never
             && (*id != WindowId::AlternateAdvancement
-                || crate::purchases::aa_window_available(online.world()))
+                || crate::outbox::aa_window_available(online.world()))
             && (keys.pressed(crate::keys::Act::Toggle(*id))
                 || typed == Some(*id)
                 || buttons

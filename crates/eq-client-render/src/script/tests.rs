@@ -1019,7 +1019,7 @@ fn scripted_keyboard() -> App {
                         }
                     }
                 },
-                crate::chat::input,
+                crate::chat::input.in_set(crate::keys::Keyboard::Line),
             )
                 .chain(),
         );
@@ -3762,11 +3762,7 @@ fn scripted_give_stops_before_the_next_line_when_the_offer_is_inapplicable() {
 
 #[test]
 fn scripted_give_reports_a_full_or_closed_queue_only_in_the_script_result() {
-    use crate::{
-        chat::ChatState,
-        online::OnlineState,
-        outbox::{self, Refusal},
-    };
+    use crate::{chat::ChatState, online::OnlineState, outbox::Refusal};
     use bevy::ecs::system::RunSystemOnce;
     use eq_client_core::chat::ChatTab;
 
@@ -3776,7 +3772,9 @@ fn scripted_give_reports_a_full_or_closed_queue_only_in_the_script_result() {
         let rx = (refusal == Refusal::Busy).then_some(rx);
         assert_give_stops(&mut app, refusal.text());
         assert!(rx.is_none_or(|rx| rx.try_recv().is_err()));
-        app.world_mut().run_system_once(outbox::show).unwrap();
+        app.world_mut()
+            .run_system_once(crate::chat::refusals::show)
+            .unwrap();
         assert!(
             !app.world()
                 .resource::<ChatState>()

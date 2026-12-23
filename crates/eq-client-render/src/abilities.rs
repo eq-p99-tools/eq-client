@@ -49,13 +49,8 @@ pub(crate) struct StealthSelected;
 pub(crate) mod choices;
 pub(crate) mod picker;
 
+pub(crate) use crate::outbox::knight;
 pub(crate) use choices::{Choices, assigned};
-
-/// The class ability that belongs to the admitted player, if any.
-pub(crate) fn knight(world: &ClientWorld) -> Option<KnightAbility> {
-    let player = world.player()?;
-    KnightAbility::for_player(player.class, player.level)
-}
 
 /// Build the same request from a button, hotbar or a named command.
 pub(super) fn knight_command(

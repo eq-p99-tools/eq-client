@@ -26,6 +26,9 @@ use tree::draw;
 #[cfg(test)]
 use tree::text_box;
 
+/// Where artwork sits in its button when nothing else places it.
+pub(crate) const ARTWORK_INSET: (f32, f32) = (3.0, 2.0);
+
 /// The skin's normal HP fill tint, restored after a negative-HP branch.
 #[derive(Component)]
 pub(crate) struct HpFillTint(pub(crate) u32, pub(crate) Color);
@@ -1494,7 +1497,7 @@ pub(crate) fn buff_icon_place(
         let (x, y, size) = decal_place(button, area);
         ((x, y), size)
     } else {
-        (super::spell_icons::INSET, area.height.min(area.width) - 4.0)
+        (ARTWORK_INSET, area.height.min(area.width) - 4.0)
     }
 }
 

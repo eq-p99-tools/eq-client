@@ -305,7 +305,6 @@ fn availability(
 }
 
 pub(super) fn install(app: &mut App) {
-    fit::register(app);
     editor::install(app);
     app.init_resource::<Form>()
         .add_systems(

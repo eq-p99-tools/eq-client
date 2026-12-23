@@ -51,7 +51,7 @@ fn skin(id: WindowId) -> &'static dyn SkinWindow {
         WindowId::Book => &crate::reading::Skin,
         WindowId::Bank => &crate::coins::BankSkin,
         WindowId::Give | WindowId::Trade => &crate::give::Skin,
-        WindowId::LoadSkin => &crate::skin::browser::Skin,
+        WindowId::LoadSkin => &crate::load_skin::browser::Skin,
         WindowId::ActionsWindow => &crate::actions_window::Skin,
         WindowId::Bag(_) | WindowId::WorldContainer => &crate::item_slots::BagSkin,
         WindowId::Spells => &crate::spell_gems::Skin,

@@ -99,22 +99,22 @@ pub(crate) fn stand(mut commands: Commands, buttons: Query<(Entity, &Stands), Wi
     });
 }
 
+/// A skin button, how it stands and the picture that shows it.
+type Drawing = (
+    Entity,
+    &'static SkinButton,
+    &'static Standing,
+    Has<Greyed>,
+    Option<&'static EmptyFace>,
+    &'static Interaction,
+    &'static mut ImageNode,
+);
+
 /// Draws each skin button in its state: pressed in while it is on, lit under
 /// the pointer, and in its disabled look while greyed.
 pub(crate) fn buttons(
     mut art: crate::sheets::Art,
-    mut buttons: Query<
-        (
-            Entity,
-            &SkinButton,
-            &Standing,
-            Has<Greyed>,
-            Option<&EmptyFace>,
-            &Interaction,
-            &mut ImageNode,
-        ),
-        Without<DrawsItself>,
-    >,
+    mut buttons: Query<Drawing, Without<DrawsItself>>,
     mut trace: Option<ResMut<crate::button_trace::Drawn>>,
 ) {
     for (entity, SkinButton(look), standing, greyed, empty_face, interaction, mut image) in

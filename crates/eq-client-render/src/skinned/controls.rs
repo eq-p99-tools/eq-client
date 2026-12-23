@@ -146,6 +146,22 @@ pub(crate) struct SliderThumb {
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct LevelValue(pub(crate) Level);
 
+/// What a setting's slider says on hover, where its caption leaves more to
+/// say.
+const fn tip(level: Level) -> Option<&'static str> {
+    match level {
+        Level::RunSpeed => {
+            Some("Scale forward running from 1.00x to 1.40x. Use 1.00x for ordinary speed.")
+        }
+        Level::UiScale => Some(
+            "Draw this client's windows from 50 % to 200 % of the desktop's size. \
+             The new size takes effect when you let go. Right-click for 100 %, \
+             or type /uiscale 100.",
+        ),
+        _ => None,
+    }
+}
+
 /// A slider: its track between its end caps, and its thumb where its
 /// setting is.
 pub(super) fn slider(
@@ -201,19 +217,8 @@ pub(super) fn slider(
         {
             node.insert(crate::outbox::Needs::Capability(capability));
         }
-        if level == Some(Level::RunSpeed) {
-            node.insert(crate::tooltip::Tooltip(
-                "Scale forward running from 1.00x to 1.40x. Use 1.00x for ordinary speed."
-                    .to_owned(),
-            ));
-        }
-        if level == Some(Level::UiScale) {
-            node.insert(crate::tooltip::Tooltip(
-                "Draw this client's windows from 50 % to 200 % of the desktop's size. \
-                 The new size takes effect when you let go. Right-click for 100 %, \
-                 or type /uiscale 100."
-                    .to_owned(),
-            ));
+        if let Some(tip) = level.and_then(tip) {
+            node.insert(crate::tooltip::Tooltip(tip.to_owned()));
         }
     } else {
         node.insert(super::missing());

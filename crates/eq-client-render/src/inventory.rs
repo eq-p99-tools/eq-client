@@ -1,6 +1,7 @@
 //! Compact inventory drawer with validated slot moves and local item inspection.
 use crate::changes::Show;
 use crate::controls_base::Interaction;
+pub(crate) use crate::windows::SlotButton;
 pub(crate) mod auto;
 pub(crate) mod colors;
 pub(super) mod cursor;
@@ -222,11 +223,6 @@ pub(super) struct Status;
 pub(super) struct HoverLabel;
 #[derive(Component)]
 pub(super) struct TabButton(Tab);
-/// An item's place: a press on it picks the item up or puts the cursor's
-/// down as it begins, unless a hold picks up from it.
-#[derive(Component)]
-#[require(crate::clicks::OnPress)]
-pub(super) struct SlotButton(pub(super) InventorySlot);
 
 /// The equipment layout of the skin in use, read again when the skin changes.
 #[derive(Default)]

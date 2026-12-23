@@ -1,5 +1,6 @@
-//! Ordered channel membership and selection, independent of chat history.
-use crate::windows::WindowId;
+//! Which chat tabs each chat window holds, and the one it shows, independent
+//! of chat history. The windows keep it with their places ([`super::store`]).
+use super::WindowId;
 use eq_client_core::chat::ChatTab;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,9 +11,15 @@ const MAIN: WindowId = WindowId::Chat;
 const PREFIX: &str = "chat-tabs\t";
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Group {
-    pub(super) tabs: Vec<ChatTab>,
-    pub(super) active: Option<ChatTab>,
+pub(crate) struct Group {
+    pub(crate) tabs: Vec<ChatTab>,
+    pub(crate) active: Option<ChatTab>,
+}
+
+/// The chat, which holds the groups its windows show.
+pub(crate) trait HoldsGroups: bevy::prelude::Resource {
+    fn groups(&self) -> &Groups;
+    fn set_groups(&mut self, groups: Groups);
 }
 
 /// A tab appears in exactly one group. The main dock always has a frame.
@@ -24,7 +31,7 @@ pub(crate) struct Groups {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Insert {
+pub(crate) enum Insert {
     Before(ChatTab),
     After(ChatTab),
     End,
@@ -47,14 +54,14 @@ impl Default for Groups {
 }
 
 impl Groups {
-    pub(super) fn conversation(&self, id: WindowId) -> Option<(&str, u64)> {
+    pub(crate) fn conversation(&self, id: WindowId) -> Option<(&str, u64)> {
         self.conversations
             .get(&id)
             .map(|(peer, first)| (peer.as_str(), *first))
     }
 
     /// Incoming tells open a frame without taking the keyboard from another conversation.
-    pub(super) fn open_tell(&mut self, peer: &str, first: u64) {
+    pub(crate) fn open_tell(&mut self, peer: &str, first: u64) {
         if peer.is_empty()
             || peer.len() > 64
             || peer.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -86,7 +93,7 @@ impl Groups {
         self.conversations.contains_key(&id)
     }
 
-    pub(super) fn close_tells(&mut self) {
+    pub(crate) fn close_tells(&mut self) {
         self.frames
             .retain(|id, _| !self.conversations.contains_key(id));
         if self.conversations.contains_key(&self.owner) {
@@ -95,7 +102,7 @@ impl Groups {
         self.conversations.clear();
     }
 
-    pub(super) fn get(&self, id: WindowId) -> Option<&Group> {
+    pub(crate) fn get(&self, id: WindowId) -> Option<&Group> {
         self.frames.get(&id)
     }
 
@@ -107,15 +114,15 @@ impl Groups {
         self.frames.keys().copied().filter(|id| *id != MAIN)
     }
 
-    pub(super) const fn owner(&self) -> WindowId {
+    pub(crate) const fn owner(&self) -> WindowId {
         self.owner
     }
 
-    pub(super) fn active(&self, id: WindowId) -> Option<ChatTab> {
+    pub(crate) fn active(&self, id: WindowId) -> Option<ChatTab> {
         self.get(id)?.active
     }
 
-    pub(super) fn focus(&mut self, id: WindowId) -> bool {
+    pub(crate) fn focus(&mut self, id: WindowId) -> bool {
         if self.active(id).is_none() {
             return false;
         }
@@ -123,7 +130,7 @@ impl Groups {
         true
     }
 
-    pub(super) fn select(&mut self, id: WindowId, tab: ChatTab) {
+    pub(crate) fn select(&mut self, id: WindowId, tab: ChatTab) {
         if let Some(group) = self.frames.get_mut(&id)
             && group.tabs.contains(&tab)
         {
@@ -134,7 +141,7 @@ impl Groups {
 
     /// Move one tab, using a tab identity as an insertion anchor so removing
     /// the source works the same for leftward and rightward reorders.
-    pub(super) fn move_tab(&mut self, source: WindowId, tab: ChatTab, to: WindowId, at: Insert) {
+    pub(crate) fn move_tab(&mut self, source: WindowId, tab: ChatTab, to: WindowId, at: Insert) {
         if self.conversations.contains_key(&source) || self.conversations.contains_key(&to) {
             return;
         }
@@ -173,7 +180,7 @@ impl Groups {
         }
     }
 
-    pub(super) fn can_detach(&self, source: WindowId) -> bool {
+    pub(crate) fn can_detach(&self, source: WindowId) -> bool {
         !self.conversations.contains_key(&source)
             && self
                 .get(source)
@@ -181,7 +188,7 @@ impl Groups {
     }
 
     /// A lone floating tab already has its own movable frame.
-    pub(super) fn detach(&mut self, source: WindowId, tab: ChatTab) -> Option<WindowId> {
+    pub(crate) fn detach(&mut self, source: WindowId, tab: ChatTab) -> Option<WindowId> {
         if !self.can_detach(source) || !self.get(source)?.tabs.contains(&tab) {
             return None;
         }
@@ -195,7 +202,7 @@ impl Groups {
     }
 
     /// Close a floating frame by docking every tab back in its order.
-    pub(super) fn close(&mut self, id: WindowId) {
+    pub(crate) fn close(&mut self, id: WindowId) {
         if id == MAIN {
             return;
         }

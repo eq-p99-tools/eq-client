@@ -101,7 +101,7 @@ impl Host {
                     give::window,
                     stand,
                     buttons,
-                    crate::outbox::show,
+                    crate::chat::refusals::show,
                 )
                     .chain(),
             );

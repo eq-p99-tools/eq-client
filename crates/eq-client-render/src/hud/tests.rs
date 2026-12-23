@@ -357,7 +357,7 @@ fn bar_app(tx: std::sync::mpsc::SyncSender<ClientCommand>) -> App {
         .init_resource::<crate::ViewerSettings>()
         .init_resource::<messages::Messages>()
         .init_resource::<crate::spellbook::BookHand>()
-        .add_systems(Update, (actions, crate::outbox::show).chain());
+        .add_systems(Update, (actions, crate::chat::refusals::show).chain());
     app.world_mut().spawn((
         Window {
             focused: true,

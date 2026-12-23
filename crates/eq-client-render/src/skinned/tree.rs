@@ -187,7 +187,7 @@ pub(super) fn pieces(
                 (context.owner.slots)(window, art, slot, &inside, context.owner);
             }
             Element::Slider(slider) => {
-                controls::slider(window, art, slider, &inside, context.owner)
+                controls::slider(window, art, slider, &inside, context.owner);
             }
             Element::Combobox(combobox) => {
                 drop_downs::combobox(window, art, combobox, &inside, context.owner);
@@ -219,35 +219,7 @@ pub(super) fn pieces(
             Element::View(view) if skin.draws_view(window, view, &inside) => {}
             // The map draws in its render area, over the skin's parchment.
             Element::View(view) if skin.draws_in(&view.name) => {
-                let area = view.anchors.map_or(view.area, |anchors| {
-                    anchors.within(inside.width, inside.height)
-                });
-                let mut canvas = window.spawn((
-                    view.anchors.map_or_else(
-                        || {
-                            Geometry::from_area(
-                                area,
-                                Vec2::new(inside.width, inside.height),
-                                super::reflow::Axis::Stretch,
-                                super::reflow::Axis::Stretch,
-                            )
-                        },
-                        Geometry,
-                    ),
-                    crate::windows::KeepsPress,
-                    ImageNode::default(),
-                    ZIndex(1),
-                    Node {
-                        overflow: Overflow::clip(),
-                        ..at(
-                            inside.x + area.x,
-                            inside.y + area.y,
-                            area.width,
-                            area.height,
-                        )
-                    },
-                ));
-                skin.canvas(&mut canvas);
+                canvas(window, view, &inside, context.owner);
             }
             Element::View(view) if !view.pieces.is_empty() => {
                 self::view(window, art, view, &inside, context);
@@ -255,6 +227,44 @@ pub(super) fn pieces(
             Element::View(_) | Element::Other(_) => (),
         }
     }
+}
+
+/// The empty view a window draws in itself, over the skin's pieces.
+fn canvas(
+    window: &mut ChildSpawnerCommands,
+    view: &eq_client_assets::sidl::View,
+    inside: &Area,
+    owner: Owner,
+) {
+    let area = view.anchors.map_or(view.area, |anchors| {
+        anchors.within(inside.width, inside.height)
+    });
+    let mut canvas = window.spawn((
+        view.anchors.map_or_else(
+            || {
+                Geometry::from_area(
+                    area,
+                    Vec2::new(inside.width, inside.height),
+                    super::reflow::Axis::Stretch,
+                    super::reflow::Axis::Stretch,
+                )
+            },
+            Geometry,
+        ),
+        crate::windows::KeepsPress,
+        ImageNode::default(),
+        ZIndex(1),
+        Node {
+            overflow: Overflow::clip(),
+            ..at(
+                inside.x + area.x,
+                inside.y + area.y,
+                area.width,
+                area.height,
+            )
+        },
+    ));
+    owner.skin.canvas(&mut canvas);
 }
 
 fn tag_picture(picture: &mut EntityCommands, owner: Owner, id: Option<&str>) {
@@ -544,23 +554,12 @@ pub(super) fn view(
             }
         });
         if let Some(look) = bar {
+            let scrolls = (scrolled, Some(context.owner.id));
             if super::reflow::retains_geometry(context.owner) {
-                scrollbar::retained(
-                    frame,
-                    art,
-                    look,
-                    &client,
-                    (scrolled, Some(context.owner.id)),
-                    Vec2::new(area.width, area.height),
-                );
+                let size = Vec2::new(area.width, area.height);
+                scrollbar::retained(frame, art, look, &client, scrolls, size);
             } else {
-                scrollbar::spawn(
-                    frame,
-                    art,
-                    look,
-                    &client,
-                    (scrolled, Some(context.owner.id)),
-                );
+                scrollbar::spawn(frame, art, look, &client, scrolls);
             }
         }
     });
@@ -709,6 +708,29 @@ pub(super) fn tabbed(
     }
 }
 
+/// Where the row of tabs stands: in the flow of a window that wraps them, or
+/// across the top of the tab box.
+fn tab_row(wrapping: bool, inside: &Area, strip: f32) -> Node {
+    if wrapping {
+        Node {
+            min_height: px(strip - 2.0),
+            flex_wrap: FlexWrap::Wrap,
+            flex_shrink: 0.0,
+            row_gap: px(2),
+            align_self: AlignSelf::Stretch,
+            margin: UiRect::axes(px(2), px(1)),
+            ..default()
+        }
+    } else {
+        at(
+            inside.x + 2.0,
+            inside.y + 1.0,
+            inside.width - 4.0,
+            strip - 1.0,
+        )
+    }
+}
+
 /// Builds the tabs and pages, under a strip that wraps where the window's
 /// tabs do.
 fn tabbed_pages(
@@ -735,24 +757,7 @@ fn tabbed_pages(
             .iter()
             .all(|page| page.icon[0].is_none() && page.title.is_some());
     let strip = tab_strip(pages.iter());
-    let row = if wrapping {
-        Node {
-            min_height: px(strip - 2.0),
-            flex_wrap: FlexWrap::Wrap,
-            flex_shrink: 0.0,
-            row_gap: px(2),
-            align_self: AlignSelf::Stretch,
-            margin: UiRect::axes(px(2), px(1)),
-            ..default()
-        }
-    } else {
-        at(
-            inside.x + 2.0,
-            inside.y + 1.0,
-            inside.width - 4.0,
-            strip - 1.0,
-        )
-    };
+    let row = tab_row(wrapping, inside, strip);
     window
         .spawn(Node {
             flex_direction: FlexDirection::Row,

@@ -2318,6 +2318,10 @@ fn an_effects_button_the_skin_anchors_goes_where_its_anchors_put_it() {
 fn fixed_buff_rows_and_columns_fit_the_effects_window_client_area() {
     use eq_client_assets::sidl::{Anchor, Anchors, Sizable, TitleBar, WindowTemplate};
 
+    let size = |id, screen: &Screen| effects_size(crate::window_skins::owner(id), screen);
+    let resizes = |id, screen: &Screen| {
+        reflow::eligible_scope("synthetic", crate::window_skins::owner(id), screen).is_some()
+    };
     let mut third = buff_button(34.0);
     third.id = Some("Buff2".into());
     third.area.x = 93.0;
@@ -2361,14 +2365,8 @@ fn fixed_buff_rows_and_columns_fit_the_effects_window_client_area() {
         tab_frame: None,
         transparent: false,
     };
-    assert_eq!(
-        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
-        Vec2::new(127.0, 414.0)
-    );
-    assert_eq!(
-        effects_size(crate::window_skins::owner(WindowId::PetInfo), &screen),
-        Vec2::new(104.0, 395.0)
-    );
+    assert_eq!(size(WindowId::Effects, &screen), Vec2::new(127.0, 414.0));
+    assert_eq!(size(WindowId::PetInfo, &screen), Vec2::new(104.0, 395.0));
     let edge = |width, height| Piece {
         texture: "synthetic".into(),
         x: 0,
@@ -2384,62 +2382,22 @@ fn fixed_buff_rows_and_columns_fit_the_effects_window_client_area() {
     template.title[1] = Some(edge(1, 14));
     screen.template = Some(template);
     screen.border = true;
-    assert_eq!(
-        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
-        Vec2::new(132.0, 423.0)
-    );
+    assert_eq!(size(WindowId::Effects, &screen), Vec2::new(132.0, 423.0));
     screen.title_bar = Some(TitleBar::default());
-    assert_eq!(
-        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
-        Vec2::new(132.0, 437.0)
-    );
+    assert_eq!(size(WindowId::Effects, &screen), Vec2::new(132.0, 437.0));
     for declaration in [Sizable::Omitted, Sizable::Fixed, Sizable::Invalid] {
         screen.sizable = declaration;
-        assert!(
-            reflow::eligible_scope(
-                "synthetic",
-                crate::window_skins::owner(WindowId::Effects),
-                &screen
-            )
-            .is_none()
-        );
+        assert!(!resizes(WindowId::Effects, &screen));
     }
     screen.sizable = Sizable::Enabled;
-    assert!(
-        reflow::eligible_scope(
-            "synthetic",
-            crate::window_skins::owner(WindowId::Effects),
-            &screen
-        )
-        .is_some()
-    );
-    assert!(
-        reflow::eligible_scope(
-            "synthetic",
-            crate::window_skins::owner(WindowId::ShortEffects),
-            &screen
-        )
-        .is_none()
-    );
+    assert!(resizes(WindowId::Effects, &screen));
+    assert!(!resizes(WindowId::ShortEffects, &screen));
     screen.area.width = 0.0;
-    assert!(
-        reflow::eligible_scope(
-            "synthetic",
-            crate::window_skins::owner(WindowId::Effects),
-            &screen
-        )
-        .is_none()
-    );
-    assert_eq!(
-        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
-        Vec2::new(0.0, 395.0)
-    );
+    assert!(!resizes(WindowId::Effects, &screen));
+    assert_eq!(size(WindowId::Effects, &screen), Vec2::new(0.0, 395.0));
     screen.area.width = 104.0;
     screen.area.height = 0.0;
-    assert_eq!(
-        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
-        Vec2::new(104.0, 0.0)
-    );
+    assert_eq!(size(WindowId::Effects, &screen), Vec2::new(104.0, 0.0));
 }
 
 #[test]

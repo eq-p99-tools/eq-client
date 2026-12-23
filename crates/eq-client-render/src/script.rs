@@ -1704,6 +1704,9 @@ fn cancel_pointer_presses(
                 {
                     presses.cancel_target(target);
                 }
+                if let Some(mut holds) = world.get_resource_mut::<crate::clicks::Holds>() {
+                    holds.cancel_target(target);
+                }
             } else if button == MouseButton::Right {
                 if let Some(mut inventory) =
                     world.get_resource_mut::<crate::inventory::InventoryState>()

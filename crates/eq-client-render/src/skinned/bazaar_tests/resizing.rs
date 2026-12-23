@@ -37,7 +37,7 @@ fn resize_app(
                 .0
                 .settings_directory = Some(settings.to_owned());
         }
-        crate::windows::register_layout(app);
+        crate::windows::register_layout::<crate::chat::ChatState>(app);
         app.add_systems(Update, crate::windows::input.before(apply));
     });
     layout(&mut app);

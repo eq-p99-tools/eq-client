@@ -1,5 +1,7 @@
 use super::*;
 use crate::controls_base::Interaction;
+use crate::skin::{FILE, HEADER, UiSkin, read_saved};
+use eq_client_assets::ui::DEFAULT_SKIN;
 use std::path::Path;
 
 fn app(install: &Path, ui_skin: Option<&str>) -> App {
@@ -10,28 +12,23 @@ fn app_saving(install: &Path, ui_skin: Option<&str>, saves: Option<&Path>) -> Ap
     let mut app = App::new();
     app.init_resource::<UiSkin>()
         .init_resource::<Loaded>()
-        .init_resource::<super::super::chat::ChatState>()
+        .init_resource::<crate::chat::ChatState>()
         .init_resource::<eq_client_state::asks::Asks>()
-        .init_resource::<super::super::profile_files::Profile>()
-        .insert_resource(super::super::online::OnlineState::new(true))
-        .insert_resource(super::super::ViewerSettings(super::super::ViewerConfig {
+        .init_resource::<crate::profile_files::Profile>()
+        .insert_resource(crate::online::OnlineState::new(true))
+        .insert_resource(crate::ViewerSettings(crate::ViewerConfig {
             eq_directory: Some(install.to_path_buf()),
             ui_skin: ui_skin.map(Into::into),
             settings_directory: saves.map(Path::to_path_buf),
             ..Default::default()
         }))
-        .add_systems(
-            Update,
-            (super::super::profile_files::follow, load, follow).chain(),
-        );
+        .add_systems(Update, (crate::profile_files::follow, load, follow).chain());
     app
 }
 
 fn enter(app: &mut App, name: &str) {
     crate::online::testing::admit(
-        &mut app
-            .world_mut()
-            .resource_mut::<super::super::online::OnlineState>(),
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
         1,
         eq_client_core::PlayerState {
             name: name.into(),
@@ -86,9 +83,7 @@ fn a_characters_chosen_skin_applies_once_its_world_is_known() {
     app.update();
     assert_eq!(skin(&app), DEFAULT_SKIN);
     crate::online::testing::news(
-        &mut app
-            .world_mut()
-            .resource_mut::<super::super::online::OnlineState>(),
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
         [eq_client_core::WorldEvent::WorldName {
             short_name: "ExampleWorld".into(),
         }],
@@ -111,9 +106,7 @@ fn a_characters_chosen_skin_applies_once_its_world_is_known() {
 
 fn world(app: &mut App, short_name: &str) {
     crate::online::testing::news(
-        &mut app
-            .world_mut()
-            .resource_mut::<super::super::online::OnlineState>(),
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
         [eq_client_core::WorldEvent::WorldName {
             short_name: short_name.into(),
         }],
@@ -126,7 +119,7 @@ fn load_skin(app: &mut App, line: &str) -> Vec<String> {
     }
     app.update();
     app.world()
-        .resource::<super::super::chat::ChatState>()
+        .resource::<crate::chat::ChatState>()
         .history
         .lines(eq_client_core::chat::ChatTab::All)
         .iter()
@@ -243,7 +236,7 @@ fn loadskin_reads_a_skin_name_and_the_official_clients_number() {
     // An abbreviation reaches it as the official name, as typed lines
     // do, and the chat line leaves it for the skin to load.
     let spelled = crate::commands::spelled("/loadsk default").unwrap();
-    let mut chat = super::super::chat::ChatState::default();
+    let mut chat = crate::chat::ChatState::default();
     let mut asks = eq_client_state::asks::Asks::default();
     assert!(matches!(
         crate::chat::commands::testing::request(&spelled, (&mut chat, &mut asks)),

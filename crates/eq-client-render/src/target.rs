@@ -119,11 +119,11 @@ pub(super) fn input(
     mut online: ResMut<OnlineState>,
     (mut chat, mut asks): (ResMut<super::chat::ChatState>, ResMut<Asks>),
     outbox: ResMut<Outbox>,
-    (ui, escape, target_clear, presses, mut trade, messages, options): (
+    (ui, escape, target_clear, holds, mut trade, messages, options): (
         super::windows::pointer::PointerUi,
         Res<super::escape::Escape>,
         Option<Res<super::escape::TargetClear>>,
-        Res<super::hud::hotbar::carry::Presses>,
+        Res<crate::clicks::Holds>,
         ResMut<super::trade::TradeState>,
         Option<Res<super::hud::messages::Messages>>,
         Option<Res<crate::options::OptionsState>>,
@@ -223,7 +223,7 @@ pub(super) fn input(
         } else {
             ui.contains(physical)
         };
-        (keys.escape_free() && !presses.taken() && !chat.hovered && !covered).then_some(at)
+        (keys.escape_free() && !holds.taken && !chat.hovered && !covered).then_some(at)
     });
     let door_cursor = cursor.filter(|_| {
         !mouse.pressed(MouseButton::Right)

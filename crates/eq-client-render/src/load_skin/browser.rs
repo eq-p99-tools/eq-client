@@ -1,9 +1,10 @@
 //! Bind the installed Load Skin window to the same loader used by chat.
-use super::{LoadSkin, UiSkin};
+use super::LoadSkin;
 use crate::controls_base::Button;
 use crate::{
     ViewerSettings,
     clicks::Clicks,
+    skin::UiSkin,
     theme,
     windows::{Shown, WindowId},
 };

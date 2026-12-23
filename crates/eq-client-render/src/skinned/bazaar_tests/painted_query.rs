@@ -59,7 +59,7 @@ fn painted_app_at_dpi(
                 image::RgbaImage::from_pixel(8, 16, image::Rgba([40, 90, 150, 255])),
             );
         }
-        crate::windows::register_layout(app);
+        crate::windows::register_layout::<crate::chat::ChatState>(app);
         app.add_systems(Update, crate::windows::input.before(apply));
     });
     layout_at_scale_and_dpi(&mut app, scale, viewport, dpi);

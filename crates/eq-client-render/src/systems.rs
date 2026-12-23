@@ -66,7 +66,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<crate::socials::State>()
         .init_resource::<hud::hotbar::carry::Presses>()
         .init_resource::<target::ScenePointer>()
-        .init_resource::<clicks::LeftButton>()
         .init_resource::<hud::hotbar::carry::Carry>()
         .init_resource::<spellbook::BookView>()
         .init_resource::<spellbook::BookSelection>()
@@ -79,8 +78,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<skinned::Skinned>()
         .init_resource::<skinned::Tabs>()
         .init_resource::<skinned::looks::Looks>()
-        .init_resource::<crate::options_windows::KeyFilter>()
-        .init_resource::<crate::options_windows::option_lists::Selection>()
         .init_resource::<crate::viewport::State>()
         .init_resource::<chat::ChatState>()
         .init_resource::<eq_client_state::asks::Asks>()
@@ -99,7 +96,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<item_models::ItemLibrary>()
         .init_resource::<projectiles::Flights>()
         .init_resource::<outfit::Wardrobe>()
-        .init_resource::<crate::options_windows::pack_options::Browser>()
         .init_resource::<select_preview::Preview>()
         .init_resource::<select_preview::History>()
         .init_resource::<windows::DragState>()
@@ -108,7 +104,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<windows::Stack>()
         .init_resource::<windows::menu::Menu>()
         .init_resource::<keys::Typing>()
-        .init_resource::<crate::options_windows::color_picker::HexEdit>()
         .init_resource::<keys::presses::Presses>()
         .init_resource::<crate::window_mode::Windowed>()
         .init_resource::<crate::window_mode::Asked>()
@@ -124,9 +119,11 @@ pub(super) fn init_presentation(app: &mut App) {
 
 /// The state of every feature that registers itself as a plugin. The tests
 /// of the windows start from this state without the features' systems.
-const FEATURE_STATE: [fn(&mut App); 12] = [
+const FEATURE_STATE: [fn(&mut App); 14] = [
+    clicks::state,
     contacts::state,
     crate::corpses::state,
+    crate::options_windows::state,
     guild::state,
     map::state,
     crate::purchases::state,
@@ -315,7 +312,7 @@ pub(super) fn schedule(app: &mut App) {
                     .chain(),
                 spellbook::search::capture.before(Keyboard::Claims(Holder::MapLabel)),
                 chat::drag_tabs,
-                chat::input,
+                chat::input.in_set(Keyboard::Line),
                 chat::capture.after(Keyboard::Reads(Holder::Script)),
                 (
                     spellbook::search::input.in_set(Keyboard::Reads(Holder::SpellSearch)),
@@ -323,6 +320,7 @@ pub(super) fn schedule(app: &mut App) {
                 )
                     .chain(),
                 spellbook::search::refresh,
+                navigation::update,
                 login::depart,
                 inventory::quantity::type_amount.in_set(Keyboard::Reads(Holder::Quantity)),
                 (
@@ -347,7 +345,7 @@ pub(super) fn schedule(app: &mut App) {
                     .chain(),
                 hud::hotbar::prepare,
                 hud::hotbar::page::input,
-                escape::route,
+                crate::escape_route::route.in_set(escape::Routed),
                 hud::hotbar::carry::route,
                 map::navigate,
                 crate::spell_info::input,
@@ -520,7 +518,7 @@ pub(super) fn schedule(app: &mut App) {
                     (options::tell_session, options::corpse_auto_consent).chain(),
                     outfit::tell_model,
                 ),
-                (inventory::say_refusals, outbox::show).chain(),
+                (inventory::say_refusals, chat::refusals::show).chain(),
                 (hud::action_bar::cast_window, hud::action_bar::update),
                 (crate::item_slots::frames, abilities::picker::frame).in_set(Slot::Frames),
                 (
@@ -604,7 +602,7 @@ pub(super) fn schedule(app: &mut App) {
                 abilities::needs,
                 outbox::veil,
                 outbox::grey_out,
-                select_preview::veil,
+                select_preview::veil.after(tooltip::show),
                 outfit::dress,
                 eq_client_world::actor_light::update,
                 character::animate,
@@ -852,7 +850,7 @@ pub(super) fn install_overlays(app: &mut App) {
             .in_set(InputPhase::Player),
     );
     crate::compass::register(app);
-    windows::register_layout(app);
+    windows::register_layout::<chat::ChatState>(app);
     paperdoll::register(app);
     crate::creation_preview::register(app);
     crate::viewport::register(app);
@@ -884,6 +882,7 @@ pub(super) fn install_overlays(app: &mut App) {
         Update,
         crate::dialogs::note::sync
             .after(options::persist)
+            .after(windows::show::persist)
             .in_set(Stage::Settings),
     );
     windows::pointer::register(app);
@@ -891,9 +890,10 @@ pub(super) fn install_overlays(app: &mut App) {
         Update,
         crate::dialogs::note::focus.in_set(Keyboard::Claims(Holder::Inspect)),
     );
-    skin::register(app);
+    crate::load_skin::register(app);
     crate::local_settings::register(app);
     skinned::register_border_pixels(app);
+    crate::bazaar::fit::register(app);
     app.add_systems(PostUpdate, chat::scroll.after(skinned::Fitted));
     // After everything that asks the session for something this frame, and
     // before the frame limit's wait in `Last`, which would hold the wake up

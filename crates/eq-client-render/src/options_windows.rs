@@ -29,6 +29,14 @@ pub(crate) use key_rows::fill as fill_keys;
 pub(crate) use option_choices::{KeyFilter, OptionChoice};
 use qol::{RUN_SPEED_SLIDER, RUN_SPEED_VALUE, UI_SCALE_SLIDER, UI_SCALE_VALUE};
 
+/// What the Options windows keep while they are open.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<KeyFilter>()
+        .init_resource::<option_lists::Selection>()
+        .init_resource::<pack_options::Browser>()
+        .init_resource::<color_picker::HexEdit>();
+}
+
 /// A server-owned corpse auto-consent checkbox, greyed where the session
 /// does not report it.
 fn auto_consent(audience: ConsentAudience) -> Bound {
@@ -354,7 +362,7 @@ impl SkinWindow for Skin {
             "ODP_AdvancedButton" => crate::skinned::toggles(WindowId::AdvancedDisplay),
             "OGP_ChangeFont" => Bound::makes("AcceptFont", || crate::theme::ApplyFont),
             "OGP_LoadSkinButton" => {
-                Bound::makes("SkinBrowser", || crate::skin::browser::Action::Open)
+                Bound::makes("SkinBrowser", || crate::load_skin::browser::Action::Open)
             }
             "OKP_DefaultKeysButton" => {
                 Bound::makes("ReloadKeys", || crate::keys::bindings::ReloadDefaults)

@@ -20,7 +20,7 @@ fn draw_box(app: &mut App, owner: WindowId, mut field: TextBox) -> Entity {
                         &field,
                         &inside,
                         crate::window_skins::owner(owner),
-                    )
+                    );
                 })
                 .id()
         })
@@ -1134,7 +1134,10 @@ fn scripted_edit_scene() -> App {
         .add_message::<AppExit>()
         .add_systems(PreUpdate, (script::drive, clicks::track).chain())
         .add_systems(Update, script::observe.in_set(crate::Stage::Receive))
-        .add_systems(Update, crate::chat::input.in_set(crate::Stage::Typing))
+        .add_systems(
+            Update,
+            crate::chat::input.in_set(crate::keys::Keyboard::Line),
+        )
         .add_systems(PostUpdate, crate::windows::block_clicks);
     let window = app
         .world_mut()
