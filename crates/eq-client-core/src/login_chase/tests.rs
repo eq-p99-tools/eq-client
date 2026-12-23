@@ -571,6 +571,43 @@ fn between_hedges_every_creature_still_comes_from_outside() {
 }
 
 #[test]
+fn a_hunter_shut_in_by_fences_goes_round_them_to_the_next_creature() {
+    // A pen the camera sees over, with a gap in a corner of its right side.
+    let mut fenced = floor(300.0, |_, _| 0.0);
+    for (from, to) in [
+        ([-22.0, -2.0], [6.0, -2.0]),
+        ([-22.0, 10.0], [6.0, 10.0]),
+        ([-22.0, -2.0], [-22.0, 10.0]),
+        ([6.0, -2.0], [6.0, 5.0]),
+    ] {
+        fenced.extend(wall(from, to, 3.4));
+    }
+    let ground = world(fenced);
+    let spot = Spot {
+        at: [0.0; 3],
+        bearing: 0.0,
+        pitch: 0.4,
+        ..SPOTS[0]
+    };
+    for (wide, free) in [(16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
+        let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
+        for seed in 0..4 {
+            let mut chase = Chase::new(&ground, &spot, seed, PEOPLE, clear).unwrap();
+            let mut last = chase.step(0.0, &ground).hunter.feet;
+            for turn in 0..9000 {
+                let frame = chase.step(FRAME, &ground);
+                let moved = frame.hunter.feet - last;
+                assert!(moved.length() <= 34.0 * FRAME, "{turn}: moved {moved}");
+                last = frame.hunter.feet;
+                if frame.over {
+                    assert!(chase.next(&ground, turn, PEOPLE), "{wide} {seed}: {turn}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_creature_too_wide_to_pass_beside_the_camera_leaves_the_last_one_lying() {
     let (ground, spot, [.., (_, wide)]) = garden(24.0);
     let mut chase = Chase::new(&ground, &spot, 3, PEOPLE, wide).unwrap();
