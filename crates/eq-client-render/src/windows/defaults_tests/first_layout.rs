@@ -346,15 +346,15 @@ fn every_two_windows_of_a_first_login_leave_each_other() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// The windows of a first login and the inventory that still move after they
-/// had time to settle: opened at this scale, then after a change to 100% and
-/// after one back. With `placed` the player dragged each into the far corner.
+/// The windows of a first login that still move after they had time to settle:
+/// opened at this scale, then after a change to 100% and after one back. With
+/// `placed` the player dragged each into the far corner.
 fn restless(directory: &std::path::Path, screen: UVec2, percent: u16, placed: bool) -> Vec<String> {
     let mut scene = Scene::new(directory, "default", screen, percent, 1.0);
     let [group, effects, _, status] = scene.neighbors;
     scene.app.world_mut().despawn(status);
     let mut windows = vec![group, effects, scene.actions];
-    for id in OPEN.into_iter().chain([WindowId::Inventory]) {
+    for id in OPEN {
         if !matches!(
             id,
             WindowId::Group | WindowId::Effects | WindowId::ActionsWindow

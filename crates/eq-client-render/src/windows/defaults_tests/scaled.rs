@@ -470,21 +470,15 @@ fn untouched_options_keeps_its_open_position_when_the_slider_changes_scale() {
     assert_eq!(position(&app, reopened), (px(110), px(66)));
 }
 
-#[test]
-fn a_loot_window_arranged_beside_inventory_keeps_its_opening_when_scale_changes() {
-    let install = Install::new(
-        "beside",
-        "[LootWnd]\nXPos1920x1200=300\nYPos1920x1200=200\n",
-    );
-    let (mut app, loot) = app(&install, 1.0, 100, false);
-    measured_layout(&mut app, 1.0);
+/// An inventory over the loot window's opening, with untouched windows kept
+/// apart.
+fn beside_inventory(app: &mut App) -> Entity {
     app.world_mut()
         .resource_mut::<crate::options::OptionsState>()
         .options
         .qol
         .set(eq_client_core::qol::Fix::WindowsApart, true);
-    let inventory = app
-        .world_mut()
+    app.world_mut()
         .spawn((
             WindowId::Inventory,
             Frame::default(),
@@ -498,7 +492,18 @@ fn a_loot_window_arranged_beside_inventory_keeps_its_opening_when_scale_changes(
                 ..default()
             },
         ))
-        .id();
+        .id()
+}
+
+#[test]
+fn a_loot_window_arranged_beside_inventory_keeps_its_opening_when_scale_changes() {
+    let install = Install::new(
+        "beside",
+        "[LootWnd]\nXPos1920x1200=300\nYPos1920x1200=200\n",
+    );
+    let (mut app, loot) = app(&install, 1.0, 100, false);
+    measured_layout(&mut app, 1.0);
+    let inventory = beside_inventory(&mut app);
     for _ in 0..4 {
         app.update();
     }
@@ -516,4 +521,37 @@ fn a_loot_window_arranged_beside_inventory_keeps_its_opening_when_scale_changes(
     app.update();
     assert_eq!(app.world().resource::<Layouts>().0[&WindowId::Loot], before);
     assert_ne!(position(&app, loot), original);
+}
+
+#[test]
+fn a_loot_window_arranged_beside_inventory_takes_the_default_of_a_new_screen_size() {
+    let install = Install::new(
+        "beside-resize",
+        "[LootWnd]\nXPos1920x1200=300\nYPos1920x1200=200\nXPos1280x800=900\nYPos1280x800=500\n",
+    );
+    let (mut app, loot) = app(&install, 1.0, 100, false);
+    measured_layout(&mut app, 1.0);
+    let inventory = beside_inventory(&mut app);
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_ne!(position(&app, loot), (px(300), px(200)));
+    let size = UVec2::new(1280, 800);
+    let world = app.world_mut();
+    world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+        .unwrap()
+        .resolution
+        .set_physical_resolution(size.x, size.y);
+    let mut camera = world.query::<&mut Camera>().single_mut(world).unwrap();
+    camera.computed.target_info.as_mut().unwrap().physical_size = size;
+    for _ in 0..6 {
+        app.update();
+    }
+    assert_eq!(position(&app, loot), (px(900), px(500)));
+    assert_eq!(position(&app, inventory), (px(280), px(150)));
+    let saved = app.world().resource::<Layouts>().0[&WindowId::Loot];
+    assert_eq!(saved.edges, [px(900), px(500), Val::Auto, Val::Auto]);
+    assert!(!saved.placed);
 }

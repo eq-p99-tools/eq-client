@@ -608,12 +608,12 @@ pub(crate) fn apply(
         let form = owner
             .skin
             .form(online.as_deref().map(crate::online::OnlineState::world));
-        let canvas_changed =
-            state.placement_canvas_changed(*id, viewport.screen, viewport.size(*id));
+        let default_again =
+            state.takes_default_again(*id, [viewport.screen, viewport.size(*id)], &node);
         if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places)
             && mode.and_then(|mode| mode.0) == form
         {
-            if canvas_changed && state.at_default_position(&node) {
+            if default_again {
                 refresh_placement(
                     (&screens, *skins),
                     directory,

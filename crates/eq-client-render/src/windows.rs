@@ -265,8 +265,8 @@ pub(super) struct Frame {
     floor: Vec2,
     /// Canonical position versus the last temporary measured projection.
     position_fit: Option<layout::Fit>,
-    /// Canvas used by this instance's cached automatic skin position.
-    placement_canvas: Option<UVec2>,
+    /// Screen and canvas used by this instance's cached automatic skin position.
+    placement_canvas: Option<[UVec2; 2]>,
 }
 
 #[derive(Component)]
@@ -348,35 +348,33 @@ impl Frame {
         self.placed
     }
 
-    pub(crate) fn placement_canvas_changed(
+    /// Notes the screen and the canvas the skin's defaults are read for.
+    /// Whether an untouched window takes its default again: always on another
+    /// screen size, and on another scale only where it is at its default.
+    pub(crate) fn takes_default_again(
         &mut self,
         id: WindowId,
-        physical: Option<UVec2>,
-        viewport: Option<UVec2>,
+        [screen, canvas]: [Option<UVec2>; 2],
+        node: &Node,
     ) -> bool {
-        // Options hosts the slider. Keep its opening position during scale
-        // edits; a newly opened frame uses the current logical viewport.
-        let canvas = if id == WindowId::Options {
-            physical
-        } else {
-            viewport
-        };
-        let Some(canvas) = canvas else {
+        let (Some(screen), Some(canvas)) = (screen, canvas) else {
             return false;
         };
-        self.placement_canvas
-            .replace(canvas)
-            .is_some_and(|previous| previous != canvas)
+        let Some([old_screen, old_canvas]) = self.placement_canvas.replace([screen, canvas]) else {
+            return false;
+        };
+        // Options hosts the slider. Keep its opening position during scale
+        // edits; a newly opened frame uses the current logical viewport.
+        let rescaled = old_canvas != canvas && id != WindowId::Options;
+        !self.placed() && (old_screen != screen || rescaled && self.at_default_position(node))
     }
 
     /// Windows arranged beside others are no longer at their skin defaults.
     /// A temporary clamp to the visible area alone is not an arrangement.
-    pub(crate) fn at_default_position(&self, node: &Node) -> bool {
-        !self.placed()
-            && self
-                .position_fit
-                .as_ref()
-                .is_none_or(|fit| !fit.settled_elsewhere(node))
+    fn at_default_position(&self, node: &Node) -> bool {
+        self.position_fit
+            .as_ref()
+            .is_none_or(|fit| !fit.settled_elsewhere(node))
     }
 
     pub(crate) fn refresh_position_fit(&mut self, node: &Node) {
