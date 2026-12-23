@@ -9,7 +9,7 @@ use super::{
 use crate::{Act, Vec3};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::PostureState;
-use eq_client_core::movement::{AirborneController, CollisionWorld, smooth_ladder};
+use eq_client_core::movement::{AirborneController, CollisionWorld, Ledges, smooth_ladder};
 use std::time::Duration;
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -280,6 +280,10 @@ fn a_walk_along_a_route_gets_off_a_ladder_into_a_hall_too_low_to_stand_in() {
 
 #[test]
 fn a_routed_walk_goes_up_a_ladder_that_the_map_knows() {
+    let ladders = Ledges {
+        ladders: true,
+        ..Ledges::default()
+    };
     let (low, high) = (Vec3::new(-30.0, 0.0, 9.0), Vec3::new(30.0, TOP, -8.0));
     for (degrees, shaft) in [(4.0, true), (7.0, false), (10.0, true)] {
         let (ground, world) = scene(degrees, shaft);
@@ -289,9 +293,15 @@ fn a_routed_walk_goes_up_a_ladder_that_the_map_knows() {
     // One that leans over who comes to it leads nobody up.
     let (ground, world) = scene(-7.0, false);
     routed(world.clone(), mapped(&ground, &world), low, high).unwrap_err();
-    // One with a gap behind it that takes a slower fall isn't even tried: the
-    // walk ends as near as the floor goes.
-    let (ground, world) = scene_under(7.0, false, None, 3.5);
-    let told = routed(world.clone(), mapped(&ground, &world), low, high).unwrap_err();
-    assert!(told.starts_with("Arrived"), "{told}");
+    // Nor does the map take one with a gap behind it that nobody crosses at a
+    // walk, though a slower fall would.
+    for lean in [6.9, 7.0, 7.1] {
+        let up = |gap: f32| {
+            let (ground, world) = scene_under(lean, false, None, gap);
+            let map = mapped(&ground, &world);
+            let [low, high] = [low, high].map(|at| map.locate(at).unwrap().0);
+            map.reaches(low, high, ladders)
+        };
+        assert!(up(1.0) && !up(4.75), "{lean}");
+    }
 }
