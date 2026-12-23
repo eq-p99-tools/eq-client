@@ -576,6 +576,7 @@ pub(super) fn schedule(app: &mut App) {
                         (
                             crate::options_windows::fill_keys,
                             crate::options_windows::option_lists::update,
+                            crate::options_windows::card_features::fill,
                         )
                             .chain(),
                         abilities::picker::fill,
