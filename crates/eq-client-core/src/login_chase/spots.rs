@@ -215,6 +215,13 @@ pub const SPOTS: &[Spot] = &[
         (1.5926, 0.05),
         KARANA,
     ),
+    // The first room of the Temple of Veeshan.
+    spot(
+        "templeveeshan",
+        [-2086.0, -40.0, 499.0],
+        (FRAC_PI_2, 0.15),
+        looks((0, 0), [60, 10, 10], (30.0, 1200.0), 1200.0),
+    ),
     // The towers of Firiona Vie.
     spot("firiona", [-3560.9, -80.9, -2580.0], (1.8112, 0.15), KUNARK),
     // The yard behind Unrest's hedges.
