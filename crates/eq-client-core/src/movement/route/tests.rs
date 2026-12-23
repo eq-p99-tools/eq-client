@@ -1576,12 +1576,43 @@ fn a_stride_ends_at_the_corner_a_walker_turns_at() {
     assert_eq!(end(&last), Some(goal));
     last.done_within = None;
     assert_eq!(end(&last), None);
+    // Nor does the end of a way that only comes near the goal.
+    let mut partial = planned(goal, &[(goal, None)]);
+    partial.partial = true;
+    assert_eq!(end(&partial), None);
     // Under a corner that is still the route's, a stride goes on.
     let above = planned(goal, &[(Vec3::Y * 9.0, None), (goal, None)]);
     assert_eq!(
         above.stride_end(&world, Vec3::ZERO, Vec3::Y * 9.0, None),
         None
     );
+}
+
+/// `Route::next` looks a stride ahead for a drawbridge about to rise, toward
+/// the corner. A stride goes nowhere it didn't look.
+#[test]
+fn no_stride_ends_on_a_drawbridge_about_to_rise_that_was_not_looked_for() {
+    let world = drawbridge(&[21, 22]);
+    let goal = Vec3::new(-10.0, 0.0, 1.0);
+    let end = |feet, corner, rising| {
+        let mut route = planned(goal, &[(corner, None), (goal, None)]);
+        route.bridges_rising(rising);
+        assert_eq!(route.bridge_rising(&world, feet, corner), None);
+        route.stride_end(&world, feet, corner, Some(5.0)).unwrap()
+    };
+    let soon = || vec![(21, 5.0), (22, 5.0)];
+    let late = || vec![(21, 500.0), (22, 500.0)];
+    // Round a bend onto it.
+    let (feet, corner) = (Vec3::new(-23.0, 0.0, -4.0), Vec3::new(-22.0, 0.0, -2.2));
+    for stays in [Vec::new(), late()] {
+        let end = end(feet, corner, stays);
+        assert!(end.x > -20.0, "{end}");
+    }
+    assert_eq!(end(feet, corner, soon()), corner);
+    // Straight on to a corner on it, further off than the look.
+    let (feet, corner) = (Vec3::new(-25.0, 0.0, 0.0), Vec3::new(-19.0, 0.0, 0.0));
+    assert_eq!(end(feet, corner, Vec::new()), corner);
+    assert_eq!(end(feet, corner, soon()), Vec3::new(-21.0, 0.0, 0.0));
 }
 
 #[test]

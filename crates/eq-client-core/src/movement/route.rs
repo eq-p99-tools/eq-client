@@ -1530,8 +1530,8 @@ impl Route {
     ///
     /// With `reach`, how far the stride can go, a walker who faces any way at
     /// once goes on past the corner in the same stride. It then ends that far
-    /// along the way, where the straight line there stays by the corner and
-    /// holds.
+    /// along the way, where the straight line there stays by the corner, holds,
+    /// and leads onto no drawbridge about to rise.
     #[must_use]
     pub fn stride_end(
         &self,
@@ -1570,13 +1570,18 @@ impl Route {
             left -= leg;
             at = next;
         }
-        end.filter(|&end| {
+        let end = end.filter(|&end| {
             passed
                 .iter()
                 .all(|&corner| flat_to_segment(corner, feet, end) <= PAST)
                 && path::walk(world, feet, end.xz(), self.low_height()).is_some()
-        })
-        .or(Some(toward))
+                && self.bridge_rising(world, feet, end).is_none()
+        });
+        let end = end.unwrap_or(toward);
+        // Where a drawbridge may rise, no stride goes on past where it was
+        // looked for.
+        let looks = !self.rising.is_empty() && flat(end - feet) > STRIDE_PROBE;
+        Some(if looks { ahead(feet, end) } else { end })
     }
 
     /// Whether a swimmer's own way through the water carries them past the
