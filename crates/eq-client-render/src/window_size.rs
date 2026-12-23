@@ -472,4 +472,18 @@ mod tests {
             WindowPosition::At(IVec2::new(0, 5))
         );
     }
+
+    #[test]
+    fn a_maximized_restart_sets_the_normal_bounds_then_requests_maximize_once() {
+        let folder = Folder(crate::profile_files::Scratch::new());
+        std::fs::write(folder.0.0.join(FILE), "1111 777 -1720 42 maximized\n").unwrap();
+        let (mut app, id) = folder.start(1.5, true, None);
+        let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
+        assert_eq!(window.internal.take_maximize_request(), Some(true));
+        assert_eq!(window.position, WindowPosition::At(IVec2::new(-1720, 42)));
+        assert_eq!(physical(&app, id), UVec2::new(1111, 777));
+        app.update();
+        let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
+        assert_eq!(window.internal.take_maximize_request(), None);
+    }
 }
