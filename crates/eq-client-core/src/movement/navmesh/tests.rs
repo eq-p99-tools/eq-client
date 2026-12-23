@@ -2136,7 +2136,10 @@ mod routes {
         /// One whose stride takes them up edges as high as `up`.
         fn striding(start: Vec3, goal: Vec3, up: f32) -> SearchRequest {
             SearchRequest {
-                ledges: crate::movement::Ledges { down: 0.0, up },
+                ledges: crate::movement::Ledges {
+                    up,
+                    ..Default::default()
+                },
                 ..request(start, goal, Vec::new())
             }
         }
@@ -2222,7 +2225,10 @@ mod routes {
             let (world, mesh) = zone(&platform(4.0, false));
             let mut route = Route::new(start, goal, 1.0, 6.0)
                 .with_navigator(Box::new(mesh))
-                .with_ledges(crate::movement::Ledges { down: 0.0, up: 4.5 });
+                .with_ledges(crate::movement::Ledges {
+                    up: 4.5,
+                    ..Default::default()
+                });
             let (mut feet, mut climbed) = (start, false);
             for frame in 0..600 {
                 let now = Duration::from_millis(50) * frame;
@@ -2271,6 +2277,7 @@ mod routes {
                         ledges: crate::movement::Ledges {
                             down: crate::movement::HARMLESS_DROP,
                             up: 4.0,
+                            ladders: false,
                         },
                         ..request(start, goal, Vec::new())
                     });
@@ -2316,6 +2323,7 @@ mod routes {
                         ledges: crate::movement::Ledges {
                             down: crate::movement::HARMLESS_DROP,
                             up: 4.0,
+                            ladders: false,
                         },
                         ..request(start, goal, Vec::new())
                     });

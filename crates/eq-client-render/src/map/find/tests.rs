@@ -92,7 +92,7 @@ fn a_find_guide_plans_supported_ground_without_a_fall_or_partial_route() {
         doors: Vec::new(),
         pads: std::sync::Arc::default(),
         lifts: std::sync::Arc::default(),
-        ledges: Ledges::default(),
+        ledges: eq_client_core::movement::Ledges::default(),
         swims: None,
         ducks: None,
         scope: Scope::Whole,

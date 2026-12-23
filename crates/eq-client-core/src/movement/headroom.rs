@@ -213,10 +213,9 @@ impl CollisionWorld {
         None
     }
 
-    fn headroom_surfaces(&self) -> impl Iterator<Item = Surface<'_>> {
+    fn headroom_surfaces(&self) -> impl Iterator<Item = (Obstacle, Surface<'_>)> {
         self.labelled_wall_meshes()
             .filter(|(obstacle, _)| !matches!(obstacle, Obstacle::Door(_)))
-            .map(|(_, surface)| surface)
     }
 
     fn headroom_ceiling_contacts(
@@ -225,9 +224,10 @@ impl CollisionWorld {
         probe: HeadroomProbe,
     ) -> Result<Vec<(Vec3, f32)>, Unsupported> {
         let mut contacts = Vec::new();
-        for surface in self.headroom_surfaces() {
+        for (obstacle, surface) in self.headroom_surfaces() {
             contacts.extend(ceiling_contacts(
                 surface,
+                |face| self.is_ladder(obstacle, face),
                 origin,
                 probe.ceiling_radius,
                 probe.retreat,
@@ -295,6 +295,7 @@ pub(super) fn sphere_floor(
 
 fn ceiling_contacts(
     surface: Surface<'_>,
+    is_ladder: impl Fn(u32) -> bool,
     origin: Vec3,
     radius: f32,
     retreat: f32,
@@ -312,7 +313,7 @@ fn ceiling_contacts(
     let mut contacts = Vec::new();
     for index in surface.mesh.bvh().intersect_aabb(&bounds) {
         let triangle = surface.mesh.triangle(index);
-        if triangle.scaled_normal().dot(up) >= 0.0 {
+        if triangle.scaled_normal().dot(up) >= 0.0 || is_ladder(index) {
             continue;
         }
         let hit = cast_shapes(

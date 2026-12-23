@@ -1042,8 +1042,12 @@ impl Route {
                 } else if self.spend_replan() {
                     // An edge their stride didn't take them onto: the new way
                     // takes none as high.
-                    if let Some(edge) = self.waypoints.front().filter(|_| self.climbing()) {
-                        self.ledges.up = (edge.y - feet.y - MAX_GROUNDED_STEP / 4.0).max(0.0);
+                    match (self.crossings.front(), self.waypoints.front()) {
+                        (Some(Some(Passage::Climb)), Some(edge)) => {
+                            self.ledges.up = (edge.y - feet.y - MAX_GROUNDED_STEP / 4.0).max(0.0);
+                        }
+                        (Some(Some(Passage::Ladder)), _) => self.ledges.ladders = false,
+                        _ => (),
                     }
                     self.replan(feet, goal);
                     RouteStep::Searching
@@ -1097,10 +1101,13 @@ impl Route {
                 .is_none_or(|(_, hit)| hit.is_some())
     }
 
-    /// Whether the walker is on their way up onto an edge.
+    /// Whether the walker is on their way up onto an edge, or up a ladder.
     #[must_use]
     pub fn climbing(&self) -> bool {
-        self.crossings.front() == Some(&Some(Passage::Climb))
+        matches!(
+            self.crossings.front(),
+            Some(Some(Passage::Climb | Passage::Ladder))
+        )
     }
 
     /// Which waypoint ahead is the next one a pad or a lift leads to, if the
@@ -1120,7 +1127,7 @@ impl Route {
         let skipped = usize::from(self.stepping_off().is_some());
         let ahead = self.waypoints.iter().zip(&self.crossings).skip(skipped);
         for (waypoint, passage) in ahead {
-            if *passage == Some(Passage::Swim) {
+            if matches!(passage, Some(Passage::Swim | Passage::Ladder)) {
                 total += waypoint.distance(at);
             } else if !passage.is_some_and(Passage::carries) {
                 total += flat(*waypoint - at);
@@ -1421,6 +1428,11 @@ impl Route {
                     && (waypoint.y - feet.y).abs() <= FINAL_REACH
                     || self.swum_by(world, feet, waypoint)
                     || !falling && self.ashore(world, feet)
+            } else if passage == Some(Passage::Ladder)
+                && self.crossings.get(1) == Some(&Some(Passage::Ladder))
+            {
+                // As high as where they get off it, or on its floor already.
+                feet.y >= waypoint.y - 0.1
             } else if matches!(passage, Some(Passage::Ride(_))) {
                 // They have arrived wherever on it they stand.
                 (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP

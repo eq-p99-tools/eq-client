@@ -270,16 +270,20 @@ fn legs(
             }
             // Made into legs of the kind above before this.
             Crossing::Swim { .. } => (),
-            Crossing::Ledge { start, end } => {
+            Crossing::Ledge { start, end, rungs } => {
                 legs.extend(stretch(from, start, &portals));
                 let up = end.y - start.y > MAX_GROUNDED_STEP;
-                legs.push(Leg {
-                    to: end,
+                let passage = match rungs {
+                    Some(_) => Some(Passage::Ladder),
+                    None => up.then_some(Passage::Climb),
+                };
+                legs.extend(rungs.into_iter().chain([end]).map(|to| Leg {
+                    to,
                     drop: !up,
-                    passage: up.then_some(Passage::Climb),
+                    passage,
                     piece: false,
                     mid: false,
-                });
+                }));
                 portals.clear();
                 from = end;
             }
@@ -834,10 +838,11 @@ impl MeshSearch {
     fn check(&mut self, world: &CollisionWorld, leg: Leg) -> Checked {
         let height = self.request.low_height();
         let from = self.walked.feet(self.request.start);
-        if matches!(leg.passage, Some(Passage::Pad | Passage::Swim)) {
+        if let Some(Passage::Pad | Passage::Swim | Passage::Ladder) = leg.passage {
             // No walk joins a pad to where it lands: the last leg ended on
             // the pad, and the link was checked where it was made. A stretch
-            // of water was swept where it was found.
+            // of water was swept where it was found, and a ladder climbed at
+            // the build.
             self.walked.push(leg.to, leg.passage);
             return Checked::Stood;
         }

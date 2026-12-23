@@ -44,13 +44,14 @@ impl BodySphere {
     pub const fn lift(self) -> f32 {
         self.lift
     }
+    /// The first face met, by its index in the mesh, and how.
     pub(super) fn cast(
         self,
         surface: Surface<'_>,
         pose: &Pose,
         velocity: Vector,
         options: ShapeCastOptions,
-    ) -> Option<ShapeCastHit> {
+    ) -> Option<(u32, ShapeCastHit)> {
         let relative = surface.pose.inv_mul(pose);
         let local_velocity = surface.pose.rotation.inverse() * velocity;
         let straight = velocity.x == 0.0 && velocity.z == 0.0;
@@ -95,7 +96,7 @@ impl BodySphere {
                 hit.witness2 = projection.point;
             }
         }
-        Some(hit)
+        Some((index, hit))
     }
 
     /// Native actor-origin height over its soles, before the sweep lift.
