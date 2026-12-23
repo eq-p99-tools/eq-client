@@ -74,6 +74,9 @@ const KARANA: (ZoneSky, f32) = looks((1, 1), [200, 200, 220], (10.0, 800.0), 140
 /// The looks of the Eastern Wastes.
 const WASTES: (ZoneSky, f32) = looks((1, 1), [200, 200, 200], (200.0, 1800.0), 1800.0);
 
+/// Unrest's looks.
+const UNREST: (ZoneSky, f32) = looks((0, 5), [40, 10, 60], (10.0, 300.0), 325.0);
+
 /// The spots. A number a run names one by is its place here, from 1.
 pub const SPOTS: &[Spot] = &[
     // By the path under East Commons' trees.
@@ -172,12 +175,7 @@ pub const SPOTS: &[Spot] = &[
         looks((1, 1), [235, 235, 235], (200.0, 600.0), 650.0),
     ),
     // The path to Unrest's manor.
-    spot(
-        "unrest",
-        [343.3, 0.0, 0.0],
-        (1.4208, 0.2),
-        looks((0, 5), [40, 10, 60], (10.0, 300.0), 325.0),
-    ),
+    spot("unrest", [343.3, 0.0, 0.0], (1.4208, 0.2), UNREST),
     // Before the Temple of Veeshan in the Western Wastes.
     spot(
         "westwastes",
@@ -185,8 +183,6 @@ pub const SPOTS: &[Spot] = &[
         (5.026, 0.1),
         looks((1, 1), [128, 128, 160], (200.0, 1800.0), 1800.0),
     ),
-    // Firiona Vie's docks and keep.
-    spot("firiona", [-3243.9, -97.1, -3444.7], (5.4978, 0.15), KUNARK),
     // By the lava in Lavastorm.
     spot(
         "lavastorm",
@@ -200,7 +196,7 @@ pub const SPOTS: &[Spot] = &[
     spot(
         "eastwastes",
         [-7331.0, 142.9, -562.0],
-        (0.1206, 0.02),
+        (6.2232, 0.02),
         WASTES,
     ),
     // Outside the main gate of North Qeynos.
@@ -212,13 +208,17 @@ pub const SPOTS: &[Spot] = &[
     ),
     // The wizard spires in North Karana.
     spot("northkarana", [-3250.0, 0.0, -350.0], (3.8264, 0.0), KARANA),
-    // Before the Splitpaw mound in South Karana.
+    // The standing stones round the Splitpaw mound in South Karana.
     spot(
         "southkarana",
-        [-3021.4, 10.0, -140.3],
-        (3.2942, 0.05),
+        [-3915.7, 0.0, -723.9],
+        (1.5926, 0.05),
         KARANA,
     ),
+    // The towers of Firiona Vie.
+    spot("firiona", [-3560.9, -80.9, -2580.0], (1.8112, 0.15), KUNARK),
+    // The yard behind Unrest's hedges.
+    spot("unrest", [431.2, 0.0, -64.7], (0.4854, 0.1), UNREST),
 ];
 
 /// Every spot once, in an order `seed` gives.
