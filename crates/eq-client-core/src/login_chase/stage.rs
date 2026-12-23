@@ -19,9 +19,9 @@ const DEEP: f32 = 0.9;
 /// at the stage's edge.
 const TALL: f32 = 8.0;
 pub(super) const REACH: f32 = 3.0;
-/// How much of a stage must be open and in view: less, in a window of an odd
-/// shape or a zone file that differs, and another spot is taken.
-const OPEN: f32 = 0.7;
+/// How much of a stage must be open and in view, for a window of an odd shape
+/// or a zone file that differs from the one the spot was picked in.
+const OPEN: f32 = 0.55;
 /// How near the camera, as a share of the way to the stage, something solid
 /// spoils the picture, and how much each such place in it is minded.
 const LOOMING: f32 = 0.35;

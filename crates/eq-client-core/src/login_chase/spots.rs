@@ -1,5 +1,5 @@
-//! The spots the chase may be set at, one picked at random at each start
-//! (Adam, 12-23). Each was picked by its picture: some distance and sky, no
+//! The spots the chase may be set at; a start picks one at random (Adam,
+//! 12-23). Each goes in by its picture: some distance and sky, no
 //! steep slope before the camera and nothing close behind the runners.
 
 /// A piece of ground and how the camera stands before it.
@@ -26,8 +26,9 @@ const fn spot(zone: &'static str, at: [f32; 3], bearing: f32, pitch: f32) -> Spo
 
 /// The spots. A number a run names one by is its place here, from 1.
 pub const SPOTS: &[Spot] = &[
-    // Beside the road in East Commons, the first Adam liked.
-    spot("ecommons", [0.0, 0.0, 0.0], 0.0, 0.2),
+    // By the path under East Commons' trees, as Adam liked it. More spots, one
+    // picked at random at each start, come in the next change.
+    spot("ecommons", [-8.3, -55.3, -1619.6], 0.6283, 0.2),
 ];
 
 /// Every spot once, in an order `seed` gives.

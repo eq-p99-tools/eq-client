@@ -164,6 +164,8 @@ const PASSED: f32 = 7.0;
 const LEAD: f32 = 10.0;
 /// The path a chase needs before it starts.
 const ROOM: f32 = 60.0;
+/// How many beginnings of a path are tried.
+const FIRST_TURNS: u64 = 8;
 /// How long after its start a swing lands, and lasts.
 const LANDS: f32 = 0.4;
 const SWING: f32 = 1.0;
@@ -254,7 +256,9 @@ impl Chase {
             beyond: size.beyond(),
             hunter: None,
         };
-        let track = Track::new(&bounds, seed, ROOM)?;
+        // Some first turns lead nowhere, so another few are tried.
+        let track = (0..FIRST_TURNS)
+            .find_map(|again| Track::new(&bounds, seed.wrapping_add(again), ROOM))?;
         let runner = |at| {
             Some(Runner {
                 at,
