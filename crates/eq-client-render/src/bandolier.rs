@@ -548,7 +548,7 @@ impl Plugin for BandolierPlugin {
                 window
                     .in_set(Stage::Present)
                     .after(Slot::Opening)
-                    .before(crate::inventory::alongside::follow),
+                    .before(crate::resources::update),
                 fill.in_set(Slot::Fill),
                 pictures
                     .in_set(Stage::Present)
