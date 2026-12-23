@@ -38,6 +38,8 @@ pub(crate) use window::{
     Bound, Labelled, Listed, Look, Owner, Place, Plain, Resizing, Site, SkinWindow, Skins, TabRules,
 };
 #[cfg(test)]
+mod bandolier_tests;
+#[cfg(test)]
 mod bazaar_tests;
 mod buttons;
 pub(crate) mod controls;
@@ -159,6 +161,8 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::PlayerNotes => "EQUI_PlayerNotesWindow.xml",
         WindowId::MusicPlayer => "EQUI_MusicPlayerWnd.xml",
         WindowId::FileSelection => "EQUI_FileSelectionWnd.xml",
+        WindowId::TextEntry => "EQUI_TextEntryWnd.xml",
+        WindowId::Bandolier => "EQUI_BandolierWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status

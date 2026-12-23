@@ -192,6 +192,11 @@ pub enum Toggle {
     /// window's Reset Tips set it. This client keeps it per character and
     /// never writes the installation's file.
     ShowTipOfTheDay,
+    /// Swaps to a bandolier set as soon as its row is picked, as the
+    /// Bandolier window's Auto Swap box does; the official client keeps it
+    /// as `AutoSwap` in the character's UI file (0x4db4aa), this client per
+    /// character. The window's own box sets it.
+    BandolierAutoSwap,
     /// Open contextual action menus from a window.
     ContextMenus,
     /// Open private conversations in separate windows.
@@ -224,7 +229,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 33] = [
+    pub const OFFICIAL: [Self; 34] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -249,6 +254,7 @@ impl Toggle {
         Self::InspectOthers,
         Self::ShowAlarmWindow,
         Self::ShowTipOfTheDay,
+        Self::BandolierAutoSwap,
         Self::ContextMenus,
         Self::TellWindows,
         Self::TargetClickHelp,
@@ -296,6 +302,7 @@ impl Toggle {
             Self::InspectOthers => "inspect_others",
             Self::ShowAlarmWindow => "show_alarm_window",
             Self::ShowTipOfTheDay => "show_tip_of_the_day",
+            Self::BandolierAutoSwap => "bandolier_auto_swap",
             Self::ContextMenus => "context_menus",
             Self::TellWindows => "tell_windows",
             Self::TargetClickHelp => "target_click_help",
@@ -345,6 +352,7 @@ impl Toggle {
             | Self::TargetClickHelp
             | Self::KeepSkinLayout
             | Self::AdvancedLighting => None,
+            Self::BandolierAutoSwap => Some(Capability::BandolierSwap),
             Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
             Self::JoinGeneralChannels => Some(Capability::ChatChannels),
             Self::FastAaPurchase => Some(Capability::AlternateAdvancement),
@@ -855,6 +863,8 @@ pub struct Options {
     pub show_alarm_window: bool,
     /// See [`Toggle::ShowTipOfTheDay`].
     pub show_tip_of_the_day: bool,
+    /// See [`Toggle::BandolierAutoSwap`].
+    pub bandolier_auto_swap: bool,
     /// See [`Toggle::ContextMenus`].
     pub context_menus: bool,
     /// See [`Toggle::TellWindows`].
@@ -1026,6 +1036,7 @@ impl Default for Options {
             inspect_others: true,
             show_alarm_window: true,
             show_tip_of_the_day: false,
+            bandolier_auto_swap: false,
             context_menus: true,
             tell_windows: true,
             target_click_help: true,
@@ -1120,6 +1131,7 @@ impl Options {
             Toggle::InspectOthers => self.inspect_others,
             Toggle::ShowAlarmWindow => self.show_alarm_window,
             Toggle::ShowTipOfTheDay => self.show_tip_of_the_day,
+            Toggle::BandolierAutoSwap => self.bandolier_auto_swap,
             Toggle::ContextMenus => self.context_menus,
             Toggle::TellWindows => self.tell_windows,
             Toggle::TargetClickHelp => self.target_click_help,
@@ -1160,6 +1172,7 @@ impl Options {
             Toggle::InspectOthers => &mut self.inspect_others,
             Toggle::ShowAlarmWindow => &mut self.show_alarm_window,
             Toggle::ShowTipOfTheDay => &mut self.show_tip_of_the_day,
+            Toggle::BandolierAutoSwap => &mut self.bandolier_auto_swap,
             Toggle::ContextMenus => &mut self.context_menus,
             Toggle::TellWindows => &mut self.tell_windows,
             Toggle::TargetClickHelp => &mut self.target_click_help,
