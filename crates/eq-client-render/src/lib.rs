@@ -129,6 +129,7 @@ mod load_skin;
 mod loading;
 mod local_settings;
 mod login;
+mod login_scene;
 mod logs;
 mod map;
 mod marquee;

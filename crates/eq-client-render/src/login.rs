@@ -827,6 +827,43 @@ pub(crate) fn cover<'a>(commands: &'a mut Commands, root: impl Bundle) -> Entity
     ))
 }
 
+/// What the client's own login windows stand on.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Backdrop<'w> {
+    look: Option<Res<'w, official::LoginLook>>,
+    scene: Option<Res<'w, crate::login_scene::LoginScene>>,
+}
+
+impl Backdrop<'_> {
+    /// Whether the skin's own screens show instead of the windows.
+    fn official(&self) -> bool {
+        self.look.as_ref().is_some_and(|look| look.official())
+    }
+
+    /// Whether the live scene stands behind them.
+    fn scene(&self) -> bool {
+        self.scene.as_ref().is_some_and(|scene| scene.shown())
+    }
+}
+
+/// A [`cover`] for a login window, which over the live scene is clear, with
+/// its panel at the window's right, as the skin's login form stands there.
+fn cover_or_scene<'a>(
+    commands: &'a mut Commands,
+    root: impl Bundle,
+    scene: bool,
+) -> EntityCommands<'a> {
+    let mut cover = cover(commands, root);
+    if scene {
+        cover.insert(BackgroundColor(Color::NONE));
+        cover.entry::<Node>().and_modify(|mut node| {
+            node.justify_content = JustifyContent::FlexEnd;
+            node.padding.right = percent(5);
+        });
+    }
+    cover
+}
+
 /// The panel on a cover, holding a screen's controls.
 pub(crate) fn panel() -> impl Bundle {
     (

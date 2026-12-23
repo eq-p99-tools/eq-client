@@ -1,0 +1,770 @@
+//! The live scene behind the login screens: the character last played runs down
+//! a creature, over the still picture until it is ready. Our own (Adam,
+//! 12-22); the official client shows a picture.
+//!
+//! The login screen opens at once on its picture. The scene is read after it
+//! has drawn, off the frame, from the player's own installation, and shows
+//! once its character is dressed. It goes when the login screens do, and
+//! nothing waits for it. The picture stays where the player turned the scene
+//! off, the installation lacks a file for it, or the computer can't keep up
+//! with it.
+use crate::{
+    background::Background,
+    character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
+    login::{FrontEnd, LoginLook, Screen},
+    online::OnlineState,
+    options::OptionsState,
+    select_preview::{History, LastPlayed, Look},
+    zone::{self, Scene},
+};
+use bevy::{ecs::system::SystemParam, prelude::*, time::Real};
+use eq_client_assets::characters::{CharacterArchives, CharacterAsset};
+use eq_client_core::{
+    login_chase::{Act, Actor, CREATURES, Chase, PLACES, Size, Stranger, creature, stranger},
+    movement::CollisionWorld,
+    outfit::{Appearance, TextureSlot},
+    qol::Fix,
+    select_spots::Spots,
+    world::Motion,
+};
+use eq_client_state::ViewerSettings;
+use eq_client_world::{
+    scene::SceneEntity,
+    staged::{Staged, Stages},
+    zone::SceneSource,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[cfg(test)]
+mod tests;
+
+/// How many frames the login screen draws before the scene is read.
+const FIRST_FRAMES: u8 = 10;
+/// The most frames the picture waits for the character's gear.
+const DRESSING_FRAMES: u8 = 60;
+/// How many places are tried before the picture stays.
+const TRIES: usize = 4;
+
+/// The frames a second the scene is held to once it has shown it can keep
+/// up. The scene is a backdrop: it need not work the computer at the game's
+/// own rate.
+const HELD_FPS: u32 = 30;
+/// Frames let pass before the rate is judged, as the scene's first ones hold
+/// the driver's own work.
+const UNJUDGED: u32 = 30;
+/// Frames the rate is judged by.
+const JUDGED: u32 = 90;
+
+/// The servers' animation numbers for what the actors do.
+const ONE_HAND_SWING: u16 = 5;
+const BARE_HAND_SWING: u16 = 8;
+const STRUCK: u16 = 12;
+
+/// Whether the live scene is what stands behind the login screens, and what
+/// it is made of.
+#[derive(Resource, Default)]
+pub(crate) struct LoginScene {
+    /// A login screen is up that the scene can stand behind ([`watch`]).
+    wanted: bool,
+    phase: Phase,
+    /// The scene could not be shown or kept up with, so this run doesn't
+    /// try again.
+    given_up: bool,
+    /// The latest load's number; an older load's result is dropped.
+    job: u64,
+    loading: Background<Result<Loaded, String>>,
+    /// Set for a load nobody waits for any more, which then stops early.
+    stop: Arc<AtomicBool>,
+    pace: Pace,
+}
+
+/// How far the scene has come.
+#[derive(Default)]
+enum Phase {
+    /// Off the login screens, or this many frames into them.
+    #[default]
+    Away,
+    Opening(u8),
+    /// The picture stays for as long as these login screens do.
+    Picture,
+    Loading,
+    /// In place behind the picture for this many frames, until its character
+    /// is dressed.
+    Dressing(u8, Box<Stage>),
+    Shown(Box<Stage>),
+}
+
+/// The scene in place.
+struct Stage {
+    chase: Chase,
+    hunter: Entity,
+    quarry: Entity,
+    /// How far under each one's root its soles hang.
+    feet: [f32; 2],
+    hunter_height: f32,
+    /// The creature running, in [`CREATURES`].
+    creature: usize,
+    zone: String,
+    /// The creature has lain long enough.
+    over: bool,
+    /// The next creature, read while this one runs.
+    next: Background<Option<Cast>>,
+    ready: Option<Cast>,
+}
+
+/// A creature read and ready to draw.
+struct Cast {
+    creature: usize,
+    model: PreparedCharacter,
+    scale: f32,
+    /// None once the scene's own load carries its assets.
+    staged: Option<Staged>,
+}
+
+impl Cast {
+    fn height(&self) -> f32 {
+        self.model.height() * self.scale
+    }
+}
+
+/// What a load brings the frame thread.
+struct Loaded {
+    entry: zone::PreparedEntry,
+    look: Look,
+    chase: Chase,
+    cast: Cast,
+    zone: String,
+}
+
+impl LoginScene {
+    /// Whether the scene is on screen, so the login screens draw over it
+    /// rather than on black.
+    pub(crate) const fn shown(&self) -> bool {
+        matches!(self.phase, Phase::Shown(_))
+    }
+
+    /// Whether what stands behind the login screens will stay: the scene, or
+    /// the picture for good.
+    pub(crate) const fn settled(&self) -> bool {
+        self.shown() || self.given_up || matches!(self.phase, Phase::Picture)
+    }
+
+    /// The frames a second the scene is held to, once it is known to keep up.
+    pub(crate) fn frame_cap(&self) -> Option<u32> {
+        (self.shown() && self.pace.verdict() == Some(true)).then_some(HELD_FPS)
+    }
+
+    const fn stage(&mut self) -> Option<&mut Stage> {
+        match &mut self.phase {
+            Phase::Dressing(_, stage) | Phase::Shown(stage) => Some(stage),
+            _ => None,
+        }
+    }
+
+    /// Drops the scene and whatever was being read for it. Gives whether a
+    /// scene was in place.
+    fn strike(&mut self, phase: Phase) -> bool {
+        let placed = self.stage().is_some();
+        self.phase = phase;
+        self.loading.clear();
+        self.stop.store(true, Ordering::Relaxed);
+        self.stop = Arc::default();
+        self.pace = Pace::default();
+        placed
+    }
+
+    /// Leaves the picture for the rest of the run.
+    fn give_up(&mut self, why: &str) -> bool {
+        info!("The login screen keeps its still picture: {why}");
+        self.given_up = true;
+        self.strike(Phase::Picture)
+    }
+}
+
+/// Whether the computer keeps up with the scene, judged once by how many of
+/// its frames came late, so one stall doesn't decide.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pace {
+    frames: u32,
+    late: u32,
+}
+
+impl Pace {
+    /// Counts a frame that took `seconds`, under the player's own `cap`.
+    fn frame(&mut self, seconds: f32, cap: Option<u32>) {
+        if self.frames >= UNJUDGED + JUDGED {
+            return;
+        }
+        self.frames += 1;
+        // A frame at the rate itself isn't late, nor one the player's own
+        // cap held back.
+        #[allow(clippy::cast_precision_loss, reason = "frame rates are small")]
+        let rate = cap.map_or(HELD_FPS, |cap| cap.min(HELD_FPS)).max(1) as f32;
+        if self.frames > UNJUDGED && seconds > 1.1 / rate {
+            self.late += 1;
+        }
+    }
+
+    /// Whether it keeps up; None before enough frames were seen.
+    const fn verdict(self) -> Option<bool> {
+        if self.frames < UNJUDGED + JUDGED {
+            None
+        } else {
+            Some(self.late * 2 <= JUDGED)
+        }
+    }
+}
+
+/// Who is shown running, and where it is tried first.
+#[derive(Clone, Debug)]
+struct Hunter {
+    look: Look,
+    gender: u32,
+    last: Option<(String, eq_client_core::WorldPosition)>,
+}
+
+impl From<LastPlayed> for Hunter {
+    fn from(played: LastPlayed) -> Self {
+        Self {
+            look: played.look,
+            gender: played.gender,
+            last: Some((played.zone, played.position)),
+        }
+    }
+}
+
+impl From<Stranger> for Hunter {
+    /// Nobody has played yet: someone unarmoured, with a plain weapon.
+    fn from(stranger: Stranger) -> Self {
+        let mut appearance = Appearance {
+            face: stranger.face,
+            ..Appearance::default()
+        };
+        appearance.materials[TextureSlot::Primary as usize] = stranger.weapon;
+        Self {
+            look: Look {
+                race: stranger.race,
+                appearance,
+            },
+            gender: stranger.gender,
+            last: None,
+        }
+    }
+}
+
+/// What a load reads from.
+#[derive(Clone)]
+struct Source {
+    directory: PathBuf,
+    packs: Vec<String>,
+    layout: eq_client_assets::ZoneLayout,
+    client: eq_client_assets::ui::InstalledClient,
+    /// This load's own, so nothing of them stays while the scene runs.
+    archives: CharacterArchives,
+    stages: Stages,
+    stop: Arc<AtomicBool>,
+}
+
+impl Source {
+    fn scene(&self) -> SceneSource<'_> {
+        SceneSource {
+            directory: &self.directory,
+            packs: &self.packs,
+            layout: self.layout,
+            archives: &self.archives,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    fn scale(&self, race: u32, gender: u32) -> f32 {
+        eq_client_world::drawn::Drawn::by(self.client, None, (race, gender, 0.0)).scale
+    }
+
+    /// Reads the scene in the first place that has it all and room to run.
+    fn load(&self, hunter: &Hunter, seed: u64) -> Result<Loaded, String> {
+        let mut why = "no place to run".to_owned();
+        let last = hunter.last.clone().map(|(zone, at)| (zone, Some(at)));
+        for (zone, at) in last
+            .into_iter()
+            .chain(places(seed).map(|zone| (zone, None)))
+        {
+            if self.stopped() {
+                return Err("no longer wanted".to_owned());
+            }
+            match self.place(hunter, &zone, at, seed) {
+                Ok(loaded) => return Ok(loaded),
+                Err(error) => {
+                    info!(zone, "No login scene here: {error}");
+                    why = error;
+                }
+            }
+        }
+        Err(why)
+    }
+
+    fn place(
+        &self,
+        hunter: &Hunter,
+        zone: &str,
+        at: Option<eq_client_core::WorldPosition>,
+        seed: u64,
+    ) -> Result<Loaded, String> {
+        let race = hunter.look.race;
+        let gender = u8::try_from(hunter.gender).unwrap_or(0);
+        let mut entry = zone::Entry::preview(zone, (race, gender), self.scene())?;
+        entry.scale = self.scale(race, hunter.gender);
+        if self.stopped() {
+            return Err("no longer wanted".to_owned());
+        }
+        let mut staged = self.stages.stage();
+        let mut cast = self
+            .cast(zone, seed, None, &mut staged)
+            .ok_or("no creature to run down")?;
+        cast.staged = None;
+        let height = entry.body.height * entry.scale;
+        let mut entry = entry.prepare(zone::Preparing::default(), staged);
+        if entry.character.is_none() {
+            return Err("the character can't be drawn".to_owned());
+        }
+        if !at.is_some_and(|at| entry.preview_place(at)) {
+            entry.stand(Spots::built_in().get(zone));
+        }
+        let start = entry.placed.translation - Vec3::Y * entry.body.feet_offset;
+        let size = Size {
+            hunter: height,
+            quarry: cast.height(),
+        };
+        let chase = entry
+            .collision
+            .0
+            .as_ref()
+            .and_then(|ground| Chase::new(ground, start, seed, size))
+            .ok_or("no room to run")?;
+        Ok(Loaded {
+            entry,
+            look: hunter.look,
+            chase,
+            cast,
+            zone: zone.to_owned(),
+        })
+    }
+
+    /// Reads a creature other than `last`, past those the installation has no
+    /// model, run or fall for.
+    fn cast(
+        &self,
+        zone: &str,
+        seed: u64,
+        last: Option<usize>,
+        staged: &mut Staged,
+    ) -> Option<Cast> {
+        let first = creature(seed, last);
+        (0..CREATURES.len())
+            .map(|step| (first + step) % CREATURES.len())
+            .filter(|index| Some(*index) != last)
+            .find_map(|index| {
+                if self.stopped() {
+                    return None;
+                }
+                let creature = CREATURES[index];
+                let model = eq_client_core::races::model(creature.race, creature.gender)?;
+                let asset = self
+                    .scene()
+                    .character(zone, model)
+                    .inspect_err(|error| debug!(creature.name, "Not in the login scene: {error}"))
+                    .ok()
+                    .filter(can_act)?;
+                Some(Cast {
+                    creature: index,
+                    model: character::prepare(asset, staged)?,
+                    scale: self.scale(creature.race, creature.gender),
+                    staged: None,
+                })
+            })
+    }
+}
+
+/// Whether a model has the clips the scene needs: a run or a walk, and a fall.
+fn can_act(asset: &CharacterAsset) -> bool {
+    ["L02", "L01"]
+        .iter()
+        .any(|clip| asset.clip_moves_body(clip))
+        && asset.clip_seconds("D05").is_some()
+}
+
+/// Some of the places the scene may be set in, in an order `seed` gives.
+fn places(seed: u64) -> impl Iterator<Item = String> {
+    let count = PLACES.len();
+    let first = usize::try_from(seed % count.max(1) as u64).unwrap_or(0);
+    (0..count.min(TRIES)).map(move |step| PLACES[(first + step) % count].to_owned())
+}
+
+/// A number no run repeats.
+fn seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::hash::RandomState::new().build_hasher().finish()
+}
+
+/// What says whom the scene shows, and where it is read from.
+#[derive(SystemParam)]
+pub(crate) struct Wanting<'w> {
+    settings: Res<'w, ViewerSettings>,
+    options: Option<Res<'w, OptionsState>>,
+    history: ResMut<'w, History>,
+}
+
+impl Wanting<'_> {
+    /// The character last played, and the options they play with, which
+    /// decide here too: no one has been chosen yet.
+    fn hunter(&mut self) -> (Option<LastPlayed>, eq_client_core::options::Options) {
+        let root = self.settings.0.settings_directory.as_ref();
+        let played = self.history.last_played(root);
+        let options = self
+            .options
+            .as_ref()
+            .map_or_else(Default::default, |options| {
+                options.of(played.as_ref().map(|played| &played.profile))
+            });
+        (played, options)
+    }
+}
+
+/// Notes whether one of the login screens is up that the scene can stand
+/// behind. A picture taken or a script run keeps the still picture, which is
+/// the same each time, unless the run asks for the scene.
+pub(crate) fn watch(
+    mut live: ResMut<LoginScene>,
+    (front, online, look): (Res<FrontEnd>, Res<OnlineState>, Res<LoginLook>),
+    settings: Res<ViewerSettings>,
+) {
+    let run = &settings.0;
+    let wanted = look.drawn(&front, &online)
+        && look.fits_scene()
+        && (run.login_scene || (run.screenshot.is_none() && run.script.is_none()));
+    if live.wanted != wanted {
+        live.wanted = wanted;
+    }
+}
+
+/// Reads the scene once the login screen has drawn, puts it in place, brings
+/// in each next creature, and strikes it all when the login screens go.
+pub(crate) fn run(
+    mut commands: Commands,
+    mut live: ResMut<LoginScene>,
+    (front, mut online): (Res<FrontEnd>, ResMut<OnlineState>),
+    mut wanting: Wanting,
+    mut scene: Scene,
+    ground: Option<Res<crate::Collision>>,
+    dressed: Query<&AnimatedCharacter>,
+) {
+    let live = &mut *live;
+    if !live.wanted {
+        if !matches!(live.phase, Phase::Away) && live.strike(Phase::Away) {
+            leave(&mut commands, &front, &mut online, &mut scene);
+        }
+        return;
+    }
+    if live.given_up {
+        return;
+    }
+    match &mut live.phase {
+        Phase::Away => live.phase = Phase::Opening(0),
+        Phase::Opening(frames) if *frames < FIRST_FRAMES => *frames += 1,
+        Phase::Opening(_) => start(live, &mut wanting, &scene),
+        Phase::Picture => (),
+        Phase::Loading => {
+            let job = live.job;
+            match live.loading.poll(Some(job)) {
+                None => (),
+                Some(Ok(loaded)) => {
+                    info!(
+                        zone = loaded.zone,
+                        creature = CREATURES[loaded.cast.creature].name,
+                        "Login scene"
+                    );
+                    let stage = raise(&mut commands, loaded, &mut online, &mut scene);
+                    live.phase = Phase::Dressing(0, Box::new(stage));
+                }
+                Some(Err(why)) => {
+                    live.give_up(&why);
+                }
+            }
+        }
+        Phase::Dressing(frames, stage) => {
+            *frames += 1;
+            let ready = dressed
+                .get(stage.hunter)
+                .is_ok_and(|hunter| hunter.dressed.is_some());
+            if ready || *frames >= DRESSING_FRAMES {
+                let Phase::Dressing(_, stage) = std::mem::take(&mut live.phase) else {
+                    unreachable!("the phase was just matched")
+                };
+                live.phase = Phase::Shown(stage);
+            }
+        }
+        Phase::Shown(_) if live.pace.verdict() == Some(false) => {
+            if live.give_up("this computer can't keep up with the scene") {
+                leave(&mut commands, &front, &mut online, &mut scene);
+            }
+        }
+        Phase::Shown(_) => {
+            if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref()) {
+                next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene);
+            }
+        }
+    }
+}
+
+/// Clears the scene away. In a world its admission has replaced it already,
+/// and what stands there now is the player's zone.
+fn leave(commands: &mut Commands, front: &FrontEnd, online: &mut OnlineState, scene: &mut Scene) {
+    if front.screen(online) != Screen::World {
+        scene.leave(commands, &mut online.regions);
+    }
+}
+
+fn source(
+    stop: Arc<AtomicBool>,
+    settings: &ViewerSettings,
+    layout: eq_client_assets::ZoneLayout,
+    stages: Stages,
+) -> Option<Source> {
+    Some(Source {
+        directory: settings.0.eq_directory.clone()?,
+        packs: settings.0.graphics_packs.clone(),
+        layout,
+        client: settings.0.installed_client,
+        archives: CharacterArchives::default(),
+        stages,
+        stop,
+    })
+}
+
+/// Starts reading the scene, unless the player turned it off.
+fn start(live: &mut LoginScene, wanting: &mut Wanting, scene: &Scene) {
+    let (played, options) = wanting.hunter();
+    let layout = zone::layout(&options.qol);
+    let source = source(
+        Arc::clone(&live.stop),
+        &wanting.settings,
+        layout,
+        scene.stages(),
+    );
+    let (true, Some(source)) = (options.qol.on(Fix::LiveLoginScene), source) else {
+        live.phase = Phase::Picture;
+        return;
+    };
+    let seed = seed();
+    let hunter = played.map_or_else(|| stranger(seed).into(), Hunter::from);
+    live.job += 1;
+    live.loading
+        .start(live.job, move || source.load(&hunter, seed));
+    live.phase = Phase::Loading;
+}
+
+/// Puts what was read in place, behind the picture.
+fn raise(
+    commands: &mut Commands,
+    loaded: Loaded,
+    online: &mut OnlineState,
+    scene: &mut Scene,
+) -> Stage {
+    let Loaded {
+        entry,
+        look,
+        chase,
+        cast,
+        zone,
+    } = loaded;
+    let hunter_feet = entry.body.feet_offset;
+    let hunter_height = entry.body.height * entry.scale;
+    let placed = entry.placed;
+    scene.leave(commands, &mut online.regions);
+    let hunter = scene.enter(commands, entry, &mut online.regions);
+    commands.entity(hunter).insert((look, Acting::default()));
+    let (quarry, quarry_feet) = spawn(commands, &cast, placed);
+    Stage {
+        chase,
+        hunter,
+        quarry,
+        feet: [hunter_feet, quarry_feet],
+        hunter_height,
+        creature: cast.creature,
+        zone,
+        over: false,
+        next: Background::default(),
+        ready: None,
+    }
+}
+
+/// Draws a creature, standing at `placed` until the chase says where it is.
+/// Gives it and how far under its root its soles hang.
+fn spawn(commands: &mut Commands, cast: &Cast, placed: Transform) -> (Entity, f32) {
+    let feet = eq_client_core::drawn_feet_offset(cast.scale);
+    let quarry = commands
+        .spawn((
+            SceneEntity,
+            Acting::default(),
+            Look {
+                race: CREATURES[cast.creature].race,
+                appearance: Appearance::default(),
+            },
+            placed.with_scale(Vec3::splat(cast.scale)),
+            Visibility::Inherited,
+        ))
+        .id();
+    character::spawn_prepared(commands, quarry, &cast.model, feet / cast.scale);
+    (quarry, feet)
+}
+
+/// Reads the next creature while this one runs, and brings it in once this
+/// one has lain long enough. Until it is read the character stands.
+fn next_creature(
+    commands: &mut Commands,
+    live: &mut LoginScene,
+    (settings, ground): (&ViewerSettings, &CollisionWorld),
+    scene: &mut Scene,
+) {
+    let (job, stop) = (live.job, Arc::clone(&live.stop));
+    let Some(stage) = live.stage() else {
+        return;
+    };
+    if stage.ready.is_none() {
+        if let Some(read) = stage.next.poll(Some(job)) {
+            stage.ready = read;
+        } else if !stage.next.pending(Some(job))
+            // The zone is read already, so which of its layouts doesn't matter.
+            && let Some(source) = source(stop, settings, default(), scene.stages())
+        {
+            let (zone, last, seed) = (stage.zone.clone(), stage.creature, seed());
+            stage.next.start(job, move || {
+                let mut staged = source.stages.stage();
+                let mut cast = source
+                    .cast(&zone, seed, Some(last), &mut staged)
+                    // Only this one can be drawn, so it comes again.
+                    .or_else(|| {
+                        staged = source.stages.stage();
+                        source.cast(&zone, seed, None, &mut staged)
+                    })?;
+                cast.staged = Some(staged);
+                Some(cast)
+            });
+        }
+    }
+    if !stage.over {
+        return;
+    }
+    let Some(mut cast) = stage.ready.take() else {
+        return;
+    };
+    stage.chase.next(
+        ground,
+        seed(),
+        Size {
+            hunter: stage.hunter_height,
+            quarry: cast.height(),
+        },
+    );
+    if let Some(staged) = cast.staged.take() {
+        scene.install(staged);
+    }
+    commands.entity(stage.quarry).despawn();
+    let (quarry, feet) = spawn(commands, &cast, Transform::default());
+    stage.quarry = quarry;
+    stage.feet[1] = feet;
+    stage.creature = cast.creature;
+    stage.over = false;
+}
+
+/// Moves the actors and the camera, after everything else that would place
+/// them, and judges once whether the computer keeps up.
+pub(crate) fn play(
+    mut commands: Commands,
+    mut live: ResMut<LoginScene>,
+    (time, clock): (Res<Time>, Res<Time<Real>>),
+    (options, ground): (Option<Res<OptionsState>>, Option<Res<crate::Collision>>),
+    (windows, cameras): (
+        Query<&Window, With<bevy::window::PrimaryWindow>>,
+        Query<Entity, With<crate::OrbitCamera>>,
+    ),
+    (mut actors, mut placed): (
+        Query<(&mut Acting, &AnimatedCharacter, Has<Corpse>)>,
+        Query<&mut Transform>,
+    ),
+    real: crate::real_clock::RealClock,
+) {
+    let live = &mut *live;
+    let shown = live.shown();
+    if shown
+        && windows
+            .single()
+            .is_ok_and(|window| window.physical_width() > 0)
+    {
+        let cap = options.and_then(|options| options.options.frame_cap());
+        live.pace.frame(clock.delta_secs(), cap);
+    }
+    let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref()) else {
+        return;
+    };
+    let Some(stage) = live.stage() else {
+        return;
+    };
+    // Behind the picture they wait at the start.
+    let step = if shown {
+        time.delta_secs().min(0.1)
+    } else {
+        0.0
+    };
+    let frame = stage.chase.step(step, ground);
+    stage.over = frame.over;
+    for (entity, actor, feet) in [
+        (stage.hunter, frame.hunter, stage.feet[0]),
+        (stage.quarry, frame.quarry, stage.feet[1]),
+    ] {
+        if let Ok(mut transform) = placed.get_mut(entity) {
+            transform.translation = actor.feet + Vec3::Y * feet;
+            transform.rotation = Quat::from_rotation_y(actor.yaw);
+        }
+        let Ok((mut acting, character, fallen)) = actors.get_mut(entity) else {
+            continue;
+        };
+        if let Some(motion) = motion(actor, character) {
+            acting.motion = Some(motion);
+        }
+        if actor.act == Act::Dead && !fallen {
+            commands.entity(entity).insert(Corpse {
+                fell: Some(real.now()),
+                ..default()
+            });
+        }
+    }
+    if let Ok(camera) = cameras.single()
+        && let Ok(mut transform) = placed.get_mut(camera)
+    {
+        *transform = Transform::from_translation(frame.eye).looking_at(frame.look_at, Vec3::Y);
+    }
+}
+
+/// What an actor's body plays for what it does, if anything besides moving.
+fn motion(actor: Actor, character: &AnimatedCharacter) -> Option<Motion> {
+    let (action, count) = match actor.act {
+        Act::Strikes { count } if character.held[0].is_some() => (ONE_HAND_SWING, count),
+        Act::Strikes { count } => (BARE_HAND_SWING, count),
+        Act::Struck { count } => (STRUCK, count),
+        Act::Moves | Act::Dead => return None,
+    };
+    Some(Motion {
+        action,
+        speed: 1.0,
+        count: count.into(),
+    })
+}

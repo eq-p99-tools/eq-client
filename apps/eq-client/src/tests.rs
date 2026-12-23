@@ -703,3 +703,22 @@ fn startup_restores_pack_orders_before_reading_overlapping_layers_and_textures()
     );
     inspect(&[], &["Two", "One"], 72);
 }
+
+#[test]
+fn the_login_scene_demo_opens_the_login_screen_without_a_server() {
+    let demo = "--demo-login-scene";
+    let script = Program::parse("wait(1)", Path::new(".")).unwrap();
+    let picture = ["eq-client", "--screenshot", "login.png"];
+    let args = Arguments::try_parse_from(picture.into_iter().chain([demo])).unwrap();
+    assert_eq!(mode(&args, None), Ok(Mode::Login));
+    assert_eq!(mode(&args, Some(&script)), Ok(Mode::Login));
+    // Without it such a run still opens the offline viewer.
+    let args = Arguments::try_parse_from(picture).unwrap();
+    assert_eq!(mode(&args, None), Ok(Mode::Offline));
+    for other in ["--online", "--offline", "--demo-player", "--demo-weather"] {
+        assert!(
+            Arguments::try_parse_from(["eq-client", demo, other]).is_err(),
+            "{other}"
+        );
+    }
+}

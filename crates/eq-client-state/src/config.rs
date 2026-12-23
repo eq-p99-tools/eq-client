@@ -49,6 +49,9 @@ pub struct ViewerConfig {
     pub projection: ProjectionStyle,
     /// Optional PNG destination captured after the scene has settled.
     pub screenshot: Option<PathBuf>,
+    /// Show the live login scene in a run that takes a screenshot or plays a
+    /// script, which otherwise keeps the still picture.
+    pub login_scene: bool,
     /// Seconds to wait after the scene is ready before capturing.
     pub screenshot_after: Option<f32>,
     /// Optional initial position in EQ world coordinates.

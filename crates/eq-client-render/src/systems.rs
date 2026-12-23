@@ -110,7 +110,8 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<character_create::Editor>()
         .init_resource::<confirm::Asked>()
         .init_resource::<login::FrontEnd>()
-        .init_resource::<login::LoginLook>();
+        .init_resource::<login::LoginLook>()
+        .init_resource::<crate::login_scene::LoginScene>();
     // A feature that registers itself keeps its own state beside its systems.
     for state in FEATURE_STATE {
         state(app);
@@ -282,6 +283,9 @@ pub(super) fn schedule(app: &mut App) {
                 ground::reconcile,
                 projectiles::update,
                 hud::spell_visibility,
+                // Before the character list's own scene, which may replace it.
+                crate::login_scene::watch,
+                crate::login_scene::run,
                 select_preview::show,
                 select_preview::turn,
             )
@@ -603,6 +607,7 @@ pub(super) fn schedule(app: &mut App) {
                 outbox::veil,
                 outbox::grey_out,
                 select_preview::veil.after(tooltip::show),
+                crate::login_scene::play,
                 outfit::dress,
                 eq_client_world::actor_light::update,
                 character::animate,

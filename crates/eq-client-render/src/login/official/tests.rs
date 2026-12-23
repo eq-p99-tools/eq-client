@@ -524,3 +524,145 @@ fn the_picker_moves_inside_the_screen_in_a_window_too_short_for_it_above() {
     assert_eq!(top(&mut app), px(-37.0));
     assert_eq!(count::<LoginRoot>(&mut app), 1);
 }
+
+/// The test set, with its login screen on a made-up picture laid out as the
+/// original's, cut in six as the original's is, and a line of words on the
+/// half the form is not on.
+fn pictured(name: &str) -> PathBuf {
+    let install = installation(name, &WHOLE);
+    let skin = install.join("uifiles").join("default");
+    let mut pieces = PIECES.replace("</XML>", "");
+    let mut names = String::new();
+    for (number, ([x, y, width, height], tile)) in panel::testing::tiles(&panel::testing::picture())
+        .into_iter()
+        .enumerate()
+    {
+        tile.save(skin.join(format!("tile{number}.tga"))).unwrap();
+        write!(
+            pieces,
+            "<Ui2DAnimation item=\"A_Tile{number}\"><Frames><Texture>tile{number}.tga</Texture>\
+             <Location><X>0</X><Y>0</Y></Location><Size><CX>{width}</CX><CY>{height}</CY></Size>\
+             </Frames></Ui2DAnimation><StaticAnimation item=\"Tile{number}\">\
+             <Location><X>{x}</X><Y>{y}</Y></Location><Size><CX>{width}</CX><CY>{height}</CY>\
+             </Size><Animation>A_Tile{number}</Animation></StaticAnimation>"
+        )
+        .unwrap();
+        write!(names, "<Pieces>Tile{number}</Pieces>").unwrap();
+    }
+    pieces.push_str(
+        "<Label item=\"Mark\"><Location><X>25</X><Y>400</Y></Location>\
+         <Size><CX>200</CX><CY>32</CY></Size><Text>Skin trademark words</Text></Label></XML>",
+    );
+    let backdrop = "<Pieces>Backdrop</Pieces>";
+    let login = connect()
+        .replace("<X>40</X>", "<X>325</X>")
+        .replace(backdrop, &format!("{names}<Pieces>Mark</Pieces>"));
+    let list = server_select().replace(backdrop, &names);
+    for (file, text) in [
+        ("EQLSUI_Pieces.xml", pieces),
+        (LOGIN.0, login),
+        (WORLDS.0, list),
+    ] {
+        std::fs::write(skin.join(file), text).unwrap();
+    }
+    install
+}
+
+fn show_scene(app: &mut App, shown: bool) {
+    app.insert_resource(LoginScene::for_tests(shown));
+    app.update();
+}
+
+/// The colour behind the screen with this root.
+fn behind<T: Component>(app: &mut App) -> Color {
+    app.world_mut()
+        .query_filtered::<&BackgroundColor, With<T>>()
+        .single(app.world())
+        .unwrap()
+        .0
+}
+
+/// How many pictures are drawn at this size.
+fn pictures(app: &mut App, width: f32, height: f32) -> usize {
+    app.world_mut()
+        .query_filtered::<&Node, With<ImageNode>>()
+        .iter(app.world())
+        .filter(|node| (node.width, node.height) == (px(width), px(height)))
+        .count()
+}
+
+#[test]
+fn over_the_scene_the_cut_form_keeps_what_is_typed_and_every_control() {
+    let install = pictured("scene");
+    let (mut app, heard) = launch(&install, vec![server("Example", "remembered")]);
+    std::fs::remove_dir_all(&install).unwrap();
+    assert!(app.world().resource::<LoginLook>().fits_scene());
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+    type_text(&mut app, "sec");
+    show_scene(&mut app, true);
+    // One picture of the form stands for the skin's six.
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+    assert_eq!(pictures(&mut app, 378.0, 480.0), 1);
+    type_text(&mut app, "ret");
+    let words = shown(&mut app);
+    for expected in [
+        "Skin account words",
+        "Skin trademark words",
+        "Skin LOGIN_Connect",
+        "Login server",
+        "Example",
+        "remembered",
+        "******_",
+    ] {
+        let times = words.iter().filter(|text| *text == expected).count();
+        assert_eq!(times, 1, "{expected}");
+    }
+    // The scene goes and comes back without a word lost.
+    show_scene(&mut app, false);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+    assert!(shown(&mut app).iter().any(|text| text == "******_"));
+    show_scene(&mut app, true);
+    press(&mut app, &form::Action::Connect);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "remembered".to_owned(), "secret".to_owned())]
+    );
+    // The list of worlds draws in the middle, with the scene round it.
+    list(&mut app);
+    assert_eq!(behind::<WorldsRoot>(&mut app), Color::NONE);
+    assert_eq!(pictures(&mut app, 640.0, 480.0), 1);
+    show_scene(&mut app, false);
+    assert_eq!(behind::<WorldsRoot>(&mut app), Color::BLACK);
+    assert_eq!(pictures(&mut app, 640.0, 480.0), 0);
+}
+
+#[test]
+fn a_skin_whose_picture_cannot_be_cut_keeps_its_screen_and_the_scene_away() {
+    let install = installation("uncut", &WHOLE);
+    let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
+    std::fs::remove_dir_all(&install).unwrap();
+    assert!(!app.world().resource::<LoginLook>().fits_scene());
+    // Even were the scene up, the screen shows whole, on black.
+    show_scene(&mut app, true);
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+}
+
+#[test]
+fn the_clients_own_login_window_stands_at_the_right_over_the_scene() {
+    let install = installation("own", &[]);
+    let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
+    std::fs::remove_dir_all(&install).unwrap();
+    assert!(app.world().resource::<LoginLook>().fits_scene());
+    let side = |app: &mut App| {
+        let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
+        roots.single(app.world()).unwrap().justify_content
+    };
+    assert_eq!(side(&mut app), JustifyContent::Center);
+    show_scene(&mut app, true);
+    assert_eq!(side(&mut app), JustifyContent::FlexEnd);
+    assert_eq!(behind::<form::Root>(&mut app), Color::NONE);
+}
