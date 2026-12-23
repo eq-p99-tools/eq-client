@@ -119,6 +119,15 @@ fn a_stride_past_a_leg_goes_up_the_edge_the_way_climbs_next_and_off_no_drop() {
         let advances = route.can_advance_facing(&world(beyond), feet, toward, 0.);
         assert_eq!(advances, goes, "{next:?}, {beyond}");
     }
+    // Where the way turns at the leg's end the stride ends there too, whatever
+    // lies past it: a drop the way goes down, or a wall.
+    let route = planned(Vec3::Z * 10., &[(toward, None), (Vec3::Z * 10., None)]);
+    for beyond in [-6., 3.5] {
+        assert!(
+            route.can_advance_facing(&world(beyond), feet, toward, 0.),
+            "{beyond}"
+        );
+    }
 }
 
 #[test]

@@ -101,6 +101,34 @@ fn a_spot_in_a_hollow_trunk_is_no_swimmer_s_either_but_the_place_beside_it() {
 }
 
 #[test]
+fn a_deck_that_only_a_pad_across_the_water_leads_to_is_a_swimmers_to_walk_to() {
+    let deck = Vec3::new(90.0, 3.2, 0.0);
+    let (low, high) = ([80.0, 3.2, -10.0], [100.0, 3.2, 10.0]);
+    let (left, right) = ([80.0, 3.2, 10.0], [100.0, 3.2, -10.0]);
+    let (world, mesh) = lake_with(&[[low, left, high], [low, high, right]]);
+    let landing = Vec3::new(82.0, 6.2, 0.0);
+    let pad = world.pad_link(Vec3::new(50.0, 0.0, 0.0), landing, 3.0);
+    let ways = Ways {
+        pads: vec![pad.unwrap()].into(),
+        ..Ways::default()
+    };
+    let swimmer = Some((&world, HEIGHT));
+    let near = Vec3::new(-50.0, 0.0, 0.0);
+    for from in [near, near.with_x(50.0)] {
+        let place = same_floor(&mesh, from, deck, &ways, swimmer).unwrap();
+        assert!(place.distance(deck) < 0.5, "from {from}: {place}");
+        let none = same_floor(&mesh, from, deck, &Ways::default(), swimmer).unwrap();
+        assert!(none.distance(deck) > 5.0, "from {from}: {none}");
+    }
+    // Nor does it take floor underfoot, as for who is afloat.
+    let (on, _) = mesh.locate(deck).unwrap();
+    for (ways, opens) in [(ways, true), (Ways::default(), false)] {
+        let joins = mesh.joins(&world, HEIGHT, &ways.pads, &ways.lifts);
+        assert_eq!(mesh.opens_to(on, &[], || &joins, &world, HEIGHT), opens);
+    }
+}
+
+#[test]
 fn a_zone_line_under_water_is_swum_to_at_its_highest() {
     let (world, mesh) = lake();
     let line = ZoneLine::Reference(3);

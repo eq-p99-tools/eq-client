@@ -477,11 +477,24 @@ fn box_span(from: Vec3, to: Vec3, low: Vec3, high: Vec3) -> Option<Range<f64>> {
 
 #[cfg(test)]
 impl Liquids for Boxes {
+    fn body_region(&self, origin: Vec3) -> Option<u8> {
+        // The program's kind of ordinary water, or dry.
+        Some(if self.liquid_at(origin).is_some() {
+            5
+        } else {
+            0
+        })
+    }
+
     fn liquid_at(&self, point: Vec3) -> Option<Liquid> {
         self.0
             .iter()
             .find(|(low, high, _)| point.cmpge(*low).all() && point.cmple(*high).all())
             .map(|(_, _, liquid)| *liquid)
+    }
+
+    fn segment_known(&self, from: Vec3, to: Vec3) -> bool {
+        from.is_finite() && to.is_finite()
     }
 
     fn passes_through(&self, from: Vec3, to: Vec3, liquid: Liquid) -> bool {

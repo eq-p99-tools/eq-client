@@ -1595,8 +1595,11 @@ impl Route {
         if stride.distance(along * STRIDE_PROBE) > path::LANDING {
             return false;
         }
-        // The stride to a ladder's foot ends there.
-        let reach = if self.crossings.get(1) == Some(&Some(Passage::Ladder)) {
+        // One that ends at the leg's own end, as at the edge the way drops off
+        // or at a ladder's foot, needs no room past it.
+        let ends = self.crossings.get(1) == Some(&Some(Passage::Ladder))
+            || self.stride_end(world, feet, toward, None).is_some();
+        let reach = if ends {
             flat(leg).min(STRIDE_PROBE)
         } else {
             STRIDE_PROBE

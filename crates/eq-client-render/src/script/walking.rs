@@ -606,13 +606,16 @@ fn same_floor(
     });
     // Whether one who swims comes onto the polygon, by its island.
     let known = std::cell::RefCell::new(std::collections::HashMap::new());
+    let joins = std::cell::OnceCell::<Vec<(u32, u32)>>::new();
     let swum = |polygon| {
         water.is_some_and(|(world, height)| {
             let reached = carried.as_deref().unwrap_or_default();
+            let joins =
+                || &**joins.get_or_init(|| mesh.joins(world, height, &ways.pads, &ways.lifts));
             let mut known = known.borrow_mut();
             *known
                 .entry(mesh.island_of(polygon))
-                .or_insert_with(|| mesh.opens_to(polygon, reached, world, height))
+                .or_insert_with(|| mesh.opens_to(polygon, reached, joins, world, height))
         })
     };
     let there = dry

@@ -14,15 +14,7 @@ impl NavMesh {
     /// by `lifts`, its own first. No door or drop is counted.
     #[must_use]
     pub fn islands_carried(&self, from: u32, pads: &[PadLink], lifts: &Lifts) -> Vec<u32> {
-        let ways: Vec<_> = pads
-            .iter()
-            .map(|pad| (pad.entrance, pad.landing))
-            .chain(lifts.rides().map(|lift| (lift.wait, lift.leave)))
-            .filter_map(|(start, end)| {
-                let island = |at| self.locate(at).map(|(polygon, _)| self.island_of(polygon));
-                Some((island(start)?, island(end)?))
-            })
-            .collect();
+        let ways = self.carries(pads, lifts);
         let mut reached = vec![self.island_of(from)];
         let mut next = 0;
         while let Some(&at) = reached.get(next) {
@@ -36,19 +28,68 @@ impl NavMesh {
         reached
     }
 
+    /// The islands that `pads` and `lifts` lead from and to.
+    fn carries(&self, pads: &[PadLink], lifts: &Lifts) -> Vec<(u32, u32)> {
+        let island = |at| self.locate(at).map(|(polygon, _)| self.island_of(polygon));
+        pads.iter()
+            .map(|pad| (pad.entrance, pad.landing))
+            .chain(lifts.rides().map(|lift| (lift.wait, lift.leave)))
+            .filter_map(|(start, end)| Some((island(start)?, island(end)?)))
+            .collect()
+    }
+
+    /// The islands that anything but a floor or a ledge leads from and to: the
+    /// doors of `world`, for somebody `height` tall, `pads` and `lifts`. Every
+    /// door is walked through, so this takes long where there are many.
+    #[must_use]
+    pub fn joins(
+        &self,
+        world: &CollisionWorld,
+        height: f32,
+        pads: &[PadLink],
+        lifts: &Lifts,
+    ) -> Vec<(u32, u32)> {
+        let doors: Vec<u8> = world.door_bounds().iter().map(|door| door.0).collect();
+        let mut joins = self.carries(pads, lifts);
+        joins.extend(
+            super::doors::links(self, world, &doors, height)
+                .iter()
+                .map(|link| (self.island_of(link.from), self.island_of(link.to))),
+        );
+        joins
+    }
+
     /// Whether anybody can come onto polygon `on` from the `reached` islands or
-    /// out of the water of `world`: over ledges, through its doors, or where a
+    /// out of the water of `world`: over ledges, by the zone's `joins` (see
+    /// [`joins`](Self::joins), asked for only if ledges don't do), or where a
     /// swimmer `height` tall gets out. The floor in a hollow trunk is closed to
     /// all. One too large to look all round counts as open.
     #[must_use]
-    pub fn opens_to(&self, on: u32, reached: &[u32], world: &CollisionWorld, height: f32) -> bool {
+    pub fn opens_to<'a>(
+        &self,
+        on: u32,
+        reached: &[u32],
+        joins: impl FnOnce() -> &'a [(u32, u32)],
+        world: &CollisionWorld,
+        height: f32,
+    ) -> bool {
         const LARGE: usize = 400;
-        let doors: Vec<u8> = world.door_bounds().iter().map(|door| door.0).collect();
-        let doors: Vec<_> = super::doors::links(self, world, &doors, height)
-            .iter()
-            .map(|link| (self.island_of(link.from), self.island_of(link.to)))
-            .collect();
-        // Every island that leads there.
+        let open = |from: &[u32]| {
+            let round = || {
+                let all = self.outline.iter();
+                all.filter(|edge| from.contains(&self.island_of(edge.polygon)))
+            };
+            from.iter().any(|island| reached.contains(island))
+                || world.liquids.is_some()
+                    && (round().nth(LARGE).is_some()
+                        || round().any(|edge| super::water::comes_out(self, world, height, edge)))
+        };
+        open(&self.leading_to(on, &[])) || open(&self.leading_to(on, joins()))
+    }
+
+    /// The islands that lead to polygon `on` over ledges and by `joins`, its own
+    /// first.
+    fn leading_to(&self, on: u32, joins: &[(u32, u32)]) -> Vec<u32> {
         let mut from = vec![self.island_of(on)];
         let mut next = 0;
         while let Some(&at) = from.get(next) {
@@ -57,23 +98,14 @@ impl NavMesh {
             let ways = over
                 .filter(|(_, ways)| ways.iter().any(|way| way.0 == at))
                 .map(|(start, _)| start)
-                .chain(doors.iter().filter(|door| door.1 == at).map(|door| door.0));
+                .chain(joins.iter().filter(|join| join.1 == at).map(|join| join.0));
             for start in ways {
                 if !from.contains(&start) {
                     from.push(start);
                 }
             }
         }
-        if from.iter().any(|island| reached.contains(island)) {
-            return true;
-        }
-        let round = || {
-            let all = self.outline.iter();
-            all.filter(|edge| from.contains(&self.island_of(edge.polygon)))
-        };
-        world.liquids.is_some()
-            && (round().nth(LARGE).is_some()
-                || round().any(|edge| super::water::comes_out(self, world, height, edge)))
+        from
     }
 }
 
