@@ -118,9 +118,9 @@ impl Saved {
             }
             size = Some(self.size);
             if let Some(corner) = self.corner {
-                let offset = corner.saturating_sub(monitor.physical_position);
-                let room = (monitor.physical_size() - self.size).as_ivec2();
-                let border = IVec2::splat(BORDER);
+                let offset = corner.as_i64vec2() - monitor.physical_position.as_i64vec2();
+                let room = (monitor.physical_size() - self.size).as_i64vec2();
+                let border = IVec2::splat(BORDER).as_i64vec2();
                 if offset.cmpge(-border).all() && offset.cmple(room + border).all() {
                     window.position = WindowPosition::At(corner);
                     break;
