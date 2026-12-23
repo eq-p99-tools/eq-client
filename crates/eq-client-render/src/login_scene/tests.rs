@@ -138,6 +138,7 @@ fn login() -> App {
     // The stores drop what nothing holds any more, as the client's do.
     app.add_plugins((bevy::app::TaskPoolPlugin::default(), AssetPlugin::default()))
         .init_asset::<Image>()
+        .init_resource::<StagedSky>()
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
         .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -153,6 +154,7 @@ fn login() -> App {
             view: default(),
             look: 0.0,
         },
+        Projection::default(),
         Transform::default(),
     ));
     app.world_mut().resource_mut::<LoginScene>().wanted = true;
@@ -314,11 +316,14 @@ fn each_next_creature_takes_the_last_ones_place() {
 #[test]
 fn it_goes_with_the_login_screens_and_comes_back_with_them() {
     let mut app = shown();
+    let sky = |app: &App| app.world().resource::<StagedSky>().0;
+    assert_eq!(sky(&app), Some(SKY));
     // On to a character list, whose own scene follows.
     app.insert_resource(logins::past_login());
     app.world_mut().resource_mut::<LoginScene>().wanted = false;
     frame(&mut app, 0.01);
     assert!(matches!(live(&app).phase, Phase::Away));
+    assert_eq!(sky(&app), None);
     assert_eq!(
         (count::<Acting>(&mut app), count::<SceneEntity>(&mut app)),
         (0, 0)

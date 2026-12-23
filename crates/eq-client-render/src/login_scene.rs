@@ -11,7 +11,7 @@
 use crate::{
     background::Background,
     character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
-    login::{FrontEnd, LoginLook, Screen},
+    login::{self, FrontEnd, Screen},
     online::OnlineState,
     options::OptionsState,
     select_preview::{History, LastPlayed, Look},
@@ -22,9 +22,11 @@ use eq_client_assets::{
     characters::{CharacterArchives, CharacterAsset},
     items::{ActorItems, ItemModels},
 };
+use eq_client_core::clock::{Fog, ZoneSky};
 use eq_client_core::{
     login_chase::{
-        Act, Actor, CREATURES, Chase, PLACES, Size, Stranger, creature, stranger, weapons_from,
+        Act, Actor, CREATURES, Chase, Clear, PLACES, Size, Stranger, creature, stranger,
+        weapons_from,
     },
     movement::CollisionWorld,
     outfit::{Appearance, TextureSlot},
@@ -34,6 +36,7 @@ use eq_client_core::{
 };
 use eq_client_state::ViewerSettings;
 use eq_client_world::{
+    daylight::StagedSky,
     scene::SceneEntity,
     staged::{Staged, Stages},
     zone::SceneSource,
@@ -65,6 +68,21 @@ const HELD_FPS: u32 = 30;
 const UNJUDGED: u32 = 30;
 /// Frames the rate is judged by.
 const JUDGED: u32 = 90;
+
+/// The scene's sky: an open zone's by day, with the haze its far hills fade
+/// in, before the camera's far plane.
+const SKY: ZoneSky = {
+    let haze = Fog {
+        color: [0; 3],
+        near: 350.0,
+        far: 1150.0,
+    };
+    ZoneSky {
+        sky: 1,
+        time_type: 1,
+        fog: [haze; 4],
+    }
+};
 
 /// The servers' animation numbers for what the actors do.
 const ONE_HAND_SWING: u16 = 5;
@@ -483,12 +501,11 @@ impl Wanting<'_> {
 /// the same each time, unless the run asks for the scene.
 pub(crate) fn watch(
     mut live: ResMut<LoginScene>,
-    (front, online, look): (Res<FrontEnd>, Res<OnlineState>, Res<LoginLook>),
+    (front, online): (Res<FrontEnd>, Res<OnlineState>),
     settings: Res<ViewerSettings>,
 ) {
     let run = &settings.0;
-    let wanted = look.drawn(&front, &online)
-        && look.fits_scene()
+    let wanted = login::up(&front, &online)
         && (run.login_scene || (run.screenshot.is_none() && run.script.is_none()));
     if live.wanted != wanted {
         live.wanted = wanted;
@@ -729,9 +746,25 @@ fn next_creature(
 #[derive(SystemParam)]
 pub(crate) struct Drawn<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
-    cameras: Query<'w, 's, Entity, With<crate::OrbitCamera>>,
+    cameras: Query<'w, 's, (Entity, &'static Projection), With<crate::OrbitCamera>>,
+    scale: Option<Res<'w, UiScale>>,
+    sky: Option<ResMut<'w, StagedSky>>,
     actors: Query<'w, 's, (&'static mut Acting, &'static AnimatedCharacter, Has<Corpse>)>,
     placed: Query<'w, 's, &'static mut Transform>,
+}
+
+impl Drawn<'_, '_> {
+    /// The part of the window the login form leaves clear.
+    fn clear(&self) -> Option<Clear> {
+        let window = self.windows.single().ok()?;
+        let (_, Projection::Perspective(view)) = self.cameras.single().ok()? else {
+            return None;
+        };
+        let scale = self.scale.as_ref().map_or(1.0, |scale| scale.0);
+        let (width, height) = (window.width(), window.height());
+        let right = login::free_share((width / scale, height / scale));
+        (width > 0.0 && height > 0.0).then(|| Clear::left_of(right, width / height, view.fov))
+    }
 }
 
 /// Moves the actors and the camera, after everything else that would place
@@ -746,6 +779,10 @@ pub(crate) fn play(
 ) {
     let live = &mut *live;
     let shown = live.shown();
+    if let Some(sky) = drawn.sky.as_mut() {
+        let over = StagedSky(live.stage().map(|_| SKY));
+        sky.set_if_neq(over);
+    }
     if shown
         && drawn
             .windows
@@ -761,6 +798,9 @@ pub(crate) fn play(
     let Some(stage) = live.stage() else {
         return;
     };
+    if let Some(clear) = drawn.clear() {
+        stage.chase.draw_in(clear, ground);
+    }
     // Behind the picture they wait at the start.
     let step = if shown {
         time.delta_secs().min(0.1)
@@ -790,7 +830,7 @@ pub(crate) fn play(
             });
         }
     }
-    if let Ok(camera) = drawn.cameras.single()
+    if let Ok((camera, _)) = drawn.cameras.single()
         && let Ok(mut transform) = drawn.placed.get_mut(camera)
     {
         *transform = Transform::from_translation(frame.eye).looking_at(frame.look_at, Vec3::Y);

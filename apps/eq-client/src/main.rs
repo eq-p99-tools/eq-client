@@ -576,7 +576,8 @@ fn mode(arguments: &Arguments, script: Option<&Program>) -> Result<Mode, &'stati
 
 /// The preset a run begins on: the one named, else the first of the type
 /// the environment names (P99 for `--online`, as before presets), else the
-/// one last played, else the first.
+/// one last played, else the first of P99's, where a new player starts, else
+/// the first.
 fn launch_preset(
     presets: &mut presets::Presets,
     name: Option<&str>,
@@ -609,6 +610,12 @@ fn launch_preset(
         .last
         .as_deref()
         .and_then(|last| presets.find(last))
+        .or_else(|| {
+            presets
+                .list
+                .iter()
+                .position(|preset| preset.protocol == ServerProtocol::Project1999)
+        })
         .unwrap_or(0))
 }
 
@@ -1098,10 +1105,16 @@ fn start_point(
     let given = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().to_owned();
     let launch = logins::Launch {
         preset,
+        named: arguments.preset.is_some()
+            || environment.protocol.is_some()
+            || environment.host.is_some(),
         endpoint: environment,
         server: given(&arguments.server),
         character: given(&arguments.character),
     };
+    if mode == Mode::Online && (arguments.script.is_some() || arguments.script_control.is_some()) {
+        launch.takes_script(&presets, preset)?;
+    }
     Ok((presets, launch))
 }
 

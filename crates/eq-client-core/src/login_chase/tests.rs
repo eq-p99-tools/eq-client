@@ -257,36 +257,123 @@ fn any_frame_time_is_followed_and_a_seed_gives_one_chase() {
     assert_ne!(play(4), play(5));
 }
 
+/// Where each of the two is seen, across and up from the middle of the
+/// picture, in the picture's own half widths and heights, feet and head.
+fn drawn(frame: &Frame, wide: f32) -> [Vec3; 4] {
+    let high = (22.5_f32).to_radians().tan();
+    let ahead = (frame.look_at - frame.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let place = |point: Vec3| {
+        let way = point - frame.eye;
+        let deep = way.dot(ahead);
+        let across = way.dot(right) / deep / (high * wide);
+        Vec3::new(across, way.dot(up) / deep / high, deep)
+    };
+    let (hunter, quarry) = (frame.hunter.feet, frame.quarry.feet);
+    [
+        place(hunter),
+        place(hunter + Vec3::Y * PEOPLE.hunter),
+        place(quarry),
+        place(quarry + Vec3::Y * PEOPLE.quarry),
+    ]
+}
+
 #[test]
-fn both_are_seen_left_of_the_form() {
+fn both_are_seen_whole_left_of_the_form_in_every_window() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let slope = world(floor(300.0, |x, _| x * 0.4));
+    // Each window's shape, and the share of it the form leaves clear.
+    for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
+        for ground in [&ground, &slope] {
+            let mut chase = Chase::new(ground, Vec3::ZERO, 2, PEOPLE).unwrap();
+            chase.draw_in(
+                Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4),
+                ground,
+            );
+            let (mut frames, mut seen) = (0_u16, 0_u16);
+            for turn in 0..4500 {
+                let frame = chase.step(FRAME, ground);
+                if frame.over {
+                    chase.next(ground, turn, PEOPLE);
+                }
+                // A creature not yet reached is out of view.
+                if frame.hunter.feet.distance(frame.quarry.feet) > 26.0 {
+                    continue;
+                }
+                frames += 1;
+                let whole = drawn(&frame, wide).iter().all(|at| {
+                    at.z > 0.0 && (-1.0..2.0 * free - 1.0).contains(&at.x) && at.y.abs() < 1.0
+                });
+                seen += u16::from(whole);
+            }
+            assert!(
+                f32::from(seen) > 0.93 * f32::from(frames),
+                "{wide}: {seen} of {frames}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_window_of_another_shape_moves_the_camera_at_once() {
     let ground = world(floor(300.0, |_, _| 0.0));
     let mut chase = Chase::new(&ground, Vec3::ZERO, 2, PEOPLE).unwrap();
-    let half = (22.5_f32).to_radians().tan() * 16.0 / 9.0;
-    let (mut frames, mut seen) = (0_u16, 0_u16);
-    for turn in 0..9000 {
-        let frame = chase.step(FRAME, &ground);
-        if frame.over {
-            chase.next(&ground, turn, PEOPLE);
+    let before = chase.step(0.0, &ground);
+    let narrow = Clear::left_of(0.5, 4.0 / 3.0, std::f32::consts::FRAC_PI_4);
+    chase.draw_in(narrow, &ground);
+    let after = chase.step(0.0, &ground);
+    assert!(after.eye.distance(after.hunter.feet) > before.eye.distance(before.hunter.feet));
+    chase.draw_in(narrow, &ground);
+    assert_eq!(chase.step(0.0, &ground), after);
+}
+
+#[test]
+fn hills_and_trunks_seldom_hide_the_chase_and_the_camera_is_never_in_the_ground() {
+    // Rolling hills, twenty high, in squares of ten, with trunks about.
+    let top = |x: f32, z: f32| 10.0 * ((x / 25.0).sin() + (z / 31.0).cos());
+    let mut triangles = Vec::new();
+    for square in 0..3600_u16 {
+        let (x, z) = (
+            f32::from(square % 60) * 10.0 - 300.0,
+            f32::from(square / 60) * 10.0 - 300.0,
+        );
+        let corner = |x: f32, z: f32| [x, top(x, z), z];
+        let near = [corner(x, z), corner(x, z + 10.0)];
+        let far = [corner(x + 10.0, z), corner(x + 10.0, z + 10.0)];
+        triangles.extend([[near[0], near[1], far[1]], [near[0], far[1], far[0]]]);
+        if square % 37 == 0 {
+            triangles.extend(wall([x + 3.5, z + 5.0], [x + 6.5, z + 5.0], 60.0));
+            triangles.extend(wall([x + 5.0, z + 3.5], [x + 5.0, z + 6.5], 60.0));
         }
-        // A creature not yet reached is out of view.
-        if frame.hunter.feet.distance(frame.quarry.feet) > 26.0 {
-            continue;
-        }
-        frames += 1;
-        let ahead = (frame.look_at - frame.eye).normalize();
-        let right = ahead.cross(Vec3::Y).normalize();
-        let across = |actor: Actor| {
-            let way = actor.feet - frame.eye;
-            way.dot(right) / way.dot(ahead) / half
-        };
-        let (hunter, quarry) = (across(frame.hunter), across(frame.quarry));
-        assert!(f32::midpoint(hunter, quarry) < 0.25, "{hunter} {quarry}");
-        seen += u16::from([hunter, quarry].iter().all(|x| (-0.97..0.56).contains(x)));
     }
-    assert!(
-        f32::from(seen) > 0.97 * f32::from(frames),
-        "{seen} of {frames}"
-    );
+    let ground = world(triangles);
+    let (mut frames, mut hidden, mut looming) = (0_u16, 0_u16, 0_u16);
+    for seed in 0..4 {
+        let start = Vec3::new(1.0, top(1.0, 1.0), 1.0);
+        let mut chase = Chase::new(&ground, start, seed, PEOPLE).unwrap();
+        for turn in 0..3600 {
+            let frame = chase.step(FRAME, &ground);
+            if frame.over {
+                chase.next(&ground, turn, PEOPLE);
+            }
+            let under = ground.ground(frame.eye, 60.0, 0.0);
+            assert!(under.is_none(), "{:?} under {under:?}", frame.eye);
+            frames += 1;
+            let blocked = |point: Vec3, share: f32| {
+                let way = (point - frame.eye) * share;
+                ground
+                    .ray_distance(frame.eye, way.normalize(), way.length())
+                    .is_some()
+            };
+            let chest = frame.hunter.feet + Vec3::Y * 4.0;
+            hidden += u16::from(blocked(chest, 0.95));
+            looming += u16::from(blocked(frame.look_at, 0.3));
+        }
+    }
+    println!("{hidden} hidden, {looming} looming of {frames}");
+    assert!(f32::from(hidden) < 0.05 * f32::from(frames), "{hidden}");
+    assert!(f32::from(looming) < 0.03 * f32::from(frames), "{looming}");
 }
 
 #[test]
@@ -298,7 +385,7 @@ fn the_camera_comes_in_before_a_wall_that_stays_in_the_way() {
     let ground = world(triangles);
     let size = PEOPLE;
     let (hunter, quarry) = (Vec3::ZERO, Vec3::Z * 10.0);
-    let mut view = View::new(&ground, (hunter, quarry), 0.0, size);
+    let mut view = View::new(&ground, (hunter, quarry), 0.0, size, Clear::default());
     for _ in 0..90 {
         view.follow(&ground, (hunter, quarry), 0.0, size, FRAME);
     }

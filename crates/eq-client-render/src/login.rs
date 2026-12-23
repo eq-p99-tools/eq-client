@@ -19,7 +19,9 @@ pub(super) mod silence;
 mod worlds;
 
 pub(super) use form::form;
-pub(super) use official::{LoginLook, login_screen, read as read_look, worlds_screen};
+pub(super) use official::{
+    LoginLook, free_share, login_screen, read as read_look, up, worlds_screen,
+};
 pub(super) use worlds::{LoginStrings, follow_highlight, worlds};
 
 use super::{
@@ -67,9 +69,12 @@ pub trait Logins: Send + Sync {
     /// chose one: what the login screen offers first next time.
     fn played(&mut self, server: usize, account: &str, world: Option<&str>);
 
-    /// The account and password a script's `login` step types, which only
-    /// the environment holds.
-    fn scripted(&self) -> Option<(String, Zeroizing<String>)>;
+    /// The account and password a script's `login` step types on a login
+    /// server, by its place, which only the environment holds.
+    ///
+    /// # Errors
+    /// Says why a script cannot log in there.
+    fn scripted(&self, server: usize) -> Result<(String, Zeroizing<String>), String>;
 }
 
 /// A login server as the login screen offers it.
@@ -442,14 +447,12 @@ impl FrontEnd {
     ///
     /// # Errors
     /// Says why a script cannot log in here.
-    pub(crate) fn type_scripted(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn type_scripted(&mut self) -> Result<(), String> {
         let logins = self
             .logins
             .as_ref()
             .ok_or("login needs the login screen; this run is offline")?;
-        let (account, password) = logins
-            .scripted()
-            .ok_or("login needs EQ_ACCOUNT and EQ_PASSWORD in the environment")?;
+        let (account, password) = logins.scripted(self.chosen)?;
         self.account = account;
         self.password = password;
         Ok(())
@@ -1012,8 +1015,8 @@ pub(crate) mod testing {
             ));
         }
 
-        fn scripted(&self) -> Option<(String, Zeroizing<String>)> {
-            Some(("scripted".into(), Zeroizing::new("secret".into())))
+        fn scripted(&self, _: usize) -> Result<(String, Zeroizing<String>), String> {
+            Ok(("scripted".into(), Zeroizing::new("secret".into())))
         }
     }
 

@@ -60,6 +60,48 @@ pub struct Frame {
     pub over: bool,
 }
 
+/// The part of the window the two are drawn in, which nothing of the login
+/// screen covers. Its sides are places in the picture as the camera sees it,
+/// from the middle: how far right for each unit ahead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clear {
+    left: f32,
+    right: f32,
+    up: f32,
+}
+
+impl Clear {
+    /// The part left of `right`, a share of a window this many times as wide
+    /// as it is high, seen `high` radians high.
+    #[must_use]
+    pub fn left_of(right: f32, wide: f32, high: f32) -> Self {
+        let up = (high.clamp(0.1, 3.0) / 2.0).tan();
+        let half = up * wide.clamp(0.2, 8.0);
+        Self {
+            left: -half,
+            right: half * (2.0 * right.clamp(0.25, 1.0) - 1.0),
+            // The window's top and foot stay free of both.
+            up: up * 0.8,
+        }
+    }
+
+    fn middle(self) -> f32 {
+        f32::midpoint(self.left, self.right)
+    }
+
+    /// From its middle to its sides.
+    fn half(self) -> f32 {
+        (self.right - self.left) / 2.0
+    }
+}
+
+impl Default for Clear {
+    /// Beside the form in a window of 16:9, seen 45 degrees high.
+    fn default() -> Self {
+        Self::left_of(0.75, 16.0 / 9.0, std::f32::consts::FRAC_PI_4)
+    }
+}
+
 /// How tall the two are drawn, in world units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -174,6 +216,7 @@ pub struct Chase {
     count: u32,
     /// How long before a creature with nowhere to run looks again.
     look_again: f32,
+    clear: Clear,
     view: View,
 }
 
@@ -190,6 +233,7 @@ impl Chase {
             yaw,
         };
         let (hunter, quarry) = (runner(0.0), runner(FIRST));
+        let clear = Clear::default();
         let mut chase = Self {
             blows: blows(seed),
             view: View::new(
@@ -197,7 +241,9 @@ impl Chase {
                 (track.feet(hunter.at), track.feet(quarry.at)),
                 yaw,
                 size,
+                clear,
             ),
+            clear,
             track,
             hunter,
             quarry,
@@ -208,6 +254,15 @@ impl Chase {
         };
         chase.lay(ground, STEP);
         Some(chase)
+    }
+
+    /// Draws the two in this part of the window from now on. The camera is
+    /// placed anew where that changes, as the window's size does.
+    pub fn draw_in(&mut self, clear: Clear, ground: &CollisionWorld) {
+        if clear != self.clear {
+            self.clear = clear;
+            self.view = View::new(ground, self.feet(), self.hunter.yaw, self.size, clear);
+        }
     }
 
     /// Brings in the next creature ahead of the hunter. The hunter and the

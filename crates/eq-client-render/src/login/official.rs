@@ -13,9 +13,9 @@
 //! and the status lines are this client's, in its own words.
 //!
 //! While the live scene stands behind the screens
-//! ([`crate::login_scene::LoginScene`]), the login form is cut out of the
-//! skin's picture ([`panel`]) and stands at the window's right ([`beside`]),
-//! and the list of worlds keeps its place, with the scene round it instead of
+//! ([`crate::login_scene::LoginScene`]), the login form stands at the window's
+//! right with no frame round it ([`beside`]), under the logo cut out of the
+//! skin's picture ([`panel`]), and the list of worlds keeps its place, with the scene round it instead of
 //! black. Adam's choice (12-22).
 use super::{Availability, Field, FrontEnd, Screen as Showing, form, worlds};
 use crate::controls_base::Button;
@@ -43,6 +43,10 @@ const LOGIN: (&str, &str) = ("EQLSUI_ConnectWnd.xml", "connect");
 
 /// The skin's list of worlds: its file, and the screen's name there.
 const WORLDS: (&str, &str) = ("EQLSUI_ServerSelectWnd.xml", "serverselect");
+
+/// The official client's own skins, whose login pictures may show the logo
+/// where the player's skin has none.
+const LOGO_SKINS: [&str; 3] = ["default", "velious", "default_old"];
 
 /// The official client's size for its login screens, where the skin gives
 /// a screen none.
@@ -84,6 +88,10 @@ const PREBUILD: Area = Area {
     height: 24.0,
 };
 
+/// What the navmesh batch's button says on hover. Ours.
+const PREBUILD_TIP: &str = "Builds the navigation meshes of the installed zones not built yet, on all of your processor \
+     but one core. Connecting to a world stops it; the next press carries on.";
+
 /// The room the navmesh batch's line takes under its button. Ours.
 const PREBUILD_LINE: f32 = 18.0;
 
@@ -102,6 +110,7 @@ const HIGHLIGHT: Color = Color::srgba(1.0, 0.86, 0.38, 0.28);
 mod beside;
 mod panel;
 use beside::Beside;
+pub(crate) use beside::free_share;
 
 /// The skin's login screens.
 pub(crate) struct Screens {
@@ -109,9 +118,12 @@ pub(crate) struct Screens {
     login: Screen,
     /// The list of worlds.
     worlds: Screen,
-    /// The login form cut out of the login screen's picture, and the frame's
-    /// colour; None where the skin's picture is not laid out to be cut.
-    form: Option<(Handle<Image>, Color)>,
+    /// The boxes round the login screen's controls, and round its whole form;
+    /// None for a screen with no controls to stand beside the scene.
+    form: Option<(Area, Area)>,
+    /// The logo cut out of the login screen's picture, and its place there;
+    /// None where none was found.
+    logo: Option<(Handle<Image>, Area)>,
     /// The list of worlds' picture, clear outside its frame; None where it
     /// has no closed frame.
     list: Option<Handle<Image>>,
@@ -134,26 +146,21 @@ impl LoginLook {
         self.current.is_some()
     }
 
-    /// Whether the login screens can be drawn over the live scene: the
-    /// client's own windows can, and a skin's where its login form can be cut
-    /// out of its picture. Where they can't, the scene stays away and the
-    /// screens show as they are without it.
-    pub(crate) fn fits_scene(&self) -> bool {
-        self.current
-            .as_ref()
-            .is_none_or(|screens| screens.form.is_some())
-    }
-
     /// Whether one of the skin's screens is drawn: its login screen, or its
     /// list of worlds once the login server has sent one. The screens' own
     /// drawing and the interface's scale for them both ask this.
     pub(crate) fn drawn(&self, front: &FrontEnd, online: &OnlineState) -> bool {
-        self.official()
-            && match front.screen(online) {
-                Showing::Login => front.has_login(),
-                Showing::Servers => online.world().servers().is_some(),
-                Showing::Characters | Showing::World => false,
-            }
+        self.official() && up(front, online)
+    }
+}
+
+/// Whether a login screen is up, the skin's or the client's own: the login
+/// form, or the list of worlds once the login server has sent one.
+pub(crate) fn up(front: &FrontEnd, online: &OnlineState) -> bool {
+    match front.screen(online) {
+        Showing::Login => front.has_login(),
+        Showing::Servers => online.world().servers().is_some(),
+        Showing::Characters | Showing::World => false,
     }
 }
 
@@ -196,19 +203,42 @@ fn load(directory: &Path, skin: &str, images: &mut Assets<Image>) -> Option<Arc<
             .ok()
     };
     let (login, worlds) = (screen(LOGIN)?, screen(WORLDS)?);
-    let picture = |screen: &Screen| {
+    let picture = |skin: &str, screen: &Screen| {
         panel::Picture::of(&screen.pieces, size(screen), |file| {
             eq_client_assets::ui::texture(directory, skin, file).ok()
         })
     };
     let mut add = |pixels| images.add(crate::sheets::image(pixels));
-    let form = picture(&login).and_then(panel::Picture::form);
-    if form.is_none() {
-        info!("Skin {skin}'s login picture can't be cut to stand over the live scene");
+    let controls = beside::controls(&login);
+    // An installation may have blanked one skin's pictures and not another's.
+    let logo = controls.as_ref().and_then(|controls| {
+        picture(skin, &login)
+            .and_then(|own| own.logo(controls))
+            .or_else(|| {
+                LOGO_SKINS
+                    .into_iter()
+                    .filter(|other| !other.eq_ignore_ascii_case(skin))
+                    .find_map(|other| {
+                        let set = InterfaceSet::read(directory, other, LOGIN_SET).ok()?;
+                        picture(other, &set.screen(LOGIN.0, LOGIN.1).ok()?)?.logo(controls)
+                    })
+            })
+    });
+    if logo.is_none() {
+        info!("Skin {skin}'s login picture has no logo to stand over the live scene");
     }
     Some(Arc::new(Screens {
-        form: form.map(|form| (add(form.image), skinned::rgb(form.edge))),
-        list: picture(&worlds).and_then(panel::Picture::framed).map(add),
+        form: controls.map(|controls| {
+            let letters = logo.as_ref().map(panel::Logo::letters);
+            (
+                controls,
+                beside::form_box(&login, &controls, letters.as_ref()),
+            )
+        }),
+        logo: logo.map(|logo| (add(logo.image), logo.area)),
+        list: picture(skin, &worlds)
+            .and_then(panel::Picture::framed)
+            .map(add),
         login,
         worlds,
     }))
@@ -273,14 +303,8 @@ pub(crate) fn login_screen(
     let prebuild = prebuild.as_deref();
     let shown = screens.map(|screens| {
         let beside = window
-            .filter(|_| scene.shown() && screens.form.is_some())
-            .and_then(|window| {
-                Beside::in_window(
-                    window,
-                    prebuild.map(NavmeshPrebuild::line).as_deref(),
-                    beside::left_over(&screens.login),
-                )
-            });
+            .filter(|_| scene.shown())
+            .and_then(|window| Beside::in_window(window, &screens.form?.1));
         let standing = beside.map_or_else(
             || Standing::Middle(picker_place(height, size(&screens.login).1)),
             Standing::Beside,
@@ -312,8 +336,8 @@ pub(crate) fn login_screen(
         list: None,
     };
     let place = match (standing, &screens.form) {
-        (Standing::Beside(beside), Some((form, edge))) => {
-            let drawn = (&screens.login, form.clone(), *edge);
+        (Standing::Beside(beside), Some((controls, _))) => {
+            let drawn = (&screens.login, screens.logo.as_ref(), controls);
             beside::draw(&mut commands, &mut art, drawn, &beside, (context, prebuild));
             return;
         }
@@ -323,7 +347,7 @@ pub(crate) fn login_screen(
     let root = (LoginRoot, Color::BLACK);
     let frame = stage(&mut commands, root, &screens.login, |stage, inside| {
         pieces(stage, &mut art, &screens.login.pieces, &inside, context);
-        status(stage, LOGIN_STATUS, form::guidance(&front), Justify::Center);
+        status(stage, LOGIN_STATUS, hint(&front), Justify::Center);
     });
     let screen_height = size(&screens.login).1;
     commands.entity(frame).with_children(|frame| {
@@ -336,13 +360,7 @@ pub(crate) fn login_screen(
                 height: 16.0,
                 ..place
             };
-            prebuild_control(
-                frame,
-                &mut art,
-                &screens.login,
-                (place, line, Justify::Left),
-                prebuild,
-            );
+            prebuild_control(frame, &mut art, &screens.login, (place, line), prebuild);
         }
     });
 }
@@ -370,7 +388,7 @@ fn prebuild_control(
     parent: &mut ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
     screen: &Screen,
-    (area, line, justify): (Area, Area, Justify),
+    (area, line): (Area, Area),
     prebuild: &NavmeshPrebuild,
 ) {
     let connect = screen.pieces.iter().find_map(|(_, element)| match element {
@@ -382,11 +400,7 @@ fn prebuild_control(
         Button,
         navmesh_prebuild::Toggle,
         at(area.x, area.y, area.width, area.height),
-        crate::tooltip::Tooltip(
-            "Builds the navigation meshes of the installed zones not built yet, on all of your \
-             processor but one core. Connecting to a world stops it; the next press carries on."
-                .to_owned(),
-        ),
+        crate::tooltip::Tooltip(PREBUILD_TIP.to_owned()),
     ));
     if let Some(look) = connect.map(|button| &button.look) {
         drawn.insert(skinned::SkinButton(look.clone()));
@@ -417,7 +431,7 @@ fn prebuild_control(
         parent,
         line,
         (prebuild.line(), Some(2), theme::INK_BRIGHT),
-        (justify, false),
+        (Justify::Left, false),
     );
 }
 
@@ -1134,6 +1148,22 @@ fn picker(
             .map_or(theme::INK_BRIGHT, skinned::rgb),
     };
     drawn.with_children(|inner| centred(inner, area, (server.name.clone(), typeface, ink)));
+}
+
+/// What the login screen says under its buttons. Why a login server can't be
+/// used, and what to do about it, is too long to fit there; its button says it
+/// on hover.
+fn hint(front: &FrontEnd) -> String {
+    let unavailable = matches!(
+        front.chosen().map(|server| &server.availability),
+        Some(Availability::Unavailable(_))
+    );
+    if unavailable && front.status.is_empty() && !front.running() && front.checking_files.is_none()
+    {
+        "This login server isn't set up yet. Point at its button to see why.".to_owned()
+    } else {
+        form::guidance(front)
+    }
 }
 
 /// A line of this client's own, saying what is happening.

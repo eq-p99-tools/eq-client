@@ -1,61 +1,36 @@
-//! The login form cut out of the skin's login picture, to stand over the live
-//! scene: the right half of the picture, with its logo and ornate corners, in
-//! a frame closed all round. The picture's left half, a moon and a beast,
-//! gives way to the scene.
+//! What the login screens take from the skin's login pictures to stand over
+//! the live scene: the logo, cut out along its letters with a soft shadow
+//! behind it, and the list of worlds' picture, clear outside its frame.
 //!
-//! Everything is made at run time from the installation's own pictures. The
-//! places below are the original picture's, in the login screen's 640 by 480
-//! units, measured on a screenshot of it (12-22). The original draws one
-//! frame round the whole picture and a second pair of ornate corners round
-//! the form, evenly about [`AXIS`]; so the frame's right side, mirrored about
-//! that axis, closes the form's left.
-use eq_client_assets::sidl::Element;
-use image::{Rgba, RgbaImage};
+//! Everything is made at run time from the installation's own pictures.
+use eq_client_assets::{sidl::Element, ui::Area};
+use image::{GrayImage, Luma, Rgba, RgbaImage};
 
-/// The size of the picture this knows how to cut.
-const SIZE: (u32, u32) = (640, 480);
+/// The largest screen read, in its own units, each way.
+const LARGEST: f32 = 2048.0;
 
-/// The columns the form fills, the frame's outer edges included.
-pub(super) const LEFT: u32 = 260;
-pub(super) const RIGHT: u32 = 638;
+/// How far past the form's sides the logo over it may reach.
+const REACH: f32 = 42.0;
 
-/// The rows the form fills, the ornaments included.
-pub(super) const TOP: u32 = 2;
-pub(super) const BOTTOM: u32 = 478;
+/// How much redder than blue a pixel is where the logo's gold begins, and
+/// where it is all gold: between them it fades into the picture's night.
+const GOLDEN: (i16, i16) = (10, 44);
 
-/// The column midway between the form's ornate corners.
-pub(super) const AXIS: u32 = 449;
+/// How much of a letter's light is gold. The frame's ornaments are a greyer
+/// one, about a third.
+const PURE: f32 = 0.5;
 
-/// Where the shade behind the form begins on the left, by row: the original
-/// draws it with a curved side, over the moon.
-const SHADE: [(f32, f32); 14] = [
-    (12.0, 290.0),
-    (54.0, 290.5),
-    (78.0, 293.5),
-    (102.0, 296.0),
-    (126.0, 297.5),
-    (150.0, 299.0),
-    (200.0, 300.5),
-    (270.0, 300.5),
-    (306.0, 299.5),
-    (342.0, 298.0),
-    (366.0, 296.0),
-    (402.0, 293.5),
-    (414.0, 292.5),
-    (478.0, 290.0),
-];
+/// Fewer pixels than this together are a speck, not part of the logo.
+const SPECK: usize = 8;
 
-/// The rows between the top and bottom ornate corners, and the column their
-/// left halves end before.
-const BETWEEN: std::ops::Range<u32> = 57..428;
-const CORNER: u32 = 300;
+/// How much of the form's width a logo spans at the least.
+const SPAN: f32 = 0.5;
 
-/// Where the logo's trademark sign and its last letter reach the right
-/// strip, whose mirror image must not show them.
-const LOGO: (std::ops::Range<u32>, std::ops::Range<u32>) = (598..634, 58..200);
+/// The logo's shadow: how far it is blurred, and how dark it is.
+const SHADOW: (f32, f32) = (12.0, 1.4);
 
-/// How far right of the shade's side the moon still shines through it.
-const GLOW: f32 = 18.0;
+/// The room round the logo for its shadow.
+const ROOM: u32 = 30;
 
 /// Darker than this, a pixel outside the frame is the black round it.
 const BLACK: u8 = 24;
@@ -63,13 +38,31 @@ const BLACK: u8 = 24;
 /// As bright as this, a pixel of the frame's rim is all frame.
 const RIM: f32 = 150.0;
 
-/// The form, cut out.
-pub(super) struct Form {
-    /// The columns [`LEFT`] to [`RIGHT`] of the screen, over its whole
-    /// height, clear outside the frame.
+/// The logo, cut out.
+pub(super) struct Logo {
+    /// Its pixels, clear but for the letters and their shadow.
     pub(super) image: RgbaImage,
-    /// The frame's colour.
-    pub(super) edge: [u8; 3],
+    /// Where it stands on the login screen.
+    pub(super) area: Area,
+}
+
+impl Logo {
+    /// The box round its letters, without the room for their shadow.
+    pub(super) fn letters(&self) -> Area {
+        let room = as_f32(ROOM);
+        Area {
+            x: self.area.x + room,
+            y: self.area.y + room,
+            width: self.area.width - 2.0 * room,
+            height: self.area.height - 2.0 * room,
+        }
+    }
+}
+
+/// How much of what lies behind it a shade covers in the window to look this
+/// dark: a picture's numbers follow the eye, and the window mixes light.
+pub(super) fn covering(share: f32) -> f32 {
+    1.0 - (1.0 - share.clamp(0.0, 1.0)).powf(2.2)
 }
 
 /// A picture flattened on black, with the pixels it has to each unit.
@@ -80,17 +73,12 @@ pub(super) struct Picture {
 
 impl Picture {
     /// The still pictures of a screen of this size, in drawing order, each
-    /// texture read by its file name; None with one missing, or of another
-    /// size than this knows.
+    /// texture read by its file name; None with one missing, or with none.
     pub(super) fn of(
         pieces: &[(String, Element)],
         (width, height): (f32, f32),
         mut read: impl FnMut(&str) -> Option<RgbaImage>,
     ) -> Option<Self> {
-        let known = |given: f32, known: u32| (given - as_f32(known)).abs() < 0.5;
-        if !known(width, SIZE.0) || !known(height, SIZE.1) {
-            return None;
-        }
         let drawn = || {
             pieces.iter().filter_map(|(_, element)| match element {
                 Element::Image {
@@ -111,8 +99,8 @@ impl Picture {
                 }
             })
             .max()?;
-        let mut pixels =
-            RgbaImage::from_pixel(SIZE.0 * scale, SIZE.1 * scale, Rgba([0, 0, 0, u8::MAX]));
+        let [wide, high] = [width, height].map(|side| floor(side.clamp(1.0, LARGEST)) * scale);
+        let mut pixels = RgbaImage::from_pixel(wide, high, Rgba([0, 0, 0, u8::MAX]));
         for (area, piece) in drawn() {
             let texture = read(&piece.texture)?;
             let [left, top, width, height] =
@@ -152,166 +140,149 @@ impl Picture {
         Some(clear(self.pixels, &outside))
     }
 
-    /// The form, cut out. None for a picture that is not laid out as the
-    /// original's: without the frame's right side or the form's two pairs of
-    /// ornate corners where the original has them.
-    pub(super) fn form(self) -> Option<Form> {
-        let edge = self.edge()?;
-        self.has_corners().then_some(())?;
+    /// The logo over the form, whose controls lie within `form`. None for a
+    /// picture with no gold logo there.
+    pub(super) fn logo(self, form: &Area) -> Option<Logo> {
         let Self { pixels, scale } = self;
-        let closed = close(&pixels, scale);
-        let (left, right) = (LEFT * scale, RIGHT * scale);
-        let form = image::imageops::crop_imm(&closed, left, 0, right - left, closed.height());
-        let form = form.to_image();
-        let outside = outside(&form);
-        // The black outside must not have found a way in.
-        let inside =
-            |x: u32, y: u32| !outside[index(form.width(), ((x - LEFT) * scale, y * scale))];
-        let whole = (BETWEEN.start..BETWEEN.end)
-            .step_by(8)
-            .all(|y| (LEFT + 8..RIGHT - 8).step_by(8).all(|x| inside(x, y)));
-        whole.then(|| Form {
-            image: clear(form, &outside),
-            edge,
-        })
-    }
-
-    /// The colour of the frame's right side, where a straight line of gold
-    /// runs down the picture just inside its edge.
-    fn edge(&self) -> Option<[u8; 3]> {
-        let s = self.scale;
-        let rows: Vec<u32> = (80..400).step_by(8).collect();
-        let peaks: Vec<Rgba<u8>> = rows
-            .iter()
-            .filter_map(|y| {
-                let peak = (632 * s..638 * s)
-                    .map(|x| *self.pixels.get_pixel(x, y * s))
-                    .max_by_key(|pixel| light(*pixel))?;
-                let beyond = light(*self.pixels.get_pixel(639 * s, y * s));
-                (light(peak) > 110 && warmth(peak) > 0 && beyond < BLACK).then_some(peak)
-            })
-            .collect();
-        (peaks.len() * 10 >= rows.len() * 9).then(|| {
-            let mut middle = peaks[peaks.len() / 2];
-            middle[3] = u8::MAX;
-            [middle[0], middle[1], middle[2]]
-        })
-    }
-
-    /// Whether the form's ornate corners are where the original has them,
-    /// alike on both sides of its axis.
-    fn has_corners(&self) -> bool {
-        let s = self.scale;
-        let bright = |columns: std::ops::Range<u32>, rows: std::ops::Range<u32>| {
-            rows.flat_map(|y| columns.clone().map(move |x| (x, y)))
-                .filter(|(x, y)| {
-                    let pixel = self.pixels.get_pixel(x * s, y * s);
-                    light(*pixel) > 100 && warmth(*pixel) > 0
-                })
-                .count()
-        };
-        [16..50, 434..470].into_iter().all(|rows| {
-            let right = bright(590..613, rows.clone());
-            let left = bright(286..309, rows);
-            right >= 40 && left >= 40
-        })
-    }
-}
-
-/// Closes the form's left side with the mirror image of its right: the frame
-/// and the night sky beyond the shade's side take the moon's place, and what
-/// the moon lit through the shade goes dark.
-fn close(pixels: &RgbaImage, scale: u32) -> RgbaImage {
-    let width = pixels.width();
-    let strip = without_logo(pixels, scale);
-    let twin = |x: u32| ((AXIS * 2 + 1) * scale - 1 - x).min(width - 1);
-    let units = |pixel: u32| as_f32(pixel) / as_f32(scale);
-    let mut closed = pixels.clone();
-    for y in 0..pixels.height() {
-        let row = units(y);
-        let side = shade(row);
-        let between = (BETWEEN.start * scale..BETWEEN.end * scale).contains(&y);
-        for x in (LEFT - 4) * scale..(CORNER + 20) * scale {
-            let column = units(x);
-            let own = *pixels.get_pixel(x, y);
-            let mirrored = *strip.get_pixel(twin(x), y);
-            let warm = warmth(own) > 18;
-            let share = if !between {
-                f32::from(u8::from(column < as_f32(CORNER)))
-            } else if column <= side + 1.0 {
-                1.0
-            } else if column <= side + 2.0 && !warm {
-                0.5
-            } else {
-                0.0
-            };
-            let mut mixed = mix(own, mirrored, share);
-            let from = if between { side } else { as_f32(CORNER) };
-            let past = (column - from).max(0.0);
-            // The logo is gold; the moon and its glow are grey. The ornate
-            // corners have bright greys of their own, so they are left be.
-            let below = (46 * scale..BETWEEN.end * scale).contains(&y)
-                || ((30 * scale..46 * scale).contains(&y) && light(mixed) < 64);
-            if below && share < 1.0 && past < GLOW && warmth(mixed) <= 14 {
-                let shaded = strip.get_pixel(twin(floor((side + 3.0) * as_f32(scale)).min(x)), y);
-                let most = f32::from(light(*shaded)) + 2.0 + 0.8 * past;
-                let lit = f32::from(light(mixed));
-                // The last few columns let the glow back in.
-                let most = most + (lit - most).max(0.0) * ((past - 10.0) / (GLOW - 10.0)).max(0.0);
-                if lit > most {
-                    mixed = mix(Rgba([0, 0, 0, u8::MAX]), mixed, most / lit);
-                }
-            }
-            closed.put_pixel(x, y, mixed);
+        let unit = as_f32(scale);
+        let columns = span(
+            (form.x - REACH) * unit,
+            (form.width + 2.0 * REACH) * unit,
+            pixels.width(),
+        );
+        let rows = span(0.0, (form.y + 2.0) * unit, pixels.height());
+        if columns.is_empty() || rows.is_empty() {
+            return None;
         }
+        let part = image::imageops::crop_imm(
+            &pixels,
+            columns.start,
+            rows.start,
+            columns.end - columns.start,
+            rows.end - rows.start,
+        )
+        .to_image();
+        let letters = letters(&part, scale);
+        let (left, top, right, bottom) = bounds(&letters)?;
+        if as_f32(right - left) < form.width * SPAN * unit {
+            return None;
+        }
+        // The letters alone, with room for their shadow.
+        let room = ROOM * scale;
+        let (width, height) = (right - left + 2 * room, bottom - top + 2 * room);
+        let inside = |x: u32, y: u32| {
+            let (x, y) = ((x + left).checked_sub(room)?, (y + top).checked_sub(room)?);
+            (x < part.width() && y < part.height()).then_some((x, y))
+        };
+        let mask = GrayImage::from_fn(width, height, |x, y| {
+            inside(x, y).map_or(Luma([0]), |(x, y)| *letters.get_pixel(x, y))
+        });
+        let shadow = image::imageops::blur(&mask, SHADOW.0 * unit);
+        let image = RgbaImage::from_fn(width, height, |x, y| {
+            let share = f32::from(mask.get_pixel(x, y)[0]) / 255.0;
+            let dark = (f32::from(shadow.get_pixel(x, y)[0]) / 255.0 * SHADOW.1).min(1.0);
+            let all = share + covering(dark) * (1.0 - share);
+            let Some((x, y)) = inside(x, y).filter(|_| share > 0.0) else {
+                return Rgba([0, 0, 0, byte(all * 255.0)]);
+            };
+            let own = part.get_pixel(x, y);
+            // An edge's own colour, without the night it was painted into.
+            let lifted = |channel: usize| {
+                (f32::from(own[channel]) / share.max(0.35)).min(255.0) * share / all
+            };
+            Rgba([
+                byte(lifted(0)),
+                byte(lifted(1)),
+                byte(lifted(2)),
+                byte(all * 255.0),
+            ])
+        });
+        let place = |first: u32, at: u32| (as_f32(first + at) - as_f32(room)) / unit;
+        Some(Logo {
+            area: Area {
+                x: place(columns.start, left),
+                y: place(rows.start, top),
+                width: as_f32(width) / unit,
+                height: as_f32(height) / unit,
+            },
+            image,
+        })
     }
-    closed
 }
 
-/// The picture with the end of the logo painted over in its right strip, each
-/// column carried on from above it to below it.
-fn without_logo(pixels: &RgbaImage, scale: u32) -> RgbaImage {
-    let (columns, rows) = LOGO;
-    let columns = columns.start * scale..columns.end * scale;
-    let rows = rows.start * scale..rows.end * scale;
-    let reach = 2 * scale;
-    let logo = |x: u32, y: u32| {
-        let warm = |x: u32, y: u32| rows.contains(&y) && warmth(*pixels.get_pixel(x, y)) > 8;
-        (x.saturating_sub(reach)..=x + reach)
-            .filter(|x| *x < pixels.width())
-            .any(|x| (y.saturating_sub(reach)..=y + reach).any(|y| warm(x, y)))
+/// How much of each pixel is one of the logo's letters: the gold parts of
+/// the picture that hang together and are pure gold, with their soft edges.
+fn letters(part: &RgbaImage, scale: u32) -> GrayImage {
+    let (width, height) = part.dimensions();
+    let share = |x: u32, y: u32| {
+        let (from, to) = GOLDEN;
+        let over = f32::from(warmth(*part.get_pixel(x, y)) - from);
+        (over / f32::from(to - from)).clamp(0.0, 1.0)
     };
-    let mut painted = pixels.clone();
-    for x in columns {
-        let mut y = rows.start;
-        while y < rows.end {
-            if !logo(x, y) {
-                y += 1;
+    let mut seen = vec![false; part.pixels().len()];
+    let mut kept = GrayImage::new(width, height);
+    let speck = SPECK * scale as usize * scale as usize;
+    for start in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+        let mut next = vec![start];
+        let mut found = Vec::new();
+        let mut pure = 0.0;
+        while let Some((x, y)) = next.pop() {
+            let at = index(width, (x, y));
+            if seen[at] || share(x, y) <= 0.15 {
                 continue;
             }
-            let end = (y..rows.end).find(|y| !logo(x, *y)).unwrap_or(rows.end);
-            let (above, below) = (*painted.get_pixel(x, y - 1), *pixels.get_pixel(x, end));
-            for at in y..end {
-                let share = as_f32(at - y + 1) / as_f32(end - y + 1);
-                painted.put_pixel(x, at, mix(above, below, share));
+            seen[at] = true;
+            let pixel = *part.get_pixel(x, y);
+            pure += f32::from(warmth(pixel)) / f32::from(light(pixel).max(1));
+            found.push((x, y));
+            next.extend(beside((x, y), 1, (width, height)));
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a small picture's pixels")]
+        let whole = found.len() > speck && pure / found.len() as f32 > PURE;
+        if !whole {
+            continue;
+        }
+        // The faintest of an edge lies just past what was found.
+        for (x, y) in found {
+            for (x, y) in std::iter::once((x, y))
+                .chain((1..=2 * scale).flat_map(|by| beside((x, y), by, (width, height))))
+            {
+                kept.put_pixel(x, y, Luma([byte(share(x, y) * 255.0)]));
             }
-            y = end;
         }
     }
-    painted
+    kept
 }
 
-/// The shade's left side at this row.
-fn shade(row: f32) -> f32 {
-    let after = SHADE.partition_point(|(at, _)| *at <= row);
-    let (Some(low), Some(high)) = (SHADE.get(after.wrapping_sub(1)), SHADE.get(after)) else {
-        return if after == 0 {
-            SHADE[0].1
-        } else {
-            SHADE[SHADE.len() - 1].1
-        };
-    };
-    low.1 + (high.1 - low.1) * (row - low.0) / (high.0 - low.0)
+/// The pixels this far to each side of one, within a picture this size.
+fn beside(
+    (x, y): (u32, u32),
+    by: u32,
+    (width, height): (u32, u32),
+) -> impl Iterator<Item = (u32, u32)> {
+    [
+        x.checked_sub(by).map(|x| (x, y)),
+        y.checked_sub(by).map(|y| (x, y)),
+        (x + by < width).then_some((x + by, y)),
+        (y + by < height).then_some((x, y + by)),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The box round a mask's pixels: left, top, and past the right and bottom.
+fn bounds(mask: &GrayImage) -> Option<(u32, u32, u32, u32)> {
+    mask.enumerate_pixels()
+        .filter(|(_, _, share)| share[0] > 0)
+        .map(|(x, y, _)| (x, y, x + 1, y + 1))
+        .reduce(|all, one| {
+            (
+                all.0.min(one.0),
+                all.1.min(one.1),
+                all.2.max(one.2),
+                all.3.max(one.3),
+            )
+        })
 }
 
 /// Which pixels lie in the black outside a picture's frame: those joined to
@@ -377,14 +348,6 @@ fn light(pixel: Rgba<u8>) -> u8 {
 /// How much redder than blue a pixel is, as gold is and moonlight is not.
 fn warmth(pixel: Rgba<u8>) -> i16 {
     i16::from(pixel[0]) - i16::from(pixel[2])
-}
-
-/// `share` of the way from one pixel to another.
-fn mix(from: Rgba<u8>, to: Rgba<u8>, share: f32) -> Rgba<u8> {
-    let [red, green, blue] = [0, 1, 2].map(|channel: usize| {
-        byte(f32::from(from[channel]) * (1.0 - share) + f32::from(to[channel]) * share)
-    });
-    Rgba([red, green, blue, u8::MAX])
 }
 
 /// The whole pixels a stretch starting here covers, within a picture this

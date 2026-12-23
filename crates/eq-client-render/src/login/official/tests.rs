@@ -592,20 +592,22 @@ fn pictures(app: &mut App, width: f32, height: f32) -> usize {
 }
 
 #[test]
-fn over_the_scene_the_cut_form_keeps_what_is_typed_and_every_control() {
+fn over_the_scene_the_soft_form_keeps_what_is_typed_and_every_control() {
     let install = pictured("scene");
     let (mut app, heard) = launch(&install, vec![server("Example", "remembered")]);
     std::fs::remove_dir_all(&install).unwrap();
-    assert!(app.world().resource::<LoginLook>().fits_scene());
     assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
     assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
     type_text(&mut app, "sec");
     show_scene(&mut app, true);
-    // One picture of the form stands for the skin's six.
+    // The logo with its shadow stands for the skin's six pictures.
     assert_eq!(count::<LoginRoot>(&mut app), 1);
     assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
     assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
-    assert_eq!(pictures(&mut app, 378.0, 480.0), 1);
+    let screens = app.world().resource::<LoginLook>().current.clone();
+    let (_, logo) = screens.as_ref().unwrap().logo.as_ref().unwrap();
+    let (wide, high) = (logo.width, logo.height);
+    assert_eq!(pictures(&mut app, wide, high), 1);
     type_text(&mut app, "ret");
     let words = shown(&mut app);
     for expected in [
@@ -640,15 +642,55 @@ fn over_the_scene_the_cut_form_keeps_what_is_typed_and_every_control() {
 }
 
 #[test]
-fn a_skin_whose_picture_cannot_be_cut_keeps_its_screen_and_the_scene_away() {
-    let install = installation("uncut", &WHOLE);
+fn a_skin_with_no_logo_takes_another_skins_or_stands_without_one() {
+    // The skin's own pictures are blank, as some installations' are.
+    let install = pictured("blank");
+    let skins = install.join("uifiles");
+    let other = skins.join("velious");
+    std::fs::create_dir_all(&other).unwrap();
+    for number in 0..6 {
+        let file = format!("tile{number}.tga");
+        std::fs::copy(skins.join("default").join(&file), other.join(&file)).unwrap();
+        let blank = image::RgbaImage::new(256, 256);
+        blank.save(skins.join("default").join(&file)).unwrap();
+    }
+    let logo = |install: &Path| {
+        let screens = load(install, "default", &mut Assets::default()).unwrap();
+        screens.logo.as_ref().map(|(_, area)| *area)
+    };
+    let area = logo(&install).unwrap();
+    assert_eq!((area.x, area.y), (270.0, 10.0));
+    std::fs::remove_dir_all(&other).unwrap();
+    assert_eq!(logo(&install), None);
     let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
     std::fs::remove_dir_all(&install).unwrap();
-    assert!(!app.world().resource::<LoginLook>().fits_scene());
-    // Even were the scene up, the screen shows whole, on black.
     show_scene(&mut app, true);
-    assert_eq!(count::<LoginRoot>(&mut app), 1);
-    assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+    assert!(
+        shown(&mut app)
+            .iter()
+            .any(|text| text == "Skin LOGIN_Connect")
+    );
+}
+
+#[test]
+fn a_login_server_not_set_up_says_so_in_words_that_fit() {
+    let install = pictured("unset");
+    let mut unset = server("Example", "remembered");
+    let reason = "Names no login server yet: set its host in a very long folder's file";
+    unset.availability = Availability::Unavailable(reason.to_owned());
+    let (mut app, _) = launch(&install, vec![unset]);
+    std::fs::remove_dir_all(&install).unwrap();
+    for scene in [false, true] {
+        show_scene(&mut app, scene);
+        let words = shown(&mut app);
+        assert!(
+            words
+                .iter()
+                .any(|text| text.starts_with("This login server isn't set up"))
+        );
+        assert!(!words.iter().any(|text| text == reason));
+    }
 }
 
 #[test]
@@ -656,7 +698,6 @@ fn the_clients_own_login_window_stands_at_the_right_over_the_scene() {
     let install = installation("own", &[]);
     let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
     std::fs::remove_dir_all(&install).unwrap();
-    assert!(app.world().resource::<LoginLook>().fits_scene());
     let side = |app: &mut App| {
         let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
         roots.single(app.world()).unwrap().justify_content

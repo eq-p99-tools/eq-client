@@ -390,6 +390,18 @@ fn a_run_begins_on_the_named_preset_else_the_environments_type_else_the_last() {
     assert_eq!(launch_preset(&mut presets, None, &none, false), Ok(1));
     presets.last = None;
     assert_eq!(launch_preset(&mut presets, None, &none, false), Ok(0));
+    // A new player starts on P99 wherever the file lists it, and so does one
+    // whose last login server is no longer there; any other last one stays.
+    let mut moved = presets.clone();
+    moved.list.rotate_left(1);
+    assert_eq!(launch_preset(&mut moved, None, &none, false), Ok(3));
+    moved.last = Some("Gone".into());
+    assert_eq!(launch_preset(&mut moved, None, &none, false), Ok(3));
+    moved.last = Some("Local EQEmu".into());
+    assert_eq!(launch_preset(&mut moved, None, &none, false), Ok(1));
+    moved.last = None;
+    moved.list.pop();
+    assert_eq!(launch_preset(&mut moved, None, &none, false), Ok(0));
     // A type the player removed comes back as its seed.
     presets
         .list

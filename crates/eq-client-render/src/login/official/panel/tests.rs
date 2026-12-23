@@ -1,6 +1,6 @@
-use super::testing::{GOLD, LETTER, MOON, picture, tiles};
+use super::testing::{CONTROLS, GOLD, LETTERS, MOON, ORNAMENT, SIGN, picture, tiles};
 use super::*;
-use eq_client_assets::{sidl::Piece, ui::Area};
+use eq_client_assets::sidl::Piece;
 
 /// The picture as the login screen's pieces give it, each texture `scale`
 /// times as fine.
@@ -41,13 +41,14 @@ fn read(picture: &RgbaImage, scale: u32) -> Option<Picture> {
     })
 }
 
-fn form(picture: &RgbaImage) -> Option<Form> {
-    read(picture, 1).unwrap().form()
+fn logo(picture: &RgbaImage) -> Option<Logo> {
+    read(picture, 1).unwrap().logo(&CONTROLS)
 }
 
-/// The form's pixel at this place on the login screen.
-fn at(form: &Form, x: u32, y: u32) -> Rgba<u8> {
-    *form.image.get_pixel(x - LEFT, y)
+/// The logo's pixel at this place on the login screen.
+fn at(logo: &Logo, x: u32, y: u32) -> Rgba<u8> {
+    let (left, top) = (floor(logo.area.x), floor(logo.area.y));
+    *logo.image.get_pixel(x - left, y - top)
 }
 
 #[test]
@@ -60,81 +61,79 @@ fn tiles_make_the_picture_they_were_cut_from() {
 }
 
 #[test]
-fn the_form_is_framed_all_round_with_nothing_drawn_outside_it() {
-    let form = form(&picture()).unwrap();
-    assert_eq!(form.edge, [GOLD[0], GOLD[1], GOLD[2]]);
-    for y in [100, 240, 400] {
-        // A line of gold down each side, the same way in from each edge.
-        for x in [262, 263, 264, 634, 635, 636] {
-            assert_eq!(at(&form, x, y), GOLD, "{x},{y}");
-        }
-        for x in [260, 261, 637] {
-            assert_eq!(at(&form, x, y)[3], 0, "{x},{y}");
-        }
+fn the_logo_is_cut_along_its_letters_with_only_a_shadow_round_them() {
+    let logo = logo(&picture()).unwrap();
+    let [left, top, right, bottom] = LETTERS;
+    let letters = logo.letters();
+    assert_eq!((letters.x, letters.y), (as_f32(left), as_f32(top)));
+    assert_eq!(letters.width, as_f32(SIGN[2] - left));
+    assert_eq!(letters.height, as_f32(bottom - top));
+    for (x, y) in [
+        (left, top),
+        (right - 1, bottom - 1),
+        (450, 90),
+        (SIGN[0], SIGN[1]),
+    ] {
+        assert_eq!(at(&logo, x, y), GOLD, "{x},{y}");
     }
-    for x in [270, 350, 449, 630] {
-        for (y, clear) in [(12, false), (472, false), (2, true), (478, true)] {
-            assert_eq!(at(&form, x, y)[3] == 0, clear, "{x},{y}");
-        }
+    // Black round it, fading to nothing before the picture's edge.
+    for (x, y) in [(left - 3, 90), (450, bottom + 3)] {
+        let shade = at(&logo, x, y);
+        assert_eq!([shade[0], shade[1], shade[2]], [0; 3]);
+        assert!((80..250).contains(&shade[3]), "{shade:?}");
     }
-    // The crest stands over the frame, with nothing beside it.
-    assert_eq!(at(&form, 449, 6), GOLD);
-    assert_eq!(at(&form, 400, 6)[3], 0);
-}
-
-#[test]
-fn the_moon_goes_and_the_logo_beside_it_stays() {
-    let form = form(&picture()).unwrap();
-    for y in 60..428 {
-        for x in LEFT + 6..RIGHT - 6 {
-            let pixel = at(&form, x, y);
-            assert_eq!(pixel[3], 255, "{x},{y}");
-            if x < 296 || (warmth(pixel) <= 0 && x < 310) {
-                assert!(light(pixel) <= 60, "{x},{y}: {pixel:?}");
-            }
-        }
+    let (width, height) = logo.image.dimensions();
+    for (x, y) in [(0, height / 2), (width / 2, 0), (width - 1, height - 1)] {
+        assert!(logo.image.get_pixel(x, y)[3] < 12, "{x},{y}");
     }
-    let [left, top, right, bottom] = LETTER;
-    for y in top..bottom {
-        for x in left..right {
-            assert_eq!(at(&form, x, y), GOLD, "{x},{y}");
-        }
-    }
-    // The trademark sign stays on its own side.
-    assert_eq!(at(&form, 613, 100), GOLD);
-    assert!(warmth(at(&form, AXIS * 2 - 613, 100)) <= 0);
-}
-
-#[test]
-fn a_finer_pack_gives_a_finer_form() {
-    let form = read(&picture(), 2).unwrap().form().unwrap();
-    assert_eq!(form.image.dimensions(), ((RIGHT - LEFT) * 2, 960));
-    for x in [262, 635] {
-        assert_eq!(*form.image.get_pixel((x - LEFT) * 2, 400), GOLD);
+    // Neither the frame nor the moon comes along.
+    for own in logo.image.pixels().filter(|pixel| pixel[3] == u8::MAX) {
+        assert!(*own != ORNAMENT && *own != MOON, "{own:?}");
     }
 }
 
 #[test]
-fn a_picture_laid_out_otherwise_is_not_cut() {
-    let fill = |left, top, right, bottom, with| {
-        let mut picture = picture();
-        for y in top..bottom {
-            for x in left..right {
-                picture.put_pixel(x, y, with);
-            }
-        }
-        picture
-    };
-    let black = Rgba([0, 0, 0, 255]);
-    // No gold line at the right, no ornate corners, or a frame with a hole.
-    assert!(form(&fill(630, 0, 640, 480, black)).is_none());
-    assert!(form(&fill(280, 15, 620, 56, black)).is_none());
-    assert!(form(&fill(420, 0, 440, 480, black)).is_none());
-    assert!(form(&fill(0, 0, 640, 480, MOON)).is_none());
+fn a_letters_soft_edge_keeps_its_gold_and_loses_the_night_behind_it() {
+    let mut picture = picture();
+    let [left, ..] = LETTERS;
+    for y in 60..120 {
+        picture.put_pixel(left - 1, y, Rgba([110, 75, 15, 255]));
+        picture.put_pixel(left - 2, y, Rgba([35, 25, 10, 255]));
+    }
+    let logo = logo(&picture).unwrap();
+    let edge = at(&logo, left - 2, 90);
+    assert!(edge[3] < 255 && edge[0] > edge[2], "{edge:?}");
+    assert_eq!(at(&logo, left - 1, 90)[3], 255);
 }
 
 #[test]
-fn a_screen_of_another_size_or_with_a_picture_missing_is_not_cut() {
+fn a_finer_pack_gives_a_finer_logo_in_the_same_place() {
+    let plain = logo(&picture()).unwrap();
+    let fine = read(&picture(), 2).unwrap().logo(&CONTROLS).unwrap();
+    assert_eq!(fine.area, plain.area);
+    let (width, height) = plain.image.dimensions();
+    assert_eq!(fine.image.dimensions(), (width * 2, height * 2));
+}
+
+#[test]
+fn a_picture_without_a_logo_gives_none() {
+    let blank = RgbaImage::from_pixel(640, 480, Rgba([0, 0, 0, 0]));
+    assert!(logo(&blank).is_none());
+    // The frame alone, or a few gold specks, are none either.
+    let mut bare = picture();
+    let [left, top, right, bottom] = LETTERS;
+    for (x, y) in (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))) {
+        bare.put_pixel(x, y, Rgba([5, 6, 8, 255]));
+    }
+    assert!(logo(&bare).is_none());
+    for x in (left..right).step_by(20) {
+        bare.put_pixel(x, 90, GOLD);
+    }
+    assert!(logo(&bare).is_none());
+}
+
+#[test]
+fn a_picture_with_a_part_missing_is_not_read() {
     let piece = |file: &str| {
         let area = Area {
             x: 0.0,
@@ -160,7 +159,6 @@ fn a_screen_of_another_size_or_with_a_picture_missing_is_not_cut() {
     };
     let here = |file: &str| (file == "here").then(picture);
     assert!(Picture::of(&[piece("here")], (640.0, 480.0), here).is_some());
-    assert!(Picture::of(&[piece("here")], (800.0, 600.0), here).is_none());
     assert!(Picture::of(&[piece("here"), piece("gone")], (640.0, 480.0), here).is_none());
     assert!(Picture::of(&[], (640.0, 480.0), here).is_none());
 }
@@ -170,7 +168,7 @@ fn a_framed_picture_loses_only_what_lies_outside_its_frame() {
     let framed = read(&picture(), 1).unwrap().framed().unwrap();
     assert_eq!(framed.get_pixel(3, 200)[3], 0);
     assert_eq!(*framed.get_pixel(20, 200), MOON);
-    assert_eq!(*framed.get_pixel(11, 200), GOLD);
+    assert_eq!(*framed.get_pixel(11, 200), ORNAMENT);
     let black = RgbaImage::from_pixel(640, 480, Rgba([0, 0, 0, 255]));
     assert!(read(&black, 1).unwrap().framed().is_none());
 }

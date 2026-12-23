@@ -111,7 +111,8 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<confirm::Asked>()
         .init_resource::<login::FrontEnd>()
         .init_resource::<login::LoginLook>()
-        .init_resource::<crate::login_scene::LoginScene>();
+        .init_resource::<crate::login_scene::LoginScene>()
+        .init_resource::<eq_client_world::daylight::StagedSky>();
     // A feature that registers itself keeps its own state beside its systems.
     for state in FEATURE_STATE {
         state(app);
