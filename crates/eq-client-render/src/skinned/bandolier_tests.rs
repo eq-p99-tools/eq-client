@@ -45,19 +45,19 @@ const ENTRY_XML: &str = r#"<XML>
 <Screen item="TextEntryWnd"><Size><CX>200</CX><CY>120</CY></Size><Pieces>TEW_Prompt</Pieces><Pieces>Line</Pieces><Pieces>Yes</Pieces><Pieces>No</Pieces></Screen>
 </XML>"#;
 
-fn item(item_id: u32, name: &str) -> Option<BeltItem> {
-    Some(BeltItem {
+fn item(item_id: u32, name: &str) -> BeltItem {
+    BeltItem {
         item_id,
         icon: 500,
         name: name.into(),
-    })
+    }
 }
 
 fn told(names: [&str; 4]) -> WorldEvent {
     WorldEvent::Bandoliers(Box::new(names.map(|name| {
         (!name.is_empty()).then(|| BandolierSet {
             name: name.into(),
-            items: [item(1, "A sword"), None, None, None],
+            items: [Some(item(1, "A sword")), None, None, None],
         })
     })))
 }
@@ -177,7 +177,7 @@ fn the_list_shows_four_sets_and_the_buttons_act_on_the_highlighted_one() {
     assert_eq!(shown(&mut app)[2], ("(empty)".into(), true));
     press(&mut app, &Control::Use);
     press(&mut app, &Control::Delete);
-    assert!(sent(&received).is_empty());
+    assert_eq!(sent(&received), []);
 }
 
 #[test]
