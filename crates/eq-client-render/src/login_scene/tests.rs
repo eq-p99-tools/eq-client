@@ -625,9 +625,10 @@ fn a_creature_that_finds_no_way_in_leaves_its_turn_to_another() {
 }
 
 /// Plays every spot of the list on its own ground in three shapes of window.
-/// One that has no room there is passed over; at the others creatures of
-/// a person's width must always come in after the first. How often a giant
-/// spider does is printed.
+/// One that has no room there is passed over. At the others creatures of a
+/// person's width must keep coming in after the first: one that finds no way
+/// in leaves its turn to another, as in the scene, but the scene must never
+/// run out of them. How often one comes in is printed, a giant spider too.
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL with the zones of the login scene"]
 fn a_next_creature_can_come_from_outside_at_every_spot() {
@@ -645,18 +646,25 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
                     quarry,
                     across,
                 };
-                let (mut came, mut all) = (0, 0);
+                let (mut came, mut all, mut ran_out) = (0, 0, false);
                 for seed in 0..4 {
                     let Some(mut chase) = Chase::new(&ground, spot, seed, size, clear) else {
                         continue;
                     };
+                    let mut refused = 0;
                     for turn in 0..20_000 {
                         if chase.step(1.0 / 30.0, &ground).over {
                             all += 1;
-                            if !chase.next(&ground, seed + turn, size) {
+                            if chase.next(&ground, seed + turn, size) {
+                                came += 1;
+                                refused = 0;
+                                continue;
+                            }
+                            refused += 1;
+                            if refused == CREATURES.len() {
+                                ran_out = true;
                                 break;
                             }
-                            came += 1;
                         }
                     }
                 }
@@ -665,7 +673,7 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
                     number + 1,
                     spot.zone
                 );
-                if came < all && across < 5.0 {
+                if ran_out && across < 5.0 {
                     stuck.push((number + 1, spot.zone));
                 }
             }
