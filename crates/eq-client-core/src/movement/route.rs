@@ -1874,7 +1874,7 @@ fn flat(v: Vec3) -> f32 {
 }
 
 /// Flat distance from a point to the segment between two others.
-fn flat_to_segment(point: Vec3, from: Vec3, to: Vec3) -> f32 {
+pub(super) fn flat_to_segment(point: Vec3, from: Vec3, to: Vec3) -> f32 {
     let (point, from, to) = (
         Vec2::new(point.x, point.z),
         Vec2::new(from.x, from.z),

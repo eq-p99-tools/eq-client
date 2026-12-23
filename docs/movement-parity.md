@@ -391,7 +391,12 @@ doors or lifts.
 body gets no gravity and keeps 0.625 of its speed (0x4bfe0f, 0x4c032c). Nothing
 else lifts it: a walk into a ladder that leans away slides up its face, so a run
 climbs by the sine of the lean, and a body whose keys are let go hangs there.
-One that backs off falls, and so does every way down.
+One that backs off falls, and so does every way down: a step back leaves the
+face, and nothing else that reads or writes the mark moves a body down.
+
+**[R]** A click on a ladder takes the player to it, facing it, at rest and with
+the mark; from too far away it prints string 12008 instead (0x48c285). Ours
+doesn't do that yet.
 
 The program slides once in a step, off the first face it meets, which stops a
 body at a rung, between two rails, or between a rail and the wall of a shaft.

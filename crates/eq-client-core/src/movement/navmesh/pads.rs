@@ -35,6 +35,46 @@ impl NavMesh {
         }
         reached
     }
+
+    /// Whether anybody can come onto polygon `on` from the `reached` islands or
+    /// out of the water of `world`: over ledges, through its doors, or where a
+    /// swimmer `height` tall gets out. The floor in a hollow trunk is closed to
+    /// all. One too large to look all round counts as open.
+    #[must_use]
+    pub fn opens_to(&self, on: u32, reached: &[u32], world: &CollisionWorld, height: f32) -> bool {
+        const LARGE: usize = 400;
+        let doors: Vec<u8> = world.door_bounds().iter().map(|door| door.0).collect();
+        let doors: Vec<_> = super::doors::links(self, world, &doors, height)
+            .iter()
+            .map(|link| (self.island_of(link.from), self.island_of(link.to)))
+            .collect();
+        // Every island that leads there.
+        let mut from = vec![self.island_of(on)];
+        let mut next = 0;
+        while let Some(&at) = from.get(next) {
+            next += 1;
+            let over = (0..).zip(&self.ledges_to);
+            let ways = over
+                .filter(|(_, ways)| ways.iter().any(|way| way.0 == at))
+                .map(|(start, _)| start)
+                .chain(doors.iter().filter(|door| door.1 == at).map(|door| door.0));
+            for start in ways {
+                if !from.contains(&start) {
+                    from.push(start);
+                }
+            }
+        }
+        if from.iter().any(|island| reached.contains(island)) {
+            return true;
+        }
+        let round = || {
+            let all = self.outline.iter();
+            all.filter(|edge| from.contains(&self.island_of(edge.polygon)))
+        };
+        world.liquids.is_some()
+            && (round().nth(LARGE).is_some()
+                || round().any(|edge| super::water::comes_out(self, world, height, edge)))
+    }
 }
 
 /// A link for each ride on a lift. Every point of one was walked where it was

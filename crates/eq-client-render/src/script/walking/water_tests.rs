@@ -13,6 +13,11 @@ const HEIGHT: f32 = 6.0;
 /// Two banks at 0 with a lake between them, 40 across and 20 deep, whose top
 /// is at -1.
 fn lake() -> (CollisionWorld, Arc<NavMesh>) {
+    lake_with(&[])
+}
+
+/// The same with `more` ground.
+fn lake_with(more: &[[[f32; 3]; 3]]) -> (CollisionWorld, Arc<NavMesh>) {
     let strip = |a: [f32; 2], b: [f32; 2]| {
         let ([a, ay], [b, by]) = (a, b);
         [
@@ -28,6 +33,7 @@ fn lake() -> (CollisionWorld, Arc<NavMesh>) {
         strip([40.0, 0.0], [60.0, 0.0]),
     ]
     .concat();
+    let ground = [&ground, more].concat();
     let world = CollisionWorld::new(ground.clone()).unwrap().with_liquids(
         crate::scene_collision::ZoneLiquids(
             ZoneRegions::test_liquid_surface(-1.0, Liquid::Water).with_titanium_liquids(),
@@ -66,6 +72,32 @@ fn a_spot_across_or_on_the_water_is_a_swimmers_to_walk_to() {
     // And from the water, where no floor is underfoot.
     let home = same_floor(&mesh, afloat, bank, &ways, swimmer).unwrap();
     assert!(home.distance(bank) < 0.5, "{home}");
+}
+
+#[test]
+fn a_spot_in_a_hollow_trunk_is_no_swimmer_s_either_but_the_place_beside_it() {
+    // Twelve wide, with floor inside, on the bank the walker stands on and on
+    // the one across.
+    for middle in [-50.0_f32, 50.0] {
+        let corners = [[-6.0, -6.0], [-6.0, 6.0], [6.0, 6.0], [6.0, -6.0]]
+            .map(|[x, z]: [f32; 2]| [x + middle, z]);
+        let trunk: Vec<_> = (0..4)
+            .flat_map(|side| {
+                let ([ax, az], [bx, bz]) = (corners[side], corners[(side + 1) % 4]);
+                let (a, b) = ([ax, -1.0, az], [bx, -1.0, bz]);
+                let (over_a, over_b) = ([ax, 40.0, az], [bx, 40.0, bz]);
+                [[a, b, over_b], [a, over_b, over_a]]
+            })
+            .collect();
+        let (world, mesh) = lake_with(&trunk);
+        let from = Vec3::new(-56.0, 0.0, 20.0);
+        let spot = Vec3::new(middle, 0.0, 0.0);
+        assert!(mesh.locate(spot).is_some(), "the trunk holds floor");
+        let swimmer = Some((&world, HEIGHT));
+        let place = same_floor(&mesh, from, spot, &Ways::default(), swimmer).unwrap();
+        let off = place.distance(spot);
+        assert!((6.0..9.0).contains(&off), "{middle}: {place}");
+    }
 }
 
 #[test]
