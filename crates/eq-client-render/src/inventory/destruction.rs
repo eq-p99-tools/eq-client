@@ -13,7 +13,6 @@
 //!   cursor, kinds it never told the server about included. This client
 //!   keeps those shown, as the server still holds them.
 use super::InventoryState;
-use crate::changes::Show;
 use crate::{
     confirm::{Answer, Asked, Question},
     online::OnlineState,
@@ -34,6 +33,8 @@ use eq_client_core::{
 };
 use std::time::Instant;
 
+/// What the window does about destroying: its button asks, and the answer to
+/// the question confirms or cancels.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Select,
@@ -182,13 +183,12 @@ pub(super) fn spawn(parent: &mut ChildSpawnerCommands) {
             ..default()
         })
         .with_children(|row| {
-            for (action, label) in [
-                (Action::Select, "Destroy cursor item"),
-                (Action::Confirm, "Confirm destruction"),
-                (Action::Cancel, "Cancel destruction"),
-            ] {
-                crate::theme::button_with(row, action, label, crate::theme::Size::Body);
-            }
+            crate::theme::button_with(
+                row,
+                Action::Select,
+                "Destroy cursor item",
+                crate::theme::Size::Body,
+            );
         });
 }
 
@@ -369,7 +369,6 @@ pub(crate) fn input(
     escape: Res<crate::escape::Escape>,
     options: Option<Res<crate::options::OptionsState>>,
     clicks: crate::clicks::Clicks<Action>,
-    mut buttons: Query<(&Action, &mut Node)>,
     real: crate::real_clock::RealClock,
 ) {
     // Any revision change cancels consent, even a same-definition replacement.
@@ -418,10 +417,6 @@ pub(crate) fn input(
             state.refuse(crate::outbox::window_line(&error));
         }
         state.revision = state.revision.wrapping_add(1);
-    }
-    let selecting = state.destruction.selecting();
-    for (action, mut node) in &mut buttons {
-        node.show(matches!(action, Action::Select) != selecting);
     }
 }
 
