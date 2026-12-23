@@ -41,6 +41,7 @@ impl LoginScene {
                 quarry: Entity::PLACEHOLDER,
                 feet: [3.0; 2],
                 hunter_height: size.hunter,
+                hunter_race: 1,
                 creature: 0,
                 zone: "field".to_owned(),
                 looks: LOOKS,
@@ -579,4 +580,49 @@ fn a_zone_installed_only_as_its_newer_version_is_passed_over() {
     std::fs::remove_dir_all(&install).unwrap();
     assert!(newer.is_err());
     assert_eq!(both, Ok(()));
+}
+
+/// Plays every spot of the list on its own ground, and names those where a
+/// creature after the first didn't come in from outside the window.
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with the zones of the login scene"]
+fn every_next_creature_comes_from_outside_at_every_spot() {
+    let install =
+        PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").expect("set EQ_PROBE_INSTALL"));
+    let mut popped = Vec::new();
+    for (number, spot) in SPOTS.iter().enumerate() {
+        let asset = eq_client_assets::load_zone_collision(&install, spot.zone).unwrap();
+        let ground = eq_client_world::scene_collision::zone_collision(&asset).unwrap();
+        for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
+            let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
+            for (quarry, across) in [(2.5, 3.0), (6.0, 4.0), (7.0, 9.0)] {
+                let size = Size {
+                    hunter: 6.0,
+                    quarry,
+                    across,
+                };
+                let (mut came, mut all) = (0, 0);
+                for seed in 0..4 {
+                    let Some(mut chase) = Chase::new(&ground, spot, seed, size, clear) else {
+                        continue;
+                    };
+                    for turn in 0..20_000 {
+                        if chase.step(1.0 / 30.0, &ground).over {
+                            all += 1;
+                            came += u32::from(chase.next(&ground, seed + turn, size));
+                        }
+                    }
+                }
+                println!(
+                    "{} {} {wide:.2} {across}: {came} of {all}",
+                    number + 1,
+                    spot.zone
+                );
+                if came < all || all == 0 {
+                    popped.push((number + 1, spot.zone, across));
+                }
+            }
+        }
+    }
+    assert!(popped.is_empty(), "{popped:?}");
 }

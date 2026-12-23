@@ -15,7 +15,7 @@ mod stage;
 mod tests;
 mod track;
 
-pub use cast::{CREATURES, Creature, Stranger, WEAPONS, creature, stranger, weapons_from};
+pub use cast::{CREATURES, Creature, Stranger, WEAPONS, creature, shows, stranger, weapons_from};
 pub use spots::{SPOTS, Spot, spots};
 
 /// What an actor is seen doing.
@@ -288,8 +288,8 @@ impl Chase {
     }
 
     /// Brings in the next creature, from outside the window where the ground
-    /// lets it. The hunter stays where they are.
-    pub fn next(&mut self, ground: &CollisionWorld, seed: u64, size: Size) {
+    /// lets it, and says whether it did. The hunter stays where they are.
+    pub fn next(&mut self, ground: &CollisionWorld, seed: u64, size: Size) -> bool {
         self.size = size;
         self.blows = blows(seed);
         self.look_again = 0.0;
@@ -316,6 +316,7 @@ impl Chase {
             speed: pace,
             yaw: self.track.creature_yaw(at).unwrap_or(self.hunter.yaw),
         };
+        self.phase == Phase::Comes
     }
 
     /// Carries the chase on by `seconds`. Once [`Frame::over`], it stays so
