@@ -2436,7 +2436,7 @@ fn scripted_answer_delivery_requires_the_original_cursor_revision() {
     let revision = online.world().inventory().revision();
     let question = crate::confirm::Question::DestroyItem {
         session_id: 7,
-        revision,
+        choice: online.world().choose_item(InventorySlot::CURSOR).unwrap(),
         item_id: item.details.id,
     };
     let (mut app, entity) = press_dialog(true, online, question);
@@ -4380,7 +4380,7 @@ fn a_scripts_click_reaches_both_ends_of_a_slider() {
             let world = app.world_mut();
             world
                 .resource_mut::<InventoryState>()
-                .select_split(slot, online.world().inventory());
+                .select_split(slot, online.world());
             // Neither end is where the slider starts.
             world.resource_mut::<InventoryState>().slide_amount(0.5);
             if let Some(level) = sets {
@@ -5130,6 +5130,36 @@ fn a_hover_glides_there_hovering_what_it_crosses_and_rests_on_its_control() {
     frame_at(&mut app, 400);
     assert_eq!(app.world().resource::<Script>().hovering, Some(give));
     assert_eq!(interaction(&app, give), Interaction::Hovered);
+}
+
+#[test]
+fn a_hover_shows_its_tooltip_at_the_scripts_pointer_not_the_players() {
+    let mut app = pointing(vec![
+        Step::Hover(ClickTarget::Give),
+        Step::Wait(Duration::from_secs(2)),
+    ]);
+    app.add_systems(Startup, crate::tooltip::spawn)
+        .add_systems(Update, crate::tooltip::show.after(drive));
+    let (give, _) = give_and_attack(&mut app);
+    app.world_mut()
+        .entity_mut(give)
+        .insert(crate::tooltip::Tooltip("Give".into()));
+    app.world_mut()
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(app.world_mut())
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(20.0, 30.0)));
+    for at in [0, 0, 250, 400, 1000] {
+        frame_at(&mut app, at);
+    }
+    assert_eq!(script_pointer(&app), Some(Vec2::new(240.0, 360.0)));
+    let tip = app
+        .world_mut()
+        .query_filtered::<&Node, With<crate::tooltip::TooltipBox>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(tip.display, Display::Flex);
+    assert_eq!((tip.left, tip.top), (px(254), px(378)));
 }
 
 #[test]
