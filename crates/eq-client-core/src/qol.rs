@@ -240,7 +240,7 @@ pub enum Fix {
 impl Fix {
     /// Every fix: the settings in the order the quality-of-life page lists
     /// them, then the fixes that are always on.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 50] = [
         Self::SkipModifiedFood,
         Self::HiddenWindows,
         Self::AskBeforeDeletingSpells,
@@ -1164,7 +1164,7 @@ mod tests {
                 writeln!(text, "{key} = {}", index.is_multiple_of(2) != invert).unwrap();
             }
             let options = Options::read(&text, Options::default());
-            assert_eq!(Fix::ALL.len(), LEGACY_KEYS.len() + 6);
+            assert_eq!(Fix::ALL.len(), LEGACY_KEYS.len() + 7);
             assert!(options.qol.on(Fix::TrackedCompass));
             assert!(options.qol.on(Fix::LiveLoginScene));
             assert!(!options.qol.on(Fix::ActWhileCasting));
