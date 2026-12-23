@@ -131,9 +131,8 @@ fn swim_in(
         match route.next_with(&world, (feet, falling), goal, 4096, now) {
             RouteStep::Arrived => return path,
             RouteStep::Searching => {
-                // Only a slow one may: they try a high bank several times.
                 let begun = path.iter().any(|at| at.distance(start) > 1.0);
-                assert!(!begun || run < FAST.0, "plans again at {feet}");
+                assert!(!begun, "plans again at {feet}");
                 bench.release();
             }
             RouteStep::Toward(next) => {
@@ -259,6 +258,26 @@ fn a_routed_walk_steps_off_a_dock_and_hops_out_onto_the_one_across() {
                 assert!(path[out..].iter().all(|feet| feet.x > 0.0), "fell back");
             }
         }
+    }
+}
+
+#[test]
+fn a_swimmer_hops_at_a_high_bank_until_a_hop_carries() {
+    let dock = 4.0;
+    let ground = basin(&[
+        (-140.0, dock),
+        (-100.0, dock),
+        (-99.9, -20.0),
+        (-0.1, -20.0),
+        (0.0, dock),
+        (40.0, dock),
+    ]);
+    let goal = Vec3::new(30.0, dock, -3.0);
+    // By a hair's difference in the start the first hop carries, or the fifth.
+    for hair in 0..16_u8 {
+        let start = Vec3::new(-101.5 + f32::from(hair) * 1e-5, dock, 14.0);
+        let path = swim_in(&ground, RimPool(100.0), FAST, (start, goal));
+        assert!(path.last().unwrap().distance(goal) < 4.0, "{hair}");
     }
 }
 

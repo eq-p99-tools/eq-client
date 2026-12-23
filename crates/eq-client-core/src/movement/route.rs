@@ -31,6 +31,10 @@ const PROGRESS: f32 = 1.0;
 /// ...over this much steering time has stalled, whatever stopped it: geometry
 /// the search misjudged, a refused movement sample, or something in the way.
 const STALL: Duration = Duration::from_secs(3);
+/// The same for a swimmer hopping out at a bank. A hop up a high one doesn't
+/// always carry, by where in the water's swell it starts: they try for up to
+/// five seconds before one does, twice that is no luck any more.
+const HOPS: Duration = Duration::from_secs(10);
 /// The most steering time one call can add, so a pause or a long frame between
 /// calls is never mistaken for a stall.
 const MAX_TICK: Duration = Duration::from_millis(250);
@@ -1011,7 +1015,12 @@ impl Route {
         let left = self.left(feet, goal);
         match self.best {
             Some((best, since)) if left > best - PROGRESS => {
-                if self.steering.saturating_sub(since) < STALL {
+                let patience = if self.hops_out(world, feet, toward) {
+                    HOPS
+                } else {
+                    STALL
+                };
+                if self.steering.saturating_sub(since) < patience {
                     step
                 } else if !falling && let Some(door) = self.stalled_passage(world, feet, toward) {
                     RouteStep::OpenDoor(door)
@@ -1338,6 +1347,13 @@ impl Route {
             .ground(ahead, self.height, self.height)
             .filter(|floor| (floor - bank.y).abs() <= MAX_GROUNDED_STEP)
             .map(|floor| (ahead + across * over).with_y(floor))
+    }
+
+    /// Whether they are at the bank the way leaves the water by.
+    fn hops_out(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> bool {
+        self.crossings.front() == Some(&Some(Passage::Swim))
+            && !world.in_swimmable_water(toward, self.height)
+            && flat(toward - feet) <= 2.0 * STRIDE_PROBE
     }
 
     fn advance_waypoints(&mut self, world: &CollisionWorld, feet: Vec3, falling: bool) {
