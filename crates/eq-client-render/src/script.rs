@@ -2191,6 +2191,15 @@ fn run<'w, 's>(
             }
         }
     }
+    // A window that closes under a resting pointer takes the hover with it.
+    if let Some(entity) = script.hovering
+        && !displayed(entity, &layout)
+    {
+        script.hovering = None;
+        if let Ok((_, mut interaction, ..)) = buttons.get_mut(entity) {
+            interaction.set_if_neq(Interaction::None);
+        }
+    }
     // The focus system clears a hover no pointer is over; a hovered control
     // stays hovered.
     if script.background_owns_input()

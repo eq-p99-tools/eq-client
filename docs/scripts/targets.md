@@ -114,6 +114,8 @@ merchant action.
 - The submenus' rows are `EQM_Navigation`, `EQM_Players`, `EQM_Actions`,
   `EQM_Character` and `EQM_Tools`: in the open EQ menu,
   `click("button", "selector", "EQM_Tools")` shows Tools.
+- `click("button", "selector", "EQM_CampAndQuit")` clicks Camp & Quit in the
+  open EQ menu, which camps and then closes the client.
 - `click("button", "selector", "SELW_GuildToggleButton")`
   and `click("button", "selector", "SELW_CombatSkillsToggleButton")` select
   Guild and Combat Abilities. They open the menu and the submenu first, as the

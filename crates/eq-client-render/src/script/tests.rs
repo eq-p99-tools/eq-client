@@ -5133,6 +5133,34 @@ fn a_hover_glides_there_hovering_what_it_crosses_and_rests_on_its_control() {
 }
 
 #[test]
+fn a_hover_ends_as_the_window_under_it_closes() {
+    let mut app = pointing(vec![
+        Step::Hover(ClickTarget::Give),
+        Step::Wait(Duration::from_secs(1)),
+    ]);
+    let (give, _) = give_and_attack(&mut app);
+    for at in [0, 0, 250, 400] {
+        frame_at(&mut app, at);
+    }
+    assert_eq!(interaction(&app, give), Interaction::Hovered);
+    // The window closes: its node, above the control, leaves the layout.
+    let window = app
+        .world_mut()
+        .spawn(Node {
+            display: Display::None,
+            ..default()
+        })
+        .add_child(give)
+        .id();
+    frame_at(&mut app, 450);
+    assert_eq!(interaction(&app, give), Interaction::None);
+    // It opens again: the pointer no longer rests there.
+    app.world_mut().get_mut::<Node>(window).unwrap().display = Display::Flex;
+    frame_at(&mut app, 500);
+    assert_eq!(interaction(&app, give), Interaction::None);
+}
+
+#[test]
 fn a_window_click_prefers_the_menu_entry_over_the_same_action_in_the_hud() {
     for covered in [false, true] {
         let mut app = pointing(vec![Step::Click(ClickTarget::Toggle("spellbook"))]);

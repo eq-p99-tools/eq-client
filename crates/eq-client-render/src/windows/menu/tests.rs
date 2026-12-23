@@ -1130,6 +1130,12 @@ fn camp_and_quit_camps_to_the_desktop_and_closes_the_menu() {
             .0,
         "/camp desktop"
     );
+    // A script names it as it names a submenu's row.
+    let named = app.world().get::<crate::skinned::SkinId>(camp).unwrap();
+    assert_eq!(
+        (named.window, named.id.as_str()),
+        (WindowId::Selector, "EQM_CampAndQuit")
+    );
     crate::clicks::testing::click(&mut app, camp);
     assert!(!app.world().resource::<Menu>().open);
 }

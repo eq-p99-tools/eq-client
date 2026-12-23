@@ -219,6 +219,10 @@ fn top_row(panel: &mut ChildSpawnerCommands, row: rows::Row, has_runbook: bool) 
                     TopRow,
                     CampAndQuit,
                     crate::skinned::SlashButton("/camp desktop"),
+                    crate::skinned::SkinId {
+                        window: WindowId::Selector,
+                        id: "EQM_CampAndQuit".into(),
+                    },
                     row_node(WIDTH),
                     crate::tooltip::Tooltip("Camp & Quit".into()),
                     crate::tooltip::Original,
