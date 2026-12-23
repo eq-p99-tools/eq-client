@@ -7,6 +7,9 @@ use glam::{Vec2, Vec3};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
+#[cfg(test)]
+mod tests;
+
 /// The most the floor may rise or fall over one unit: a stair.
 const STAIR: f32 = 2.5;
 /// How far a look along a way goes, and in what strides.
@@ -41,8 +44,10 @@ const OUTSIDE: u8 = 100;
 /// where each meets the stage, turned from that way.
 const WAYS_IN: [f32; 3] = [0.0, 0.6, 1.0];
 const GATES: [f32; 5] = [0.0, 0.52, -0.52, 0.93, -0.93];
-/// The strides in which a way round is looked for.
-const ASIDE: f32 = 2.0;
+/// The strides in which a way round is looked for, and the most places it is
+/// looked for from: all of the largest stage is fewer.
+const ASIDE: f32 = 1.0;
+const SOUGHT: usize = 4000;
 
 /// The way `yaw` faces.
 pub(super) fn direction(yaw: f32) -> Vec3 {
@@ -394,13 +399,18 @@ impl Track {
         hunter: Vec3,
         tracks: &[(Vec<Vec3>, Self)],
     ) -> Option<(usize, usize, Vec<Vec3>)> {
-        let trodden = self.points.iter().take(usize::from(count(at)) + 1).rev();
-        // Each place that can be come to, and which one from.
-        let mut places: Vec<_> = (std::iter::once(&hunter).chain(trodden).enumerate())
-            .map(|(place, at)| (*at, place.saturating_sub(1)))
-            .collect();
+        let mut trodden = self.points.iter().take(usize::from(count(at)) + 1).rev();
+        // Each place that can be come to, and which one from. The last they
+        // come to by going back is `back`.
+        let mut places = vec![(hunter, 0)];
+        let mut back = 0;
+        let known = |places: &[(Vec3, usize)], to: Vec3| {
+            (places.iter()).any(|(at, _)| at.distance_squared(to) < 0.5 * ASIDE * ASIDE)
+        };
         let mut place = 0;
-        while let Some(&(from, _)) = places.get(place) {
+        while place < SOUGHT
+            && let Some(&(from, _)) = places.get(place)
+        {
             let met = tracks.iter().enumerate().find_map(|(kept, (_, on))| {
                 let points = on.points.iter().take(on.meetable()).enumerate();
                 let (index, point) = { points }.find(|(_, at)| at.distance(from) < ASIDE)?;
@@ -415,14 +425,22 @@ impl Track {
                 }
                 return Some((kept, index, bounds.shortest(&stops)));
             }
+            if place == back
+                && let Some(at) = trodden.next()
+            {
+                back = places.len();
+                places.push((*at, place));
+            }
             for turn in 0..8_u8 {
                 let to = from + direction(f32::from(turn) * TAU / 8.0) * ASIDE;
-                if places.iter().any(|(at, _)| at.distance(to) < 0.7 * ASIDE) {
+                if known(&places, to) {
                     continue;
                 }
                 let way = bounds.straight(from, to);
                 if let Some(to) = way.and_then(|way| way.last().copied())
                     && bounds.stage.holds(to, 0.0)
+                    // On a slope this may be a place they know, at its height.
+                    && !known(&places, to)
                 {
                     places.push((to, place));
                 }

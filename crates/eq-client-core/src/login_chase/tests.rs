@@ -32,10 +32,10 @@ fn views(at: Vec3) -> impl Iterator<Item = Spot> {
     })
 }
 
-type Triangle = [[f32; 3]; 3];
+pub(super) type Triangle = [[f32; 3]; 3];
 
 /// A square of floor, `half` each way, at `height(x, z)` on its corners.
-fn floor(half: f32, height: impl Fn(f32, f32) -> f32) -> Vec<Triangle> {
+pub(super) fn floor(half: f32, height: impl Fn(f32, f32) -> f32) -> Vec<Triangle> {
     let corner = |x: f32, z: f32| [x, height(x, z), z];
     let (a, b, c, d) = (
         corner(-half, -half),
@@ -47,7 +47,7 @@ fn floor(half: f32, height: impl Fn(f32, f32) -> f32) -> Vec<Triangle> {
 }
 
 /// A wall between two corners, both faces solid.
-fn wall(from: [f32; 2], to: [f32; 2], top: f32) -> Vec<Triangle> {
+pub(super) fn wall(from: [f32; 2], to: [f32; 2], top: f32) -> Vec<Triangle> {
     let low = |[x, z]: [f32; 2]| [x, -5.0, z];
     let high = |[x, z]: [f32; 2]| [x, top, z];
     vec![
@@ -58,7 +58,7 @@ fn wall(from: [f32; 2], to: [f32; 2], top: f32) -> Vec<Triangle> {
     ]
 }
 
-fn world(triangles: Vec<Triangle>) -> CollisionWorld {
+pub(super) fn world(triangles: Vec<Triangle>) -> CollisionWorld {
     CollisionWorld::new(triangles).unwrap()
 }
 
@@ -582,26 +582,34 @@ fn a_hunter_shut_in_by_fences_goes_round_them_to_the_next_creature() {
     ] {
         fenced.extend(wall(from, to, 3.4));
     }
-    let ground = world(fenced);
     let spot = Spot {
         at: [0.0; 3],
         bearing: 0.0,
         pitch: 0.4,
         ..SPOTS[0]
     };
-    for (wide, free) in [(16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
-        let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
-        for seed in 0..4 {
-            let mut chase = Chase::new(&ground, &spot, seed, PEOPLE, clear).unwrap();
-            let mut last = chase.step(0.0, &ground).hunter.feet;
-            for turn in 0..9000 {
-                let frame = chase.step(FRAME, &ground);
-                let moved = frame.hunter.feet - last;
-                assert!(moved.length() <= 34.0 * FRAME, "{turn}: moved {moved}");
-                last = frame.hunter.feet;
-                if frame.over {
-                    assert!(chase.next(&ground, turn, PEOPLE), "{wide} {seed}: {turn}");
+    // On a plain, and on a hill that climbs steeply away from the camera.
+    for steep in [0.0, 0.8] {
+        let sheared = |corners: &Triangle| corners.map(|[x, y, z]| [x, y + steep * z, z]);
+        let ground = world(fenced.iter().map(sheared).collect());
+        for (wide, free) in [(16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
+            let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
+            for seed in 0..4 {
+                let mut chase = Chase::new(&ground, &spot, seed, PEOPLE, clear).unwrap();
+                let mut last = chase.step(0.0, &ground).hunter.feet;
+                let mut fell = 0;
+                for turn in 0..9000 {
+                    let frame = chase.step(FRAME, &ground);
+                    let moved = (frame.hunter.feet - last).with_y(0.0);
+                    assert!(moved.length() <= 34.0 * FRAME, "{turn}: moved {moved}");
+                    last = frame.hunter.feet;
+                    if frame.over {
+                        fell += 1;
+                        let came = chase.next(&ground, turn, PEOPLE);
+                        assert!(came, "{steep} {wide} {seed}: {turn}");
+                    }
                 }
+                assert!(fell > 7, "{steep} {wide} {seed}: {fell}");
             }
         }
     }
