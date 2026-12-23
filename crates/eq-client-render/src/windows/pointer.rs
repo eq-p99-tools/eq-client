@@ -1,7 +1,7 @@
 //! Shared world-input blocking using the renderer's visible UI geometry, and the
 //! one reader of the mouse wheel.
 use bevy::{
-    ecs::system::SystemParam,
+    ecs::{message::MessageCursor, system::SystemParam},
     input::mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
     ui::ComputedStackIndex,
@@ -83,20 +83,19 @@ impl Pointer<'_, '_> {
 /// moves. Until then the wheel, hovering and tooltips would do nothing.
 fn come_back(
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
-    mut events: ParamSet<(
-        MessageReader<WindowEvent>,
-        (MessageWriter<WindowEvent>, MessageWriter<CursorMoved>),
-    )>,
+    mut events: ResMut<Messages<WindowEvent>>,
+    mut moves: MessageWriter<CursorMoved>,
+    mut read: Local<MessageCursor<WindowEvent>>,
     mut last: Local<Option<Vec2>>,
 ) {
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
     let mut entered = false;
-    for event in events.p0().read() {
+    for event in read.read(&events) {
         match event {
-            WindowEvent::CursorMoved(moved) if moved.window == entity => {
-                *last = Some(moved.position);
+            WindowEvent::CursorMoved(to) if to.window == entity => {
+                *last = Some(to.position);
                 entered = false;
             }
             WindowEvent::CursorEntered(at) if at.window == entity => entered = true,
@@ -113,14 +112,13 @@ fn come_back(
     window
         .bypass_change_detection()
         .set_physical_cursor_position(Some(at));
-    let moved = CursorMoved {
+    let back = CursorMoved {
         window: entity,
         position,
         delta: None,
     };
-    let (mut all, mut moves) = events.p1();
-    all.write(moved.clone().into());
-    moves.write(moved);
+    events.write(back.clone().into());
+    moves.write(back);
 }
 
 /// This frame's wheel turn and the one surface it belongs to.
@@ -200,19 +198,21 @@ pub(crate) fn wheel(
 /// Scrolls after everything that turns the wheel or takes the turn away: the
 /// wheel itself and a scrollbar's press.
 pub(crate) fn register(app: &mut App) {
-    app.add_systems(
-        PreUpdate,
-        come_back
-            .in_set(crate::InputPhase::Devices)
-            .before(crate::script::pointer::remember_pointer),
-    )
-    .add_systems(
-        Update,
-        scroll
-            .after(wheel)
-            .after(crate::skinned::scrollbar::scroll)
-            .in_set(crate::Stage::Typing),
-    );
+    app.add_message::<WindowEvent>()
+        .add_message::<CursorMoved>()
+        .add_systems(
+            PreUpdate,
+            come_back
+                .in_set(crate::InputPhase::Devices)
+                .before(crate::script::pointer::remember_pointer),
+        )
+        .add_systems(
+            Update,
+            scroll
+                .after(wheel)
+                .after(crate::skinned::scrollbar::scroll)
+                .in_set(crate::Stage::Typing),
+        );
 }
 
 /// Scrolls the surface the wheel turns, for every surface whose content
