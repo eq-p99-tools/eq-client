@@ -158,3 +158,29 @@ fn a_wall_with_one_side_stops_the_program_s_body_from_that_side_alone() {
     assert!(front.first_contact(Vec3::ZERO, on, 7.0).is_some());
     assert!(behind.first_contact(Vec3::ZERO, on, 7.0).is_some());
 }
+
+#[test]
+fn a_sphere_that_touches_a_face_at_the_start_is_told_that_face_s_own_way_out() {
+    // A wall that leans away by a tenth.
+    let lean = |y: f32, z: f32| [y / 10.0, y, z];
+    let world = CollisionWorld::new([
+        [lean(-9.0, -9.0), lean(9.0, 9.0), lean(9.0, -9.0)],
+        [lean(-9.0, -9.0), lean(-9.0, 9.0), lean(9.0, 9.0)],
+    ])
+    .unwrap()
+    .with_body_sphere(BodySphere::new(2.0, 3.0, 2.0));
+    let out = Vec3::new(-1.0, 0.1, 0.0).normalize();
+    let (mut touching, mut worst) = (0, 0.0_f32);
+    for place in 0..200_u8 {
+        // To the last bit, more or less, in the middle of the first face.
+        let on = f32::from(place) / 100.0;
+        let centre = Vec3::new(on / 10.0, on, -3.0) + out * 2.0;
+        let feet = centre - Vec3::Y * 5.0;
+        let Some(hit) = world.first_contact(feet, Vec3::X * 0.3, 6.0) else {
+            continue;
+        };
+        touching += u8::from(hit.time_of_impact <= 0.0);
+        worst = worst.max(hit.normal.distance(-out));
+    }
+    assert!(touching > 100 && worst < 1e-5, "{worst} of {touching}");
+}

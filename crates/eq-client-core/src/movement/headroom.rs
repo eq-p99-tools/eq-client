@@ -447,6 +447,21 @@ mod tests {
     }
 
     #[test]
+    fn a_ladder_that_leans_over_a_body_is_no_ceiling() {
+        let (floor, over) = (plane(0.0, true), plane(6.0, false));
+        let first = u32::try_from(floor.len()).unwrap();
+        let last = first + u32::try_from(over.len()).unwrap();
+        let world = CollisionWorld::new(floor.into_iter().chain(over)).unwrap();
+        let ceiling = |world: &CollisionWorld| {
+            let bounds = world.probe_headroom(Vec3::Y * 3.75, probe());
+            bounds.ceiling.unwrap()
+        };
+        assert!((ceiling(&world) - 6.0).abs() < 0.01);
+        let ladder = first..last;
+        assert!(ceiling(&world.with_ladders([ladder])) > 1000.0);
+    }
+
+    #[test]
     fn headroom_sphere_probes_keep_bias_fronts_carriers_and_door_filter() {
         use super::super::{CollisionInstance, CollisionMesh};
         use std::sync::Arc;

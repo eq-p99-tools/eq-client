@@ -106,18 +106,25 @@ fn floors(high: f32) -> (Triangles, Range<u32>) {
     (ground, first..end)
 }
 
-/// Where a route over `mesh` up from the lower floor leads: its first way.
-fn planned(world: &CollisionWorld, mesh: NavMesh, ladders: bool) -> Vec<Vec3> {
-    let (start, goal) = (Vec3::new(-20.0, 0.0, 5.0), Vec3::new(20.0, 18.0, -5.0));
-    let mut route = Route::new(start, goal, 1.0, 6.0)
+const START: Vec3 = Vec3::new(-20.0, 0.0, 5.0);
+const GOAL: Vec3 = Vec3::new(20.0, 18.0, -5.0);
+
+/// A route over `mesh` up from the lower floor.
+fn over(mesh: NavMesh, ladders: bool) -> Route {
+    Route::new(START, GOAL, 1.0, 6.0)
         .with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))))
         .with_ledges(Ledges {
             ladders,
             ..Ledges::default()
-        });
+        })
+}
+
+/// Where such a route leads: its first way.
+fn planned(world: &CollisionWorld, mesh: NavMesh, ladders: bool) -> Vec<Vec3> {
+    let mut route = over(mesh, ladders);
     for frame in 0..1000 {
         let now = Duration::from_millis(16) * frame;
-        match route.next(world, start, goal, 4096, now) {
+        match route.next(world, START, GOAL, 4096, now) {
             RouteStep::Searching => (),
             RouteStep::Toward(_) => break,
             _ => return Vec::new(),
@@ -156,5 +163,51 @@ fn a_map_joins_floors_by_a_ladder_and_reads_the_way_back_from_its_file() {
             .iter()
             .all(|at| at.y < 1.0)
     );
+    // A file whose way over a ledge is neither with nor without a ladder.
+    let settings = Settings::walker(6.0);
+    let key = cache::key(&ground, Some(&world), &settings).unwrap();
+    let path = cache::path(&folder, "zone", key).unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let rungs: Vec<u8> = rungs
+        .to_array()
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let at = bytes.windows(12).rposition(|at| at == rungs).unwrap() - 4;
+    assert_eq!(bytes[at..at + 4], 1_u32.to_le_bytes());
+    bytes[at] = 2;
+    std::fs::write(&path, bytes).unwrap();
+    assert!(matches!(load(&world).source, cache::Source::Built(_)));
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_way_up_a_ladder_that_did_not_work_is_not_taken_again() {
+    let (ground, ladder) = floors(18.0);
+    let world = CollisionWorld::new(ground.clone())
+        .unwrap()
+        .with_ladders([ladder]);
+    let settings = Settings::walker(6.0);
+    let cancel = AtomicBool::new(false);
+    let (mesh, _) = NavMesh::build_in(&ground, Some(&world), &settings, 2, &cancel).unwrap();
+    let mut route = over(mesh, true);
+    let (mut feet, mut tried) = (START, false);
+    // Someone who comes to its foot and is never lifted off the floor.
+    for frame in 0..4_000 {
+        let now = Duration::from_millis(16) * frame;
+        match route.next(&world, feet, GOAL, 4096, now) {
+            RouteStep::Toward(next) if next.y > 1.0 => tried = true,
+            RouteStep::Toward(next) => feet += (next - feet).with_y(0.0).clamp_length_max(0.4),
+            RouteStep::Searching if tried => break,
+            RouteStep::Searching => (),
+            other => panic!("{other:?} at {feet}"),
+        }
+    }
+    assert!(tried, "never at the ladder: {feet}");
+    for frame in 4_000..4_400 {
+        let now = Duration::from_millis(16) * frame;
+        let next = route.next(&world, feet, GOAL, 4096, now);
+        assert!(!matches!(next, RouteStep::Toward(next) if next.y > 1.0));
+    }
+    assert!(route.points_ahead().all(|at| at.y < 1.0));
 }

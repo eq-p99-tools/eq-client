@@ -72,8 +72,9 @@ impl BodySphere {
         // Keep the cast's triangle and TOI. GJK's search direction need not be
         // the sphere's geometric normal: on a large planar wall its tiny
         // tangential error would otherwise become actual vertical movement.
-        // Initial/uncertain contacts retain the backend's penetration policy.
-        if hit.status == ShapeCastStatus::Converged && hit.time_of_impact > 0.0 {
+        // A sphere that touches at the start is told the same way. Overlaps and
+        // uncertain contacts retain the backend's penetration policy.
+        if hit.status == ShapeCastStatus::Converged {
             let triangle = surface.mesh.triangle(index);
             let centre = relative.translation + local_velocity * hit.time_of_impact;
             let (projection, location) =

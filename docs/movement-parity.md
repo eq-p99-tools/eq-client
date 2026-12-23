@@ -373,7 +373,9 @@ hung for some 20 seconds there. **Ours**, and the same for every ladder:
   a step on a ladder has a fixed bound of work;
 - a ladder is no ceiling over the body on it;
 - a fall that starts on a ladder starts there: harm counts from where it held
-  the body, and one that only brushes a ladder counts from where it began.
+  the body, and one that only brushes a ladder counts from where it began. That
+  is the counted height, which decides the harm for RoF2 alone: Titanium's and
+  the Mac client's go by the landing speed, which a ladder brakes as read above.
 
 Our own ground frames keep the mark too. Without it a walking pace, whose rise
 in one frame is less than the fall in it, never leaves the floor.

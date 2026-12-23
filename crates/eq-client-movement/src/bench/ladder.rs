@@ -7,12 +7,15 @@ use super::{
     rest::with_body,
 };
 use crate::{Act, Vec3};
+use eq_client_assets::ui::InstalledClient;
 use eq_client_core::movement::{AirborneController, CollisionWorld, smooth_ladder};
 use std::time::Duration;
 
 const FRAME: Duration = Duration::from_micros(16_667);
+/// How far toward +x the ladder's foot is.
+const FOOT: f32 = 6.0;
 /// How high the floor lies that the ladder leads to.
-const TOP: f32 = 24.0;
+pub(crate) const TOP: f32 = 24.0;
 
 type Triangles = Vec<[[f32; 3]; 3]>;
 
@@ -38,13 +41,13 @@ fn bar(low: Vec3, high: Vec3, half: Vec3) -> Triangles {
         .collect()
 }
 
-/// A ladder of two rails and a rung for each 1.5 up, its foot at the origin,
+/// A ladder of two rails and a rung for each 1.5 up, its foot at [`FOOT`],
 /// that leans toward +x by this angle and ends a little over the floor at
 /// [`TOP`], which begins there. With `shaft`, walls stand close at its sides.
-fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
+pub(crate) fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
     let lean = degrees.to_radians().tan();
-    let at = |y: f32, z: f32| Vec3::new(y * lean, y, z);
-    let brink = TOP * lean + 0.5;
+    let at = |y: f32, z: f32| Vec3::new(FOOT + y * lean, y, z);
+    let brink = FOOT + TOP * lean + 0.5;
     let level = |y: f32, from: f32| {
         face(
             Vec3::new(from, y, -30.0),
@@ -62,7 +65,7 @@ fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
         Vec3::new(brink, TOP, -30.0),
     ));
     if shaft {
-        let (near, far) = (Vec3::X * -8.0, Vec3::X * brink);
+        let (near, far) = (Vec3::X * (FOOT - 8.0), Vec3::X * brink);
         let up = Vec3::Y * TOP;
         for side in [Vec3::Z * 2.0, Vec3::Z * -2.0] {
             let wall = face(near + side, far + side, far + side + up, near + side + up);
@@ -95,19 +98,33 @@ fn east(turn: f32) -> f32 {
 
 /// A player before the ladder of `world`, this far to its side, who faces it.
 fn climber(world: &CollisionWorld, aside: f32) -> Bench {
-    let mut bench = Bench::new(world.clone(), Vec3::new(-6.0, 3.0, aside), east(0.0));
+    let mut bench = Bench::new(world.clone(), Vec3::new(0.0, 3.0, aside), east(0.0));
     bench.controls.vertical.airborne = Some(AirborneController::default());
     bench
 }
 
 /// Runs `seconds` of frames, or fewer once `done` says so of the feet.
-fn run(bench: &mut Bench, seconds: u16, mut done: impl FnMut(Vec3) -> bool) -> bool {
-    (0..seconds * 60).any(|_| {
-        for request in bench.frame(FRAME).into_iter().filter_map(moved) {
+fn run(bench: &mut Bench, seconds: u16, done: impl FnMut(Vec3) -> bool) -> bool {
+    run_by(bench, FRAME, seconds, done)
+}
+
+/// The same with frames of this length.
+fn run_by(
+    bench: &mut Bench,
+    frame: Duration,
+    seconds: u16,
+    mut done: impl FnMut(Vec3) -> bool,
+) -> bool {
+    let end = bench.now + Duration::from_secs(seconds.into());
+    while bench.now < end {
+        for request in bench.frame(frame).into_iter().filter_map(moved) {
             bench.accept(&request);
         }
-        done(bench.origin() - Vec3::Y * 3.0)
-    })
+        if done(bench.origin() - Vec3::Y * 3.0) {
+            return true;
+        }
+    }
+    false
 }
 
 #[test]
@@ -126,6 +143,58 @@ fn a_walk_into_a_ladder_goes_up_it_and_off_onto_the_floor_it_leads_to() {
             assert!(up, "{degrees} {shaft} {aside} {turn}: {feet}");
         }
     }
+}
+
+#[test]
+fn a_climb_goes_on_at_one_rate_however_long_the_frames_are() {
+    // All alike, as a steady frame rate makes them: at some of these lengths a
+    // step ends touching the ladder to the last bit.
+    let (_, world) = scene(4.0, false);
+    for micros in [2_000, 4_000, 7_990, 8_000, 8_333, 33_333] {
+        let frame = Duration::from_micros(micros);
+        let mut bench = climber(&world, 0.0);
+        bench.script.walk = ScriptWalk::Routed;
+        bench.hold(&[Act::Forward]);
+        assert!(run_by(&mut bench, frame, 20, |feet| feet.y > 2.0));
+        let from = bench.now;
+        assert!(
+            run_by(&mut bench, frame, 40, |feet| feet.y > 15.0),
+            "{micros}"
+        );
+        let rate = 13.0 / (bench.now - from).as_secs_f32();
+        assert!((rate - 0.4155).abs() < 0.01, "{micros}: {rate}");
+    }
+}
+
+#[test]
+fn a_ladder_brakes_whoever_falls_against_it_by_the_same_share_each_step() {
+    let (_, world) = scene(7.0, false);
+    let mut bench = Bench::new(world, Vec3::new(6.9, 40.0, 0.0), east(0.0));
+    bench.controls.vertical.airborne = Some(AirborneController::default());
+    bench.script.walk = ScriptWalk::Routed;
+    bench.hold(&[Act::Forward]);
+    let frame = Duration::from_millis(100);
+    let mut fall = || {
+        run_by(&mut bench, frame, 1, |_| true);
+        let body = bench.controls.vertical.airborne.as_ref();
+        body.map(AirborneController::velocity).unwrap()
+    };
+    let free = (0..5).map(|_| fall()).last().unwrap();
+    assert!(free < -60.0, "{free}");
+    // It takes hold in the next one.
+    // Six of the program's frames, which brake by the same share each.
+    let kept = 0.625_f32.powi(6);
+    let (first, second) = (fall(), fall());
+    assert!((second / first - kept).abs() < 0.001, "{first} {second}");
+}
+
+#[test]
+fn only_the_body_that_slides_up_a_ladder_is_led_over_one() {
+    let (_, world) = scene(7.0, false);
+    let bench = climber(&world, 0.0);
+    let led = |client| crate::ledges(client, &bench.online.world, &bench.body, 0.0).ladders;
+    assert!(led(InstalledClient::Titanium));
+    assert!(!led(InstalledClient::EqMac));
 }
 
 #[test]
