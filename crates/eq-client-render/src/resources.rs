@@ -72,31 +72,34 @@ pub(crate) fn number(world: &ClientWorld, names: &SpellNames, kind: u32) -> Opti
     }
 }
 
-/// The colour of the maximum hit points, by the server's word and what
-/// [`lent_hit_points`] finds.
-pub(crate) fn hit_point_ink(maximum: u32, lent: i64) -> Color {
-    let value = i64::from(maximum);
-    Number {
-        value,
+/// The colour of a label with a maximum of hit points, mana or endurance, by
+/// what is added to that maximum (0x5593bf). Advancement counts only for the
+/// two labels that print the maximum of mana or endurance alone. None for
+/// another label.
+pub(crate) fn maximum_ink(world: &ClientWorld, names: &SpellNames, kind: u32) -> Option<Color> {
+    let (effects, advancement) = match kind {
+        18 | 70 => ([69, 0], false),
+        125 => ([97, 15], true),
+        128 => ([97, 15], false),
+        127 => ([190, 189], true),
+        129 => ([190, 189], false),
+        _ => return None,
+    };
+    let player = world.player()?;
+    let added = effects
+        .map(|id| {
+            let of = Attribute::Effect(id);
+            let terms = attributes::parts(world, names, player, of).1;
+            terms.lent() + if advancement { terms.advancement } else { 0 }
+        })
+        .iter()
+        .sum();
+    let added = Number {
+        value: added,
         known: true,
-        plain: value - lent,
-    }
-    .ink()
-}
-
-/// What spells and worn effects lend to the maximum hit points (effects 69
-/// and 0).
-pub(crate) fn lent_hit_points(world: &ClientWorld, names: &SpellNames) -> i64 {
-    world.player().map_or(0, |player| {
-        [69, 0]
-            .map(|id| {
-                attributes::parts(world, names, player, Attribute::Effect(id))
-                    .1
-                    .lent()
-            })
-            .iter()
-            .sum()
-    })
+        plain: 0,
+    };
+    Some(added.ink())
 }
 
 /// Recomputes from current admission data; never carries a maximum across a disconnect.

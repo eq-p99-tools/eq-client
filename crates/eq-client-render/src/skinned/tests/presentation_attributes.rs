@@ -41,18 +41,19 @@ fn dressed(level: u8, drunk: u32) -> OnlineState {
     });
     testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![item]));
     testing::news(&mut online, [WorldEvent::BuffSnapshot(vec![None; 25])]);
-    testing::news(
-        &mut online,
-        [WorldEvent::AdvancementAnswer(Admitted {
-            session_id: 2,
-            event: AdvancementAnswer::Updated {
-                updates: vec![Update::Selections(Some(Vec::new()))],
-            },
-        })],
-    );
+    advance(&mut online, vec![Update::Selections(Some(Vec::new()))]);
     testing::empty_carried_coins(&mut online);
     health(&mut online, 1000);
     online
+}
+
+/// Advancement news in [`dressed`]'s admission.
+fn advance(online: &mut OnlineState, updates: Vec<Update>) {
+    let news = Admitted {
+        session_id: 2,
+        event: AdvancementAnswer::Updated { updates },
+    };
+    testing::news(online, [WorldEvent::AdvancementAnswer(news)]);
 }
 
 /// The spell of [`row`] with another effect.
@@ -297,20 +298,50 @@ fn a_number_is_green_above_what_the_player_has_of_their_own_and_red_below() {
     testing::buffs(&mut online, [(0, buff)].into());
     assert_eq!(ink(&online, &raising(2, 30), 23), green);
     assert_eq!(ink(&online, &raising(1, 30), 22), green);
-    assert_eq!(
-        crate::resources::hit_point_ink(
-            1000,
-            crate::resources::lent_hit_points(online.world(), &raising(69, 30))
-        ),
-        green
+    // Each maximum's labels follow the effects that raise that maximum.
+    let maximum = |effect: Option<u32>, kind| {
+        let names = effect.map_or_else(SpellNames::default, |id| raising(id, 30));
+        crate::resources::maximum_ink(online.world(), &names, kind)
+    };
+    for (effects, kinds) in [
+        ([69, 0], &[18, 70][..]),
+        ([97, 15], &[125, 128]),
+        ([190, 189], &[127, 129]),
+    ] {
+        for &kind in kinds {
+            for effect in effects {
+                assert_eq!(maximum(Some(effect), kind), Some(green), "{kind}");
+            }
+            assert_eq!(maximum(None, kind), Some(grey), "{kind}");
+        }
+    }
+    assert_eq!(maximum(None, 17), None);
+    // Advancement colours the lone maximum of mana, not the combined label.
+    let mut advanced = rank(100, 0);
+    advanced.effects[0].id = 97;
+    let selection = Selection { id: 42, value: 1 };
+    let progress = eq_client_core::alternate_advancement::Progress {
+        experience: 165,
+        unspent: 2,
+        percentage: 100,
+    };
+    advance(
+        &mut online,
+        vec![
+            Update::Selections(Some(vec![selection])),
+            Update::Definition {
+                id: 42,
+                rank: Some(advanced),
+            },
+            Update::Progress(Some(progress)),
+        ],
     );
-    assert_eq!(
-        crate::resources::hit_point_ink(
-            1000,
-            crate::resources::lent_hit_points(online.world(), &none)
-        ),
-        grey
-    );
+    // Its experience prints as a whole number out of 330.
+    assert_eq!(shown(&online, &none, 27), "50");
+    for (kind, ink) in [(125, green), (128, grey), (127, grey), (129, grey)] {
+        let found = crate::resources::maximum_ink(online.world(), &none, kind);
+        assert_eq!(found, Some(ink), "{kind}");
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! The numbers the inventory shows, worked out once for each change. Each is a
 //! sum over every worn item, buff and advancement, too much for every frame.
-use super::{ClientWorld, Number, SpellNames, hit_point_ink, lent_hit_points, number};
+use super::{ClientWorld, Number, SpellNames, maximum_ink, number};
 use crate::speed::{DisplayLoad, display_load};
 use bevy::{ecs::change_detection::Tick, prelude::*};
 use eq_client_core::GameDialect;
@@ -43,7 +43,7 @@ impl<T: Copy> Held<T> {
 pub(crate) struct Sheet {
     numbers: HashMap<u32, Held<Option<Number>>>,
     load: Held<Option<DisplayLoad>>,
-    lent: Held<i64>,
+    maxima: HashMap<u32, Held<Option<Color>>>,
 }
 
 /// The sheet beside what it is worked out from.
@@ -67,11 +67,10 @@ impl Numbers<'_> {
         held.get(self.revision, || display_load(self.world, self.names))
     }
 
-    /// The colour of the maximum hit points, by the server's word.
-    pub(crate) fn hit_point_ink(&mut self, maximum: u32) -> Color {
-        let held = &mut self.sheet.lent;
-        let lent = held.get(self.revision, || lent_hit_points(self.world, self.names));
-        hit_point_ink(maximum, lent)
+    /// [`maximum_ink`], for a label's `EQType`.
+    pub(crate) fn maximum_ink(&mut self, kind: u32) -> Option<Color> {
+        let held = self.sheet.maxima.entry(kind).or_default();
+        held.get(self.revision, || maximum_ink(self.world, self.names, kind))
     }
 }
 

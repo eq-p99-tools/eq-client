@@ -262,7 +262,7 @@ fn label(
     let number = numbers.number(numbered(kind));
     let load = matches!(kind, 24 | 25).then(|| numbers.load()).flatten();
     // A maximum with an input unknown is marked as an attribute is.
-    let mark = if matches!(kind, 125 | 127 | 128) && hud.resource_estimate_marked {
+    let mark = if matches!(kind, 125 | 127..=129) && hud.resource_estimate_marked {
         "~"
     } else {
         ""
@@ -463,8 +463,7 @@ fn price_text(
         .join(prices.coin_separator)
 }
 
-/// The server-reported level progress in whole percent, never rounded up to
-/// a level that isn't reached.
+/// Server-reported progress in whole percent, as the program truncates it.
 fn percent_down(ratio: Option<f64>) -> String {
     ratio.map_or_else(String::new, |value| {
         format!("{:.0}", (value.clamp(0.0, 1.0) * 100.0).floor())
@@ -713,8 +712,15 @@ pub(super) fn label_text(
         // (inferred: the program always knows it).
         20 => share(vitals.mana, estimate.map(|(mana, _)| mana)),
         21 => share(vitals.endurance, estimate.map(|(_, endurance)| endurance)),
-        // Progress through the level, in whole percent.
+        // Progress through the level and the next advancement point, in whole
+        // percent, truncated.
         26 => percent_down(vitals.experience_ratio()),
+        27 => percent_down(
+            world
+                .alternate_advancement()
+                .progress()
+                .map(|progress| f64::from(progress.experience) / 330.0),
+        ),
         // The target's name, in the skin's colour; whether the official
         // client tints it by consider colour, as the target gauge's text is
         // tinted, is inferred.
@@ -728,10 +734,12 @@ pub(super) fn label_text(
         35..=39 => world
             .group_health((kind - 35) as usize)
             .map_or_else(String::new, |health| health.to_string()),
-        // Hit points and mana over their maxima (inferred from the samples in
-        // Velious's inventory and Group windows, and 26 from the latter's).
+        // Hit points, mana and endurance over their maxima. The program holds
+        // the current value to the maximum. Ours does so for hit points, whose
+        // maximum the server says, and else prints the server's current value.
         70 => pair(17, 18),
         128 => pair(124, 125),
+        129 => pair(126, 127),
         124 => number(vitals.mana),
         125 => number(estimate.map(|(mana, _)| mana)),
         126 => number(vitals.endurance),
@@ -767,9 +775,6 @@ fn label_ink(
         return None;
     }
     match kind {
-        18 | 70 => world
-            .hit_points()
-            .map(|(_, maximum)| numbers.hit_point_ink(maximum)),
         24 => load.map(|load| {
             let over = load
                 .capacity
@@ -780,6 +785,7 @@ fn label_ink(
                 Color::srgb_u8(192, 192, 192)
             }
         }),
+        18 | 70 | 125 | 127..=129 => numbers.maximum_ink(kind),
         _ => None,
     }
 }
