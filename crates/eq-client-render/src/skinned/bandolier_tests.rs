@@ -215,6 +215,17 @@ fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
             (world.get::<BackgroundColor>(button).unwrap().0, name)
         })
     };
+    let white = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&ChildOf, With<Picture>>()
+            .iter(world)
+            .filter(|button| {
+                world.get::<BackgroundColor>(button.parent()).unwrap().0 == Color::WHITE
+            })
+            .count()
+    };
+    assert_eq!(white(&mut app), 1, "the empty place's button is white");
     let (missing, name) = first(&mut app).unwrap();
     assert_eq!(name, "A sword");
     assert!(missing.to_srgba().red > 0.5);
@@ -230,6 +241,7 @@ fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
     click(&mut app, empty);
     app.update();
     assert_eq!(first(&mut app), None);
+    assert_eq!(white(&mut app), 2);
 }
 
 #[test]

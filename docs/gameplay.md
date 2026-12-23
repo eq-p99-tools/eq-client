@@ -530,7 +530,7 @@ the EQ menu doesn't list the window, and `/bandolier` says so.
 - While Auto Swap is checked, picking a row swaps to it at once. The choice is
   kept for each character.
 - The four pictures are the highlighted set's items: green for one you carry,
-  red for one you don't. Point at one for its name.
+  red for one you don't, white for an empty place. Point at one for its name.
 - The last button puts a hotbutton for the set on your cursor.
 - `/bandolier add NAME`, `/bandolier delete NAME` and `/bandolier activate NAME`
   do the same without the window. Put a name with spaces in quotes, as in

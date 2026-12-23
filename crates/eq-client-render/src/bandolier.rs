@@ -17,7 +17,7 @@
 //!   hotbutton that runs `/bandolier` for the set.
 //! - While Auto Swap is checked, picking a row swaps to its set.
 //! - The four pictures are the highlighted set's items: green where the
-//!   player carries the item, red where they do not.
+//!   player carries the item, red where they do not. An empty place is white.
 //!
 //! Where it departs from the program: a name that no set has is refused, where
 //! the program reads it as set 0 and deletes that (labelled departure
@@ -82,6 +82,7 @@ const ROW_HEIGHT: f32 = 16.0;
 /// icon (0x4db1a2, 0x5a1070).
 const CARRIED: Color = Color::srgb(0.0, 1.0, 0.0);
 const MISSING: Color = Color::srgb(1.0, 0.0, 0.0);
+const EMPTY_PLACE: Color = Color::WHITE;
 
 /// A `/bandolier` with the words after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -458,7 +459,7 @@ fn pictures(
         } else {
             node.display = Display::None;
             button
-                .insert(BackgroundColor(Color::NONE))
+                .insert(BackgroundColor(EMPTY_PLACE))
                 .remove::<Tooltip>();
         }
         picture.drawn = wanted;
@@ -497,20 +498,22 @@ impl crate::skinned::SkinWindow for Skin {
                 if place >= SET_ITEMS {
                     return None;
                 }
-                Bound::carries(Held(place)).inside(move |button, _, _| {
-                    button.spawn((
-                        Picture { place, drawn: None },
-                        ImageNode::default(),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: percent(100),
-                            height: percent(100),
-                            display: Display::None,
-                            ..default()
-                        },
-                        bevy::ui::FocusPolicy::Pass,
-                    ));
-                })
+                Bound::carries(Held(place))
+                    .and(BackgroundColor(EMPTY_PLACE))
+                    .inside(move |button, _, _| {
+                        button.spawn((
+                            Picture { place, drawn: None },
+                            ImageNode::default(),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                width: percent(100),
+                                height: percent(100),
+                                display: Display::None,
+                                ..default()
+                            },
+                            bevy::ui::FocusPolicy::Pass,
+                        ));
+                    })
             }
         };
         Some(bound)
