@@ -48,7 +48,7 @@ pub(crate) fn buttons(
         && choice.0 == (window.mode == WindowMode::Windowed)
     {
         windowed.toggle(&mut window, geometry.as_deref(), |window, size| {
-            bounds.set(entity, window, size)
+            bounds.set(entity, window, size);
         });
     }
     // `/fullscreen` changes the mode only where it differs, as the
@@ -62,7 +62,7 @@ pub(crate) fn buttons(
         };
         if change {
             windowed.toggle(&mut window, geometry.as_deref(), |window, size| {
-                bounds.set(entity, window, size)
+                bounds.set(entity, window, size);
             });
         }
     }
@@ -134,7 +134,7 @@ pub(crate) fn input(
     }
     if toggle && let Ok((entity, mut window)) = input.p1().single_mut() {
         windowed.toggle(&mut window, geometry.as_deref(), |window, size| {
-            bounds.set(entity, window, size)
+            bounds.set(entity, window, size);
         });
     }
 }
