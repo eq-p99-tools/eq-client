@@ -1680,6 +1680,50 @@ fn a_follower_climbs_the_stairs_the_route_takes_instead_of_walking_beside_them()
 }
 
 #[test]
+fn a_shut_leaf_is_opened_where_the_gap_beside_the_open_one_is_too_narrow() {
+    let ground = |half: f32| {
+        quad(
+            [-half, 0., -half],
+            [-half, 0., half],
+            [half, 0., half],
+            [half, 0., -half],
+        )
+    };
+    let leaf = |from: [f32; 2], to: [f32; 2]| {
+        let [(x, z), (to_x, to_z)] = [from, to].map(|[x, z]| (x, z));
+        let mesh = quad([x, 0., z], [to_x, 0., to_z], [to_x, 10., to_z], [x, 10., z]);
+        let back = mesh.iter().map(|[a, b, c]| [*c, *b, *a]);
+        let both: Vec<_> = mesh.iter().copied().chain(back).collect();
+        Arc::new(crate::movement::CollisionMesh::new(both).unwrap())
+    };
+    // Leaf 1 stands open, back along the way; leaf 2 is shut across half of it.
+    let mut world = CollisionWorld::new(ground(20.)).unwrap();
+    let open = leaf([-2., 0.], [-2., -5.]);
+    world.set_door_obstacles(vec![(1, Arc::clone(&open)), (2, leaf([2., 0.], [6., 0.]))]);
+    let mut opened = CollisionWorld::new(ground(20.)).unwrap();
+    opened.set_door_obstacles(vec![(1, open)]);
+    let (feet, goal) = (Vec3::new(0., 0., -3.), Vec3::Z * 12.);
+    let asks = |world: &CollisionWorld, radius: f32, shut: Vec<u8>, usable: Vec<u8>| {
+        let mut route = Route::new(feet, goal, 1., 6.).with_doors(usable);
+        route.waypoints.push_back(goal);
+        route.crossings.push_back(None);
+        route.search = None;
+        route.walks_as(crate::movement::BodySphere::new(radius, 4.4, 1.9), shut);
+        route.next(world, feet, goal, 100, Duration::ZERO)
+    };
+    let on = RouteStep::Toward(goal);
+    // The gap is 4 wide.
+    assert_eq!(
+        asks(&world, 2.1, vec![2], vec![1, 2]),
+        RouteStep::OpenDoor(2)
+    );
+    assert_eq!(asks(&world, 1.8, vec![2], vec![1, 2]), on);
+    assert_eq!(asks(&opened, 2.1, Vec::new(), vec![1, 2]), on);
+    // One that was refused is not asked for again.
+    assert_eq!(asks(&world, 2.1, vec![2], vec![1]), on);
+}
+
+#[test]
 fn a_short_approach_waypoint_does_not_hide_the_door_on_the_next_stride() {
     let mut world = CollisionWorld::new(quad(
         [-20., 0., -20.],

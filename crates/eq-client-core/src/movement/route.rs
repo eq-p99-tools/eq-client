@@ -384,6 +384,8 @@ pub struct Route {
     in_way: Option<LiftEnd>,
     /// The drawbridges that don't stay down; see [`Route::bridges_rising`].
     rising: Vec<(u8, f32)>,
+    /// The walker's own body and the doors shut now; see [`Route::walks_as`].
+    walker: Option<(super::BodySphere, Vec<u8>)>,
     /// The drawbridge last asked for, whose time down starts with the answer.
     lowered: Option<u8>,
     /// Passage colliders included in the whole route or its latest refresh.
@@ -475,6 +477,7 @@ impl Route {
             in_way: None,
             door_geometry: [0; 4],
             rising: Vec::new(),
+            walker: None,
             lowered: None,
             refused_doors: Vec::new(),
             background: None,
@@ -622,6 +625,14 @@ impl Route {
     /// sets out over one only with time to get across all its halves.
     pub fn bridges_rising(&mut self, rising: Vec<(u8, f32)>) {
         self.rising = rising;
+    }
+
+    /// Says how wide the walker is, where that is known, and which doors stand
+    /// shut. The way is found for a body narrower than most, so beside a leaf
+    /// that stands open there can be too little room for theirs until the
+    /// other leaf is opened as well.
+    pub fn walks_as(&mut self, body: Option<super::BodySphere>, shut: Vec<u8>) {
+        self.walker = body.map(|body| (body, shut));
     }
 
     /// Automatic posture recovery is waiting for its observed Duck. It is
@@ -1679,7 +1690,7 @@ impl Route {
             path::walk(world, feet, Vec2::new(ahead.x, ahead.z), self.low_height()).is_some()
         };
         if passes(world) {
-            return None;
+            return self.door_squeezing(world, feet, along);
         }
         // Of several, the one that makes the way: a lowered drawbridge
         // underfoot ends where the next one still stands raised.
@@ -1695,6 +1706,26 @@ impl Route {
                 .find(|door| passes(&world.with_doors_open(&[*door])))
                 .or(Some(first)),
         }
+    }
+
+    /// A listed door that stands shut and leaves too little room beside it for
+    /// the walker's own body to go `along`, where opening it makes the room.
+    fn door_squeezing(&self, world: &CollisionWorld, feet: Vec3, along: Vec3) -> Option<u8> {
+        /// How far a body that slides along a leaf may end from the way.
+        const ASIDE: f32 = 0.5;
+        let (body, shut) = self.walker.as_ref()?;
+        let near = world.doors_between(shut, feet, feet + along, body.radius());
+        let mut near = near.filter(|door| self.doors.contains(door)).peekable();
+        near.peek()?;
+        let fits = |world: &CollisionWorld| {
+            let world = world.clone().with_body_sphere(Some(*body));
+            let end = world.body_segment(feet, along, self.height);
+            end.is_some_and(|end| flat(feet + along - end) <= ASIDE)
+        };
+        if fits(world) {
+            return None;
+        }
+        near.find(|door| fits(&world.with_doors_open(&[*door])))
     }
 
     /// The lift that alone bars the next few units of the way, if it leaves by
