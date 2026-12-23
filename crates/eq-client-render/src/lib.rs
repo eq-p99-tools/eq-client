@@ -241,7 +241,7 @@ use eq_client_assets::characters::CharacterAsset;
 use eq_client_core::world_position;
 
 use eq_client_state::ViewerSettings;
-pub use eq_client_state::{PackedCompiler, ProjectionStyle, ValidationAction, ViewerConfig};
+pub use eq_client_state::{PackedCompiler, ProjectionStyle, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
 pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
