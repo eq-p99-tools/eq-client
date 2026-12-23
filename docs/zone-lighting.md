@@ -170,9 +170,10 @@ client takes the colours that the zone's own installed sky has at the hour, so t
 zone looks the same however the player arrived.
 
 In the skies of a Titanium installation the sun and the moon are black, one part of 255 at
-every hour, but for a few weathers, and the ambient is 229 grey from 10 AM to half
-past four. So open snow takes the ambient alone, and holds its light until the late
-afternoon. A picture of the original's Everfrost, some time after 11 AM, shows the same: no
+every hour, but for a few weathers, and the ambient is 229 grey from 10 AM to 4:30 PM
+by the sky's hour. That hour runs one ahead of the one `/time` shows (see
+`eq-client-assets/src/clock.rs`), so on the clock it is 9 AM to 3:30 PM. Open snow takes
+the ambient alone and holds its light for as long. A picture of the original's Everfrost, some time after 11 AM, shows the same: no
 surface is lit from above, the ice shows 0.82 to 0.83 of its texture where this sum gives
 0.83 to 0.85, and the fog is 146, 168, 187 where the sum below gives 147, 170, 189.
 
