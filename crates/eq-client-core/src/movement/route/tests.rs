@@ -1707,32 +1707,41 @@ fn a_short_approach_waypoint_does_not_hide_the_door_on_the_next_stride() {
     assert!(!route.can_advance_facing(&world, feet, corner, 0.));
     route.search = None;
     route.crossings.extend([None, None]);
-    for tick in 0..12 {
+    // It is asked for at once, for as long as it stands shut, and none of
+    // that wait counts as a stall.
+    for second in 0..12 {
         assert_eq!(
-            route.next(&world, feet, beyond, 100, Duration::from_millis(250 * tick)),
-            RouteStep::Toward(corner)
+            route.next(&world, feet, beyond, 100, Duration::from_secs(second)),
+            RouteStep::OpenDoor(26)
         );
     }
+    let open = CollisionWorld::new(quad(
+        [-20., 0., -20.],
+        [-20., 0., 20.],
+        [20., 0., 20.],
+        [20., 0., -20.],
+    ))
+    .unwrap();
     assert_eq!(
-        route.next(&world, feet, beyond, 100, Duration::from_secs(3)),
-        RouteStep::OpenDoor(26)
+        route.next(&open, feet, beyond, 100, Duration::from_secs(12)),
+        RouteStep::Toward(corner)
     );
     // Do not reach sideways for a door when the next leg turns away.
     route.waypoints[1] = corner + Vec3::X * 8.;
-    assert_eq!(route.stalled_passage(&world, feet, corner), None);
+    assert_eq!(route.door_beyond(&world, feet, corner), None);
     // A walk ending at the corner asks for no door behind its goal.
     route.waypoints.pop_back();
-    assert_eq!(route.stalled_passage(&world, feet, corner), None);
+    assert_eq!(route.door_beyond(&world, feet, corner), None);
     // An ineligible or already clear passage requires no opening.
     route.waypoints.push_back(beyond);
     route.doors.clear();
-    assert_eq!(route.stalled_passage(&world, feet, corner), None);
+    assert_eq!(route.door_beyond(&world, feet, corner), None);
     route.doors.push(26);
     // A coincident solid from a different object still blocks the leg.
     world.set_door_obstacles(vec![(26, Arc::clone(&panel)), (91, panel)]);
-    assert_eq!(route.stalled_passage(&world, feet, corner), None);
+    assert_eq!(route.door_beyond(&world, feet, corner), None);
     world.set_door_obstacles(Vec::new());
-    assert_eq!(route.stalled_passage(&world, feet, corner), None);
+    assert_eq!(route.door_beyond(&world, feet, corner), None);
 }
 
 #[test]

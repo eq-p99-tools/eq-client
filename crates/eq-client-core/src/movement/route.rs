@@ -1011,6 +1011,9 @@ impl Route {
             // The wait was no lack of progress.
             self.best = None;
         }
+        if !falling && let Some(door) = self.door_beyond(world, feet, toward) {
+            return RouteStep::OpenDoor(door);
+        }
         self.steering += tick;
         let left = self.left(feet, goal);
         match self.best {
@@ -1022,8 +1025,6 @@ impl Route {
                 };
                 if self.steering.saturating_sub(since) < patience {
                     step
-                } else if !falling && let Some(door) = self.stalled_passage(world, feet, toward) {
-                    RouteStep::OpenDoor(door)
                 } else if !falling && let Some(end) = self.lift_in_way(world, feet, toward) {
                     self.in_way = Some(end);
                     RouteStep::Lift(end)
@@ -1736,10 +1737,10 @@ impl Route {
         (!level && under(feet) != Some(end.id)).then_some(end)
     }
 
-    // Forward may be held for a closed panel beyond a short approach leg.
-    // Only on a grounded stall, check the unused part of the stride along the
-    // continuation before spending a replan on the same approach waypoint.
-    fn stalled_passage(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<u8> {
+    /// The door shut across the rest of a full stride, past a waypoint nearer
+    /// than that. The walker can't go on to the waypoint, since the stride
+    /// would take them into the door: it is opened from where they stand.
+    fn door_beyond(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<u8> {
         let next = *self.waypoints.get(1)?;
         let along = (toward - feet).with_y(0.0);
         let left = STRIDE_PROBE - along.length();
