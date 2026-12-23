@@ -1308,11 +1308,13 @@ impl Route {
         }
         let across = (bank - from).with_y(0.0).normalize_or_zero();
         let drifted = (feet - from).with_y(0.0).reject_from(across);
+        // Once over it, they go on in from it: nobody turns round in a hop.
+        let over = (feet - bank).dot(across).max(-STRIDE_PROBE) + STRIDE_PROBE;
         let ahead = bank + drifted;
         world
             .ground(ahead, self.height, self.height)
             .filter(|floor| (floor - bank.y).abs() <= MAX_GROUNDED_STEP)
-            .map(|floor| ahead.with_y(floor))
+            .map(|floor| (ahead + across * over).with_y(floor))
     }
 
     fn advance_waypoints(&mut self, world: &CollisionWorld, feet: Vec3, falling: bool) {
@@ -1367,6 +1369,7 @@ impl Route {
                 flat_to_segment(waypoint, from, feet) <= FINAL_REACH
                     && (waypoint.y - feet.y).abs() <= FINAL_REACH
                     || self.swum_by(world, feet, waypoint)
+                    || !falling && self.ashore(world, feet, waypoint)
             } else if matches!(passage, Some(Passage::Ride(_))) {
                 // They have arrived wherever on it they stand.
                 (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
@@ -1378,6 +1381,7 @@ impl Route {
                     near(FINAL_REACH) || crossed()
                 };
                 at && self.boarded(world, feet)
+                    || !falling && self.swum.is_some() && self.ashore(world, feet, waypoint)
             };
             if !passed {
                 break;
@@ -1389,9 +1393,11 @@ impl Route {
         }
     }
 
-    /// Whether a swimmer drifted by `waypoint` but is as near to the one after
-    /// it, with the straight way there open: they swim on from where they are.
-    /// Not where they were to come up for air, unless they have it.
+    /// Whether a swimmer is by `waypoint`, or as good as, with the straight way
+    /// to the one after it open: they swim on from where they are, and don't
+    /// turn aside for a place the water carried them past. Not where they were
+    /// to come up for air, unless they have it or are as high as counts for
+    /// being there.
     fn swum_by(&self, world: &CollisionWorld, feet: Vec3, waypoint: Vec3) -> bool {
         let (Some(&next), Some(Some(Passage::Swim))) =
             (self.waypoints.get(1), self.crossings.get(1))
@@ -1399,9 +1405,26 @@ impl Route {
             return false;
         };
         let under = |at: Vec3| world.liquid_at(at + Vec3::Y * self.height) == Some(Liquid::Water);
-        feet.distance(next) <= waypoint.distance(next)
-            && (under(waypoint) || !under(feet))
+        let air = !under(feet) || under(waypoint) || waypoint.y - feet.y <= FINAL_REACH;
+        feet.distance(next) <= waypoint.distance(next) + STRIDE_PROBE
+            && air
             && world.swims_straight(feet, next, self.height)
+    }
+
+    /// Whether a swimmer stands on firm ground beside the `bank` they were to
+    /// climb out at, or by the first place from there, and the way goes on from
+    /// where they are as well: the water and the hop carry them past either,
+    /// and they don't turn back for it.
+    fn ashore(&self, world: &CollisionWorld, feet: Vec3, bank: Vec3) -> bool {
+        let on = match (self.waypoints.get(1), self.crossings.get(1)) {
+            (Some(next), Some(None)) => *next,
+            _ => return false,
+        };
+        world.support(feet).is_some()
+            && (feet.y - bank.y).abs() <= MAX_GROUNDED_STEP
+            && !world.in_swimmable_water(bank, self.height)
+            && path::walk(world, feet, on.xz(), self.low_height())
+                .is_some_and(|end| (end.y - on.y).abs() <= MAX_GROUNDED_STEP)
     }
 
     /// Whether the feet stand on the lift, where the next waypoint is the
