@@ -88,14 +88,14 @@ mod perimeter_tests;
 pub(crate) mod scrollbar;
 
 pub(crate) use controls::{
-    AMOUNT_BOX, Amount, AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, QUANTITY_SLIDER,
-    Sets, SkinSlider, ValueLabel, bazaar_combo, drop_downs, fill_keys, headings, light_choices,
-    show_amount, show_choices, show_sliders, slide, type_amount,
+    Choosing, DropDown, DropDownChoice, KeyFilter, Sets, SkinSlider, Slid, ValueLabel,
+    bazaar_combo, drop_downs, fill_keys, headings, light_choices, show_choices, show_sliders,
+    slide,
 };
 
 pub(crate) use items::{
     BagSkin, Closes, Content as SlotContent, TheirSlot, close, contents, draw as draw_item, frames,
-    loot, loot_slot, quantity, theirs, toggle_bag,
+    loot, loot_slot, theirs, toggle_bag,
 };
 
 use super::{hud::hotbar, windows::WindowId};

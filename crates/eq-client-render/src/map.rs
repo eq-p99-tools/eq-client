@@ -1108,7 +1108,8 @@ impl crate::skinned::SkinWindow for PickerSkin {
     }
 
     fn slider(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
-        picker_slider(owner, id).map(crate::skinned::Sets::Channel)
+        picker_slider(owner, id)
+            .map(|channel| crate::skinned::Sets::carries(picker::ChannelSlider(channel)))
     }
 
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {

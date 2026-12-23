@@ -258,8 +258,8 @@ fn check_section_sliders(page: &Page, ordinary: &Label, warning: &Label, map: &L
         assert_eq!(slider.id.as_deref(), Some(slider_id.as_str()));
         assert_eq!(level.key(), key);
         assert_eq!(
-            controls::slider_sets(slider.id.as_deref(), WindowId::Options),
-            Some(controls::Sets::Level(level))
+            controls::slider_level(slider.id.as_deref(), WindowId::Options),
+            Some(level)
         );
         assert!(
             matches!(controls::value_label(&value_id, WindowId::Options), Some(controls::ValueLabel::Shows(bound)) if bound == level)

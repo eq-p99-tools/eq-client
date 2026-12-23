@@ -1448,9 +1448,10 @@ fn every_part_of_a_skinned_window_a_press_lands_on_keeps_it_from_the_frame() {
         );
     let policies: Vec<_> = parts.iter(app.world()).copied().collect();
     assert_eq!(policies, [FocusPolicy::Block; 10]);
-    let mut wired = app
-        .world_mut()
-        .query_filtered::<(), Or<(With<SkinSlider>, With<controls::AmountBox>)>>();
+    let mut wired = app.world_mut().query_filtered::<(), Or<(
+        With<SkinSlider>,
+        With<crate::inventory::quantity::AmountBox>,
+    )>>();
     assert_eq!(wired.iter(app.world()).count(), 2);
 }
 

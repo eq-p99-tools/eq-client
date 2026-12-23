@@ -572,10 +572,14 @@ fn read_only_multiline_and_custom_text_fields_keep_the_existing_layout_path() {
     for single_line in [false, true] {
         let mut app = edit_text_app(1.0, false);
         let mut field = synthetic("Editbox", "", SHEET);
-        field.id = Some(AMOUNT_BOX.into());
+        field.id = Some("QTYW_SliderInput".into());
         field.single_line = single_line;
         let outer = draw_box(&mut app, WindowId::Quantity, field);
-        assert!(app.world().get::<controls::AmountBox>(outer).is_some());
+        assert!(
+            app.world()
+                .get::<crate::inventory::quantity::AmountBox>(outer)
+                .is_some()
+        );
         let world = app.world_mut();
         assert_eq!(
             world

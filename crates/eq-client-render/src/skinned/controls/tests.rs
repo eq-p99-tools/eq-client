@@ -1,5 +1,4 @@
 use super::*;
-use crate::keys::Holder;
 
 #[test]
 fn raid_loot_menu_preserves_authored_labels_and_keeps_unknown_received_modes_unselected() {
@@ -31,7 +30,6 @@ fn raid_loot_menu_preserves_authored_labels_and_keeps_unknown_received_modes_uns
 fn the_run_speed_slider_updates_the_setting_and_value_label() {
     let mut app = App::new();
     app.init_resource::<OptionsState>()
-        .init_resource::<InventoryState>()
         .insert_resource(crate::online::OnlineState::new(false))
         .add_systems(Update, (slide, show_sliders).chain());
     let slider = SkinSlider::test_level(Level::RunSpeed);
@@ -83,7 +81,6 @@ fn count_changes(state: Res<OptionsState>, mut changes: ResMut<Changes>) {
 fn scale_slider() -> (App, Entity, Entity) {
     let mut app = App::new();
     app.init_resource::<OptionsState>()
-        .init_resource::<InventoryState>()
         .init_resource::<Changes>()
         .init_resource::<ButtonInput<MouseButton>>()
         .insert_resource(crate::online::OnlineState::new(false))
@@ -303,10 +300,9 @@ fn camera_key_rows_offer_editable_bindings_and_show_the_captured_key() {
 #[test]
 fn a_scripted_press_lands_where_the_setting_is() {
     let slider = SkinSlider {
-        sets: Sets::Level(Level::MaxFps),
         width: 100.0,
         thumb: 10.0,
-        held: None,
+        ..SkinSlider::test_level(Level::MaxFps)
     };
     for fraction in [0.0, 0.25, 1.0] {
         assert!((slider.fraction(slider.across(fraction)) - fraction).abs() < 1e-6);
@@ -316,10 +312,9 @@ fn a_scripted_press_lands_where_the_setting_is() {
 #[test]
 fn the_thumbs_middle_follows_the_pointer() {
     let slider = SkinSlider {
-        sets: Sets::Level(Level::ClipPlane),
         width: 100.0,
         thumb: 10.0,
-        held: None,
+        ..SkinSlider::test_level(Level::ClipPlane)
     };
     // The pointer at the left edge holds the thumb against it.
     assert!(slider.fraction(-0.5) < 0.0);
@@ -332,34 +327,29 @@ fn the_thumbs_middle_follows_the_pointer() {
 #[test]
 fn only_the_controls_the_client_keeps_something_for_are_wired() {
     assert_eq!(
-        slider_sets(Some("ODP_MaxFPSSlider"), WindowId::Options),
-        Some(Sets::Level(Level::MaxFps))
+        slider_level(Some("ODP_MaxFPSSlider"), WindowId::Options),
+        Some(Level::MaxFps)
     );
     assert_eq!(
-        slider_sets(Some("OGP_SoundVolumeSlider"), WindowId::Options),
-        Some(Sets::Level(Level::SoundVolume))
+        slider_level(Some("OGP_SoundVolumeSlider"), WindowId::Options),
+        Some(Level::SoundVolume)
     );
     assert_eq!(
-        slider_sets(Some("OGP_SoundRealismSlider"), WindowId::Options),
-        Some(Sets::Level(Level::SoundRealism))
+        slider_level(Some("OGP_SoundRealismSlider"), WindowId::Options),
+        Some(Level::SoundRealism)
     );
     assert_eq!(
-        slider_sets(Some("OGP_MusicVolumeSlider"), WindowId::Options),
-        Some(Sets::Level(Level::MusicVolume))
+        slider_level(Some("OGP_MusicVolumeSlider"), WindowId::Options),
+        Some(Level::MusicVolume)
     );
     assert_eq!(
-        slider_sets(Some("ODP_GammaSlider"), WindowId::Options),
-        Some(Sets::Level(Level::Gamma))
+        slider_level(Some("ODP_GammaSlider"), WindowId::Options),
+        Some(Level::Gamma)
     );
     assert_eq!(
-        slider_sets(Some("ODP_MaxFPSSlider"), WindowId::Inventory),
+        slider_level(Some("ODP_MaxFPSSlider"), WindowId::Inventory),
         None
     );
-    assert_eq!(
-        slider_sets(Some(QUANTITY_SLIDER), WindowId::Quantity),
-        Some(Sets::Quantity)
-    );
-    assert_eq!(slider_sets(Some(QUANTITY_SLIDER), WindowId::Options), None);
     assert!(matches!(
         value_label("OMP_MouseSensitivityValueLabel", WindowId::Options),
         Some(ValueLabel::Shows(Level::MouseSensitivity))
@@ -385,8 +375,8 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
         Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
     );
     assert_eq!(
-        slider_sets(Some("ADOW_ActorClipPlaneSlider"), WindowId::AdvancedDisplay),
-        Some(Sets::Level(Level::ActorClipPlane))
+        slider_level(Some("ADOW_ActorClipPlaneSlider"), WindowId::AdvancedDisplay),
+        Some(Level::ActorClipPlane)
     );
     assert_eq!(
         choosing(Some("OGP_FontSelector"), WindowId::Options),
@@ -403,98 +393,6 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
     assert!(listed(Some("MemberList"), WindowId::Guild));
     assert!(!listed(Some("NoteList"), WindowId::Guild));
     assert!(!listed(Some("TributeList"), WindowId::Guild));
-}
-
-#[test]
-fn the_number_box_has_the_keyboard_as_the_window_opens() {
-    use eq_client_core::money::{Coin, CoinPlace};
-    let mut app = crate::testing::app();
-    app.add_systems(Update, (type_amount, show_amount).chain());
-    let number_box = app
-        .world_mut()
-        .spawn((Button, AmountBox, Interaction::None))
-        .id();
-    let number = app.world_mut().spawn((Amount, Text::default())).id();
-    crate::online::testing::news(
-        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
-        [eq_client_core::WorldEvent::Coins(eq_client_core::Coins {
-            gold: 40,
-            ..Default::default()
-        })],
-    );
-    let pick = |app: &mut App| {
-        app.world_mut()
-            .resource_mut::<InventoryState>()
-            .select_coins(CoinPlace::Purse, Coin::Gold, 40);
-        app.update();
-    };
-    let press = |app: &mut App, key: KeyCode| {
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(key);
-        app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-    };
-    let shown = |app: &App| app.world().get::<Text>(number).unwrap().0.clone();
-    let picked = |app: &App| app.world().resource::<InventoryState>().picked();
-    let counting = |app: &App| app.world().resource::<Typing>().has(Holder::Quantity);
-    let highlighted = |app: &App| {
-        app.world()
-            .get::<bevy::text::TextBackgroundColor>(number)
-            .is_some()
-    };
-    // Opening it gives the box the keyboard, with no click, and selects the
-    // number; the game's keys wait.
-    app.world_mut().resource_mut::<Typing>().composing = true;
-    pick(&mut app);
-    app.update();
-    assert!(counting(&app));
-    assert!(!app.world().resource::<Typing>().composing);
-    let mut keys = bevy::ecs::system::SystemState::<crate::keys::Keys>::new(app.world_mut());
-    assert!(!keys.get(app.world()).unwrap().has_keyboard());
-    assert_eq!(shown(&app), "40");
-    assert!(highlighted(&app));
-    // The first digit replaces it; typing goes on from its end, and a
-    // letter types nothing.
-    press(&mut app, KeyCode::Numpad1);
-    assert_eq!(shown(&app), "1|");
-    app.update();
-    assert!(!highlighted(&app));
-    press(&mut app, KeyCode::KeyI);
-    press(&mut app, KeyCode::Digit2);
-    assert_eq!(picked(&app), Some((12, 40)));
-    assert_eq!(shown(&app), "12|");
-    // Escape closes it and takes nothing, and nothing else takes the press.
-    press(&mut app, KeyCode::Escape);
-    assert!(!counting(&app));
-    assert!(app.world().resource::<Typing>().escape_taken());
-    assert!(picked(&app).is_none());
-    // Opened again, it has the keyboard and its number selected again:
-    // Backspace empties it. A click on the box puts the caret at the end.
-    pick(&mut app);
-    assert!(counting(&app));
-    press(&mut app, KeyCode::Backspace);
-    assert_eq!(shown(&app), "|");
-    pick(&mut app);
-    *app.world_mut().get_mut::<Interaction>(number_box).unwrap() = Interaction::Pressed;
-    app.update();
-    assert!(counting(&app));
-    assert_eq!(shown(&app), "40|");
-    // Enter accepts the number: the coins go to the cursor.
-    press(&mut app, KeyCode::Backspace);
-    press(&mut app, KeyCode::Backspace);
-    press(&mut app, KeyCode::Digit7);
-    press(&mut app, KeyCode::Enter);
-    assert!(!counting(&app));
-    assert!(picked(&app).is_none());
-    let taken = app
-        .world_mut()
-        .resource_mut::<InventoryState>()
-        .take_coins()
-        .unwrap();
-    assert_eq!((taken.coin, taken.amount), (Coin::Gold, 7));
 }
 
 #[test]

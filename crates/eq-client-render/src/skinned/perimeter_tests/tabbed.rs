@@ -713,7 +713,7 @@ fn default_size_wrapped_qol_reaches_speed(wheel_lines: Option<f32>) {
             .world_mut()
             .query::<(Entity, &SkinSlider)>()
             .iter(app.world())
-            .find(|(_, slider)| slider.sets == Sets::Level(Level::RunSpeed))
+            .find(|(_, slider)| slider.level == Some(Level::RunSpeed))
             .unwrap()
             .0;
         let assert_visible = |world: &World, entities: &[Entity]| {
@@ -847,7 +847,7 @@ fn qol_controls_fit_the_width_and_scroll_fully_below_wrapped_tabs() {
             .map(|(level, text)| {
                 let slider = sliders
                     .iter(app.world())
-                    .find(|(_, slider)| slider.sets == Sets::Level(level))
+                    .find(|(_, slider)| slider.level == Some(level))
                     .unwrap()
                     .0;
                 let value = labels

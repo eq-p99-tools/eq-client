@@ -323,7 +323,7 @@ pub(super) fn schedule(app: &mut App) {
                     .chain(),
                 spellbook::search::refresh,
                 login::depart,
-                skinned::type_amount.in_set(Keyboard::Reads(Holder::Quantity)),
+                inventory::quantity::type_amount.in_set(Keyboard::Reads(Holder::Quantity)),
                 (
                     (
                         skinned::color_picker::manage,
@@ -486,7 +486,7 @@ pub(super) fn schedule(app: &mut App) {
                 // Opens the give, quantity and training windows before their
                 // frames are drawn.
                 (
-                    skinned::quantity,
+                    inventory::quantity::window,
                     (translocate::decline_unasked, confirm::window).chain(),
                 )
                     .in_set(Slot::Opening),
@@ -542,6 +542,7 @@ pub(super) fn schedule(app: &mut App) {
                     (
                         (
                             skinned::slide,
+                            inventory::quantity::slide.in_set(skinned::Slid),
                             skinned::color_picker::pick,
                             (
                                 skinned::color_picker::present,
@@ -551,9 +552,9 @@ pub(super) fn schedule(app: &mut App) {
                         )
                             .chain(),
                         skinned::light_choices,
-                        skinned::show_sliders,
+                        skinned::show_sliders.after(skinned::Slid),
                         options::show_filters,
-                        skinned::show_amount,
+                        inventory::quantity::show_amount,
                         skinned::show_choices,
                         (skinned::fill_keys, skinned::option_lists::update).chain(),
                         abilities::picker::fill,

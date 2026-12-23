@@ -5,8 +5,7 @@
 //! keeps nothing for is drawn greyed out, as its buttons are.
 use super::{Area, Owner, WindowId, at, border, picture, to_f32};
 use crate::controls_base::{Button, Interaction};
-use crate::inventory::{InventoryState, SplitAction};
-use crate::keys::{Chord, Holder, KeyGroup, KeyMap, Typing};
+use crate::keys::{Chord, KeyGroup, KeyMap};
 use crate::options::OptionsState;
 use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::RelativeCursorPosition};
@@ -25,25 +24,38 @@ pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 pub(super) const KEY_LIST: &str = "OKP_KeyboardAssignmentList";
 pub(super) const KEY_FILTER: &str = "OKP_KeyboardFilterCombobox";
 
-/// The quantity window's slider, and the box that shows its number.
-pub(crate) const QUANTITY_SLIDER: &str = "QTYW_Slider";
-pub(crate) const AMOUNT_BOX: &str = "QTYW_SliderInput";
-
 /// How tall a list's heading and each of its rows are.
 const ROW_HEIGHT: f32 = 15.0;
 
-/// What a skin's slider sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a skin's slider sets, as its window says.
 pub(crate) enum Sets {
     /// One of the Options window's settings.
     Level(Level),
-    /// How many the quantity window picks up.
-    Quantity,
-    /// One channel of the colour picker's colour: 0 red, 1 green, 2 blue.
-    Channel(usize),
-    /// The Music Player's playlist volume.
-    SongVolume,
+    /// Something of the window's own, which its systems set in [`Slid`].
+    Own(Box<dyn Fn(&mut EntityCommands)>),
 }
+
+impl Sets {
+    /// A slider that carries this, which the window's systems read.
+    pub(crate) fn carries<C: Component + Clone>(component: C) -> Self {
+        Self::Own(Box::new(move |slider| {
+            slider.insert(component.clone());
+        }))
+    }
+
+    const fn level(&self) -> Option<Level> {
+        match self {
+            Self::Level(level) => Some(*level),
+            Self::Own(_) => None,
+        }
+    }
+}
+
+/// Where the windows' own systems take what a slider's press sets
+/// ([`SkinSlider::pressed`]) and say where its thumb stands
+/// ([`SkinSlider::stand`]): after [`slide`] and before [`show_sliders`].
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Slid;
 
 /// What a slider's value label shows: the setting, if the client keeps one
 /// for the slider, or nothing.
@@ -60,7 +72,12 @@ pub(crate) enum ValueLabel {
 /// sets it.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct SkinSlider {
-    pub(crate) sets: Sets,
+    /// The setting it sets, or None for something of its window's own.
+    pub(crate) level: Option<Level>,
+    /// How far along it a press lies, for its window.
+    pressed: Option<f32>,
+    /// Where its window's own setting stands along it, from 0 to 1.
+    stands: f32,
     /// The slider's width.
     width: f32,
     /// The thumb's width.
@@ -76,7 +93,9 @@ impl SkinSlider {
     /// A semantic channel target for scripts using the original option keys.
     pub(crate) const fn channel(level: Level) -> Self {
         Self {
-            sets: Sets::Level(level),
+            level: Some(level),
+            pressed: None,
+            stands: 0.0,
             width: 1.0,
             thumb: 0.0,
             held: None,
@@ -85,16 +104,31 @@ impl SkinSlider {
 
     #[cfg(test)]
     pub(crate) const fn test_level(level: Level) -> Self {
-        Self::test(Sets::Level(level))
+        Self::test(Some(level))
     }
 
     #[cfg(test)]
-    pub(crate) const fn test(sets: Sets) -> Self {
+    pub(crate) const fn test(level: Option<Level>) -> Self {
         Self {
-            sets,
+            level,
+            pressed: None,
+            stands: 0.0,
             width: 150.0,
             thumb: 15.0,
             held: None,
+        }
+    }
+
+    /// How far along the slider a press lies this frame, from 0 to 1 and
+    /// beyond either end, where the slider sets something of its window's own.
+    pub(crate) const fn pressed(&self) -> Option<f32> {
+        self.pressed
+    }
+
+    /// Puts the thumb this far along the slider, from 0 to 1.
+    pub(crate) fn stand(slider: &mut Mut<Self>, along: f32) {
+        if slider.stands.to_bits() != along.to_bits() {
+            slider.stands = along;
         }
     }
 
@@ -117,7 +151,6 @@ impl SkinSlider {
 /// A slider's thumb, which sits where its setting does along the track.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct SliderThumb {
-    sets: Sets,
     /// How far the thumb travels from the track's left.
     travel: f32,
 }
@@ -159,29 +192,35 @@ pub(super) fn slider(
         area.width,
         area.height,
     ));
-    if let Some(sets) = sets {
+    if let Some(sets) = &sets {
+        let level = sets.level();
         node.insert((
             Button,
             SkinSlider {
-                sets,
+                level,
+                pressed: None,
+                stands: 0.0,
                 width: area.width,
                 thumb: thumb_width,
                 held: None,
             },
             RelativeCursorPosition::default(),
         ));
-        if let Sets::Level(level) = sets
+        if let Sets::Own(carry) = sets {
+            carry(&mut node);
+        }
+        if let Some(level) = level
             && let Some(capability) = level.needs()
         {
             node.insert(crate::outbox::Needs::Capability(capability));
         }
-        if sets == Sets::Level(Level::RunSpeed) {
+        if level == Some(Level::RunSpeed) {
             node.insert(crate::tooltip::Tooltip(
                 "Scale forward running from 1.00x to 1.40x. Use 1.00x for ordinary speed."
                     .to_owned(),
             ));
         }
-        if sets == Sets::Level(Level::UiScale) {
+        if level == Some(Level::UiScale) {
             node.insert(crate::tooltip::Tooltip(
                 "Draw this client's windows from 50 % to 200 % of the desktop's size. \
                  The new size takes effect when you let go. Right-click for 100 %, \
@@ -227,8 +266,8 @@ pub(super) fn slider(
                 image,
                 at(0.0, middle(thumb_height), thumb_width, thumb_height),
             ));
-            if let Some(sets) = sets {
-                thumb.insert(SliderThumb { sets, travel });
+            if sets.is_some() {
+                thumb.insert(SliderThumb { travel });
             }
         }
     });
@@ -260,11 +299,6 @@ pub(crate) fn slide(
     online: Res<crate::online::OnlineState>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut state: ResMut<OptionsState>,
-    mut inventory: ResMut<InventoryState>,
-    (mut colors, mut playlist): (
-        Option<ResMut<crate::map::Picker>>,
-        Option<ResMut<crate::music_player::Playlist>>,
-    ),
 ) {
     let down = |button| mouse.as_ref().is_some_and(|mouse| mouse.pressed(button));
     let left = down(MouseButton::Left);
@@ -283,34 +317,18 @@ pub(crate) fn slide(
             .then_some(cursor.normalized)
             .flatten()
             .map(|at| slider.fraction(at.x));
-        let level = match slider.sets {
-            Sets::Level(level)
-                if level.needs().is_none_or(|capability| {
-                    crate::outbox::offered(online.world(), capability)
-                }) =>
-            {
-                level
+        let Some(level) = slider.level else {
+            if slider.pressed != pressed {
+                slider.pressed = pressed;
             }
-            Sets::Level(_) => continue,
-            Sets::Quantity => {
-                if let Some(along) = pressed {
-                    inventory.slide_amount(along);
-                }
-                continue;
-            }
-            Sets::Channel(channel) => {
-                if let (Some(along), Some(colors)) = (pressed, colors.as_mut()) {
-                    colors.slide(channel, along);
-                }
-                continue;
-            }
-            Sets::SongVolume => {
-                if let (Some(along), Some(playlist)) = (pressed, playlist.as_mut()) {
-                    playlist.set_volume(along);
-                }
-                continue;
-            }
+            continue;
         };
+        if level
+            .needs()
+            .is_some_and(|capability| !crate::outbox::offered(online.world(), capability))
+        {
+            continue;
+        }
         let value = if level.rescales_layout() {
             if right_click && *interaction != Interaction::None {
                 if slider.held.is_some() {
@@ -348,13 +366,8 @@ pub(crate) fn slide(
 /// words to it.
 pub(crate) fn show_sliders(
     state: Res<OptionsState>,
-    inventory: Res<InventoryState>,
-    (picker, playlist): (
-        Option<Res<crate::map::Picker>>,
-        Option<Res<crate::music_player::Playlist>>,
-    ),
     sliders: Query<&SkinSlider>,
-    mut thumbs: Query<(&SliderThumb, &mut Node)>,
+    mut thumbs: Query<(&SliderThumb, &ChildOf, &mut Node)>,
     mut labels: Query<(&LevelValue, &mut Text)>,
 ) {
     // What a press holds shows in place of the setting, which waits for
@@ -362,16 +375,16 @@ pub(crate) fn show_sliders(
     let shown = |level: Level| {
         sliders
             .iter()
-            .find_map(|slider| slider.held.filter(|_| slider.sets == Sets::Level(level)))
+            .find_map(|slider| slider.held.filter(|_| slider.level == Some(level)))
             .unwrap_or_else(|| state.options.level(level))
     };
-    for (thumb, mut node) in &mut thumbs {
-        let along = match thumb.sets {
-            Sets::Level(level) => level.fraction(shown(level)),
-            Sets::Quantity => inventory.amount_along().unwrap_or(0.0),
-            Sets::Channel(channel) => picker.as_ref().map_or(0.0, |picker| picker.along(channel)),
-            Sets::SongVolume => playlist.as_ref().map_or(1.0, |list| list.volume()),
+    for (thumb, slider, mut node) in &mut thumbs {
+        let Ok(slider) = sliders.get(slider.parent()) else {
+            continue;
         };
+        let along = slider
+            .level
+            .map_or(slider.stands, |level| level.fraction(shown(level)));
         let left = px(along * thumb.travel);
         if node.left != left {
             node.left = left;
@@ -384,150 +397,6 @@ pub(crate) fn show_sliders(
         }
     }
 }
-
-/// The quantity window's number box, which a click gives the keyboard.
-#[derive(Component)]
-pub(crate) struct AmountBox;
-
-/// The quantity window's number, in its box.
-#[derive(Component)]
-pub(crate) struct Amount;
-
-/// The digit a key types, from the row above the letters or the keypad.
-const fn digit(key: KeyCode) -> Option<u32> {
-    Some(match key {
-        KeyCode::Digit0 | KeyCode::Numpad0 => 0,
-        KeyCode::Digit1 | KeyCode::Numpad1 => 1,
-        KeyCode::Digit2 | KeyCode::Numpad2 => 2,
-        KeyCode::Digit3 | KeyCode::Numpad3 => 3,
-        KeyCode::Digit4 | KeyCode::Numpad4 => 4,
-        KeyCode::Digit5 | KeyCode::Numpad5 => 5,
-        KeyCode::Digit6 | KeyCode::Numpad6 => 6,
-        KeyCode::Digit7 | KeyCode::Numpad7 => 7,
-        KeyCode::Digit8 | KeyCode::Numpad8 => 8,
-        KeyCode::Digit9 | KeyCode::Numpad9 => 9,
-        _ => return None,
-    })
-}
-
-/// The quantity window's number box. It has the keyboard as soon as the
-/// window opens, as Titanium's open (0x54d976) gives `QTYW_SliderInput`
-/// the focus (0x54daf3), with the number selected so that the first digit
-/// replaces it and Backspace empties it (Adam 12-09: Titanium leaves the
-/// caret at the end, 0x5b9f90). A click on the box puts the caret at the
-/// end. A digit then adds to the number (past the most, the most) and
-/// Backspace takes the last one away; other keys type nothing. Enter
-/// accepts the number, as Accept does (0x54d8ab). Escape closes the window
-/// and takes nothing, as Titanium's Close Top Window does; the same press
-/// there also clears the target, which this client's Escape leaves alone.
-/// It reads keys as they are pressed, so a script's keys type too.
-pub(crate) fn type_amount(
-    input: Res<ButtonInput<KeyCode>>,
-    (mut online, outbox): (
-        ResMut<crate::online::OnlineState>,
-        ResMut<crate::outbox::Outbox>,
-    ),
-    mut typing: ResMut<Typing>,
-    mut state: ResMut<InventoryState>,
-    boxes: Query<&Interaction, (With<AmountBox>, Changed<Interaction>)>,
-    mut was_open: Local<bool>,
-) {
-    if typing.has(Holder::Script) {
-        typing.set(Holder::Quantity, false);
-        return;
-    }
-    if state.picked().is_none() {
-        *was_open = false;
-        if typing.has(Holder::Quantity) {
-            typing.set(Holder::Quantity, false);
-        }
-        return;
-    }
-    if !std::mem::replace(&mut *was_open, true) {
-        typing.set(Holder::Quantity, true);
-        typing.composing = false;
-        typing.amount_selected = true;
-    } else if boxes
-        .iter()
-        .any(|interaction| *interaction == Interaction::Pressed)
-    {
-        typing.set(Holder::Quantity, true);
-        typing.composing = false;
-        typing.amount_selected = false;
-    }
-    if !typing.has(Holder::Quantity) {
-        return;
-    }
-    for key in input.get_just_pressed() {
-        if let Some(digit) = digit(*key) {
-            if std::mem::take(&mut typing.amount_selected) {
-                state.clear_amount();
-            }
-            state.type_digit(digit);
-        }
-        match key {
-            KeyCode::Backspace if std::mem::take(&mut typing.amount_selected) => {
-                state.clear_amount();
-            }
-            KeyCode::Backspace => state.erase_digit(),
-            KeyCode::Enter | KeyCode::NumpadEnter => {
-                typing.set(Holder::Quantity, false);
-                state.split_action(SplitAction::Confirm, &mut online, &outbox);
-            }
-            KeyCode::Escape => {
-                typing.set(Holder::Quantity, false);
-                typing.take_escape();
-                state.cancel_split();
-            }
-            _ => (),
-        }
-    }
-    if state.picked().is_none() {
-        *was_open = false;
-    }
-    if !typing.has(Holder::Quantity) {
-        typing.amount_selected = false;
-    }
-}
-
-/// Writes the quantity window's number in its box, with the caret after it
-/// while the box has the keyboard; a number typed away leaves the box empty.
-pub(crate) fn show_amount(
-    mut commands: Commands,
-    state: Res<InventoryState>,
-    typing: Res<Typing>,
-    mut numbers: Query<(Entity, &mut Text, Has<bevy::text::TextBackgroundColor>), With<Amount>>,
-) {
-    let Some((amount, _)) = state.picked() else {
-        return;
-    };
-    let mut words = if amount == 0 {
-        String::new()
-    } else {
-        amount.to_string()
-    };
-    let selected = typing.has(Holder::Quantity) && typing.amount_selected;
-    if typing.has(Holder::Quantity) && !selected {
-        words.push('|');
-    }
-    for (entity, mut text, highlighted) in &mut numbers {
-        if text.0 != words {
-            text.0.clone_from(&words);
-        }
-        if selected && !highlighted {
-            commands
-                .entity(entity)
-                .insert(bevy::text::TextBackgroundColor(SELECTED_AMOUNT));
-        } else if !selected && highlighted {
-            commands
-                .entity(entity)
-                .remove::<bevy::text::TextBackgroundColor>();
-        }
-    }
-}
-
-/// The highlight behind the quantity window's selected number.
-const SELECTED_AMOUNT: Color = Color::srgba(0.2, 0.4, 0.85, 0.85);
 
 /// What a drop-down the client keeps a choice for chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1606,10 +1475,11 @@ impl KeyGroup {
 #[cfg(test)]
 mod tests;
 
-/// What a slider sets, as its window says, for tests.
+/// The setting a slider sets, as its window says, for tests.
 #[cfg(test)]
-pub(super) fn slider_sets(id: Option<&str>, owner: WindowId) -> Option<Sets> {
-    crate::window_skins::owner(owner).skin.slider(id?, owner)
+pub(super) fn slider_level(id: Option<&str>, owner: WindowId) -> Option<Level> {
+    let sets = crate::window_skins::owner(owner).skin.slider(id?, owner)?;
+    sets.level()
 }
 
 /// What a label shows of a slider or setting, as its window says, for tests.

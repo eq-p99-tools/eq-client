@@ -1305,7 +1305,7 @@ type Buttons<'w, 's> = Query<
             Option<&'static super::coins::CoinBox>,
             Option<&'static super::inventory::SplitAction>,
             Option<&'static super::skinned::scrollbar::ScrollArrow>,
-            Has<super::skinned::AmountBox>,
+            Has<super::inventory::quantity::AmountBox>,
         ),
         (
             Option<&'static super::windows::SelectorButton>,
@@ -1318,7 +1318,10 @@ type Buttons<'w, 's> = Query<
             Option<&'static super::options::FilterButton>,
         ),
         (
-            Option<&'static super::skinned::SkinSlider>,
+            Option<(
+                &'static super::skinned::SkinSlider,
+                Has<super::inventory::quantity::AmountSlider>,
+            )>,
             Option<&'static super::skinned::DropDown>,
             Option<&'static super::skinned::DropDownChoice>,
             (

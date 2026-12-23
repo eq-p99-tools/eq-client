@@ -28,7 +28,7 @@ fn piece(world: &World, entity: Entity, depth: usize, out: &mut String) {
         .map_or_else(String::new, |needs| format!(" {needs:?}"));
     let slider = world
         .get::<SkinSlider>(entity)
-        .map_or_else(String::new, |slider| format!(" {:?}", slider.sets));
+        .map_or_else(String::new, |slider| format!(" {:?}", slider.level));
     let chooses = world
         .get::<DropDown>(entity)
         .map_or_else(String::new, |drop_down| {

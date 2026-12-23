@@ -30,7 +30,7 @@ fn skin(id: WindowId) -> &'static dyn SkinWindow {
         WindowId::SocialEdit => &crate::socials::editor::Skin,
         WindowId::Loot | WindowId::Merchant => &crate::trade::Skin,
         WindowId::Inventory => &crate::inventory::Skin,
-        WindowId::Quantity => &crate::inventory::QuantitySkin,
+        WindowId::Quantity => &crate::inventory::quantity::Skin,
         WindowId::Item => &crate::items::Skin,
         WindowId::Training => &crate::training::Skin,
         WindowId::TaskOffer => &crate::task_offer::Skin,

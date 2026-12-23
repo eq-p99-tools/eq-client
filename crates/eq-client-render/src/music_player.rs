@@ -44,6 +44,7 @@
 //! starts over \[I\].
 use crate::chat::commands::{Handled, Line};
 use crate::controls_base::Interaction;
+use crate::skinned::SkinSlider;
 use crate::windows::{Shown, Stack, WindowId};
 use bevy::{
     audio::{AudioSink, AudioSinkPlayback, PlaybackMode, Volume},
@@ -1139,6 +1140,24 @@ fn play(
     }
 }
 
+/// The slider of the list's own volume.
+#[derive(Component, Clone, Copy)]
+struct VolumeSlider;
+
+/// Sets the list's own volume from a press on its slider, and puts the thumb
+/// where the volume is.
+fn slide_volume(
+    mut playlist: ResMut<Playlist>,
+    mut sliders: Query<&mut SkinSlider, With<VolumeSlider>>,
+) {
+    for mut slider in &mut sliders {
+        if let Some(along) = slider.pressed() {
+            playlist.set_volume(along);
+        }
+        SkinSlider::stand(&mut slider, playlist.volume());
+    }
+}
+
 /// Registers the playlist.
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Playlist>()
@@ -1154,7 +1173,8 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(
             Update,
             (buttons, chosen_files).chain().in_set(crate::Slot::Buttons),
-        );
+        )
+        .add_systems(Update, slide_volume.in_set(crate::skinned::Slid));
 }
 
 /// How the Music Player binds its skin's buttons.
@@ -1166,7 +1186,7 @@ impl crate::skinned::SkinWindow for Skin {
     }
 
     fn slider(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
-        (id == "Volume").then_some(crate::skinned::Sets::SongVolume)
+        (id == "Volume").then(|| crate::skinned::Sets::carries(VolumeSlider))
     }
     fn drop_down(
         &self,
