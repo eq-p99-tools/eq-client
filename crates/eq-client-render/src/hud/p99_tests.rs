@@ -126,6 +126,7 @@ fn request(gem: u8) -> requests::Request {
         gem,
         target: Ok(7),
         forgetting: false,
+        stopped: false,
         linked_timer: None,
         checks: requests::CastChecks::default(),
     }

@@ -15,6 +15,9 @@ pub(super) struct Request {
     /// ([`eq_client_core::world::ClientWorld::cast_target`]).
     pub target: Result<u16, TargetRefusal>,
     pub forgetting: bool,
+    /// Whether a song stop went just before it, so that it casts even while
+    /// the song still shows as sung.
+    pub stopped: bool,
     pub linked_timer: Option<u32>,
     /// What the program's cast start tests of the spell and the options.
     pub checks: CastChecks,
@@ -137,18 +140,16 @@ pub(super) fn check(
     let Request {
         gem,
         forgetting,
+        stopped,
         linked_timer,
         checks,
         target,
     } = *request;
     let line = |id, ours: &str| messages.said_text(id, ours).typed(CAST_COLOUR);
-    // A forget is cast at no one. A press that finds a song to stop may still
-    // be cast, where a stop went just before it, so it names its target and
-    // is never refused for it.
-    let pass = |spell_id| Checked {
+    let pass = |spell_id, target| Checked {
         spell_id,
         stand_first: false,
-        target: Ok(target.unwrap_or(0)),
+        target,
     };
     let spell_id = player
         .memorized_spells
@@ -163,16 +164,19 @@ pub(super) fn check(
         if world.casting().pending.is_some() || world.book_request_pending() {
             return Err(None);
         }
-        return Ok(pass(spell_id));
+        return Ok(pass(spell_id, Ok(0)));
     }
     if world.casting().pending.is_some() || world.book_request_pending() {
         return Err(None);
     }
     // While a Bard sings and no other cast is under way, a gem press stops
     // the song whatever its timers, and casts nothing (0x4ecb56, read
-    // R49-21c). The session decides it.
+    // R49-21c), so its target refuses nothing. The session decides it. After
+    // a stop of its own the press casts, as the program lets go of the song
+    // at once (0x40f223), and its target is checked.
     if world.casting().gem_stops_song() {
-        return Ok(pass(spell_id));
+        let target = target.or_else(|refusal| if stopped { Err(refusal) } else { Ok(0) });
+        return Ok(pass(spell_id, target));
     }
     // The gem click (0x4ecb56, read R49-34 h): while a cast is under way or
     // the gem's refresh or shared recovery runs, its line and nothing sent.

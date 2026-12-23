@@ -791,9 +791,10 @@ such as `/melody 1 3 2`, to play those songs in turn, as the official client
 does. The first gem is pressed at once. Each time your own gem refreshes after
 a song, the client stops the song and presses the next gem, going back to the
 first after the last. Every press goes through the same checks as a click, so
-a gem on its timer or short of mana says why and the melody moves on at the
-next refresh. Nothing else moves it, so a melody whose press was refused with
-no later refresh stops there. `/melody` with no numbers clears the list, and
+a gem on its timer, short of mana or without the target its song needs says why
+and the melody moves on at the next refresh. Nothing else moves it, so a melody
+whose press was refused with no later refresh stops there, as in the official
+client. `/melody` with no numbers clears the list, and
 while a song plays it only stops the song. Clicking a gem while singing also
 clears the list. Gems 1 to 8 are taken; the official client also takes 9,
 which this client has no gem for, so a 9 is passed over. Elsewhere, and for

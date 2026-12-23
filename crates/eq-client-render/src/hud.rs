@@ -559,7 +559,9 @@ impl GemRightClick<'_, '_> {
 #[derive(Clone, Copy)]
 pub(super) enum GemIntent {
     Cast(u8),
-    /// The song an item broke off, at the target it had.
+    /// A melody's next gem, pressed after a stop that went just before it.
+    Step(u8),
+    /// The song an item broke off, at the target it had, after such a stop.
     Again(PressedGem),
     Forget(u8),
 }
@@ -587,8 +589,10 @@ pub(super) fn press_gem(
     let Some(player) = world.player() else {
         return false;
     };
-    let (GemIntent::Cast(gem) | GemIntent::Again(PressedGem { gem, .. }) | GemIntent::Forget(gem)) =
-        press;
+    let (GemIntent::Cast(gem)
+    | GemIntent::Step(gem)
+    | GemIntent::Again(PressedGem { gem, .. })
+    | GemIntent::Forget(gem)) = press;
     let forgetting = matches!(press, GemIntent::Forget(_));
     let spell = world.gem(usize::from(gem));
     let checks = requests::CastChecks {
@@ -604,7 +608,7 @@ pub(super) fn press_gem(
     };
     let target = match press {
         GemIntent::Again(song) => song_target(world, song, names),
-        GemIntent::Cast(_) | GemIntent::Forget(_) => world.target().selected,
+        GemIntent::Cast(_) | GemIntent::Step(_) | GemIntent::Forget(_) => world.target().selected,
     };
     let aim = spell.and_then(|spell| names.aim(spell));
     let sent = requests::spell_at(
@@ -616,6 +620,7 @@ pub(super) fn press_gem(
             gem,
             target: world.cast_target(aim, target, false),
             forgetting,
+            stopped: matches!(press, GemIntent::Step(_) | GemIntent::Again(_)),
             linked_timer: spell.and_then(|spell| names.linked_timer(spell)),
             checks,
         },
