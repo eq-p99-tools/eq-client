@@ -6,7 +6,7 @@
 //! implementation is free in how it searches, but every path it returns must
 //! be walkable by the walker's own collision steps.
 
-use super::{CollisionWorld, LiftEnd, Lifts, PadLink, PathProgress, PathSearch};
+use super::{BodySphere, CollisionWorld, LiftEnd, Lifts, PadLink, PathProgress, PathSearch};
 use glam::Vec3;
 use std::{sync::Arc, time::Duration};
 
@@ -139,6 +139,9 @@ pub struct SearchRequest {
     /// What the walker is ducked, for one who ducks where they can't pass
     /// upright.
     pub ducks: Option<Ducked>,
+    /// The walker's own body, once they stood still on a way: the next has to
+    /// let it through. A way is else one for a body narrower than most.
+    pub body: Option<BodySphere>,
     /// Closed doors the path may pass by opening them.
     pub doors: Vec<u8>,
     /// Teleporter pads the path may take.
@@ -367,6 +370,7 @@ mod tests {
                     ledges: Ledges::off(crate::movement::HARMLESS_DROP),
                     swims: None,
                     ducks: None,
+                    body: None,
                     scope,
                     goal_height: None,
                 });

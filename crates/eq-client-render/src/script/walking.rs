@@ -754,6 +754,7 @@ fn choose_exit(
             ledges,
             swims,
             ducks,
+            body: None,
             scope: SearchScope::Whole,
             goal_height: Some(range.min(eq_client_core::movement::MAX_GROUNDED_STEP)),
         });

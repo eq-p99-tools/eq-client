@@ -8,7 +8,7 @@ use super::ledges::over;
 use super::{LedgeLink, NavMesh};
 use crate::movement::{
     AirborneController, BodySphere, CollisionWorld, HeadroomProbe, MAX_GROUNDED_STEP, MotionStep,
-    PROVISIONAL_PHYSICS,
+    PROVISIONAL_PHYSICS, VerticalPhysics,
 };
 use glam::{Vec2, Vec3};
 use std::ops::Range;
@@ -30,7 +30,16 @@ const INTO: f32 = 3.0;
 const APART: f32 = 6.0;
 /// A run's stride in each of the tries' steps.
 const STRIDE: f32 = 1.0;
+/// A walk's, at which they get off: who falls short of the floor at a walk may
+/// have been let go of the ladder by a run alone.
+const WALK: f32 = 0.45;
 const SECONDS: f32 = 1.0 / 30.0;
+/// They fall as fast as the program's players do in an ordinary zone (see
+/// `eq_client_assets::falls`), so a gap that only a slow fall crosses is none.
+const FALLS: VerticalPhysics = VerticalPhysics {
+    gravity: 400.0,
+    ..PROVISIONAL_PHYSICS
+};
 /// How long a climber takes for a unit at the most, and to get off, in steps.
 /// A ladder that leans two degrees takes a second.
 const PATIENCE: usize = 60;
@@ -146,14 +155,15 @@ fn climbs(
     let (mut best, mut since) = (start.y, 0);
     while since < PATIENCE && climber.feet.y < front.ends[1].y + OVER.end {
         let into = front.at(climber.feet.y) - front.outward * INTO;
-        climber.toward(world, into);
+        climber.toward(world, into, STRIDE);
         since += 1;
         if climber.feet.y > best + 1.0 {
             (best, since) = (climber.feet.y, 0);
         }
         let feet = climber.feet;
-        for way in (0_u8..8).map(|way| Vec2::from_angle(f32::from(way) * 0.785)) {
-            for off in OFF {
+        // The nearest floor: a gap there is the narrowest.
+        for off in OFF {
+            for way in (0_u8..8).map(|way| Vec2::from_angle(f32::from(way) * 0.785)) {
                 let at = feet + Vec3::new(way.x, 0.0, way.y) * off;
                 let Some((to, floor)) = mesh.locate(at) else {
                     continue;
@@ -188,14 +198,14 @@ struct Climber {
 }
 
 impl Climber {
-    fn toward(&mut self, world: &CollisionWorld, to: Vec3) {
+    fn toward(&mut self, world: &CollisionWorld, to: Vec3, stride: f32) {
         let input = MotionStep {
-            horizontal: (to - self.feet).with_y(0.0).clamp_length_max(STRIDE),
+            horizontal: (to - self.feet).with_y(0.0).clamp_length_max(stride),
             jump: false,
             seconds: SECONDS,
             height: 6.0,
         };
-        self.feet = self.body.step(world, self.feet, PROVISIONAL_PHYSICS, input);
+        self.feet = self.body.step(world, self.feet, FALLS, input);
     }
 
     fn stands(&self, world: &CollisionWorld) -> bool {
@@ -206,7 +216,7 @@ impl Climber {
     /// the same floor.
     fn gets_off(mut self, mesh: &NavMesh, world: &CollisionWorld, to: Vec3) -> Option<Vec3> {
         for _ in 0..PATIENCE {
-            self.toward(world, to);
+            self.toward(world, to, WALK);
             if self.feet.y < to.y - MAX_GROUNDED_STEP {
                 return None;
             }

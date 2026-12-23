@@ -394,6 +394,7 @@ fn start(
                 ledges,
                 swims: None,
                 ducks,
+                body: None,
                 scope: Scope::Whole,
             },
             &cancel,

@@ -296,6 +296,12 @@ impl AirborneController {
         floor.is_some_and(|floor| self.near(feet, floor, physics))
     }
 
+    /// Whether the body's last step met a ladder.
+    #[must_use]
+    pub fn on_ladder(&self) -> bool {
+        self.grip == Grip::Ladder
+    }
+
     /// Whether a ladder holds the body, so that a fall from here on starts here.
     /// One that only brushes a ladder falls on.
     fn held(&self, physics: VerticalPhysics) -> bool {

@@ -184,3 +184,30 @@ fn a_sphere_that_touches_a_face_at_the_start_is_told_that_face_s_own_way_out() {
     }
     assert!(touching > 100 && worst < 1e-5, "{worst} of {touching}");
 }
+
+#[test]
+fn a_step_off_an_edge_that_the_sphere_touches_is_not_held_there() {
+    // A block whose edge runs along z, and a sphere that touches it from above
+    // and before it, to the last bit, more or less.
+    let [a, b] = [-30.0, 30.0].map(|z| Vec3::new(10.0, 8.0, z).to_array());
+    let [c, d] = [30.0, -30.0].map(|z| [40.0, 8.0, z]);
+    let [e, f] = [30.0, -30.0].map(|z| [10.0, -20.0, z]);
+    let block = [[a, b, c], [a, c, d], [b, a, f], [b, f, e]];
+    let world = CollisionWorld::new(block)
+        .unwrap()
+        .with_body_sphere(BodySphere::new(2.0, 3.0, 2.0));
+    for around in [3.0_f32, 12.0, 30.0, 45.0, 60.0, 78.0] {
+        let (sin, cos) = around.to_radians().sin_cos();
+        let out = Vec3::new(-cos, sin, 0.0);
+        for (place, degrees) in (0..200_u8).flat_map(|at| [0.7, 2.0, 5.0].map(|turn| (at, turn))) {
+            let on = Vec3::new(10.0, 8.0, f32::from(place) * 0.083 - 7.0);
+            let feet = on + out * 2.0 - Vec3::Y * 5.0;
+            let (sin, cos) = f32::to_radians(degrees).sin_cos();
+            for along in [Vec3::new(out.y, -out.x, 0.0), Vec3::Z] {
+                let step = (along * cos + out * sin) * 0.3;
+                let end = world.body_segment(feet, step, 6.0).unwrap();
+                assert!(end.distance(feet) > 0.1, "{around} {place} {degrees}");
+            }
+        }
+    }
+}

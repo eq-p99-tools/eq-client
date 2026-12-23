@@ -95,6 +95,7 @@ fn a_find_guide_plans_supported_ground_without_a_fall_or_partial_route() {
         ledges: eq_client_core::movement::Ledges::default(),
         swims: None,
         ducks: None,
+        body: None,
         scope: Scope::Whole,
     };
     let stop = AtomicBool::new(false);

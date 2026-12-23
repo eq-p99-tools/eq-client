@@ -368,7 +368,8 @@ hung for some 20 seconds there. **Ours**, and the same for every ladder:
 
 - its collision is the least solid without gaps around it (`smooth_ladder`);
 - a push into it, up to 45 degrees askew, leads straight up it, with no drift to
-  the side;
+  the side, and on past it where the way up is shut, by a ceiling or the top's
+  floor;
 - the step then goes on along the walls it meets, over six faces at the most, so
   a step on a ladder has a fixed bound of work;
 - a ladder is no ceiling over the body on it;
@@ -379,6 +380,13 @@ hung for some 20 seconds there. **Ours**, and the same for every ladder:
 
 Our own ground frames keep the mark too. Without it a walking pace, whose rise
 in one frame is less than the fall in it, never leaves the floor.
+
+A routed walk on a ladder ducks only where it stands still under a ceiling and a
+ducked step goes higher, as at the top of both ladders in Ak'Anon: a standing
+Human needs a little over 8.0 units there, and the halls are 8.0 and 7.97 high.
+The map tries every way off a ladder at a walk's stride and with the program's
+falling speed. A walk that stalls is planned again for the walker's own body,
+which may be wider than the one the map was built for.
 
 ## Walls with one side
 

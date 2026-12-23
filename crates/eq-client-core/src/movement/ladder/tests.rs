@@ -211,3 +211,29 @@ fn a_way_up_a_ladder_that_did_not_work_is_not_taken_again() {
     }
     assert!(route.points_ahead().all(|at| at.y < 1.0));
 }
+
+#[test]
+fn a_push_goes_on_past_a_ladder_whose_way_up_is_shut() {
+    // The ladder leans toward +x, under a ceiling it all but touches.
+    let (face, ceiling) = (Vec3::new(-1.0, 0.1, 0.0).normalize(), Vec3::NEG_Y);
+    let end = |delta: Vec3| {
+        climb(Vec3::ZERO, delta, |at, step| {
+            let hit = |outward: Vec3, off: f32, ladder: bool| {
+                let nearer = -step.dot(outward);
+                let fraction = (off / nearer).max(0.0);
+                (nearer > 1e-9 && fraction <= 1.0).then_some(Hit {
+                    fraction,
+                    outward,
+                    ladder,
+                })
+            };
+            let above = hit(ceiling, 0.001 - at.y, false);
+            Ok(hit(face, at.dot(face).max(0.0), true).or(above))
+        })
+        .unwrap()
+    };
+    // Straight at it there is no way on, and at a slant there is, to the side.
+    assert!(end(Vec3::X * 0.5).length() < 0.02);
+    let past = end(Vec3::new(0.4, 0.0, 0.2));
+    assert!(past.z > 0.15 && past.y < 0.01, "{past}");
+}

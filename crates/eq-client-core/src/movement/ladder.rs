@@ -22,6 +22,13 @@ use std::ops::Range;
 /// the walls of a shaft.
 const FACES: usize = 6;
 
+/// The least of a step that is still worth going on for.
+const LEAST: f32 = 1e-5;
+
+/// How little of a push a way up leaves that is shut. The steepest ladder that
+/// slides anybody up leaves a hundredth.
+const SHUT: f32 = 1e-3;
+
 /// What the last step left a body held by.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Grip {
@@ -87,7 +94,7 @@ pub(super) fn climb(
     let (mut at, mut left, mut share) = (from, delta, 1.0);
     let mut push = delta;
     let mut met: Vec<Vec3> = Vec::new();
-    while met.len() < FACES && left.length() > 1e-5 {
+    while met.len() < FACES && left.length() > LEAST {
         let Some(hit) = cast(at, left).ok()? else {
             return Some(at + left);
         };
@@ -99,6 +106,11 @@ pub(super) fn climb(
             push = up(push, outward);
         }
         left = along(push * share, &met);
+        if left.length() <= SHUT * share * delta.length() && push != delta {
+            // The way up is shut, as under a ceiling: on past the ladder.
+            push = delta;
+            left = along(push * share, &met);
+        }
         // Off each face by a hair, as the program's own slide is.
         left += met.iter().sum::<Vec3>() * 0.01 * left.length();
     }

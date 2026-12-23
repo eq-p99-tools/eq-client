@@ -123,6 +123,8 @@ struct MeshSearch {
     stage: Stage,
     /// The legs that stood so far.
     walked: Walked,
+    /// Where the walker's own body came to on them.
+    body_at: Vec3,
     /// How a walker who starts on a lift gets off it, first of all, and where
     /// they stand on it.
     off: Option<(WayOff, Vec3)>,
@@ -460,6 +462,7 @@ impl MeshSearch {
     fn new(mesh: Arc<NavMesh>, request: SearchRequest) -> Self {
         Self {
             mesh,
+            body_at: request.start,
             request,
             stage: Stage::Start,
             walked: Walked::default(),
@@ -561,6 +564,7 @@ impl MeshSearch {
     fn fall_back(&mut self, why: Fallback) -> Stage {
         self.fallback = Some(why);
         self.walked = self.unwalked();
+        self.body_at = self.request.start;
         Stage::Grid(GridNavigator.search(self.request.clone()))
     }
 
@@ -574,6 +578,7 @@ impl MeshSearch {
             if let Ok(search) = self.polygons(world, &doors) {
                 self.failed = Some(why);
                 self.walked = self.unwalked();
+                self.body_at = self.request.start;
                 self.repaired.clear();
                 return Stage::Polygons(Box::new(search), None);
             }
@@ -619,6 +624,7 @@ impl MeshSearch {
             self.off = Some((off, start));
             self.request.start = off.end();
             self.walked = self.unwalked();
+            self.body_at = self.request.start;
             self.beyond = self.request.lifts.gone(world, None).map(Arc::new);
         }
         // One who bobs out of the water, or falls to it, sets out afloat.
@@ -929,6 +935,12 @@ impl MeshSearch {
                 if clear_leg(world, from, to, height) {
                     self.clear += 1;
                 }
+                let through = self.body_goes(world, from, end);
+                self.body_at = through.unwrap_or_else(|stopped| stopped);
+                if through.is_err() {
+                    self.refused.walk += 1;
+                    return Checked::Barred;
+                }
                 self.walked.push(end, None);
                 return Checked::Stood;
             }
@@ -954,6 +966,29 @@ impl MeshSearch {
             }
         }
         Checked::Repair(self.repair(from, to))
+    }
+
+    /// Where the walker's own body comes to on the walk from `from` to `to`, or
+    /// where it stays behind. It may slide along what stands beside the way.
+    fn body_goes(&self, world: &CollisionWorld, from: Vec3, to: Vec3) -> Result<Vec3, Vec3> {
+        let Some(body) = self.request.body else {
+            return Ok(to);
+        };
+        let (radius, height) = (body.radius(), self.request.low_height());
+        let world = world.clone().with_body_sphere(Some(body));
+        // Beside the last leg's end, or past a stretch no walk checks.
+        let beside = flat(self.body_at - from) <= radius;
+        let mut at = if beside { self.body_at } else { from };
+        for share in super::shares(flat(to - from), CELL / 2.0) {
+            let next = from.lerp(to, share);
+            let feet = at.with_y(world.nearest_ground(at, LIFT, LIFT).unwrap_or(next.y));
+            let end = world.body_segment(feet, (next - at).with_y(0.0), height);
+            at = end.unwrap_or(feet);
+            if flat(next - at) > radius {
+                return Err(at);
+            }
+        }
+        Ok(at)
     }
 
     /// The walker's own drop from where it stands, taken where it lands where
@@ -1086,6 +1121,7 @@ impl MeshSearch {
     /// the shaped legs' walk.
     fn plainly(&mut self, plain: Vec<Leg>) -> (Vec<Leg>, usize) {
         self.walked = self.unwalked();
+        self.body_at = self.request.start;
         self.repaired.clear();
         self.legs = plain.len();
         (plain, 0)
@@ -1101,6 +1137,8 @@ impl MeshSearch {
         let why = self.failed.take().unwrap_or(Fallback::Leg { from, to });
         let stopped = if leg.drop {
             from
+        } else if self.request.body.is_some() && leg.passage.is_none() {
+            self.body_at
         } else {
             self.stop(world, from, to)
         };
@@ -1118,6 +1156,7 @@ impl MeshSearch {
             if let Ok(search) = self.polygons(world, &doors) {
                 self.failed = Some(why);
                 self.walked = self.unwalked();
+                self.body_at = self.request.start;
                 self.repaired.clear();
                 return Stage::Polygons(Box::new(search), None);
             }

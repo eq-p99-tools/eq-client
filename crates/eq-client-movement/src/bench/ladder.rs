@@ -1,13 +1,14 @@
 //! Ladders: a solid that a body walks up, by hand and on a script's route.
 
 use super::{
-    Bench, ScriptWalk,
+    Bench, PLAYER, ScriptWalk,
     edge::{mapped, routed},
     moved,
     rest::with_body,
 };
 use crate::{Act, Vec3};
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::PostureState;
 use eq_client_core::movement::{AirborneController, CollisionWorld, smooth_ladder};
 use std::time::Duration;
 
@@ -45,6 +46,12 @@ fn bar(low: Vec3, high: Vec3, half: Vec3) -> Triangles {
 /// that leans toward +x by this angle and ends a little over the floor at
 /// [`TOP`], which begins there. With `shaft`, walls stand close at its sides.
 pub(crate) fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
+    scene_under(degrees, shaft, None)
+}
+
+/// The same under a ceiling this far over the higher floor, which the ladder
+/// goes up to.
+fn scene_under(degrees: f32, shaft: bool, room: Option<f32>) -> (Triangles, CollisionWorld) {
     let lean = degrees.to_radians().tan();
     let at = |y: f32, z: f32| Vec3::new(FOOT + y * lean, y, z);
     let brink = FOOT + TOP * lean + 0.5;
@@ -58,6 +65,9 @@ pub(crate) fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
     };
     let mut ground = level(0.0, -50.0).to_vec();
     ground.extend(level(TOP, brink));
+    if let Some(room) = room {
+        ground.extend(level(TOP + room, -50.0).map(|[a, b, c]| [a, c, b]));
+    }
     ground.extend(face(
         Vec3::new(brink, 0.0, -30.0),
         Vec3::new(brink, 0.0, 30.0),
@@ -75,7 +85,8 @@ pub(crate) fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
     }
     let mut ladder = Triangles::new();
     for z in [-1.6, 1.6] {
-        ladder.extend(bar(at(-1.0, z), at(TOP + 1.0, z), Vec3::new(0.3, 0.0, 0.3)));
+        let end = at(TOP + room.unwrap_or(1.0), z);
+        ladder.extend(bar(at(-1.0, z), end, Vec3::new(0.3, 0.0, 0.3)));
     }
     let mut rung = 1.0;
     while rung < TOP {
@@ -117,7 +128,9 @@ fn run_by(
 ) -> bool {
     let end = bench.now + Duration::from_secs(seconds.into());
     while bench.now < end {
-        for request in bench.frame(frame).into_iter().filter_map(moved) {
+        let commands = bench.frame(frame);
+        super::duck::grant(bench, &commands);
+        for request in commands.into_iter().filter_map(moved) {
             bench.accept(&request);
         }
         if done(bench.origin() - Vec3::Y * 3.0) {
@@ -199,27 +212,65 @@ fn only_the_body_that_slides_up_a_ladder_is_led_over_one() {
 
 #[test]
 fn who_stops_on_a_ladder_stays_and_who_backs_off_it_falls_from_there() {
-    let (_, world) = scene(7.0, true);
-    let mut bench = climber(&world, 0.0);
-    bench.script.walk = ScriptWalk::Routed;
-    bench.hold(&[Act::Forward]);
-    assert!(run(&mut bench, 30, |feet| feet.y > 12.0));
-    bench.release();
-    run(&mut bench, 1, |_| false);
-    let hangs = bench.origin();
     let peak = |bench: &Bench| {
         let body = bench.controls.vertical.airborne.as_ref();
         body.and_then(AirborneController::peak)
     };
-    assert!(!run(&mut bench, 5, |feet| (feet.y + 3.0 - hangs.y).abs() > 0.05));
-    assert_eq!(peak(&bench), None, "it falls");
-    // Away from it.
-    bench.script.faces = Some(east(180.0));
-    bench.hold(&[Act::Forward]);
-    assert!(run(&mut bench, 2, |feet| feet.y + 3.0 < hangs.y - 1.0));
-    let from = peak(&bench).unwrap() + 3.0;
-    assert!((from - hangs.y).abs() < 0.5, "{from} from {}", hangs.y);
-    assert!(run(&mut bench, 5, |feet| feet.y < 0.1));
+    // Where they turn about, the shaft's sides stop them for a frame or two.
+    // That is no place to duck in, however it falls out to the last bit.
+    for (degrees, aside, micros, up) in [
+        (7.0, 0.0, 16_667, 12.0),
+        (4.0, 0.0, 16_667, 9.3),
+        (7.01, 0.01, 16_667, 9.3),
+        (10.0, 0.0, 16_666, 12.0),
+    ] {
+        let (_, world) = scene(degrees, true);
+        let frame = Duration::from_micros(micros);
+        let mut bench = climber(&world, aside);
+        bench.script.walk = ScriptWalk::Routed;
+        bench.hold(&[Act::Forward]);
+        assert!(run_by(&mut bench, frame, 40, |feet| feet.y > up));
+        bench.release();
+        run_by(&mut bench, frame, 1, |_| false);
+        let hangs = bench.origin();
+        assert!(!run_by(&mut bench, frame, 5, |feet| {
+            (feet.y + 3.0 - hangs.y).abs() > 0.05
+        }));
+        assert_eq!(peak(&bench), None, "it falls");
+        // Away from it.
+        bench.script.faces = Some(east(180.0));
+        bench.hold(&[Act::Forward]);
+        let falls = |feet: Vec3| feet.y + 3.0 < hangs.y - 1.0;
+        assert!(run_by(&mut bench, frame, 2, falls), "{degrees}");
+        let from = peak(&bench).unwrap() + 3.0;
+        assert!((from - hangs.y).abs() < 0.5, "{from} from {}", hangs.y);
+        assert!(run_by(&mut bench, frame, 5, |feet| feet.y < 0.1));
+        assert_eq!(bench.online.world.posture(PLAYER), None, "{degrees}");
+    }
+}
+
+#[test]
+fn a_walk_along_a_route_gets_off_a_ladder_into_a_hall_too_low_to_stand_in() {
+    // The body needs 6.5 to walk in upright. Where there is just less it is
+    // refused the hall, and where its head is in the way it is stopped under
+    // the hall's floor, on the ladder.
+    for room in [6.4, 6.0] {
+        for turn in [30.0, -30.0] {
+            let (_, world) = scene_under(5.0, false, Some(room));
+            let mut bench = climber(&world, 0.0);
+            bench.script.walk = ScriptWalk::Routed;
+            bench.hold(&[Act::Forward]);
+            assert!(run(&mut bench, 60, |feet| feet.y > TOP - 1.0), "{room}");
+            // Up to where the way is shut, and then past the ladder.
+            run(&mut bench, 4, |_| false);
+            bench.script.faces = Some(east(turn));
+            let off = run(&mut bench, 20, |feet| feet.x > 15.0);
+            let feet = bench.origin() - Vec3::Y * 3.0;
+            assert!(off && (feet.y - TOP).abs() < 0.1, "{room} {turn}: {feet}");
+            let posture = bench.online.world.posture(PLAYER);
+            assert_eq!(posture, Some(PostureState::Ducking), "{room} {turn}");
+        }
+    }
 }
 
 #[test]
