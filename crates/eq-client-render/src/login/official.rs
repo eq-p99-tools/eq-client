@@ -179,7 +179,9 @@ pub(crate) fn read(
             if let Some(known) = look.read.get(&skin.0) {
                 return known.clone();
             }
+            let begun = std::time::Instant::now();
             let loaded = load(directory, &skin.0, &mut images);
+            info!(skin = skin.0, took = ?begun.elapsed(), "Login screens read");
             look.read.insert(skin.0.clone(), loaded.clone());
             loaded
         });
@@ -258,6 +260,8 @@ pub(crate) struct WorldsRoot;
 struct Context<'a> {
     front: &'a FrontEnd,
     list: Option<&'a ServerList>,
+    /// It stands over the live scene, not on black.
+    over: bool,
 }
 
 /// Where the login screen stands.
@@ -334,10 +338,15 @@ pub(crate) fn login_screen(
     let context = Context {
         front: &front,
         list: None,
+        over: false,
     };
     let place = match (standing, &screens.form) {
         (Standing::Beside(beside), Some((controls, _))) => {
             let drawn = (&screens.login, screens.logo.as_ref(), controls);
+            let context = Context {
+                over: true,
+                ..context
+            };
             beside::draw(&mut commands, &mut art, drawn, &beside, (context, prebuild));
             return;
         }
@@ -502,6 +511,7 @@ pub(crate) fn worlds_screen(
     let context = Context {
         front: &front,
         list: Some(list),
+        over: false,
     };
     let strings = strings.as_deref().map(|strings| &strings.0);
     // Over the live scene, the list's picture is clear outside its frame.
@@ -789,7 +799,15 @@ fn button(
     let mut drawn = parent.spawn((
         Button,
         skinned::SkinButton(button.look.clone()),
-        at(area.x, area.y, area.width, area.height),
+        Node {
+            // Some of the skins' round buttons are painted on black.
+            border_radius: BorderRadius::all(px(if context.over {
+                area.height / 2.0
+            } else {
+                0.0
+            })),
+            ..at(area.x, area.y, area.width, area.height)
+        },
     ));
     let look = if usable {
         button.look.normal.as_ref()
@@ -885,6 +903,31 @@ fn chrome(
     }
 }
 
+/// A box as the skins' round ones look, whose own corners are painted on
+/// black; what lies inside its border.
+fn rounded(
+    parent: &mut ChildSpawnerCommands,
+    border: &eq_client_assets::sidl::Border,
+    (width, height): (f32, f32),
+) -> Area {
+    let lit = Color::srgb(1.0, 0.96, 0.76);
+    parent.spawn((
+        Node {
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(12)),
+            ..at(0.0, 0.0, width, height)
+        },
+        BackgroundColor(Color::BLACK),
+        BorderColor {
+            top: lit,
+            right: lit,
+            bottom: Color::srgb(0.88, 0.78, 0.62),
+            left: Color::srgb(0.6, 0.53, 0.42),
+        },
+    ));
+    skinned::inside(border, (width, height))
+}
+
 /// A box of text: the account box, and the password box, which shows a
 /// star for each letter. A click on one types there.
 fn text_box(
@@ -913,12 +956,11 @@ fn text_box(
         drawn.insert((Button, *action, crate::clicks::OnPress));
     }
     drawn.with_children(|frame| {
-        let inner = chrome(
-            frame,
-            art,
-            (text.template.as_ref(), true),
-            (area.width, area.height),
-        );
+        let sides = (area.width, area.height);
+        let inner = match &text.template {
+            Some(template) if context.over => rounded(frame, &template.border, sides),
+            template => chrome(frame, art, (template.as_ref(), true), sides),
+        };
         let Some((_, words, field)) = filled else {
             return;
         };

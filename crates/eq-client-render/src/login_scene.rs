@@ -105,6 +105,8 @@ pub(crate) struct LoginScene {
     /// Set for a load nobody waits for any more, which then stops early.
     stop: Arc<AtomicBool>,
     pace: Pace,
+    /// The part of the window the login form leaves clear, once known.
+    clear: Clear,
 }
 
 /// Whether a run asked for the scene, for the picture it takes.
@@ -153,6 +155,8 @@ struct Stage {
     over: bool,
     /// The next creature, read while this one runs.
     next: Background<Option<Cast>>,
+    /// The next was asked for already: a read that fails isn't tried again.
+    asked: bool,
     ready: Option<Cast>,
 }
 
@@ -161,13 +165,20 @@ struct Cast {
     creature: usize,
     model: PreparedCharacter,
     scale: f32,
+    /// How far it reaches to any side of its middle, in model units.
+    across: f32,
     /// None once the scene's own load carries its assets.
     staged: Option<Staged>,
 }
 
 impl Cast {
-    fn height(&self) -> f32 {
-        self.model.height() * self.scale
+    /// The size of a chase of this creature by someone this tall.
+    fn chased_by(&self, hunter: f32) -> Size {
+        Size {
+            hunter,
+            quarry: self.model.height() * self.scale,
+            across: self.across * self.scale,
+        }
     }
 }
 
@@ -242,8 +253,8 @@ impl Pace {
         self.frames += 1;
         // A frame at the rate itself isn't late, nor one the player's own
         // cap held back.
-        #[allow(clippy::cast_precision_loss, reason = "frame rates are small")]
-        let rate = cap.map_or(HELD_FPS, |cap| cap.min(HELD_FPS)).max(1) as f32;
+        let rate = cap.map_or(HELD_FPS, |cap| cap.min(HELD_FPS)).max(1);
+        let rate = f32::from(u16::try_from(rate).unwrap_or(u16::MAX));
         if self.frames > UNJUDGED && seconds > 1.1 / rate {
             self.late += 1;
         }
@@ -307,6 +318,7 @@ struct Source {
     archives: CharacterArchives,
     stages: Stages,
     stop: Arc<AtomicBool>,
+    clear: Clear,
 }
 
 impl Source {
@@ -397,15 +409,12 @@ impl Source {
             entry.stand(Spots::built_in().get(zone));
         }
         let start = entry.placed.translation - Vec3::Y * entry.body.feet_offset;
-        let size = Size {
-            hunter: height,
-            quarry: cast.height(),
-        };
+        let size = cast.chased_by(height);
         let chase = entry
             .collision
             .0
             .as_ref()
-            .and_then(|ground| Chase::new(ground, start, seed, size))
+            .and_then(|ground| Chase::new(ground, start, seed, size, self.clear))
             .ok_or("no room to run")?;
         Ok(Loaded {
             entry,
@@ -443,6 +452,7 @@ impl Source {
                     .filter(can_act)?;
                 Some(Cast {
                     creature: index,
+                    across: across(&asset),
                     model: character::prepare(asset, staged)?,
                     scale: self.scale(creature.race, creature.gender),
                     staged: None,
@@ -457,6 +467,21 @@ fn can_act(asset: &CharacterAsset) -> bool {
         .iter()
         .any(|clip| asset.clip_moves_body(clip))
         && asset.clip_seconds("D05").is_some()
+}
+
+/// How far a model's body reaches to any side of its middle as it runs, in
+/// model units.
+fn across(asset: &CharacterAsset) -> f32 {
+    let clip = if asset.clip_moves_body("L02") {
+        "L02"
+    } else {
+        "L01"
+    };
+    let joints = asset.joints(clip, 0.0, true);
+    [Vec3::X, Vec3::Z]
+        .into_iter()
+        .filter_map(|axis| asset.extent(&joints, axis))
+        .fold(0.0, |most, (behind, ahead)| ahead.max(-behind).max(most))
 }
 
 /// Some of the places the scene may be set in, in an order `seed` gives.
@@ -574,8 +599,11 @@ pub(crate) fn run(
             }
         }
         Phase::Shown(_) => {
-            if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref()) {
-                next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene);
+            if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref())
+                && !next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene)
+                && live.give_up("no other creature could be read")
+            {
+                leave(&mut commands, &front, &mut online, &mut scene);
             }
         }
     }
@@ -590,7 +618,7 @@ fn leave(commands: &mut Commands, front: &FrontEnd, online: &mut OnlineState, sc
 }
 
 fn source(
-    stop: Arc<AtomicBool>,
+    live: &LoginScene,
     settings: &ViewerSettings,
     layout: eq_client_assets::ZoneLayout,
     stages: Stages,
@@ -602,7 +630,8 @@ fn source(
         client: settings.0.installed_client,
         archives: CharacterArchives::default(),
         stages,
-        stop,
+        stop: Arc::clone(&live.stop),
+        clear: live.clear,
     })
 }
 
@@ -610,12 +639,7 @@ fn source(
 fn start(live: &mut LoginScene, wanting: &mut Wanting, scene: &Scene) {
     let (played, options) = wanting.hunter();
     let layout = zone::layout(&options.qol);
-    let source = source(
-        Arc::clone(&live.stop),
-        &wanting.settings,
-        layout,
-        scene.stages(),
-    );
+    let source = source(live, &wanting.settings, layout, scene.stages());
     let (true, Some(source)) = (options.qol.on(Fix::LiveLoginScene), source) else {
         live.phase = Phase::Picture;
         return;
@@ -659,6 +683,7 @@ fn raise(
         zone,
         over: false,
         next: Background::default(),
+        asked: false,
         ready: None,
     }
 }
@@ -684,24 +709,27 @@ fn spawn(commands: &mut Commands, cast: &Cast, placed: Transform) -> (Entity, f3
 }
 
 /// Reads the next creature while this one runs, and brings it in once this
-/// one has lain long enough. Until it is read the character stands.
+/// one has lain long enough. Until it is read the character stands. Gives
+/// false where none could be read.
 fn next_creature(
     commands: &mut Commands,
     live: &mut LoginScene,
     (settings, ground): (&ViewerSettings, &CollisionWorld),
     scene: &mut Scene,
-) {
-    let (job, stop) = (live.job, Arc::clone(&live.stop));
+) -> bool {
+    let job = live.job;
+    // The zone is read already, so which of its layouts doesn't matter.
+    let source = source(live, settings, default(), scene.stages());
     let Some(stage) = live.stage() else {
-        return;
+        return true;
     };
     if stage.ready.is_none() {
         if let Some(read) = stage.next.poll(Some(job)) {
             stage.ready = read;
-        } else if !stage.next.pending(Some(job))
-            // The zone is read already, so which of its layouts doesn't matter.
-            && let Some(source) = source(stop, settings, default(), scene.stages())
+        } else if !stage.asked
+            && let Some(source) = source
         {
+            stage.asked = true;
             let (zone, last, seed) = (stage.zone.clone(), stage.creature, seed());
             stage.next.start(job, move || {
                 let mut staged = source.stages.stage();
@@ -718,19 +746,15 @@ fn next_creature(
         }
     }
     if !stage.over {
-        return;
+        return true;
     }
     let Some(mut cast) = stage.ready.take() else {
-        return;
+        return stage.next.pending(Some(job));
     };
-    stage.chase.next(
-        ground,
-        seed(),
-        Size {
-            hunter: stage.hunter_height,
-            quarry: cast.height(),
-        },
-    );
+    stage.asked = false;
+    stage
+        .chase
+        .next(ground, seed(), cast.chased_by(stage.hunter_height));
     if let Some(staged) = cast.staged.take() {
         scene.install(staged);
     }
@@ -740,6 +764,7 @@ fn next_creature(
     stage.feet[1] = feet;
     stage.creature = cast.creature;
     stage.over = false;
+    true
 }
 
 /// The actors as they are drawn, and what they are seen through.
@@ -779,6 +804,8 @@ pub(crate) fn play(
 ) {
     let live = &mut *live;
     let shown = live.shown();
+    let clear = drawn.clear().unwrap_or(live.clear);
+    live.clear = clear;
     if let Some(sky) = drawn.sky.as_mut() {
         let over = StagedSky(live.stage().map(|_| SKY));
         sky.set_if_neq(over);
@@ -798,9 +825,7 @@ pub(crate) fn play(
     let Some(stage) = live.stage() else {
         return;
     };
-    if let Some(clear) = drawn.clear() {
-        stage.chase.draw_in(clear, ground);
-    }
+    stage.chase.draw_in(clear);
     // Behind the picture they wait at the start.
     let step = if shown {
         time.delta_secs().min(0.1)

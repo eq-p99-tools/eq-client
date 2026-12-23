@@ -349,4 +349,5 @@ fn prebuild_line(window: &mut ChildSpawnerCommands, area: Area, prebuild: &Navme
 }
 
 #[cfg(test)]
+#[path = "beside_tests.rs"]
 mod tests;

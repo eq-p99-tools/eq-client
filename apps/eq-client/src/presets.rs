@@ -318,9 +318,20 @@ fn seed_endpoint(protocol: ServerProtocol) -> (Option<&'static str>, u16) {
 }
 
 /// Whether the login screen starts on this server type for a player who has
-/// chosen none. It is a public server, so a script logs in there only where
-/// the launch names it.
+/// chosen none.
 pub const fn is_default(protocol: ServerProtocol) -> bool {
+    match protocol {
+        ServerProtocol::Project1999 => true,
+        ServerProtocol::Quarm
+        | ServerProtocol::EqEmu
+        | ServerProtocol::EqEmuRof2
+        | ServerProtocol::Takp => false,
+    }
+}
+
+/// Whether a script logs in on this server type only where the launch names
+/// its login server: Project 1999 is played only by someone who means to.
+pub const fn scripts_must_name(protocol: ServerProtocol) -> bool {
     match protocol {
         ServerProtocol::Project1999 => true,
         ServerProtocol::Quarm

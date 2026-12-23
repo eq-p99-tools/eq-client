@@ -1,17 +1,18 @@
 //! The chase behind the login form: a character runs down a fleeing creature,
-//! strikes it, and starts on another once it falls. Only positions, headings
+//! strikes it, and starts on another once it falls. They run about one piece of
+//! ground, which the camera stands still before (Adam, 12-23). Only positions, headings
 //! and what each does; the scene draws them. Our own idea (Adam, 12-22), not
 //! the official client's.
 use crate::movement::CollisionWorld;
 use glam::Vec3;
-use track::Track;
-use view::View;
+use stage::Stage;
+use track::{Bounds, Track};
 
 mod cast;
+mod stage;
 #[cfg(test)]
 mod tests;
 mod track;
-mod view;
 
 pub use cast::{CREATURES, Creature, PLACES, Stranger, WEAPONS, creature, stranger, weapons_from};
 
@@ -85,10 +86,6 @@ impl Clear {
         }
     }
 
-    fn middle(self) -> f32 {
-        f32::midpoint(self.left, self.right)
-    }
-
     /// From its middle to its sides.
     fn half(self) -> f32 {
         (self.right - self.left) / 2.0
@@ -109,9 +106,27 @@ pub struct Size {
     pub hunter: f32,
     /// The creature's.
     pub quarry: f32,
+    /// How far the creature reaches from its middle, to the side it reaches
+    /// farthest.
+    pub across: f32,
 }
 
 impl Size {
+    /// How far the creature reaches to any side of its middle.
+    fn across(self) -> f32 {
+        let least = 0.4 * height(self.quarry);
+        if self.across.is_finite() {
+            self.across.clamp(least, 12.0)
+        } else {
+            least
+        }
+    }
+
+    /// How far it reaches beyond what the stage has room for at its edge.
+    fn beyond(self) -> f32 {
+        (self.across() - stage::REACH).max(0.0)
+    }
+
     /// How far apart the two stand as a blow lands.
     fn reach(self) -> f32 {
         1.5 + 0.35 * (height(self.hunter) + height(self.quarry))
@@ -127,22 +142,22 @@ fn height(drawn: f32) -> f32 {
     }
 }
 
-/// The hunter's run, in units a second: a player's.
-const RUN: f32 = 29.87;
+/// The hunter's run, in units a second: a little under a player's, for the
+/// small ground they run about on.
+const RUN: f32 = 26.5;
 /// The creature's, which the hunter gains on.
-const FLEE: f32 = 28.0;
+const FLEE: f32 = 24.0;
 /// The creature's as it bolts, and for how long.
-const BOLT: (f32, f32) = (33.0, 1.2);
+const BOLT: (f32, f32) = (29.0, 1.2);
 /// How fast each gets under way or stops, in units a second each second.
 const PUSH: f32 = 60.0;
 /// How fast either turns, in radians a second.
-const TURN: f32 = 6.0;
-/// The first creature's start ahead of the hunter, and a later one's, which
-/// is out of the camera's view.
-const FIRST: f32 = 22.0;
-const LATER: f32 = 45.0;
-/// A creature brought in later stands until the hunter is this near.
-const STARTLED: f32 = 30.0;
+const TURN: f32 = 7.0;
+/// The first creature's start ahead of the hunter.
+const FIRST: f32 = 14.0;
+/// How far ahead a creature that runs in is, more than a blow's reach, when
+/// the hunter goes after it.
+const PASSED: f32 = 7.0;
 /// The path laid ahead of the creature: enough to stop on, and to smooth.
 const LEAD: f32 = 10.0;
 /// The path a chase needs before it starts.
@@ -158,14 +173,16 @@ const LIES: f32 = 3.0;
 const STEP: f32 = 1.0 / 30.0;
 /// The longest frame followed; the rest of a longer one is dropped.
 const LONGEST: f32 = 1.0;
+/// How many of the places found are tried.
+const STAGES: usize = 4;
 /// How long a creature with nowhere to run waits before it looks again.
 const LOOK_AGAIN: f32 = 0.5;
 
 /// Where the chase stands, with the seconds since it came to that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
-    /// The creature waits to be startled.
-    Waits,
+    /// The creature runs in, and the hunter waits for it.
+    Comes,
     /// The hunter runs after it.
     Runs(f32),
     /// Caught, both come to a stop.
@@ -216,72 +233,93 @@ pub struct Chase {
     count: u32,
     /// How long before a creature with nowhere to run looks again.
     look_again: f32,
-    clear: Clear,
-    view: View,
+    stage: Stage,
 }
 
 impl Chase {
-    /// Starts a chase at `start`, a place for soles in the renderer's frame;
-    /// None where there is no room to run.
+    /// Starts a chase at or near `start`, a place for soles in the renderer's
+    /// frame, drawn in this part of the window; None where there is no room to
+    /// run.
     #[must_use]
-    pub fn new(ground: &CollisionWorld, start: Vec3, seed: u64, size: Size) -> Option<Self> {
-        let track = Track::new(ground, start, seed, ROOM)?;
-        let yaw = track.yaw(1.0)?;
-        let runner = |at| Runner {
-            at,
-            speed: 0.0,
-            yaw,
+    pub fn new(
+        ground: &CollisionWorld,
+        start: Vec3,
+        seed: u64,
+        size: Size,
+        clear: Clear,
+    ) -> Option<Self> {
+        if !start.is_finite() {
+            return None;
+        }
+        let (stage, track) = Stage::near(ground, start, clear)
+            .into_iter()
+            .take(STAGES)
+            .find_map(|stage| {
+                let bounds = Bounds {
+                    ground,
+                    stage: &stage,
+                    beyond: size.beyond(),
+                    hunter: None,
+                };
+                let track = Track::new(&bounds, seed, ROOM)?;
+                Some((stage, track))
+            })?;
+        let runner = |at| {
+            Some(Runner {
+                at,
+                speed: 0.0,
+                yaw: track.yaw(at)?,
+            })
         };
-        let (hunter, quarry) = (runner(0.0), runner(FIRST));
-        let clear = Clear::default();
-        let mut chase = Self {
+        Some(Self {
             blows: blows(seed),
-            view: View::new(
-                ground,
-                (track.feet(hunter.at), track.feet(quarry.at)),
-                yaw,
-                size,
-                clear,
-            ),
-            clear,
+            hunter: runner(0.0)?,
+            quarry: runner(FIRST)?,
             track,
-            hunter,
-            quarry,
             size,
             phase: Phase::Runs(0.0),
             count: 0,
             look_again: 0.0,
-        };
-        chase.lay(ground, STEP);
-        Some(chase)
+            stage,
+        })
     }
 
-    /// Draws the two in this part of the window from now on. The camera is
-    /// placed anew where that changes, as the window's size does.
-    pub fn draw_in(&mut self, clear: Clear, ground: &CollisionWorld) {
-        if clear != self.clear {
-            self.clear = clear;
-            self.view = View::new(ground, self.feet(), self.hunter.yaw, self.size, clear);
+    /// Draws all of it in this part of the window from now on. The camera
+    /// moves only where that changes, as the window's size does.
+    pub fn draw_in(&mut self, clear: Clear) {
+        if clear != self.stage.clear() {
+            self.stage.draw_in(clear);
         }
     }
 
-    /// Brings in the next creature ahead of the hunter. The hunter and the
-    /// camera stay where they are.
+    /// Brings in the next creature, from outside the window where the ground
+    /// lets it. The hunter stays where they are.
     pub fn next(&mut self, ground: &CollisionWorld, seed: u64, size: Size) {
         self.size = size;
         self.blows = blows(seed);
-        self.phase = Phase::Waits;
         self.look_again = 0.0;
-        if self.track.extend(ground, self.hunter.at + LATER + LEAD) < self.hunter.at + LATER {
-            // Little is left ahead: look all round from the hunter instead.
+        let bounds = Bounds {
+            ground,
+            stage: &self.stage,
+            beyond: size.beyond(),
+            hunter: Some(self.track.feet(self.hunter.at)),
+        };
+        let (at, pace);
+        if let Some(start) = self.track.enter(&bounds, self.hunter.at, size.across()) {
+            self.hunter.at = track::STANDS;
+            self.phase = Phase::Comes;
+            (at, pace) = (start, FLEE);
+        } else {
+            // It stands on the stage then, as far off as there is a way to.
             self.track.cut(self.hunter.at);
-            self.track.extend(ground, self.hunter.at + LATER + LEAD);
+            let far = self.hunter.at + 2.0 * FIRST;
+            self.phase = Phase::Runs(0.0);
+            (at, pace) = (self.track.extend(&bounds, far + LEAD).min(far), 0.0);
         }
-        let at = (self.hunter.at + LATER).min(self.track.end());
         self.quarry = Runner {
             at,
-            speed: 0.0,
-            yaw: self.track.yaw(at).unwrap_or(self.hunter.yaw),
+            speed: pace,
+            yaw: self.track.creature_yaw(at).unwrap_or(self.hunter.yaw),
         };
     }
 
@@ -311,13 +349,13 @@ impl Chase {
         let closing = (self.quarry.speed + 4.0 * (gap - reach)).clamp(0.0, RUN);
         let (flees, hunts);
         (self.phase, flees, hunts) = match self.phase {
-            Phase::Waits => {
-                let next = if gap < STARTLED {
+            Phase::Comes => {
+                let next = if gap > reach + PASSED {
                     Phase::Runs(0.0)
                 } else {
-                    Phase::Waits
+                    Phase::Comes
                 };
-                (next, 0.0, RUN)
+                (next, FLEE, 0.0)
             }
             Phase::Runs(since) => {
                 let since = since + seconds;
@@ -327,7 +365,7 @@ impl Chase {
                     Phase::Runs(since)
                 };
                 let flees = if since < BOLT.1 { BOLT.0 } else { FLEE };
-                let hunts = if since < BREATH && self.count > 0 && gap < STARTLED / 2.0 {
+                let hunts = if since < BREATH && self.count > 0 {
                     0.0
                 } else {
                     closing
@@ -369,7 +407,8 @@ impl Chase {
             end.min((self.quarry.at - reach).max(self.hunter.at)),
         );
         if !matches!(self.phase, Phase::Lies(_)) {
-            self.quarry.face(self.track.yaw(self.quarry.at), seconds);
+            let yaw = self.track.creature_yaw(self.quarry.at);
+            self.quarry.face(yaw, seconds);
         }
         let (hunter, quarry) = self.feet();
         let near = self.quarry.at - self.hunter.at < 2.0 * reach;
@@ -378,13 +417,6 @@ impl Chase {
             .flatten()
             .or_else(|| self.track.yaw(self.hunter.at));
         self.hunter.face(ahead, seconds);
-        self.view.follow(
-            ground,
-            (hunter, quarry),
-            self.hunter.yaw,
-            self.size,
-            seconds,
-        );
         let passed = self.track.forget(self.hunter.at);
         self.hunter.at -= passed;
         self.quarry.at -= passed;
@@ -394,7 +426,17 @@ impl Chase {
     fn lay(&mut self, ground: &CollisionWorld, seconds: f32) {
         self.look_again = (self.look_again - seconds).max(0.0);
         let wanted = self.quarry.at + LEAD;
-        if self.look_again == 0.0 && self.track.extend(ground, wanted) < wanted {
+        let bounds = Bounds {
+            ground,
+            stage: &self.stage,
+            beyond: self.size.beyond(),
+            hunter: Some(self.track.feet(self.hunter.at)),
+        };
+        if self.look_again == 0.0 && self.track.extend(&bounds, wanted) < wanted {
+            // What was laid leads nowhere: another way from nearer the creature.
+            if !matches!(self.phase, Phase::Comes) {
+                self.track.cut(self.quarry.at);
+            }
             self.look_again = LOOK_AGAIN;
         }
     }
@@ -402,7 +444,7 @@ impl Chase {
     fn feet(&self) -> (Vec3, Vec3) {
         (
             self.track.feet(self.hunter.at),
-            self.track.feet(self.quarry.at),
+            self.track.creature(self.quarry.at),
         )
     }
 
@@ -411,7 +453,7 @@ impl Chase {
         let count = self.count;
         // The swing that kills is still seen to its end.
         let (strikes, act) = match self.phase {
-            Phase::Waits | Phase::Caught(_) | Phase::Runs(_) => (false, Act::Moves),
+            Phase::Comes | Phase::Caught(_) | Phase::Runs(_) => (false, Act::Moves),
             Phase::Swings(_, landed) => {
                 let act = if landed {
                     Act::Struck { count }
@@ -422,7 +464,7 @@ impl Chase {
             }
             Phase::Lies(since) => (since < SWING - LANDS, Act::Dead),
         };
-        let (eye, look_at) = self.view.placed();
+        let (eye, look_at) = self.stage.camera();
         Frame {
             hunter: Actor {
                 feet: hunter,

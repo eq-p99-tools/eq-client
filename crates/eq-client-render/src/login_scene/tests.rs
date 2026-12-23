@@ -18,10 +18,12 @@ impl LoginScene {
         let size = Size {
             hunter: 6.0,
             quarry: 6.0,
+            across: 3.0,
         };
         Self {
             phase: Phase::Shown(Box::new(Stage {
-                chase: Chase::new(&ground, Vec3::ZERO, 1, size).expect("room to run"),
+                chase: Chase::new(&ground, Vec3::ZERO, 1, size, Clear::default())
+                    .expect("room to run"),
                 hunter: Entity::PLACEHOLDER,
                 quarry: Entity::PLACEHOLDER,
                 feet: [3.0; 2],
@@ -30,6 +32,7 @@ impl LoginScene {
                 zone: "field".to_owned(),
                 over: false,
                 next: Background::default(),
+                asked: false,
                 ready: None,
             })),
             ..Self::default()
@@ -78,6 +81,7 @@ fn cast(app: &mut App, creature: usize) -> Cast {
                 creature,
                 model,
                 scale: 1.0,
+                across: 3.0,
                 staged: Some(staged),
             }
         })
@@ -113,7 +117,9 @@ fn loaded(app: &mut App) -> Loaded {
                 Size {
                     hunter: 6.0,
                     quarry: 6.0,
+                    across: 3.0,
                 },
+                Clear::default(),
             )
             .expect("a field has room to run");
             Loaded {
@@ -124,6 +130,7 @@ fn loaded(app: &mut App) -> Loaded {
                     creature: 0,
                     model,
                     scale: 1.0,
+                    across: 3.0,
                     staged: None,
                 },
                 zone: "field".to_owned(),
@@ -189,12 +196,13 @@ fn live(app: &App) -> &LoginScene {
 
 /// Frames until `done`, giving the read's thread time.
 fn until(app: &mut App, what: &str, done: impl Fn(&LoginScene) -> bool) {
-    for _ in 0..2000 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
         if done(live(app)) {
             return;
         }
         frame(app, 0.01);
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     }
     panic!("never {what}");
 }
@@ -238,22 +246,31 @@ fn the_picture_stays_until_the_scenes_character_is_in_place() {
 }
 
 #[test]
-fn the_actors_run_strike_and_fall_and_the_camera_follows() {
+fn the_actors_run_strike_and_fall_before_a_camera_that_stays_put() {
     let mut app = shown();
-    let place = |app: &mut App| {
+    let camera = |app: &mut App| {
         let mut cameras = app
             .world_mut()
             .query_filtered::<&Transform, With<crate::OrbitCamera>>();
-        cameras.single(app.world()).unwrap().translation
+        *cameras.single(app.world()).unwrap()
     };
-    let before = place(&mut app);
+    let runners = |app: &mut App| {
+        let world = app.world_mut();
+        let mut actors = world.query_filtered::<&Transform, With<Acting>>();
+        let places: Vec<_> = actors.iter(world).map(|place| place.translation).collect();
+        places
+    };
+    let (stands, before) = (camera(&mut app), runners(&mut app));
     for _ in 0..20 {
         frame(&mut app, 0.02);
     }
-    assert!(place(&mut app).distance(before) > 0.5);
+    for (now, before) in runners(&mut app).iter().zip(&before) {
+        assert!(now.distance(*before) > 0.5);
+    }
     let mut struck = false;
     for _ in 0..6000 {
         frame(&mut app, 0.02);
+        assert_eq!(camera(&mut app), stands);
         let world = app.world_mut();
         let mut actors = world.query::<&Acting>();
         struck |= actors.iter(world).any(|acting| acting.motion.is_some());
@@ -356,7 +373,7 @@ fn entering_a_world_drops_the_read_and_leaves_the_players_zone_alone() {
     drop(send.send(Ok(late)));
     for _ in 0..50 {
         frame(&mut app, 0.01);
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     }
     assert_eq!(count::<Acting>(&mut app), 0);
     assert!(app.world().get_entity(ground).is_ok());

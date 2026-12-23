@@ -140,11 +140,13 @@ impl Launch {
     pub fn takes_script(&self, presets: &Presets, index: usize) -> Result<(), String> {
         let named = self.named && index == self.preset;
         match presets.list.get(index) {
-            Some(preset) if crate::presets::is_default(preset.protocol) && !named => Err(format!(
-                "a script logs in on {} only where the launch names it, with --preset \"{}\" \
+            Some(preset) if crate::presets::scripts_must_name(preset.protocol) && !named => {
+                Err(format!(
+                    "a script logs in on {} only where the launch names it, with --preset \"{}\" \
                      or EQ_PROTOCOL=p99",
-                preset.name, preset.name
-            )),
+                    preset.name, preset.name
+                ))
+            }
             _ => Ok(()),
         }
     }

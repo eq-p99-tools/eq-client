@@ -225,7 +225,7 @@ fn letters(part: &RgbaImage, scale: u32) -> GrayImage {
     for start in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
         let mut next = vec![start];
         let mut found = Vec::new();
-        let mut pure = 0.0;
+        let (mut pure, mut whole) = (0.0, 0.0);
         while let Some((x, y)) = next.pop() {
             let at = index(width, (x, y));
             if seen[at] || share(x, y) <= 0.15 {
@@ -234,12 +234,11 @@ fn letters(part: &RgbaImage, scale: u32) -> GrayImage {
             seen[at] = true;
             let pixel = *part.get_pixel(x, y);
             pure += f32::from(warmth(pixel)) / f32::from(light(pixel).max(1));
+            whole += 1.0;
             found.push((x, y));
             next.extend(beside((x, y), 1, (width, height)));
         }
-        #[allow(clippy::cast_precision_loss, reason = "a small picture's pixels")]
-        let whole = found.len() > speck && pure / found.len() as f32 > PURE;
-        if !whole {
+        if found.len() <= speck || pure <= PURE * whole {
             continue;
         }
         // The faintest of an edge lies just past what was found.
@@ -362,18 +361,13 @@ const fn index(width: u32, (x, y): (u32, u32)) -> usize {
     y as usize * width as usize + x as usize
 }
 
-#[allow(clippy::cast_precision_loss, reason = "picture sizes are small")]
-const fn as_f32(value: u32) -> f32 {
-    value as f32
+fn as_f32(value: u32) -> f32 {
+    // No picture read is near so large.
+    f32::from(u16::try_from(value).unwrap_or(u16::MAX))
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "kept from 0 to 255"
-)]
 fn byte(value: f32) -> u8 {
-    value.round().clamp(0.0, 255.0) as u8
+    u8::try_from(floor(value.round())).unwrap_or(u8::MAX)
 }
 
 #[allow(
@@ -386,7 +380,9 @@ fn floor(value: f32) -> u32 {
 }
 
 #[cfg(test)]
+#[path = "panel_testing.rs"]
 pub(super) mod testing;
 
 #[cfg(test)]
+#[path = "panel_tests.rs"]
 mod tests;

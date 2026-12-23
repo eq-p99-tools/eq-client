@@ -64,15 +64,15 @@ const PEOPLE: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 /// The basic one-handed weapons a stranger may hold, by item model number: the
 /// models of the plain items of these names (`EQEmu`'s item table, 12-23), and
-/// `IT1`, the sword this client's offline warrior holds. An older installation
-/// may lack some ([`weapons_from`]).
+/// `IT1`, the sword this client's offline warrior holds. All are in both
+/// installations looked at; one that lacks some has others ([`weapons_from`]).
+/// The plain axes' model, `IT10728`, was in neither.
 pub const WEAPONS: &[(u32, &str)] = &[
     (1, "sword"),
     (7, "mace"),
     (18, "club"),
     (10_650, "dagger"),
     (10_653, "short sword"),
-    (10_728, "axe"),
 ];
 
 /// Every weapon's model, this one first: the first an installation has is the
@@ -149,5 +149,11 @@ impl Dice {
     pub(super) fn swing(&mut self) -> f32 {
         let steps = u16::try_from(self.roll() >> 48).unwrap_or_default();
         f32::from(steps) / 32_767.5 - 1.0
+    }
+
+    /// Within a circle one wide to each side.
+    pub(super) fn within(&mut self) -> glam::Vec2 {
+        let (round, out) = (self.swing() * std::f32::consts::PI, self.swing().abs());
+        glam::Vec2::from_angle(round) * out.sqrt()
     }
 }

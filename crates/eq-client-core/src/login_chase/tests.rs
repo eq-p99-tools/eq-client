@@ -4,8 +4,13 @@ use crate::movement::{Liquid, Liquids};
 const PEOPLE: Size = Size {
     hunter: 6.0,
     quarry: 5.0,
+    across: 3.0,
 };
 const FRAME: f32 = 1.0 / 30.0;
+
+fn chase(ground: &CollisionWorld, start: Vec3, seed: u64) -> Option<Chase> {
+    Chase::new(ground, start, seed, PEOPLE, Clear::default())
+}
 
 type Triangle = [[f32; 3]; 3];
 
@@ -57,7 +62,7 @@ impl Liquids for Lake {
 /// Runs `seconds` of chases, one creature after another, and checks each frame
 /// against the one before; gives how many creatures fell.
 fn run(ground: &CollisionWorld, start: Vec3, seconds: f32, worn: f32) -> u32 {
-    let mut chase = Chase::new(ground, start, 7, PEOPLE).expect("room to run");
+    let mut chase = chase(ground, start, 7).expect("room to run");
     let mut last = chase.step(0.0, ground);
     let mut fell = 0;
     let mut elapsed = 0.0;
@@ -77,18 +82,15 @@ fn run(ground: &CollisionWorld, start: Vec3, seconds: f32, worn: f32) -> u32 {
             let turned = track::between(before.yaw, now.yaw).abs();
             assert!(turned <= TURN * FRAME + 0.001, "{elapsed}: turned {turned}");
         }
-        let off = frame.eye.distance(frame.hunter.feet);
-        assert!((3.0..=75.0).contains(&off), "{elapsed}: camera {off} off");
-        let jump = frame.eye.distance(last.eye);
-        assert!(jump <= 4.0, "{elapsed}: the camera jumped {jump}");
-        assert!(frame.look_at.distance(last.look_at) <= 4.0);
+        assert_eq!((frame.eye, frame.look_at), (last.eye, last.look_at));
         last = frame;
         if frame.over {
             fell += 1;
             chase.next(ground, u64::from(fell), PEOPLE);
             let next = chase.step(0.0, ground);
             assert_eq!((next.eye, next.look_at), (frame.eye, frame.look_at));
-            assert_eq!(next.hunter, frame.hunter);
+            assert!(next.hunter.feet.distance(frame.hunter.feet) < 0.01);
+            assert_eq!(next.hunter.yaw, frame.hunter.yaw);
             assert!(!next.over);
             last.quarry = next.quarry;
         }
@@ -108,7 +110,7 @@ fn a_flat_plain_holds_chases_for_ten_minutes_near_where_they_started() {
 fn a_blow_lands_before_the_creature_is_struck_and_the_last_one_kills() {
     let ground = world(floor(300.0, |_, _| 0.0));
     for seed in 0..20 {
-        let mut chase = Chase::new(&ground, Vec3::ZERO, seed, PEOPLE).unwrap();
+        let mut chase = chase(&ground, Vec3::ZERO, seed).unwrap();
         let mut seen: Vec<Act> = Vec::new();
         let mut lay = 0.0;
         let mut longest: f32 = 0.0;
@@ -187,7 +189,7 @@ fn walls_and_trees_are_run_round_and_never_through() {
     }
     let ground = world(triangles);
     assert!(run(&ground, Vec3::ZERO, 300.0, 0.01) > 3);
-    let mut chase = Chase::new(&ground, Vec3::ZERO, 3, PEOPLE).unwrap();
+    let mut chase = chase(&ground, Vec3::ZERO, 3).unwrap();
     let mut last = chase.step(0.0, &ground);
     for _ in 0..6000 {
         let frame = chase.step(FRAME, &ground);
@@ -212,7 +214,7 @@ fn an_island_and_a_lake_shore_are_never_left() {
     let island = world(floor(80.0, |_, _| 0.0));
     assert!(run(&island, Vec3::ZERO, 300.0, 0.01) > 3);
     let shore = world(floor(300.0, |_, _| 0.0)).with_liquids(Lake);
-    let mut chase = Chase::new(&shore, Vec3::ZERO, 1, PEOPLE).unwrap();
+    let mut chase = chase(&shore, Vec3::ZERO, 1).unwrap();
     for turn in 0..9000 {
         let frame = chase.step(FRAME, &shore);
         assert!(frame.quarry.feet.x < 80.0 && frame.hunter.feet.x < 80.0);
@@ -224,7 +226,7 @@ fn an_island_and_a_lake_shore_are_never_left() {
 
 #[test]
 fn no_chase_starts_without_a_floor_or_room() {
-    let start = |ground: &CollisionWorld, at| Chase::new(ground, at, 1, PEOPLE).is_some();
+    let start = |ground: &CollisionWorld, at| chase(ground, at, 1).is_some();
     assert!(!start(&world(floor(15.0, |_, _| 0.0)), Vec3::ZERO));
     let plain = world(floor(300.0, |_, _| 0.0));
     assert!(start(&plain, Vec3::ZERO));
@@ -237,7 +239,7 @@ fn no_chase_starts_without_a_floor_or_room() {
 fn any_frame_time_is_followed_and_a_seed_gives_one_chase() {
     let ground = world(floor(300.0, |_, _| 0.0));
     let play = |seed| {
-        let mut chase = Chase::new(&ground, Vec3::ZERO, seed, PEOPLE).unwrap();
+        let mut chase = chase(&ground, Vec3::ZERO, seed).unwrap();
         let mut last = chase.step(0.0, &ground);
         for seconds in [0.0, 1.0, 0.001, 30.0, f32::NAN, -1.0, 0.016, 1.0, 1.0] {
             let frame = chase.step(seconds, &ground);
@@ -280,117 +282,127 @@ fn drawn(frame: &Frame, wide: f32) -> [Vec3; 4] {
 }
 
 #[test]
-fn both_are_seen_whole_left_of_the_form_in_every_window() {
-    let ground = world(floor(300.0, |_, _| 0.0));
+fn both_run_about_whole_left_of_the_form_in_every_window() {
+    let plain = world(floor(300.0, |_, _| 0.0));
     let slope = world(floor(300.0, |x, _| x * 0.4));
     // Each window's shape, and the share of it the form leaves clear.
     for (wide, free) in [(4.0 / 3.0, 0.58), (16.0 / 9.0, 0.65), (21.0 / 9.0, 0.83)] {
-        for ground in [&ground, &slope] {
-            let mut chase = Chase::new(ground, Vec3::ZERO, 2, PEOPLE).unwrap();
-            chase.draw_in(
-                Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4),
-                ground,
-            );
-            let (mut frames, mut seen) = (0_u16, 0_u16);
+        let clear = Clear::left_of(free, wide, std::f32::consts::FRAC_PI_4);
+        for ground in [&plain, &slope] {
+            let mut chase = Chase::new(ground, Vec3::ZERO, 2, PEOPLE, clear).unwrap();
+            let (mut comes, mut least, mut most) = (false, Vec3::INFINITY, Vec3::NEG_INFINITY);
             for turn in 0..4500 {
                 let frame = chase.step(FRAME, ground);
+                let [low, top, feet, head] = drawn(&frame, wide);
+                assert!(inside(low, free) && inside(top, free), "{low} {top}");
+                // A creature that comes in is in the picture once it is.
+                comes &= !(inside(feet, free) && inside(head, free));
+                assert!(
+                    comes || inside(feet, free) && inside(head, free),
+                    "{turn}: {feet}"
+                );
+                (least, most) = (least.min(low), most.max(low));
                 if frame.over {
                     chase.next(ground, turn, PEOPLE);
+                    let new = drawn(&chase.step(0.0, ground), wide);
+                    assert!(new[2].x.abs() > 1.0, "seen at {}", new[2]);
+                    comes = true;
                 }
-                // A creature not yet reached is out of view.
-                if frame.hunter.feet.distance(frame.quarry.feet) > 26.0 {
-                    continue;
-                }
-                frames += 1;
-                let whole = drawn(&frame, wide).iter().all(|at| {
-                    at.z > 0.0 && (-1.0..2.0 * free - 1.0).contains(&at.x) && at.y.abs() < 1.0
-                });
-                seen += u16::from(whole);
             }
-            assert!(
-                f32::from(seen) > 0.93 * f32::from(frames),
-                "{wide}: {seen} of {frames}"
-            );
+            // They run all about it, not on one spot.
+            assert!((most - least).x > free, "{least} to {most}");
         }
     }
 }
 
-#[test]
-fn a_window_of_another_shape_moves_the_camera_at_once() {
-    let ground = world(floor(300.0, |_, _| 0.0));
-    let mut chase = Chase::new(&ground, Vec3::ZERO, 2, PEOPLE).unwrap();
-    let before = chase.step(0.0, &ground);
-    let narrow = Clear::left_of(0.5, 4.0 / 3.0, std::f32::consts::FRAC_PI_4);
-    chase.draw_in(narrow, &ground);
-    let after = chase.step(0.0, &ground);
-    assert!(after.eye.distance(after.hunter.feet) > before.eye.distance(before.hunter.feet));
-    chase.draw_in(narrow, &ground);
-    assert_eq!(chase.step(0.0, &ground), after);
+/// Whether a place is drawn in the share `free` of the window.
+fn inside(at: Vec3, free: f32) -> bool {
+    at.z > 0.0 && (-1.0..2.0 * free - 1.0).contains(&at.x) && at.y.abs() < 1.0
 }
 
 #[test]
-fn hills_and_trunks_seldom_hide_the_chase_and_the_camera_is_never_in_the_ground() {
-    // Rolling hills, twenty high, in squares of ten, with trunks about.
-    let top = |x: f32, z: f32| 10.0 * ((x / 25.0).sin() + (z / 31.0).cos());
+fn a_window_of_another_shape_moves_the_camera_at_once_and_nothing_else_does() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let mut chase = chase(&ground, Vec3::ZERO, 2).unwrap();
+    let before = chase.step(0.0, &ground);
+    let narrow = Clear::left_of(0.5, 4.0 / 3.0, std::f32::consts::FRAC_PI_4);
+    chase.draw_in(narrow);
+    let after = chase.step(0.0, &ground);
+    assert_eq!((after.hunter, after.quarry), (before.hunter, before.quarry));
+    assert!(after.eye.distance(after.hunter.feet) > before.eye.distance(before.hunter.feet));
+    chase.draw_in(narrow);
+    assert_eq!(chase.step(0.0, &ground), after);
+}
+
+/// Rolling hills this high over their feet, this far apart, in squares of ten,
+/// with trunks about.
+fn hills(high: f32, apart: f32, trunks: bool) -> CollisionWorld {
     let mut triangles = Vec::new();
     for square in 0..3600_u16 {
         let (x, z) = (
             f32::from(square % 60) * 10.0 - 300.0,
             f32::from(square / 60) * 10.0 - 300.0,
         );
-        let corner = |x: f32, z: f32| [x, top(x, z), z];
+        let corner = |x: f32, z: f32| [x, hill(high, apart, x, z), z];
         let near = [corner(x, z), corner(x, z + 10.0)];
         let far = [corner(x + 10.0, z), corner(x + 10.0, z + 10.0)];
         triangles.extend([[near[0], near[1], far[1]], [near[0], far[1], far[0]]]);
-        if square % 37 == 0 {
+        if trunks && square % 37 == 0 {
             triangles.extend(wall([x + 3.5, z + 5.0], [x + 6.5, z + 5.0], 60.0));
             triangles.extend(wall([x + 5.0, z + 3.5], [x + 5.0, z + 6.5], 60.0));
         }
     }
-    let ground = world(triangles);
-    let (mut frames, mut hidden, mut looming) = (0_u16, 0_u16, 0_u16);
-    for seed in 0..4 {
-        let start = Vec3::new(1.0, top(1.0, 1.0), 1.0);
-        let mut chase = Chase::new(&ground, start, seed, PEOPLE).unwrap();
-        for turn in 0..3600 {
-            let frame = chase.step(FRAME, &ground);
-            if frame.over {
-                chase.next(&ground, turn, PEOPLE);
-            }
-            let under = ground.ground(frame.eye, 60.0, 0.0);
-            assert!(under.is_none(), "{:?} under {under:?}", frame.eye);
-            frames += 1;
-            let blocked = |point: Vec3, share: f32| {
-                let way = (point - frame.eye) * share;
-                ground
-                    .ray_distance(frame.eye, way.normalize(), way.length())
-                    .is_some()
-            };
-            let chest = frame.hunter.feet + Vec3::Y * 4.0;
-            hidden += u16::from(blocked(chest, 0.95));
-            looming += u16::from(blocked(frame.look_at, 0.3));
-        }
-    }
-    println!("{hidden} hidden, {looming} looming of {frames}");
-    assert!(f32::from(hidden) < 0.05 * f32::from(frames), "{hidden}");
-    assert!(f32::from(looming) < 0.03 * f32::from(frames), "{looming}");
+    world(triangles)
+}
+
+fn hill(high: f32, apart: f32, x: f32, z: f32) -> f32 {
+    let round = std::f32::consts::TAU / apart;
+    high / 4.0 * ((x * round).sin() + (z * round * 0.8).cos())
 }
 
 #[test]
-fn the_camera_comes_in_before_a_wall_that_stays_in_the_way() {
-    let mut triangles = floor(300.0, |_, _| 0.0);
-    // A long lane, with walls 10 to each side.
-    triangles.extend(wall([-10.0, -290.0], [-10.0, 290.0], 40.0));
-    triangles.extend(wall([10.0, -290.0], [10.0, 290.0], 40.0));
-    let ground = world(triangles);
-    let size = PEOPLE;
-    let (hunter, quarry) = (Vec3::ZERO, Vec3::Z * 10.0);
-    let mut view = View::new(&ground, (hunter, quarry), 0.0, size, Clear::default());
-    for _ in 0..90 {
-        view.follow(&ground, (hunter, quarry), 0.0, size, FRAME);
+fn hills_and_trunks_never_hide_the_chase() {
+    // Low hills with trunks, then dunes as steep as can be run.
+    for (high, apart, trunks) in [(40.0, 157.0, true), (90.0, 180.0, false)] {
+        let ground = hills(high, apart, trunks);
+        let mut chases = 0;
+        for seed in 0..24_u8 {
+            let (x, z) = (
+                f32::from(seed) * 9.0 - 100.0,
+                f32::from(seed % 5) * 40.0 - 80.0,
+            );
+            let start = Vec3::new(x, hill(high, apart, x, z), z);
+            let Some(mut chase) = chase(&ground, start, seed.into()) else {
+                continue;
+            };
+            chases += 1;
+            let mut comes = false;
+            let mut still = 0;
+            for turn in 0..1800 {
+                let frame = chase.step(FRAME, &ground);
+                let floor = ground.ground(frame.eye, 0.0, 400.0).unwrap();
+                assert!(frame.eye.y - floor > 1.9);
+                let [low, top, feet, head] = drawn(&frame, 16.0 / 9.0);
+                let seen = |feet: Vec3, low, top| {
+                    let way = feet + Vec3::Y * 3.5 - frame.eye;
+                    let hit = ground.ray_distance(frame.eye, way.normalize(), way.length() * 0.95);
+                    hit.is_none() && inside(low, 0.75) && inside(top, 0.75)
+                };
+                assert!(seen(frame.hunter.feet, low, top), "{seed} {turn}: {low}");
+                let there = seen(frame.quarry.feet, feet, head);
+                comes &= chase.phase == Phase::Comes;
+                assert!(comes || there, "{seed} {turn}: {feet}");
+                still += u16::from(chase.quarry.speed < 1.0);
+                if frame.over {
+                    chase.next(&ground, turn, PEOPLE);
+                    comes = true;
+                }
+            }
+            // Never stuck for long: blows and the dead take what is left.
+            assert!(still < 600, "{high} {seed}: {still} of 1800 standing");
+        }
+        assert!(chases > 20, "{chases}");
     }
-    let (eye, _) = view.placed();
-    assert!(eye.x.abs() < 10.0, "{eye}");
 }
 
 #[test]
