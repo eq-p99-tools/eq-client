@@ -61,6 +61,7 @@ pub mod bench;
 mod book_delete;
 mod breath;
 mod buffs;
+mod changes;
 mod character;
 mod character_create;
 mod character_delete;
@@ -101,6 +102,7 @@ pub use eq_client_world::find_path;
 mod frame_limit;
 mod frame_trace;
 pub(crate) use eq_client_state::generations;
+mod game_commands;
 mod give;
 pub(crate) use eq_client_world::ground;
 mod group;
@@ -181,6 +183,7 @@ mod skills;
 mod skin;
 mod skinned;
 mod slash;
+mod slash_commands;
 mod socials;
 mod sounds;
 mod speed;
@@ -585,6 +588,21 @@ pub(crate) mod testing {
         app
     }
 
+    /// How many entities have their `T` marked as changed by one more frame.
+    /// For an interface at rest that is none: Bevy lays out and draws each of
+    /// them again.
+    pub(crate) fn touched<T: Component>(app: &mut App) -> usize {
+        let before = app.world_mut().change_tick();
+        app.update();
+        let world = app.world_mut();
+        let now = world.change_tick();
+        world
+            .query::<Ref<T>>()
+            .iter(world)
+            .filter(|part| part.last_changed().is_newer_than(before, now))
+            .count()
+    }
+
     /// An app with every presentation resource the viewer starts with, empty
     /// and offline, plus input, the click rule and a focused primary window:
     /// a test adds the systems it exercises, and a system that comes to need
@@ -746,7 +764,7 @@ fn install_script(
         Update,
         (
             (
-                chat::guard_script_requests,
+                chat::commands::withdraw_stale,
                 script::guard_scope.after(dialogs::note::sync),
             )
                 .chain()
