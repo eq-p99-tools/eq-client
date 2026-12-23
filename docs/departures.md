@@ -28,6 +28,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `bandolier-needs-name` | Stricter | `/bandolier add` without a name shows the usage line; the original saves a set it then shows as empty |
 | `bandolier-no-menu` | Stricter | The Bandolier window's list has no right-click menu, whose four entries its buttons repeat, and a click on an item's picture does nothing |
 | `aa-points-spent` | Cosmetic | "Points Spent" in the Alternate Advancement window shows the points spent; the original prints the character's level there |
+| `card-list-names-driver` | Cosmetic | The card list in the Advanced Display window gives the graphics library and the driver's version; the original gives the versions of the card's vertex and pixel shaders, which today's libraries do not report |
 | `chat-link-down-said` | Cosmetic | A chat channel command says so when there is no chat server link; the original drops it silently |
 | `destroyed-coins-shown` | Cosmetic | After one kind of coin on the cursor is destroyed, the other kinds stay shown, as the server still holds them |
 | `environment-hp-once` | Cosmetic | An environmental damage record does not take the amount off the shown HP a second time |
@@ -42,6 +43,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `options-resizes` | Cosmetic | The Options window can be resized where the skin allows it; the original's has one fixed size |
 | `rain-through-doors` | Cosmetic | Rain does not stop on doors |
 | `server-skill-values` | Cosmetic | The skills behind AC and ATK are the server's values; the original holds them to its own caps, so on a server that allows more its ATK is lower |
+| `water-sides-meet` | Cosmetic | A water or lava surface seen from below lies at the height it has from above; some zones, such as Erud's Crossing, draw the two up to a unit apart, and between them no water shows |
 | `steady-sun-colour` | Cosmetic | In a zone without a sky, the sun and ambient colours follow the hour by the zone's own installed sky; the original keeps those of the last zone that had a sky, or black after login |
 | `report-without-window` | Cosmetic | Bug reports and feedback say so in chat where the skin has no window for them |
 | `track-options-per-character` | Cosmetic | The Track window's sort and filters are kept per character |
