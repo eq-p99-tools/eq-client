@@ -23,7 +23,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@10dfcc75448024f2adcfedbf1ed9370dcf6c4918
+    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
 
   linux:
     needs: validate
@@ -131,7 +131,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath "unsigned/$env:WINDOWS_EXE" -Algorithm SHA256).Hash
           if ($hash -cne $env:EXPECTED) { throw 'Unsigned executable changed' }
       - name: Sign the Windows executable
-        uses: eq-p99-tools/release-workflows/actions/sign-windows@10dfcc75448024f2adcfedbf1ed9370dcf6c4918
+        uses: eq-p99-tools/release-workflows/actions/sign-windows@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
         with:
           path: ${{ github.workspace }}/unsigned/${{ env.WINDOWS_EXE }}
         env:
@@ -289,7 +289,7 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@10dfcc75448024f2adcfedbf1ed9370dcf6c4918
+    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
     with:
       title: Marginal Advantage {tag}
       artifacts: ma-release

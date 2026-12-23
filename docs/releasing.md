@@ -79,7 +79,7 @@ release and keep it as long as anyone may run that version.
 ## Windows signing
 
 Restrict the `windows-signing` environment to protected release tags.
-Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/10dfcc75448024f2adcfedbf1ed9370dcf6c4918/actions/sign-windows)
+Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/7ddbaf6f8aadb267da510fa65cca2803bafb9a9c/actions/sign-windows)
 and bind a dedicated GitHub OIDC identity to this environment. Limit Azure
 signing rights to the intended Public Trust profile.
 
@@ -91,7 +91,7 @@ as the executable's publisher and timestamp before running it.
 ## Mac signing
 
 Restrict `macos-signing` to the protected release tags. Configure the
-[Apple credentials](https://github.com/eq-p99-tools/release-workflows/tree/10dfcc75448024f2adcfedbf1ed9370dcf6c4918/actions/sign-macos)
+[Apple credentials](https://github.com/eq-p99-tools/release-workflows/tree/7ddbaf6f8aadb267da510fa65cca2803bafb9a9c/actions/sign-macos)
 in that environment. Review the source and unsigned archive digest before
 approval. A fresh runner verifies the archive, signs both the app and DMG
 with Developer ID, notarizes the image and staples its ticket. Each native
