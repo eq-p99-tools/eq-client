@@ -1138,8 +1138,8 @@ const DEFAULT_SHEET: u32 = 64;
 const OWN_SHEET: u32 = 32;
 
 /// An installation whose default skin and skin `own` name every picture of the
-/// menu, on sheets of different sizes, and whose skin `bare` names none, as
-/// Velious names none for the button.
+/// menu and its button, on sheets of different sizes, and whose skin `bare`
+/// names none, as Velious names none for the button.
 fn skins() -> PathBuf {
     static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1243,12 +1243,11 @@ fn frames(app: &mut App) -> Vec<Vec<u32>> {
 }
 
 #[test]
-fn the_button_keeps_the_default_skins_picture_whatever_the_menu_is_drawn_with() {
+fn the_default_skins_pictures_stand_in_where_a_skin_names_none() {
     let install = skins();
     let mut app = drawn_menu(Some(&install));
     for (skin, menu) in [
         (DEFAULT_SKIN, DEFAULT_SHEET),
-        // The menu of a skin that names no pictures has the default skin's.
         ("bare", DEFAULT_SHEET),
         ("own", OWN_SHEET),
         ("bare", DEFAULT_SHEET),
@@ -1269,7 +1268,7 @@ fn the_button_keeps_the_default_skins_picture_whatever_the_menu_is_drawn_with() 
             app.update();
             assert_eq!(
                 sheets::<Launcher>(&mut app),
-                [Some(DEFAULT_SHEET)],
+                [Some(menu)],
                 "{skin} {state:?}"
             );
         }

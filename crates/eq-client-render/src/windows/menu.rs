@@ -7,7 +7,10 @@
 use crate::changes::Show;
 use crate::controls_base::{Button, Interaction};
 use bevy::prelude::*;
-use eq_client_assets::{sidl::Element, ui::DEFAULT_SKIN};
+use eq_client_assets::{
+    sidl::{Element, Piece},
+    ui::DEFAULT_SKIN,
+};
 
 use super::{Shown, Toggle, WindowId, pointer::TakesWheel};
 use crate::script::control::Bridge;
@@ -543,14 +546,40 @@ fn words(
     }
 }
 
-/// Draws the main button in each of its states. It always has the default
-/// skin's picture, whatever skin the windows have, so that it is known by the
-/// same picture everywhere: a skin such as Velious names none of its own.
+/// The main button's pictures as one skin names them, the state's own first.
+fn button_pictures(
+    screens: &mut crate::skinned::Screens,
+    (directory, skin): (&std::path::Path, &str),
+    (down, over): (bool, bool),
+) -> Option<[Option<Piece>; 2]> {
+    let look = screens
+        .screen(directory, skin, ("EQUI_EQMainWnd.xml", "EQMainWnd"))?
+        .pieces
+        .iter()
+        .find_map(|(_, element)| match element {
+            Element::Button(button) if button.id.as_deref() == Some("EQButton") => {
+                Some(&button.look)
+            }
+            _ => None,
+        })?;
+    let state = match (down, over) {
+        (true, true) => look.pressed_flyby.as_ref().or(look.pressed.as_ref()),
+        (true, false) => look.pressed.as_ref(),
+        (false, true) => look.flyby.as_ref(),
+        (false, false) => None,
+    };
+    Some([state.cloned(), look.normal.clone()])
+}
+
+/// Draws the main button in each of its states, from the player's skin. Where
+/// that names no picture for it, as Velious does not, the default skin's
+/// stands in, so the plain button is left only without an installation.
 #[allow(clippy::too_many_arguments)]
 fn artwork(
     mut commands: Commands,
     menu: Res<Menu>,
     settings: Res<crate::ViewerSettings>,
+    skin: Res<crate::skin::UiSkin>,
     mut screens: ResMut<crate::skinned::Screens>,
     mut art: crate::sheets::Art,
     launchers: Query<(Entity, Ref<Interaction>), With<Launcher>>,
@@ -558,37 +587,31 @@ fn artwork(
 ) {
     if !menu.is_changed()
         && !settings.is_changed()
+        && !skin.is_changed()
         && launchers
             .iter()
             .all(|(_, interaction)| !interaction.is_changed())
     {
         return;
     }
-    let button = settings.0.eq_directory.as_deref().and_then(|directory| {
-        screens
-            .screen(directory, DEFAULT_SKIN, ("EQUI_EQMainWnd.xml", "EQMainWnd"))?
-            .pieces
-            .iter()
-            .find_map(|(_, element)| match element {
-                Element::Button(button) if button.id.as_deref() == Some("EQButton") => Some(button),
-                _ => None,
-            })
-    });
     for (entity, interaction) in &launchers {
-        let image = button.and_then(|button| {
-            let look = &button.look;
-            let down = menu.open || *interaction == Interaction::Pressed;
-            let piece = match (down, *interaction != Interaction::None) {
-                (true, true) => look.pressed_flyby.as_ref().or(look.pressed.as_ref()),
-                (true, false) => look.pressed.as_ref(),
-                (false, true) => look.flyby.as_ref(),
-                (false, false) => None,
-            }
-            .or(look.normal.as_ref());
-            art.draw_in(Some(DEFAULT_SKIN.into()));
-            let image = piece.and_then(|piece| art.visible_cut(piece));
-            art.draw_in(None);
-            image
+        let state = (
+            menu.open || *interaction == Interaction::Pressed,
+            *interaction != Interaction::None,
+        );
+        let image = settings.0.eq_directory.as_deref().and_then(|directory| {
+            [skin.0.as_str(), DEFAULT_SKIN]
+                .into_iter()
+                .find_map(|from| {
+                    let pictures = button_pictures(&mut screens, (directory, from), state)?;
+                    art.draw_in(Some(from.into()));
+                    let image = pictures
+                        .iter()
+                        .flatten()
+                        .find_map(|piece| art.visible_cut(piece));
+                    art.draw_in(None);
+                    image
+                })
         });
         let has_image = image.is_some();
         let alpha = opacity(*interaction);
