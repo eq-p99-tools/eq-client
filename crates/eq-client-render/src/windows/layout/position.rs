@@ -46,6 +46,28 @@ impl Position {
     }
 }
 
+/// The whole pixels a frame takes at most. The layout rounds both edges of a
+/// frame, so at a scale that makes its size a fraction it draws the frame one
+/// pixel larger or smaller depending on where it stands. A place worked out
+/// from the drawn size would change that size, and with it the place again.
+fn whole_size(measured: &ComputedNode) -> Vec2 {
+    measured.size().max(measured.unrounded_size().ceil())
+}
+
+/// The pixels a frame around this centre takes at most, from the edges that
+/// its node holds on to.
+pub(super) fn whole_rect(node: &Node, measured: &ComputedNode, centre: Vec2) -> Rect {
+    let mut rect = Rect::from_center_size(centre, measured.size());
+    let size = whole_size(measured);
+    if node.left == Val::Auto && node.right != Val::Auto {
+        rect.min.x = rect.max.x - size.x;
+    }
+    if node.top == Val::Auto && node.bottom != Val::Auto {
+        rect.min.y = rect.max.y - size.y;
+    }
+    Rect::from_corners(rect.min, rect.min + size)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Basis {
     canvas: Vec2,
@@ -70,19 +92,20 @@ impl Basis {
         position
     }
 
-    /// The physical top-left corner of a placement from the top left or the
-    /// top right.
+    /// The top-left corner of a placement from the top left or the top right,
+    /// on the whole pixels where the layout draws it.
     fn corner(self, position: Position) -> Option<Vec2> {
-        match position.edges {
+        let (x, top) = match position.edges {
             [Val::Px(left), Val::Px(top), Val::Auto, Val::Auto] => {
-                Some(Vec2::new(left, top) / self.inverse)
+                ((left / self.inverse).round(), top)
             }
-            [Val::Auto, Val::Px(top), Val::Px(right), Val::Auto] => Some(Vec2::new(
-                self.canvas.x - self.size.x - right / self.inverse,
-                top / self.inverse,
-            )),
-            _ => None,
-        }
+            [Val::Auto, Val::Px(top), Val::Px(right), Val::Auto] => (
+                (self.canvas.x - right / self.inverse).round() - self.size.x,
+                top,
+            ),
+            _ => return None,
+        };
+        Some(Vec2::new(x, (top / self.inverse).round()))
     }
 }
 
@@ -145,7 +168,7 @@ impl Fit {
         }
         let basis = Basis {
             canvas,
-            size: measured.size(),
+            size: whole_size(measured),
             inverse: measured.inverse_scale_factor(),
         };
         if self.basis == Some(basis) {
