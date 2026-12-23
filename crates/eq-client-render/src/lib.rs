@@ -49,6 +49,7 @@ use gpu_assets::{bevy_texture_coordinates, create_image, generate_mip_chain};
 use scene_collision::{ZoneLiquids, build_collision, triangle_height_at};
 
 mod abilities;
+mod actions_window;
 mod alarm;
 mod arrival;
 pub(crate) use eq_client_world::asset_loads;
@@ -94,9 +95,11 @@ mod duel;
 mod emotes;
 mod entities;
 mod escape;
+mod escape_route;
 mod exit_log;
 mod face_pick;
 mod fastdrop;
+mod figures;
 mod file_window;
 pub use eq_client_world::find_path;
 mod frame_limit;
@@ -112,6 +115,7 @@ mod interact;
 mod inventory;
 mod invisibility;
 pub(crate) use eq_client_world::item_models;
+mod item_slots;
 mod items;
 mod key_commands;
 mod key_lines;
@@ -121,6 +125,7 @@ pub(crate) use eq_client_world::lighting;
 #[cfg(test)]
 mod lighting_probe;
 mod list_cells;
+mod load_skin;
 mod loading;
 mod local_settings;
 mod login;
@@ -138,6 +143,7 @@ mod net_stats;
 mod notices;
 mod online;
 mod options;
+mod options_windows;
 #[cfg(test)]
 mod order_tests;
 mod output_file;
@@ -163,6 +169,7 @@ mod profile_files;
 pub(crate) use eq_client_world::projectiles;
 mod raid;
 mod reading;
+mod readouts;
 mod report_windows;
 mod reports;
 mod resources;
@@ -174,6 +181,7 @@ mod screenshot_key;
 pub mod script;
 mod script_workbench;
 mod select_preview;
+mod shader_compiler;
 #[cfg(test)]
 mod shader_tests;
 mod sharing;
@@ -188,6 +196,7 @@ mod socials;
 mod sounds;
 mod speed;
 mod spell_effects;
+mod spell_gems;
 mod spell_icons;
 mod spell_info;
 mod spellbook;
@@ -214,8 +223,10 @@ pub(crate) use eq_client_world::water;
 mod weather;
 mod whereabouts;
 mod who;
+mod window_icon;
 mod window_mode;
 mod window_size;
+mod window_skins;
 mod window_title;
 mod windows;
 mod zone;
@@ -230,7 +241,7 @@ use eq_client_assets::characters::CharacterAsset;
 use eq_client_core::world_position;
 
 use eq_client_state::ViewerSettings;
-pub use eq_client_state::{ProjectionStyle, ValidationAction, ViewerConfig};
+pub use eq_client_state::{PackedCompiler, ProjectionStyle, ValidationAction, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
 pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
@@ -370,8 +381,19 @@ pub fn run(
     source: Source,
 ) -> i32 {
     profile_files::save_in_background();
-    match assemble(zone, character, config, source, |platform| platform) {
-        Ok((mut app, final_status)) => exit_status(&app.run(), final_status),
+    let choice = shader_compiler::Choice::start(&config);
+    let mut compiler = None;
+    match assemble(zone, character, config, source, |platform| {
+        let (renderer, note) = choice.finish();
+        compiler = note;
+        platform.set(renderer)
+    }) {
+        Ok((mut app, final_status)) => {
+            if let Some(compiler) = compiler {
+                info!("{compiler}");
+            }
+            exit_status(&app.run(), final_status)
+        }
         Err(error) => {
             error!(%error, "Cannot create script control directory; use a new directory");
             2
@@ -529,6 +551,7 @@ fn assemble(
     display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
     attention::install(&mut app);
+    window_icon::install(&mut app);
     if let Some(size) = window_size {
         window_size::install(&mut app, size);
     }

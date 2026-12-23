@@ -6,8 +6,7 @@ cd "$(git rev-parse --show-toplevel)"
 test -z "$(git status --porcelain)"
 root=$PWD
 source_sha=$(git rev-parse HEAD)
-version=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+version=$(python3 -B -c 'from contrib.release_metadata import ROOT, client_version; print(client_version(ROOT))')
 export ARCH=x86_64
 name="eq-client-v$version-x86_64-unknown-linux-gnu.AppImage"
 out=$(realpath -m "$1")
@@ -50,7 +49,7 @@ app=AppDir
 mkdir -p "$app/usr/bin" "$app/usr/share/doc/eq-client"
 install -m755 "$exe" "$app/usr/bin/eq-client"
 ln -s usr/bin/eq-client "$app/AppRun"
-cp "$root"/contrib/appimage/eq-client.{desktop,svg} "$app/"
+cp "$root"/contrib/{appimage/eq-client.desktop,icon/eq-client.svg} "$app/"
 ln -s eq-client.svg "$app/.DirIcon"
 cp "$root"/{LICENSE,THIRD-PARTY-NOTICES.md} runtime-license "$app/usr/share/doc/eq-client/"
 echo "$source_sha" > "$app/usr/share/doc/eq-client/SOURCE_COMMIT"
