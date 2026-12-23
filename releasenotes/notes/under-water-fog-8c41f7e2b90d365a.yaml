@@ -1,0 +1,3 @@
+---
+fixes:
+  - "With **Better Water** off, the view under water is now tinted and fades into the distance, as in the original client. It used to be as clear as on land. Slime, lava and the cold water of Velious have their own colours and are harder to see through."
