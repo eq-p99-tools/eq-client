@@ -78,7 +78,7 @@ fn the_scene_colours_vertices_by_baked_and_carried_light() {
     // A palace vertex: light of its own, no ambient weight.
     let baked = [100, 50, 0, 0];
     scene.meshes.push(LitMesh {
-        effect: Effect::Region,
+        effect: Effect::Classic,
         faces: vec![0, 1, 2],
         offset: 0,
         mesh: mesh.clone(),
@@ -121,7 +121,7 @@ fn the_scene_colours_vertices_by_baked_and_carried_light() {
         .qol
         .set(eq_client_core::qol::Fix::RichLighting, false);
     let inputs = interior_inputs(4, None, Vision::Ordinary, None, (0.1, [0.0; 3]));
-    let base = zone_light::base_light(baked, inputs, None);
+    let base = Effect::Classic.base_light(baked, inputs, None);
     let expect = |lights: &[PassLight], index: usize| {
         let mut light = base;
         for pass in lights {
@@ -498,7 +498,7 @@ fn a_model_takes_the_strongest_lights_where_it_stands_however_far() {
     // Terrain takes the three strongest carried by the player, wherever it is,
     // and none of the zone's.
     let carried = Carried::new(lights.to_vec(), Vec3::X * 400.0);
-    for effect in [Effect::Region, Effect::SeeThrough, Effect::Ground] {
+    for effect in [Effect::Region, Effect::Classic, Effect::Ground] {
         assert_eq!(
             taken(effect, bounds, &[lights[1]], &carried),
             [lights[3], lights[4], lights[1]]
@@ -601,16 +601,13 @@ fn a_carried_light_writes_only_what_shows_it_move() {
             else {
                 panic!("no colours");
             };
-            all[lit.offset..lit.offset + 100]
-                .iter()
-                .map(|&[red, green, blue, _]| Color::linear_rgb(red, green, blue).to_srgba())
-                .collect::<Vec<_>>()
+            all[lit.offset..lit.offset + 100].to_vec()
         };
         for (kept, new) in colours(&meshes, kept)
             .iter()
             .zip(colours(&fresh_meshes, new))
         {
-            for (kept, new) in kept.to_f32_array().into_iter().zip(new.to_f32_array()) {
+            for (kept, new) in kept.iter().zip(new) {
                 assert!((kept - new).abs() <= UNSEEN + 1e-4, "{kept} for {new}");
             }
         }
@@ -634,7 +631,7 @@ fn floor_at(height: f32, alpha: u8) -> LitMesh {
             ],
             vec![[0.0, 1.0, 0.0]; 4],
         )),
-        effect: Effect::Region,
+        effect: Effect::Classic,
         additive: false,
     }
 }
@@ -814,4 +811,89 @@ fn a_turning_sun_writes_a_few_meshes_a_frame() {
     scene.colour(&mut meshes, sunlit(60.0), Carried::default(), &tuning, 0.0);
     assert_eq!(shown(&scene, &meshes), at_once(sunlit(60.0)));
     assert!(scene.fresh);
+}
+
+#[test]
+fn a_day_without_a_sky_dims_the_fog_by_the_hour_and_the_ground() {
+    let bytes = |fog, light, vision, brightness| {
+        day_fog(fog, light, vision, brightness).map(|channel| (channel * 255.0).round())
+    };
+    // The original's Everfrost shows 146, 168, 187 toward noon, on snow whose
+    // baked alpha is 236.
+    let snow = [200, 230, 255];
+    let day = |light: f32| bytes(snow, [light; 3], Vision::Ordinary, 0.9225);
+    assert_eq!(day(0.8935), [146.0, 168.0, 187.0]);
+    assert_eq!(day(1.0), [184.0, 212.0, 235.0]);
+    // North Kaladim's halls by day: its brown fog is all but black.
+    let hall = [70, 50, 20];
+    assert_eq!(
+        bytes(hall, [0.8; 3], Vision::Ordinary, 0.1),
+        [4.0, 3.0, 1.0]
+    );
+    // By night the more of the hour's light and the vision floor's share.
+    let night = [0.08, 0.08, 0.3];
+    assert_eq!(bytes(snow, night, Vision::Ordinary, 1.0), [2.0, 2.0, 11.0]);
+    let dusk = |vision| bytes(snow, [0.1; 3], vision, 0.5);
+    assert_eq!(dusk(Vision::Ordinary), [4.0, 4.0, 5.0]);
+    assert_eq!(dusk(Vision::Infra), [12.0, 11.0, 12.0]);
+}
+
+#[test]
+fn a_hall_s_fog_eases_toward_the_ground_by_the_player() {
+    let given = [200, 100, 50];
+    let mut online = OnlineState::new(true);
+    session::enter(&mut online, 5, session::player(7), Some(600.0));
+    session::news(
+        &mut online,
+        [WorldEvent::Sky(ZoneSky {
+            sky: 0,
+            time_type: 2,
+            fog: [Fog {
+                color: given,
+                near: 10.0,
+                far: 175.0,
+            }; 4],
+        })],
+    );
+    let zone = online.world().zone().to_owned();
+    let mut scene = SceneLights::new(zone, Vec::new(), Some(&made_up_day()));
+    scene.brightness = Some((1.0, Instant::now()));
+    let mut app = App::new();
+    app.insert_resource(online)
+        .insert_resource(scene)
+        .insert_resource(ViewerSettings(eq_client_state::ViewerConfig::default()))
+        .insert_resource(crate::daylight::launch_ambient())
+        .init_resource::<OptionsState>()
+        .init_resource::<Time>()
+        .add_systems(Update, crate::daylight::update);
+    let camera = OrbitCamera {
+        focus: Vec3::ZERO,
+        radius: 120.0,
+        yaw: 0.0,
+        pitch: -0.5,
+        pulled: None,
+        view: default(),
+        look: 0.0,
+    };
+    let camera = app.world_mut().spawn(camera).id();
+    // An unset clock shows noon.
+    let light = interior_ambient(2, Vision::Ordinary, Some(made_up_day().at(12 * 60)));
+    let shows = |app: &mut App, brightness| {
+        app.update();
+        let [red, green, blue] = day_fog(given, light, Vision::Ordinary, brightness);
+        assert_eq!(
+            app.world().get::<DistanceFog>(camera).unwrap().color,
+            Color::srgb(red, green, blue),
+            "{brightness}"
+        );
+    };
+    shows(&mut app, 1.0);
+    // Half a second into a dark hall, and long after.
+    app.world_mut().resource_mut::<SceneLights>().brightness = Some((0.1, Instant::now()));
+    for (passed, brightness) in [(500, 0.7), (5000, 0.1)] {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(passed));
+        shows(&mut app, brightness);
+    }
 }
