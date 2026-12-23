@@ -45,6 +45,14 @@ be. The session takes a rise only by the walk's reach in 50 ms, so the client
 climbs the rest in the frames after (`VerticalPhysics::most_rise`). It is the
 same wherever a floor is that far up, a server's placement included.
 
+Kept departure: where something overhead leaves no room for that rise, the body
+would hang between the two. The program's ceiling probe skips doors (`0x42d123`,
+`0x42cf5c`), and its sweep doesn't, so by the read it takes such a step. [I]
+Nobody has tried it in the original. Ours came to rest there under the lift
+platforms that a server hangs over Greater Faydark's orc tents, and neither the
+way on nor the way back had room. Such a step is refused, as one without
+headroom is, and the body stays where it can still turn back.
+
 A zone file gives the space inside its solids no region. A step up a stair cuts
 through the corner of the tread, so a point in no region says nothing against
 the ground frame; only water or lava on the way does. A zone that marks none is

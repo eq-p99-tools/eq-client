@@ -1256,6 +1256,55 @@ fn a_player_behind_a_leaning_wall_goes_out_through_it_and_back_to_it() {
     }
 }
 
+/// Something a server hangs over such a wall, a lift's platform as scenery,
+/// leaves no room to rise onto it. The body jammed between the two and no key
+/// got it out; now the wall stops it, and it can go back.
+#[test]
+fn a_leaning_wall_under_a_platform_stops_a_player_and_lets_them_go_back() {
+    let along = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
+    let side = Vec3::Y.cross(along) * 50.0;
+    let foot = along * 8.0 + Vec3::Y * 38.0;
+    let mut stopped = 0;
+    for lean in [0.2_f32, 0.28] {
+        let top = foot + (Vec3::Y - along * lean) * 60.0;
+        let [a, b, c, d] = [foot - side, foot + side, top + side, top - side].map(|p| p.to_array());
+        let mut ground = slope(0.0);
+        ground.extend([[a, b, c], [a, c, d]]);
+        for (over, tilt) in [7.0_f32, 8.0, 9.0]
+            .into_iter()
+            .flat_map(|over| [-0.1_f32, 0.0, 0.1].map(|tilt| (over, tilt)))
+        {
+            // Its underside, this far over the ground where the wall is met.
+            let middle = along * 7.0 + Vec3::Y * (40.0 + over);
+            let ahead = (along + Vec3::Y * tilt) * 30.0;
+            let [a, b, c, d] = [
+                middle - ahead - side,
+                middle - ahead + side,
+                middle + ahead + side,
+                middle + ahead - side,
+            ]
+            .map(|p| p.to_array());
+            let platform =
+                eq_client_core::movement::CollisionMesh::new(vec![[a, b, c], [a, c, d]]).unwrap();
+            let mut world = crate::bench::rest::with_body(over_water(ground.clone()));
+            world.set_door_obstacles(vec![(88, std::sync::Arc::new(platform))]);
+            for frame in [16, 33] {
+                let note = format!("lean {lean}, {over} over, tilt {tilt}, {frame} ms frames");
+                let mut play = Play::new(world.clone(), 43.0, frame, 50);
+                let gone = |play: &Play| play.bench.drawn.translation.dot(along);
+                play.hold(&[Act::Forward]).lasting(1500);
+                let out = gone(&play);
+                stopped += u32::from(out < 12.0);
+                play.hold(&[Act::Back]).lasting(1000);
+                let back = gone(&play);
+                assert!(back < out - 3.0, "{note}: held at {out}, {back}");
+                play.settled(&note);
+            }
+        }
+    }
+    assert!(stopped > 30, "the wall stops them: {stopped} of 36");
+}
+
 #[test]
 fn a_jump_goes_on_a_slope_whenever_it_is_pressed() {
     // A run downhill is off its floor by a little between two falls of the
