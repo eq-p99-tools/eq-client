@@ -1453,12 +1453,18 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
     if let Some(training) = training_click(words)? {
         return Ok(ClickTarget::Training(training));
     }
-    Ok(match words {
-        [kind @ ("slot" | "pack" | "bag"), numbers @ ..] => slot(kind, numbers)?,
+    match words {
         [
             "player_name" | "player_bar" | "group_name" | "group_bar",
             ..,
-        ] => health_click(words)?,
+        ] => health_click(words),
+        _ => control_click(words),
+    }
+}
+
+fn control_click(words: &[&str]) -> Result<ClickTarget, String> {
+    Ok(match words {
+        [kind @ ("slot" | "pack" | "bag"), numbers @ ..] => slot(kind, numbers)?,
         ["scribe"] => ClickTarget::Scribe,
         ["store"] => ClickTarget::Store,
         ["destroy"] => ClickTarget::Destroy,
