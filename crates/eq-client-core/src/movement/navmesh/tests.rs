@@ -2002,11 +2002,11 @@ mod routes {
     #[test]
     fn ends_off_the_mesh_or_on_another_island_go_to_the_grid() {
         let mut triangles = floor(0.0, -20.0, 20.0);
-        triangles.extend(floor(12.0, -10.0, 10.0));
+        triangles.extend(floor(25.0, -10.0, 10.0));
         let (world, mesh) = zone(&triangles);
         let start = Vec3::new(-15.0, 0.0, -15.0);
         for (goal, why) in [
-            (Vec3::new(0.0, 12.0, 0.0), Fallback::OtherIsland),
+            (Vec3::new(0.0, 25.0, 0.0), Fallback::OtherIsland),
             (Vec3::new(0.0, 40.0, 0.0), Fallback::OffMesh),
         ] {
             let mut search = mesh.search(request(start, goal, Vec::new()));

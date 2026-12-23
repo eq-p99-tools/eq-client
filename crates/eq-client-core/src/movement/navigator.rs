@@ -228,7 +228,8 @@ pub enum Planned {
         /// How many times it looked for another way, one that passed by the
         /// places found refused.
         again: usize,
-        /// Why the grid took over the whole search, if it did.
+        /// Why the mesh has no way to the goal, if it hasn't: the grid then took
+        /// over, the whole search or from the nearest place to the goal on.
         fallback: Option<Fallback>,
         /// The pieces the edge tests refused, by why.
         refused: Refusals,
@@ -248,7 +249,7 @@ pub struct Refusals {
     pub door: usize,
 }
 
-/// Why a mesh search handed the whole way to the grid.
+/// Why a mesh search found no way to the goal itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fallback {
     /// The start or the goal is off the mesh.

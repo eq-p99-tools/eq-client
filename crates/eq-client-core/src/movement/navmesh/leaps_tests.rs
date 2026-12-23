@@ -8,13 +8,13 @@ use crate::movement::{
 use glam::Vec3;
 use std::sync::{Arc, atomic::AtomicBool};
 
-type Triangles = Vec<[[f32; 3]; 3]>;
+pub(super) type Triangles = Vec<[[f32; 3]; 3]>;
 
 /// How far under the others the floor of a gap lies.
 const PIT: f32 = -30.0;
 
 /// The top and the four sides of a box.
-fn block(low: Vec3, high: Vec3) -> Triangles {
+pub(super) fn block(low: Vec3, high: Vec3) -> Triangles {
     let ring = [
         Vec3::new(low.x, low.y, low.z),
         Vec3::new(high.x, low.y, low.z),
@@ -36,7 +36,7 @@ fn block(low: Vec3, high: Vec3) -> Triangles {
 
 /// Floors 24 wide in a row along x over a deep one: where each begins and
 /// ends, and how high it lies.
-fn row(floors: &[(f32, f32, f32)]) -> Triangles {
+pub(super) fn row(floors: &[(f32, f32, f32)]) -> Triangles {
     let wide = |x: f32, y: f32, z: f32| Vec3::new(x, y, z * 12.0);
     let mut ground = block(wide(-60.0, PIT - 5.0, -1.0), wide(90.0, PIT, 1.0));
     for &(from, to, top) in floors {
@@ -46,7 +46,7 @@ fn row(floors: &[(f32, f32, f32)]) -> Triangles {
 }
 
 /// A jump 5 up at its highest that comes down 12 away at the height it began.
-fn jump() -> Option<Leap> {
+pub(super) fn jump() -> Option<Leap> {
     Leap::new(
         1.5,
         std::array::from_fn(|point| {

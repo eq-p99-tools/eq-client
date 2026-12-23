@@ -163,6 +163,11 @@ struct MeshSearch {
     /// found for a walker who takes them, then from where those lead.
     leaps: Vec<GroundLink>,
     gaps: usize,
+    /// The goal, how near counts as there and how far off in height, while the
+    /// request's own goal is the nearest place to it that a way leads to.
+    beyond_reach: Option<(Vec3, f32, Option<f32>)>,
+    /// Whether the way leads to that place.
+    short: bool,
     /// The water as the searches so far know it, with the doors they may open
     /// out of it and with every door shut.
     waters: [Option<Box<Water>>; 2],
@@ -493,6 +498,8 @@ impl MeshSearch {
             shores: None,
             leaps: Vec::new(),
             gaps: 0,
+            beyond_reach: None,
+            short: false,
             waters: [None, None],
             refused: Refusals::default(),
             longest_check: Duration::ZERO,
@@ -577,6 +584,7 @@ impl MeshSearch {
 
     fn fall_back(&mut self, why: Fallback) -> Stage {
         self.fallback = Some(why);
+        self.ask_for_goal();
         self.walked = self.unwalked();
         self.body_at = self.request.start;
         Stage::Grid(GridNavigator.search(self.request.clone()))
@@ -584,8 +592,8 @@ impl MeshSearch {
 
     /// The stage once no way is left, for the reason `why`: the same search
     /// through the zone's water, for a walker who may swim, then over its gaps
-    /// for one who jumps, then the grid. The search that failed got to the
-    /// polygons `reached`, if it tells.
+    /// for one who jumps, then to the place nearest the goal, then the grid.
+    /// The search that failed got to the polygons `reached`, if it tells.
     fn no_way(
         &mut self,
         world: &CollisionWorld,
@@ -601,7 +609,8 @@ impl MeshSearch {
                 return stage;
             }
         }
-        while self.request.ledges.leap.is_some() && self.gaps < MOST_GAPS {
+        let jumps = self.request.ledges.leap.is_some() && self.beyond_reach.is_none();
+        while jumps && self.gaps < MOST_GAPS {
             self.gaps += 1;
             let known = reached.take().or_else(|| self.reached(world));
             let (ledges, height) = (self.request.ledges, self.request.low_height());
@@ -615,7 +624,79 @@ impl MeshSearch {
                 return stage;
             }
         }
+        if let Some(stage) = self.nearest(world, &why, reached) {
+            return stage;
+        }
         self.fall_back(why)
+    }
+
+    /// The search to the place nearest a goal that no way leads to, such as the
+    /// floor behind a shop's counter. The grid would look all over the zone for
+    /// the way there; so it looks only from that place on, for one the mesh
+    /// misses. Nobody jumps to a place that isn't the goal. None where no place
+    /// is near, or no way was found to it.
+    fn nearest(
+        &mut self,
+        world: &CollisionWorld,
+        why: &Fallback,
+        reached: Option<Vec<bool>>,
+    ) -> Option<Stage> {
+        /// The farthest from the goal that is still beside it.
+        const BESIDE: f32 = 20.0;
+        let refused = matches!(why, Fallback::Leg { .. });
+        if refused || self.onto.is_some() || self.beyond_reach.is_some() {
+            return None;
+        }
+        let over_gaps = !std::mem::take(&mut self.leaps).is_empty();
+        let known = reached
+            .filter(|_| !over_gaps)
+            .or_else(|| self.reached(world))?;
+        let goal = self.request.goal;
+        let on = |polygon: u32| known[polygon as usize];
+        let place = self
+            .mesh
+            .nearest_among(goal, BESIDE, on)
+            .filter(|place| place.distance(goal) <= BESIDE)?;
+        let away = (place - goal).with_y(0.0).normalize_or_zero();
+        let place = self.mesh.off_the_wall(place, away, BODY_REACH, on);
+        self.fallback = Some(why.clone());
+        self.beyond_reach = Some((goal, self.request.reach, self.request.goal_height));
+        self.request.goal = place;
+        self.request.reach = self.request.reach.min(REPAIR_REACH);
+        self.request.goal_height = Some(MAX_GROUNDED_STEP);
+        self.waters = [None, None];
+        self.again(world, why)
+    }
+
+    /// No way was found from the place nearest the goal, so the walk ends
+    /// there; or where the grid came to, if that is clearly nearer.
+    fn stay_beside(&mut self) {
+        /// How much nearer that is.
+        const CLEARLY: f32 = 2.0 * CELL;
+        let (goal, start) = (self.request.goal, self.request.start);
+        let beside = self.walked.feet(start).distance(goal) - CLEARLY;
+        let Stage::Grid(search) = &self.stage else {
+            return;
+        };
+        let nearer = search
+            .closest()
+            .is_some_and(|path| path.last().is_some_and(|end| end.distance(goal) < beside));
+        if !nearer {
+            self.expanded += search.searched().0;
+            self.stage = Stage::Done(false);
+        }
+    }
+
+    /// Asks for the goal itself again, and no longer for the place nearest it.
+    /// True where that place was asked for.
+    fn ask_for_goal(&mut self) -> bool {
+        let Some((goal, reach, height)) = self.beyond_reach.take() else {
+            return false;
+        };
+        self.request.goal = goal;
+        self.request.reach = reach;
+        self.request.goal_height = height;
+        true
     }
 
     /// The polygons of every island that something leads to from the start;
@@ -1396,7 +1477,13 @@ impl RouteSearch for MeshSearch {
                         Stage::Done(true) => {
                             self.step_onto();
                             self.stay_aboard(aboard);
-                            Stage::Done(true)
+                            self.short = self.ask_for_goal();
+                            if self.short {
+                                let from = self.walked.feet(self.request.start);
+                                Stage::Grid(self.repair(from, self.request.goal))
+                            } else {
+                                Stage::Done(true)
+                            }
                         }
                         stage => stage,
                     }
@@ -1407,8 +1494,12 @@ impl RouteSearch for MeshSearch {
                     return match progress {
                         PathProgress::Found(path) => {
                             // What is walked before a grid search is the way
-                            // off a lift.
+                            // off a lift, or to the place nearest the goal.
                             PathProgress::Found([self.walked.path.clone(), path].concat())
+                        }
+                        PathProgress::Failed if self.short => {
+                            self.stay_beside();
+                            PathProgress::Failed
                         }
                         progress => progress,
                     };
@@ -1445,7 +1536,9 @@ impl RouteSearch for MeshSearch {
         match &self.stage {
             Stage::Grid(search) => {
                 let (expanded, open) = search.searched();
-                (self.expanded + expanded, open)
+                // From beside the goal it looks for what the mesh misses, which
+                // has no more to look at itself.
+                (self.expanded + expanded, open && !self.short)
             }
             _ => (self.expanded, false),
         }

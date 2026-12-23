@@ -635,6 +635,39 @@ impl NavMesh {
         self.outline_near(at, reach).map_or(reach, |(room, _)| room)
     }
 
+    /// Where from `at`, on floor that `keep` takes, a walk straight `away` first
+    /// has `room` to the mesh's outline, or has the most of it: a body can't
+    /// stand on the outline itself.
+    pub(super) fn off_the_wall(
+        &self,
+        at: Vec3,
+        away: Vec3,
+        room: f32,
+        keep: impl Fn(u32) -> bool,
+    ) -> Vec3 {
+        /// How finely the way there is measured, and how much less than the
+        /// room still counts as having it.
+        const STEP: f32 = 0.25;
+        const HAIR: f32 = 0.05;
+        let mut best = (self.room_at(at, room), at);
+        let mut last = at;
+        for share in shares(2.0 * room, STEP) {
+            if best.0 >= room - HAIR {
+                break;
+            }
+            let next = (at + away * (2.0 * room * share)).with_y(last.y);
+            let Some((_, floor)) = self.locate(next).filter(|&(polygon, _)| keep(polygon)) else {
+                break;
+            };
+            last = next.with_y(floor);
+            let there = self.room_at(last, room);
+            if there > best.0 {
+                best = (there, last);
+            }
+        }
+        best.1
+    }
+
     /// The outline's nearest point across from `at` within `reach`, and how
     /// far it is.
     pub(super) fn outline_near(&self, at: Vec3, reach: f32) -> Option<(f32, Vec2)> {
@@ -1328,6 +1361,8 @@ fn nearest_in(vertices: &[Vec3], at: Vec3) -> Option<Vec3> {
     })
 }
 
+#[cfg(test)]
+mod closed_tests;
 #[cfg(test)]
 mod leaps_tests;
 #[cfg(test)]
