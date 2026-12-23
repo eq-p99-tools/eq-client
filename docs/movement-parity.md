@@ -38,7 +38,18 @@ ordinary path. The ordinary path moves the body down once in 50 ms.
 
 A zone file gives the space inside its solids no region. A step up a stair cuts
 through the corner of the tread, so a point in no region says nothing against
-the ground frame; only water or lava on the way does.
+the ground frame; only water or lava on the way does. A zone that marks none is
+dry throughout.
+
+A player who rests stays where they are, by the same test the ordinary path
+rests by: their own next step would leave them there. Where faces meet on a
+slope, the floor found from one frame to the next differs by a hair.
+
+A step ends where it meets a zone line, on either path, and the player waits
+there until the session has the place. The crossing is asked for from it: the
+session refuses one from a place the player has gone on from. The line is
+looked at once a frame, before anything moves the player, so it does not
+matter which path does. A teleport pad is a zone line too.
 
 The renderer's debug log says what moves the player and why, whenever that
 changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.
@@ -137,7 +148,7 @@ existing Titanium walking body physics and body-specific reach.
 
 Per-sample rise/drop budgets are checked against both the received basis and
 every posted observation that could already have been admitted, without assuming
-acceptance. Unsupported edges, a zone that marks no water, moving support, water,
+acceptance. Unsupported edges, moving support, water,
 flight, a jump and its crouch, boosted run, routes, follow and melee
 positioning's own steps retain their existing paths. Only a run goes over the bridge onto a deck
 below; the other ways hand over there. Slippery-region friction is not
@@ -356,6 +367,7 @@ The clear-water surface continuation uses the existing native swim calibration a
 | [R] | One dynamics update per frame: gravity, select the stored medium, drag, negligible clear, input, then move. Horizontal forward input is not multiplied by the pitch cosine. | `0x4bfe0f` |
 | [R] | Unsupported dry surface frames keep 0.99 on both axes, add gravity and no new input. | `0x4bfe0f` |
 | [R] | Move first, then refresh liquid for the next frame; a medium crossing does not discard elapsed frame time. | `0x48ba76`, `0x489b0a` |
+| [R] | A point exactly on a plane that splits a zone's regions is on its front side, in every region query: a body resting on the water's plane is on the side its normal shows. | `EQGraphicsDX9.dll` `0x1018aea0`, `0x1018af7e` |
 | [I] | The client keeps its fixed 1/60 second water clock (6.483), across both media and eligible accepted requests. Rendering FPS and network cadence do not select another clock. | Clock is a client inference from the per-frame `0x4bfe0f` step. |
 | [R] | While the swim or tread pose plays with the origin dry, a rise slower than one unit a tick is cleared after damping, so a swimmer looking up slides along the surface. The pose holds until the soles are dry; then the body keeps its rise until the origin is wet again. | `0x4c08ad`-`0x4c08fa`, pose from `0x44fa8f` and `0x450022` |
 | [I] | The existing conservative ordinary-entry cap remains at ownership seams; internal wet/air refreshes do not add a clamp or a new update. | Client modeling choice alongside `0x4bfe0f`. |
