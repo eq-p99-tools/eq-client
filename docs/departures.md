@@ -16,6 +16,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `camera-through-no-hit` | Permissive | The camera passes through placed models the player walks through; the original's camera stops at them |
 | `skill-reply-limit` | Permissive | A beg or pick pocket the server never answers holds spells and items for 10 seconds at most; the original holds them until the answer |
 | `chat-keeps-autorun` | Permissive | Opening the chat line with a turn key held keeps autorun going under the turn; in the original the turn takes its place |
+| `no-jam-under-doors` | Stricter | A step that would leave the body jammed under a door or a hung platform, between it and a floor over the feet, isn't taken; by the read the original takes it |
 | `unread-resist-left-out` | Stricter | Lava and cold damage is worked out without a resist change the client cannot read: more damage than the original's where that is a bonus, less where it is a penalty; each time is counted in the gap log |
 | `server-resource-maxima` | Permissive | The maximum mana and endurance are worked out as EQEmu does for Titanium, up to 14 points under the program's own sum at high attributes, so that a full bar reads as full |
 | `rune-absorbs-unmodelled` | Stricter | Cold damage is reported without taking rune absorbs off; the server applies its own |
@@ -24,6 +25,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `no-machine-details` | Stricter | A bug report never names the machine's processor, video card or driver, and a chat line says so |
 | `one-report-question` | Stricter | A second Send while a bug report's question is up does nothing |
 | `aa-points-spent` | Cosmetic | "Points Spent" in the Alternate Advancement window shows the points spent; the original prints the character's level there |
+| `card-list-names-driver` | Cosmetic | The card list in the Advanced Display window gives the graphics library and the driver's version; the original gives the versions of the card's vertex and pixel shaders, which today's libraries do not report |
 | `chat-link-down-said` | Cosmetic | A chat channel command says so when there is no chat server link; the original drops it silently |
 | `destroyed-coins-shown` | Cosmetic | After one kind of coin on the cursor is destroyed, the other kinds stay shown, as the server still holds them |
 | `environment-hp-once` | Cosmetic | An environmental damage record does not take the amount off the shown HP a second time |
@@ -38,6 +40,6 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `options-resizes` | Cosmetic | The Options window can be resized where the skin allows it; the original's has one fixed size |
 | `rain-through-doors` | Cosmetic | Rain does not stop on doors |
 | `server-skill-values` | Cosmetic | The skills behind AC and ATK are the server's values; the original holds them to its own caps, so on a server that allows more its ATK is lower |
-| `steady-sun-colour` | Cosmetic | In a zone without a sky, the sun and ambient colours follow the hour; the original keeps those of the last zone that had a sky, or black after login |
+| `steady-sun-colour` | Cosmetic | In a zone without a sky, the sun and ambient colours follow the hour by the zone's own installed sky; the original keeps those of the last zone that had a sky, or black after login |
 | `report-without-window` | Cosmetic | Bug reports and feedback say so in chat where the skin has no window for them |
 | `track-options-per-character` | Cosmetic | The Track window's sort and filters are kept per character |
