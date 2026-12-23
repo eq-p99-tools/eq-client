@@ -102,6 +102,7 @@ pub use eq_client_world::find_path;
 mod frame_limit;
 mod frame_trace;
 pub(crate) use eq_client_state::generations;
+mod game_commands;
 mod give;
 pub(crate) use eq_client_world::ground;
 mod group;
@@ -173,6 +174,7 @@ mod screenshot_key;
 pub mod script;
 mod script_workbench;
 mod select_preview;
+mod shader_compiler;
 #[cfg(test)]
 mod shader_tests;
 mod sharing;
@@ -182,6 +184,7 @@ mod skills;
 mod skin;
 mod skinned;
 mod slash;
+mod slash_commands;
 mod socials;
 mod sounds;
 mod speed;
@@ -229,7 +232,7 @@ use eq_client_assets::characters::CharacterAsset;
 use eq_client_core::world_position;
 
 use eq_client_state::ViewerSettings;
-pub use eq_client_state::{ProjectionStyle, ValidationAction, ViewerConfig};
+pub use eq_client_state::{PackedCompiler, ProjectionStyle, ValidationAction, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
 pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
@@ -369,8 +372,19 @@ pub fn run(
     source: Source,
 ) -> i32 {
     profile_files::save_in_background();
-    match assemble(zone, character, config, source, |platform| platform) {
-        Ok((mut app, final_status)) => exit_status(&app.run(), final_status),
+    let choice = shader_compiler::Choice::start(&config);
+    let mut compiler = None;
+    match assemble(zone, character, config, source, |platform| {
+        let (renderer, note) = choice.finish();
+        compiler = note;
+        platform.set(renderer)
+    }) {
+        Ok((mut app, final_status)) => {
+            if let Some(compiler) = compiler {
+                info!("{compiler}");
+            }
+            exit_status(&app.run(), final_status)
+        }
         Err(error) => {
             error!(%error, "Cannot create script control directory; use a new directory");
             2
@@ -764,7 +778,7 @@ fn install_script(
         Update,
         (
             (
-                chat::guard_script_requests,
+                chat::commands::withdraw_stale,
                 script::guard_scope.after(dialogs::note::sync),
             )
                 .chain()
