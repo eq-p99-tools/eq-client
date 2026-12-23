@@ -247,8 +247,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // in a zone, positions are too coarse to tell two pixels apart when the
     // eye is a hair above the water, and the glint would break into blocks.
     let screen = frag_coord_to_uv(in.position.xy);
-    let ahead = position_ndc_to_view(vec3(uv_to_ndc(screen), 1.0));
-    let to_eye = -normalize(direction_view_to_world(ahead));
+    // Between two depths of the pixel, which holds for a view without
+    // perspective too, where every line of sight runs the same way.
+    let pixel = uv_to_ndc(screen);
+    let sight = position_ndc_to_view(vec3(pixel, 1.0)) - position_ndc_to_view(vec3(pixel, 0.5));
+    let to_eye = normalize(direction_view_to_world(sight));
     let from_above = to_eye.y >= 0.0;
     // Far ripples are finer than a pixel: calm them rather than shimmer.
     let distance = length(view.world_position.xyz - world);
