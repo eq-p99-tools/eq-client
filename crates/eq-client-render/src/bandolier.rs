@@ -29,7 +29,7 @@
 use crate::chat::commands::{Handled, Line};
 use crate::controls_base::Button;
 use crate::{
-    Slot,
+    Slot, Stage,
     chat::{ChatState, Said, system_line},
     clicks::Clicks,
     hud::messages::Messages,
@@ -329,7 +329,7 @@ fn buttons(
 
 /// Closes the window in a world without a bandolier, as after a login to
 /// another server, and highlights the first row again for the next one.
-fn window(
+pub(crate) fn window(
     online: Res<OnlineState>,
     mut shown: ResMut<Shown>,
     mut highlighted: ResMut<Highlighted>,
@@ -531,13 +531,29 @@ pub(crate) struct BandolierPlugin;
 impl Plugin for BandolierPlugin {
     fn build(&self, app: &mut App) {
         state(app);
+        // Each runs once its slot's own systems have, so in a fixed order
+        // against every one of them.
         app.add_systems(
             Update,
             (
-                command.in_set(Slot::Answers),
-                buttons.in_set(Slot::Buttons),
-                window.in_set(Slot::Opening),
-                (fill, pictures).in_set(Slot::Fill),
+                command
+                    .in_set(Stage::Input)
+                    .after(Slot::Answers)
+                    .before(crate::combat::input),
+                buttons
+                    .in_set(Stage::Input)
+                    .after(Slot::Buttons)
+                    .before(crate::abilities::picker::right_click)
+                    .before(crate::chat::slash_buttons::press),
+                window
+                    .in_set(Stage::Present)
+                    .after(Slot::Opening)
+                    .before(crate::inventory::alongside::follow),
+                fill.in_set(Slot::Fill),
+                pictures
+                    .in_set(Stage::Present)
+                    .after(Slot::Fill)
+                    .before(crate::item_slots::contents),
             ),
         );
     }

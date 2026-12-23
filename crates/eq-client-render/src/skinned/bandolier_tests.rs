@@ -65,7 +65,8 @@ fn told(names: [&str; 4]) -> WorldEvent {
 fn app(window: WindowId, xml: &str) -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, received) = fixture(window.official().unwrap(), xml, true);
     crate::keys::order_keyboard(&mut app);
-    app.add_plugins((BandolierPlugin, TextEntryPlugin));
+    app.add_message::<KeyboardInput>()
+        .add_plugins((BandolierPlugin, TextEntryPlugin));
     hear(&mut app, told(["Melee", "", "Bow and arrow", ""]));
     app.world_mut().resource_mut::<Shown>().open(window);
     for _ in 0..3 {

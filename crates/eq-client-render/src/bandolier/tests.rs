@@ -93,7 +93,7 @@ fn a_hotbuttons_line_finds_its_own_set_again() {
 
 #[test]
 fn a_swap_without_room_says_the_programs_line() {
-    let messages = Messages::parse("eqstr_us\n0 1\n9342 No room for that.\n");
+    let messages = Messages::parse("EQST0002\n0 1\n9342 No room for that.\n");
     let said = refusal("own words", Some(9342), Some(&messages));
     assert_eq!(said.words.text, "No room for that.");
     assert_eq!(said.message_type, Some(REFUSED_COLOUR));

@@ -15,7 +15,7 @@
 use crate::controls_base::{Button, Interaction};
 use crate::keys::{Holder, Keyboard};
 use crate::{
-    Slot,
+    Slot, Stage,
     clicks::Clicks,
     keys::{Typing, search},
     online::OnlineState,
@@ -299,7 +299,10 @@ impl Plugin for TextEntryPlugin {
                 focus.in_set(Keyboard::Claims(Holder::TextEntry)),
                 keyboard.in_set(Keyboard::Reads(Holder::TextEntry)),
                 buttons.in_set(Slot::Buttons),
-                window.in_set(Slot::Opening),
+                window
+                    .in_set(Stage::Present)
+                    .after(Slot::Opening)
+                    .before(crate::bandolier::window),
                 show.in_set(Slot::Fill),
             ),
         );
