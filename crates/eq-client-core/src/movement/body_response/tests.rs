@@ -15,6 +15,7 @@ fn walls_at_thirty_forty_five_and_sixty_degrees_keep_projected_remaining_length(
         let actual = tangent(
             delta,
             Hit {
+                ladder: false,
                 fraction: 0.25,
                 outward: Vec3::NEG_X,
             },
@@ -32,6 +33,7 @@ fn vertical_edge_response_keeps_the_three_dimensional_tangent() {
     let result = tangent(
         Vec3::X * 10.0,
         Hit {
+            ladder: false,
             fraction: 0.5,
             outward: normal,
         },
@@ -46,6 +48,7 @@ fn exact_initial_contact_threshold_skips_the_direction_adjustment() {
     let ordinary = tangent(
         Vec3::new(1.0, 0.0, 1.0),
         Hit {
+            ladder: false,
             fraction: 0.001,
             outward: Vec3::NEG_X,
         },
@@ -55,6 +58,7 @@ fn exact_initial_contact_threshold_skips_the_direction_adjustment() {
     let below = tangent(
         Vec3::new(1.0, 0.0, 1.0),
         Hit {
+            ladder: false,
             fraction: 0.001_f32.next_down(),
             outward: Vec3::NEG_X,
         },
@@ -64,6 +68,7 @@ fn exact_initial_contact_threshold_skips_the_direction_adjustment() {
     let above = tangent(
         Vec3::new(1.0, 0.0, 1.0),
         Hit {
+            ladder: false,
             fraction: 0.001_f32.next_up(),
             outward: Vec3::NEG_X,
         },
@@ -80,6 +85,7 @@ fn no_tangent_stops_and_a_positive_remainder_uses_its_own_minimum() {
         tangent(
             Vec3::X,
             Hit {
+                ladder: false,
                 fraction: 0.5,
                 outward: Vec3::NEG_X
             }
@@ -89,6 +95,7 @@ fn no_tangent_stops_and_a_positive_remainder_uses_its_own_minimum() {
     let result = tangent(
         Vec3::new(1.0, 0.0, 1.0),
         Hit {
+            ladder: false,
             fraction: 1.0,
             outward: Vec3::NEG_X,
         },
@@ -105,6 +112,7 @@ fn second_block_stops_without_a_third_cast_and_retry_starts_at_original_origin()
     let result = resolve(start, delta, |from, step| {
         calls.push((from, step));
         Ok(Some(Hit {
+            ladder: false,
             fraction: if calls.len() == 1 { 0.4 } else { 0.5 },
             outward: Vec3::NEG_X,
         }))
@@ -1073,4 +1081,68 @@ fn a_body_held_over_a_floor_gathers_no_speed_and_never_lands_on_it() {
     }
     assert!(feet.y > 1.5, "{feet}");
     assert!(controller.velocity().abs() < f32::EPSILON);
+}
+
+/// Ground at 0 with a shelf 2 over it, and a door over both that leaves the
+/// body no room on the shelf.
+fn shelf_under_a_door() -> CollisionWorld {
+    let shelf = plane_at(2.0, 10.0);
+    let mut world = body_world(plane_at(0.0, -20.0).into_iter().chain(shelf).collect());
+    let under = plane_at(8.0, -20.0).into_iter().map(|[a, b, c]| [a, c, b]);
+    let door = super::super::CollisionMesh::new(under.collect::<Vec<_>>()).unwrap();
+    world.set_door_obstacles(vec![(1, std::sync::Arc::new(door))]);
+    world
+}
+
+#[test]
+fn under_a_door_the_floor_is_the_one_at_the_feet() {
+    let world = shelf_under_a_door();
+    let floor = |y: f32| world.floor_with_room(Vec3::new(14.0, y, 0.0), 2.0).unwrap();
+    let step = |y: f32| {
+        world
+            .body_move(
+                Vec3::new(14.0, y, 0.0),
+                Vec3::X * 0.5,
+                6.0,
+                Support::Optional {
+                    climb: 100.0,
+                    drop: 0.0,
+                },
+                LiquidGuard::Lava,
+                false,
+            )
+            .unwrap_or_else(|_| panic!("dry fixture"))
+    };
+    for y in [0.002, 0.3] {
+        assert!(floor(y).unwrap() < 0.01, "{y}");
+        assert!(!step(y).refused, "{y}");
+    }
+    // The ground a body has left is none at its feet. It stays where it is.
+    assert!(floor(1.0).unwrap() > 1.9);
+    let held = step(1.0);
+    assert!(held.refused);
+    assert!((held.position - Vec3::new(14.0, 1.0, 0.0)).length() < 1e-6);
+}
+
+#[test]
+fn a_body_put_under_a_door_walks_on_over_the_floor_at_its_feet() {
+    use super::super::{AirborneController, MotionStep, PROVISIONAL_PHYSICS};
+    let world = shelf_under_a_door();
+    let mut controller = AirborneController::default();
+    let mut feet = Vec3::new(14.0, 0.002, 0.0);
+    for _ in 0..10 {
+        feet = controller.step_into_water(
+            &world,
+            feet,
+            PROVISIONAL_PHYSICS,
+            MotionStep {
+                horizontal: Vec3::X * 0.5,
+                jump: false,
+                seconds: 0.05,
+                height: 6.0,
+            },
+        );
+        assert!(feet.y < 0.01, "{feet}");
+    }
+    assert!(feet.x > 18.5, "{feet}");
 }

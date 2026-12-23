@@ -1,10 +1,13 @@
 //! Bounded body contact response, separate from floor and movement authority.
-use super::{CollisionWorld, HeadroomProbe, LavaContact, LiquidGuard, Support, SweepPurpose, Vec3};
+use super::{
+    CollisionWorld, HeadroomProbe, LavaContact, LiquidGuard, Obstacle, Support, SweepPurpose, Vec3,
+};
 
 #[derive(Clone, Copy)]
-struct Hit {
-    fraction: f32,
-    outward: Vec3,
+pub(super) struct Hit {
+    pub fraction: f32,
+    pub outward: Vec3,
+    pub ladder: bool,
 }
 
 fn unit(vector: Vec3) -> Option<Vec3> {
@@ -30,7 +33,7 @@ fn tangent(delta: Vec3, hit: Hit) -> Option<Vec3> {
     Some(adjusted * remaining)
 }
 
-fn reached(from: Vec3, delta: Vec3, fraction: f32) -> Vec3 {
+pub(super) fn reached(from: Vec3, delta: Vec3, fraction: f32) -> Vec3 {
     // EQGraphicsDX9.dll 0x1018f600-0x1018f6ca. This distance retreat is not
     // an expansion of the shape or a friction factor.
     let length = delta.length();
@@ -87,6 +90,8 @@ pub(super) struct ResolvedMove {
     pub floor: Option<f32>,
     pub refreshed: bool,
     pub refused: bool,
+    /// Whether the body met a ladder on its way.
+    pub ladder: bool,
 }
 
 /// The actual post-contact room refusal, before any floor-cache publication.
@@ -245,6 +250,7 @@ impl CollisionWorld {
             floor: None,
             refreshed: false,
             refused: true,
+            ladder: false,
         };
         let Some((body, room)) = self.body.coupled() else {
             return Ok(stopped);
@@ -256,7 +262,7 @@ impl CollisionWorld {
             };
             return view.body_move(feet, delta, height, support, liquids, guarded);
         }
-        let Some(candidate) = self.body_segment(feet, delta, height) else {
+        let Some((candidate, ladder)) = self.body_segment_on(feet, delta, height) else {
             return Ok(stopped);
         };
         let origin = candidate + Vec3::Y * body.origin_height();
@@ -316,6 +322,7 @@ impl CollisionWorld {
             // floor was queried. Never attach that cache to another position.
             refreshed: position == target,
             refused: false,
+            ladder,
         })
     }
 
@@ -324,20 +331,37 @@ impl CollisionWorld {
     /// Floor, headroom, liquid and session acceptance remain the caller's job.
     #[must_use]
     pub fn body_segment(&self, feet: Vec3, delta: Vec3, height: f32) -> Option<Vec3> {
+        self.body_segment_on(feet, delta, height)
+            .map(|(end, _)| end)
+    }
+
+    /// [`Self::body_segment`], and whether it met a ladder.
+    fn body_segment_on(&self, feet: Vec3, delta: Vec3, height: f32) -> Option<(Vec3, bool)> {
         self.body.sphere()?;
         if !height.is_finite() || height < 1.0 {
             return None;
         }
-        resolve(feet, delta, |from, step| {
-            self.sweep_for(from, step, height, SweepPurpose::Walking)
-                .map(|hit| {
-                    hit.map(|hit| Hit {
-                        fraction: hit.time_of_impact,
-                        outward: Vec3::from_array(hit.normal2.to_array()),
+        let ladder = std::cell::Cell::new(false);
+        let cast = |from, step| {
+            self.labelled_sweep_for(from, step, height, SweepPurpose::Walking)
+                .map(|met| {
+                    met.map(|(obstacle, hit)| {
+                        let touched = obstacle == Obstacle::Ladder;
+                        ladder.set(ladder.get() || touched);
+                        Hit {
+                            ladder: touched,
+                            fraction: hit.time_of_impact,
+                            outward: Vec3::from_array(hit.normal2.to_array()),
+                        }
                     })
                 })
                 .map_err(|_| ())
-        })
+        };
+        let end = resolve(feet, delta, cast)?;
+        if ladder.get() {
+            return Some((super::ladder::climb(feet, delta, cast)?, true));
+        }
+        Some((end, false))
     }
 
     /// Resolves one segment that stops at its first contact, with no retry
@@ -351,11 +375,11 @@ impl CollisionWorld {
     }
 
     /// The floor that the next step stands the body on: the one under its
-    /// origin raised by `lift`. Where something overhead leaves no room for the
-    /// rise to it, that is the floor at its feet, if there is one: the body
-    /// would jam between the two, and no step from there gets it out. Labelled
-    /// departure `no-jam-under-doors`: the program's ceiling probe skips doors
-    /// (eqgame.exe 0x42d123, 0x42cf5c), so by the read it rises into them.
+    /// origin raised by `lift`. Where a door leaves no room for the rise to
+    /// it, that is the floor at its feet, if there is one: the body would jam
+    /// between the two, and no step from there gets it out. Labelled departure
+    /// `no-jam-under-doors`: the program's ceiling probe skips doors (eqgame.exe
+    /// 0x42d123, 0x42cf5c), so by the read it rises into them.
     pub(super) fn floor_with_room(
         &self,
         feet: Vec3,
@@ -373,14 +397,21 @@ impl CollisionWorld {
         Ok(low.filter(|low| feet.y - low <= room.margin).or(floor))
     }
 
-    /// Whether something overhead keeps these feet from this floor over them.
+    /// Whether a door overhead, a lift or a hung platform with them, keeps
+    /// these feet from this floor over them. The zone's own ceilings are the
+    /// room check's: it lets the body rise past a stair that leans over it.
     fn jams(&self, feet: Vec3, floor: Option<f32>, margin: f32) -> bool {
         let rise = floor.map_or(0.0, |floor| floor - feet.y);
+        let up = Vec3::Y * rise;
         // The body is its sphere here, whatever height it has.
         rise > margin
             && self
-                .body_stop(feet, Vec3::Y * rise, 1.0)
-                .is_none_or(|end| end.y + margin < feet.y + rise)
+                .sweep_for(feet, up, 1.0, SweepPurpose::Doors)
+                .is_ok_and(|hit| {
+                    hit.is_some_and(|hit| {
+                        reached(feet, up, hit.time_of_impact).y + margin < feet.y + rise
+                    })
+                })
     }
 
     /// Feet raised to the floor under the body's origin where they are below

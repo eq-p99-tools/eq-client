@@ -470,8 +470,9 @@ pub struct DisplayControls {
     pub preview: Option<Preview>,
     /// A withdrawn preview must return to the current observed placement.
     pub restore_preview: bool,
-    /// A transported server chase frame retires the previous mouse-display basis.
-    pub server_chase_placed: bool,
+    /// A view turned with a relocated player retires the previous
+    /// mouse-display basis.
+    pub view_carried: bool,
     /// Accepted catch-up restores translation alone on interruption. Rotation
     /// keeps the existing playback and authority rules.
     pub restore_translation: bool,
@@ -1385,7 +1386,7 @@ impl Controls {
             },
             display: DisplayControls {
                 restore_preview,
-                server_chase_placed: self.display.server_chase_placed,
+                view_carried: self.display.view_carried,
                 restore_translation,
                 ..DisplayControls::default()
             },
@@ -3684,6 +3685,25 @@ pub fn stride_up(client: InstalledClient, world: &ClientWorld, body: &PlayerBody
         (true, false),
     );
     (physics.reach() - SPARE).max(0.0)
+}
+
+/// The ledges a route may lead the player's own body over: off those as deep as
+/// `down`, up what their stride takes ([`stride_up`]), and up ladders with the
+/// body that slides up one.
+#[must_use]
+pub fn ledges(
+    client: InstalledClient,
+    world: &ClientWorld,
+    body: &PlayerBody,
+    down: f32,
+) -> eq_client_core::movement::Ledges {
+    eq_client_core::movement::Ledges {
+        down,
+        up: stride_up(client, world, body),
+        ladders: client
+            .falls()
+            .is_some_and(|falls| falls.edge_lift.is_some()),
+    }
 }
 
 /// Says in the chat what a landing that hurt did, in the installed client's

@@ -45,7 +45,7 @@ be. The session takes a rise only by the walk's reach in 50 ms, so the client
 climbs the rest in the frames after (`VerticalPhysics::most_rise`). It is the
 same wherever a floor is that far up, a server's placement included.
 
-Kept departure: where something overhead leaves no room for that rise, the body
+Kept departure: where a door overhead leaves no room for that rise, the body
 would hang between the two. The program's ceiling probe skips doors (`0x42d123`,
 `0x42cf5c`), and its sweep doesn't, so by the read it takes such a step. [I]
 Nobody has tried it in the original. Ours came to rest there under the lift
@@ -53,6 +53,10 @@ platforms that a server hangs over Greater Faydark's orc tents, and neither the
 way on nor the way back had room. Such a floor doesn't lift the body: it goes on
 over the floor at its feet. Where there is none, the step is refused, as one
 without headroom is.
+
+Only doors count there, with lifts and platforms. The edge of one of the zone's
+upright walls over a stair is in the sphere's way up too, and the program's
+ceiling probe finds no ceiling in it: the body rises past it.
 
 A zone file gives the space inside its solids no region. A step up a stair cuts
 through the corner of the tread, so a point in no region says nothing against
@@ -118,9 +122,9 @@ stored position left by completed motion, not a projected endpoint. The
 executable instruction bytes were checked independently of the decompile.
 
 The client owns these completed frames separately from local admission. It
-shows each collision-resolved step immediately, publishes the previous
-completed state before advancing the next input, and never replays an admitted
-prefix. Local refusal or server placement retires prediction. A refusal keeps
+shows each collision-resolved step immediately, tells the session of it as soon
+as it is over, so that no frame, however long, is too old by the time it is
+told, and never replays an admitted prefix. Local refusal or server placement retires prediction. A refusal keeps
 the existing mouse heading; a genuine placement retains its existing reset
 semantics. A handback to an owner that starts from the session's place waits
 for a genuinely admitted prefix rather than rewinding accepted movement or
@@ -283,18 +287,22 @@ the Titanium walking rule has not been read for those programs. A local
 ride remains the before-merge visual check; the first public-server ferry
 check requires attended validation.
 
-## 6.676 — chase orbit after server placement
+## 6.676 — the view after a move within the zone
 
 [R] Titanium's trailing view uses the actor's current heading on each update
 (`eqgame.exe` `0x56fea2`–`0x56ff0e`). The same-zone placement route writes
 the received heading, but this does not establish a universal reset of native
 user-view offsets.
 
-[I] On server-set facing the port carries its perspective chase orbit relative
-to the last rendered actor facing, preserving deliberate orbit, pitch and zoom.
-The stored return-to-chase orbit follows while detached; the detached world
-transform stays put. First-person, orthographic and custom projection policies,
-local movement receipts, local pad placement and zone-entry behavior are unchanged.
+[I] Whatever moves the player within the zone and sets their facing, a server
+placement, a local pad or the return to the safe point, turns the view with
+them in one place. First person looks the way they now face, also after an
+earlier look aside. A perspective chase orbit is carried relative to the last
+rendered actor facing, preserving deliberate orbit, pitch and zoom. The stored
+return-to-chase orbit follows while detached; the detached world transform
+stays put. A pad's completion settles only the height and turns no view.
+Orthographic and custom projection policies, local movement receipts and
+zone-entry behavior are unchanged.
 
 ## 6.657 — jump arc at the assumed frame rate
 
@@ -374,6 +382,45 @@ matches the original; no new jump or fall-height adjustment is implied.
 Difference: the client's current Titanium door classification keeps their
 walls. This remains a separate gap; the carrier filter does not change
 doors or lifts.
+
+## Ladders
+
+**[R]** An object whose model's name starts with `LADDER` is a ladder
+(`eqgame.exe` 0x479295). It blocks like any solid. Its touch marks the step
+(0x42cdb1), the next step that moves clears the mark (0x48af62), and a marked
+body gets no gravity and keeps 0.625 of its speed (0x4bfe0f, 0x4c032c). Nothing
+else lifts it: a walk into a ladder that leans away slides up its face, so a run
+climbs by the sine of the lean, and a body whose keys are let go hangs there.
+One that backs off falls, and so does every way down.
+
+The program slides once in a step, off the first face it meets, which stops a
+body at a rung, between two rails, or between a rail and the wall of a shaft.
+In the original the second ladder of Ak'Anon is not climbed, and the program
+hung for some 20 seconds there. **Ours**, and the same for every ladder:
+
+- its collision is the least solid without gaps around it (`smooth_ladder`);
+- a push into it, up to 45 degrees askew, leads straight up it, with no drift to
+  the side, and on past it where the way up is shut, by a ceiling or the top's
+  floor;
+- the step then goes on along the walls it meets, over six faces at the most, so
+  a step on a ladder has a fixed bound of work;
+- a ladder is no ceiling over the body on it;
+- a fall that starts on a ladder starts there: harm counts from where it held
+  the body, and one that only brushes a ladder counts from where it began. That
+  is the counted height, which decides the harm for RoF2 alone: Titanium's and
+  the Mac client's go by the landing speed, which a ladder brakes as read above.
+
+Our own ground frames keep the mark too. Without it a walking pace, whose rise
+in one frame is less than the fall in it, never leaves the floor.
+
+A routed walk on a ladder ducks only where it stands still under a ceiling and a
+ducked step goes higher, as at the top of both ladders in Ak'Anon: a standing
+Human needs a little over 8.0 units there, and the halls are 8.0 and 7.97 high.
+The map tries every way off a ladder at a walk's stride and with the program's
+falling speed, and keeps for each size of walker one that ends where it has
+room: in Permafrost the nearest landing has room for the short alone. A walk
+that stalls is planned again for the walker's own body, which may be wider than
+the one the map was built for.
 
 ## Walls with one side
 
