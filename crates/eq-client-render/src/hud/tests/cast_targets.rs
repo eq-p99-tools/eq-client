@@ -107,11 +107,12 @@ fn a_spell_the_table_lacks_names_no_one_with_nothing_targeted() {
 }
 
 #[test]
-fn a_pets_spell_goes_to_the_pet_and_leaves_the_target_alone() {
+fn a_pets_spell_leaves_the_pet_targeted_and_without_one_no_one() {
+    use eq_client_core::targets::TargetCommand;
     const PET: u16 = 41;
     let heal = spells(&[(98, "14")]);
-    // Whom a cast names, and the target it leaves chosen.
-    let after = |owner| {
+    // The target a press leaves chosen, and whether it moved untold.
+    let after = |owner, intent: fn(PressedGem) -> GemIntent| {
         let mut online = admitted();
         testing::spawns(
             &mut online,
@@ -120,7 +121,11 @@ fn a_pets_spell_goes_to_the_pet_and_leaves_the_target_alone() {
         online.select_target(Some(FOE));
         let (tx, rx) = std::sync::mpsc::sync_channel(4);
         press_gem(
-            GemIntent::Cast(0),
+            intent(PressedGem {
+                gem: 0,
+                spell: 73,
+                target: Some(FOE),
+            }),
             (
                 &mut ChatState::default(),
                 &mut online,
@@ -134,20 +139,21 @@ fn a_pets_spell_goes_to_the_pet_and_leaves_the_target_alone() {
             (&crate::keys::KeyMap::default(), None),
             std::time::Instant::now(),
         );
-        let named: Vec<_> = rx
-            .try_iter()
-            .map(|command| match command {
-                ClientCommand::Casting(Stamped {
-                    command: CastCommand::Spell { target_id, .. },
-                    ..
-                }) => target_id,
-                other => panic!("the server is told no target: {other:?}"),
-            })
-            .collect();
-        (named, online.world().target().selected)
+        let untold = rx.try_iter().find_map(|command| match command {
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::SelectUntold { spawn_id, .. },
+                ..
+            }) => Some(spawn_id),
+            ClientCommand::Target(told) => panic!("the server is told: {told:?}"),
+            _ => None,
+        });
+        (online.world().target().selected, untold)
     };
-    assert_eq!(after(12), (vec![PET], Some(FOE)));
-    assert_eq!(after(0), (vec![], Some(FOE)));
+    assert_eq!(after(12, cast), (Some(PET), Some(Some(PET))));
+    assert_eq!(after(0, cast), (None, Some(None)));
+    // Forgetting the gem casts nothing, so the target stays.
+    let forget = |song: PressedGem| GemIntent::Forget(song.gem);
+    assert_eq!(after(12, forget), (Some(FOE), None));
 }
 
 #[test]
@@ -220,4 +226,68 @@ fn a_sitting_player_stands_even_where_the_cast_is_refused_for_its_target() {
         }))
     ));
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_gem_pressed_by_hand_while_a_song_is_sung_goes_out_whatever_its_target() {
+    // Such a press only stops the song (0x4ecb56), so the target of its own
+    // song refuses nothing. A press that follows a stop of its own casts,
+    // and is refused where its song lacks a target.
+    let names = spells(&[(98, "5")]);
+    let ours = messages::Messages::default();
+    let singing = |intent: fn(PressedGem) -> GemIntent| {
+        let mut online = admitted();
+        testing::spawns(&mut online, vec![testing::pet(FOE, 0)]);
+        online.select_target(Some(FOE));
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut chat = ChatState::default();
+        let mut press = |online: &mut OnlineState, intent: GemIntent| {
+            press_gem(
+                intent,
+                (&mut chat, online, &Outbox::new(Some(tx.clone()))),
+                (&names, &ours, &crate::ViewerSettings::default()),
+                (&crate::keys::KeyMap::default(), None),
+                std::time::Instant::now(),
+            )
+        };
+        assert!(press(&mut online, GemIntent::Cast(0)));
+        testing::news(
+            &mut online,
+            [WorldEvent::CastAnswer(Admitted {
+                session_id: 7,
+                event: CastAnswer::Singing { spell_id: Some(73) },
+            })],
+        );
+        assert!(online.world().casting().gem_stops_song());
+        online.select_target(None);
+        let song = PressedGem {
+            gem: 0,
+            spell: 73,
+            target: None,
+        };
+        let sent = press(&mut online, intent(song));
+        let targets: Vec<_> = rx
+            .try_iter()
+            .filter_map(|command| match command {
+                ClientCommand::Casting(Stamped {
+                    command: CastCommand::Spell { target_id, .. },
+                    ..
+                }) => Some(target_id),
+                _ => None,
+            })
+            .collect();
+        (sent, targets, chat.newest())
+    };
+    let (sent, targets, said) = singing(cast);
+    assert!(sent, "{said}");
+    assert_eq!(targets, [FOE, 0]);
+    assert!(!said.contains("needs a target"), "{said}");
+    // A melody's step, and a song sung again after an item broke it off.
+    let step: fn(PressedGem) -> GemIntent = |song| GemIntent::Step(song.gem);
+    for after_a_stop in [step, GemIntent::Again] {
+        let (sent, targets, said) = singing(after_a_stop);
+        assert!(!sent);
+        assert_eq!(targets, [FOE]);
+        assert!(said.contains("That spell needs a target."), "{said}");
+    }
 }

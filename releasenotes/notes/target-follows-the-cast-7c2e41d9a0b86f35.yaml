@@ -1,0 +1,2 @@
+fixes:
+  - A spell for your pet now leaves the pet targeted, and a clicked potion leaves you targeted, as in the original. An attack under way goes on.

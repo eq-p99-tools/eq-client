@@ -193,7 +193,10 @@ impl Groups {
             }
             // An invitation needs an identity; an accepted member's preceding
             // join already supplies its update.
-            GroupUpdate::Invited { id: None, .. } | GroupUpdate::Accepted { .. } => None,
+            // The health of a target's target is not shown by rank yet.
+            GroupUpdate::Invited { id: None, .. }
+            | GroupUpdate::Accepted { .. }
+            | GroupUpdate::TargetsTargetRank { .. } => None,
             GroupUpdate::Declined { member, .. } => Some(GroupNotice::Declined(member.clone())),
             GroupUpdate::Formed { leader } => {
                 self.group.get_or_insert_with(Group::default).leader =

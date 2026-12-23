@@ -346,7 +346,9 @@ impl Raids {
                 }
                 None
             }
-            RaidUpdate::FindPcRank { .. }
+            // The health of a target's target is not shown by rank yet.
+            RaidUpdate::TargetsTargetRank { .. }
+            | RaidUpdate::FindPcRank { .. }
             | RaidUpdate::Leadership { .. }
             | RaidUpdate::Delegation(_)
             | RaidUpdate::LootType { .. }
