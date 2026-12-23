@@ -422,3 +422,46 @@ fn a_swimmer_who_lands_on_something_past_the_bank_does_not_run_on_and_on() {
     };
     assert!(next.x <= goal.x, "runs on to {next}");
 }
+
+/// The longest way in one go with the head under, from a place on or over a
+/// lake's sloping bed to its bank. The bed is 500 long and 60 deep, and the
+/// place this part of the way up it and this far over it.
+fn longest_under(pace: (f32, f32), part: f32, lift: f32) -> f32 {
+    let (long, deep) = (500.0, 60.0);
+    let ground = basin(&[
+        (-640.0, 3.0),
+        (-600.0, 3.0),
+        (-599.9, -deep),
+        (-long, -deep),
+        (0.0, 3.0),
+        (40.0, 3.0),
+    ]);
+    let start = Vec3::new(-long * (1.0 - part), part * (deep + 3.0) - deep + lift, 2.0);
+    let goal = Vec3::new(30.0, 3.0, 0.0);
+    let path = swim_in(&ground, RimPool(600.0), pace, (start, goal));
+    let mut most = 0.0_f32;
+    let mut under = 0.0;
+    for step in path.windows(2) {
+        under = if step[1].y + HEIGHT < 0.0 {
+            under + step[0].distance(step[1])
+        } else {
+            0.0
+        };
+        most = most.max(under);
+    }
+    most
+}
+
+#[test]
+fn a_swimmer_who_touches_a_lake_bed_comes_up_for_air_and_does_not_walk_it() {
+    // 230 when the bed counted as ashore.
+    let under = longest_under(FAST, 0.4, 0.1);
+    assert!(under < 60.0, "{under} with the head under");
+}
+
+#[test]
+fn a_slow_swimmer_comes_up_at_the_near_place_and_not_at_a_far_one_in_line() {
+    // 185 when any place in line was passed.
+    let under = longest_under(SLOW, 0.0, 0.1);
+    assert!(under < 100.0, "{under} with the head under");
+}

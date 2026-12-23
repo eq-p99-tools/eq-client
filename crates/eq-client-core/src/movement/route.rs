@@ -1423,6 +1423,10 @@ impl Route {
     /// to come up for air, unless they have it or are as high as counts for
     /// being there.
     fn swum_by(&self, world: &CollisionWorld, feet: Vec3, waypoint: Vec3) -> bool {
+        // A place in line is left for the next one only from here on. Both
+        // may be where they come up, and toward a far one they rise, or stay
+        // up, too gently.
+        const NEAR: f32 = 2.0 * STRIDE_PROBE;
         let (Some(&next), Some(Some(Passage::Swim))) =
             (self.waypoints.get(1), self.crossings.get(1))
         else {
@@ -1432,7 +1436,8 @@ impl Route {
         let air = !under(feet) || under(waypoint) || waypoint.y - feet.y <= FINAL_REACH;
         let on = (next - feet).normalize_or_zero();
         let along = (waypoint - feet).dot(on).clamp(0.0, feet.distance(next));
-        let in_line = waypoint.distance(feet + on * along) <= FINAL_REACH;
+        let in_line =
+            feet.distance(waypoint) <= NEAR && waypoint.distance(feet + on * along) <= FINAL_REACH;
         (in_line || air && feet.distance(next) <= waypoint.distance(next) + STRIDE_PROBE)
             && world.swims_straight(feet, next, self.height)
     }
@@ -1441,7 +1446,8 @@ impl Route {
     /// dry place farther on: to the bank they were to climb out at, or to the
     /// first place after it, or once they are past the bank to the second. The
     /// water and the hop carry them past what lies before that, and they don't
-    /// turn back for it.
+    /// turn back for it. Not on the bed of a lake, which may well lead there on
+    /// foot but far from any air.
     fn ashore(&self, world: &CollisionWorld, feet: Vec3) -> bool {
         let swims = |passage: &&Option<Passage>| **passage == Some(Passage::Swim);
         let wet = self.crossings.iter().take_while(swims).count();
@@ -1454,6 +1460,7 @@ impl Route {
         };
         let plain = |at: usize| self.crossings.get(at) == Some(&None);
         world.support(feet).is_some()
+            && !world.in_swimmable_water(feet, self.height)
             && (plain(wet.max(1)) && holds(wet.max(1)) || wet > 1 && holds(wet - 1))
     }
 
