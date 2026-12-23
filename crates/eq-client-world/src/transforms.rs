@@ -16,7 +16,7 @@ use bevy::{
     },
 };
 
-/// Puts [`propagate`] in the place of Bevy's system.
+/// Puts the client's own system in the place of Bevy's.
 ///
 /// # Errors
 ///
