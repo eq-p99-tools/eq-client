@@ -1,6 +1,7 @@
 //! Target selection never moves, attacks, casts, or sends chat.
 mod aim_points;
 mod door_click;
+mod health;
 mod help;
 mod keyboard;
 pub(super) mod marker;

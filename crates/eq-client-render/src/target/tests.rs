@@ -5328,3 +5328,142 @@ fn fallback_self_target_reserve_does_not_leak_across_identity_counts_or_death() 
     check_target_hp(&app, bar, 0.0, theme::HP);
     assert!(sent.try_recv().is_err());
 }
+
+fn health_button(app: &mut App, member: Option<u8>) -> Entity {
+    app.world_mut()
+        .spawn((health::Health(member), Interaction::None))
+        .id()
+}
+
+fn health_edge(app: &mut App, control: Entity, button: MouseButton, state: Interaction) {
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    if state == Interaction::Pressed {
+        mouse.press(button);
+    } else {
+        mouse.release(button);
+    }
+    *app.world_mut().get_mut::<Interaction>(control).unwrap() = state;
+    app.update();
+}
+
+fn health_app(carried: bool) -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
+    let (mut app, receiver) = if carried {
+        drop_scene(eq_client_core::options::NoSafeDrop::Ask)
+    } else {
+        let (app, receiver, ..) = target_app();
+        (app, receiver)
+    };
+    app.init_resource::<crate::clicks::LeftButton>()
+        .add_systems(PreUpdate, crate::clicks::track);
+    {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        target_key_actor(&mut online, 9, "First", SpawnKind::Player, 21.0, None);
+        target_key_actor(&mut online, 12, "Group Pet", SpawnKind::Npc, 22.0, Some(9));
+        target_key_actor(&mut online, 13, "Own Pet", SpawnKind::Npc, 5.0, Some(7));
+        crate::online::testing::news(
+            &mut online,
+            ["FIRST", "Away"].map(|member| {
+                eq_client_core::WorldEvent::Group(eq_client_core::group::GroupUpdate::Joined {
+                    member: member.into(),
+                })
+            }),
+        );
+    }
+    (app, receiver)
+}
+
+#[test]
+fn health_clicks_select_once_on_release_and_leave_the_cursor_alone() {
+    use eq_client_core::inventory::InventorySlot;
+    for carried in [false, true] {
+        let (mut app, commands) = health_app(carried);
+        let member = health_button(&mut app, Some(0));
+        let away = health_button(&mut app, Some(1));
+        let empty = health_button(&mut app, Some(2));
+        let own = health_button(&mut app, None);
+        let cursor = |app: &App| {
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .inventory()
+                .items()
+                .get(&InventorySlot::CURSOR)
+                .cloned()
+        };
+        let original = cursor(&app);
+        assert_eq!(original.is_some(), carried);
+        for (control, expected, sent) in [
+            (member, Some(9), true),
+            (member, Some(9), false),
+            (empty, Some(9), false),
+            (own, Some(7), true),
+            (own, Some(7), false),
+            (away, None, true),
+        ] {
+            health_edge(&mut app, control, MouseButton::Left, Interaction::Pressed);
+            assert!(commands.try_recv().is_err());
+            health_edge(&mut app, control, MouseButton::Left, Interaction::Hovered);
+            if sent {
+                assert!(matches!(
+                    commands.try_recv(),
+                    Ok(ClientCommand::Target(Stamped {
+                        command: TargetCommand::Select {spawn_id, ..}, ..
+                    })) if spawn_id == expected
+                ));
+            }
+            assert_eq!(
+                app.world()
+                    .resource::<OnlineState>()
+                    .world()
+                    .target()
+                    .selected,
+                expected
+            );
+            assert_eq!(cursor(&app), original);
+            assert!(!app.world().resource::<crate::confirm::Asked>().busy());
+            assert!(commands.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn health_clicks_ignore_right_release_misses_and_a_replaced_member() {
+    use eq_client_core::{WorldEvent, group::GroupUpdate};
+    for carried in [false, true] {
+        let (mut app, commands) = health_app(carried);
+        let member = health_button(&mut app, Some(0));
+        let own = health_button(&mut app, None);
+        for control in [own, member] {
+            health_edge(&mut app, control, MouseButton::Right, Interaction::Pressed);
+            health_edge(&mut app, control, MouseButton::Right, Interaction::Hovered);
+            health_edge(&mut app, control, MouseButton::Left, Interaction::Pressed);
+            health_edge(&mut app, control, MouseButton::Left, Interaction::None);
+            assert!(commands.try_recv().is_err());
+        }
+        health_edge(&mut app, member, MouseButton::Left, Interaction::Pressed);
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            target_key_actor(&mut online, 10, "Next", SpawnKind::Player, 20.0, None);
+            crate::online::testing::news(
+                &mut online,
+                [WorldEvent::Group(GroupUpdate::Members {
+                    leader: "Next".into(),
+                    members: vec!["Next".into()],
+                })],
+            );
+        }
+        health_edge(&mut app, member, MouseButton::Left, Interaction::Hovered);
+        assert!(commands.try_recv().is_err());
+        health_edge(&mut app, member, MouseButton::Left, Interaction::Pressed);
+        health_edge(&mut app, member, MouseButton::Left, Interaction::Hovered);
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .target()
+                .selected,
+            Some(10)
+        );
+    }
+}
