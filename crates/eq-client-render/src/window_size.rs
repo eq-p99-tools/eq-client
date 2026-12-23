@@ -93,6 +93,17 @@ struct Saved {
 }
 
 impl Saved {
+    fn normal(window: &Window) -> Self {
+        Self {
+            size: window.resolution.physical_size(),
+            corner: match window.position {
+                WindowPosition::At(position) => Some(position),
+                _ => None,
+            },
+            maximized: false,
+        }
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let text = text.trim_end();
         let normal = text.strip_suffix(" maximized");
@@ -204,21 +215,14 @@ impl Geometry {
         monitors: &Query<&Monitor>,
         now: std::time::Instant,
     ) {
-        let size = window.resolution.physical_size();
-        if window.mode != WindowMode::Windowed || size.min_element() == 0 {
+        if window.mode != WindowMode::Windowed
+            || window.resolution.physical_size().min_element() == 0
+        {
             return;
         }
-        let corner = match window.position {
-            WindowPosition::At(position) => Some(position),
-            _ => None,
-        };
         let current = match desktop {
             Desktop::Suspended => return,
-            Desktop::Normal => Saved {
-                size,
-                corner,
-                maximized: false,
-            },
+            Desktop::Normal => Saved::normal(window),
             Desktop::Maximized => {
                 let Some(normal) = self.last else { return };
                 Saved {
@@ -232,13 +236,13 @@ impl Geometry {
         }
         // A minimized window can move completely off the desktop before its
         // zero-size notification arrives. Do not replace the last usable pair.
-        if let Some(origin) = corner
-            && matches!(desktop, Desktop::Normal)
+        if let Some(origin) = current.corner
+            && !current.maximized
             && !monitors.is_empty()
             && !monitors.iter().any(|monitor| {
                 let offset = origin.as_i64vec2() - monitor.physical_position.as_i64vec2();
                 offset.cmplt(monitor.physical_size().as_i64vec2()).all()
-                    && offset.cmpgt(-size.as_i64vec2()).all()
+                    && offset.cmpgt(-current.size.as_i64vec2()).all()
             })
         {
             return;
@@ -269,6 +273,7 @@ fn settle(
     monitors: Query<&Monitor>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut bounds: Bounds,
+    mut geometry: Option<ResMut<Geometry>>,
 ) {
     for created in created.read() {
         if let Ok(mut window) = windows.get_mut(created.window) {
@@ -283,6 +288,11 @@ fn settle(
             if let Asked::Saved(saved) = *asked
                 && saved.maximized
             {
+                // The first desktop report can already be maximized. Retain
+                // the normal placement admitted above, even in that case.
+                if let Some(geometry) = geometry.as_deref_mut() {
+                    geometry.last = Some(Saved::normal(&window));
+                }
                 window.set_maximized(true);
             }
         }
