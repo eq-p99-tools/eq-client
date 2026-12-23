@@ -46,15 +46,20 @@ fn bar(low: Vec3, high: Vec3, half: Vec3) -> Triangles {
 /// that leans toward +x by this angle and ends a little over the floor at
 /// [`TOP`], which begins there. With `shaft`, walls stand close at its sides.
 pub(crate) fn scene(degrees: f32, shaft: bool) -> (Triangles, CollisionWorld) {
-    scene_under(degrees, shaft, None)
+    scene_under(degrees, shaft, None, 0.5)
 }
 
 /// The same under a ceiling this far over the higher floor, which the ladder
-/// goes up to.
-fn scene_under(degrees: f32, shaft: bool, room: Option<f32>) -> (Triangles, CollisionWorld) {
+/// goes up to, and that floor this far behind the ladder.
+fn scene_under(
+    degrees: f32,
+    shaft: bool,
+    room: Option<f32>,
+    gap: f32,
+) -> (Triangles, CollisionWorld) {
     let lean = degrees.to_radians().tan();
     let at = |y: f32, z: f32| Vec3::new(FOOT + y * lean, y, z);
-    let brink = FOOT + TOP * lean + 0.5;
+    let brink = FOOT + TOP * lean + gap;
     let level = |y: f32, from: f32| {
         face(
             Vec3::new(from, y, -30.0),
@@ -256,7 +261,7 @@ fn a_walk_along_a_route_gets_off_a_ladder_into_a_hall_too_low_to_stand_in() {
     // the hall's floor, on the ladder.
     for room in [6.4, 6.0] {
         for turn in [30.0, -30.0] {
-            let (_, world) = scene_under(5.0, false, Some(room));
+            let (_, world) = scene_under(5.0, false, Some(room), 0.5);
             let mut bench = climber(&world, 0.0);
             bench.script.walk = ScriptWalk::Routed;
             bench.hold(&[Act::Forward]);
@@ -284,4 +289,9 @@ fn a_routed_walk_goes_up_a_ladder_that_the_map_knows() {
     // One that leans over who comes to it leads nobody up.
     let (ground, world) = scene(-7.0, false);
     routed(world.clone(), mapped(&ground, &world), low, high).unwrap_err();
+    // One with a gap behind it that takes a slower fall isn't even tried: the
+    // walk ends as near as the floor goes.
+    let (ground, world) = scene_under(7.0, false, None, 3.5);
+    let told = routed(world.clone(), mapped(&ground, &world), low, high).unwrap_err();
+    assert!(told.starts_with("Arrived"), "{told}");
 }

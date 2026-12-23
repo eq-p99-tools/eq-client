@@ -15,8 +15,8 @@ use crate::movement::path::{
     CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, climb, drop, walk,
 };
 use crate::movement::{
-    CollisionWorld, Fallback, GridNavigator, LiftLink, MAX_GROUNDED_STEP, Navigator, Passage,
-    PathProgress, PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
+    CollisionWorld, Fallback, GridNavigator, LiftEnd, LiftLink, MAX_GROUNDED_STEP, Navigator,
+    Passage, PathProgress, PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
 };
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
@@ -838,6 +838,29 @@ impl MeshSearch {
         true
     }
 
+    /// The ride of a lift to its stop `end`, which the walker leaves at `to`.
+    fn rides(&mut self, from: Vec3, to: Vec3, end: LiftEnd) -> Checked {
+        // As for a pad: the last leg ended where the walker waits.
+        let ride = self
+            .request
+            .lifts
+            .rides()
+            .filter(|ride| ride.to() == end && ride.leave == to)
+            .min_by(|a, b| {
+                let near = |ride: &LiftLink| ride.wait.distance_squared(from);
+                near(a).total_cmp(&near(b))
+            });
+        let Some(ride) = ride.copied() else {
+            return Checked::Repair(self.repair(from, to));
+        };
+        self.walked
+            .push(ride.board, Some(Passage::Board(ride.from)));
+        self.walked.push(ride.arrive, Some(Passage::Ride(end)));
+        self.walked.push(ride.edge, Some(Passage::Alight(end)));
+        self.walked.push(ride.leave, Some(Passage::Alight(end)));
+        Checked::Stood
+    }
+
     /// Checks the next leg, from where the last one ended: a long leg is
     /// first cut into pieces, and a leg or piece the edge tests refuse
     /// starts a repair.
@@ -853,25 +876,7 @@ impl MeshSearch {
             return Checked::Stood;
         }
         if let Some(Passage::Ride(end)) = leg.passage {
-            // As for a pad. The last leg ended where the walker waits.
-            let ride = self
-                .request
-                .lifts
-                .rides()
-                .filter(|ride| ride.to() == end && ride.leave == leg.to)
-                .min_by(|a, b| {
-                    let near = |ride: &LiftLink| ride.wait.distance_squared(from);
-                    near(a).total_cmp(&near(b))
-                });
-            let Some(ride) = ride.copied() else {
-                return Checked::Repair(self.repair(from, leg.to));
-            };
-            self.walked
-                .push(ride.board, Some(Passage::Board(ride.from)));
-            self.walked.push(ride.arrive, leg.passage);
-            self.walked.push(ride.edge, Some(Passage::Alight(end)));
-            self.walked.push(ride.leave, Some(Passage::Alight(end)));
-            return Checked::Stood;
+            return self.rides(from, leg.to, end);
         }
         if leg.passage == Some(Passage::Climb) {
             return if self.strides_up(world, from, leg.to) {

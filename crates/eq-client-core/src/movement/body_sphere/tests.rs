@@ -189,10 +189,15 @@ fn a_sphere_that_touches_a_face_at_the_start_is_told_that_face_s_own_way_out() {
 fn a_step_off_an_edge_that_the_sphere_touches_is_not_held_there() {
     // A block whose edge runs along z, and a sphere that touches it from above
     // and before it, to the last bit, more or less.
-    let [a, b] = [-30.0, 30.0].map(|z| Vec3::new(10.0, 8.0, z).to_array());
-    let [c, d] = [30.0, -30.0].map(|z| [40.0, 8.0, z]);
-    let [e, f] = [30.0, -30.0].map(|z| [10.0, -20.0, z]);
-    let block = [[a, b, c], [a, c, d], [b, a, f], [b, f, e]];
+    let at = |x: f32, y: f32, z: f32| [x, y, z];
+    let [near, far] =
+        [-30.0, 30.0].map(|z| [at(10.0, 8.0, z), at(40.0, 8.0, z), at(10.0, -20.0, z)]);
+    let block = [
+        [near[0], far[0], far[1]],
+        [near[0], far[1], near[1]],
+        [far[0], near[0], near[2]],
+        [far[0], near[2], far[2]],
+    ];
     let world = CollisionWorld::new(block)
         .unwrap()
         .with_body_sphere(BodySphere::new(2.0, 3.0, 2.0));

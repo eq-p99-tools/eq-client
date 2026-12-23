@@ -250,6 +250,37 @@ fn seated(reads: &InputReads) -> bool {
         == Some(eq_client_core::PostureState::Sitting)
 }
 
+/// Whether a walk along a route that comes from `feet` to `landing` gets on
+/// ducked. What hangs lower than the body itself stops it before its headroom
+/// is asked. A route knows that the way goes on there, and ducks where that gets
+/// the walker further by most of a step `across`, or up a ladder from under what
+/// stopped it there. One that falls has no way to go on along.
+fn ducks_on(
+    world: &eq_client_core::movement::CollisionWorld,
+    height: f32,
+    body: Option<&eq_client_core::movement::AirborneController>,
+    [feet, landing, across]: [Vec3; 3],
+    ducked: impl FnOnce() -> Option<Vec3>,
+) -> bool {
+    /// The least share of a push that is a step: the steepest ladder that
+    /// slides anybody up makes this much of it.
+    const STILL: f32 = 0.01;
+    const UP: f32 = 0.1;
+    if body.is_some_and(|body| body.peak().is_some()) {
+        return false;
+    }
+    if body.is_some_and(eq_client_core::movement::AirborneController::on_ladder) {
+        let still = STILL * across.length();
+        return landing.distance(feet) < still
+            && ducked().is_some_and(|ducked| ducked.y > still)
+            && world
+                .body_segment(feet, Vec3::Y * UP, height)
+                .is_some_and(|end| end.y - feet.y < UP / 2.0);
+    }
+    let gained = (landing - feet).dot(across) + across.length_squared() / 2.0;
+    gained < across.length_squared() && ducked().is_some_and(|ducked| ducked.dot(across) > gained)
+}
+
 /// Arms the auto-duck where a step under a low ceiling was refused or
 /// would not pass, and keeps the standing rate for it.
 fn duck(
@@ -285,7 +316,7 @@ fn duck(
         jump_posture,
         ..
     } = *launched;
-    let previous_airborne = &launched.previous_airborne;
+    let airborne = launched.previous_airborne.as_ref();
     let world = launched.world(before.placed);
     let InputReads {
         online,
@@ -305,9 +336,6 @@ fn duck(
         *auto_stand
     };
     let ducking = posture == Some(eq_client_core::PostureState::Ducking);
-    /// The least share of a push that is a step: the steepest ladder that
-    /// slides anybody up makes this much of it.
-    const STILL: f32 = 0.01;
     let across = delta.with_y(0.0);
     let ducked_step = || {
         headroom::ducked_step(
@@ -318,44 +346,20 @@ fn duck(
             feet,
             delta,
             span,
-            previous_airborne.as_ref(),
+            airborne,
             *mounted,
         )
     };
-    // What hangs lower than the body itself stops it before its headroom is
-    // asked. A walk along a route knows that the way goes on there, and ducks
-    // where that gets it further by most of a step, or up a ladder from
-    // under what stopped it there. One that falls has no way to go on along.
-    let falls = previous_airborne
-        .as_ref()
-        .is_some_and(|body| body.peak().is_some());
-    let climbs = previous_airborne
-        .as_ref()
-        .is_some_and(|body| body.on_ladder());
-    let under_ceiling = || {
-        const UP: f32 = 0.1;
-        let up = world.body_segment(feet, Vec3::Y * UP, body.height);
-        up.is_some_and(|end| end.y - feet.y < UP / 2.0)
-    };
-    let gained = (landing - feet).dot(across) + across.length_squared() / 2.0;
+    let step = [feet, landing, across];
     let hung = || {
         reads.keys.script_routing()
             && refused.is_none()
             && !swimming
             && shore.is_none()
             && !jumped
-            && !falls
             && !ducking
             && across != Vec3::ZERO
-            && gained < across.length_squared()
-            && ducked_step().is_some_and(|ducked| {
-                if climbs {
-                    let still = STILL * across.length();
-                    landing.distance(feet) < still && ducked.y > still && under_ceiling()
-                } else {
-                    ducked.dot(across) > gained
-                }
-            })
+            && ducks_on(world, body.height, airborne, step, ducked_step)
     };
     if frame::arms_auto_duck(
         frame::AutoDuckFacts {
