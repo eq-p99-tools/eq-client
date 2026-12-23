@@ -138,6 +138,11 @@ pub enum Fix {
     /// movement ends it. The original client has nothing like it (Adam's
     /// request of 12-22).
     WalkFromMap,
+    /// Walks a route the shortest way the body allows, for a player who is
+    /// chased: each new way is faced at once, and corners are run round
+    /// without stopping to turn. Every walk that follows a route takes it,
+    /// from the map or in a script. Adam's request (12-23).
+    EfficientPathing,
     /// Draws received positive damage above known targets without changing chat.
     FloatingCombatText,
     /// Reads the spellbook without automatically sitting.
@@ -258,6 +263,7 @@ impl Fix {
         Self::MeleePositioning,
         Self::WalkThroughObjects,
         Self::WalkFromMap,
+        Self::EfficientPathing,
         Self::FloatingCombatText,
         Self::ReadWhileStanding,
         Self::MemorizeWhileStanding,
@@ -318,6 +324,7 @@ impl Fix {
             Self::AutoLoot => "auto_loot",
             Self::WalkThroughObjects => "walk_through_objects",
             Self::WalkFromMap => "walk_from_map",
+            Self::EfficientPathing => "efficient_pathing",
             Self::MeleePositioning => "melee_positioning",
             Self::FloatingCombatText => "floating_combat_text",
             Self::ReadWhileStanding => "read_while_standing",
@@ -380,6 +387,7 @@ impl Fix {
             Self::AutoLoot => "Loot Corpses Automatically",
             Self::WalkThroughObjects => "Walk Through Objects and Doors",
             Self::WalkFromMap => "Walk From the Map",
+            Self::EfficientPathing => "Efficient Pathing",
             Self::MeleePositioning => "Stay in Melee Range",
             Self::FloatingCombatText => "Floating Combat Text",
             Self::ReadWhileStanding => "Read the Spellbook Standing",
@@ -490,6 +498,9 @@ impl Fix {
             Self::WalkFromMap => {
                 "Right-click the map, or a character on it, to walk there by yourself: around walls, through doors, and by lifts and teleporter pads. Your own movement keys or Stop Walking end it. Nothing fights, casts or avoids enemies for you."
             }
+            Self::EfficientPathing => {
+                "When your character walks by itself, turn to each new direction at once and run round corners without stopping, for when something is chasing you. Off turns at the pace of the turn keys and stops to do it. Doors, lifts and your own keys work the same. Other players see the sudden turns."
+            }
             Self::MeleePositioning => {
                 "While auto-attack is on, approach and face the current target on clear ground, then use strafe/turn keys to circle it. RMB turns only the camera while locked. Forward/back or autorun releases follow; attack on, a new target choice or toggling this setting rearms it. Jump suspends until landing. Typing, casting, questions and other steering keep priority. Stops at obstacles and zone/carrier boundaries; never selects a target or enables attack."
             }
@@ -579,6 +590,7 @@ impl Fix {
             | Self::AutoLoot
             | Self::WalkThroughObjects
             | Self::WalkFromMap
+            | Self::EfficientPathing
             | Self::MeleePositioning
             | Self::Fly
             | Self::JesusMode
@@ -648,6 +660,7 @@ impl Fix {
             | Self::ZoneAnywhere
             | Self::WalkThroughObjects
             | Self::WalkFromMap
+            | Self::EfficientPathing
             | Self::MeleePositioning => Some(Capability::GameplayDepartures),
             // A server with no looting has no corpse to open by itself.
             Self::AutoLoot => Some(Capability::Looting),
@@ -726,6 +739,7 @@ impl Fix {
             | Self::AutoLoot
             | Self::WalkThroughObjects
             | Self::WalkFromMap
+            | Self::EfficientPathing
             | Self::MeleePositioning
             | Self::ReadWhileStanding
             | Self::MemorizeWhileStanding
@@ -770,6 +784,7 @@ impl Fix {
             Self::WalkWhileWinded
                 | Self::WalkThroughObjects
                 | Self::WalkFromMap
+                | Self::EfficientPathing
                 | Self::MeleePositioning
                 | Self::MoveWhileFeigned
                 | Self::ActWhileCasting
@@ -927,6 +942,7 @@ mod tests {
                 Fix::MeleePositioning,
                 Fix::WalkThroughObjects,
                 Fix::WalkFromMap,
+                Fix::EfficientPathing,
                 Fix::FloatingCombatText,
                 Fix::ReadWhileStanding,
                 Fix::MemorizeWhileStanding,
@@ -968,6 +984,7 @@ mod tests {
             Fix::MeleePositioning,
             Fix::WalkThroughObjects,
             Fix::WalkFromMap,
+            Fix::EfficientPathing,
             Fix::ReadWhileStanding,
             Fix::MemorizeWhileStanding,
             Fix::ShowInvisible,
@@ -1029,6 +1046,7 @@ mod tests {
                 Fix::MeleePositioning,
                 Fix::WalkThroughObjects,
                 Fix::WalkFromMap,
+                Fix::EfficientPathing,
                 Fix::MemorizeWhileStanding,
                 Fix::IgnoreEnvironmentalDamage,
                 Fix::GillsForDays,
@@ -1153,6 +1171,7 @@ mod tests {
             assert!(!options.qol.on(Fix::RevampedZones));
             assert!(!options.qol.on(Fix::UseItemsWhileSinging));
             assert!(!options.qol.on(Fix::WalkFromMap));
+            assert!(!options.qol.on(Fix::EfficientPathing));
             for (index, key) in LEGACY_KEYS.iter().enumerate() {
                 let fix = Fix::from_key(key).expect("existing named option");
                 assert_eq!(fix.key(), *key);
