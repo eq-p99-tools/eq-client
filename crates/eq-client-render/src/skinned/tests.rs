@@ -4347,3 +4347,27 @@ fn the_player_window_marks_self_as_leader_without_renaming_inventory() {
         assert_eq!(world.player().unwrap().name, "Example");
     }
 }
+
+#[test]
+fn target_of_target_gauge_and_label_follow_received_health_without_a_local_target() {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    testing::spawn_entry(&mut online, 9, testing::pet(9, 7));
+    testing::news(&mut online, [WorldEvent::TargetOfTarget(Some(9))]);
+    for percent in [62, 0, 100] {
+        testing::news(
+            &mut online,
+            [WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent,
+            }],
+        );
+        let world = online.world();
+        assert_eq!(world.target().selected, None);
+        assert_eq!(fraction(world, None, 27), Some(f32::from(percent) / 100.0));
+        assert_eq!(label_text(world, None, None, 120), percent.to_string());
+    }
+    testing::news(&mut online, [WorldEvent::TargetOfTarget(None)]);
+    assert_eq!(fraction(online.world(), None, 27), None);
+    assert_eq!(label_text(online.world(), None, None, 120), "");
+}

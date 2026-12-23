@@ -9789,3 +9789,84 @@ fn duplicate_generic_click_before_release_keeps_identity_ambiguous() {
     );
     assert!(world.container().is_none());
 }
+
+#[test]
+fn target_of_target_resolves_the_current_actor_without_changing_selection() {
+    let mut world = admitted();
+    let selected = world.target().selected;
+    let focus = WorldEvent::TargetOfTarget(Some(5));
+    assert!(game(&mut world, focus.clone()).unshown.is_none());
+    assert_eq!(world.target_of_target_health(), None);
+    game(
+        &mut world,
+        WorldEvent::HealthPercent {
+            spawn_id: 5,
+            percent: 72,
+        },
+    );
+    assert_eq!(world.target_of_target_health(), Some(72));
+    game(&mut world, WorldEvent::TargetOfTarget(None));
+    assert_eq!(world.target_of_target_health(), None);
+
+    for removal in [WorldEvent::Despawn(5), WorldEvent::Spawns(vec![spawn(5)])] {
+        game(&mut world, focus.clone());
+        game(&mut world, removal);
+        if world.spawn(5).is_none() {
+            game(&mut world, focus.clone());
+            game(&mut world, WorldEvent::Spawns(vec![spawn(5)]));
+        }
+        game(
+            &mut world,
+            WorldEvent::HealthPercent {
+                spawn_id: 5,
+                percent: 60,
+            },
+        );
+        assert_eq!(world.target_of_target_health(), None);
+        game(&mut world, focus.clone());
+        assert_eq!(world.target_of_target_health(), Some(60));
+    }
+    game(
+        &mut world,
+        WorldEvent::BecameCorpse {
+            spawn_id: 5,
+            position: [0.0; 3],
+        },
+    );
+    game(&mut world, focus);
+    assert_eq!(world.target_of_target_health(), None);
+    assert_eq!(world.target().selected, selected);
+}
+
+#[test]
+fn target_of_target_can_point_at_self_but_never_outlives_the_admission() {
+    let mut world = admitted();
+    game(&mut world, hit_points(9, 50, 100));
+    game(&mut world, WorldEvent::TargetOfTarget(Some(9)));
+    assert_eq!(world.target_of_target_health(), Some(50));
+    game(&mut world, WorldEvent::TargetOfTarget(Some(99)));
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, WorldEvent::TargetOfTarget(Some(9)));
+    connection(&mut world, false, true);
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, entered(2));
+    connection(&mut world, true, false);
+    game(&mut world, hit_points(9, 70, 100));
+    assert_eq!(world.target_of_target_health(), None);
+}
+
+#[test]
+fn target_of_target_keeps_other_dialects_unshown() {
+    for dialect in [crate::GameDialect::EqMac, crate::GameDialect::Rof2] {
+        let mut world = ClientWorld::default();
+        game(&mut world, entered_on(dialect, 1));
+        connection(&mut world, true, false);
+        game(&mut world, hit_points(9, 50, 100));
+        assert!(
+            game(&mut world, WorldEvent::TargetOfTarget(Some(9)))
+                .unshown
+                .is_some()
+        );
+        assert_eq!(world.target_of_target_health(), None);
+    }
+}
