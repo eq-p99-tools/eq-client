@@ -42,7 +42,8 @@ fn button(item: &str, id: &str, y: u32) -> String {
 fn label(item: &str, words: &str, y: u32) -> String {
     format!(
         "<Label item=\"{item}\"><Location><X>325</X><Y>{y}</Y></Location>\
-             <Size><CX>200</CX><CY>16</CY></Size><Text>{words}</Text></Label>"
+             <Size><CX>200</CX><CY>16</CY></Size><Text>{words}</Text>\
+             <AlignCenter>true</AlignCenter></Label>"
     )
 }
 
@@ -263,6 +264,15 @@ fn the_skins_login_screen_shows_in_place_of_the_clients_own_and_logs_in() {
         assert!(words.iter().any(|text| text == expected), "{expected}");
     }
     assert!(words.iter().any(|text| text == "Example"));
+    // Words on one line stand in the middle of their box where the skin says so.
+    let world = app.world_mut();
+    let boxed = world
+        .query::<(&Text, &ChildOf)>()
+        .iter(world)
+        .find_map(|(text, line)| (text.0 == "Skin account words").then_some(line.parent()))
+        .unwrap();
+    let boxed = world.get::<Node>(boxed).unwrap();
+    assert_eq!(boxed.justify_content, JustifyContent::Center);
     // Quick Connect needs a world remembered here; the login chat is
     // this client's to build yet.
     assert_eq!(

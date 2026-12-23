@@ -714,23 +714,27 @@ fn words_at(
     (words, font, ink): (String, Option<u8>, Color),
     (justify, wraps): (Justify, bool),
 ) {
-    let line_break = if wraps {
-        LineBreak::WordBoundary
+    // A line that never wraps is only as wide as its words, so its box sets it.
+    let (line_break, width) = if wraps {
+        (LineBreak::WordBoundary, percent(100))
     } else {
-        LineBreak::NoWrap
+        (LineBreak::NoWrap, Val::Auto)
+    };
+    let justify_content = match justify {
+        Justify::Center => JustifyContent::Center,
+        Justify::Right | Justify::End => JustifyContent::FlexEnd,
+        _ => JustifyContent::FlexStart,
     };
     parent
         .spawn(Node {
             overflow: Overflow::clip(),
+            justify_content,
             ..at(area.x, area.y, area.width, area.height)
         })
         .with_child((
             theme::text(words, skinned::font(font), ink),
             TextLayout::new(justify, line_break),
-            Node {
-                width: percent(100),
-                ..default()
-            },
+            Node { width, ..default() },
         ));
 }
 
