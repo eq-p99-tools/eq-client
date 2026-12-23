@@ -46,7 +46,10 @@ rests by: their own next step would leave them there. Where faces meet on a
 slope, the floor found from one frame to the next differs by a hair.
 
 A step ends where it meets a zone line, on either path, and the player waits
-there until the session has the place. The crossing is asked for from it.
+there until the session has the place. The crossing is asked for from it: the
+session refuses one from a place the player has gone on from. The line is
+looked at once a frame, before anything moves the player, so it does not
+matter which path does. A teleport pad is a zone line too.
 
 The renderer's debug log says what moves the player and why, whenever that
 changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.
