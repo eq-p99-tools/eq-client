@@ -29,7 +29,8 @@ use tree::text_box;
 /// Where artwork sits in its button when nothing else places it.
 pub(crate) const ARTWORK_INSET: (f32, f32) = (3.0, 2.0);
 
-/// The skin's normal HP fill tint, restored after a negative-HP branch.
+/// The skin's normal HP fill tint, restored after the program's own colours
+/// for negative hit points and for a group member in another zone.
 #[derive(Component)]
 pub(crate) struct HpFillTint(pub(crate) u32, pub(crate) Color);
 
@@ -244,16 +245,10 @@ pub(crate) enum Shows {
     BookName(u8),
     /// The number of the spellbook's right page (true) or its left.
     BookPage(bool),
-    /// The player's pet's gauge, shown only while they have a pet in view,
-    /// as a group member's pet's is (inferred): the skins lay it over the
-    /// player's own gauges.
-    Pet,
-    /// A group member's gauge, shown only while their place in the group
-    /// window, counted from 0, holds a member.
-    Member(usize),
-    /// A group member's pet's gauge, shown only while the member in this
-    /// place has a pet in view.
-    MemberPet(usize),
+    /// A whole gauge, drawn only while it has anything to show.
+    Gauge(u32),
+    /// The lines over a gauge's bar, drawn only while the bar has a level.
+    GaugeLines(u32),
     /// The sign after a group member's health, said only while their health
     /// shows.
     MemberPercent(usize),
@@ -1877,16 +1872,10 @@ fn plain_close_box(
     drawn.with_child(theme::text("×", Size::Body, theme::INK_BRIGHT));
 }
 
-/// Whose a gauge is, for one that shows only while its owner is there, by
-/// its number (`EQType`): 11 to 15 the group members' in their places, 16
-/// the player's pet's, 17 to 21 the members' pets'.
-const fn owned_gauge(kind: u32) -> Option<Shows> {
-    match kind {
-        11..=15 => Some(Shows::Member((kind - 11) as usize)),
-        16 => Some(Shows::Pet),
-        17..=21 => Some(Shows::MemberPet((kind - 17) as usize)),
-        _ => None,
-    }
+/// Whether a gauge of this number is ever drawn without a level: the mana
+/// bar, the target's, the cast's, and those of the group and of the pets.
+const fn gauge_varies(kind: u32) -> bool {
+    matches!(kind, 2 | 6 | 7 | 11..=21)
 }
 
 /// Where a gauge's bar and its ends lie in the gauge, each piece at its own
@@ -2014,8 +2003,8 @@ fn gauge_showing(
         )
     });
     keeps(&mut root);
-    if let Some(shows) = gauge.eq_type.and_then(owned_gauge) {
-        root.insert((shows, Visibility::Hidden));
+    if let Some(kind) = gauge.eq_type.filter(|kind| gauge_varies(*kind)) {
+        root.insert((Shows::Gauge(kind), Visibility::Hidden));
     }
     root.with_children(|root| {
         if step.is_none() {
@@ -2089,7 +2078,7 @@ fn gauge_fill(
             if let Shows::LinesFill(kind) = shows {
                 image.insert(LinesFillTint(kind, tint.map_or(Color::WHITE, rgb)));
             }
-            if let Shows::Fill(kind @ (1 | 6)) = shows {
+            if let Shows::Fill(kind @ (1 | 6 | 11..=15)) = shows {
                 image.insert(HpFillTint(kind, tint.map_or(Color::WHITE, rgb)));
             }
             if shows == Shows::Fill(8) && gauge.area.width > 0.0 && gauge.area.height > 0.0 {
@@ -2130,8 +2119,14 @@ fn gauge_layer(
         if let (Some(step), Some(piece)) = (fill, &look.fill) {
             gauge_fill(bar, art, gauge, piece, (fill_shows, gauge.fill_tint, step));
         }
-        if over && let Some(piece) = &look.lines {
-            picture(bar, art, piece, natural(piece));
+        if over
+            && let Some(piece) = &look.lines
+            && let Some(image) = art.cut(piece)
+        {
+            let mut lines = bar.spawn((image, natural(piece)));
+            if let Some(kind) = gauge.eq_type.filter(|kind| gauge_varies(*kind)) {
+                lines.insert(Shows::GaugeLines(kind));
+            }
         }
         if over
             && gauge.draw_lines_fill

@@ -217,6 +217,58 @@ fn skinned_hp_fill_uses_the_signed_purple_scale_and_restores_the_skin_tint() {
     );
 }
 
+/// A group member in another zone has a full bar in dark red, and an empty
+/// place in the group draws nothing of its gauge.
+#[test]
+fn a_group_gauge_shows_a_member_in_another_zone_and_hides_an_empty_place() {
+    use eq_client_assets::sidl::GaugeLook;
+    use eq_client_core::group::GroupUpdate;
+    let mut app = crate::testing::app();
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    testing::news(
+        &mut online,
+        [WorldEvent::Group(GroupUpdate::Members {
+            leader: "Other".into(),
+            members: vec!["Other".into()],
+        })],
+    );
+    app.insert_resource(online).add_systems(Update, show);
+    let look = GaugeLook {
+        fill: Some(gauge_piece(60, 8)),
+        ..GaugeLook::default()
+    };
+    let gauges = [11, 12].map(|kind| Gauge {
+        eq_type: Some(kind),
+        ..test_gauge(look.clone(), 0.0, 0.0)
+    });
+    draw_gauges(&mut app, gauges.into());
+    let tinted = app
+        .world_mut()
+        .spawn((HpFillTint(11, Color::WHITE), ImageNode::default()))
+        .id();
+    app.update();
+    let world = app.world_mut();
+    let shown: Vec<_> = world
+        .query::<(&Shows, &Visibility)>()
+        .iter(world)
+        .filter(|(shows, _)| matches!(shows, Shows::Gauge(_)))
+        .map(|(_, visibility)| *visibility)
+        .collect();
+    assert_eq!(shown, [Visibility::Inherited, Visibility::Hidden]);
+    let widths: Vec<_> = world
+        .query::<(&Shows, &Node)>()
+        .iter(world)
+        .filter(|(shows, _)| **shows == Shows::Fill(11))
+        .map(|(_, node)| node.width)
+        .collect();
+    assert_eq!(widths, [percent(100)]);
+    assert_eq!(
+        world.get::<ImageNode>(tinted).unwrap().color,
+        Color::srgb_u8(128, 0, 0)
+    );
+}
+
 #[test]
 fn skinned_titanium_hp_labels_are_independent_of_the_negative_reserve_fill() {
     let mut app = crate::testing::app();
@@ -2821,20 +2873,10 @@ fn the_group_window_shows_each_other_member_in_their_place() {
     // The first member's pet shows under them.
     assert_eq!(fraction(world, None, 17), Some(1.0));
     assert_eq!(fraction(world, None, 18), None);
-    // Empty places, and the pet of a member out of view, are hidden;
     // Invite and Disband show while no invitation waits.
     let shown = |shows| shown_now(shows, world, &crate::trade::TradeState::default());
-    assert_eq!(shown(Shows::Member(1)), Some(true));
-    assert_eq!(shown(Shows::Member(2)), Some(false));
-    assert_eq!(shown(Shows::MemberPet(0)), Some(true));
-    assert_eq!(shown(Shows::MemberPet(1)), Some(false));
     assert_eq!(shown(Shows::WhileInvited(false)), Some(true));
     assert_eq!(shown(Shows::WhileInvited(true)), Some(false));
-    // Which piece is whose; the player's own always shows.
-    assert_eq!(owned_gauge(15), Some(Shows::Member(4)));
-    assert_eq!(owned_gauge(16), Some(Shows::Pet));
-    assert_eq!(owned_gauge(17), Some(Shows::MemberPet(0)));
-    assert_eq!(owned_gauge(1), None);
     assert_eq!(
         window_label(WindowId::Group, "GW_HPPercLabel3"),
         Some(said(Shows::MemberPercent(2)))
@@ -2881,24 +2923,14 @@ fn mana_and_endurance_percents_are_whole_and_zero_without_a_maximum() {
 }
 
 #[test]
-fn the_players_pet_gauge_shows_only_while_they_have_a_pet() {
+fn the_players_pet_gauge_names_only_their_own_pet() {
     let mut state = OnlineState::new(true);
     testing::admit(&mut state, 1, testing::player(7));
-    let shown = |state: &OnlineState| {
-        shown_now(
-            Shows::Pet,
-            state.world(),
-            &crate::trade::TradeState::default(),
-        )
-    };
-    // Without a pet, the gauge hides and says nothing.
-    assert_eq!(shown(&state), Some(false));
     assert_eq!(gauge_text(state.world(), 16).0, "");
     // Another player's pet is not theirs.
     testing::spawn_entry(&mut state, 8, testing::pet(8, 9));
-    assert_eq!(shown(&state), Some(false));
+    assert_eq!(gauge_text(state.world(), 16).0, "");
     testing::spawn_entry(&mut state, 10, testing::pet(10, 7));
-    assert_eq!(shown(&state), Some(true));
     assert_eq!(gauge_text(state.world(), 16).0, "Gabober");
     assert_eq!(fraction(state.world(), None, 16), Some(1.0));
 }
@@ -3041,7 +3073,7 @@ fn a_gauge_cuts_off_what_lies_outside_it() {
     };
     // The gauge cuts off what lies outside its box, its text included;
     // it hides while the player has no pet.
-    let (root, _, root_node) = find(Shows::Pet);
+    let (root, _, root_node) = find(Shows::Gauge(16));
     assert_eq!(root_node.overflow, Overflow::clip());
     assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
     // The text is drawn last, over the bar.
