@@ -104,13 +104,7 @@ impl Selected {
             .map(|frame| frame.position)
             .or_else(|| world.player().map(|player| player.position))?;
         let origin = Vec3::from_array(eq_client_core::render_position(origin));
-        // A body the server placed just under a floor has its origin in no
-        // region. Its floor probe starts above the origin; so does this.
         self.query(client, world, online.regions, origin)
-            .or_else(|| {
-                let probe = controls.vertical.airborne.as_ref()?.placement_probe()?;
-                self.query(client, world, online.regions, origin + Vec3::Y * probe)
-            })
     }
     /// The body's dimensions at the zone's scale; None before its header.
     #[cfg(any(test, feature = "testing"))]
