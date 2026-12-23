@@ -582,7 +582,7 @@ fn the_wheel_scrolls_every_list_the_client_fills() {
     use crate::windows::pointer::{TakesWheel, Wheel, scroll};
     use bevy::ecs::system::RunSystemOnce;
     for (owner, id) in LISTS {
-        assert!(owner.skin().list(id, owner).is_some(), "{owner:?} {id}");
+        assert!(crate::window_skins::owner(owner).skin.list(id, owner).is_some(), "{owner:?} {id}");
         let mut app = crate::testing::app();
         app.init_resource::<Wheel>().add_systems(Update, scroll);
         app.world_mut()
@@ -608,7 +608,7 @@ fn the_wheel_scrolls_every_list_the_client_fills() {
                     header: None,
                 };
                 commands.spawn(Node::default()).with_children(|window| {
-                    listbox(window, &mut art, &list, &area, owner);
+                    listbox(window, &mut art, &list, &area, crate::window_skins::owner(owner));
                 });
             })
             .unwrap();

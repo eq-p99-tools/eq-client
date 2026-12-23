@@ -1255,7 +1255,7 @@ const EMPTY_TARGET_NAME: &str = "Use /target Name";
 
 /// Own reserve presentation is valid only for a current available self-target.
 /// This uses the existing signed own count, not an actor cache or life-state guess.
-fn own_hp_gauge(
+pub(crate) fn own_hp_gauge(
     world: &eq_client_core::world::ClientWorld,
 ) -> Option<eq_client_core::world::HpGauge> {
     if world.target_stale()
@@ -1335,7 +1335,7 @@ pub(super) fn update(
         }
     }
     let own_fraction = own_hp_gauge(online.world())
-        .and_then(|_| crate::skinned::hit_point_fraction(online.world(), None));
+        .and_then(|_| crate::readouts::hit_point_fraction(online.world(), None));
     let width = own_fraction.map_or(f32::from(hp.unwrap_or(0)), |fraction| fraction * 100.0);
     let tint = own_hp_tint(online.world()).unwrap_or(theme::HP);
     for (mut bar, color) in &mut bars {
@@ -1388,13 +1388,6 @@ fn joined(parts: &[&str]) -> String {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
-    fn own_hp_gauge(
-        &self,
-        world: &eq_client_core::world::ClientWorld,
-    ) -> Option<eq_client_core::world::HpGauge> {
-        own_hp_gauge(world)
-    }
-
     fn centers(&self, kind: Option<u32>) -> bool {
         kind == Some(28)
     }

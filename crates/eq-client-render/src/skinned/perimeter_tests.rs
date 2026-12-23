@@ -331,7 +331,7 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
                             &screen,
                             &mut art,
                             &Context {
-                                id,
+                                owner: crate::window_skins::owner(id),
                                 paperdoll: None,
                                 depth: 0,
                                 tab_frame: None,
@@ -835,7 +835,7 @@ fn a_lists_rows_end_where_its_scrollbar_begins() {
                         width: 200.0,
                         height: 100.0,
                     };
-                    controls::listbox(root, &mut art, &list, &inside, owner);
+                    controls::listbox(root, &mut art, &list, &inside, crate::window_skins::owner(owner));
                 });
                 root.id()
             })
@@ -897,7 +897,7 @@ fn check_map_reflow(screen: Screen) {
                     &screen,
                     &mut art,
                     &Context {
-                        id: WindowId::Map,
+                        owner: crate::window_skins::owner(WindowId::Map),
                         paperdoll: None,
                         depth: 0,
                         tab_frame: None,
@@ -965,7 +965,7 @@ fn installed_map_skins_reflow_through_the_real_window_tree() {
         let screen = library
             .window(&directory, skin, "EQUI_MapViewWnd.xml", "MapViewWnd")
             .unwrap();
-        assert!(reflow::eligible_scope(skin, WindowId::Map, &screen).is_some());
+        assert!(reflow::eligible_scope(skin, crate::window_skins::owner(WindowId::Map), &screen).is_some());
         check_map_reflow(screen);
         text_background::check_installed_frame_backdrops(&directory, skin);
     }

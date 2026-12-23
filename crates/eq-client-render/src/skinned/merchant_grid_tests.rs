@@ -45,7 +45,7 @@ fn draw_layouts(mut commands: Commands, mut art: crate::sheets::Art, mut layouts
                 &screen,
                 &mut art,
                 &Context {
-                    id: owner,
+                    owner: crate::window_skins::owner(owner),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,

@@ -208,7 +208,7 @@ pub(super) fn install(app: &mut App) {
         Update,
         refresh
             .in_set(Stage::Present)
-            .after(crate::skinned::show)
+            .after(crate::readouts::show)
             .before(crate::skinned::buttons),
     );
 }

@@ -121,7 +121,7 @@ pub(super) fn fixture(
     crate::systems::configure_stages(&mut app);
     app.add_systems(
         Update,
-        (items::frames, apply, show, buttons)
+        (items::frames, apply, crate::readouts::show, buttons)
             .chain()
             .in_set(crate::Stage::Present),
     );

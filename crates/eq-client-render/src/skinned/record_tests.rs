@@ -88,7 +88,7 @@ fn records_what_every_control_of_every_window_is_given() {
                         let mut root = commands.spawn(Node::default());
                         root.with_children(|window| {
                             let context = Context {
-                                id,
+                                owner: crate::window_skins::owner(id),
                                 paperdoll: None,
                                 depth: 0,
                                 tab_frame: screen.tab_frame.as_deref(),

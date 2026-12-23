@@ -1,5 +1,5 @@
 //! Reads authoritative world state into skin gauges, labels and conditional visibility.
-use super::{Shows, Step, gem_name};
+use crate::skinned::{HpFillTint, LinesFillTint, Shows, Step};
 use crate::{
     resources::attributes::{self, Attribute},
     theme,
@@ -11,12 +11,11 @@ mod level_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
-#[path = "tests/presentation_stamina.rs"]
 mod stamina_tests;
 
 /// Whether a piece that shows only at times shows now; None for one that
 /// always shows.
-pub(super) fn shown_now(
+pub(crate) fn shown_now(
     shows: Shows,
     world: &eq_client_core::world::ClientWorld,
     trade: &crate::trade::TradeState,
@@ -63,7 +62,7 @@ pub(super) fn shown_now(
 /// Fills a gauge's bar as far as this fraction, from 0 to 1, showing a
 /// step's fill only once the level passes its box. A node changes only
 /// when what it shows does.
-pub(super) fn fill_to(node: &mut Mut<Node>, step: Option<&Step>, fraction: f32) {
+pub(crate) fn fill_to(node: &mut Mut<Node>, step: Option<&Step>, fraction: f32) {
     let width = percent(fraction * 100.0);
     if node.width != width {
         node.width = width;
@@ -87,18 +86,8 @@ type LabelResources<'w> = (
 
 type GaugeContentQueries<'w, 's> = (
     Query<'w, 's, (&'static Shows, &'static mut Text, &'static mut TextColor)>,
-    Query<
-        'w,
-        's,
-        (&'static super::LinesFillTint, &'static mut ImageNode),
-        Without<super::HpFillTint>,
-    >,
-    Query<
-        'w,
-        's,
-        (&'static super::HpFillTint, &'static mut ImageNode),
-        Without<super::LinesFillTint>,
-    >,
+    Query<'w, 's, (&'static LinesFillTint, &'static mut ImageNode), Without<HpFillTint>>,
+    Query<'w, 's, (&'static HpFillTint, &'static mut ImageNode), Without<LinesFillTint>>,
 );
 
 /// Shows the world in the skinned windows' gauges and labels.
@@ -254,6 +243,18 @@ fn show_labels(
     }
 }
 
+/// The name of the spell memorized in this gem, or nothing while the gem is
+/// empty.
+fn gem_name(
+    world: &eq_client_core::world::ClientWorld,
+    names: &crate::spellbook::SpellNames,
+    gem: u8,
+) -> String {
+    world
+        .gem(usize::from(gem))
+        .map_or_else(String::new, |spell| names.label(spell))
+}
+
 fn fill_gauges(
     fills: &mut Query<(&Shows, &mut Node, Option<&Step>), Without<Text>>,
     world: &eq_client_core::world::ClientWorld,
@@ -290,7 +291,11 @@ fn own_hp_gauge(
     if kind == 1 {
         return world.hit_point_gauge();
     }
-    crate::windows::WindowId::hp_gauge_owner(kind)?.own_hp_gauge(world)
+    // `EQType` identifies the source even when a skin embeds the gauge in
+    // another window.
+    (kind == 6)
+        .then(|| crate::target::own_hp_gauge(world))
+        .flatten()
 }
 
 /// Lines use the signed gauge input; HP's purple reserve transformation is
@@ -341,7 +346,7 @@ fn show_boxes(
 
 /// What the Raid window's count of members and their average level say:
 /// nought outside a raid, as the skin's own text says.
-pub(super) fn raid_text(shows: Shows, world: &eq_client_core::world::ClientWorld) -> String {
+pub(crate) fn raid_text(shows: Shows, world: &eq_client_core::world::ClientWorld) -> String {
     let raid = world.raid();
     match shows {
         Shows::RaidCount => raid.map_or(0, |raid| raid.members.len()).to_string(),
@@ -356,7 +361,7 @@ pub(super) fn raid_text(shows: Shows, world: &eq_client_core::world::ClientWorld
 /// client's lines where its merchant rule is read, else in this client's
 /// own; what the merchant pays for a carried item shows only where it is
 /// known.
-pub(super) fn trading_text(
+pub(crate) fn trading_text(
     shows: Shows,
     trade: &crate::trade::TradeState,
     world: &eq_client_core::world::ClientWorld,
@@ -446,7 +451,7 @@ fn experience_percent(ratio: Option<f64>) -> String {
 /// How full a gauge is drawn: as `fraction` says, or the spellbook's
 /// memorization (9) and scribe (10), as their gauges' names say; empty
 /// where nothing says.
-pub(super) fn filled(
+pub(crate) fn filled(
     world: &eq_client_core::world::ClientWorld,
     (estimate, requests): (Option<(u32, u32)>, &crate::hud::action_bar::ActionRequests),
     kind: u32,
@@ -471,7 +476,7 @@ pub(super) fn filled(
 
 /// How full a gauge is now, by the official client's numbering.
 #[cfg(test)]
-pub(super) fn fraction(
+pub(crate) fn fraction(
     world: &eq_client_core::world::ClientWorld,
     estimate: Option<(u32, u32)>,
     kind: u32,
@@ -491,7 +496,7 @@ pub(crate) fn hit_point_fraction(
 }
 
 #[allow(clippy::cast_possible_truncation, reason = "a fraction for drawing")]
-pub(super) fn fraction_at(
+pub(crate) fn fraction_at(
     world: &eq_client_core::world::ClientWorld,
     estimate: Option<(u32, u32)>,
     kind: u32,
@@ -542,7 +547,7 @@ pub(super) fn fraction_at(
 /// A gauge's text: the player's name over their hit points, the target's,
 /// in its consider colour, over theirs, the pet's over its own, and each
 /// group member's over theirs.
-pub(super) fn gauge_text(
+pub(crate) fn gauge_text(
     world: &eq_client_core::world::ClientWorld,
     kind: u32,
 ) -> (String, Option<Color>) {
@@ -597,7 +602,7 @@ pub(crate) fn target_name(world: &eq_client_core::world::ClientWorld) -> String 
 /// A label's text, by the official client's numbering: percentages of the
 /// player's hit points, mana and stamina, the target's name and hit points,
 /// each group member's, and the members' names.
-pub(super) fn label_text(
+pub(crate) fn label_text(
     world: &eq_client_core::world::ClientWorld,
     estimate: Option<(u32, u32)>,
     load: Option<crate::speed::DisplayLoad>,
@@ -700,7 +705,7 @@ fn share(current: Option<u32>, maximum: Option<u32>) -> String {
 
 /// The target's health in percent, the player's own when they target
 /// themselves.
-pub(super) fn target_health(world: &eq_client_core::world::ClientWorld) -> Option<u8> {
+pub(crate) fn target_health(world: &eq_client_core::world::ClientWorld) -> Option<u8> {
     let target = world.target().selected?;
     world.health(target).or_else(|| {
         world

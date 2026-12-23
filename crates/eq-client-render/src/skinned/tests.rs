@@ -1,3 +1,4 @@
+use crate::readouts::{fraction, gauge_text, raid_text, show, shown_now};
 use eq_client_core::SpellbookCommand;
 use eq_client_core::{CastAnswer, stamp::Admitted};
 
@@ -7,7 +8,7 @@ fn label_text(
     load: Option<(u16, Option<u32>)>,
     kind: u32,
 ) -> String {
-    super::presentation::label_text(
+    crate::readouts::label_text(
         world,
         estimate,
         load.map(|(weight, capacity)| crate::speed::DisplayLoad {
@@ -77,7 +78,7 @@ fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() 
             }),
         };
         assert!(
-            (super::presentation::filled(
+            (crate::readouts::filled(
                 online.world(),
                 (None, &requests),
                 9,
@@ -97,7 +98,7 @@ fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() 
             1.0
         };
         assert!(
-            (super::presentation::filled(
+            (crate::readouts::filled(
                 online.world(),
                 (None, &requests),
                 9,
@@ -113,20 +114,20 @@ use super::*;
 
 /// Whether a window leaves this piece of its skin out.
 fn augment_section(owner: WindowId, name: &str, element: &Element) -> bool {
-    owner.skin().leaves_out_piece(name, element)
+    crate::window_skins::owner(owner).skin.leaves_out_piece(name, element)
 }
 
 /// What the skin's button is in this window, in the words its window gave
 /// it; a button the window leaves out is `LeftOut`.
 fn does(id: &str, owner: WindowId) -> String {
-    bound(id, owner).map_or_else(|| said("LeftOut"), |bound| bound.what().to_owned())
+    bound(id, crate::window_skins::owner(owner)).map_or_else(|| said("LeftOut"), |bound| bound.what().to_owned())
 }
 
 /// What the skin's label is in this window, in the words its window gave
 /// it; None for one the window does not name.
 fn window_label(owner: WindowId, name: &str) -> Option<String> {
-    owner
-        .skin()
+    crate::window_skins::owner(owner)
+        .skin
         .label(name, owner)
         .map(|label| format!("{label:?}"))
 }
@@ -319,7 +320,7 @@ fn a_title_bar_shows_the_title_the_skin_gives_its_window() {
                 Update,
                 move |mut commands: Commands, mut art: crate::sheets::Art| {
                     let context = Context {
-                        id: WindowId::ActionsWindow,
+                        owner: crate::window_skins::owner(WindowId::ActionsWindow),
                         paperdoll: None,
                         depth: 0,
                         tab_frame: None,
@@ -378,7 +379,7 @@ fn an_unplaced_window_opens_where_the_skin_puts_it_unless_it_says_otherwise() {
     let skin = (px(120.0), px(80.0));
     let at = |id, placed| {
         let mut node = super::super::windows::placed(id, Node::default());
-        reshape(&mut node, &screen, placed, (id, None));
+        reshape(&mut node, &screen, placed, (crate::window_skins::owner(id), None));
         (node.left, node.top)
     };
     // Pop-ups open at the skin's place as the HUD does.
@@ -400,7 +401,7 @@ fn an_unplaced_window_opens_where_the_skin_puts_it_unless_it_says_otherwise() {
     let arranged = |placed| {
         let mut node = Node::default();
         let place = super::super::windows::Placement::TopRight(0.0, 0.0);
-        reshape(&mut node, &screen, placed, (WindowId::Effects, Some(place)));
+        reshape(&mut node, &screen, placed, (crate::window_skins::owner(WindowId::Effects), Some(place)));
         (node.left, node.right, node.top)
     };
     assert_eq!(arranged(false), (Val::Auto, px(0.0), px(0.0)));
@@ -522,7 +523,7 @@ fn the_actions_windows_buttons_run_what_their_hotbuttons_run_and_a_hold_picks_th
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id: WindowId::ActionsWindow,
+                    owner: crate::window_skins::owner(WindowId::ActionsWindow),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -607,7 +608,7 @@ fn a_hot_buttons_pictures_fill_where_the_skin_puts_its_decal() {
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id: WindowId::Actions,
+                    owner: crate::window_skins::owner(WindowId::Actions),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -698,7 +699,7 @@ fn a_bags_icon_sits_where_the_skin_puts_its_decal_over_its_normal_piece() {
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id: WindowId::Bag(23),
+                    owner: crate::window_skins::owner(WindowId::Bag(23)),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -787,7 +788,7 @@ fn no_window_draws_a_grid_decals_sheet_or_a_do_nothing_buttons_sample_text() {
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id,
+                    owner: crate::window_skins::owner(id),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -870,7 +871,7 @@ fn a_button_the_client_does_not_have_yet_says_so_on_hover() {
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id: WindowId::Actions,
+                    owner: crate::window_skins::owner(WindowId::Actions),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -977,7 +978,7 @@ fn a_containers_augment_section_is_not_drawn() {
                     WindowId::Actions,
                 ] {
                     let context = Context {
-                        id,
+                        owner: crate::window_skins::owner(id),
                         paperdoll: None,
                         depth: 0,
                         tab_frame: None,
@@ -1167,7 +1168,7 @@ fn title_controls_anchor_to_opposite_edges_inside_the_trim() {
                         &mut art,
                         (&template, bar),
                         (&inside, 20.0, Vec2::new(220.0, 140.0)),
-                        owner,
+                        crate::window_skins::owner(owner),
                     );
                 });
             }
@@ -1294,7 +1295,7 @@ fn a_resized_title_stays_centered_and_clear_of_both_buttons() {
                     &mut art,
                     (&screen, &template, bar),
                     &mut inside,
-                    WindowId::AdvancedDisplay,
+                    crate::window_skins::owner(WindowId::AdvancedDisplay),
                 );
             });
         })
@@ -1370,7 +1371,7 @@ fn a_window_the_skin_makes_transparent_draws_no_background() {
                         ..options_fixture()
                     };
                     let context = Context {
-                        id: WindowId::Options,
+                        owner: crate::window_skins::owner(WindowId::Options),
                         paperdoll: None,
                         depth: 0,
                         tab_frame: None,
@@ -1401,7 +1402,7 @@ fn every_part_of_a_skinned_window_a_press_lands_on_keeps_it_from_the_frame() {
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id: WindowId::Options,
+                    owner: crate::window_skins::owner(WindowId::Options),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -1413,7 +1414,7 @@ fn every_part_of_a_skinned_window_a_press_lands_on_keeps_it_from_the_frame() {
                     window.spawn((Node::default(), Interaction::default()));
                 });
                 let context = Context {
-                    id: WindowId::Quantity,
+                    owner: crate::window_skins::owner(WindowId::Quantity),
                     ..context
                 };
                 commands.spawn(Node::default()).with_children(|window| {
@@ -1598,7 +1599,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                         wraps,
                     },
                     &BOOK_NAME_AREA,
-                    WindowId::Spellbook,
+                    crate::window_skins::owner(WindowId::Spellbook),
                 );
             }
             label(
@@ -1622,7 +1623,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                     wraps: true,
                 },
                 &BOOK_NAME_AREA,
-                WindowId::Spells,
+                crate::window_skins::owner(WindowId::Spells),
             );
         });
     });
@@ -1727,7 +1728,7 @@ fn item_icon_boxes(
             Update,
             move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let context = Context {
-                    id: WindowId::Item,
+                    owner: crate::window_skins::owner(WindowId::Item),
                     paperdoll: None,
                     depth: 0,
                     tab_frame: None,
@@ -1829,7 +1830,7 @@ fn a_text_box_scrolls_its_words_and_shows_new_words_from_the_top() {
                     height: 60.0,
                 };
                 commands.spawn(Node::default()).with_children(|window| {
-                    text_box(window, &mut art, &description, &inside, WindowId::Item);
+                    text_box(window, &mut art, &description, &inside, crate::window_skins::owner(WindowId::Item));
                 });
             },
         )
@@ -2257,7 +2258,7 @@ fn an_effects_button_the_skin_anchors_goes_where_its_anchors_put_it() {
     };
     let stacked = |id, owner| bound(id, owner).unwrap().stacked;
     let place = |button: &eq_client_assets::sidl::Button| {
-        let area = button_area(button, stacked("Buff1", WindowId::Effects), &window);
+        let area = button_area(button, stacked("Buff1", crate::window_skins::owner(WindowId::Effects)), &window);
         (area.x, area.y, area.width, area.height)
     };
     let mut button = buff_button(24.0);
@@ -2265,9 +2266,9 @@ fn an_effects_button_the_skin_anchors_goes_where_its_anchors_put_it() {
     // pet window's buff slots are; other buttons keep the window's top
     // left.
     assert_eq!(place(&button), (175.0, 26.0, 24.0, 24.0));
-    let pet = button_area(&button, stacked("PetBuff2", WindowId::PetInfo), &window);
+    let pet = button_area(&button, stacked("PetBuff2", crate::window_skins::owner(WindowId::PetInfo)), &window);
     assert_eq!((pet.x, pet.y), (175.0, 51.0));
-    let other = button_area(&button, stacked("DoneButton", WindowId::Status), &window);
+    let other = button_area(&button, stacked("DoneButton", crate::window_skins::owner(WindowId::Status)), &window);
     assert_eq!((other.x, other.y), (0.0, 0.0));
     // Anchored to the window's right edge, where its anchors put it.
     button.anchors = Some(Anchors {
@@ -2332,11 +2333,11 @@ fn fixed_buff_rows_and_columns_fit_the_effects_window_client_area() {
         transparent: false,
     };
     assert_eq!(
-        effects_size(WindowId::Effects, &screen),
+        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
         Vec2::new(127.0, 414.0)
     );
     assert_eq!(
-        effects_size(WindowId::PetInfo, &screen),
+        effects_size(crate::window_skins::owner(WindowId::PetInfo), &screen),
         Vec2::new(104.0, 395.0)
     );
     let edge = |width, height| Piece {
@@ -2355,31 +2356,31 @@ fn fixed_buff_rows_and_columns_fit_the_effects_window_client_area() {
     screen.template = Some(template);
     screen.border = true;
     assert_eq!(
-        effects_size(WindowId::Effects, &screen),
+        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
         Vec2::new(132.0, 423.0)
     );
     screen.title_bar = Some(TitleBar::default());
     assert_eq!(
-        effects_size(WindowId::Effects, &screen),
+        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
         Vec2::new(132.0, 437.0)
     );
     for declaration in [Sizable::Omitted, Sizable::Fixed, Sizable::Invalid] {
         screen.sizable = declaration;
-        assert!(reflow::eligible_scope("synthetic", WindowId::Effects, &screen).is_none());
+        assert!(reflow::eligible_scope("synthetic", crate::window_skins::owner(WindowId::Effects), &screen).is_none());
     }
     screen.sizable = Sizable::Enabled;
-    assert!(reflow::eligible_scope("synthetic", WindowId::Effects, &screen).is_some());
-    assert!(reflow::eligible_scope("synthetic", WindowId::ShortEffects, &screen).is_none());
+    assert!(reflow::eligible_scope("synthetic", crate::window_skins::owner(WindowId::Effects), &screen).is_some());
+    assert!(reflow::eligible_scope("synthetic", crate::window_skins::owner(WindowId::ShortEffects), &screen).is_none());
     screen.area.width = 0.0;
-    assert!(reflow::eligible_scope("synthetic", WindowId::Effects, &screen).is_none());
+    assert!(reflow::eligible_scope("synthetic", crate::window_skins::owner(WindowId::Effects), &screen).is_none());
     assert_eq!(
-        effects_size(WindowId::Effects, &screen),
+        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
         Vec2::new(0.0, 395.0)
     );
     screen.area.width = 104.0;
     screen.area.height = 0.0;
     assert_eq!(
-        effects_size(WindowId::Effects, &screen),
+        effects_size(crate::window_skins::owner(WindowId::Effects), &screen),
         Vec2::new(104.0, 0.0)
     );
 }
@@ -2470,10 +2471,10 @@ fn the_effects_windows_buttons_and_labels_are_their_slots_in_order() {
     assert_eq!(crate::buffs::effect_label(17), None);
     // Only the effects windows' labels name buffs.
     assert_eq!(
-        numbered_label(WindowId::Effects, 503),
+        numbered_label(crate::window_skins::owner(WindowId::Effects), 503),
         Shows::BuffName(EffectWindow::Long, 3)
     );
-    assert_eq!(numbered_label(WindowId::Inventory, 503), Shows::Label(503));
+    assert_eq!(numbered_label(crate::window_skins::owner(WindowId::Inventory), 503), Shows::Label(503));
 }
 
 #[test]
@@ -2484,7 +2485,7 @@ fn the_pet_window_buttons_command_the_pet_and_show_its_buffs() {
     // Elsewhere the same names do nothing of the pet's.
     assert_eq!(does("AttackButton", WindowId::Player), said("Nothing"));
     // Stand lies under Sit: each shows only while it does something.
-    let twin = |id| bound(id, WindowId::PetInfo).unwrap().twin;
+    let twin = |id| bound(id, crate::window_skins::owner(WindowId::PetInfo)).unwrap().twin;
     assert_eq!(twin("SitButton"), Some(Shows::WhilePetSits(false)));
     assert_eq!(twin("StandButton"), Some(Shows::WhilePetSits(true)));
     assert_eq!(twin("AttackButton"), None);
@@ -2576,7 +2577,7 @@ fn draw_labels(app: &mut App, owner: WindowId, kinds: &[u32]) -> Vec<(Shows, Ent
                         font: None,
                         wraps: false,
                     };
-                    label(window, "Name", &words, &inside, owner);
+                    label(window, "Name", &words, &inside, crate::window_skins::owner(owner));
                 }
             });
         })
@@ -2687,7 +2688,7 @@ fn wrapping_words_in_a_box_stretching_down_the_window_start_at_its_top() {
                     "MW_MerchantName",
                     &words,
                     &inside,
-                    WindowId::Merchant,
+                    crate::window_skins::owner(WindowId::Merchant),
                 );
             });
         })
@@ -3162,7 +3163,7 @@ fn embedded_target_cast_gauge_uses_native_remaining_time_without_changing_other_
         };
         assert_eq!(app.world().get::<Node>(root).unwrap().left, px(20));
         for ms in [0, 750, 1500, 1501] {
-            let ratio = super::presentation::fraction_at(
+            let ratio = crate::readouts::fraction_at(
                 online.world(),
                 None,
                 7,
@@ -3171,7 +3172,7 @@ fn embedded_target_cast_gauge_uses_native_remaining_time_without_changing_other_
             .unwrap();
             app.world_mut()
                 .run_system_once(move |mut fills: Query<&mut Node>| {
-                    super::presentation::fill_to(&mut fills.get_mut(fill).unwrap(), None, ratio);
+                    crate::readouts::fill_to(&mut fills.get_mut(fill).unwrap(), None, ratio);
                 })
                 .unwrap();
             let expected = if dialect == GameDialect::Titanium {
@@ -3382,14 +3383,14 @@ fn group_buttons_run_the_group_commands_and_answer_in_their_places() {
     // Disband's places while an invitation waits.
     let twin = |id, owner| bound(id, owner).unwrap().twin;
     assert_eq!(
-        twin("FollowButton", WindowId::Group),
+        twin("FollowButton", crate::window_skins::owner(WindowId::Group)),
         Some(Shows::WhileInvited(true))
     );
     assert_eq!(
-        twin("DisbandButton", WindowId::Group),
+        twin("DisbandButton", crate::window_skins::owner(WindowId::Group)),
         Some(Shows::WhileInvited(false))
     );
-    assert_eq!(twin("FollowButton", WindowId::ActionsWindow), None);
+    assert_eq!(twin("FollowButton", crate::window_skins::owner(WindowId::ActionsWindow)), None);
 }
 
 #[test]
@@ -3442,7 +3443,7 @@ fn raid_buttons_run_the_raid_commands_and_the_labels_count_the_raid() {
     );
     // Accept and Decline take Invite's and Disband's places while an
     // invitation waits, and Unlock takes Lock's while the raid is locked.
-    let twin = |id| bound(id, WindowId::Raid).unwrap().twin;
+    let twin = |id| bound(id, crate::window_skins::owner(WindowId::Raid)).unwrap().twin;
     assert_eq!(
         twin("RAID_AcceptButton"),
         Some(Shows::WhileRaidInvited(true))

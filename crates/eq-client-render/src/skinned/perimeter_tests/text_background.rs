@@ -13,7 +13,7 @@ fn draw_box(app: &mut App, owner: WindowId, mut field: TextBox) -> Entity {
         .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
             commands
                 .spawn(at(8.0, 8.0, inside.width, inside.height))
-                .with_children(|parent| tree::text_box(parent, &mut art, &field, &inside, owner))
+                .with_children(|parent| tree::text_box(parent, &mut art, &field, &inside, crate::window_skins::owner(owner)))
                 .id()
         })
         .unwrap();
@@ -597,7 +597,7 @@ fn draw_frame(app: &mut App, owner: WindowId, screen: Screen) -> (Entity, Option
                         &screen,
                         &mut art,
                         &Context {
-                            id: owner,
+                            owner: crate::window_skins::owner(owner),
                             paperdoll: None,
                             depth: 0,
                             tab_frame: None,

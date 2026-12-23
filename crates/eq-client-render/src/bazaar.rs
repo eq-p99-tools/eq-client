@@ -298,7 +298,7 @@ pub(super) fn install(app: &mut App) {
             Update,
             availability
                 .after(crate::skinned::apply)
-                .after(crate::skinned::show)
+                .after(crate::readouts::show)
                 .before(crate::skinned::buttons)
                 .in_set(crate::Stage::Present),
         )

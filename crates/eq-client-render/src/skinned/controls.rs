@@ -3,7 +3,7 @@
 //! FPS, Mouselook Sensitivity and Sound Volume sliders, its key list with the filter above
 //! it, and the quantity window's slider and number box. A control the client
 //! keeps nothing for is drawn greyed out, as its buttons are.
-use super::{Area, WindowId, at, border, picture, to_f32};
+use super::{Area, Owner, WindowId, at, border, picture, to_f32};
 use crate::controls_base::{Button, Interaction};
 use crate::inventory::{InventoryState, SplitAction};
 use crate::keys::{Chord, Holder, KeyGroup, KeyMap, Typing};
@@ -133,14 +133,14 @@ pub(super) fn slider(
     art: &mut crate::sheets::Art,
     slider: &Slider,
     inside: &Area,
-    owner: WindowId,
+    owner: Owner,
 ) {
     let area = slider.area;
     let look = &slider.look;
     let sets = slider
         .id
         .as_deref()
-        .and_then(|id| owner.skin().slider(id, owner));
+        .and_then(|id| owner.skin.slider(id, owner.id));
     let size = |piece: Option<&eq_client_assets::sidl::Piece>| {
         piece.map_or((0.0, 0.0), |piece| {
             (to_f32(piece.width), to_f32(piece.height))
@@ -735,12 +735,12 @@ pub(super) fn combobox(
     art: &mut crate::sheets::Art,
     combobox: &Combobox,
     inside: &Area,
-    owner: WindowId,
+    owner: Owner,
 ) {
     if combobox
         .id
         .as_deref()
-        .is_some_and(|id| owner.skin().leaves_out_list(id))
+        .is_some_and(|id| owner.skin.leaves_out_list(id))
     {
         return;
     }
@@ -750,7 +750,7 @@ pub(super) fn combobox(
     let choosing = combobox
         .id
         .as_deref()
-        .and_then(|id| owner.skin().drop_down(id, owner));
+        .and_then(|id| owner.skin.drop_down(id, owner.id));
     let mut node = window.spawn(at(
         inside.x + area.x,
         inside.y + area.y,
@@ -763,7 +763,7 @@ pub(super) fn combobox(
         }
         if let Some(id) = &combobox.id {
             node.insert(super::SkinId {
-                window: owner,
+                window: owner.id,
                 id: id.clone(),
             });
         }
@@ -1357,7 +1357,7 @@ pub(super) fn listbox(
     art: &mut crate::sheets::Art,
     list: &Listbox,
     inside: &Area,
-    owner: WindowId,
+    owner: Owner,
 ) {
     let area = list
         .anchors
@@ -1372,7 +1372,7 @@ pub(super) fn listbox(
     let listing = list
         .id
         .as_deref()
-        .and_then(|id| owner.skin().list(id, owner));
+        .and_then(|id| owner.skin.list(id, owner.id));
     // A press anywhere on the list stays on it, its rows and headings
     // included, rather than dragging its window. Nothing of it draws outside
     // its box, as columns wider than the skin makes it would.
@@ -1468,9 +1468,9 @@ pub(super) fn listbox(
 
 /// Whether a window's lists follow the size of what they lie in: the window,
 /// or a page under tabs that wrap.
-pub(super) fn lists_follow(owner: WindowId) -> bool {
-    let skin = owner.skin();
-    owner.is_chat() || skin.resizes_lists() || skin.tabs().is_some_and(|tabs| tabs.wraps)
+pub(super) fn lists_follow(owner: Owner) -> bool {
+    let skin = owner.skin;
+    owner.id.is_chat() || skin.resizes_lists() || skin.tabs().is_some_and(|tabs| tabs.wraps)
 }
 
 fn list_scrollbar(
@@ -1478,13 +1478,13 @@ fn list_scrollbar(
     art: &mut crate::sheets::Art,
     look: &eq_client_assets::sidl::ScrollbarLook,
     client: &Area,
-    (scrolled, owner): (Entity, WindowId),
+    (scrolled, owner): (Entity, Owner),
     size: Vec2,
 ) {
     if lists_follow(owner) {
-        super::scrollbar::retained(frame, art, look, client, (scrolled, Some(owner)), size);
+        super::scrollbar::retained(frame, art, look, client, (scrolled, Some(owner.id)), size);
     } else {
-        super::scrollbar::spawn(frame, art, look, client, (scrolled, Some(owner)));
+        super::scrollbar::spawn(frame, art, look, client, (scrolled, Some(owner.id)));
     }
 }
 
@@ -1493,7 +1493,7 @@ fn filled_by(
     rows: &mut EntityCommands,
     listing: Listing,
     columns: Vec<f32>,
-    (id, owner): (Option<&str>, WindowId),
+    (id, owner): (Option<&str>, Owner),
 ) {
     match listing {
         Listing::Bazaar => rows.insert(crate::bazaar::Rows::new(columns)),
@@ -1523,9 +1523,7 @@ fn filled_by(
         Listing::Story => rows.insert(crate::story::StoryRows::new(columns)),
         Listing::Files => rows.insert(crate::file_window::FileRows::default()),
         Listing::Window => {
-            owner
-                .skin()
-                .list_rows(id.unwrap_or_default(), columns, rows);
+            owner.skin.list_rows(id.unwrap_or_default(), columns, rows);
             rows
         }
     };
@@ -1700,23 +1698,23 @@ mod tests;
 /// What a slider sets, as its window says, for tests.
 #[cfg(test)]
 pub(super) fn slider_sets(id: Option<&str>, owner: WindowId) -> Option<Sets> {
-    owner.skin().slider(id?, owner)
+    crate::window_skins::owner(owner).skin.slider(id?, owner)
 }
 
 /// What a label shows of a slider or setting, as its window says, for tests.
 #[cfg(test)]
 pub(super) fn value_label(name: &str, owner: WindowId) -> Option<ValueLabel> {
-    owner.skin().value_label(name)
+    crate::window_skins::owner(owner).skin.value_label(name)
 }
 
 /// What a drop-down chooses, as its window says, for tests.
 #[cfg(test)]
 fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
-    owner.skin().drop_down(id?, owner)
+    crate::window_skins::owner(owner).skin.drop_down(id?, owner)
 }
 
 /// What a list shows, as its window says, for tests.
 #[cfg(test)]
 fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
-    owner.skin().list(id?, owner)
+    crate::window_skins::owner(owner).skin.list(id?, owner)
 }

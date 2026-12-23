@@ -65,15 +65,15 @@ pub(super) fn slot(
     art: &mut Art,
     slot: &InvSlot,
     inside: &Area,
-    owner: WindowId,
+    owner: super::Owner,
 ) {
-    if owner.skin().slot(window, art, slot, inside, owner) {
+    if owner.skin.slot(window, art, slot, inside, owner.id) {
         return;
     }
     let Some((number, in_bag)) = slot
         .slot
         .and_then(|number| i32::try_from(number).ok())
-        .and_then(|number| owner.skin().slot_of(owner, number))
+        .and_then(|number| owner.skin.slot_of(owner.id, number))
     else {
         return;
     };
@@ -84,7 +84,7 @@ pub(super) fn slot(
         area.width,
         area.height,
     );
-    let theirs = owner.skin().others_slot(owner, number);
+    let theirs = owner.skin.others_slot(owner.id, number);
     let mut cell = match theirs {
         // The other player's slots are not the player's to fill.
         Some(index) => window.spawn((Button, TheirSlot(index), node)),
@@ -695,7 +695,9 @@ mod tests {
         window: WindowId,
         number: i32,
     ) -> Option<(InventorySlot, Option<(InventorySlot, u8)>)> {
-        window.skin().slot_of(window, number)
+        crate::window_skins::owner(window)
+            .skin
+            .slot_of(window, number)
     }
 
     #[test]

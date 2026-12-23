@@ -102,13 +102,16 @@ pub(super) fn fitted(screen: &Screen, places: u8) -> Option<Screen> {
 pub(super) fn bag_footer(
     parent: &mut bevy::prelude::ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
-    owner: WindowId,
+    owner: super::Owner,
     screen: &Screen,
     node: &mut bevy::prelude::Node,
 ) {
     use bevy::prelude::*;
     use eq_client_assets::{sidl::InvSlot, ui::Area};
-    if !matches!(owner, WindowId::Bag(_)) || screen.area.width <= 0.0 || screen.area.height <= 0.0 {
+    if !matches!(owner.id, WindowId::Bag(_))
+        || screen.area.width <= 0.0
+        || screen.area.height <= 0.0
+    {
         return;
     }
     let mut present = [false; 10];
@@ -288,7 +291,7 @@ mod tests {
             .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
                 let mut node = Node::default();
                 commands.spawn(Node::default()).with_children(|children| {
-                    bag_footer(children, &mut art, WindowId::Bag(22), &skin, &mut node);
+                    bag_footer(children, &mut art, crate::window_skins::owner(WindowId::Bag(22)), &skin, &mut node);
                 });
                 assert_eq!(node.height, px(skin.area.height + 3.0 * 34.0));
             })

@@ -73,6 +73,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<spellbook::BookHand>()
         .init_resource::<spellbook::sets::Sets>()
         .init_resource::<sheets::Sheets>()
+        .insert_resource(crate::window_skins::all())
         .init_resource::<skinned::Screens>()
         .init_resource::<skinned::CursorLook>()
         .init_resource::<skinned::Skinned>()
@@ -528,7 +529,7 @@ pub(super) fn schedule(app: &mut App) {
                     skinned::looks::dress,
                 )
                     .chain(),
-                (crate::breath::fallback, skinned::show).chain(),
+                (crate::breath::fallback, crate::readouts::show).chain(),
                 (
                     skinned::actions_main::show,
                     skinned::buttons.after(hud::hotbar::scripts::presentation),

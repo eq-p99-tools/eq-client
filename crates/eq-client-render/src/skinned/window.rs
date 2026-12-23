@@ -132,14 +132,6 @@ pub(crate) trait SkinWindow: Send + Sync {
     /// for it.
     fn picture(&self, _id: Option<&str>, _picture: &mut EntityCommands<'_>) {}
 
-    /// The player's signed HP when this window's gauge represents the player.
-    fn own_hp_gauge(
-        &self,
-        _world: &eq_client_core::world::ClientWorld,
-    ) -> Option<eq_client_core::world::HpGauge> {
-        None
-    }
-
     /// What the skin's gauge with this name shows, where the window fills
     /// it with something of its own.
     fn gauge(&self, _name: &str) -> Option<Shows> {
@@ -385,6 +377,31 @@ pub(crate) struct TabRules {
     pub(crate) wraps: bool,
     /// Whether scripts name the outermost tabs by their pages' names.
     pub(crate) named: bool,
+}
+
+/// Every window's module, as the app lists them.
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct Skins(fn(WindowId) -> &'static dyn SkinWindow);
+
+impl Skins {
+    pub(crate) const fn new(windows: fn(WindowId) -> &'static dyn SkinWindow) -> Self {
+        Self(windows)
+    }
+
+    /// The window with what its module says of its skin.
+    pub(crate) fn owner(self, id: WindowId) -> Owner {
+        Owner {
+            id,
+            skin: (self.0)(id),
+        }
+    }
+}
+
+/// The window a piece is drawn in, with what its module says of its skin.
+#[derive(Clone, Copy)]
+pub(crate) struct Owner {
+    pub(crate) id: WindowId,
+    pub(crate) skin: &'static dyn SkinWindow,
 }
 
 /// A window that binds nothing of its own.

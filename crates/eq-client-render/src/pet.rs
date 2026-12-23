@@ -325,7 +325,7 @@ mod tests {
             })],
         );
         app.insert_resource(online)
-            .add_systems(Update, crate::skinned::show);
+            .add_systems(Update, crate::readouts::show);
         let shows = |slot| (crate::skinned::Shows::PetBuff(slot), Visibility::Hidden);
         let held = app.world_mut().spawn(shows(0)).id();
         let empty = app.world_mut().spawn(shows(1)).id();

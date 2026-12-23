@@ -65,7 +65,7 @@ pub(super) fn app(
                 .before(crate::Slot::Buttons),
             crate::raid::buttons.in_set(crate::Slot::Buttons),
             crate::raid::fill.in_set(crate::Slot::Fill),
-            crate::skinned::show.in_set(crate::Stage::Present),
+            crate::readouts::show.in_set(crate::Stage::Present),
             crate::script::observe,
         ),
     );

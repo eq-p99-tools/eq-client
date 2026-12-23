@@ -45,7 +45,7 @@ fn draw_trade(mut commands: Commands, mut art: crate::sheets::Art) {
             &screen,
             &mut art,
             &Context {
-                id: WindowId::Trade,
+                owner: crate::window_skins::owner(WindowId::Trade),
                 paperdoll: None,
                 depth: 0,
                 tab_frame: None,

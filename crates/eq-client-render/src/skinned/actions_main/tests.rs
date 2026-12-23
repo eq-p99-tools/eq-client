@@ -92,7 +92,7 @@ fn group_control(app: &mut App, id: &str) -> Entity {
     let button = group_button(id);
     let area = button.area;
     let owner = WindowId::Group;
-    let binding = bound(id, owner).unwrap();
+    let binding = bound(id, crate::window_skins::owner(owner)).unwrap();
     let entity = app
         .world_mut()
         .spawn((
@@ -471,7 +471,7 @@ fn face_button(
                 ..default()
             });
             root.with_children(|inner| {
-                super::super::button(inner, &mut art, &button, &button.area, owner, &[]);
+                super::super::button(inner, &mut art, &button, &button.area, crate::window_skins::owner(owner), &[]);
             });
             root.id()
         })
@@ -811,7 +811,7 @@ fn group_and_actions(mut commands: Commands, mut art: crate::sheets::Art) {
                     if id.ends_with("DisbandButton") || id == "DeclineButton" {
                         button.area.x = 60.0;
                     }
-                    skinned::button(root, &mut art, &button, &inside, owner, &[]);
+                    skinned::button(root, &mut art, &button, &inside, crate::window_skins::owner(owner), &[]);
                 }
             });
     }
@@ -840,7 +840,7 @@ fn group_script_scene(online: OnlineState) -> (App, std::sync::mpsc::Receiver<Cl
             Update,
             (
                 script::observe,
-                skinned::show,
+                crate::readouts::show,
                 show,
                 group::join,
                 skinned::slash,

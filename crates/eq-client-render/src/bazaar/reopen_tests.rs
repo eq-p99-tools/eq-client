@@ -37,7 +37,7 @@ fn fixture() -> (App, Receiver<ClientCommand>) {
         Update,
         (
             crate::skinned::apply,
-            crate::skinned::show,
+            crate::readouts::show,
             crate::skinned::drop_downs,
             crate::skinned::show_choices,
             crate::skinned::buttons,

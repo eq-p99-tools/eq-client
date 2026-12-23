@@ -102,7 +102,7 @@ fn fixture() -> pointer_tests::Fixture {
         Startup,
         move |mut commands: Commands, mut art: crate::sheets::Art| {
             let context = Context {
-                id: WindowId::Actions,
+                owner: crate::window_skins::owner(WindowId::Actions),
                 paperdoll: None,
                 depth: 0,
                 tab_frame: None,
@@ -187,7 +187,7 @@ fn empty_hotbutton_uses_the_paired_skin_background_until_bound() {
         Startup,
         move |mut commands: Commands, mut art: crate::sheets::Art| {
             let context = Context {
-                id: WindowId::Actions,
+                owner: crate::window_skins::owner(WindowId::Actions),
                 paperdoll: None,
                 depth: 0,
                 tab_frame: None,
