@@ -115,6 +115,16 @@ walk on. It sets out over a bridge that is already down only with time to
 get across before the bridge goes up by itself. Otherwise it waits at the edge
 until then and lowers the bridge afresh.
 
+A walk on foot turns at the corners of its route. One movement sample is often
+longer than the way left to the next corner, so the sample is cut to end there.
+Running on past it would have the player turn too far and come back. The turn
+itself goes at the turn keys' pace, and the player stands while the way they
+face so far leads into something. With **Efficient Pathing** on, the player
+faces each new way at once and never stands to turn. A sample that would end at
+a gentle corner then goes on along the next leg instead, where the straight line
+there passes the corner within a unit and holds. Swims, pads, lifts and climbs
+keep their own rules.
+
 A walk to a zone line goes on into it and ends when the server takes the player
 on to the next zone. If it stands in the line and the server does not answer in
 15 seconds, or no way leads there, it stops with that reason. A walk that begins
@@ -424,7 +434,7 @@ the program's liquid routine reads the origin's region kind: lava's heat
 and Velious water's cold share one once-a-second check, so a check reports
 at most one of them. The cold amount is 50 less a third of the cold
 resist, never under 10. The cold resist is the program's own total: the
-profile's base (a Barbarian's is 35, an Iksar's 10 lower), cold and
+profile's base (25 on EQEmu; a Barbarian's is 35, an Iksar's 10 lower), cold and
 all-resist effects, the Ranger and Beastlord bonus and worn items' cold.
 Rune absorbs aren't taken off any hazard's amount yet, so the server
 applies its own; that's labelled departure `rune-absorbs-unmodelled`. A report always goes
@@ -536,6 +546,25 @@ presentation only, not item data sent to the server.
   than 750 ms to inspect it. Releasing over that slot closes the inspection.
 - Filled bags carry their contents. Equipment eligibility, bag capacity/size,
   quivers, dual-wield requirements and two-handed conflicts are checked.
+
+The window's numbers are worked out as the Titanium program does (program read
+of 2026-12-22): the seven attributes, the five resists, AC, ATK and the weight,
+from your profile, worn items, food and drink, buffs and alternate advancement.
+A server may let a skill rise further than the program counts: EQEmu gives a
+level 21 Rogue 84 in hand to hand, the program takes 66. So the skills behind AC
+and ATK are held to the program's own caps, read from your `eqgame.exe`; without
+that program the server's values count and both numbers carry a ~.
+A **~** marks a number with a part the client can't read, such as an augment in
+a worn item, or can't be sure of yet, as just after a swap. A label with two
+numbers in one, like Velious's "214/268", has no room for the mark. Green is above what is your own, red below it; what your class adds
+to a resist shows green too, and for AC, ATK and the maximum health only buffs
+and worn spells count as lent. The weight shown is for
+you alone: running goes by the server's own heavier sum. The maximum health is
+the server's, and so is the sum behind the maximum mana and endurance, which on
+EQEmu can be up to 14 points under Titanium's (labelled departure
+`server-resource-maxima`), so that a full bar is full. Tribute items, the leadership abilities
+that raise ATK and an item's own growth percentage aren't counted. The server
+fights by its own numbers, whatever the window says.
 
 The personal bank appears only while alive and connected near a visible banker.
 It exposes the eight classic bank slots and their bags while carried equipment

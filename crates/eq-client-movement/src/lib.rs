@@ -1048,7 +1048,17 @@ impl Controls {
                 sample: carried.sample,
                 pose: carried.pose,
             });
-            self.display_in_frame(from, local, facing, None);
+            // The path was walked in the world, so only its velocities say
+            // anything of a deck.
+            let mut pose = self
+                .display
+                .sample_pose
+                .take()
+                .filter(|_| self.sample.refused.is_none());
+            if let Some(pose) = pose.as_mut() {
+                pose.clear_positions();
+            }
+            self.display_in_frame(from, local, facing, pose);
         } else {
             self.display_sample(from, position);
         }
@@ -1705,6 +1715,21 @@ impl Controls {
         self.span(self.next_elapsed(now))
     }
 
+    /// How far forward the next sample goes at most, were it sent `now`.
+    pub fn next_stride(&self, now: Instant) -> f32 {
+        let walks = self.granted.walk_speed.filter(|_| self.choices.walking);
+        walks.or(self.granted.speed).unwrap_or(0.0)
+            * self.choices.movement_options.run_speed_multiplier.factor()
+            * self.next_span(now)
+    }
+
+    /// The heading a script's guidance has turned the player to so far, which
+    /// is the way the next sample goes.
+    pub fn guided_heading(&self) -> Option<f32> {
+        let facing = self.turn.key_facing.as_ref()?;
+        matches!(facing.source, Some(key_turn::Source::Script(_))).then_some(facing.heading)
+    }
+
     /// Keeps the part of a key turn that ended before the next sample.
     pub fn observe_turn(&mut self, turning: f32, now: Instant, cap: f32, owned: bool) {
         if !owned {
@@ -2318,6 +2343,12 @@ impl Controls {
         .flatten()
     }
 
+    /// The player's own motion at the point currently drawn, over whatever
+    /// carries them: what their walk, run and backpedal are drawn by.
+    pub fn drawn_stride(&self) -> Option<pose::Snapshot> {
+        self.display.drawn_pose
+    }
+
     /// Drops the poses waiting and drawn.
     pub fn clear_poses(&mut self) {
         self.display.sample_pose = None;
@@ -2703,8 +2734,30 @@ pub struct KeyFacts {
     pub scripted_facing: Option<f32>,
     /// The heading a running script guides toward, with its run's token.
     pub scripted_guidance: Option<(f32, std::sync::Arc<()>)>,
+    /// How a running script's walk along a route strides.
+    pub script_stride: RouteStride,
     /// A running script's choice on damaging drops, with its run's token.
     pub script_drop_policy: Option<(std::sync::Arc<()>, bool)>,
+}
+
+/// How a script's walk along a route takes its next stride.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RouteStride {
+    /// Where the stride ends at the latest, in render space
+    /// ([`eq_client_core::movement::Route::stride_end`]).
+    pub end: Option<Vec3>,
+    /// The walk faces each new way at once ([`snaps_to_route`]).
+    pub snaps: bool,
+}
+
+/// Whether a walk along a route faces each new way at once and takes corners
+/// without stopping: [`Fix::EfficientPathing`] is on, the session allows
+/// departures, and its wire takes absolute headings.
+#[must_use]
+pub fn snaps_to_route(qol: &Settings, world: &ClientWorld) -> bool {
+    qol.on(Fix::EfficientPathing)
+        && world.can(Capability::GameplayDepartures)
+        && world.generation().supports_heading_snapshots()
 }
 
 impl KeyFacts {
@@ -3280,6 +3333,7 @@ pub fn fall_step_pressed(
                 pose::Snapshot {
                     horizontal,
                     vertical,
+                    ..Default::default()
                 },
             );
             poses.push(
@@ -3287,6 +3341,7 @@ pub fn fall_step_pressed(
                 pose::Snapshot {
                     horizontal,
                     vertical: trial.velocity(),
+                    ..Default::default()
                 },
             );
         }
@@ -3975,6 +4030,19 @@ pub struct MotionInput {
     pub strafing: Option<StrafeSide>,
     /// The diagonal, when the input is one.
     pub diagonal: Option<DiagonalIntent>,
+}
+
+impl MotionInput {
+    /// What is held ahead or back.
+    pub(crate) fn forward(&self) -> pose::Forward {
+        if let Some(diagonal) = self.diagonal {
+            pose::Forward::of(MovementMode::GroundedDiagonal(diagonal.request))
+        } else if self.direction == Vec3::ZERO {
+            pose::Forward::None
+        } else {
+            pose::Forward::of(self.mode)
+        }
+    }
 }
 
 /// A grounded diagonal: its request and its parts along and across the

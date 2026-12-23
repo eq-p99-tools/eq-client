@@ -191,6 +191,15 @@ world accepted the event, the renderer found its actor and installed definition,
 and the particle mesh became visible. A missing trace line alone cannot establish
 what the server sent.
 
+To see where your hit points, mana and endurance come from, start the client
+with `RUST_LOG=info,eq_pools=debug`. `Own pools message` is one message from
+the server: the numbers as received, and those shown before and after it.
+`Own pools changed` is a shown number that changed for another reason, such as
+a jump, damage or an item, which `reason` names. `Own pool inputs` lists what the
+maxima are worked out from, whenever any of it changes: your class, level,
+attributes and what items, spells and alternate advancement add. The lines hold
+no names. Off by default.
+
 Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces, and the zone's light on characters. Rich Lighting has its own controls.
 
 General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
@@ -477,7 +486,7 @@ contents.
 These choices take effect in the current session. Controls are unavailable where
 their required session feature is absent. Walk While Winded, Move While
 Feigned, Stay Sitting When Hit, Memorize Without Sitting, Walk From the
-Map, Run a Little Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
+Map, Efficient Pathing, Run a Little Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
 departures; where it does not, they are greyed out and the session keeps the
 official client's movement and memorization whatever the saved settings say.
 Every checked server type lists them while they are under test (2026-11-06). Automatic looting requires supported
@@ -497,6 +506,7 @@ The **Dangerous** section sits below the ordinary settings and includes the
 | Keep Camping When Hit | `keep_camping_when_hit` | Off | Stay seated through an ordinary hit during a normal camp countdown, including `/camp desktop`. Movement, standing, stun or death can still interrupt the countdown. Stay Sitting When Hit applies as usual outside camp. |
 | Walk Through Objects and Doors | `walk_through_objects` | Off | Walk through placed models (including trees, rocks and structures) and closed doors without opening them. Placed models also cease to support your feet. Zone terrain, lifts and ships retain collision. Changes apply to player movement immediately. |
 | Walk From the Map | `walk_from_map` | Off | Pick a place on the map and your character walks there: around walls, through doors, and by lifts and teleporter pads. See [Walking from the map](controls.md#walking-from-the-map). Any movement key ends the walk. Nothing fights, casts or avoids enemies for you. The original client has nothing like it |
+| Efficient Pathing | `efficient_pathing` | Off | A walk your character takes by itself, from the map or a script's `walk_to`, turns to each new direction at once and runs round corners without stopping. Off, it turns at the pace of the turn keys, and stops where it has to turn far. Both take the same way. It still waits at doors and lifts. Holding the right mouse button to look ends the walk, and so does any movement key. Following and scripted fights are not changed. Other players see the sudden turns |
 | Stay in Melee Range | `melee_positioning` | Off | Approach and face the current valid auto-attack target, then circle it with bound strafe/turn actions. RMB independently rotates the camera while locked. Forward/back, two-button forward and autorun release follow; explicit attack-on, a new target choice or toggling this option rearms it. Jump suspends through landing. Uses ordinary current movement grants and stops at obstacles, zone lines and carriers; never chooses a target or enables attack. The server decides every swing |
 | Memorize Without Sitting | `memorize_while_standing` | Off | Memorizes without automatic sitting or the client preparation pause; scribing keeps its normal rules |
 | Ignore Environmental Damage | `ignore_environmental_damage` | Off | Withhold reports of falls, drowning, lava heat and Velious cold. The air counter keeps running and server damage still applies |
