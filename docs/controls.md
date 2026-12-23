@@ -126,6 +126,18 @@ setting Use Picks Nearest, off by default, keeps the older rule instead: the
 nearest door or object within reach, wherever you face. EQMac keeps the
 nearest rule until its key is read.
 
+### Keep moving while you type
+
+Opening the chat line while you hold a movement key keeps you going that way
+after you let go, as in the original client. It works for forward, back, the
+turn keys and the camera-relative moves, and however the line opens: Enter, `/`,
+Shift+Up, Shift+Down, a reply, a tell or a click on it. Closing the line changes
+nothing. To stop, press forward or back; for a turn, press a turn key. The
+autorun key, sitting, ducking and anything else that ends autorun end it too.
+
+The strafe keys do not carry on, but a turn key that strafes while you hold the
+right mouse button does.
+
 ## Pets
 
 On Project 1999 and Titanium EQEmu, `/consider` requests an assessment of your
@@ -159,9 +171,11 @@ dragged over it receives the pointer instead. Its popup opens above the windows.
 
 While Stay in Melee Range has locked a target, hold the right mouse button to
 rotate the camera independently. The character keeps facing the target. The
-[settings guide](settings.md) lists the inputs that release the lock.
+[settings guide](settings.md) lists the inputs that release the lock. The right
+button turns only the camera while your character
+[walks by itself](#walking-from-the-map), too.
 
-Outside that lock, in an attached Titanium or RoF2 session, pressing the right button over the
+Outside these two, in an attached Titanium or RoF2 session, pressing the right button over the
 world faces the character along the camera's existing horizontal sightline,
 even without a drag; dragging then turns both together. The view keeps its
 pitch, and the completed turn uses the ordinary movement sample opportunity.
@@ -390,7 +404,9 @@ began; it does not follow them.
 
 Any movement key ends the walk, and so do **Stop Walking** on the map and
 leaving the zone. Chat, windows, the camera and switching to another
-application don't. Chat says when you arrive, or why you stopped. You must be
+application don't. Hold the right mouse button to look around you as you walk;
+let go and the view comes back behind you. Both mouse buttons together run your
+character along the view, so they end the walk too. Chat says when you arrive, or why you stopped. You must be
 standing to begin, and a running script must end first. A script can walk from
 the map too; see [Map controls](scripts/targets.md#map-controls). Nothing fights, casts
 or avoids enemies for you.

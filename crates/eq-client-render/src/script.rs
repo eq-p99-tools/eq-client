@@ -17,7 +17,7 @@
 //! the player's own would; the server decides what a `#` line does (6.584).
 //! Only the `gm("depop")` helper for a selected NPC is local-test only.
 pub(crate) mod control;
-mod input;
+pub(crate) mod input;
 use crate::controls_base::Interaction;
 use crate::outbox::Issuer;
 pub(crate) use eq_client_script::language;
@@ -584,9 +584,27 @@ impl Script {
                     .is_some_and(|step| walking::is_step(&step.step)))
     }
 
+    /// Whether a walk moves the character now: one paused leaves them to the
+    /// player.
+    pub(crate) fn walks_character(&self) -> bool {
+        self.walking() && self.progress.phase.active() && !matches!(self.mode, RunMode::Paused(_))
+    }
+
     /// The movement commands the script holds itself.
     pub(crate) fn acts(&self) -> &[Act] {
         &self.acts
+    }
+
+    /// The keys the script holds that the player does not.
+    pub(crate) fn holds_alone(
+        &self,
+        player: Option<&input::BackgroundInput>,
+    ) -> impl Iterator<Item = KeyCode> {
+        self.held
+            .iter()
+            .chain(&self.latched)
+            .copied()
+            .filter(move |key| !player.is_some_and(|input| input.keys.contains(key)))
     }
 
     /// Whether a `walk` step steers by a route this client chose. Its moves
@@ -769,6 +787,14 @@ impl Script {
     pub(crate) fn guidance_for_test(mut self, heading: f32) -> Self {
         self.guidance = Some(heading);
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_for_test(&mut self) {
+        self.mode = RunMode::Paused(Duration::ZERO);
+        self.progress.phase = Phase::Paused;
+        self.acts.clear();
+        self.guidance = None;
     }
 
     #[cfg(test)]
@@ -1458,6 +1484,7 @@ type Observed<'w, 's> = (
         >,
         Option<Res<'w, super::doors::Models>>,
         Option<ResMut<'w, crate::zone_ways::ZoneWays>>,
+        Query<'w, 's, &'static crate::motion::body_model::Selected, With<super::Player>>,
     ),
 );
 
