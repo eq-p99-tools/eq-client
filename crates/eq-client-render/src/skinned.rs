@@ -11,6 +11,7 @@ mod extensions;
 mod filters;
 #[cfg(test)]
 mod hotbar_drag_tests;
+mod option_choices;
 pub(crate) mod option_lists;
 mod qol;
 #[cfg(test)]
@@ -46,6 +47,7 @@ pub(crate) use window::{
 pub(crate) mod color_picker;
 mod colors;
 mod controls;
+mod drop_downs;
 mod fit;
 mod frame;
 pub(crate) mod gem;
@@ -88,10 +90,13 @@ mod perimeter_tests;
 pub(crate) mod scrollbar;
 
 pub(crate) use controls::{
-    Choosing, DropDown, DropDownChoice, KeyFilter, Sets, SkinSlider, Slid, ValueLabel,
-    bazaar_combo, drop_downs, fill_keys, headings, light_choices, show_choices, show_sliders,
-    slide,
+    Sets, SkinSlider, Slid, ValueLabel, fill_keys, headings, show_sliders, slide,
 };
+pub(crate) use drop_downs::{
+    Choice, Chooses, DropDown, DropDownChoice, choice, drop_downs, light_choices, open_lists,
+    plain as plain_drop_down, show_choices,
+};
+pub(crate) use option_choices::{KeyFilter, OptionChoice};
 
 pub(crate) use items::{
     BagSkin, Closes, Content as SlotContent, TheirSlot, close, contents, draw as draw_item, frames,

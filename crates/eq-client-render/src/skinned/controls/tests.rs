@@ -1,30 +1,7 @@
 use super::*;
-
-#[test]
-fn raid_loot_menu_preserves_authored_labels_and_keeps_unknown_received_modes_unselected() {
-    let labels = raid_choices(&[
-        "First".into(),
-        "Second".into(),
-        "Third".into(),
-        "Extra".into(),
-    ]);
-    assert_eq!(labels, ["First", "Second", "Third"]);
-    assert_eq!(
-        raid_choices(&["Custom".into(), " ".into()]),
-        ["Custom", "2", "3"]
-    );
-    let mut raid = eq_client_core::world::Raid::default();
-    assert_eq!(raid_label(&raid, &labels), None);
-    for mode in [0, 4, u32::MAX] {
-        raid.loot_type = Some(mode);
-        assert_eq!(raid_label(&raid, &labels), None);
-    }
-    raid.loot_type = Some(2);
-    assert_eq!(raid_label(&raid, &labels).as_deref(), Some("Second"));
-    raid.requested_loot_type = Some(eq_client_core::raid::LootType::Selected);
-    assert_eq!(raid_label(&raid, &labels).as_deref(), Some("Third"));
-    assert_eq!(raid.loot_type, Some(2));
-}
+use crate::skinned::OptionChoice;
+use crate::windows::WindowId;
+use eq_client_core::options::DisplayChoice;
 
 #[test]
 fn the_run_speed_slider_updates_the_setting_and_value_label() {
@@ -361,18 +338,18 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
     assert!(value_label("ODP_GammaLabel", WindowId::Options).is_none());
     assert_eq!(
         choosing(Some(KEY_FILTER), WindowId::Options),
-        Some(Choosing::KeyFilter)
+        Some(OptionChoice::KeyFilter)
     );
     assert_eq!(
         choosing(Some("ODP_SkyCombobox"), WindowId::Options),
-        Some(Choosing::Display(DisplayChoice::Sky))
+        Some(OptionChoice::Display(DisplayChoice::Sky))
     );
     assert_eq!(
         choosing(
             Some("ADOW_SkyReflectionSizeCombobox"),
             WindowId::AdvancedDisplay
         ),
-        Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
+        Some(OptionChoice::Display(DisplayChoice::SkyReflectionSize))
     );
     assert_eq!(
         slider_level(Some("ADOW_ActorClipPlaneSlider"), WindowId::AdvancedDisplay),
@@ -380,13 +357,10 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
     );
     assert_eq!(
         choosing(Some("OGP_FontSelector"), WindowId::Options),
-        Some(Choosing::Font)
+        Some(OptionChoice::Font)
     );
-    assert_eq!(
-        choosing(Some("BugTypes"), WindowId::BugReport),
-        Some(Choosing::BugType)
-    );
-    assert_eq!(choosing(Some("BugTypes"), WindowId::Options), None);
+    assert!(drops_down("BugTypes", WindowId::BugReport));
+    assert!(!drops_down("BugTypes", WindowId::Options));
     assert!(listed(Some(KEY_LIST), WindowId::Options));
     assert!(listed(Some("OFP_FilterList"), WindowId::Options));
     assert!(!listed(Some("FilterList"), WindowId::Inventory));

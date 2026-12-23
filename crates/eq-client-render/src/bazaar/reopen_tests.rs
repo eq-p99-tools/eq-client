@@ -39,6 +39,7 @@ fn fixture() -> (App, Receiver<ClientCommand>) {
             crate::skinned::apply,
             crate::readouts::show,
             crate::skinned::drop_downs,
+            crate::skinned::open_lists,
             crate::skinned::show_choices,
             crate::skinned::buttons,
         )

@@ -2,8 +2,8 @@
 //! Widget behavior and live values remain with the skin owner and presentation module.
 use super::{
     Context, Owner, ScrolledText, ScrolledView, Shows, SkinPage, SkinTab, TabFace, TabWords,
-    WORD_TAB_HEIGHT, at, border, border_insets, button, controls, frame, frame_tab, gauge, items,
-    label, looks, reflow::Geometry, rgb, scrollbar, spell_gem, title, to_f32,
+    WORD_TAB_HEIGHT, at, border, border_insets, button, controls, drop_downs, frame, frame_tab,
+    gauge, items, label, looks, reflow::Geometry, rgb, scrollbar, spell_gem, title, to_f32,
 };
 use crate::controls_base::{Button, Interaction};
 use crate::{
@@ -183,7 +183,7 @@ pub(super) fn pieces(
                 controls::slider(window, art, slider, &inside, context.owner)
             }
             Element::Combobox(combobox) => {
-                controls::combobox(window, art, combobox, &inside, context.owner);
+                drop_downs::combobox(window, art, combobox, &inside, context.owner);
             }
             Element::Listbox(list) => controls::listbox(window, art, list, &inside, context.owner),
             Element::TextBox(text) if context.owner.id.is_chat() => {

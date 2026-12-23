@@ -31,9 +31,7 @@ fn piece(world: &World, entity: Entity, depth: usize, out: &mut String) {
         .map_or_else(String::new, |slider| format!(" {:?}", slider.level));
     let chooses = world
         .get::<DropDown>(entity)
-        .map_or_else(String::new, |drop_down| {
-            format!(" {:?}", drop_down.choosing())
-        });
+        .map_or_else(String::new, |drop_down| format!(" {}", drop_down.record()));
     let hidden = world
         .get::<Visibility>(entity)
         .is_some_and(|visibility| *visibility == Visibility::Hidden);

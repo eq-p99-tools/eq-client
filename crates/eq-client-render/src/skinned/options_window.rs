@@ -145,38 +145,42 @@ impl SkinWindow for Skin {
             .map(|(_, _, level)| super::Sets::Level(*level))
     }
 
-    fn drop_down(&self, id: &str, _owner: WindowId) -> Option<super::Choosing> {
-        use super::Choosing;
-        Some(match id {
-            "OGP_ItemDroppingCombobox" => Choosing::ItemDropping,
-            "OGP_FontSelector" => Choosing::Font,
-            "ODP_SkyCombobox" => Choosing::Display(DisplayChoice::Sky),
-            "ODP_LoadScreenCombobox" => Choosing::Display(DisplayChoice::LoadingScreen),
-            "OGP_PlayerTradeCombobox" => Choosing::PlayerTrade,
-            "FilterComboBox" | "OFP_FilterComboBox" => Choosing::FilterMode(None),
+    fn drop_down(&self, id: &str, _owner: WindowId) -> Option<super::Choice> {
+        use super::option_choices::OptionChoice;
+        Some(super::choice(match id {
+            "OGP_ItemDroppingCombobox" => OptionChoice::ItemDropping,
+            "OGP_FontSelector" => OptionChoice::Font,
+            "ODP_SkyCombobox" => OptionChoice::Display(DisplayChoice::Sky),
+            "ODP_LoadScreenCombobox" => OptionChoice::Display(DisplayChoice::LoadingScreen),
+            "OGP_PlayerTradeCombobox" => OptionChoice::PlayerTrade,
+            "FilterComboBox" | "OFP_FilterComboBox" => OptionChoice::FilterMode(None),
             "ODP_SpellParticlesDensityCombobox" => {
-                Choosing::OptionLevel(Level::SpellParticleDensity)
+                OptionChoice::OptionLevel(Level::SpellParticleDensity)
             }
             "ODP_EnvironmentParticlesDensityCombobox" => {
-                Choosing::OptionLevel(Level::EnvironmentParticleDensity)
+                OptionChoice::OptionLevel(Level::EnvironmentParticleDensity)
             }
             "ODP_ActorParticlesDensityCombobox" => {
-                Choosing::OptionLevel(Level::ActorParticleDensity)
+                OptionChoice::OptionLevel(Level::ActorParticleDensity)
             }
             "ODP_SpellParticlesNearClipCombobox" => {
-                Choosing::OptionLevel(Level::SpellParticleNearClip)
+                OptionChoice::OptionLevel(Level::SpellParticleNearClip)
             }
             "ODP_EnvironmentParticlesNearClipCombobox" => {
-                Choosing::OptionLevel(Level::EnvironmentParticleNearClip)
+                OptionChoice::OptionLevel(Level::EnvironmentParticleNearClip)
             }
             "ODP_ActorParticlesNearClipCombobox" => {
-                Choosing::OptionLevel(Level::ActorParticleNearClip)
+                OptionChoice::OptionLevel(Level::ActorParticleNearClip)
             }
-            "ODP_SpellParticlesFilterCombobox" => Choosing::OptionLevel(Level::SpellParticleFilter),
-            "ODP_ActorParticlesFilterCombobox" => Choosing::OptionLevel(Level::ActorParticleFilter),
-            super::controls::KEY_FILTER => Choosing::KeyFilter,
-            _ => return super::filters::authored(id).map(|c| Choosing::FilterMode(Some(c))),
-        })
+            "ODP_SpellParticlesFilterCombobox" => {
+                OptionChoice::OptionLevel(Level::SpellParticleFilter)
+            }
+            "ODP_ActorParticlesFilterCombobox" => {
+                OptionChoice::OptionLevel(Level::ActorParticleFilter)
+            }
+            super::controls::KEY_FILTER => OptionChoice::KeyFilter,
+            _ => OptionChoice::FilterMode(Some(super::filters::authored(id)?)),
+        }))
     }
 
     fn list(&self, id: &str, _owner: WindowId) -> Option<super::Listed> {
@@ -300,15 +304,15 @@ impl SkinWindow for AdvancedSkin {
         }
     }
 
-    fn drop_down(&self, id: &str, _owner: WindowId) -> Option<super::Choosing> {
-        use super::Choosing;
+    fn drop_down(&self, id: &str, _owner: WindowId) -> Option<super::Choice> {
+        use super::option_choices::OptionChoice;
         match id {
-            "ADOW_SkyReflectionSizeCombobox" => {
-                Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
-            }
-            "ADOW_SkyUpdateIntervalCombobox" => {
-                Some(Choosing::Display(DisplayChoice::SkyUpdateInterval))
-            }
+            "ADOW_SkyReflectionSizeCombobox" => Some(super::choice(OptionChoice::Display(
+                DisplayChoice::SkyReflectionSize,
+            ))),
+            "ADOW_SkyUpdateIntervalCombobox" => Some(super::choice(OptionChoice::Display(
+                DisplayChoice::SkyUpdateInterval,
+            ))),
             _ => None,
         }
     }

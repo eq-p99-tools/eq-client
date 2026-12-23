@@ -768,12 +768,28 @@ impl ReportWindows {
     }
 }
 
-/// The names the category drop-down lists, in the servers' order.
-pub(crate) fn category_names() -> Vec<String> {
-    BugCategory::ALL
-        .iter()
-        .map(|category| category.name().to_owned())
-        .collect()
+/// The bug report's category, which its drop-down chooses.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BugType;
+
+impl crate::skinned::Chooses for BugType {
+    /// The original fills its categories itself; the client lists them in its
+    /// own words, in the servers' order.
+    fn listed(&self, _authored: &[String]) -> Vec<String> {
+        BugCategory::ALL
+            .iter()
+            .map(|category| category.name().to_owned())
+            .collect()
+    }
+
+    fn choose(&self, world: &mut World, index: usize, _choice: &str) {
+        world.resource_mut::<ReportWindows>().bug.category = index;
+    }
+
+    fn chosen(&self, world: &World, _drop_down: &crate::skinned::DropDown) -> Option<String> {
+        let reports = world.resource::<ReportWindows>();
+        Some(reports.bug.category().name().to_owned())
+    }
 }
 
 /// The report windows' state, without their systems.
@@ -837,9 +853,8 @@ impl crate::skinned::SkinWindow for Skin {
         &self,
         id: &str,
         owner: crate::windows::WindowId,
-    ) -> Option<crate::skinned::Choosing> {
-        (owner == WindowId::BugReport && id == "BugTypes")
-            .then_some(crate::skinned::Choosing::BugType)
+    ) -> Option<crate::skinned::Choice> {
+        (owner == WindowId::BugReport && id == "BugTypes").then(|| crate::skinned::choice(BugType))
     }
 
     fn label(

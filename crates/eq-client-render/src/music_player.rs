@@ -413,11 +413,33 @@ impl Playlist {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HoldsZoneMusic(pub(crate) bool);
 
-/// Plays the song chosen in the window's drop-down, counted from 0 in
-/// playing order.
-pub(crate) fn choose(list: Option<&mut Playlist>, index: usize) {
-    if let Some(list) = list {
-        list.play(Some(index + 1));
+/// The song that plays: its drop-down lists the playlist, in playing order.
+#[derive(Clone, Copy, Debug)]
+struct Song;
+
+impl crate::skinned::Chooses for Song {
+    fn listed(&self, _authored: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn choices(&self, world: &mut World, _authored: &[String]) -> Option<Vec<String>> {
+        Some(
+            world
+                .get_resource::<Playlist>()
+                .map(Playlist::names)
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Plays the song chosen.
+    fn choose(&self, world: &mut World, index: usize, _choice: &str) {
+        if let Some(mut list) = world.get_resource_mut::<Playlist>() {
+            list.play(Some(index + 1));
+        }
+    }
+
+    fn chosen(&self, world: &World, _drop_down: &crate::skinned::DropDown) -> Option<String> {
+        world.get_resource::<Playlist>()?.current_name()
     }
 }
 
@@ -1192,8 +1214,8 @@ impl crate::skinned::SkinWindow for Skin {
         &self,
         id: &str,
         _owner: crate::windows::WindowId,
-    ) -> Option<crate::skinned::Choosing> {
-        matches!(id, "SongSelector" | "MPW_SongSelector").then_some(crate::skinned::Choosing::Song)
+    ) -> Option<crate::skinned::Choice> {
+        matches!(id, "SongSelector" | "MPW_SongSelector").then(|| crate::skinned::choice(Song))
     }
 
     fn label(

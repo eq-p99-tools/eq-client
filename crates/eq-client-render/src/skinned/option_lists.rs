@@ -15,23 +15,34 @@ use eq_client_core::{
 #[derive(Resource)]
 pub(crate) struct Selection {
     pub(super) filter: FilterCategory,
+    /// The filter whose choices the page's drop-down last opened with, which
+    /// a choice from them sets.
+    opened: Option<FilterCategory>,
     color: u8,
+}
+
+impl Selection {
+    /// Opens the choices of the filter selected, and says which it is.
+    pub(super) fn open_modes(&mut self) -> FilterCategory {
+        self.opened = Some(self.filter);
+        self.filter
+    }
+
+    /// The filter whose choices are open.
+    pub(super) fn modes_filter(&self) -> FilterCategory {
+        self.opened.unwrap_or(self.filter)
+    }
 }
 
 impl Default for Selection {
     fn default() -> Self {
         Self {
             filter: FilterCategory::Ooc,
+            opened: None,
             color: 1,
         }
     }
 }
-
-pub(super) type ChoiceData<'w> = (
-    Option<ResMut<'w, OptionsState>>,
-    Option<Res<'w, Selection>>,
-    Option<Res<'w, OnlineState>>,
-);
 
 #[derive(Component, Default)]
 pub(crate) struct FilterRows(Option<GameDialect>, f32);

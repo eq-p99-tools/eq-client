@@ -1,10 +1,12 @@
 //! Authored controls in the Titanium tracking window (`eqgame.exe` 0x566a0b..0x566b02).
 use super::{Choices, TrackOption, ranger};
-use crate::hud::messages::Messages;
+use crate::{hud::messages::Messages, online::OnlineState, options::OptionsState};
+use bevy::prelude::World;
 use eq_client_core::{
     track_options::{TrackPlayers, TrackSort},
     world::ClientWorld,
 };
+use eq_client_state::asks::Asks;
 
 const FILTERS: [(&str, &str, u8); 6] = [
     ("TRW_FilterRedButton", "/trackfilter R", 16),
@@ -102,6 +104,33 @@ impl Select {
     }
 }
 
+impl crate::skinned::Chooses for Select {
+    fn listed(&self, _authored: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn choices(&self, world: &mut World, _authored: &[String]) -> Option<Vec<String>> {
+        self.available(world.get_resource::<OnlineState>()?.world())
+            .then(|| Self::choices(*self, world.get_resource::<Messages>()))
+    }
+
+    fn choose(&self, world: &mut World, index: usize, _choice: &str) {
+        let available = world
+            .get_resource::<OnlineState>()
+            .is_some_and(|online| self.available(online.world()));
+        if available && let Some(option) = self.action(index, world.get_resource::<Messages>()) {
+            world.resource_mut::<Asks>().ask(option);
+        }
+    }
+
+    fn chosen(&self, world: &World, _drop_down: &crate::skinned::DropDown) -> Option<String> {
+        self.selected(
+            Choices::of(world.get_resource::<OptionsState>()),
+            world.get_resource::<Messages>(),
+        )
+    }
+}
+
 /// How the track window binds its skin's buttons: Track follows the spawn
 /// chosen, the filter buttons run their commands, and Cancel closes the
 /// window as any Done does and stops tracking too, as `/stoptracking`
@@ -114,10 +143,10 @@ impl crate::skinned::SkinWindow for Skin {
         &self,
         id: &str,
         _owner: crate::windows::WindowId,
-    ) -> Option<crate::skinned::Choosing> {
+    ) -> Option<crate::skinned::Choice> {
         match id {
-            "TRW_TrackPlayersCombobox" => Some(crate::skinned::Choosing::Track(Select::Players)),
-            "TRW_TrackSortCombobox" => Some(crate::skinned::Choosing::Track(Select::Sort)),
+            "TRW_TrackPlayersCombobox" => Some(crate::skinned::choice(Select::Players)),
+            "TRW_TrackSortCombobox" => Some(crate::skinned::choice(Select::Sort)),
             _ => None,
         }
     }

@@ -96,6 +96,7 @@ fn fixture_with_setup(
             apply,
             crate::readouts::show,
             drop_downs,
+            open_lists,
             show_choices,
             buttons,
         )

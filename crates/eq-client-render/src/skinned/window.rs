@@ -56,7 +56,7 @@ pub(crate) trait SkinWindow: Send + Sync {
 
     /// What the skin's drop-down with this id chooses, if the client keeps
     /// a choice for it.
-    fn drop_down(&self, _id: &str, _owner: WindowId) -> Option<super::Choosing> {
+    fn drop_down(&self, _id: &str, _owner: WindowId) -> Option<super::Choice> {
         None
     }
 

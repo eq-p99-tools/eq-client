@@ -537,7 +537,7 @@ pub(super) fn schedule(app: &mut App) {
                     .chain(),
                 // A choice is taken before any window is filled, so each
                 // shows it in the click's frame.
-                skinned::drop_downs,
+                (skinned::drop_downs, skinned::open_lists).chain(),
                 (
                     (
                         (
@@ -740,7 +740,7 @@ pub(super) fn configure_stages(app: &mut App) {
             Slot::Fill
                 .in_set(Stage::Present)
                 .after(skinned::buttons)
-                .after(skinned::drop_downs)
+                .after(skinned::open_lists)
                 .before(skinned::contents),
         ),
     );
