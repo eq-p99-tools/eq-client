@@ -5,6 +5,7 @@ use super::physics::stretch;
 use super::*;
 use crate::{Look, Pointer};
 use eq_client_core::movement::physics::Physics;
+use eq_client_core::movement::{Liquid, Liquids};
 use glam::Vec2;
 
 /// The program's base speeds (0x4a2b5b).
@@ -501,6 +502,33 @@ fn slopes_are_the_same_whichever_way_the_player_goes() {
     }
 }
 
+/// The stairs' height at a distance ahead: eight steps up, 2 units deep.
+fn step_height(ahead: f32) -> f32 {
+    10.0 + ((ahead - 5.0) / 2.0).floor().clamp(0.0, 8.0)
+}
+
+/// A zone file's regions about the stairs: the space inside them is in none.
+struct Hollow;
+
+impl Liquids for Hollow {
+    fn liquid_at(&self, _: Vec3) -> Option<Liquid> {
+        None
+    }
+    fn region_known(&self, point: Vec3) -> bool {
+        let forward = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
+        point.y > step_height(point.dot(forward))
+    }
+    fn segment_known(&self, from: Vec3, to: Vec3) -> bool {
+        (0..=32_u8).all(|part| self.region_known(from.lerp(to, f32::from(part) / 32.0)))
+    }
+    fn passes_through(&self, _: Vec3, _: Vec3, _: Liquid) -> bool {
+        false
+    }
+    fn within(&self, _: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
+        None
+    }
+}
+
 #[test]
 fn stairs_are_climbed_whichever_way_the_player_goes() {
     let mut stairs = stretch(-20.0, 200.0, 10.0);
@@ -508,12 +536,27 @@ fn stairs_are_climbed_whichever_way_the_player_goes() {
         let step = f32::from(step);
         stairs.extend(stretch(5.0 + 2.0 * step, 200.0, 10.0 + step));
     }
-    for acts in DIRECTIONS {
-        let (way, ground) = travel(over_water(stairs.clone()), acts, 1800);
-        let last = way.last().unwrap();
-        assert!(ground, "{acts:?}");
-        assert!((last.y - 18.0).abs() < 0.01, "{acts:?} {last}");
-        assert!(way.windows(2).all(|pair| pair[1].y >= pair[0].y - 0.01));
+    // Over a lake, and with regions that know nothing of the inside of a step,
+    // which the way up cuts through.
+    let hollow = CollisionWorld::new(stairs.clone())
+        .unwrap()
+        .with_liquids(Hollow);
+    for (zone, world) in [("lake", over_water(stairs)), ("hollow", hollow)] {
+        for (body, world) in [
+            ("bare", world.clone()),
+            ("whole", crate::bench::rest::with_body(world)),
+        ] {
+            for acts in DIRECTIONS {
+                let (way, ground) = travel(world.clone(), acts, 1800);
+                let last = way.last().unwrap();
+                assert!(ground, "{zone} {body} {acts:?}");
+                assert!(
+                    (last.y - 18.0).abs() < 0.01,
+                    "{zone} {body} {acts:?} {last}"
+                );
+                assert!(way.windows(2).all(|pair| pair[1].y >= pair[0].y - 0.01));
+            }
+        }
     }
 }
 
