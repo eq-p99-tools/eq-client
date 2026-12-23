@@ -316,15 +316,84 @@ mod tests {
     }
 
     #[test]
-    fn the_chat_goes_to_the_characters_log_until_log_turns_it_off() {
-        let directory =
-            std::env::temp_dir().join(format!("eq-client-logs-{}-{}", std::process::id(), line!()));
-        let _ = std::fs::remove_dir_all(&directory);
+    fn jsonl_is_opt_in_and_respects_channels_and_the_log_switch() {
+        use eq_client_core::chat::{ChannelName, Source};
+        let directory = scratch();
+        let folder = directory.join("Logs");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("eqlog_Examplar_ExampleWorld.jsonl");
+        let mut app = logging_app(&directory);
+        let push = |app: &mut App, channel, text: &str| {
+            let mut line = crate::chat::system_line(crate::chat::Said::official(text));
+            line.channel = channel;
+            line.source = Source::Server;
+            line.sender = Some("Tinker".into());
+            app.world_mut()
+                .resource_mut::<crate::chat::ChatState>()
+                .history
+                .push(line);
+            app.update();
+        };
+        push(&mut app, ChannelName::Say, "Before");
+        assert!(!file.exists());
+        drop(app);
+        let config = folder.join("eqlog.json");
+        std::fs::write(&config, r#"{"enabled":true,"say":false}"#).unwrap();
+        let mut app = logging_app(&directory);
+        push(&mut app, ChannelName::Say, "Text only");
+        push(&mut app, ChannelName::System, "Other");
+        assert!(!file.exists());
+        let words = "Hail, \"Éowyn\"\nsecond line";
+        push(&mut app, ChannelName::Group, words);
+        crate::chat::commands::testing::ask(&mut app, super::Toggle);
+        app.update();
+        push(&mut app, ChannelName::Group, "Off");
+        crate::chat::commands::testing::ask(&mut app, super::Toggle);
+        app.update();
+        push(&mut app, ChannelName::Group, "Back");
+        drop(app);
+        let rows = json_lines(&file);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["text"], words);
+        assert_eq!(rows[0]["channel_name"], "group");
+        assert_eq!(rows[0]["sender"], "Tinker");
+        assert_eq!(rows[0]["character"], "Examplar");
+        assert_eq!(rows[0]["server"], "ExampleWorld");
+        assert_eq!(rows[1]["text"], "Back");
+        let text = std::fs::read_to_string(file.with_extension("txt")).unwrap();
+        assert!(text.contains("Before") && text.contains("Text only"));
+        assert!(!text.contains("Off"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn json_lines(path: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn scratch() -> std::path::PathBuf {
+        let base = std::env::temp_dir();
+        for i in 0.. {
+            let path = base.join(format!("eq-log-{}-{i}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return path,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+        unreachable!()
+    }
+
+    fn logging_app(directory: &std::path::Path) -> App {
         let mut app = crate::testing::app();
+        app.world_mut().remove_resource::<ChatLog>();
         app.world_mut()
             .resource_mut::<crate::ViewerSettings>()
             .0
-            .eq_directory = Some(directory.clone());
+            .eq_directory = Some(directory.to_owned());
         let mut online = OnlineState::new(true);
         testing::news(
             &mut online,
@@ -340,6 +409,13 @@ mod tests {
             .init_resource::<eq_client_state::asks::Asks>()
             .init_resource::<ChatLog>()
             .add_systems(Update, write);
+        app
+    }
+
+    #[test]
+    fn the_chat_goes_to_the_characters_log_until_log_turns_it_off() {
+        let directory = scratch();
+        let mut app = logging_app(&directory);
         let say = |app: &mut App, said: crate::chat::Said| {
             app.world_mut()
                 .resource_mut::<crate::chat::ChatState>()
