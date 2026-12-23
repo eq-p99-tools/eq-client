@@ -400,9 +400,8 @@ fn a_character_scale_loaded_after_the_shared_scale_uses_the_same_anchors_as_a_fr
     crate::online::testing::admit(&mut online, 1, player);
     app.insert_resource(online);
     app.world_mut().resource_mut::<UiScale>().0 = 0.85;
-    for _ in 0..4 {
-        app.update();
-    }
+    // The first draw at the character's scale already has the new placement.
+    app.update();
     assert_eq!(
         app.world()
             .resource::<crate::options::OptionsState>()
@@ -431,13 +430,24 @@ fn untouched_options_keeps_its_open_position_when_the_slider_changes_scale() {
     ).unwrap();
     let (mut app, _) = app(&install, 1.0, 100, false);
     measured_layout(&mut app, 1.0);
-    let entity = app
-        .world_mut()
-        .run_system_once(|mut commands: Commands| {
-            frame(&mut commands, WindowId::Options, Node::default())
-        })
-        .unwrap();
-    for percent in [100, 150, 100] {
+    app.add_systems(
+        Update,
+        crate::item_slots::frames.before(crate::skinned::apply),
+    );
+    let open = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::Options);
+        app.update();
+        let world = app.world_mut();
+        world
+            .query::<(Entity, &WindowId)>()
+            .iter(world)
+            .find_map(|(entity, id)| (*id == WindowId::Options).then_some(entity))
+            .unwrap()
+    };
+    let entity = open(&mut app);
+    for percent in [100, 150, 100, 150] {
         app.world_mut().resource_mut::<UiScale>().0 = f32::from(percent) / 100.0;
         app.world_mut()
             .resource_mut::<crate::options::OptionsState>()
@@ -451,4 +461,59 @@ fn untouched_options_keeps_its_open_position_when_the_slider_changes_scale() {
         assert_eq!(saved.edges, [px(310), px(202), Val::Auto, Val::Auto]);
         assert!(!saved.placed);
     }
+    app.world_mut()
+        .resource_mut::<Shown>()
+        .close(WindowId::Options);
+    app.update();
+    assert!(app.world().get_entity(entity).is_err());
+    let reopened = open(&mut app);
+    assert_eq!(position(&app, reopened), (px(110), px(66)));
+}
+
+#[test]
+fn a_loot_window_arranged_beside_inventory_keeps_its_opening_when_scale_changes() {
+    let install = Install::new(
+        "beside",
+        "[LootWnd]\nXPos1920x1200=300\nYPos1920x1200=200\n",
+    );
+    let (mut app, loot) = app(&install, 1.0, 100, false);
+    measured_layout(&mut app, 1.0);
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::WindowsApart, true);
+    let inventory = app
+        .world_mut()
+        .spawn((
+            WindowId::Inventory,
+            Frame::default(),
+            InheritedVisibility::VISIBLE,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(280),
+                top: px(150),
+                width: px(300),
+                height: px(340),
+                ..default()
+            },
+        ))
+        .id();
+    for _ in 0..4 {
+        app.update();
+    }
+    let original = (px(300), px(200));
+    assert_ne!(position(&app, loot), original);
+    assert_eq!(position(&app, inventory), (px(280), px(150)));
+    let before = app.world().resource::<Layouts>().0[&WindowId::Loot];
+    assert_eq!(before.edges, [original.0, original.1, Val::Auto, Val::Auto]);
+    assert!(!before.placed);
+    app.world_mut().resource_mut::<UiScale>().0 = 0.85;
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .set_level(eq_client_core::options::Level::UiScale, 85);
+    app.update();
+    assert_eq!(app.world().resource::<Layouts>().0[&WindowId::Loot], before);
+    assert_ne!(position(&app, loot), original);
 }

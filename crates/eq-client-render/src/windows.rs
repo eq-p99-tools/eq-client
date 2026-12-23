@@ -265,8 +265,8 @@ pub(super) struct Frame {
     floor: Vec2,
     /// Canonical position versus the last temporary measured projection.
     position_fit: Option<layout::Fit>,
-    /// Physical size and the viewport used to select cached skin defaults.
-    placement_canvas: Option<(UVec2, UVec2)>,
+    /// Canvas used by this instance's cached automatic skin position.
+    placement_canvas: Option<UVec2>,
 }
 
 #[derive(Component)]
@@ -348,23 +348,35 @@ impl Frame {
         self.placed
     }
 
-    /// A resize may keep the same logical size, and scaling can change the
-    /// logical viewport without touching the physical size.
     pub(crate) fn placement_canvas_changed(
         &mut self,
         id: WindowId,
-        canvas: Option<(UVec2, UVec2)>,
+        physical: Option<UVec2>,
+        viewport: Option<UVec2>,
     ) -> bool {
+        // Options hosts the slider. Keep its opening position during scale
+        // edits; a newly opened frame uses the current logical viewport.
+        let canvas = if id == WindowId::Options {
+            physical
+        } else {
+            viewport
+        };
         let Some(canvas) = canvas else {
             return false;
         };
-        // Options hosts the slider. Keep its opening position during scale
-        // edits and let the ordinary fit keep it reachable.
         self.placement_canvas
             .replace(canvas)
-            .is_some_and(|(physical, logical)| {
-                physical != canvas.0 || (id != WindowId::Options && logical != canvas.1)
-            })
+            .is_some_and(|previous| previous != canvas)
+    }
+
+    /// Windows arranged beside others are no longer at their skin defaults.
+    /// A temporary clamp to the visible area alone is not an arrangement.
+    pub(crate) fn at_default_position(&self, node: &Node) -> bool {
+        !self.placed()
+            && self
+                .position_fit
+                .as_ref()
+                .is_none_or(|fit| !fit.moved(node))
     }
 
     pub(crate) fn refresh_position_fit(&mut self, node: &Node) {
