@@ -2238,15 +2238,18 @@ fn run<'w, 's>(
         {
             interaction.set_if_neq(Interaction::Hovered);
         }
-        if matches!(
-            script.current,
-            Some((Step::Click(ClickTarget::Button("selector", "EQButton")), _))
-        ) && let Some(MenuOpening::Clicking(target)) = script.menu_opening
+        if let Some((Step::Click(ClickTarget::Button("selector", clicked)), _)) = script.current
+            && let Some(MenuOpening::Clicking { target, opener }) = script.menu_opening
+            && clicked == opener
         {
             // The click's pointer wait and glide have their own bounds.
             // The response budget starts only now, before this frame's
             // ordinary click/menu handlers observe the release.
-            script.menu_opening = Some(MenuOpening::Released { target, since: now });
+            script.menu_opening = Some(MenuOpening::Released {
+                target,
+                opener,
+                since: now,
+            });
         }
         let social_button = matches!(
             script.current,
