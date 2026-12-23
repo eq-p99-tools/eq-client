@@ -1,7 +1,7 @@
 //! The Bandolier window and the text entry window on synthetic SIDL, with the
 //! normal press path; no server or GPU.
 use super::{
-    task_offer_tests::{fixture, hear},
+    task_offer_tests::{drawn_fixture, hear},
     *,
 };
 use crate::{
@@ -30,11 +30,17 @@ const XML: &str = r#"<XML>
 <Button item="Delete"><ScreenID>DeleteButton</ScreenID><Location><X>150</X><Y>40</Y></Location><Size><CX>40</CX><CY>30</CY></Size></Button>
 <Button item="Use"><ScreenID>UseButton</ScreenID><Location><X>150</X><Y>80</Y></Location><Size><CX>40</CX><CY>30</CY></Size></Button>
 <Button item="Hot"><ScreenID>MkHotButton</ScreenID><Location><X>150</X><Y>120</Y></Location><Size><CX>40</CX><CY>30</CY></Size></Button>
-<Button item="Auto"><ScreenID>AutoSwapButton</ScreenID><Style_Checkbox>true</Style_Checkbox><Location><X>50</X><Y>160</Y></Location><Size><CX>90</CX><CY>15</CY></Size></Button>
-<Button item="One"><ScreenID>DisplayButton0</ScreenID><Location><X>0</X><Y>0</Y></Location><Size><CX>40</CX><CY>40</CY></Size></Button>
-<Button item="Two"><ScreenID>DisplayButton1</ScreenID><Location><X>0</X><Y>40</Y></Location><Size><CX>40</CX><CY>40</CY></Size></Button>
+<Button item="Auto"><ScreenID>AutoSwapButton</ScreenID><Style_Checkbox>true</Style_Checkbox><ButtonDrawTemplate><NormalDecal>Box</NormalDecal><PressedDecal>Tick</PressedDecal></ButtonDrawTemplate><DecalOffset><X>0</X><Y>2</Y></DecalOffset><DecalSize><CX>12</CX><CY>12</CY></DecalSize><Location><X>50</X><Y>160</Y></Location><Size><CX>90</CX><CY>15</CY></Size></Button>
+<Button item="One"><ScreenID>DisplayButton0</ScreenID><ButtonDrawTemplate><Normal>Hand</Normal></ButtonDrawTemplate><Location><X>0</X><Y>0</Y></Location><Size><CX>40</CX><CY>40</CY></Size></Button>
+<Button item="Two"><ScreenID>DisplayButton1</ScreenID><ButtonDrawTemplate><Normal>Hand</Normal></ButtonDrawTemplate><Location><X>0</X><Y>40</Y></Location><Size><CX>40</CX><CY>40</CY></Size></Button>
 <Listbox item="Sets"><ScreenID>WeaponSetList</ScreenID><Location><X>50</X><Y>0</Y></Location><Size><CX>90</CX><CY>140</CY></Size><Columns><Width>150</Width></Columns></Listbox>
 <Screen item="BandolierWnd"><Size><CX>200</CX><CY>200</CY></Size><Pieces>Add</Pieces><Pieces>Delete</Pieces><Pieces>Use</Pieces><Pieces>Hot</Pieces><Pieces>Auto</Pieces><Pieces>One</Pieces><Pieces>Two</Pieces><Pieces>Sets</Pieces></Screen>
+</XML>"#;
+
+const ARTWORK: &str = r#"<XML>
+<Ui2DAnimation item="Box"><Frames><Texture>pieces.tga</Texture><Location><X>0</X><Y>0</Y></Location><Size><CX>11</CX><CY>11</CY></Size></Frames></Ui2DAnimation>
+<Ui2DAnimation item="Tick"><Frames><Texture>pieces.tga</Texture><Location><X>12</X><Y>0</Y></Location><Size><CX>11</CX><CY>11</CY></Size></Frames></Ui2DAnimation>
+<Ui2DAnimation item="Hand"><Frames><Texture>pieces.tga</Texture><Location><X>24</X><Y>0</Y></Location><Size><CX>40</CX><CY>40</CY></Size></Frames></Ui2DAnimation>
 </XML>"#;
 
 const ENTRY_XML: &str = r#"<XML>
@@ -63,7 +69,8 @@ fn told(names: [&str; 4]) -> WorldEvent {
 }
 
 fn app(window: WindowId, xml: &str) -> (App, mpsc::Receiver<ClientCommand>) {
-    let (mut app, received) = fixture(window.official().unwrap(), xml, true);
+    let (mut app, received) = drawn_fixture(window.official().unwrap(), xml, ARTWORK, true);
+    crate::sheets::testing::sheet(&mut app, "pieces.tga", image::RgbaImage::new(64, 40));
     crate::keys::order_keyboard(&mut app);
     app.add_message::<KeyboardInput>()
         .add_plugins((BandolierPlugin, TextEntryPlugin));
@@ -198,6 +205,25 @@ fn auto_swap_swaps_as_a_row_is_picked() {
 }
 
 #[test]
+fn the_auto_swap_box_shows_its_tick_while_it_is_on() {
+    let (mut app, _received) = app(WindowId::Bandolier, XML);
+    let shown = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&ImageNode, With<SkinDecal>>()
+            .single(world)
+            .map(|image| (image.rect.unwrap().min.x, image.color.alpha()))
+            .unwrap()
+    };
+    assert_eq!(shown(&mut app), (0.0, 1.0), "the empty box");
+    for (x, what) in [(12.0, "the tick"), (0.0, "the empty box")] {
+        press(&mut app, &Control::AutoSwap);
+        app.update();
+        assert_eq!(shown(&mut app), (x, 1.0), "{what}");
+    }
+}
+
+#[test]
 fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
     let (mut app, _received) = app(WindowId::Bandolier, XML);
     let first = |app: &mut App| {
@@ -212,7 +238,7 @@ fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
         assert!(pictures.len() <= 1, "an empty place shows no picture");
         pictures.pop().map(|(_, button)| {
             let name = world.get::<Tooltip>(button).unwrap().0.clone();
-            (world.get::<BackgroundColor>(button).unwrap().0, name)
+            (world.get::<ImageNode>(button).unwrap().color, name)
         })
     };
     let white = |app: &mut App| {
@@ -220,15 +246,17 @@ fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
         world
             .query_filtered::<&ChildOf, With<Picture>>()
             .iter(world)
-            .filter(|button| {
-                world.get::<BackgroundColor>(button.parent()).unwrap().0 == Color::WHITE
-            })
+            .filter(|button| world.get::<ImageNode>(button.parent()).unwrap().color == Color::WHITE)
             .count()
     };
-    assert_eq!(white(&mut app), 1, "the empty place's button is white");
+    assert_eq!(
+        white(&mut app),
+        1,
+        "the empty place's art is as the skin has it"
+    );
     let (missing, name) = first(&mut app).unwrap();
     assert_eq!(name, "A sword");
-    assert!(missing.to_srgba().red > 0.5);
+    assert_eq!(missing, Color::srgb(1.0, 0.0, 0.0));
     let mut sword = crate::preview::items().remove(0);
     sword.details.id = 1;
     crate::online::testing::inventory(
@@ -236,7 +264,7 @@ fn the_pictures_name_the_highlighted_sets_items_and_show_what_is_missing() {
         eq_client_core::inventory::InventoryUpdate::Snapshot(vec![sword]),
     );
     app.update();
-    assert!(first(&mut app).unwrap().0.to_srgba().green > 0.5);
+    assert_eq!(first(&mut app).unwrap().0, Color::srgb(0.0, 1.0, 0.0));
     let empty = row(&mut app, 1);
     click(&mut app, empty);
     app.update();

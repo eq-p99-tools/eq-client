@@ -79,8 +79,8 @@ pub(crate) fn register_border_pixels(app: &mut App) {
 pub(crate) mod perimeter_tests;
 pub(crate) mod scrollbar;
 
-use buttons::EmptyFace;
 pub(crate) use buttons::{DrawsItself, SkinButton, Standing, Stands, buttons, stand};
+use buttons::{EmptyFace, SkinDecal};
 pub(crate) use controls::{
     OnlyScripted, ROW_HEIGHT as LIST_ROW_HEIGHT, Sets, SkinSlider, Slid, ValueLabel, headings,
     show_sliders, slide,
@@ -1332,18 +1332,18 @@ pub(crate) fn button(
         drawn.insert(Visibility::Hidden);
     }
     drawn.with_children(|inner| {
-        // The skin's still decal, under the caption. A grid decal is no
+        // The skin's still decals, under the caption. A grid decal is no
         // picture of its own (`decal_grid`, R29 (a)), and where the window
         // sets the button's picture, the skin's decal is never drawn under
         // it (R29 (e)).
         if let (Some(decal), Some(place)) = (&button.decal, button.decal_area)
             && !bound.sets_picture
         {
-            picture(
-                inner,
-                art,
+            SkinDecal::spawn(
                 decal,
                 at(place.x, place.y, place.width, place.height),
+                inner,
+                art,
             );
         }
         if bound.draw_inside(inner, &site, ink) {
@@ -1370,12 +1370,23 @@ pub(crate) fn words_with(
         return;
     };
     if area.height >= 30.0 && area.width < area.height * 1.5 {
-        inner.spawn((
-            theme::text(text, Size::Small, ink),
-            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-            at(1.0, 2.0, area.width - 2.0, area.height - 4.0),
-            extra,
-        ));
+        // The words wrap, and stand in the middle of the button's height
+        // (0x5bb604; format 0x30, read 12-23).
+        inner
+            .spawn((
+                Node {
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..at(1.0, 0.0, area.width - 2.0, area.height)
+                },
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .with_child((
+                theme::text(text, Size::Small, ink),
+                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                bevy::ui::FocusPolicy::Pass,
+                extra,
+            ));
     } else {
         aligned(
             inner,

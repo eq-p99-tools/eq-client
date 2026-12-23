@@ -78,8 +78,8 @@ const REFUSED_COLOUR: u32 = 10;
 const LONGEST: usize = 30;
 
 const ROW_HEIGHT: f32 = 16.0;
-/// What fills a picture's button, under the button's own art and the item's
-/// icon (0x4db1a2, 0x5a1070).
+/// What tints the skin's art of a picture's button, under the item's own
+/// colours (0x4db1a2, 0x5bb2b0).
 const CARRIED: Color = Color::srgb(0.0, 1.0, 0.0);
 const MISSING: Color = Color::srgb(1.0, 0.0, 0.0);
 const EMPTY_PLACE: Color = Color::WHITE;
@@ -440,6 +440,7 @@ fn pictures(
     highlighted: Res<Highlighted>,
     mut art: crate::sheets::Art,
     mut pictures: Query<(&mut Picture, &mut ImageNode, &mut Node, &ChildOf)>,
+    mut places: Query<&mut ImageNode, (With<Held>, Without<Picture>)>,
 ) {
     let world = online.world();
     let set = world.bandolier().set(highlighted.0);
@@ -450,17 +451,19 @@ fn pictures(
         if picture.drawn == wanted {
             continue;
         }
-        let mut button = commands.entity(button.parent());
-        if let Some((item, carried)) = &wanted {
+        let button = button.parent();
+        let tint = if let Some((item, carried)) = &wanted {
             *image = art.item(item.icon).unwrap_or_default();
             node.display = Display::Flex;
-            let behind = if *carried { CARRIED } else { MISSING };
-            button.insert((Tooltip(item.name.clone()), BackgroundColor(behind)));
+            commands.entity(button).insert(Tooltip(item.name.clone()));
+            if *carried { CARRIED } else { MISSING }
         } else {
             node.display = Display::None;
-            button
-                .insert(BackgroundColor(EMPTY_PLACE))
-                .remove::<Tooltip>();
+            commands.entity(button).remove::<Tooltip>();
+            EMPTY_PLACE
+        };
+        if let Ok(mut art) = places.get_mut(button) {
+            art.color = tint;
         }
         picture.drawn = wanted;
     }
@@ -498,22 +501,20 @@ impl crate::skinned::SkinWindow for Skin {
                 if place >= SET_ITEMS {
                     return None;
                 }
-                Bound::carries(Held(place))
-                    .and(BackgroundColor(EMPTY_PLACE))
-                    .inside(move |button, _, _| {
-                        button.spawn((
-                            Picture { place, drawn: None },
-                            ImageNode::default(),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width: percent(100),
-                                height: percent(100),
-                                display: Display::None,
-                                ..default()
-                            },
-                            bevy::ui::FocusPolicy::Pass,
-                        ));
-                    })
+                Bound::carries(Held(place)).inside(move |button, _, _| {
+                    button.spawn((
+                        Picture { place, drawn: None },
+                        ImageNode::default(),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            width: percent(100),
+                            height: percent(100),
+                            display: Display::None,
+                            ..default()
+                        },
+                        bevy::ui::FocusPolicy::Pass,
+                    ));
+                })
             }
         };
         Some(bound)
