@@ -107,12 +107,11 @@ fn a_spell_the_table_lacks_names_no_one_with_nothing_targeted() {
 }
 
 #[test]
-fn a_pets_spell_leaves_the_pet_targeted_and_without_one_no_one() {
-    use eq_client_core::targets::TargetCommand;
+fn a_pets_spell_goes_to_the_pet_and_leaves_the_target_alone() {
     const PET: u16 = 41;
     let heal = spells(&[(98, "14")]);
-    // The target a press leaves chosen, and whom the server is told of.
-    let after = |owner, intent: fn(PressedGem) -> GemIntent| {
+    // Whom a cast names, and the target it leaves chosen.
+    let after = |owner| {
         let mut online = admitted();
         testing::spawns(
             &mut online,
@@ -121,11 +120,7 @@ fn a_pets_spell_leaves_the_pet_targeted_and_without_one_no_one() {
         online.select_target(Some(FOE));
         let (tx, rx) = std::sync::mpsc::sync_channel(4);
         press_gem(
-            intent(PressedGem {
-                gem: 0,
-                spell: 73,
-                target: Some(FOE),
-            }),
+            GemIntent::Cast(0),
             (
                 &mut ChatState::default(),
                 &mut online,
@@ -139,20 +134,20 @@ fn a_pets_spell_leaves_the_pet_targeted_and_without_one_no_one() {
             (&crate::keys::KeyMap::default(), None),
             std::time::Instant::now(),
         );
-        let told = rx.try_iter().find_map(|command| match command {
-            ClientCommand::Target(Stamped {
-                command: TargetCommand::Select { spawn_id, .. },
-                ..
-            }) => Some(spawn_id),
-            _ => None,
-        });
-        (online.world().target().selected, told)
+        let named: Vec<_> = rx
+            .try_iter()
+            .map(|command| match command {
+                ClientCommand::Casting(Stamped {
+                    command: CastCommand::Spell { target_id, .. },
+                    ..
+                }) => target_id,
+                other => panic!("the server is told no target: {other:?}"),
+            })
+            .collect();
+        (named, online.world().target().selected)
     };
-    assert_eq!(after(12, cast), (Some(PET), Some(Some(PET))));
-    assert_eq!(after(0, cast), (None, Some(None)));
-    // Forgetting the gem casts nothing, so the target stays.
-    let forget = |song: PressedGem| GemIntent::Forget(song.gem);
-    assert_eq!(after(12, forget), (Some(FOE), None));
+    assert_eq!(after(12), (vec![PET], Some(FOE)));
+    assert_eq!(after(0), (vec![], Some(FOE)));
 }
 
 #[test]

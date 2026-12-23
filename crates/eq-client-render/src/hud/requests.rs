@@ -76,21 +76,8 @@ impl From<crate::chat::Said> for Feedback {
 pub(super) struct Checked {
     pub spell_id: u32,
     pub stand_first: bool,
-    /// Whom the cast names, or its refusal.
+    /// Whom the cast names, or its refusal, which comes last (0x412b54).
     pub target: Result<u16, TargetRefusal>,
-    /// Whether the press casts at anyone: not a forget, nor one that finds
-    /// a song to stop. The session may still cast the latter, where a stop
-    /// went just before it, so it names its target, never a refusal.
-    pub aimed: bool,
-}
-
-/// How far a gem press came.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Pressed {
-    /// It passed every check up to its target's, which come last (0x412b54).
-    pub aimed: bool,
-    /// It was sent.
-    pub sent: bool,
 }
 
 /// Why a cast can't start now because one is under way: casting, or a
@@ -155,11 +142,13 @@ pub(super) fn check(
         target,
     } = *request;
     let line = |id, ours: &str| messages.said_text(id, ours).typed(CAST_COLOUR);
+    // A forget is cast at no one. A press that finds a song to stop may still
+    // be cast, where a stop went just before it, so it names its target and
+    // is never refused for it.
     let pass = |spell_id| Checked {
         spell_id,
         stand_first: false,
         target: Ok(target.unwrap_or(0)),
-        aimed: false,
     };
     let spell_id = player
         .memorized_spells
@@ -239,7 +228,6 @@ pub(super) fn check(
         spell_id,
         stand_first,
         target,
-        aimed: true,
     })
 }
 
@@ -269,7 +257,6 @@ pub(super) fn spell(
         before,
         Instant::now(),
     )
-    .sent
 }
 
 /// The normal request path with an injected clock for exact boundary checks.
@@ -283,12 +270,12 @@ pub(super) fn spell_at(
     wording: (&super::messages::Messages, &crate::keys::KeyMap),
     before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
     now: Instant,
-) -> Pressed {
+) -> bool {
     let Request {
         gem, forgetting, ..
     } = *request;
     if world.ability_reply_pending() {
-        return Pressed::default();
+        return false;
     }
     if !forgetting
         && player
@@ -309,14 +296,13 @@ pub(super) fn spell_at(
             } else {
                 chat.refuse(said);
             }
-            Pressed::default()
+            false
         }
-        Err(None) => Pressed::default(),
+        Err(None) => false,
         Ok(Checked {
             spell_id,
             stand_first,
             target,
-            aimed,
         }) => {
             if stand_first {
                 let _ = outbox.post(world, |stamp| {
@@ -327,14 +313,13 @@ pub(super) fn spell_at(
                 });
             }
             if forgetting {
-                let sent = outbox
+                return outbox
                     .post(world, |stamp| {
                         ClientCommand::Spellbook(
                             stamp.on(SpellbookCommand::Forget { gem, spell_id }),
                         )
                     })
                     .is_ok();
-                return Pressed { aimed, sent };
             }
             let target_id = match target {
                 Ok(target_id) => target_id,
@@ -342,13 +327,13 @@ pub(super) fn spell_at(
                     let (id, ours) = refusal.line();
                     let line = wording.0.said_text(id, ours);
                     chat.refuse(line.typed(TargetRefusal::COLOUR));
-                    return Pressed { aimed, sent: false };
+                    return false;
                 }
             };
             let Some(request_id) = world.reserve_cast_producer_id() else {
-                return Pressed { aimed, sent: false };
+                return false;
             };
-            let sent = outbox
+            outbox
                 .post(world, |stamp| {
                     ClientCommand::Casting(stamp.on(CastCommand::Spell {
                         request_id,
@@ -357,8 +342,7 @@ pub(super) fn spell_at(
                         target_id,
                     }))
                 })
-                .is_ok();
-            Pressed { aimed, sent }
+                .is_ok()
         }
     }
 }

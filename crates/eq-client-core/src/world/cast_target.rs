@@ -79,15 +79,27 @@ impl ClientWorld {
         } else {
             TargetRefusal::SpellNeedsOne
         };
+        // The program leaves the pet of a pet's spell and the drinker of a
+        // potion targeted. This client leaves the target alone, as it could
+        // move it only by telling the server, which would end an attack:
+        // labelled departure `cast-keeps-target`.
         let target = match spell.target_type {
             // A pet's spell takes the player's own pet, whatever is chosen
             // (0x41287a).
-            _ if spell.for_own_pet() => self.pet().map(|pet| pet.state.spawn_id),
+            14 | 38 => self.pet().map(|pet| pet.state.spawn_id),
             _ => chosen,
         };
+        // 0x41280c, ahead of the checks by type.
+        if target == Some(own) && spell.calls_pets && spell.target_type != 6 {
+            return Err(needs_one);
+        }
+        // A potion goes to its drinker, whatever is chosen (0x412e0b).
+        let target = if potion && spell.needs_target() {
+            Some(own)
+        } else {
+            target
+        };
         match (target, spell.target_type) {
-            // 0x41280c, ahead of the checks by type.
-            (Some(id), kind) if id == own && spell.calls_pets && kind != 6 => Err(needs_one),
             // 0x4132d5, which a self spell meets too. Types 0, 1 and 7 reach
             // it only under facts this client does not read, so they stay
             // allowed.
@@ -99,16 +111,7 @@ impl ClientWorld {
             (Some(id), _) => Ok(id),
             // 0x412b72: one line only, and no potion.
             (None, 8 | 21..=23 | 28) => Err(TargetRefusal::SpellNeedsOne),
-            // 0x412db6. The program aims some potions at the player here,
-            // whatever is chosen (0x412e0b). Which ones is only partly read,
-            // so a potion goes on taking the player only with none chosen.
-            (None, 5 | 9..=18 | 20 | 27 | 34 | 35 | 38 | 39 | 43) => {
-                if potion {
-                    Ok(own)
-                } else {
-                    Err(needs_one)
-                }
-            }
+            (None, _) if spell.needs_target() => Err(needs_one),
             // The program sends 0 for these too. `EQEmu` centres 33 and 42
             // on the caster, and 32, 36 and 37 where the spell has no range,
             // but refuses them all without a target. They go on naming the
@@ -122,16 +125,6 @@ impl ClientWorld {
         }
     }
 
-    /// The target a cast of this spell leaves chosen once it came to its
-    /// target, sent or refused: the own pet for a pet's spell, and no one
-    /// without a pet (0x41287a). None leaves the player's choice alone.
-    #[must_use]
-    pub fn target_after_cast(&self, spell: Option<SpellAim>) -> Option<Option<u16>> {
-        spell
-            .filter(|spell| self.cast_target_rules_read() && spell.for_own_pet())
-            .map(|_| self.pet().map(|pet| pet.state.spawn_id))
-    }
-
     /// Whether this client's program's target rules are read.
     fn cast_target_rules_read(&self) -> bool {
         crate::generations::dialect(self.generation()).cast_target_rules_read
@@ -139,9 +132,12 @@ impl ClientWorld {
 }
 
 impl SpellAim {
-    /// Whether the spell is always cast at the player's own pet.
-    const fn for_own_pet(self) -> bool {
-        matches!(self.target_type, 14 | 38)
+    /// Whether the spell is of the kinds that need one target (0x412db6).
+    const fn needs_target(self) -> bool {
+        matches!(
+            self.target_type,
+            5 | 9..=18 | 20 | 27 | 34 | 35 | 38 | 39 | 43
+        )
     }
 }
 
@@ -222,13 +218,6 @@ mod tests {
                     Err(TargetRefusal::SpellNeedsOne)
                 );
             }
-            // The pet stays chosen, and without one no one does.
-            let aim = Some(spell(kind));
-            assert_eq!(caster(true).target_after_cast(aim), Some(Some(PET)));
-            assert_eq!(caster(false).target_after_cast(aim), Some(None));
-        }
-        for aim in [None, Some(spell(5)), Some(spell(6))] {
-            assert_eq!(caster(true).target_after_cast(aim), None);
         }
     }
 
@@ -294,13 +283,44 @@ mod tests {
     }
 
     #[test]
-    fn a_potion_still_goes_at_the_drinker_where_its_spell_needs_a_target() {
-        let world = caster(false);
+    fn a_potion_goes_to_its_drinker_where_its_spell_needs_a_target() {
+        let world = caster(true);
+        let own = own(&world);
+        for kind in [
+            5, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 27, 34, 35, 38, 39, 43,
+        ] {
+            for chosen in [None, Some(FOE), Some(own)] {
+                assert_eq!(
+                    world.cast_target(Some(spell(kind)), chosen, true),
+                    Ok(own),
+                    "type {kind}"
+                );
+            }
+        }
+        // Any other kind goes where it would without the potion.
+        for kind in [0, 4, 6, 8, 21, 24, 41] {
+            for chosen in [None, Some(FOE)] {
+                assert_eq!(
+                    world.cast_target(Some(spell(kind)), chosen, true),
+                    world.cast_target(Some(spell(kind)), chosen, false),
+                    "type {kind}"
+                );
+            }
+        }
+        // It then is on the caster, but meets the test for effect 152 before.
+        let kept_off = SpellAim {
+            never_on_caster: true,
+            ..spell(5)
+        };
         assert_eq!(
-            world.cast_target(Some(spell(5)), None, true),
-            Ok(own(&world))
+            world.cast_target(Some(kept_off), Some(FOE), true),
+            Err(TargetRefusal::NotOnCaster)
         );
-        assert_eq!(world.cast_target(Some(spell(5)), Some(FOE), true), Ok(FOE));
+        let swarm = SpellAim {
+            calls_pets: true,
+            ..spell(5)
+        };
+        assert_eq!(world.cast_target(Some(swarm), Some(FOE), true), Ok(own));
         assert_eq!(
             world.cast_target(Some(spell(8)), None, true),
             Err(TargetRefusal::SpellNeedsOne)
@@ -317,6 +337,5 @@ mod tests {
         assert_eq!(mac.cast_target(Some(spell(5)), None, false), Ok(own(&mac)));
         assert_eq!(mac.cast_target(None, None, false), Ok(own(&mac)));
         assert_eq!(mac.cast_target(Some(spell(14)), Some(FOE), false), Ok(FOE));
-        assert_eq!(mac.target_after_cast(Some(spell(14))), None);
     }
 }

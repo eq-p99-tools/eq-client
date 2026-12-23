@@ -553,23 +553,6 @@ pub(crate) fn select(online: &mut OnlineState, outbox: &Outbox, selected: Option
     }
 }
 
-/// Leaves the target where a cast that came to its target puts it: on the
-/// player's pet for a pet's spell, and nowhere without one (0x41287a). The
-/// server is told as for any choice; whether the program tells it is unread.
-pub(crate) fn after_cast(
-    online: &mut OnlineState,
-    outbox: &Outbox,
-    spell: Option<eq_client_core::world::SpellAim>,
-) {
-    let Some(selected) = online.world().target_after_cast(spell) else {
-        return;
-    };
-    let pet = online.world().pet_intent();
-    if let Err(refusal) = try_select(online, outbox, selected, pet) {
-        outbox.refused(refusal);
-    }
-}
-
 /// Selects a spawn and reports queue refusal to callers with their own status.
 pub(super) fn try_select(
     online: &mut OnlineState,

@@ -194,7 +194,7 @@ impl Singer {
                       spells: Res<crate::spellbook::SpellNames>,
                       options: Res<crate::options::OptionsState>,
                       outbox: ResMut<crate::outbox::Outbox>| {
-                    let _ = inventory.activate_shortcut(
+                    inventory.activate_shortcut(
                         ITEM,
                         (&online, &spells, &options.options.qol),
                         &outbox,

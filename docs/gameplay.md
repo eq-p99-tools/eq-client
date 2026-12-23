@@ -732,14 +732,15 @@ target rules (its cast start, 0x411f3d):
 - With nothing targeted, a spell that needs a target is refused with the
   original's line and nothing is sent. It never falls back to you.
 - Self, group and caster-centred spells need no target.
-- A spell for your pet goes to your pet, whatever you have targeted, and leaves
-  the pet targeted. Without a pet it is refused and your target is cleared.
+- A spell for your pet goes to your pet, whatever you have targeted. Without a
+  pet it is refused.
 - With yourself targeted, a spell the original won't cast on its caster is
   refused with its line. The spell file marks most of them (field 150); the
   others call temporary pets (effect 152).
-- A clicked potion whose spell needs a target still goes to you when you have
-  none. The original sends some potions to you whatever is targeted; which ones
-  is only partly read.
+- A clicked potion whose spell needs a target goes to you, whatever you have
+  targeted.
+- Both leave your target where it was. The original moves it to the pet or to
+  you (labelled departure `cast-keeps-target`).
 - A few rare area spells, most of which EQEmu centres on the caster but refuses
   without a target, still name you when nothing is targeted (labelled departure
   `area-spell-names-caster`).

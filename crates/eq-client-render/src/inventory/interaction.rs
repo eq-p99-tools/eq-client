@@ -11,7 +11,7 @@ use eq_client_core::{
     inventory::{Inventory, InventoryActor, InventoryCommand, InventoryMove, MoveQuantity},
     money::{Coin, CoinPlace, CoinTransfer},
     qol::Fix,
-    world::{ClientWorld, ItemChoice, SongBreakItem, SpellAim, TargetRefusal},
+    world::{ClientWorld, ItemChoice, SongBreakItem, TargetRefusal},
 };
 use std::{num::NonZeroU32, time::Instant};
 
@@ -77,24 +77,33 @@ pub(crate) enum SplitAction {
 /// that would pass it says nothing and sends nothing (0x475ce4, read R49-8 c).
 const PURSE_LIMIT: u64 = 1_000_000_000;
 
-/// The item type of a potion, which the program's cast start tests
-/// (0x412e0b; the field's meaning is inferred).
-const POTION: u8 = 21;
+/// Whether the program's cast start takes the item for a potion (0x412e0b):
+/// a common item (class 0) of type 21 whose click spell is 2 or above. That
+/// 21 means a potion is inferred.
+fn is_potion(item: &eq_client_core::inventory::InventoryItem) -> bool {
+    const POTION: u8 = 21;
+    item.rules.titanium_item_class == Some(0)
+        && item.rules.item_type == POTION
+        && item
+            .activation
+            .effect
+            .as_ref()
+            .is_some_and(|effect| effect.spell_id >= 2)
+}
 
-/// What the item in this slot casts, and whom at, by the rules a gem's cast
-/// follows.
+/// Whom the item in this slot is cast at, by the rules a gem's cast follows.
 fn item_target(
     world: &ClientWorld,
     spells: &crate::spellbook::SpellNames,
     slot: InventorySlot,
     chosen: Option<u16>,
-) -> (Option<SpellAim>, Result<u16, TargetRefusal>) {
+) -> Result<u16, TargetRefusal> {
     let item = world.inventory().items().get(&slot);
     let aim = item
         .and_then(|item| item.activation.effect.as_ref())
         .and_then(|effect| spells.aim(effect.spell_id));
-    let potion = item.is_some_and(|item| item.rules.item_type == POTION);
-    (aim, world.cast_target(aim, chosen, potion))
+    let potion = item.is_some_and(is_potion);
+    world.cast_target(aim, chosen, potion)
 }
 
 /// Whether a click may name this target: none, the player, or a spawn they
@@ -241,9 +250,6 @@ impl InventoryState {
     /// Queues an explicit click effect without predicting charges or inventory changes.
     /// While singing, an item that could be used now asks for a break in the
     /// song where the player's choice allows it, and is refused elsewhere.
-    /// Gives the spell of a cast that came to its target, sent or refused,
-    /// for [`crate::target::after_cast`].
-    #[must_use]
     pub(super) fn use_slot(
         &mut self,
         slot: InventorySlot,
@@ -255,9 +261,9 @@ impl InventoryState {
         sender: &Outbox,
         target: Option<u16>,
         before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
-    ) -> Option<SpellAim> {
+    ) {
         if online.world().ability_reply_pending() {
-            return None;
+            return;
         }
         let held = online.world().casting().holds_item_use();
         if held && !(qol.on(Fix::UseItemsWhileSinging) && online.world().song_to_break().is_some())
@@ -266,11 +272,10 @@ impl InventoryState {
             if sender.scripted() {
                 self.held_back = Some(slot);
             }
-            return None;
+            return;
         }
         self.actions.auto_store = false;
         self.actions.split = None;
-        let mut cast = None;
         let inventory = online.world().inventory();
         let result = (|| -> anyhow::Result<()> {
             use anyhow::{Context, ensure};
@@ -299,7 +304,7 @@ impl InventoryState {
                 .player()
                 .context("Character data is unavailable")?;
             let session_id = stamp.session_id;
-            let (aim, aimed) = item_target(online.world(), spells, slot, target);
+            let aimed = item_target(online.world(), spells, slot, target);
             let target_id = aimed.unwrap_or(0);
             let request = stamp.on(eq_client_core::inventory::ItemUse {
                 request_id: self
@@ -330,7 +335,6 @@ impl InventoryState {
             inventory.prepare_item_cast(&request.command, player.level, available)?;
             // The cast start checks the item before its target.
             if let Err(refusal) = aimed {
-                cast = aim;
                 self.refused_line = Some(refusal.into());
                 return Ok(());
             }
@@ -342,7 +346,6 @@ impl InventoryState {
                 });
                 return Ok(());
             }
-            cast = aim;
             let request_id = request.command.request_id;
             sender.send(
                 online.world(),
@@ -360,7 +363,6 @@ impl InventoryState {
             Err(error) => self.refuse(crate::outbox::window_line(&error)),
         }
         self.revision = self.revision.wrapping_add(1);
-        cast
     }
 
     /// Takes the answer to the pending item use, never an earlier one;

@@ -825,8 +825,8 @@ pub(crate) fn item_actions(
     keys: crate::keys::Keys,
     bindings: Res<Bindings>,
     clicks: crate::clicks::Clicks<Slot>,
-    (mut online, options): (
-        ResMut<crate::online::OnlineState>,
+    (online, options): (
+        Res<crate::online::OnlineState>,
         Res<crate::options::OptionsState>,
     ),
     sender: ResMut<crate::outbox::Outbox>,
@@ -848,7 +848,7 @@ pub(crate) fn item_actions(
     if bound_item(online.world().inventory(), (slot, id), &options.options.qol).is_none() {
         chat.refuse("Bound item unavailable; rebind after moving it");
     } else {
-        let cast = inventory.activate_shortcut(
+        inventory.activate_shortcut(
             slot,
             (&online, &spells, &options.options.qol),
             &sender,
@@ -862,7 +862,6 @@ pub(crate) fn item_actions(
                 )
             },
         );
-        crate::target::after_cast(&mut online, &sender, cast);
     }
 }
 
