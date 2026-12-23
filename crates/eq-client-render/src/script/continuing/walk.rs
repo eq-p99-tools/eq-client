@@ -240,6 +240,8 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 route.refresh_passages(world, feet, goal, |id| route_door(&*online, id));
             }
             route.lifts_leaving(leaving_lifts(&*online));
+            let speed = observed.3.speeds().units_per_second;
+            route.bridges_rising(rising_bridges(world, &*online, speed, real.now()));
             let searching = route.is_searching();
             route.movement_height(height, feet, goal);
             let call = std::time::Instant::now();
@@ -506,8 +508,9 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     }
                     (false, elapsed >= *duration)
                 }
-                RouteStep::Searching => {
-                    // Stand still while a stalled route searches again.
+                RouteStep::Searching | RouteStep::Bridge(_) => {
+                    // Stand still while a stalled route searches again, or
+                    // until a drawbridge has gone up to be lowered afresh.
                     script.release_step(&mut *keys, &mut *mouse);
                     (false, elapsed >= *duration)
                 }

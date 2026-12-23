@@ -266,6 +266,26 @@ pub(super) fn leaving_lifts(online: &crate::online::OnlineState) -> Vec<LiftEnd>
         .collect()
 }
 
+/// The drawbridges that are up or go up by themselves, each with how far a
+/// walker of this `speed` gets before that.
+pub(super) fn rising_bridges(
+    world: &eq_client_core::movement::CollisionWorld,
+    online: &crate::online::OnlineState,
+    speed: Option<f32>,
+    real: std::time::Instant,
+) -> Vec<(u8, f32)> {
+    let doors = online.world().doors();
+    let left = |id: u8| {
+        let open = doors.entries().get(&id)?.active_endpoint();
+        if open != Some(true) {
+            return Some((id, 0.0));
+        }
+        let down = doors.returns_at(id)?.saturating_duration_since(real);
+        Some((id, down.as_secs_f32() * speed.unwrap_or_default()))
+    };
+    world.bridge_ids().filter_map(left).collect()
+}
+
 /// Waits for a lift to stand at `end`, using what moves it as needed; the
 /// reason, once the route has to do without it.
 pub(super) fn await_lift(

@@ -111,7 +111,9 @@ the walk's reason for stopping says that a door on the way may be locked.
 A raised drawbridge is planned over as it lies lowered, together with the other
 half its end meets. The walk lowers each half with the same interaction where
 the floor before it ends, and waits until the half has come down far enough to
-walk on.
+walk on. It sets out over a bridge that is already down only with time to
+get across before the bridge goes up by itself. Otherwise it waits at the edge
+until then and lowers the bridge afresh.
 
 A walk to a zone line goes on into it and ends when the server takes the player
 on to the next zone. If it stands in the line and the server does not answer in

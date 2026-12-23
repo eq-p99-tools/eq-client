@@ -40,6 +40,12 @@ const MAX_TICK: Duration = Duration::from_millis(250);
 const STRIDE_PROBE: f32 = 4.0;
 /// How near the way a door's collider must come to be the one in the way.
 const DOOR_MARGIN: f32 = 2.0;
+/// How many times its own length a drawbridge must leave the walker time for,
+/// who may cross it at a slant or be held up on it.
+const BRIDGE_SLACK: f32 = 2.0;
+/// How much of one half's time down the other must have left as well for the
+/// two to have come down together.
+const IN_STEP: f32 = 0.9;
 /// A step round an opened door rejoins the route at its first waypoint at
 /// least this far from the feet, beyond the door's leaf.
 const DETOUR_REJOIN: f32 = 8.0;
@@ -78,6 +84,9 @@ pub enum RouteStep {
     /// The way on needs this lift at this end of its travel: stand still
     /// until it is there, calling it if it isn't on its way.
     Lift(LiftEnd),
+    /// The way on is over this drawbridge, which would go up again before the
+    /// walker is across: stand still until it has, to lower it afresh.
+    Bridge(u8),
 }
 
 /// The one fresh search a route may make, after a stall or a refused door.
@@ -369,6 +378,10 @@ pub struct Route {
     lifts: Arc<Lifts>,
     /// The one of them the walker waits for, because it stands in the way.
     in_way: Option<LiftEnd>,
+    /// The drawbridges that don't stay down; see [`Route::bridges_rising`].
+    rising: Vec<(u8, f32)>,
+    /// The drawbridge last asked for, whose time down starts with the answer.
+    lowered: Option<u8>,
     /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
     /// The doors that did not open, each with its collider as last seen: a
@@ -457,6 +470,8 @@ impl Route {
             lifts: Arc::default(),
             in_way: None,
             door_geometry: [0; 4],
+            rising: Vec::new(),
+            lowered: None,
             refused_doors: Vec::new(),
             background: None,
             unreachable: false,
@@ -596,6 +611,13 @@ impl Route {
             let lifts = Arc::clone(&self.lifts);
             self.restart(|request| request.lifts = lifts);
         }
+    }
+
+    /// Says which drawbridges are up or go up by themselves, each with how far
+    /// the walker can go before that: 0 for one that is not down. The walker
+    /// sets out over one only with time to get across all its halves.
+    pub fn bridges_rising(&mut self, rising: Vec<(u8, f32)>) {
+        self.rising = rising;
     }
 
     /// Automatic posture recovery is waiting for its observed Duck. It is
@@ -1202,10 +1224,62 @@ impl Route {
             }
             (None, _) => return RouteStep::Arrived,
         };
-        match self.door_ahead(world, feet, toward) {
-            Some(door) => RouteStep::OpenDoor(door),
-            None => RouteStep::Toward(toward),
+        self.onward(world, (feet, falling), toward)
+    }
+
+    /// On toward this place, or first through the door or over the drawbridge
+    /// in the next few units of the way there.
+    fn onward(
+        &mut self,
+        world: &CollisionWorld,
+        (feet, falling): (Vec3, bool),
+        toward: Vec3,
+    ) -> RouteStep {
+        if let Some(door) = self.door_ahead(world, feet, toward) {
+            if world.is_bridge(door) {
+                self.lowered = Some(door);
+            }
+            return RouteStep::OpenDoor(door);
         }
+        match self.bridge_rising(world, feet, toward) {
+            Some(bridge) if !falling => RouteStep::Bridge(bridge),
+            _ => RouteStep::Toward(toward),
+        }
+    }
+
+    /// The drawbridge the next few units would take the walker onto, if it or
+    /// one its end meets goes up before they are across. One the walk had
+    /// lowered itself has all its time ahead, so that has to do for a slow
+    /// walker, if the halves came down together. A walker already on one goes
+    /// on over it.
+    fn bridge_rising(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<u8> {
+        if self.rising.is_empty() {
+            return None;
+        }
+        let under = |at: Vec3| {
+            world
+                .ground_door(at, ABOARD, ABOARD)
+                .filter(|door| world.is_bridge(*door))
+        };
+        if under(feet).is_some() {
+            return None;
+        }
+        // A stride can carry them past a waypoint that lies short of it.
+        let stride = (toward - feet).with_y(0.0).normalize_or_zero() * STRIDE_PROBE;
+        let bridge = [ahead(feet, toward), feet + stride]
+            .into_iter()
+            .filter_map(|to| path::walk(world, feet, to.xz(), self.low_height()))
+            .find_map(under)?;
+        let halves = world.opened_with(bridge, &self.doors);
+        let left = |half: &u8| self.rising.iter().find(|(id, _)| id == half);
+        // One that stays down is walked to its end, whatever comes after it.
+        let (_, down) = *left(&bridge)?;
+        let time = halves.iter().filter_map(left).map(|(_, left)| *left);
+        let mut needed = BRIDGE_SLACK * (world.bridge_length(&halves) + STRIDE_PROBE);
+        if self.lowered.is_some_and(|door| halves.contains(&door)) {
+            needed = needed.min(IN_STEP * down);
+        }
+        (time.fold(f32::INFINITY, f32::min) < needed).then_some(bridge)
     }
 
     /// The place beside the lift, once the way there holds from where the

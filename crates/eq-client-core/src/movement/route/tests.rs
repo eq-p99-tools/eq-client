@@ -219,7 +219,8 @@ fn follow(route: &mut Route, world: &CollisionWorld, mut feet: Vec3, goal: Vec3)
             end @ (RouteStep::Unreachable
             | RouteStep::Stalled
             | RouteStep::OpenDoor(_)
-            | RouteStep::Lift(_)) => {
+            | RouteStep::Lift(_)
+            | RouteStep::Bridge(_)) => {
                 panic!("{end:?} at {feet:?}")
             }
         }
@@ -1076,6 +1077,54 @@ fn a_route_lowers_both_halves_of_a_drawbridge_from_either_side() {
         let mut route = planner.route(west, east, 1.0, 6.0).with_doors(vec![21]);
         follow_to_door(&mut route, &world, west, east, 0);
         assert!(route.partial());
+    }
+}
+
+#[test]
+fn a_route_waits_beside_a_lowered_drawbridge_that_would_rise_under_the_walker() {
+    let (west, east) = (Vec3::new(-35.0, 0.0, 0.0), Vec3::new(35.0, 0.0, 0.0));
+    let (up, down) = (drawbridge(&[]), drawbridge(&[21, 22]));
+    let across = down.bridge_length(&[21, 22]);
+    assert!((across - 41.0).abs() < 1.0, "{across}");
+    for planner in planners(&up) {
+        for (start, goal, [first, second]) in [(west, east, [21, 22]), (east, west, [22, 21])] {
+            let route = |rising| {
+                let route = planner.route(start, goal, 1.0, 6.0);
+                let mut route = route.with_doors(vec![21, 22]);
+                route.bridges_rising(rising);
+                route
+            };
+            // It goes on over one that stays down, or long enough.
+            for stays in [vec![], vec![(first, 200.0), (second, 200.0)]] {
+                let end = follow_to_door(&mut route(stays), &down, start, goal, 0);
+                assert_eq!(end.0, RouteStep::Arrived);
+            }
+            // With either half too soon to rise, or up already, it waits
+            // on firm ground.
+            for [near, far] in [[50.0, 50.0], [200.0, 50.0], [200.0, 0.0]] {
+                let mut route = route(vec![(first, near), (second, far)]);
+                let (step, feet) = follow_to_door(&mut route, &down, start, goal, 0);
+                assert_eq!(step, RouteStep::Bridge(first));
+                assert!(feet.x.abs() > 20.0, "{feet:?}");
+                // Once it is up the walk lowers it afresh, and then goes over
+                // it whatever little time a slow walker has.
+                route.bridges_rising(vec![(first, 0.0), (second, 0.0)]);
+                let (step, feet) = follow_to_door(&mut route, &up, feet, goal, 1000);
+                assert_eq!(step, RouteStep::OpenDoor(first));
+                // If only its near half came down with that, it waits again.
+                route.bridges_rising(vec![(first, 45.0), (second, 0.0)]);
+                let (step, feet) = follow_to_door(&mut route, &down, feet, goal, 1500);
+                assert_eq!(step, RouteStep::Bridge(first));
+                route.bridges_rising(vec![(first, 45.0), (second, 45.0)]);
+                let (step, _) = follow_to_door(&mut route, &down, feet, goal, 2000);
+                assert_eq!(step, RouteStep::Arrived);
+            }
+            // On the bridge it goes on, and never stops there to think.
+            let mut route = route(vec![(first, 30.0), (second, 30.0)]);
+            let on = start * (18.0 / 35.0);
+            let (step, _) = follow_to_door(&mut route, &down, on, goal, 0);
+            assert_eq!(step, RouteStep::Arrived);
+        }
     }
 }
 

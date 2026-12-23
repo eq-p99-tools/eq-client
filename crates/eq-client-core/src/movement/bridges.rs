@@ -14,6 +14,11 @@ impl CollisionWorld {
         self.bridges = bridges.into();
     }
 
+    /// The doors that are drawbridges.
+    pub fn bridge_ids(&self) -> impl Iterator<Item = u8> {
+        self.bridges.iter().map(|(id, _)| *id)
+    }
+
     /// The same world with these doors open: out of the way, and a drawbridge
     /// lying lowered.
     #[must_use]
@@ -50,6 +55,15 @@ impl CollisionWorld {
     fn lowered(&self, door: u8) -> Option<(Vec3, Vec3)> {
         let (_, mesh) = self.bridges.iter().find(|(id, _)| *id == door)?;
         Some(bounds(mesh))
+    }
+
+    /// How far it is over these drawbridges once lowered, from corner to corner.
+    pub(super) fn bridge_length(&self, doors: &[u8]) -> f32 {
+        doors
+            .iter()
+            .filter_map(|door| self.lowered(*door))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .map_or(0.0, |(low, high)| (high - low).with_y(0.0).length())
     }
 
     /// Whether this door is a drawbridge.
