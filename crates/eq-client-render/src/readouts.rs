@@ -220,14 +220,7 @@ fn show_labels(
     for (shows, mut text, mut color) in texts {
         let (mut wanted, tint) = match *shows {
             Shows::GaugeText(kind) | Shows::InsetName(kind) => gauge_text(world, kind),
-            Shows::LeaderMark(kind) => {
-                let mark = if is_leader(world, gauge_name(world, kind)) {
-                    "*"
-                } else {
-                    ""
-                };
-                (mark.to_owned(), None)
-            }
+            Shows::LeaderMark(kind) => (leader_mark(world, kind), None),
             Shows::ExperiencePercent => {
                 (experience_percent(world.vitals().experience_ratio()), None)
             }
@@ -335,6 +328,14 @@ fn mark_leader(world: &eq_client_core::world::ClientWorld, shows: Shows, name: &
         && is_leader(world, name)
     {
         name.insert_str(0, "* ");
+    }
+}
+
+fn leader_mark(world: &eq_client_core::world::ClientWorld, kind: u32) -> String {
+    if is_leader(world, gauge_name(world, kind)) {
+        "*".to_owned()
+    } else {
+        String::new()
     }
 }
 

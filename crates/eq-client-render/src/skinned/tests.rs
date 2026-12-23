@@ -4368,7 +4368,7 @@ fn wide_leader_names_keep_the_default_gauge_space_and_avoid_velious_key_labels()
         }
         testing::admit(&mut online, 1, player);
         app.insert_resource(online).add_systems(Update, show);
-        let mut gauge = test_gauge(Default::default(), 0.0, 0.0);
+        let mut gauge = test_gauge(eq_client_assets::sidl::GaugeLook::default(), 0.0, 0.0);
         gauge.eq_type = Some(kind);
         gauge.area.width = width;
         gauge.area.height = height;
