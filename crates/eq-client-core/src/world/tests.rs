@@ -2582,6 +2582,30 @@ fn shown_hp_adds_back_what_equipped_items_give() {
 }
 
 #[test]
+fn a_swapped_item_counts_in_the_shown_hp_at_once_and_is_settled_by_its_answer() {
+    use crate::inventory::{InventorySlot, InventoryUpdate::Prediction};
+    let mut world = admitted();
+    let mut packed = chest();
+    packed.slot = InventorySlot(22);
+    game(&mut world, inventory(vec![packed.clone()]));
+    game(&mut world, hit_points(9, 150, 150));
+    assert_eq!(world.hit_points(), Some((150, 150)));
+    assert!(world.hit_points_settled());
+    for (items, shown) in [(vec![chest()], 250), (vec![packed], 150)] {
+        game(&mut world, WorldEvent::Inventory(Prediction(items.clone())));
+        assert_eq!(world.hit_points(), Some((shown, shown)));
+        // The server's report of the swap comes before the swap is settled.
+        game(&mut world, hit_points(9, 150, 150));
+        assert_eq!(world.hit_points(), Some((shown, shown)));
+        assert!(!world.hit_points_settled());
+        assert_eq!(world.counted_hit_points(), None);
+        game(&mut world, inventory(items));
+        assert_eq!(world.hit_points(), Some((shown, shown)));
+        assert!(world.hit_points_settled());
+    }
+}
+
+#[test]
 fn signed_counted_hp_keeps_display_zero_and_death_as_separate_facts() {
     let mut world = admitted();
     assert_eq!(world.counted_hit_points(), None);

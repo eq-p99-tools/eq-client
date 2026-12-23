@@ -1001,6 +1001,13 @@ impl ClientWorld {
         self.vitals.hit_points(self.dying.dead())
     }
 
+    /// Whether [`Self::hit_points`] is surely right: false while what the worn
+    /// items add to it is still in doubt, as just after a swap.
+    #[must_use]
+    pub const fn hit_points_settled(&self) -> bool {
+        self.vitals.item_hp_settled
+    }
+
     /// Signed HP and maximum for Titanium's current HP text. Other
     /// generations keep the existing display projection.
     #[must_use]

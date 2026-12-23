@@ -4,7 +4,7 @@
 use crate::{
     ItemHitPoints, PlayerState,
     inventory::Inventory,
-    resources::{eqemu_equipped_modifiers, eqemu_item_hit_points},
+    resources::{eqemu_current_equipment, eqemu_equipped_modifiers, eqemu_item_hit_points},
 };
 
 /// The player's own HP as the server last reported it.
@@ -58,6 +58,9 @@ pub struct Vitals {
     pub reported_hp: Option<ReportedHp>,
     /// HP the equipped items add, as last worked out.
     pub item_hp: Option<i64>,
+    /// Whether [`Self::item_hp`] is surely what the server counts: every worn
+    /// item is read, and no change to them still waits for its answer.
+    pub item_hp_settled: bool,
     /// Successfully submitted Titanium environmental damage since the last
     /// own-HP report. This local counter is separate from received HP facts.
     pub local_hp_damage: u64,
@@ -133,14 +136,18 @@ impl Vitals {
     }
 
     /// Works out what equipped items add again once a report has come, as
-    /// every report leaves it out of at least its current, keeping the last
-    /// figure when the inventory cannot tell, as a gear change alone brings
-    /// no new report. Returns whether it changed.
+    /// every report leaves it out of at least its current, and a gear change
+    /// alone brings no new report. The items worn now count at once, as the
+    /// program counts those it holds (0x4212b3): the server's report of a
+    /// swap comes before the swap is settled here. The last figure stays
+    /// while the inventory is out of date. Returns whether it changed.
     pub(super) fn refresh_item_hp(&mut self, player: &PlayerState, inventory: &Inventory) -> bool {
         if self.reported_hp.is_none() {
             return false;
         }
-        let Some(items) = item_hit_points(player, inventory) else {
+        let settled = item_hit_points(player, inventory);
+        self.item_hp_settled = settled.is_some();
+        let Some(items) = settled.or_else(|| worn_hit_points(player, inventory)) else {
             return false;
         };
         let changed = self.item_hp != Some(items);
@@ -168,6 +175,18 @@ fn item_hit_points(player: &PlayerState, inventory: &Inventory) -> Option<i64> {
     )
     .ok()?;
     Some(eqemu_item_hit_points(&equipment))
+}
+
+/// HP the items worn now add, whatever the inventory still waits to hear.
+/// One that can't be read is left out. None while the inventory is missing or
+/// out of date.
+fn worn_hit_points(player: &PlayerState, inventory: &Inventory) -> Option<i64> {
+    if !inventory.received() || inventory.stale() {
+        return None;
+    }
+    let level = u16::from(player.level);
+    let worn = eqemu_current_equipment(inventory, player.class?, player.race, level);
+    Some(eqemu_item_hit_points(&worn.items))
 }
 
 #[cfg(test)]

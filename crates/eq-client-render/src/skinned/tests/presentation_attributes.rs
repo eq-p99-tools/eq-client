@@ -345,6 +345,21 @@ fn a_number_is_green_above_what_the_player_has_of_their_own_and_red_below() {
 }
 
 #[test]
+fn hit_points_are_marked_while_a_swapped_item_waits_for_its_answer() {
+    let doubtful = |online: &OnlineState| {
+        [17, 18, 70, 19, 125]
+            .map(|kind| crate::skinned::presentation::doubtful(online.world(), false, kind))
+    };
+    let mut online = dressed(55, 0);
+    assert_eq!(doubtful(&online), [false; 5]);
+    let item = equipped(0, 100);
+    testing::inventory(&mut online, InventoryUpdate::Prediction(vec![item.clone()]));
+    assert_eq!(doubtful(&online), [true, true, true, false, false]);
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![item]));
+    assert_eq!(doubtful(&online), [false; 5]);
+}
+
+#[test]
 fn low_health_and_weight_over_strength_lower_agility_alone() {
     let names = SpellNames::default();
     let mut online = dressed(55, 0);

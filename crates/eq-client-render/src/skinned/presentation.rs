@@ -261,18 +261,32 @@ fn label(
 ) -> (String, Option<Color>) {
     let number = numbers.number(numbered(kind));
     let load = matches!(kind, 24 | 25).then(|| numbers.load()).flatten();
-    // A maximum with an input unknown is marked as an attribute is.
-    let mark = if matches!(kind, 125 | 127..=129) && hud.resource_estimate_marked {
-        "~"
-    } else {
-        ""
-    };
-    let text = label_text(numbers.world, hud.resource_estimate, load, number, kind);
+    let world = numbers.world;
+    let text = label_text(world, hud.resource_estimate, load, number, kind);
+    let marked = !text.is_empty() && doubtful(world, hud.resource_estimate_marked, kind);
+    let mark = if marked { "~" } else { "" };
     let ink = match number {
         Some(number) if kind != 25 => Some(number.ink()),
         _ => label_ink(numbers, load, kind),
     };
     (format!("{mark}{text}"), ink)
+}
+
+/// Whether a label of hit points, mana or endurance has an input unknown,
+/// which marks it as an attribute is.
+fn doubtful(
+    world: &eq_client_core::world::ClientWorld,
+    resource_estimate_marked: bool,
+    kind: u32,
+) -> bool {
+    match kind {
+        17 | 18 | 70 => {
+            crate::generations::dialect(world.generation()).attribute_text_read
+                && !world.hit_points_settled()
+        }
+        125 | 127..=129 => resource_estimate_marked,
+        _ => false,
+    }
 }
 
 /// The label whose number this one prints: its own, but for the weight limit,
