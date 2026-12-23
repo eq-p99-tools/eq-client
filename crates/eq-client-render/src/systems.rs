@@ -267,6 +267,7 @@ pub(super) fn schedule(app: &mut App) {
                 login::watch,
                 online::tick,
                 select_preview::remember,
+                select_preview::start_on_last_played,
             )
                 .chain()
                 .in_set(Stage::Receive),
@@ -470,7 +471,9 @@ pub(super) fn schedule(app: &mut App) {
         Update,
         (
             (
-                inventory::update,
+                // The inventory shows in the frame that draws the window it
+                // opens with.
+                (inventory::alongside::follow, inventory::update).chain(),
                 inventory::feedback,
                 inventory::hover,
                 (skinned::cursor_look, inventory::cursor::update).chain(),
@@ -502,7 +505,6 @@ pub(super) fn schedule(app: &mut App) {
                     (translocate::decline_unasked, confirm::window).chain(),
                 )
                     .in_set(Slot::Opening),
-                inventory::alongside::follow,
             )
                 .chain(),
             (
@@ -697,6 +699,7 @@ fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store
     owner::<spellbook::sets::Sets>(world, visit);
     owner::<crate::story::Stories>(world, visit);
     owner::<crate::viewport::State>(world, visit);
+    owner::<crate::window_size::Geometry>(world, visit);
     owner::<windows::ShownFiles>(world, visit);
     owner::<windows::LayoutFiles>(world, visit);
     owner::<crate::zone_ways::ZoneWays>(world, visit);
@@ -777,7 +780,7 @@ pub(super) fn configure_stages(app: &mut App) {
             Slot::Opening
                 .in_set(Stage::Present)
                 .after(status_box::update_hud)
-                .before(inventory::alongside::follow),
+                .before(resources::update),
             Slot::Frames
                 .in_set(Stage::Present)
                 .after(hud::action_bar::cast_window)
@@ -1076,6 +1079,11 @@ mod tests {
     #[test]
     fn profile_exit_saves_viewport() {
         pending_profile::<crate::viewport::State>();
+    }
+
+    #[test]
+    fn profile_exit_saves_game_window() {
+        pending_profile::<crate::window_size::Geometry>();
     }
 
     #[test]
