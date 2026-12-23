@@ -234,14 +234,19 @@ fn hidden_game_defaults_use_intended_scale_before_and_after_the_official_screen_
         );
         measured(&app, entity, expected, 2.25);
         assert_eq!(app.world().get::<Frame>(entity).unwrap().placed(), saved);
-        // Later UI scale changes retain logical placement; they must not
-        // re-read first-run keys or rebuild an otherwise unchanged frame.
+        // Returning to 100% must select the desktop's 1280 by 800 defaults
+        // without rebuilding the window or changing a saved placement.
         app.world_mut()
             .resource_mut::<crate::options::OptionsState>()
             .options
             .set_level(eq_client_core::options::Level::UiScale, 100);
         app.update();
         app.update();
+        let expected = if saved {
+            expected
+        } else {
+            Vec2::new(1111.0, 666.0)
+        };
         assert_eq!(position(&app, entity), (px(expected.x), px(expected.y)));
         assert_eq!(
             app.world().get::<Children>(entity).unwrap().to_vec(),
@@ -252,7 +257,7 @@ fn hidden_game_defaults_use_intended_scale_before_and_after_the_official_screen_
 }
 
 #[test]
-fn physical_canvas_refresh_uses_cached_defaults_without_rebuilding_or_reselecting_on_scale() {
+fn physical_and_logical_canvas_changes_reuse_cached_defaults_without_rebuilding() {
     let install = Install::new("canvas-refresh", DEFAULTS);
     let (mut app, entity) = app(&install, 1.0, 100, false);
     measured_layout(&mut app, 1.0);
@@ -304,7 +309,11 @@ fn physical_canvas_refresh_uses_cached_defaults_without_rebuilding_or_reselectin
             children
         );
     }
-    for (scale, percent) in [(1.5, 150), (0.75, 75), (1.0, 100)] {
+    for (scale, percent, expected) in [
+        (1.5, 150, (1111, 666)),
+        (0.75, 75, (2420, 1420)),
+        (1.0, 100, (1700, 1000)),
+    ] {
         app.world_mut().resource_mut::<UiScale>().0 = scale;
         app.world_mut()
             .resource_mut::<crate::options::OptionsState>()
@@ -323,7 +332,12 @@ fn physical_canvas_refresh_uses_cached_defaults_without_rebuilding_or_reselectin
         };
         measured(&app, entity, Vec2::new(left, top), inverse.recip());
         let saved = app.world().resource::<Layouts>().0[&WindowId::Loot];
-        assert_eq!(saved.edges, [px(1700), px(1000), Val::Auto, Val::Auto]);
+        assert_eq!(
+            saved.edges,
+            [px(expected.0), px(expected.1), Val::Auto, Val::Auto]
+        );
+        assert_eq!(position(&app, entity), (px(expected.0), px(expected.1)));
+        assert!(!saved.placed);
     }
     assert_eq!(position(&app, entity), (px(1700), px(1000)));
     assert_eq!(
@@ -334,4 +348,67 @@ fn physical_canvas_refresh_uses_cached_defaults_without_rebuilding_or_reselectin
             .collect::<Vec<_>>(),
         children
     );
+}
+
+#[test]
+fn a_character_scale_loaded_after_the_shared_scale_uses_the_same_anchors_as_a_fresh_open() {
+    let install = Install::new("character-scale", DEFAULTS);
+    let (mut fresh, other) = app(&install, 1.0, 85, false);
+    measured_layout(&mut fresh, 1.0);
+    let (mut app, entity) = app(&install, 1.0, 100, false);
+    measured_layout(&mut app, 1.0);
+    let directory = crate::profile_files::Scratch::new();
+    let saved = eq_client_core::options::Options {
+        ui_scale: 85,
+        ..default()
+    }
+    .text();
+    let own = directory.0.join("options-ExampleWorld-Example.txt");
+    std::fs::write(&own, &saved).unwrap();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .settings_directory = Some(directory.0.clone());
+    app.add_systems(
+        Update,
+        (crate::profile_files::follow, crate::options::persist)
+            .chain()
+            .before(crate::skinned::apply),
+    );
+    for _ in 0..4 {
+        fresh.update();
+        app.update();
+    }
+    let children = app.world().get::<Children>(entity).unwrap().to_vec();
+    assert_eq!(position(&app, entity), (px(1700), px(1000)));
+    assert_eq!(position(&fresh, other), (px(2118), px(1231)));
+    let mut online = crate::online::OnlineState::new(true);
+    crate::online::testing::news(
+        &mut online,
+        [eq_client_core::WorldEvent::WorldName {
+            short_name: "ExampleWorld".into(),
+        }],
+    );
+    let mut player = crate::online::testing::player(7);
+    player.name = "Example".into();
+    crate::online::testing::admit(&mut online, 1, player);
+    app.insert_resource(online);
+    app.world_mut().resource_mut::<UiScale>().0 = 0.85;
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(
+        app.world()
+            .resource::<crate::options::OptionsState>()
+            .options
+            .ui_scale,
+        85
+    );
+    assert_eq!(position(&app, entity), position(&fresh, other));
+    measured(&app, entity, Vec2::new(2118., 1231.), 0.85);
+    assert_eq!(
+        children,
+        app.world().get::<Children>(entity).unwrap().to_vec()
+    );
+    assert_eq!(std::fs::read_to_string(own).unwrap(), saved);
 }
