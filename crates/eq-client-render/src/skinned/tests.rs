@@ -2902,6 +2902,57 @@ fn the_gem_bars_labels_name_the_spell_in_each_gem() {
 }
 
 #[test]
+fn target_of_target_gauge_and_label_follow_received_health_without_a_local_target() {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    testing::spawn_entry(&mut online, 9, testing::pet(9, 7));
+    testing::news(&mut online, [WorldEvent::TargetOfTarget(Some(9))]);
+    let id = WindowId::TargetOfTarget;
+    let mut app = crate::testing::app();
+    app.insert_resource(online).add_systems(Update, show);
+    let labels = draw_labels(&mut app, id, &[120]);
+    let number = labels
+        .iter()
+        .find(|(kind, _)| *kind == Shows::Label(120))
+        .unwrap()
+        .1;
+    let look = eq_client_assets::sidl::GaugeLook {
+        fill: Some(gauge_piece(90, 8)),
+        ..default()
+    };
+    draw_gauges(
+        &mut app,
+        id,
+        vec![Gauge {
+            eq_type: Some(27),
+            ..test_gauge(look, 0.0, 0.0)
+        }],
+    );
+    let fill = gauge_fills(app.world_mut())[0].0;
+    for hp in [Some(62), Some(0), Some(100), None] {
+        let event = hp.map_or(WorldEvent::TargetOfTarget(None), |percent| {
+            WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent,
+            }
+        });
+        testing::news(&mut app.world_mut().resource_mut::<OnlineState>(), [event]);
+        app.update();
+        let world = app.world().resource::<OnlineState>().world();
+        assert_eq!(world.target().selected, None);
+        let ratio = hp.map(|value| f32::from(value) / 100.0);
+        assert_eq!(fraction(world, None, 27), ratio);
+        assert_eq!(
+            app.world().get::<Node>(fill).unwrap().width,
+            percent(ratio.unwrap_or_default() * 100.0)
+        );
+        let expected = hp.map_or_else(String::new, |value| value.to_string());
+        assert_eq!(label_text(world, None, None, 120), expected);
+        assert_eq!(app.world().get::<Text>(number).unwrap().0, expected);
+    }
+}
+
+#[test]
 fn the_group_window_shows_each_other_member_in_their_place() {
     use eq_client_core::group::GroupUpdate;
     let mut state = OnlineState::new(true);
@@ -4346,28 +4397,4 @@ fn the_player_window_marks_self_as_leader_without_renaming_inventory() {
         assert_eq!(world.group_place(0), Some("Other"));
         assert_eq!(world.player().unwrap().name, "Example");
     }
-}
-
-#[test]
-fn target_of_target_gauge_and_label_follow_received_health_without_a_local_target() {
-    let mut online = OnlineState::new(true);
-    testing::admit(&mut online, 1, testing::player(7));
-    testing::spawn_entry(&mut online, 9, testing::pet(9, 7));
-    testing::news(&mut online, [WorldEvent::TargetOfTarget(Some(9))]);
-    for percent in [62, 0, 100] {
-        testing::news(
-            &mut online,
-            [WorldEvent::HealthPercent {
-                spawn_id: 9,
-                percent,
-            }],
-        );
-        let world = online.world();
-        assert_eq!(world.target().selected, None);
-        assert_eq!(fraction(world, None, 27), Some(f32::from(percent) / 100.0));
-        assert_eq!(label_text(world, None, None, 120), percent.to_string());
-    }
-    testing::news(&mut online, [WorldEvent::TargetOfTarget(None)]);
-    assert_eq!(fraction(online.world(), None, 27), None);
-    assert_eq!(label_text(online.world(), None, None, 120), "");
 }

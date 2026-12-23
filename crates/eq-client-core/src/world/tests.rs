@@ -9833,7 +9833,36 @@ fn target_of_target_resolves_the_current_actor_without_changing_selection() {
             position: [0.0; 3],
         },
     );
+    // Placement alone stops motion. Only Death converts the living actor.
+    assert_eq!(world.target_of_target_health(), Some(60));
+    game(
+        &mut world,
+        WorldEvent::Death(Death {
+            spawn_id: 5,
+            killer_id: 0,
+            corpse_id: 5,
+            bind_zone_id: 0,
+            corpse_name: None,
+        }),
+    );
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, focus.clone());
+    assert_eq!(world.target_of_target_health(), None);
+    game(
+        &mut world,
+        WorldEvent::Spawns(vec![SpawnState {
+            kind: SpawnKind::Unknown(4),
+            ..spawn(5)
+        }]),
+    );
     game(&mut world, focus);
+    game(
+        &mut world,
+        WorldEvent::HealthPercent {
+            spawn_id: 5,
+            percent: 60,
+        },
+    );
     assert_eq!(world.target_of_target_health(), None);
     assert_eq!(world.target().selected, selected);
 }

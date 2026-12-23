@@ -830,9 +830,9 @@ impl ClientWorld {
         let id = self.zone.target_of_target?;
         if !self.in_world()
             || self.spawn(id).is_some_and(|actor| {
-                matches!(
+                !matches!(
                     actor.state.kind,
-                    crate::SpawnKind::PlayerCorpse | crate::SpawnKind::NpcCorpse
+                    crate::SpawnKind::Player | crate::SpawnKind::Npc
                 )
             })
         {

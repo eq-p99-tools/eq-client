@@ -217,6 +217,7 @@ fn show_labels(
     book: &crate::spellbook::BookView,
 ) {
     let world = numbers.world;
+    let percent_sign = |visible| (String::from(if visible { "%" } else { "" }), None);
     for (shows, mut text, mut color) in texts {
         let (mut wanted, tint) = match *shows {
             Shows::GaugeText(kind) => gauge_text(world, kind),
@@ -260,23 +261,10 @@ fn show_labels(
                 (book.displayed_spread() * 2 + 1 + usize::from(right)).to_string(),
                 None,
             ),
-            Shows::TargetPercent => (
-                if world.target().selected.is_some() {
-                    "%".to_owned()
-                } else {
-                    String::new()
-                },
-                None,
-            ),
-            // The sign shows with the number before it.
-            Shows::MemberPercent(place) => (
-                if world.group_health(place).is_some() {
-                    "%".to_owned()
-                } else {
-                    String::new()
-                },
-                None,
-            ),
+            // Each sign follows the visibility rule for its own number.
+            Shows::TargetOfTargetPercent => percent_sign(world.target_of_target_health().is_some()),
+            Shows::TargetPercent => percent_sign(world.target().selected.is_some()),
+            Shows::MemberPercent(place) => percent_sign(world.group_health(place).is_some()),
             Shows::RaidCount | Shows::RaidLevel => (raid_text(*shows, world), None),
             Shows::Partner => (
                 crate::give::partner(world),
