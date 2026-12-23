@@ -105,6 +105,9 @@ fn selected_model_requires_current_header_region_posture_and_admission() {
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
     let wet = query(source, &state).unwrap().sphere;
     assert_same_body(body.sphere, wet);
+    state.regions = ZoneRegions::test_region_above(100.0);
+    let within_a_solid = query(source, &state).unwrap().sphere;
+    assert_eq!(within_a_solid, body.sphere);
     state.regions = ZoneRegions::test_region_above(-100.0);
     testing::news(&mut state, [header(None)]);
     assert!(query(source, &state).is_none());

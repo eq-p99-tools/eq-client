@@ -136,7 +136,7 @@ impl Selected {
         origin: Vec3,
     ) -> Option<Query> {
         let player = world.player()?;
-        let region = regions.kind_at(origin.to_array())?;
+        let region = regions.body_kind_at(origin.to_array())?;
         self.source.query(Observation {
             identity: identity(world)?,
             client,
