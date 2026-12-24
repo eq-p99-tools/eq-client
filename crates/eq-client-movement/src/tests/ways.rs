@@ -1277,3 +1277,147 @@ fn a_flying_arrival_stays_put_but_a_levitating_one_can_surface() {
         }
     }
 }
+
+const STREET: f32 = -43.25;
+
+/// The zone gives the body a position as it loads. The only lower surface
+/// is the outer box, beyond the limit the zone sent.
+fn crossing(height: f32) -> Play {
+    let at = Vec3::from_array(eq_client_core::render_vector([5045.0, 875.75, height]));
+    let faces = [STREET, -181.0].into_iter().flat_map(|y| {
+        platform(0.0)
+            .into_iter()
+            .take(2)
+            .map(move |tri| tri.map(|[x, _, z]| [x + at.x, y, z + at.z]))
+    });
+    let world = titanium_ground(faces.collect()).with_liquids(Pool {
+        top: -300.0,
+        liquid: Liquid::Water,
+    });
+    let mut bench = Bench::new(world, at, 384.0);
+    bench.body = TITANIUM_BODY;
+    bench.controls.granted.speed = None;
+    bench.news([crate::bench::underworld::header(-171.0)]);
+    Play::before_input(bench, 384.0, (16, 0))
+}
+
+fn stands_on_street(mut play: Play) {
+    play.frames(40);
+    let at = play.bench.drawn.translation;
+    assert!((at.y - 3.75 - STREET).abs() < 0.3, "ended at {at}");
+    play.settled("crossing under the street");
+    assert_eq!(play.falls, 0);
+}
+
+#[test]
+fn crossing_with_forward_held_before_the_first_frame() {
+    for height in [-45.375, -45.125, -45.5] {
+        let mut play = crossing(height);
+        play.hold(&[F]);
+        stands_on_street(play);
+    }
+}
+
+#[test]
+fn crossing_with_a_late_falling_controller() {
+    let mut play = crossing(-45.375);
+    let root = play.bench.online.world.generation().root();
+    let speeds = play.bench.controls.speeds();
+    play.bench.controls.grant(
+        eq_client_core::world::MotionGrant {
+            falls: false,
+            ..speeds
+        },
+        root,
+    );
+    play.frames(1);
+    assert!(play.bench.controls.vertical.airborne.is_none());
+    play.bench.controls.grant(speeds, root);
+    stands_on_street(play);
+}
+
+fn interrupt_crossing(mut play: Play, correction: bool, midway: bool) {
+    let before = play.session.position().z;
+    if midway {
+        for _ in 0..20 {
+            play.frames(1);
+            if play.bench.origin().y > before {
+                break;
+            }
+        }
+        let height = play.bench.origin().y;
+        assert!(
+            height > before && height < STREET + 3.75,
+            "first rise {height}"
+        );
+    } else {
+        play.frames(1);
+        assert_eq!(play.session.position().z, before);
+    }
+    if correction {
+        repeat_position(&mut play);
+    } else {
+        let root = play.bench.online.world.generation().root();
+        let controls = &mut play.bench.controls;
+        let speeds = controls.speeds();
+        controls.grant(
+            eq_client_core::world::MotionGrant {
+                units_per_second: None,
+                ..speeds
+            },
+            root,
+        );
+        controls.grant(speeds, root);
+    }
+    stands_on_street(play);
+}
+
+fn repeat_position(play: &mut Play) {
+    play.bench.news([eq_client_core::WorldEvent::Position {
+        spawn_id: play.bench.online.world.player().unwrap().spawn_id,
+        position: play.session.position(),
+        velocity: [0.0; 3],
+        forward: 0.0,
+        turn: 0.0,
+    }]);
+}
+
+#[test]
+fn crossing_with_a_speed_withdrawal_before_the_first_step() {
+    interrupt_crossing(crossing(STREET + 3.75 - 6.0), false, false);
+}
+
+#[test]
+fn crossing_with_a_speed_withdrawal_part_way_up() {
+    interrupt_crossing(crossing(STREET + 3.75 - 30.0), false, true);
+}
+
+#[test]
+fn crossing_with_a_correction_before_the_first_step() {
+    interrupt_crossing(crossing(STREET + 3.75 - 6.0), true, false);
+}
+
+#[test]
+fn crossing_with_a_correction_part_way_up() {
+    interrupt_crossing(crossing(STREET + 3.75 - 30.0), true, true);
+}
+
+#[test]
+fn crossing_with_the_server_repeating_the_arrival_before_input() {
+    let mut play = crossing(-45.375);
+    repeat_position(&mut play);
+    play.hold(&[F]);
+    stands_on_street(play);
+}
+
+#[test]
+fn crossing_with_the_server_repeating_the_arrival_at_rest() {
+    let mut play = crossing(-45.375);
+    repeat_position(&mut play);
+    stands_on_street(play);
+}
+
+#[test]
+fn crossing_at_rest_without_a_correction() {
+    stands_on_street(crossing(-45.375));
+}

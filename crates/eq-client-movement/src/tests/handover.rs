@@ -99,7 +99,15 @@ impl Play {
     }
 
     /// A player who has just arrived where this bench has them.
-    pub(super) fn entering(mut bench: Bench, heading: f32, (frame, delay): (u64, u64)) -> Self {
+    pub(super) fn entering(bench: Bench, heading: f32, timing: (u64, u64)) -> Self {
+        let mut play = Self::before_input(bench, heading, timing);
+        play.lasting(350);
+        play.shown.clear();
+        play
+    }
+
+    /// The first grant has arrived but no frame has run yet.
+    pub(super) fn before_input(mut bench: Bench, heading: f32, (frame, delay): (u64, u64)) -> Self {
         let origin = bench.origin();
         let position = world_position(origin.to_array(), heading);
         let start = bench.now.checked_sub(Duration::from_secs(2)).unwrap();
@@ -118,7 +126,7 @@ impl Play {
         bench
             .controls
             .swim_receipt(SESSION, position, None, session.swim_basis());
-        let mut play = Self {
+        let play = Self {
             bench,
             session,
             frame: Duration::from_millis(frame),
@@ -138,8 +146,6 @@ impl Play {
         };
         // The frame has work to do before it sends anything.
         play.bench.sent.late.set(Duration::from_micros(600));
-        play.lasting(350);
-        play.shown.clear();
         play
     }
 
