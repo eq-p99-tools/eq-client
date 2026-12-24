@@ -30,6 +30,7 @@ fn the_list_has_the_zones_with_a_way_and_the_others_only_when_searched_for() {
         "erudnext",
         "freportw",
         "freeportwest",
+        "qey2hh1",
     ]
     .map(number)
     .into();
@@ -53,6 +54,9 @@ fn the_list_has_the_zones_with_a_way_and_the_others_only_when_searched_for() {
             ("West Freeport (freportw)".to_owned(), false),
         ]
     );
+    let western = listed("western");
+    assert_eq!(western[0].0, "The Western Plains of Karana");
+    assert_eq!(western.len(), 3, "{western:?}");
     assert_eq!(listed("nowhere"), []);
 }
 

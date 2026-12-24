@@ -1,6 +1,6 @@
 //! Keeps what the client knows of the ways between zones: the lines the server
 //! lists in each zone visited, saved for each world, and what the installed
-//! maps say of the zones not seen yet. It also says which zones are installed.
+//! maps say of the zones not seen yet. That also finds which zones are installed.
 use crate::{
     online::OnlineState,
     profile_files::{CharacterProfile, FileKind, Store},
@@ -25,8 +25,6 @@ pub(crate) struct ZoneWays {
     /// The admission, and its count of the lines listed, last taken in.
     seen: Option<(u64, u64)>,
     maps: Maps,
-    /// The zones the installation has, once the maps are read.
-    installed: Option<BTreeSet<u16>>,
 }
 
 /// The labels of the installed maps, read once a walk first needs them.
@@ -53,14 +51,6 @@ impl ZoneWays {
             self.maps = Maps::Wanted;
         }
         matches!(self.maps, Maps::Read)
-    }
-
-    /// Whether the installation has this zone. Any it might have counts until
-    /// [`Self::maps_read`].
-    pub(crate) fn installed(&self, zone: u16) -> bool {
-        self.installed
-            .as_ref()
-            .is_none_or(|zones| zones.contains(&zone))
     }
 
     /// For a test: an atlas that nothing more is read for.
@@ -155,12 +145,7 @@ fn text(atlas: &Atlas) -> String {
 
 /// Reads the installed maps off the frame, once a walk needs them.
 fn read_maps(settings: Res<crate::ViewerSettings>, mut ways: ResMut<ZoneWays>) {
-    let ZoneWays {
-        atlas,
-        maps,
-        installed,
-        ..
-    } = ways.bypass_change_detection();
+    let ZoneWays { atlas, maps, .. } = ways.bypass_change_detection();
     match maps {
         Maps::Unread | Maps::Read => (),
         Maps::Wanted => {
@@ -190,8 +175,7 @@ fn read_maps(settings: Res<crate::ViewerSettings>, mut ways: ResMut<ZoneWays>) {
         }
         Maps::Reading(task) => {
             if let Some((read, zones)) = block_on(poll_once(task)) {
-                atlas.take_labels(read);
-                *installed = Some(zones);
+                atlas.take_labels(read, zones);
                 info!("Read the installed maps for the ways between zones");
                 *maps = Maps::Read;
             }
@@ -317,7 +301,7 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(way(&app), Some(vec![number("qey2hh1")]));
-        let ways = app.world().resource::<ZoneWays>();
-        assert!(ways.installed(number("qey2hh1")) && !ways.installed(number("qeytoqrg")));
+        let atlas = &app.world().resource::<ZoneWays>().atlas;
+        assert!(atlas.installed(number("qey2hh1")) && !atlas.installed(number("qeytoqrg")));
     }
 }

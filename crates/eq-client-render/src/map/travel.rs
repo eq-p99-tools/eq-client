@@ -211,9 +211,12 @@ fn rows(query: &str, here: u16, ways: &Ways, installed: &BTreeSet<u16>) -> Vec<R
         })
         .filter(|row| (row.known || !query.trim().is_empty()) && atlas::may_name(query, row.zone))
         .collect();
+    // The names with the very words typed come before those with other forms.
+    let typed = query.trim().to_lowercase();
     rows.sort_by_cached_key(|row| {
         let label = row.label.strip_prefix("The ").unwrap_or(&row.label);
-        (!row.known, label.to_owned())
+        let exact = row.label.to_lowercase().contains(&typed);
+        (!row.known, !exact, label.to_owned())
     });
     rows
 }
@@ -317,7 +320,7 @@ pub(crate) fn present(
         Some(here) => {
             let known = ways.atlas.ways(here, &BTreeSet::new());
             let installed = atlas::zones_named()
-                .filter(|zone| ways.installed(*zone))
+                .filter(|zone| ways.atlas.installed(*zone))
                 .collect();
             let rows = rows(&state.query, here, &known, &installed);
             (known, rows)

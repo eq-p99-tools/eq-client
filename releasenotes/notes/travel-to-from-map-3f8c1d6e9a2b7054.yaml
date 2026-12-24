@@ -6,3 +6,5 @@ features:
 fixes:
   - |-
     `travel_to` no longer waits between two zones while you type or have a window open. Only your own movement ends it, as during the walk itself.
+  - |-
+    `travel_to` no longer plans a way over boats, books or portals that installed maps mark as ways to other zones, nor through zones that aren't installed.

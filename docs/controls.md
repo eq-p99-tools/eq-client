@@ -431,7 +431,9 @@ others you have installed. Select one to see which zones the way goes through, t
 came through; from there, right-click the map to walk on to an exact spot. If no
 way is known, the panel says so before you set out. The client knows a way from the
 exits the server listed in zones you visited before, and from the labels of your
-installed maps, such as "to North Karana". It boards no boats and uses no other
+installed maps, such as "to North Karana". A label counts only if the other zone's
+map does not contradict it, and one that notes a boat, a translocator or something to
+click does not count. It boards no boats and uses no other
 player's teleport. Should a zone line on the way turn out to be out of reach, your
 character looks for another way, and chat says so if there is none.
 
