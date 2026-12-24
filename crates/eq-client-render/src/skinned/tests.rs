@@ -3197,9 +3197,26 @@ fn edge_window(
     (app, commands)
 }
 
+fn select_at_edge(
+    app: &mut App,
+    control: Entity,
+    commands: &std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+    spawn: u16,
+) {
+    use eq_client_core::{ClientCommand, targets::TargetCommand};
+    crate::clicks::testing::click(app, control);
+    let ClientCommand::Target(target) = commands.try_recv().unwrap() else {
+        panic!("expected selection")
+    };
+    assert!(
+        matches!(target.command, TargetCommand::Select { spawn_id: Some(id), .. } if id == spawn)
+    );
+    assert!(commands.try_recv().is_err());
+}
+
 #[test]
 fn health_clicks_reach_the_last_row_until_the_pet_bar_is_shown() {
-    use eq_client_core::{ClientCommand, options::Toggle, targets::TargetCommand};
+    use eq_client_core::options::Toggle;
     for (window, health, pet, bottom, limit) in [
         (
             WindowId::Group,
@@ -3231,14 +3248,7 @@ fn health_clicks_reach_the_last_row_until_the_pet_bar_is_shown() {
         };
         assert_eq!(health_hit(&mut app, bottom), None);
         let control = health_hit(&mut app, bottom - 1.).expect("last health row without a pet");
-        crate::clicks::testing::click(&mut app, control);
-        let ClientCommand::Target(target) = commands.try_recv().unwrap() else {
-            panic!("expected selection")
-        };
-        assert!(
-            matches!(target.command, TargetCommand::Select { spawn_id: Some(id), .. } if id == spawn)
-        );
-        assert!(commands.try_recv().is_err());
+        select_at_edge(&mut app, control, &commands, spawn);
         testing::spawn_entry(
             &mut app.world_mut().resource_mut::<OnlineState>(),
             10,
@@ -3261,7 +3271,7 @@ fn health_clicks_reach_the_last_row_until_the_pet_bar_is_shown() {
 #[test]
 fn health_clicks_stop_at_visible_mana_or_the_end_of_the_artwork() {
     for (class, bottom) in [(1, 41.), (2, 38.)] {
-        let (mut app, _) = edge_window(
+        let (mut app, commands) = edge_window(
             WindowId::Player,
             class,
             vec![
@@ -3269,7 +3279,8 @@ fn health_clicks_stop_at_visible_mana_or_the_end_of_the_artwork() {
                 health_art(2, [20., 38., 240., 11.], (0., 0.), (240, 11)),
             ],
         );
-        assert!(health_hit(&mut app, bottom - 1.).is_some());
+        let control = health_hit(&mut app, bottom - 1.).expect("last health row");
+        select_at_edge(&mut app, control, &commands, 7);
         assert_eq!(health_hit(&mut app, bottom), None);
         assert_eq!(health_hit(&mut app, bottom + 0.5), None);
     }
@@ -3360,7 +3371,7 @@ fn health_clicks_reach_the_authored_name_and_bar_without_covering_the_next_gauge
         let mut controls =
             world.query::<(&crate::script::Named, &Node, &Visibility, &Interaction)>();
         assert_eq!(controls.iter(world).count(), 2);
-        for (name, top, bottom) in [(true, y, y + offset), (false, y + offset, next)] {
+        for (name, top, bottom) in [(true, y, y + offset), (false, y + offset - 1., next)] {
             let target = crate::script::ClickTarget::Health { member, name };
             let (_, node, visible, state) = controls
                 .iter(world)
