@@ -857,7 +857,8 @@ impl Route {
             ledges: self.ledges,
             swims: None,
             ducks: self.ducks,
-            body: None,
+            // The leaf may leave less room beside it than a wide body needs.
+            body: self.walker.as_ref().map(|(body, _)| *body),
             scope: Scope::Local,
             goal_height: None,
         };
@@ -1605,8 +1606,7 @@ impl Route {
         const ASIDE: f32 = 0.5;
         self.walker.as_ref().is_none_or(|(body, _)| {
             let world = world.clone().with_body_sphere(Some(*body));
-            let end = world.body_segment(feet, along, self.height);
-            end.is_some_and(|end| flat(feet + along - end) <= ASIDE)
+            path::body_goes(&world, feet, along, (self.height, ASIDE))
         })
     }
 

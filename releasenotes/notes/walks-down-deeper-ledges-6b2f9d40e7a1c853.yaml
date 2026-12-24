@@ -1,0 +1,6 @@
+---
+features:
+  - "Automatic walks step down deeper ledges, as deep as you take unhurt with what you carry. In Lower Guk they now find the way back from the Supplier's room."
+fixes:
+  - "Automatic walks no longer stop for a few seconds beside a door they have just opened."
+  - "Automatic walks to a spot nobody can stand on no longer swim where a dry way leads there."

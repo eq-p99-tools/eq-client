@@ -3725,12 +3725,12 @@ fn speed_cost(falls: &ClientFalls, impact_speed: f32, world: &ClientWorld) -> Op
 }
 
 /// How far the player may step down off a ledge and take no harm, at most
-/// [`HARMLESS_DROP`](eq_client_core::movement::HARMLESS_DROP): by the installed
+/// [`DEEPEST_DROP`](eq_client_core::movement::DEEPEST_DROP): by the installed
 /// client's own rule, which a heavy load makes hurt sooner. Where the load is
 /// unknown, only as far as hurts nobody.
 #[must_use]
 pub fn harmless_drop(client: InstalledClient, world: &ClientWorld) -> f32 {
-    fall_costing(client, world, eq_client_core::movement::HARMLESS_DROP, 0)
+    fall_costing(client, world, eq_client_core::movement::DEEPEST_DROP, 0)
 }
 
 /// How far the player may fall over a gap they jump, for one who misses: as far

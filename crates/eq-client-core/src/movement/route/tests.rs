@@ -1132,6 +1132,50 @@ fn the_detour_around_an_open_leaf_may_not_plan_to_open_it_again() {
 }
 
 #[test]
+fn the_detour_around_an_open_leaf_leaves_room_for_the_walkers_own_body() {
+    let across = |from: f32, to: f32| {
+        let mesh = quad([from, 0., 0.], [to, 0., 0.], [to, 10., 0.], [from, 10., 0.]);
+        let back = mesh.map(|[a, b, c]| [c, b, a]);
+        let both = mesh.into_iter().chain(back);
+        Arc::new(crate::movement::CollisionMesh::new(both).unwrap())
+    };
+    let (feet, goal) = (Vec3::new(0., 0., -3.), Vec3::Z * 12.);
+    // The near way leads through a gap 3 wide between the open leaf's end and
+    // a wall, the other one round the leaf's far end.
+    let passes = |radius: Option<f32>| {
+        let mut world = open_field();
+        world.set_door_obstacles(vec![(7, across(-8., 2.)), (9, across(5., 40.))]);
+        let own = radius.and_then(|radius| crate::movement::BodySphere::new(radius, 4.4, 1.9));
+        let mut route = Route::new(feet, goal, 1., 6.).with_doors(vec![7]);
+        route.waypoints.push_back(goal);
+        route.crossings.push_back(Some(Passage::Door(7)));
+        route.walks_as(own, Vec::new());
+        route.reroute(&world, feet, goal, 7);
+        let own = world.clone().with_body_sphere(own);
+        let (mut at, mut passed) = (feet, None);
+        for tick in 0..300_u64 {
+            match route.next(&world, at, goal, 256, Duration::from_millis(tick * 100)) {
+                RouteStep::Searching => (),
+                RouteStep::Toward(next) => {
+                    let to = (next - at).with_y(0.).clamp_length_max(1.);
+                    let step = own.body_segment(at, to, 6.).unwrap_or(at + to);
+                    if at.z < 0. && step.z >= 0. {
+                        passed = Some(step.x);
+                    }
+                    at = step;
+                }
+                RouteStep::Arrived => return passed,
+                end => panic!("{end:?} at {at:?}"),
+            }
+        }
+        panic!("still at {at:?}")
+    };
+    assert!(passes(None).is_some_and(|x| x > 2.));
+    assert!(passes(Some(1.0)).is_some_and(|x| x > 2.));
+    assert!(passes(Some(2.08)).is_some_and(|x| x < -8.));
+}
+
+#[test]
 fn a_door_whose_open_leaf_still_blocks_the_doorway_is_asked_for_again() {
     let (world0, leaf) = wide_doorway((5.0, 15.0));
     for planner in planners(&world0) {
