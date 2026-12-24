@@ -1177,6 +1177,8 @@ fn crossing_589_drops_an_active_exit_walk_at_transfer_and_never_replays_it() {
 /// worker's answer pending so the clock can advance by exact amounts.
 fn pending_exit(destination: PlaceDestination) -> (App, Arc<AtomicBool>, u64) {
     let mut app = exit_app(destination, true);
+    // Anchor Time<Real> at startup before advancing to the exact deadline.
+    frame_at(&mut app, 0);
     finish_lookup(&mut app, false);
     let cancelled = Arc::new(AtomicBool::new(false));
     let start = {
@@ -1191,6 +1193,10 @@ fn pending_exit(destination: PlaceDestination) -> (App, Arc<AtomicBool>, u64) {
     };
     let ms = u64::try_from(start.as_millis()).unwrap();
     frame_at(&mut app, ms + 5_000);
+    assert_eq!(
+        app.world().resource::<Time<Real>>().elapsed(),
+        start + Duration::from_secs(5)
+    );
     let script = app.world().resource::<Script>();
     assert_eq!(script.status().phase(), Phase::Running);
     assert_eq!(
