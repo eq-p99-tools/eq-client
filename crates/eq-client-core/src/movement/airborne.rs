@@ -270,6 +270,9 @@ pub struct AirborneController {
     /// How far above the origin the first floor probe after a server's
     /// same-zone placement starts, until a step has used it.
     placed: Option<f32>,
+    /// A floor chosen on the first frame of a zone entry. Only the
+    /// remaining rise to this floor can outlast that frame.
+    arrival: Option<f32>,
     pub(super) grip: Grip,
 }
 
@@ -468,7 +471,7 @@ impl AirborneController {
         height: f32,
         water: bool,
     ) -> bool {
-        if self.velocity != 0.0 {
+        if self.velocity != 0.0 || self.arrival.is_some() {
             return false;
         }
         let still = MotionStep {
@@ -756,6 +759,42 @@ impl AirborneController {
         end
     }
 
+    /// Check a zone entry once. Labelled departure `zone-entry-ground`.
+    /// A floor below wins, even if another storey is closer overhead.
+    /// Disregard one below the zone's underworld level: standing there
+    /// would immediately send the player to the safe point. Without a
+    /// known limit every floor counts. Never climb through a ceiling.
+    pub fn zone_arrival(&mut self, world: &CollisionWorld, feet: Vec3, underworld: Option<f32>) {
+        let Ok(below) = world.floor_with_room(feet, 0.0) else {
+            return;
+        };
+        let limit = underworld
+            .filter(|low| low.is_finite())
+            .unwrap_or(f32::NEG_INFINITY);
+        if world
+            .body_support(feet, below)
+            .is_some_and(|floor| floor >= limit)
+        {
+            return;
+        }
+        let up = super::Ray::new(super::Vector::from_array(feet.to_array()), super::Vector::Y);
+        let Some(floor) = world
+            .terrain_surface()
+            .and_then(|terrain| terrain.resting_floor(&up, f32::MAX))
+        else {
+            return;
+        };
+        if floor > feet.y && floor >= limit && world.ceiling(feet).is_none_or(|lid| lid > floor) {
+            self.arrival = Some(floor);
+        }
+    }
+
+    /// Swimming or flying takes over the height of the body, even if it
+    /// has reached only part of the way to the ground since zoning.
+    pub fn cancel_arrival(&mut self) {
+        self.arrival = None;
+    }
+
     fn body_floor_at(
         &self,
         world: &CollisionWorld,
@@ -785,9 +824,11 @@ impl AirborneController {
         input: MotionStep,
         liquids: LiquidGuard,
     ) -> Vec3 {
+        let arrival = self.arrival.take().filter(|y| *y > feet.y);
         let Ok(floor) = self.body_floor_at(world, feet) else {
             return feet;
         };
+        let floor = arrival.or(floor);
         let dt = input.seconds.min(STEP);
         let guarded = !world.inside_guarded_liquid(feet, input.height, liquids);
         let grounded = self.velocity <= 0.0
@@ -871,6 +912,10 @@ impl AirborneController {
             return feet;
         }
         let position = moved.position;
+        // A refused rise cannot leave the body waiting under an obstacle.
+        if position.y > feet.y && rising.is_some() {
+            self.arrival = arrival;
+        }
         if proposal != feet {
             self.grip = Grip::on(moved.ladder);
         }

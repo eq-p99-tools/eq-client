@@ -45,6 +45,21 @@ be. The session takes a rise only by the walk's reach in 50 ms, so the client
 climbs the rest in the frames after (`VerticalPhysics::most_rise`). It is the
 same wherever a floor is that far up, a server's placement included.
 
+[I] A crossing can keep the old zone's height and put the player under
+the new ground. The original searches down from the body on entry
+(`0x479e37`, `0x48a0fc`). We have yet to see the result in the original
+at the crossing into East Commonlands.
+
+Labelled departure `zone-entry-ground`. On the first movement frame with
+the body and collision present, a Titanium zone entry takes a floor below
+even if an upper storey is nearer. A floor below the zone's underworld
+height would send the player to the safe point, so it does not count.
+Without that height, every floor below counts. Where none counts, try
+the first ground directly above, unless a ceiling blocks it. The usual
+body sweep, room check and rise per step still apply. A stopped rise ends
+the attempt. Rest, swimming and flight spend the entry too. A later fall
+or a move inside the zone cannot start this search.
+
 Kept departure: where a door overhead leaves no room for that rise, the body
 would hang between the two. The program's ceiling probe skips doors (`0x42d123`,
 `0x42cf5c`), and its sweep doesn't, so by the read it takes such a step. [I]

@@ -120,6 +120,55 @@ enum Assessment {
 #[derive(Clone, Copy, Default)]
 pub struct Check {
     result: Option<(ServerPlacement, Assessment)>,
+    arrival: Option<(u64, u64)>,
+}
+
+/// Decide the arrival once, before an idle frame or the sample clock can
+/// skip the actual step. The check survives changes of speed. No later
+/// correction or fall in this admission can ask for a new search.
+pub(crate) fn arrive(
+    reads: &super::InputReads,
+    controls: &mut super::Controls,
+    entered: &super::enter::Entered,
+    swimming: bool,
+) {
+    let online = &reads.online;
+    let state = online.world();
+    let (Some(world), Some((body, _)), Some(player), Some(server)) = (
+        reads.collision,
+        reads.spawned.as_ref(),
+        state.player(),
+        online.server_placement(),
+    ) else {
+        return;
+    };
+    if server.source != PlacementSource::Admission
+        || !crate::generations::installed(entered.client).underworld_read
+    {
+        return;
+    }
+    let key = (server.admission_id, online.placement_revision());
+    let first = controls.sample.placement.arrival.replace(key) != Some(key);
+    let Some(air) = controls.vertical.airborne.as_mut() else {
+        return;
+    };
+    if entered.flying
+        || swimming
+        || player.appearance.fly_mode == eq_client_core::outfit::FlyMode::Flying
+    {
+        air.cancel_arrival();
+        return;
+    }
+    if !first || !same_xyz(player.position, server.position) {
+        return;
+    }
+    let feet = Vec3::from_array(eq_client_core::render_position(player.position))
+        - Vec3::Y * body.feet_offset;
+    air.zone_arrival(
+        world,
+        feet,
+        state.zone_heights().map(|zone| zone.underworld),
+    );
 }
 
 fn same_xyz(first: WorldPosition, second: WorldPosition) -> bool {
