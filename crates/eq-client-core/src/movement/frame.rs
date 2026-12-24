@@ -1644,7 +1644,7 @@ pub fn arms_auto_duck(facts: AutoDuckFacts, duck_step_passes: impl FnOnce() -> b
             || duck_step_passes())
 }
 
-/// What [`script_drop_refusal`] decides from, apart from the body.
+/// What [`script_drop_refusal`] decides from.
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each is one independent fact of the frame"
@@ -1663,25 +1663,19 @@ pub struct ScriptDropFacts {
 
 /// Why a running script's step is refused for the drop it would take, or
 /// None where it goes ahead. `policy` is the script's own, whether it allows
-/// a costly drop, and None when no script moves the player. `forecast` takes
-/// it, and whether the step goes or the body is let go of instead. A body in
-/// the air is forecast too, since one that runs down a slope is off the ground
-/// at every sample's end; but a fall that comes whatever the keys do is no
-/// reason to hold its step back.
+/// a costly drop, and None when no script moves the player; `forecast` takes
+/// it. A body in the air is forecast too: one that runs down a slope is off the
+/// ground at every sample's end, and one that falls may land deeper by going on.
 #[must_use]
 pub fn script_drop_refusal<Reason>(
     facts: ScriptDropFacts,
-    body: Option<&AirborneController>,
     policy: Option<bool>,
-    forecast: impl Fn(bool, bool) -> Result<(), Reason>,
+    forecast: impl FnOnce(bool) -> Result<(), Reason>,
 ) -> Option<Reason> {
     if facts.flying || facts.swimming || facts.placement_blocked || !facts.moves {
         return None;
     }
-    let allowed = policy?;
-    let refusal = forecast(allowed, true).err()?;
-    let falls = body.is_some_and(|body| body.peak().is_some());
-    (!falls || forecast(allowed, false).is_ok()).then_some(refusal)
+    forecast(policy?).err()
 }
 
 #[cfg(test)]

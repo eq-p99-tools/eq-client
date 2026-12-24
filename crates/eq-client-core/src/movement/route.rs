@@ -438,6 +438,8 @@ pub struct Route {
     swum: Option<Vec3>,
     /// The last waypoint reached, where the way jumps a gap from it.
     brink: Option<Vec3>,
+    /// The last place passed, if they passed it falling, from anywhere over it.
+    passed: Option<Vec3>,
     /// The last finished search's expansions, and whether positions remained.
     searched: Option<(usize, bool)>,
     /// What planned the last finished search.
@@ -484,6 +486,7 @@ impl Route {
             ducks: None,
             swum: None,
             brink: None,
+            passed: None,
             waypoints: VecDeque::new(),
             crossings: VecDeque::new(),
             doors: Vec::new(),
@@ -807,7 +810,10 @@ impl Route {
         let near = |at: &Vec3| flat(*at - feet) <= DETOUR_REJOIN;
         let mut from = feet;
         let mut depth = 0.0;
-        for &to in &self.waypoints {
+        // Who came over the brink counts as down there already, and may stand on
+        // its edge again.
+        let under = self.passed.filter(|at| near(at));
+        for to in under.into_iter().chain(self.waypoints.iter().copied()) {
             let (leg, down) = (from, from.y - to.y);
             from = to;
             // Steeper than any floor they walk on; the grid takes a wall that
@@ -1545,7 +1551,9 @@ impl Route {
                 };
                 at && self.boarded(world, feet)
                     && (passage != Some(Passage::Ladder) || self.off_ladder(world, feet))
-                    || !falling && self.swum.is_some() && self.ashore(world, feet)
+                    || !falling
+                        && (self.swum.is_some() && self.ashore(world, feet)
+                            || self.under_brink(world, feet, waypoint))
             };
             if !passed {
                 break;
@@ -1554,8 +1562,22 @@ impl Route {
             self.crossings.pop_front();
             self.swum = (passage == Some(Passage::Swim)).then_some(waypoint);
             self.brink = self.leaps().map(|_| waypoint);
+            self.passed = falling.then_some(waypoint);
             self.reached += 1;
         }
+    }
+
+    /// Whether the way goes down from `waypoint` to where the walker stands
+    /// already, as one does who ran over the brink aside of it, or flew past.
+    fn under_brink(&self, world: &CollisionWorld, feet: Vec3, waypoint: Vec3) -> bool {
+        let under = |place: Vec3| place.y < waypoint.y - MAX_GROUNDED_STEP;
+        self.crossings.get(1) == Some(&None)
+            && under(feet)
+            && self.waypoints.get(1).is_some_and(|&foot| {
+                under(foot)
+                    && path::walk(world, feet, foot.xz(), self.low_height())
+                        .is_some_and(|at| (at.y - foot.y).abs() <= MAX_GROUNDED_STEP)
+            })
     }
 
     /// Whether a swimmer is by `waypoint`, or as good as, or has it all but on

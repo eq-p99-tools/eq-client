@@ -779,9 +779,9 @@ fn scripted_drop_app(
         )
         .unwrap(),
     )));
-    // The footprint still has support, but this first actual 0.3-unit
-    // input leaves it completely. Merely crossing the center is harmless.
-    let start = Vec3::new(0.0, 56.0, 0.3);
+    // The footprint still has support, but this first actual input, at its
+    // slowest too, leaves it. Merely crossing the center is harmless.
+    let start = Vec3::new(0.0, 56.0, 0.39);
     assert!(
         app.world()
             .resource::<Collision>()
