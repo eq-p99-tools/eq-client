@@ -310,3 +310,77 @@ fn one_walk_can_climb_after_the_grid_brings_it_back_onto_the_map() {
     assert!(!through.partial(), "the walk still ended short at {feet}");
     assert!(through.points_ahead().any(|p| p.y > 17.));
 }
+
+fn barrier(x: f32, y: f32) -> Arc<crate::movement::CollisionMesh> {
+    let wall = quad(
+        Vec3::new(x, y, -24.),
+        Vec3::new(x, y, 24.),
+        Vec3::new(x, y + 10., 24.),
+        Vec3::new(x, y + 10., -24.),
+    );
+    Arc::new(crate::movement::CollisionMesh::new(wall.to_vec()).unwrap())
+}
+
+fn climber(mesh: Arc<NavMesh>, from: Vec3) -> Route {
+    Route::new(from, GOAL, 1., 6.)
+        .with_navigator(Box::new(MeshNavigator::new(mesh)))
+        .with_ledges(Ledges {
+            ladders: true,
+            ..Ledges::default()
+        })
+}
+
+#[test]
+fn the_way_back_to_the_map_keeps_the_door_the_grid_must_open() {
+    let (mut world, mesh) = divided_floor();
+    world.set_door_obstacles(vec![(7, barrier(-12., 0.))]);
+    let mut route = climber(mesh, START).with_doors(vec![7]);
+    let mut feet = START;
+    for frame in 0..2000 {
+        let now = Duration::from_millis(17) * frame;
+        match route.next(&world, feet, GOAL, 32, now) {
+            RouteStep::Searching => (),
+            RouteStep::Toward(next) => feet += (next - feet).clamp_length_max(0.3),
+            RouteStep::OpenDoor(7) => {
+                assert!(feet.x < -12.);
+                assert!(!route.partial());
+                assert!(route.points_ahead().any(|p| p.y > 17.));
+                return;
+            }
+            step => panic!("{step:?} at {feet}"),
+        }
+    }
+    panic!("never asked for the door at {feet}");
+}
+
+#[test]
+fn a_wall_past_the_ladder_still_leaves_only_the_partial_walk() {
+    let (mut world, mesh) = divided_floor();
+    world.set_obstacles(vec![barrier(10., 18.)]);
+    let (at, route) = toward_ladder(&world, climber(mesh, START));
+    assert!(route.partial() && at.x > 10. && at.y.abs() < 0.1, "{at}");
+    assert!(
+        matches!(
+            route.planned(),
+            Some(crate::movement::Planned::Mesh { pieces: 1.., .. })
+        ),
+        "{:?}",
+        route.planned()
+    );
+}
+
+#[test]
+fn a_walk_starting_beyond_the_map_can_also_reach_the_ladder() {
+    let (world, mesh) = divided_floor();
+    let start = Vec3::new(-12., 0., 2.);
+    assert!(mesh.locate(start).is_none());
+    let mut route = climber(mesh, start);
+    for frame in 0..1000 {
+        let now = Duration::from_millis(23) * frame;
+        if route.next(&world, start, GOAL, 64, now) != RouteStep::Searching {
+            assert!(!route.partial() && route.points_ahead().any(|p| p.y > 17.));
+            return;
+        }
+    }
+    panic!("search did not finish");
+}
