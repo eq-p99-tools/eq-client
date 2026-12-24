@@ -829,7 +829,14 @@ fn preview(reads: &InputReads, controls: &mut Controls, found: &Found, sent: &Se
         // It measures from stamp to stamp, and this one's may be made well
         // after its frame began.
         let late = created.saturating_duration_since(found.before.settled.now);
-        let seconds = (found.before.aimed.since_sent + late).as_secs_f32();
+        // On the first step there is no previous stamp. Only the session
+        // knows how long entry took. Use the longest interval it counts
+        // for the speed passed to ground frames, not the shorter input span.
+        let seconds = found
+            .before
+            .aimed
+            .since_sent
+            .map_or(super::MAX_CYCLE, |since| (since + late).as_secs_f32());
         let name = super::stride::Name::of(mode, found.launched.speed, found.swum.moved.diagonal);
         controls.sample.pace = ((position - origin).with_y(0.0) / seconds.max(f32::EPSILON))
             .clamp_length_max(name.fastest());
