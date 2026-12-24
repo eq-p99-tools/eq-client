@@ -403,3 +403,106 @@ fn the_cover_waits_for_a_casting_gesture_that_began_with_the_transfer() {
     assert!(!waits_for_gesture(0.0, None));
     assert!(!waits_for_gesture(0.5, Some((0.1, 0.9))));
 }
+
+/// Supply the same physical measurements the previous layout leaves for
+/// the next update, without depending on a renderer or a wall clock.
+fn measured(size: Vec2) -> ComputedNode {
+    ComputedNode {
+        size,
+        unrounded_size: size,
+        inverse_scale_factor: 1.0,
+        ..default()
+    }
+}
+
+fn window(app: &mut App, id: crate::windows::WindowId) -> Entity {
+    app.world_mut()
+        .spawn((
+            id,
+            crate::windows::Frame::default(),
+            Node::default(),
+            measured(Vec2::new(420.0, 202.0)),
+            InheritedVisibility::VISIBLE,
+        ))
+        .id()
+}
+
+#[test]
+fn a_ready_zone_lifts_the_cover_without_a_timer_and_each_admission_starts_fresh() {
+    let mut app = app(true);
+    window(&mut app, crate::windows::WindowId::Player);
+    // No chat surface. A hidden or closed window has no layout to wait for.
+    let hidden = window(&mut app, crate::windows::WindowId::Inventory);
+    app.world_mut()
+        .entity_mut(hidden)
+        .insert((InheritedVisibility::HIDDEN, measured(Vec2::ZERO)));
+    let closed = window(&mut app, crate::windows::WindowId::Effects);
+    app.world_mut().entity_mut(closed).insert((
+        Node {
+            display: Display::None,
+            ..default()
+        },
+        measured(Vec2::ZERO),
+    ));
+    for admission in [1, 2] {
+        testing::admit(&mut online(&mut app), admission, testing::player(7));
+        assert!(after(&mut app, 0.0));
+        assert!(after(&mut app, 0.016));
+        assert!(!after(&mut app, 0.016));
+    }
+}
+
+#[test]
+fn the_cover_waits_for_window_placement_and_chat_wrap_but_not_new_messages() {
+    use crate::windows::WindowId;
+    let mut app = app(true);
+    let player = window(&mut app, WindowId::Player);
+    let chat = window(&mut app, WindowId::Chat);
+    let view = app
+        .world_mut()
+        .spawn((
+            crate::chat::Viewport,
+            crate::chat::InGroup(WindowId::Chat),
+            ChildOf(chat),
+            Node::default(),
+            InheritedVisibility::VISIBLE,
+            measured(Vec2::ZERO),
+        ))
+        .id();
+    testing::admit(&mut online(&mut app), 1, testing::player(7));
+    assert!(after(&mut app, 0.0));
+    assert!(after(&mut app, 0.4));
+    assert!(after(&mut app, 0.1));
+    app.world_mut()
+        .entity_mut(view)
+        .insert(measured(Vec2::new(390.0, 130.0)));
+    assert!(after(&mut app, 0.1));
+    app.world_mut()
+        .entity_mut(player)
+        .insert(UiGlobalTransform::from_translation(Vec2::splat(80.0)));
+    assert!(after(&mut app, 0.1));
+    app.world_mut()
+        .entity_mut(view)
+        .insert(measured(Vec2::new(390.0, 110.0)));
+    assert!(after(&mut app, 0.1));
+    app.world_mut()
+        .get_mut::<ComputedNode>(view)
+        .unwrap()
+        .content_size
+        .y += 30.0;
+    assert!(!after(&mut app, 0.0));
+}
+
+#[test]
+fn an_unmeasured_visible_window_cannot_hold_the_cover_past_the_scene_limit() {
+    let mut app = app(true);
+    let player = window(&mut app, crate::windows::WindowId::Player);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(measured(Vec2::ZERO));
+    testing::admit(&mut online(&mut app), 1, testing::player(7));
+    assert!(after(&mut app, 0.0));
+    assert!(after(&mut app, 0.5));
+    assert!(after(&mut app, MOST - 1.0));
+    assert!(!after(&mut app, 0.5));
+}
