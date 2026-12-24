@@ -129,29 +129,44 @@ fn a_post_between_the_walker_and_the_lift_calls_for_a_step_aside() {
         }
     }
     assert_eq!(step(&mut route, &away, feet), RouteStep::Lift(ride.from));
-    // The deck has come down with a post across the direct line. The
-    // original approach still works and the walker can step back to it.
-    let post = feet.lerp(board, 0.3);
-    let mut triangles = lift_triangles(DECK, 0.0);
-    triangles.extend(block(
-        [post.x - 0.15, 0.0, post.z - 0.15],
-        [post.x + 0.15, 10.0, post.z + 0.15],
-    ));
-    let with_lift = |mesh| {
+    let with_posts = |posts: &[Vec3]| {
+        let mut triangles = lift_triangles(DECK, 0.0);
+        for post in posts {
+            triangles.extend(block(
+                [post.x - 0.15, 0.0, post.z - 0.15],
+                [post.x + 0.15, 10.0, post.z + 0.15],
+            ));
+        }
         let mut world = scene.world.clone();
-        world.set_door_obstacles(vec![(ID, Arc::new(CollisionMesh::new(mesh).unwrap()))]);
+        world.set_door_obstacles(vec![(ID, Arc::new(CollisionMesh::new(triangles).unwrap()))]);
         world
     };
-    let here = with_lift(triangles.clone());
-    // A post across both lines leaves no such option.
-    let other = wait.lerp(board, 0.3);
-    triangles.extend(block(
-        [other.x - 0.2, 0.0, other.z - 0.2],
-        [other.x + 0.2, 10.0, other.z + 0.2],
-    ));
-    let blocked = with_lift(triangles);
+    // The narrow walk can clear a post where the walker's own body cannot.
+    let body = crate::movement::BodySphere::new(1.8, 3.0, 1.9).unwrap();
+    let beside = wait + (board - wait).with_y(0.0).normalize() * 2.3 + across * 2.15;
+    let wide = with_posts(&[beside]);
+    assert!(path::walk(&wide, feet, board.xz(), HEIGHT).is_some());
+    let sphere = wide.clone().with_body_sphere(Some(body));
+    let fits = |from: Vec3, to: Vec3| {
+        sphere
+            .body_segment(from, (to - from).with_y(0.0), HEIGHT)
+            .is_some_and(|at| at.xz().distance(to.xz()) <= 0.5)
+    };
+    assert!(!fits(feet, board), "{feet} {wait} {board} {beside}");
+    assert!(fits(feet, wait) && fits(wait, board));
+    assert_eq!(step(&mut route, &wide, feet), RouteStep::Toward(board));
+    route.walks_as(Some(body), Vec::new());
+    assert_eq!(step(&mut route, &wide, feet), RouteStep::Toward(wait));
+    route.walks_as(None, Vec::new());
+
+    // A post across each line leaves no way onto the deck.
+    let post = feet.lerp(board, 0.3);
+    let blocked = with_posts(&[post, wait.lerp(board, 0.3)]);
     assert!(path::walk(&blocked, wait, board.xz(), HEIGHT).is_none());
     assert_eq!(step(&mut route, &blocked, feet), RouteStep::Lift(ride.from));
+
+    // With just the nearer post the planned approach is still clear.
+    let here = with_posts(&[post]);
     assert!(
         path::walk(&here, feet, board.xz(), HEIGHT).is_none(),
         "{feet} {wait} {board}"
