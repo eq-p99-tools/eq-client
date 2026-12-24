@@ -105,7 +105,9 @@ holds for everyone drawn, the player's own character included.
   seconds over.
 - No one on the screen makes an idle move while the player's own auto attack is
   on, nor before the stance has shown its whole clip once.
-- Moving, sitting, ducking, a swing and a blow end an idle move at once.
+- Moving, turning in place, sitting, ducking, a swing and a blow end an idle move
+  at once. None starts during a turn.
+- The idle moves of creatures of races 49, 158 and 196 play half as fast again.
 - A model without `P08`, such as the older human woman's and the gnoll's, has the
   ready stance alone.
 
