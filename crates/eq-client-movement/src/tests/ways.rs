@@ -1069,7 +1069,7 @@ fn a_jump_may_cost_who_misses_a_tenth_of_their_health() {
 }
 
 /// A server can put a player who zones in under the new zone's ground. With
-/// no floor below, climb to the first ground above at the sessionâ€™s pace.
+/// no floor below, climb to the first ground above at the session's pace.
 #[test]
 fn an_arrival_under_the_ground_comes_out_onto_it() {
     let flat = |y: f32, half: f32| {
@@ -1352,7 +1352,7 @@ fn interrupt_crossing(mut play: Play, correction: bool, midway: bool) {
         );
     } else {
         play.frames(1);
-        assert_eq!(play.session.position().z, before);
+        assert_eq!(play.session.position().z.to_bits(), before.to_bits());
     }
     if correction {
         repeat_position(&mut play);
@@ -1373,13 +1373,19 @@ fn interrupt_crossing(mut play: Play, correction: bool, midway: bool) {
 }
 
 fn repeat_position(play: &mut Play) {
+    correct(play, play.session.position());
+}
+
+fn correct(play: &mut Play, position: eq_client_core::WorldPosition) {
+    play.session.correct(position, play.bench.now).unwrap();
     play.bench.news([eq_client_core::WorldEvent::Position {
-        spawn_id: play.bench.online.world.player().unwrap().spawn_id,
-        position: play.session.position(),
+        spawn_id: crate::bench::PLAYER,
+        position,
         velocity: [0.0; 3],
         forward: 0.0,
         turn: 0.0,
     }]);
+    play.regrant(1.0);
 }
 
 #[test]
@@ -1420,4 +1426,98 @@ fn crossing_with_the_server_repeating_the_arrival_at_rest() {
 #[test]
 fn crossing_at_rest_without_a_correction() {
     stands_on_street(crossing(-45.375));
+}
+
+/// A real change of place ends the entry even if the server then puts
+/// the player back exactly where they started, before the next frame.
+#[test]
+fn crossing_does_not_lift_a_new_position_or_a_return_to_the_entry() {
+    for frames in [0, 1] {
+        for back in [false, true] {
+            let mut play = crossing(-45.375);
+            let entry = play.session.position();
+            play.frames(frames);
+            correct(
+                &mut play,
+                eq_client_core::WorldPosition {
+                    x: entry.x + 1.0,
+                    ..entry
+                },
+            );
+            if back {
+                correct(&mut play, entry);
+            }
+            play.frames(36);
+            let end = play.session.position();
+            assert!(
+                end.z < entry.z - 3.0,
+                "frames {frames}, back {back}: {end:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn crossing_does_not_lift_a_same_zone_relocation_even_at_the_entry() {
+    let mut play = crossing(-45.375);
+    play.frames(1);
+    let entry = play.session.position();
+    play.session.correct(entry, play.bench.now).unwrap();
+    play.bench
+        .news([eq_client_core::WorldEvent::SameZoneRelocated(
+            eq_client_core::SameZoneRelocation {
+                session_id: crate::bench::SESSION,
+                spawn_id: crate::bench::PLAYER,
+                position: entry,
+            },
+        )]);
+    assert_eq!(
+        play.bench.online.server_placement().unwrap().source,
+        PlacementSource::SameZoneRelocation
+    );
+    play.regrant(1.0);
+    play.frames(36);
+    assert!(play.session.position().z < entry.z - 3.0);
+}
+
+#[test]
+fn crossing_below_the_limit_asks_for_the_safe_point_before_any_rise() {
+    let mut play = crossing(-172.0);
+    play.hold(&[F]);
+    let commands = play.bench.frame(play.frame);
+    assert!(
+        matches!(
+            &commands[..],
+            [ClientCommand::Zoning(Stamped {
+                command: eq_client_core::ZoningCommand::CheckUnderworld,
+                ..
+            })]
+        ),
+        "{commands:?}"
+    );
+    assert_eq!(play.bench.frame(play.frame).len(), 0);
+    assert!(play.bench.origin().y < -171.0);
+}
+
+#[test]
+fn crossing_while_the_first_answer_is_in_flight_does_not_repeat_the_step() {
+    for (frame, delay) in [(7, 50), (33, 150)] {
+        let mut play = crossing(-45.375);
+        play.frame = Duration::from_millis(frame);
+        play.delay = Duration::from_millis(delay);
+        play.hold(&[F])
+            .frames(usize::try_from(140 / frame).unwrap());
+        play.hold(&[]);
+        stands_on_street(play);
+    }
+}
+
+#[test]
+fn crossing_waits_for_the_player_shape_before_choosing_a_floor() {
+    let mut play = crossing(-45.375);
+    let terrain = CollisionWorld::new(platform(0.0)).unwrap();
+    let complete = std::mem::replace(&mut play.bench.collision, terrain);
+    play.frames(1);
+    play.bench.collision = complete;
+    stands_on_street(play);
 }
