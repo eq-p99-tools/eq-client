@@ -54,6 +54,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn minimizing_keeps_the_last_real_window_size_until_a_resize() {
+        let window = DisplaySnapshot::default();
+        let reader = window.clone();
+        for size in [(800, 600), (0, 0), (0, 700), (500, 0), (1024, 768)] {
+            window.set(Display {
+                screen: size,
+                desktop: (1920, 1080, 60),
+                ..Display::default()
+            });
+            assert_eq!(reader.get().screen, if size == (1024, 768) { size } else { (800, 600) });
+        }
+    }
+
+    #[test]
     fn a_snapshot_is_shared_between_its_writer_and_readers() {
         let window = DisplaySnapshot::default();
         let session = window.clone();

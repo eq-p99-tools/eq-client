@@ -206,19 +206,19 @@ mod tests {
         });
         assert_eq!(record.windows, WindowsVersion::Windows11);
         assert_eq!(record.cpu, "Test CPU");
-        // Memory is capped as the official record caps it.
-        assert_eq!((record.physical_mb, record.virtual_mb), (1024, 2048));
+        // Large machines reach the 32-bit program limits.
+        assert_eq!((record.physical_mb, record.virtual_mb), (2048, 2048));
         assert_eq!(record.color_depth, 32);
         assert_eq!((record.desktop_width, record.desktop_height), (1920, 1080));
         assert_eq!((record.screen_width, record.screen_height), (1280, 720));
         assert_eq!(record.refresh_hz, 60);
-        assert_eq!(record.texture_memory, 0x3f60_0000);
+        assert_eq!(record.texture_memory, 0xfff0_0000);
         assert_eq!(record.formats, [1, 1, 1]);
         assert_eq!(record.adapter, "Test Adapter");
         assert_eq!(record.device, r"\\.\DISPLAY2");
-        // A small machine reports its own totals, under the caps.
+        // Less physical RAM does not shrink the virtual address space.
         let small = account("", 1500, &display(), |_| String::new());
-        assert_eq!((small.physical_mb, small.virtual_mb), (1024, 1500));
+        assert_eq!((small.physical_mb, small.virtual_mb), (1500, 2048));
     }
 
     #[cfg(not(windows))]

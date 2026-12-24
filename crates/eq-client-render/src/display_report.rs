@@ -119,7 +119,7 @@ mod tests {
             Some("Test Adapter"),
         );
         assert_eq!(on_second.desktop, (2560, 1080, 60));
-        assert_eq!(on_second.screen, (2560, 1080));
+        assert_eq!(on_second.screen, (800, 600));
         assert_eq!(on_second.monitor, 1);
         assert_eq!(on_second.monitor_name.as_deref(), Some("monitor at 1920"));
         assert_eq!(on_second.adapter, "Test Adapter");
@@ -134,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn the_game_screen_is_the_windows_own_only_when_it_holds_the_monitor() {
+    fn the_physical_window_size_is_used_in_both_fullscreen_modes() {
         let monitors = vec![screen(0, 1920, true)];
         let exclusive = WindowMode::Fullscreen(
             bevy::window::MonitorSelection::Current,
@@ -149,7 +149,7 @@ mod tests {
         let borderless = WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current);
         assert_eq!(
             display(monitors, Some((at, &borderless, size)), None).screen,
-            (1920, 1080)
+            (1280, 720)
         );
         assert_eq!(display(Vec::new(), None, None), Display::default());
     }
