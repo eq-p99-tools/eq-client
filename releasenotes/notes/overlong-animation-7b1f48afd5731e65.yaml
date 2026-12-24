@@ -1,0 +1,2 @@
+fixes:
+  - "A model file with an animation of more than ten minutes no longer freezes the client."
