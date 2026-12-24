@@ -81,7 +81,6 @@ pub(crate) fn ready(
         own_world,
         swimming,
     } = water(reads, writes, entered, free);
-    super::placement::arrive(reads, writes.controls, entered, swimming);
     headroom(reads, writes, entered.client, swimming, now)?;
     let Stance {
         posture,

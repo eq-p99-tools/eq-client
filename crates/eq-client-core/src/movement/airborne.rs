@@ -2,6 +2,67 @@
 use super::{CollisionWorld, LiquidGuard, Support, ladder::Grip};
 use glam::Vec3;
 
+/// Ground at a zone entry. A missing height means the probe did not
+/// reach a floor on that side, or did not have to look there.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ArrivalFloor {
+    /// Support under the feet, including one outside the zone.
+    pub below: Option<f32>,
+    /// The first terrain surface overhead when no lower floor counts.
+    pub above: Option<f32>,
+    /// Why the body takes its ordinary step or rises instead.
+    pub reason: &'static str,
+    rise: Option<f32>,
+}
+
+impl ArrivalFloor {
+    /// Check a zone entry once. Labelled departure `zone-entry-ground`.
+    /// A floor below wins, even if another storey is closer overhead.
+    /// Disregard one below the zone's underworld level: standing there
+    /// would immediately send the player to the safe point. Without a
+    /// known limit every floor counts. Never climb through a ceiling.
+    /// Returns None until the collision world can probe with this body.
+    #[must_use]
+    pub fn find(world: &CollisionWorld, feet: Vec3, underworld: Option<f32>) -> Option<Self> {
+        let mut result = Self::default();
+        let below = world.floor_with_room(feet, 0.0).ok()?;
+        let limit = underworld
+            .filter(|low| low.is_finite())
+            .unwrap_or(f32::NEG_INFINITY);
+        result.below = world.body_support(feet, below);
+        if result.below.is_some_and(|floor| floor >= limit) {
+            result.reason = "floor below in zone";
+            return Some(result);
+        }
+        let up = super::Ray::new(super::Vector::from_array(feet.to_array()), super::Vector::Y);
+        result.above = world
+            .terrain_surface()
+            .and_then(|terrain| terrain.resting_floor(&up, f32::MAX));
+        result.reason = match result.above {
+            None => "no floor above",
+            Some(y) if y <= feet.y || y < limit => "no higher floor in zone",
+            Some(y) if world.ceiling(feet).is_some_and(|lid| lid <= y) => "ceiling in the way",
+            Some(y) => {
+                result.rise = Some(y);
+                "rise to ground"
+            }
+        };
+        Some(result)
+    }
+
+    /// The height the feet should reach, if the entry calls for a rise.
+    #[must_use]
+    pub const fn target(&self) -> Option<f32> {
+        self.rise
+    }
+
+    /// Move the rise into the falling body before input and any unfinished
+    /// part back into the entry afterwards.
+    pub fn exchange(&mut self, body: &mut AirborneController) {
+        std::mem::swap(&mut self.rise, &mut body.arrival);
+    }
+}
+
 /// Explicit local tuning, separate from network motion calibration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VerticalPhysics {
@@ -759,40 +820,10 @@ impl AirborneController {
         end
     }
 
-    /// Check a zone entry once. Labelled departure `zone-entry-ground`.
-    /// A floor below wins, even if another storey is closer overhead.
-    /// Disregard one below the zone's underworld level: standing there
-    /// would immediately send the player to the safe point. Without a
-    /// known limit every floor counts. Never climb through a ceiling.
-    pub fn zone_arrival(&mut self, world: &CollisionWorld, feet: Vec3, underworld: Option<f32>) {
-        let Ok(below) = world.floor_with_room(feet, 0.0) else {
-            return;
-        };
-        let limit = underworld
-            .filter(|low| low.is_finite())
-            .unwrap_or(f32::NEG_INFINITY);
-        if world
-            .body_support(feet, below)
-            .is_some_and(|floor| floor >= limit)
-        {
-            return;
-        }
-        let up = super::Ray::new(super::Vector::from_array(feet.to_array()), super::Vector::Y);
-        let Some(floor) = world
-            .terrain_surface()
-            .and_then(|terrain| terrain.resting_floor(&up, f32::MAX))
-        else {
-            return;
-        };
-        if floor > feet.y && floor >= limit && world.ceiling(feet).is_none_or(|lid| lid > floor) {
-            self.arrival = Some(floor);
-        }
-    }
-
-    /// Swimming or flying takes over the height of the body, even if it
-    /// has reached only part of the way to the ground since zoning.
-    pub fn cancel_arrival(&mut self) {
-        self.arrival = None;
+    /// Whether the body still has a rise to finish from its zone entry.
+    #[must_use]
+    pub const fn arriving(&self) -> bool {
+        self.arrival.is_some()
     }
 
     fn body_floor_at(
