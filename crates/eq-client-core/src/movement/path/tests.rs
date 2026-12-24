@@ -198,6 +198,15 @@ fn a_grid_repair_cannot_walk_through_a_wide_thin_wall() {
         // A capsule that sees only the front may leave through the back.
         let facing = shut.clone().with_low_clearance(1.5);
         assert!(walk_floor(&facing, b, Vec2::new(a.x, a.z), 6.).is_some());
+        for drops in [0., crate::movement::HARMLESS_DROP] {
+            let ask = |from, to| PathSearch::new(from, to, 0.5, 6.).with_drops(drops);
+            assert!(matches!(search(ask(b, a), &facing), PathProgress::Found(_)));
+            assert_eq!(
+                search(ask(a, b), &facing),
+                PathProgress::Failed,
+                "front of the wall at {x}, skew {skew}, drop {drops}"
+            );
+        }
         for (start, goal) in [(a, b), (b, a)] {
             for drops in [0., crate::movement::HARMLESS_DROP] {
                 let ask = || PathSearch::new(start, goal, 0.5, 6.).with_drops(drops);
