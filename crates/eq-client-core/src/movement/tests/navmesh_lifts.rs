@@ -764,3 +764,55 @@ fn a_step_down_off_a_lift_is_no_deeper_than_the_walker_takes() {
     };
     assert_ne!(stands, landing);
 }
+
+#[test]
+fn a_clear_step_back_remains_possible_when_the_body_will_slide_on_board() {
+    let scene = Scene::new();
+    let links = scene.lifts();
+    let ride = links.rides().find(|ride| !ride.from.open).unwrap();
+    let (wait, board) = (ride.wait, ride.board);
+    let ahead = (board - wait).with_y(0.0).normalize();
+    let across = ahead.cross(Vec3::Y);
+    let feet = wait + ahead * 0.86 + across * 0.75;
+    let post = feet.lerp(board, 0.26) + across * 0.35;
+    let mut triangles = zone_triangles();
+    triangles.extend(block(
+        [post.x - 0.15, 0.0, post.z - 0.15],
+        [post.x + 0.15, 10.0, post.z + 0.15],
+    ));
+    let mut world = CollisionWorld::new(triangles).unwrap();
+    let deck = CollisionMesh::new(lift_triangles(DECK, 0.0)).unwrap();
+    world.set_door_obstacles(vec![(ID, Arc::new(deck))]);
+    let body = crate::movement::BodySphere::new(1.78, 3.75, 1.9).unwrap();
+    let sphere = world.clone().with_body_sphere(Some(body));
+    let fits = |from: Vec3, to: Vec3| {
+        sphere
+            .body_segment(from, (to - from).with_y(0.0), HEIGHT)
+            .is_some_and(|at| at.xz().distance(to.xz()) <= 0.5)
+    };
+    assert!(
+        path::walk(&world, feet, board.xz(), HEIGHT).is_none(),
+        "{feet} {board} {post}"
+    );
+    assert!(path::walk(&world, feet, wait.xz(), HEIGHT).is_some());
+    assert!(fits(feet, wait));
+    assert!(path::walk(&world, wait, board.xz(), HEIGHT).is_some());
+    assert!(!fits(wait, board));
+
+    let away = scene.at(TRAVEL);
+    let mut route = scene.route(wait, PLATFORM);
+    route.walks_as(Some(body), Vec::new());
+    let step = |route: &mut Route, world: &CollisionWorld, at| {
+        route.next(world, at, PLATFORM, 4096, Duration::ZERO)
+    };
+    for _ in 0..100 {
+        if step(&mut route, &away, wait) != RouteStep::Searching {
+            break;
+        }
+    }
+    assert_eq!(step(&mut route, &away, feet), RouteStep::Lift(ride.from));
+    assert_eq!(step(&mut route, &world, feet), RouteStep::Toward(wait));
+    assert_eq!(route.stride_end(&world, feet, wait, None), Some(wait));
+    assert_eq!(step(&mut route, &world, wait), RouteStep::Toward(board));
+    assert_eq!(step(&mut route, &world, board), RouteStep::Lift(ride.to()));
+}
