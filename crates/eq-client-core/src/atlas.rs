@@ -564,6 +564,10 @@ mod tests {
                     "to_Erudin_&_Freeport_(boat)",
                 ],
             ),
+            (
+                "butcher",
+                &["to_Timorous_Deep", "to_Timorous_Deep_(Translocator_Gethia)"],
+            ),
             ("everfrost", &["to_The_Plane_of_Knowledge_(Click_Book)"]),
             ("qcat", &["to_South_Qeynos_(Docks)"]),
         ]);
@@ -572,6 +576,7 @@ mod tests {
             ("erudsxing", "qeynos", false),
             ("erudsxing", "erudnext", false),
             ("erudnext", "erudsxing", false),
+            ("butcher", "timorous", false),
             ("everfrost", "poknowledge", false),
             // This note says where the way is, not how to take it.
             ("qcat", "qeynos", true),
