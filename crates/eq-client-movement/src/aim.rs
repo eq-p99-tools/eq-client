@@ -34,8 +34,9 @@ pub(crate) struct Aim {
     /// The heading the session has the player at, or the boat carried
     /// them to.
     pub current_heading: f32,
-    /// Time since the previous stamp, unknown at the first sample.
-    pub since_sent: Option<Duration>,
+    /// The time since the last sample was sent, never less than the time
+    /// since one was accepted.
+    pub since_sent: Duration,
     /// The seconds this sample covers.
     pub span: f32,
     /// The mouse's turn this sample takes.
@@ -115,7 +116,7 @@ pub(crate) fn aim(
 #[derive(Clone, Copy)]
 struct Turned {
     current_heading: f32,
-    since_sent: Option<Duration>,
+    since_sent: Duration,
     span: f32,
     mouse_step: f32,
     mouse_snapshot: Option<f32>,
@@ -159,15 +160,16 @@ fn turn(writes: &mut InputWrites, settled: &Ready, placed: &Placed, elapsed: Dur
     // the last one, its round trip included, and never more than the time
     // between the two stamps; a fresh start covers at most a tenth of a
     // second.
-    let since_sent = controls
-        .sample
-        .last_sent
-        .map(|sent| now.saturating_duration_since(sent).max(elapsed));
-    let span = controls.span(since_sent.unwrap_or(elapsed));
+    let since_sent = controls.sample.last_sent.map_or(elapsed, |sent| {
+        now.saturating_duration_since(sent).max(elapsed)
+    });
     let span = if swimming {
-        controls.water.swim_owner.span(now, span)
+        controls
+            .water
+            .swim_owner
+            .span(now, controls.span(since_sent))
     } else {
-        span
+        controls.span(since_sent)
     };
     let mouse_limit = MOUSE_WIRE_RATE * span;
     let mouse_step = controls.turn.mouse_turn.clamp(-mouse_limit, mouse_limit);

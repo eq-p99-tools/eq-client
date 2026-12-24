@@ -127,7 +127,7 @@ pub(crate) fn propose(
             controls.test.melee.proposals += 1;
         }
         trace!(target: "eq_client_render::motion::melee", sample_seconds = span,
-            elapsed_since_send = since_sent.map(|span| span.as_secs_f64()), granted_run_speed = ?controls.granted.speed,
+            elapsed_since_send = since_sent.as_secs_f64(), granted_run_speed = ?controls.granted.speed,
             selected_speed = speed, requested_horizontal = delta.with_y(0.0).length(),
             resolved_horizontal = (position - origin).with_y(0.0).length(), "Melee positioning proposal");
     }
