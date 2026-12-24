@@ -47,8 +47,8 @@ pub fn speaks_titanium(protocol: eq_network::client::ServerProtocol) -> bool {
 /// The official client the installation in `directory` holds, for a run at
 /// the login screen: the one its own files mark ([`InstalledClient::detect`]),
 /// else that of the presets naming it, the launch's own first. One neither
-/// marks is taken to be Titanium's, as an offline run takes any, so a preset of the other client never logs in
-/// on it until the preset names its own.
+/// marks is taken to be Titanium's, as an offline run takes any, so a preset
+/// of the other client never logs in on it until the preset names its own.
 pub fn client_at(presets: &Presets, launch: usize, directory: &Path) -> InstalledClient {
     if let Detected::Clear(client) = InstalledClient::detect(directory) {
         return client;

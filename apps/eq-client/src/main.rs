@@ -1280,8 +1280,8 @@ fn viewer_config(
 /// launch's preset at once, so its run holds that preset's, as before
 /// presets; at the login screen, it is the one the presets name there (see
 /// [`logins::client_at`]). Offline, none: the installation is read as
-/// Titanium's. Checked against the
-/// installation's own files first ([`check_installation`]).
+/// Titanium's. Checked against the installation's own files first
+/// ([`check_installation`]).
 fn run_client(
     presets: &presets::Presets,
     launch: usize,
