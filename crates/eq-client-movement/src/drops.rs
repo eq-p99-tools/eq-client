@@ -94,12 +94,7 @@ impl Course<'_> {
     /// them further along: on a floor that goes on down, or past an edge, and
     /// falls on from there.
     fn may_hurt(&self, flight: &Flight, (at, landing): (Vec3, Landing)) -> bool {
-        let [one, other] = flight.drift;
-        let further = if one.length_squared() > other.length_squared() {
-            2.0 * one
-        } else {
-            2.0 * other
-        };
+        let further = 2.0 * flight.drift;
         let near = MAX_GROUNDED_STEP + 2.0 * further.length();
         let deep = |at: Vec3, landing: Landing| {
             let floor = self.collision.ground(at + further, near, near)?;
@@ -140,9 +135,8 @@ enum End {
 struct Flight {
     /// The body before the last slice.
     aloft: AirborneController,
-    /// How far the last two took it along. The one that comes near the floor
-    /// stands still, for want of keys, and one at a wall too.
-    drift: [Vec3; 2],
+    /// Horizontal travel in the last airborne slice before landing.
+    drift: Vec3,
     /// Whether something held it up on the way, as the brink does that it rolls
     /// over.
     brushed: bool,
@@ -151,7 +145,7 @@ struct Flight {
 impl Flight {
     /// Takes in a slice that `moved` the body.
     fn take(&mut self, moved: Vec3) {
-        self.drift = [self.drift[1], moved.with_y(0.0)];
+        self.drift = moved.with_y(0.0);
         self.brushed |= moved.y > self.aloft.velocity() * SLICE + 0.05;
     }
 }
@@ -213,7 +207,7 @@ fn forecast(
     let mut before = None;
     let mut flight = Flight {
         aloft,
-        drift: [(next - feet).with_y(0.0) * (SLICE / seconds); 2],
+        drift: (next - feet).with_y(0.0) * (SLICE / seconds),
         brushed: false,
     };
     // The first landing is not the end where the body goes on from it, as one

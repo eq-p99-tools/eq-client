@@ -274,13 +274,7 @@ fn follow(route: &mut Route, world: &CollisionWorld, mut feet: Vec3, goal: Vec3)
     panic!("route did not finish");
 }
 
-/// Follows a route that drops off a ledge as the online walker does:
-/// samples of `stride` toward the next waypoint, each stepped by the
-/// airborne controller in five 50 ms slices, telling the route whether
-/// it falls when `told`. Returns the feet at the end and how many samples
-/// between leaving the edge and landing turned back on the one before.
-fn follow_falling(planner: usize, start: Vec3, stride: f32, told: bool) -> (Vec3, usize) {
-    use crate::movement::{AirborneController, MotionStep, PROVISIONAL_PHYSICS};
+fn falling_ledge() -> CollisionWorld {
     // An upper floor at y = 0 for z < 0, a lower one at y = -5 beyond it,
     // and the ledge's face between them.
     let mut triangles = quad(
@@ -302,7 +296,17 @@ fn follow_falling(planner: usize, start: Vec3, stride: f32, told: bool) -> (Vec3
         [30.0, 0.0, 0.0],
         [-30.0, 0.0, 0.0],
     ));
-    let world = CollisionWorld::new(triangles).unwrap();
+    CollisionWorld::new(triangles).unwrap()
+}
+
+/// Follows a route that drops off a ledge as the online walker does:
+/// samples of `stride` toward the next waypoint, each stepped by the
+/// airborne controller in five 50 ms slices, telling the route whether
+/// it falls when `told`. Returns the feet at the end and how many samples
+/// between leaving the edge and landing turned back on the one before.
+fn follow_falling(planner: usize, start: Vec3, stride: f32, told: bool) -> (Vec3, usize) {
+    use crate::movement::{AirborneController, MotionStep, PROVISIONAL_PHYSICS};
+    let world = falling_ledge();
     let goal = Vec3::new(0.0, -5.0, 20.0);
     let mut feet = start;
     let mut route = planners(&world)[planner]
@@ -1559,6 +1563,44 @@ fn a_follower_climbs_to_a_raised_floor_by_its_ramp_or_stops_at_the_ledge() {
         assert!(
             end.y.abs() < 0.01 && end.z < 0.0 && end.z > -2.0 - FINAL_REACH - 0.1,
             "{planner:?}: {end:?}"
+        );
+    }
+}
+
+#[test]
+fn a_walker_can_shun_the_landing_passed_while_still_above_it() {
+    let world = falling_ledge();
+    let feet = Vec3::new(0.0, 0.0, -0.5);
+    let landing = Vec3::new(0.0, -5.0, 1.5);
+    let goal = Vec3::new(0.0, -5.0, 20.0);
+    for falling in [false, true] {
+        let mut route = Route::new(feet, goal, 3.0, 6.0).with_ledges(Ledges::off(22.0));
+        route.waypoints = [landing, goal].into();
+        route.crossings = [None, None].into();
+        // In the air, horizontal reach alone advances past the landing.
+        route.advance_waypoints(&world, feet, falling);
+        assert_eq!(route.waypoints.len(), if falling { 1 } else { 2 });
+        assert!(route.shun_ledge());
+        assert!((route.ledges.down - (5.0 - MAX_GROUNDED_STEP)).abs() < f32::EPSILON);
+    }
+}
+
+#[test]
+fn a_walker_below_the_brink_passes_it_only_with_a_way_to_its_foot() {
+    let world = falling_ledge();
+    let feet = Vec3::new(0.0, -5.0, 5.0);
+    let brink = Vec3::new(0.0, 0.0, -0.5);
+    // Heading along the lower floor works. A point across the gap beyond
+    // the other end of that floor must not let the walker skip the brink.
+    for (distance, passes) in [(20.0, true), (40.0, false)] {
+        let foot = Vec3::new(0.0, -5.0, distance);
+        let mut route = Route::new(feet, foot, 3.0, 6.0);
+        route.waypoints = [brink, foot].into();
+        route.crossings = [None, None].into();
+        route.advance_waypoints(&world, feet, false);
+        assert_eq!(
+            route.waypoints.front(),
+            Some(if passes { &foot } else { &brink })
         );
     }
 }

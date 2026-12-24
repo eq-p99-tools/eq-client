@@ -124,6 +124,14 @@ fn no_walk_without_leave_is_hurt_on_a_hillside() {
 }
 
 #[test]
+fn brushing_the_brink_above_a_slope_must_not_cost_a_walker_health() {
+    // The brink can hold the body up for part of a slice. The landing
+    // must be safe on the lower slope and the walker must get there.
+    let end = walk(limit() - 1.0, [0.0, 0.3], false, (44.0, 23));
+    assert!(end.is_ok(), "{end:?}");
+}
+
+#[test]
 fn a_ledge_that_turns_out_too_deep_is_left_for_another_way() {
     for (ramp, arrives) in [(false, false), (true, true)] {
         let end = walk(limit() - 0.5, [0.3; 2], ramp, (29.6, 17));
