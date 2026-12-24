@@ -6,9 +6,10 @@
 //! from the snapshot the window keeps ([`DisplaySnapshot`]), so nothing here
 //! calls the windowing or graphics libraries. The record is meant to look
 //! like a standard Windows client's on every platform (Adam, 2026-10-31),
-//! and names Windows 11 as the system (Adam, 2026-12-24): fields that describe the official program rather than the machine are
-//! sent as the official client sent them, each labelled below, and the
-//! fields Linux cannot give the Windows way are marked TODO.
+//! and names Windows 11 as the system (Adam, 2026-12-24): fields that
+//! describe the official program rather than the machine are sent as the
+//! official client sent them, each labelled below, and the fields Linux
+//! cannot give the Windows way are marked TODO.
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{
     Machine, SysInfo, WindowsVersion,

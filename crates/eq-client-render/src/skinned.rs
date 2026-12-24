@@ -197,6 +197,10 @@ pub(crate) enum Shows {
     LinesFill(u32),
     /// A gauge's text.
     GaugeText(u32),
+    /// A name with a separate leader mark in the gauge's left inset.
+    InsetName(u32),
+    /// The asterisk beside an inset name.
+    LeaderMark(u32),
     /// A label's text.
     Label(u32),
     /// The custom skin's reported experience percentage.
@@ -608,8 +612,7 @@ pub(crate) fn apply(
         let form = owner
             .skin
             .form(online.as_deref().map(crate::online::OnlineState::world));
-        let default_again =
-            state.takes_default_again(*id, [viewport.screen, viewport.size(*id)], &node);
+        let default_again = state.takes_default_again(*id, [viewport.screen, viewport.size(*id)]);
         if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places)
             && mode.and_then(|mode| mode.0) == form
         {
@@ -2175,8 +2178,9 @@ fn gauge_layer(
         let ink = gauge.text_color.map_or(theme::INK_BRIGHT, rgb);
         let (x, y) = gauge.text_offset;
         if kind != 6 {
+            let text = gauge_name_binding(parent, gauge, kind, ink);
             parent.spawn((
-                Shows::GaugeText(kind),
+                text,
                 theme::text("", Size::Small, ink),
                 at(x, y, gauge.area.width, 12.0),
                 TextLayout::new(Justify::Left, LineBreak::NoWrap),
@@ -2195,6 +2199,37 @@ fn gauge_layer(
                 ),
             );
         }
+    }
+}
+
+/// Use the inset only when a separate mark fits wholly inside the gauge and
+/// the window, whose client area starts at zero: a gauge may start left of it.
+/// Keep the inline mark for clipped rows (Velious has function key labels
+/// there) and never pull parked text back into view.
+fn gauge_name_binding(
+    parent: &mut ChildSpawnerCommands,
+    gauge: &Gauge,
+    kind: u32,
+    ink: Color,
+) -> Shows {
+    const MARK: f32 = 8.0;
+    let (x, y) = gauge.text_offset;
+    if matches!(kind, 1 | 11..=15)
+        && (MARK..gauge.area.width).contains(&x)
+        && gauge.area.x + x >= MARK
+        && y >= 0.0
+        && y + 12.0 <= gauge.area.height
+    {
+        parent.spawn((
+            Shows::LeaderMark(kind),
+            theme::text("", Size::Small, ink),
+            at(x - MARK, y, MARK, 12.0),
+            TextLayout::new(Justify::Center, LineBreak::NoWrap),
+            bevy::ui::FocusPolicy::Pass,
+        ));
+        Shows::InsetName(kind)
+    } else {
+        Shows::GaugeText(kind)
     }
 }
 
