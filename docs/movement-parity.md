@@ -427,6 +427,18 @@ room: in Permafrost the nearest landing has room for the short alone. A walk
 that stalls is planned again for the walker's own body, which may be wider than
 the one the map was built for.
 
+## Ledges on automatic walks
+
+**Ours**; the original walks nowhere by itself. A zone's map holds every drop up
+to 31 units deep, a little more than a character who carries nothing takes unhurt
+by Titanium's own rule of landing speed, load and skill. Each walk then takes only
+those that do the player no harm with what they carry just then: about 30 units
+for one who carries nothing, less for a heavier one. One whose load isn't known
+takes only what hurts nobody. A script that allows damaging drops takes them all.
+
+A step round an open door's leaf is planned for the player's own body, which may
+be wider than the one other ways are looked for with.
+
 ## Gaps on automatic walks
 
 **Ours**; the original walks nowhere by itself. A walk jumps a gap only where
@@ -441,7 +453,9 @@ body has room beside walls.
 What a miss may cost decides which gaps count. By default a fall from the
 highest point of the jump to the floor of the gap may cost at most a tenth of the
 health the player has just then, by Titanium's falling damage with their load and
-skill, and a way has to lead out of the gap on foot, back or to the far side.
+skill, and a way has to lead out of the gap on foot, back or to the far side. The
+far side itself may lie no deeper under that highest point than a drop off a
+ledge may be.
 Water breaks a fall of any depth. A script that allows damaging drops
 (`with_drops(True)`) takes a gap of any depth, with or without a way out. Nobody
 jumps over lava, or where a miss would find no floor.

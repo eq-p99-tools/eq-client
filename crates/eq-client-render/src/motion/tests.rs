@@ -3871,7 +3871,7 @@ fn hold_drop(
 #[test]
 fn a_heavy_load_makes_a_drop_no_walk_takes_of_one_that_hurts() {
     use eq_client_core::inventory::InventoryUpdate;
-    use eq_client_core::movement::{HARMLESS_DROP, MotionStep};
+    use eq_client_core::movement::{DEEPEST_DROP, MotionStep};
     let client = InstalledClient::Titanium;
     let mut online = online::OnlineState::new(true);
     online::testing::admit(&mut online, 11, online::testing::player(7));
@@ -3904,7 +3904,8 @@ fn a_heavy_load_makes_a_drop_no_walk_takes_of_one_that_hurts() {
             assert_eq!(cost.damage, 0, "{tenths} {limit} {part}: {landing:?}");
         }
     }
-    assert!((limits[0] - HARMLESS_DROP).abs() < f32::EPSILON);
+    // The map holds every drop that hurts somebody no more than this.
+    assert!((30.0..DEEPEST_DROP).contains(&limits[0]), "{limits:?}");
     assert!(limits[1] < limits[0] && limits[2] < limits[1], "{limits:?}");
     // By a lift in the Greater Faydark is a ledge 9.2 high, with a ramp round
     // the corner.
