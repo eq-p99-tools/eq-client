@@ -1,0 +1,2 @@
+fixes:
+  - "A skin whose window lists itself many times no longer freezes the client."

@@ -974,6 +974,24 @@ fn the_stml_default_does_not_change_other_widget_classes() {
     assert_eq!(button.text_color, None);
 }
 
+/// How many pieces these are, with all that is nested in them.
+fn count(pieces: &[(String, Element)]) -> usize {
+    let nested = |element: &Element| match element {
+        Element::View(view) => count(&view.pieces),
+        _ => 0,
+    };
+    pieces.iter().map(|(_, element)| 1 + nested(element)).sum()
+}
+
+#[test]
+fn a_window_that_lists_itself_has_an_end() {
+    let itself = "<Pieces>Loop</Pieces>".repeat(12);
+    let text = format!("<XML><Screen item=\"Loop\">{itself}</Screen></XML>");
+    let library = Library::parse("<XML/>", "<XML/>").unwrap();
+    let screen = library.screen(&text, "Loop").unwrap();
+    assert!(count(&screen.pieces) <= 10_000);
+}
+
 #[test]
 fn pages_hold_slots_and_windows_within_windows() {
     let library = Library::parse(ANIMATIONS, TEMPLATES).unwrap();
