@@ -237,3 +237,76 @@ fn a_push_goes_on_past_a_ladder_whose_way_up_is_shut() {
     let past = end(Vec3::new(0.4, 0.0, 0.2));
     assert!(past.z > 0.15 && past.y < 0.01, "{past}");
 }
+
+/// The lower floor is solid throughout, but the map missed a strip of it.
+/// The grid can get past that strip and the map knows how to climb from there.
+fn divided_floor() -> (CollisionWorld, Arc<NavMesh>) {
+    let (ground, ladder) = floors(18.0);
+    let world = CollisionWorld::new(ground.clone())
+        .unwrap()
+        .with_ladders([ladder]);
+    let strip = |left, right| {
+        quad(
+            Vec3::new(left, 0., -20.),
+            Vec3::new(left, 0., 20.),
+            Vec3::new(right, 0., 20.),
+            Vec3::new(right, 0., -20.),
+        )
+    };
+    let mut known = ground[2..].to_vec();
+    known.extend(strip(-40., -16.));
+    known.extend(strip(-8., 40.));
+    let settings = Settings::walker(6.);
+    let (mesh, _) =
+        NavMesh::build_in(&known, Some(&world), &settings, 2, &AtomicBool::new(false)).unwrap();
+    (world, Arc::new(mesh))
+}
+
+fn toward_ladder(world: &CollisionWorld, mut route: Route) -> (Vec3, Route) {
+    let mut feet = START;
+    for frame in 0..1000 {
+        let now = Duration::from_millis(16) * frame;
+        match route.next(world, feet, GOAL, 4096, now) {
+            RouteStep::Searching => (),
+            RouteStep::Toward(next) if next.y < 1. => {
+                feet += (next - feet).with_y(0.).clamp_length_max(0.4)
+            }
+            RouteStep::Toward(_) | RouteStep::Arrived | RouteStep::Unreachable => {
+                return (feet, route);
+            }
+            step => panic!("{step:?} at {feet}"),
+        }
+    }
+    panic!("did not settle at {feet}");
+}
+
+#[test]
+fn one_walk_can_climb_after_the_grid_brings_it_back_onto_the_map() {
+    let (world, mesh) = divided_floor();
+    let planner = || Box::new(MeshNavigator::new(Arc::clone(&mesh)));
+    let ledges = Ledges {
+        ladders: true,
+        ..Ledges::default()
+    };
+    let polygon = |p| mesh.locate(p).unwrap().0;
+    assert!(!mesh.reaches(polygon(START), polygon(GOAL), ledges));
+
+    // No ladder permission. The walk still ends short, on the far side
+    // of the missing strip, where a climber could find a way up.
+    let route = || Route::new(START, GOAL, 1., 6.).with_navigator(planner());
+    let (at, blocked) = toward_ladder(&world, route());
+    assert!(blocked.partial(), "{at}");
+    assert!(mesh.reaches(polygon(at), polygon(GOAL), ledges), "{at}");
+    let mut fresh = Route::new(at, GOAL, 1., 6.)
+        .with_navigator(planner())
+        .with_ledges(ledges);
+    assert!(matches!(
+        fresh.next(&world, at, GOAL, 4096, Duration::ZERO),
+        RouteStep::Toward(_)
+    ));
+    assert!(!fresh.partial() && fresh.points_ahead().any(|p| p.y > 17.));
+
+    let (feet, through) = toward_ladder(&world, route().with_ledges(ledges));
+    assert!(!through.partial(), "the walk still ended short at {feet}");
+    assert!(through.points_ahead().any(|p| p.y > 17.));
+}
