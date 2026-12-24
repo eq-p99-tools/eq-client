@@ -426,6 +426,9 @@ pub struct Route {
     /// How far off or up a ledge the route may go; see
     /// [`SearchRequest::ledges`].
     ledges: Ledges,
+    /// The walker was held back from a ledge, and the way is searched afresh
+    /// from where they stand; see [`Route::shun_ledge`].
+    shuns: bool,
     /// How far the route may go with the head under water; see
     /// [`SearchRequest::swims`].
     swims: Option<f32>,
@@ -476,6 +479,7 @@ impl Route {
             leaf_exit: None,
             navigator: Box::new(GridNavigator),
             ledges: Ledges::default(),
+            shuns: false,
             swims: None,
             ducks: None,
             swum: None,
@@ -791,6 +795,42 @@ impl Route {
         }
     }
 
+    /// The ledge ahead was as deep as the walker takes, but where they come down
+    /// off it lies deeper, on ground that slopes: the route takes none as deep
+    /// from now on, and searches again. Each time it goes less deep, so this
+    /// spends none of a stall's one replan. False where no ledge is ahead that
+    /// another search would leave out.
+    pub fn shun_ledge(&mut self) -> bool {
+        let Some((_, feet)) = self.path else {
+            return false;
+        };
+        let near = |at: &Vec3| flat(*at - feet) <= DETOUR_REJOIN;
+        let mut from = feet;
+        let mut depth = 0.0;
+        for &to in &self.waypoints {
+            let (leg, down) = (from, from.y - to.y);
+            from = to;
+            // Steeper than any floor they walk on; the grid takes a wall that
+            // leans in several such steps.
+            if down > flat(to - leg).max(MAX_GROUNDED_STEP) && (depth > 0.0 || near(&leg)) {
+                depth += down;
+            } else if depth > 0.0 {
+                break;
+            }
+        }
+        // A search that went down deeper than it may would do so again.
+        if depth == 0.0 || depth > self.ledges.down + MAX_GROUNDED_STEP {
+            return false;
+        }
+        // They may have stood a little over the brink.
+        let less = depth.min(self.ledges.down) - MAX_GROUNDED_STEP;
+        self.shuns = less > MAX_GROUNDED_STEP;
+        if self.shuns {
+            self.ledges.down = less;
+        }
+        self.shuns
+    }
+
     /// Takes the fresh search with `left` to go; false when it was already spent
     /// and they got no farther since.
     fn spend_replan(&mut self, left: f32) -> bool {
@@ -1019,6 +1059,9 @@ impl Route {
         self.last_call = Some(now);
         if self.replan == Replan::Stalled {
             return RouteStep::Stalled;
+        }
+        if std::mem::take(&mut self.shuns) {
+            self.replan(feet, goal);
         }
         let refused_world = self.with_refused(world);
         let world = refused_world.as_ref().unwrap_or(world);

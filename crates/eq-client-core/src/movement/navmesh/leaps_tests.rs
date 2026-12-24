@@ -225,7 +225,7 @@ fn a_jump_down_may_hurt_no_more_than_a_drop_from_its_top_does() {
     let rise = careful.unwrap().rise();
     assert!(rise > 4.0, "{rise}");
     // By how much the far floor lies less deep than a drop may be.
-    for (less, takes_care) in [(1.0, false), (rise - 0.5, false), (rise + 0.5, true)] {
+    for (less, takes_care) in [(1.0, false), (rise + 0.5, false), (rise + 1.5, true)] {
         let low = less - HARMLESS_DROP;
         let ground = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, low)]);
         let ground = [ground, steps(false)].concat();

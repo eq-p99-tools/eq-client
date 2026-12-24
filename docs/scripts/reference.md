@@ -242,7 +242,8 @@ Key names are case-insensitive. Combine them with `+`, such as `alt+1`. Supporte
 - `with_drops(True)` / `with_drops(False)`: allow or refuse known damaging
   descents for this run, and jumps over gaps of any depth. With `False` a walk
   steps down only as far as does no harm with what the player carries, about 30
-  units for one who carries nothing and less with a load, and a missed
+  units for one who carries nothing and less with a load; where the ground slopes
+  and a ledge turns out deeper than that, it looks for another way. A missed
   jump may still cost up to a tenth of the player's present health. The default
   is `False`, restored on stop or replacement.
   Unknown landings or damage still refuse, and normal collision and session

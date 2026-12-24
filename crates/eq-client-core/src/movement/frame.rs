@@ -1659,32 +1659,29 @@ pub struct ScriptDropFacts {
     pub placement_blocked: bool,
     /// The sample moves the body along the ground.
     pub moves: bool,
-    /// The installed physics steer a body in the air.
-    pub steers_in_air: bool,
 }
 
 /// Why a running script's step is refused for the drop it would take, or
-/// None where it goes ahead. Only a step that moves a body the script can
-/// still steer is forecast: one on the ground, or in the air where the
-/// physics steer there. `policy` is the script's own, whether it allows a
-/// costly drop, and None when no script moves the player; `forecast` takes
-/// it and is run only for such a step.
+/// None where it goes ahead. `policy` is the script's own, whether it allows
+/// a costly drop, and None when no script moves the player. `forecast` takes
+/// it, and whether the step goes or the body is let go of instead. A body in
+/// the air is forecast too, since one that runs down a slope is off the ground
+/// at every sample's end; but a fall that comes whatever the keys do is no
+/// reason to hold its step back.
 #[must_use]
 pub fn script_drop_refusal<Reason>(
     facts: ScriptDropFacts,
     body: Option<&AirborneController>,
     policy: Option<bool>,
-    forecast: impl FnOnce(bool) -> Result<(), Reason>,
+    forecast: impl Fn(bool, bool) -> Result<(), Reason>,
 ) -> Option<Reason> {
-    if facts.flying
-        || facts.swimming
-        || facts.placement_blocked
-        || !facts.moves
-        || !body.is_none_or(|body| body.peak().is_none() || facts.steers_in_air)
-    {
+    if facts.flying || facts.swimming || facts.placement_blocked || !facts.moves {
         return None;
     }
-    forecast(policy?).err()
+    let allowed = policy?;
+    let refusal = forecast(allowed, true).err()?;
+    let falls = body.is_some_and(|body| body.peak().is_some());
+    (!falls || forecast(allowed, false).is_ok()).then_some(refusal)
 }
 
 #[cfg(test)]

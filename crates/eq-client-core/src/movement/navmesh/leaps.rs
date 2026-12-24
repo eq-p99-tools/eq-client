@@ -78,7 +78,14 @@ pub(super) fn links(
 /// How far under the brink the far side may lie: they come down there from the
 /// height of the jump, and that may hurt no more than a drop off a ledge does.
 fn deepest(ledges: Ledges, leap: &Leap) -> f32 {
-    let fall = if leap.wants_out() { leap.rise() } else { 0.0 };
+    /// How much sooner such a fall hurts than one off a ledge as deep: at its
+    /// top the body still rises a little, so the fall runs a step behind.
+    const BEHIND: f32 = 1.0;
+    let fall = if leap.wants_out() {
+        leap.rise() + BEHIND
+    } else {
+        0.0
+    };
     // A step down is no ledge.
     (ledges.down - fall).max(MAX_GROUNDED_STEP)
 }
