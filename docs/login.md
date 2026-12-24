@@ -184,13 +184,17 @@ previous session.
 
 ## Machine information
 
-The P99 session policy sends the installed-client-style weekly machine report
-before world entry: processor, display adapter, memory and screen dimensions
-as this computer has them, and Windows 11 as the system on every platform.
-Memory is capped at 1,024 MB physical and 2,048 MB virtual, as in the installed
-client's own report. Windows 11 goes out as version 10.0; the report has no
-build number, so it reads the same as Windows 10.
-Its last-send date is kept in this client's own `eqclient.ini`; installation
-configuration is only read. Other server policies do not request this report in
-the locked networking revision. Some non-Windows field mappings remain
-provisional; native Windows and other platforms are not equivalent evidence.
+Before world entry, P99 sessions send a weekly machine report. It includes
+the processor name, graphics card description, the game window's last nonzero
+size in physical pixels and the desktop mode of the monitor holding the window.
+
+All platforms use the Windows 11 compatibility profile. The version field
+contains 6.2, the answer Windows 11 gave a 32-bit test program built with
+Titanium's manifest settings. The report limits physical memory to 2,048 MiB
+and gives the program a 2,048 MiB virtual address space. Its texture memory
+estimate comes from two matching Direct3D 9 measurements on Windows 11.
+
+The client saves the last report date in its own `eqclient.ini` and leaves
+the installation's configuration unchanged. Other server policies do
+not request this report in the locked networking revision. Some field
+mappings on other platforms remain provisional.
