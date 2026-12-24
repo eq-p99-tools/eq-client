@@ -192,6 +192,7 @@ fn shore(
     let middle = mesh.polygon_point(polygon)?;
     let along = outline.b - outline.a;
     let side = Vec3::new(-along.z, 0.0, along.x).normalize_or_zero();
+    let beside = along.with_y(0.0).normalize_or_zero();
     let out = if side.dot(at - middle) < 0.0 {
         -side
     } else {
@@ -212,10 +213,12 @@ fn shore(
         let rim = stand.y - (level + FLOAT + origin);
         // The hop is made at the bank, where the program looks for dry ground.
         let hops = rim <= HOP && world.hop_ground((at + out * PAST[0]).with_y(level), origin, -out);
-        // Something beside the way out, or over it, holds a wide body off.
+        // Something beside the way out, or over it, holds a wide body off as it
+        // comes up at the bank.
         let held = |aside: f32| {
-            let wide = (at + out * WIDE + side * aside).with_y(level);
-            !clear(world, height, afloat, wide)
+            let wide = (at + out * WIDE + beside * aside).with_y(level);
+            let risen = wide.with_y(stand.y + LIFTED);
+            !clear(world, height, afloat, wide) || !clear(world, height, wide, risen)
         };
         let tight = hops && [-ASIDE, 0.0, ASIDE].into_iter().any(held);
         let shore = Shore {

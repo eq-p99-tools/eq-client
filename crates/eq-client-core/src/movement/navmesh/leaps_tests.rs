@@ -273,7 +273,7 @@ impl Walk {
     }
 
     /// Goes from place to place up to where it jumps: there, and where to.
-    fn to_the_brink(&mut self) -> (Vec3, Vec3) {
+    fn walk_to_the_brink(&mut self) -> (Vec3, Vec3) {
         let mut feet = Vec3::new(-20.0, 0.0, 0.0);
         loop {
             let step = self.at(feet, false);
@@ -305,7 +305,7 @@ impl Walk {
 fn one_carried_far_past_the_landing_goes_on_from_there() {
     let ground = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]);
     let mut walk = Walk::new(&ground, jump());
-    let (_, over) = walk.to_the_brink();
+    let (_, over) = walk.walk_to_the_brink();
     // One sample from in the air to farther beyond it than counts as there.
     walk.at(over + Vec3::new(-1.0, 1.0, 0.0), true);
     assert_eq!(walk.route.leaps(), Some(over));
@@ -323,7 +323,7 @@ fn who_missed_a_jump_climbs_out_and_tries_again() {
     // Who never left the brink plans on without the jump, and gets no farther.
     for (fell, again) in [(true, true), (false, false)] {
         let mut walk = Walk::new(&ground, jump());
-        let (brink, over) = walk.to_the_brink();
+        let (brink, over) = walk.walk_to_the_brink();
         let feet = if fell {
             Vec3::new(4.0, PIT, over.z)
         } else {

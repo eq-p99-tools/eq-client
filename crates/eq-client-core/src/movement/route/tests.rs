@@ -752,6 +752,46 @@ fn a_walker_goes_into_the_water_from_a_corner_with_none_straight_ahead() {
     }
 }
 
+/// The quay of [`quay`] with a face down into deep water.
+fn deep_quay() -> CollisionWorld {
+    let ground = [
+        [[-20., 0., -20.], [-20., 0., 0.], [20., 0., 0.]],
+        [[-20., 0., -20.], [20., 0., 0.], [20., 0., -20.]],
+        [[-20., 0., 0.], [-20., -30., 0.], [20., -30., 0.]],
+        [[-20., 0., 0.], [20., -30., 0.], [20., 0., 0.]],
+    ];
+    let pool = (
+        Vec3::new(-20., -30., 0.),
+        Vec3::new(20., -2., 60.),
+        crate::movement::Liquid::Water,
+    );
+    CollisionWorld::new(ground)
+        .unwrap()
+        .with_liquids(crate::movement::liquids::Boxes(vec![pool]))
+}
+
+#[test]
+fn one_whose_run_took_them_into_the_water_does_not_come_up_for_where_to_get_in() {
+    let swim = Some(Passage::Swim);
+    let (over, below) = (Vec3::new(0., 0., 3.), Vec3::new(0., -9., 3.));
+    let far = Vec3::new(0., -9., 40.);
+    let mut route = planned(far, &[(over, swim), (below, swim), (far, swim)]);
+    route.advance_waypoints(&deep_quay(), Vec3::new(0., -7., 18.), false);
+    assert_eq!(route.waypoints.front(), Some(&far));
+}
+
+#[test]
+fn a_wide_swimmer_held_off_a_bank_is_there() {
+    let swim = Some(Passage::Swim);
+    let (float, bank) = (Vec3::new(0., -6., 1.5), Vec3::new(0., 0., -0.75));
+    let inland = Vec3::new(0., 0., -15.);
+    for (away, front) in [(3.8, bank), (6.0, float)] {
+        let mut route = planned(inland, &[(float, swim), (bank, swim), (inland, None)]);
+        route.advance_waypoints(&deep_quay(), Vec3::new(0., -6., away), false);
+        assert_eq!(route.waypoints.front(), Some(&front), "{away}");
+    }
+}
+
 #[test]
 fn newly_streamed_door_geometry_preserves_a_refusal_and_does_not_reset_for_hinges() {
     let (mut world, leaf) = doorway(false);
@@ -1563,6 +1603,20 @@ fn a_follower_that_stops_moving_searches_again_once_then_stalls() {
             .filter(|step| **step == RouteStep::Searching)
             .count();
         assert_eq!(searches, 1);
+    }
+}
+
+#[test]
+fn a_long_way_has_a_fresh_search_for_a_trouble_farther_on() {
+    let world = open_field();
+    let goal = Vec3::X * 28.0;
+    // Held up for four seconds at one place, and then at another.
+    for (on, ends) in [(52.0, false), (20.0, true)] {
+        let mut route = Route::new(-goal, goal, 2.0, 6.0);
+        let steps = ticks(&mut route, &world, goal, 80, |tick| {
+            Vec3::X * if tick < 40 { -28.0 } else { on - 28.0 }
+        });
+        assert_eq!(steps.contains(&RouteStep::Stalled), ends, "{on}");
     }
 }
 
