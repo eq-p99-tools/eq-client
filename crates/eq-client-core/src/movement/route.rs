@@ -1262,6 +1262,16 @@ impl Route {
         if self.unreachable {
             return RouteStep::Unreachable;
         }
+        self.follow_waypoints(world, (feet, falling), goal)
+    }
+
+    /// With the path chosen, check the next crossing against the current scene.
+    fn follow_waypoints(
+        &mut self,
+        world: &CollisionWorld,
+        (feet, falling): (Vec3, bool),
+        goal: Vec3,
+    ) -> RouteStep {
         self.advance_waypoints(world, feet, falling);
         if let Some(beside) = self.way_off(world, feet, falling) {
             return RouteStep::Toward(beside);
