@@ -280,7 +280,10 @@ Display → Advanced uses the installed skin's layout. Actor Clip Plane hides di
 General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
 The frame cap starts from the installed `eqclient.ini` `MaxFPS`, or 60 if absent;
 `--max-fps` overrides it, and the character's saved Options choice takes priority.
-Zero leaves pacing to vsync. `--camera-distance` sets the initial distance;
+Zero leaves pacing to vsync. `--camera-distance` sets the initial distance,
+25 at a login and 120 in the offline viewer by default. The distance and tilt
+you choose in the world stay until you close the client, also when you log in
+again;
 `--entity-distance` optionally limits model loading in EQ units.
 
 `--ui-skin <name>` selects a skin under the installation's `uifiles`, otherwise
@@ -491,8 +494,10 @@ Right-click the slider to return to 100%, or type `/uiscale 150` (any 5% step
 from 50 to 200) or `/uiscale` alone for 100% when the slider is hard to reach.
 When you resize the game or change scale, untouched windows use the skin's
 defaults for the new size, just as if you had opened them there. This also
-applies when a character loads a different scale. **Options** keeps its
-position while you adjust the scale. Saved positions and positions you set
+applies when a character loads a different scale. They make room for each
+other as they do at a login, and not for a window you opened for a while,
+such as **Options** or a bag. **Options** keeps its position while you adjust
+the scale. Saved positions and positions you set
 by dragging or scripting stay yours. If a window has to move to fit, it
 returns to its chosen position when there is room again.
 
@@ -776,6 +781,13 @@ described in [Controls](controls.md#keyboard).
   are separate. The displayed rank and balance update from the server's reply.
 
 All three Fast Purchase options start off and are saved per character.
+
+In **Leadership**, select the group or raid row for **Health of Target's Target**.
+When the ability is available, **Toggle Target's Target** opens a health bar
+without spending points or changing your target. The group needs at least
+three members or the raid at least eighteen, including you. Use the same
+button to close the window. The bar stays empty when the server has no
+target to show.
 
 The **Extra bag slots** swatch on the Colors tab sets the background of the places past a bag's reported size. They default to red. On P99 and EQEmu these places still take items, as they do with the original client and a skin that names bag slots directly; TAKP and Quarm refuse them. Auto-inventory never picks them. Moving or trading a bag keeps what these places hold, as the original client does. P99 keeps them; EQEmu deletes them when it next saves the bag, so empty them first there.
 

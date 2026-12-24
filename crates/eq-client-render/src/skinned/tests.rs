@@ -2902,6 +2902,80 @@ fn the_gem_bars_labels_name_the_spell_in_each_gem() {
 }
 
 #[test]
+fn target_of_target_gauge_and_label_follow_received_health_until_the_selection_ends() {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    testing::spawn_entry(&mut online, 9, testing::pet(9, 7));
+    testing::spawn_entry(&mut online, 8, testing::pet(8, 7));
+    online.select_target(Some(8));
+    testing::news(&mut online, [WorldEvent::TargetOfTarget(Some(9))]);
+    let id = WindowId::TargetOfTarget;
+    let mut app = crate::testing::app();
+    app.insert_resource(online).add_systems(Update, show);
+    let labels = draw_labels(&mut app, id, &[120]);
+    let number = labels
+        .iter()
+        .find(|(kind, _)| *kind == Shows::Label(120))
+        .unwrap()
+        .1;
+    let look = eq_client_assets::sidl::GaugeLook {
+        fill: Some(gauge_piece(90, 8)),
+        ..default()
+    };
+    draw_gauges(
+        &mut app,
+        id,
+        vec![Gauge {
+            eq_type: Some(27),
+            ..test_gauge(look, 0.0, 0.0)
+        }],
+    );
+    let fill = gauge_fills(app.world_mut())[0].0;
+    for hp in [Some(62), Some(0), Some(100), None] {
+        let event = hp.map_or(WorldEvent::TargetOfTarget(None), |percent| {
+            WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent,
+            }
+        });
+        testing::news(&mut app.world_mut().resource_mut::<OnlineState>(), [event]);
+        app.update();
+        let world = app.world().resource::<OnlineState>().world();
+        assert_eq!(world.target().selected, Some(8));
+        let ratio = hp.map(|value| f32::from(value) / 100.0);
+        assert_eq!(fraction(world, None, 27), ratio);
+        assert_eq!(
+            app.world().get::<Node>(fill).unwrap().width,
+            percent(ratio.unwrap_or_default() * 100.0)
+        );
+        let expected = hp.map_or_else(String::new, |value| value.to_string());
+        assert_eq!(label_text(world, None, None, 120), expected);
+        assert_eq!(app.world().get::<Text>(number).unwrap().0, expected);
+    }
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::TargetOfTarget(Some(9))],
+    );
+    app.update();
+    assert_eq!(app.world().get::<Text>(number).unwrap().0, "100");
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Despawn(8)],
+    );
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .target()
+            .selected,
+        None
+    );
+    assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(0.0));
+    assert_eq!(app.world().get::<Text>(number).unwrap().0, "");
+}
+
+#[test]
 fn the_group_window_shows_each_other_member_in_their_place() {
     use eq_client_core::group::GroupUpdate;
     let mut state = OnlineState::new(true);
@@ -3029,6 +3103,75 @@ fn test_gauge(look: eq_client_assets::sidl::GaugeLook, bar_left: f32, bar_offset
         text_offset: (0.0, 0.0),
         bar_offset,
         bar_left,
+    }
+}
+
+#[test]
+fn health_clicks_reach_the_authored_name_and_bar_without_covering_the_next_gauge() {
+    use crate::windows::WindowId::{Group, Player};
+    use bevy::ecs::system::RunSystemOnce;
+    use eq_client_assets::sidl::GaugeLook;
+    for (window, kind, x, y, width, height, offset, next) in [
+        (Group, 11, 4., 8., 108., 26., 16., 30.),
+        (Player, 1, 4., 3., 108., 41., 31., 41.),
+        (Group, 11, -2., 1., 124., 30., 10., 28.),
+        (Player, 1, 0., 0., 280., 57., 21., 38.),
+    ] {
+        let mut app = crate::testing::app();
+        let member = (window == Group).then_some(0);
+        let piece = |id, top, span, size, bar_left| {
+            let gauge = Gauge {
+                eq_type: Some(id),
+                area: Area {
+                    x,
+                    y: top,
+                    width: span,
+                    height: size,
+                },
+                ..test_gauge(GaugeLook::default(), bar_left, offset)
+            };
+            (String::new(), Element::Gauge(gauge))
+        };
+        let pieces = [
+            piece(kind, y, width, height, 0.),
+            piece(kind, 0., 8000., 20., -2000.),
+            piece(if window == Group { 17 } else { 2 }, next, width, 2., 0.),
+        ];
+        let owner = crate::window_skins::owner(window);
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands| {
+                commands.spawn(Node::default()).with_children(|parent| {
+                    owner
+                        .skin
+                        .client_controls(parent.target_entity(), parent, &pieces);
+                });
+            })
+            .unwrap();
+        let world = app.world_mut();
+        let mut controls =
+            world.query::<(&crate::script::Named, &Node, &Visibility, &Interaction)>();
+        assert_eq!(controls.iter(world).count(), 2);
+        for (name, top, bottom) in [(true, y, y + offset), (false, y + offset, next)] {
+            let target = crate::script::ClickTarget::Health { member, name };
+            let (_, node, visible, state) = controls
+                .iter(world)
+                .find(|(label, ..)| label.0 == target)
+                .unwrap();
+            assert_eq!((node.left, node.top), (Val::Px(x), Val::Px(top)));
+            assert_eq!(
+                (node.width, node.height),
+                (Val::Px(width), Val::Px(bottom - top))
+            );
+            assert_eq!(
+                *visible,
+                if member.is_some() {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                }
+            );
+            assert_eq!(*state, Interaction::None);
+        }
     }
 }
 
@@ -4345,5 +4488,92 @@ fn the_player_window_marks_self_as_leader_without_renaming_inventory() {
         let world = app.world().resource::<OnlineState>().world();
         assert_eq!(world.group_place(0), Some("Other"));
         assert_eq!(world.player().unwrap().name, "Example");
+    }
+}
+
+#[test]
+fn wide_leader_names_keep_the_default_gauge_space_and_avoid_velious_key_labels() {
+    use eq_client_core::group::GroupUpdate;
+    const WIDE: &str = "Wmmmmmmmmmmmmmm";
+    // Default Player and Group, then the visible name on Velious Group.
+    for (window, kind, left, width, height, x, y, inset) in [
+        (WindowId::Player, 1, 0.0, 108.0, 41.0, 8.0, 0.0, true),
+        (WindowId::Group, 11, 0.0, 108.0, 26.0, 16.0, 0.0, true),
+        (WindowId::Group, 11, 0.0, 124.0, 30.0, 25.0, -3.0, false),
+        // Velious parks this gauge caption and shows a separate Player label.
+        (WindowId::Player, 1, 0.0, 280.0, 57.0, 8000.0, 0.0, false),
+        // A gauge that starts left of the window: its name begins 7 pixels
+        // inside, one too few for the mark, then 8.
+        (WindowId::Player, 1, -13.0, 128.0, 41.0, 20.0, 0.0, false),
+        (WindowId::Group, 11, -13.0, 128.0, 26.0, 20.0, 0.0, false),
+        (WindowId::Player, 1, -12.0, 128.0, 41.0, 20.0, 0.0, true),
+        (WindowId::Group, 11, -12.0, 128.0, 26.0, 20.0, 0.0, true),
+    ] {
+        let mut app = crate::testing::app();
+        let mut online = OnlineState::new(true);
+        let mut player = testing::player(7);
+        if kind == 1 {
+            player.name = WIDE.into();
+        }
+        testing::admit(&mut online, 1, player);
+        app.insert_resource(online).add_systems(Update, show);
+        let mut gauge = test_gauge(eq_client_assets::sidl::GaugeLook::default(), 0.0, 0.0);
+        gauge.eq_type = Some(kind);
+        gauge.area = Area {
+            x: left,
+            y: 0.0,
+            width,
+            height,
+        };
+        gauge.text_offset = (x, y);
+        draw_gauges(&mut app, window, vec![gauge]);
+        let member = if kind == 1 { "Other" } else { WIDE };
+        for leader in ["", WIDE, ""] {
+            testing::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [WorldEvent::Group(GroupUpdate::Members {
+                    leader: leader.into(),
+                    members: vec![member.into()],
+                })],
+            );
+            app.update();
+            let world = app.world_mut();
+            let mut texts = world.query::<(&Text, &Node, &ChildOf)>();
+            let visible: Vec<_> = texts
+                .iter(world)
+                .filter(|(text, ..)| !text.0.is_empty())
+                .collect();
+            let inline = !inset && !leader.is_empty();
+            let expected = if inline {
+                format!("* {WIDE}")
+            } else {
+                WIDE.to_owned()
+            };
+            let (_, name, parent) = visible
+                .iter()
+                .copied()
+                .find(|(text, ..)| text.0 == expected)
+                .expect("the full name still starts at its authored offset");
+            assert_eq!((name.left, name.top, name.width), (px(x), px(y), px(width)));
+            let clip = world.get::<Node>(parent.parent()).unwrap();
+            assert_eq!(clip.width, px(width));
+            assert_eq!(clip.overflow, Overflow::clip());
+            if leader.is_empty() || inline {
+                assert_eq!(visible.len(), 1);
+            } else {
+                let (_, mark, same) = visible
+                    .iter()
+                    .copied()
+                    .find(|(text, ..)| text.0 == "*")
+                    .unwrap();
+                assert_eq!(parent.parent(), same.parent());
+                assert_eq!(mark.top, name.top);
+                let (Val::Px(start), Val::Px(size)) = (mark.left, mark.width) else {
+                    panic!("expected a mark in the gauge inset");
+                };
+                assert!(start >= 0.0 && size > 0.0 && start + size <= x);
+                assert!(left + start >= 0.0, "the mark lies inside the window");
+            }
+        }
     }
 }

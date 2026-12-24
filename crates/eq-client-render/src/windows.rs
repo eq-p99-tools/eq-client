@@ -269,6 +269,13 @@ pub(super) struct Frame {
     placement_canvas: Option<[UVec2; 2]>,
 }
 
+/// Minimum travel in logical pixels before a clickable surface starts dragging.
+pub(crate) const DRAG_THRESHOLD: f32 = 6.0;
+
+/// Drag handles which also act on a click leave a small motion to the click.
+#[derive(Component)]
+pub(crate) struct ClickableHandle;
+
 #[derive(Component)]
 pub(super) struct DragHandle(pub(crate) Entity);
 
@@ -349,13 +356,12 @@ impl Frame {
     }
 
     /// Notes the screen and the canvas the skin's defaults are read for.
-    /// Whether an untouched window takes its default again: always on another
-    /// screen size, and on another scale only where it is at its default.
+    /// Whether an untouched window takes its default again, on another screen
+    /// size or scale. The windows then make room for each other as at a login.
     pub(crate) fn takes_default_again(
         &mut self,
         id: WindowId,
         [screen, canvas]: [Option<UVec2>; 2],
-        node: &Node,
     ) -> bool {
         let (Some(screen), Some(canvas)) = (screen, canvas) else {
             return false;
@@ -366,15 +372,7 @@ impl Frame {
         // Options hosts the slider. Keep its opening position during scale
         // edits; a newly opened frame uses the current logical viewport.
         let rescaled = old_canvas != canvas && id != WindowId::Options;
-        !self.placed() && (old_screen != screen || rescaled && self.at_default_position(node))
-    }
-
-    /// Windows arranged beside others are no longer at their skin defaults.
-    /// A temporary clamp to the visible area alone is not an arrangement.
-    fn at_default_position(&self, node: &Node) -> bool {
-        self.position_fit
-            .as_ref()
-            .is_none_or(|fit| !fit.settled_elsewhere(node))
+        !self.placed() && (old_screen != screen || rescaled)
     }
 
     pub(crate) fn refresh_position_fit(&mut self, node: &Node) {
@@ -492,6 +490,8 @@ pub(super) struct MinimizeLabel(Entity);
 
 #[derive(Resource, Default)]
 pub(super) struct DragState {
+    /// The press and its original geometry, before it becomes a drag.
+    waiting: Option<(Entity, ActiveDrag)>,
     active: Option<ActiveDrag>,
     /// The drag let go of this frame, if it was not ended early.
     dropped: Option<Dropped>,
@@ -654,8 +654,11 @@ pub(super) fn input(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     pointer: pointer::Pointer,
-    handles: Query<(&Interaction, &DragHandle)>,
-    minimizes: crate::clicks::Clicks<Minimize>,
+    handles: Query<(Entity, &Interaction, &DragHandle, Has<ClickableHandle>)>,
+    mut clicks: ParamSet<(
+        crate::clicks::Clicks<Minimize>,
+        Option<ResMut<crate::clicks::LeftButton>>,
+    )>,
     children: Query<&Children>,
     title_bars: Query<(), With<TitleBar>>,
     mut frames: Query<(&mut Node, &ComputedNode, &UiGlobalTransform, &mut Frame)>,
@@ -670,6 +673,17 @@ pub(super) fn input(
 ) {
     drag.dropped = None;
     drag.cursor = None;
+    // A press below the threshold neither owns placement nor produces a
+    // drop on release. Recheck it like any other drag while still held.
+    let mut click = None;
+    if let Some((entity, pending)) = drag.waiting.take()
+        && mouse.pressed(MouseButton::Left)
+        && !mouse.just_pressed(MouseButton::Left)
+        && handles.contains(entity)
+    {
+        click = Some(entity);
+        drag.active = Some(pending);
+    }
     if profile.as_ref().is_some_and(DetectChanges::is_changed)
         || skin.as_ref().is_some_and(DetectChanges::is_changed)
         || scale.as_ref().is_some_and(DetectChanges::is_changed)
@@ -680,7 +694,7 @@ pub(super) fn input(
         drag.active = None;
         return;
     };
-    for Minimize(frame) in minimizes.iter() {
+    for Minimize(frame) in clicks.p0().iter() {
         let Ok((mut node, _, _, mut state)) = frames.get_mut(*frame) else {
             continue;
         };
@@ -733,9 +747,9 @@ pub(super) fn input(
     if drag.active.is_none()
         && !mouse.pressed(MouseButton::Left)
         && let Some(cursor) = cursor
-        && let Some((_, handle)) = handles
+        && let Some((_, _, handle, _)) = handles
             .iter()
-            .find(|(interaction, _)| **interaction == Interaction::Hovered)
+            .find(|(_, interaction, _, _)| **interaction == Interaction::Hovered)
         && !locked.contains(handle.0)
         && let Ok((_, computed, transform, state)) = frames.get(handle.0)
         && let Some(inverse) = transform.try_inverse()
@@ -754,10 +768,9 @@ pub(super) fn input(
             at: cursor,
             scripted,
         }) = point
-        && let Some(frame) = handles
+        && let Some((entity, _, &DragHandle(frame), clickable)) = handles
             .iter()
-            .find(|(interaction, _)| **interaction == Interaction::Pressed)
-            .map(|(_, handle)| handle.0)
+            .find(|(_, interaction, _, _)| **interaction == Interaction::Pressed)
         && let Ok((node, computed, transform, state)) = frames.get(frame)
         && !locked.contains(frame)
         && let Some(inverse) = transform.try_inverse()
@@ -770,6 +783,7 @@ pub(super) fn input(
             .then(|| resize::Edges::at(local, size))
             .flatten();
         let size = edges.map_or(size, |edges| edges.start_size(size, node));
+        click = clickable.then_some(entity);
         drag.active = Some(ActiveDrag {
             frame,
             cursor: inverse.transform_point2(cursor) * computed.inverse_scale_factor(),
@@ -809,6 +823,17 @@ pub(super) fn input(
         if !active.valid(computed, &frame) {
             drag.active = None;
             return;
+        }
+        if let Some(entity) = click {
+            if cursor.distance(active.cursor_physical) * active.inverse_scale < DRAG_THRESHOLD {
+                drag.waiting = drag.active.take().map(|press| (entity, press));
+                return;
+            }
+            // Claim this control once. Returning to the starting point is
+            // still a drag and does not give the release back to the click.
+            if let Some(mut left) = clicks.p1() {
+                left.claim(entity);
+            }
         }
         let delta = active.inverse.transform_point2(cursor) * active.inverse_scale - active.cursor;
         let edges = active.edges;

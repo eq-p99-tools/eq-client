@@ -121,6 +121,7 @@ pub(super) fn draw(
         width: inside.width,
         height: inside.height,
     };
+    let frame = window.target_entity();
     let mut area = window.spawn((
         Node {
             overflow: Overflow::clip(),
@@ -132,7 +133,13 @@ pub(super) fn draw(
         area.insert(grid);
     }
     context.owner.skin.client(&mut area);
-    area.with_children(|area| pieces(area, art, &screen.pieces, &client, context));
+    area.with_children(|area| {
+        pieces(area, art, &screen.pieces, &client, context);
+        context
+            .owner
+            .skin
+            .client_controls(frame, area, &screen.pieces);
+    });
     title_bottom
 }
 
@@ -854,13 +861,8 @@ fn tabbed_pages(
         viewport.with_children(|viewport| {
             tabbed_page_contents(viewport, art, tabs, page, area, &within);
             if wrapping {
-                let fallback = eq_client_assets::sidl::ScrollbarLook::default();
-                let look = page
-                    .template
-                    .as_ref()
-                    .and_then(|template| template.scrollbar.as_ref())
-                    .unwrap_or(&fallback);
-                scrollbar::page(viewport, art, look, &area, context.owner.id);
+                let look = scrollbar::page_look(page);
+                scrollbar::page(viewport, art, &look, &area, context.owner.id);
             }
         });
     }

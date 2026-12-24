@@ -1,6 +1,7 @@
 //! Target selection never moves, attacks, casts, or sends chat.
 mod aim_points;
 mod door_click;
+pub(crate) mod health;
 mod help;
 mod keyboard;
 pub(super) mod marker;
@@ -128,11 +129,12 @@ pub(super) fn input(
         Option<Res<super::hud::messages::Messages>>,
         Option<Res<crate::options::OptionsState>>,
     ),
-    (mut inventory, asked, look, mut raid_target): (
+    (mut inventory, asked, look, mut raid_target, mut health): (
         ResMut<crate::inventory::InventoryState>,
         Res<crate::confirm::Asked>,
         Option<Res<crate::camera::MouseLook>>,
         Option<ResMut<raid_row::Pending>>,
+        health::Input,
     ),
     real: crate::real_clock::RealClock,
 ) {
@@ -153,6 +155,7 @@ pub(super) fn input(
     let rule = settings.map_or(TargetByName::Nearest, |settings| {
         settings.0.installed_client.target_by_name()
     });
+    let gauge = health.take(&online, &mouse, keys.safe_locked() || asked.busy());
     let row_requested = raid_target
         .as_deref_mut()
         .and_then(|pending| pending.take(&online, keys.safe_locked(), rule));
@@ -365,6 +368,8 @@ pub(super) fn input(
                 .push(super::chat::system_line(said.typed(TARGET_CLEARED_COLOUR)));
         }
         proposal = Some(None);
+    } else if let Some(health::Selection(selected)) = gauge {
+        proposal = Some(selected);
     } else if keys.pressed(Act::TargetSelf) {
         proposal = own_id.map(|own| {
             Some(
@@ -549,6 +554,28 @@ fn use_key(
 /// changes the local target; choosing the current target sends nothing again.
 pub(crate) fn select(online: &mut OnlineState, outbox: &Outbox, selected: Option<u16>) {
     if let Err(refusal) = try_select(online, outbox, selected, None) {
+        outbox.refused(refusal);
+    }
+}
+
+/// Moves the target where a cast that came to its target puts it
+/// ([`eq_client_core::world::ClientWorld::target_after_cast`]), after the
+/// cast. The server is told as of any other choice: the program's next update
+/// sends a target that differs from the last one told, whoever moved it
+/// (0x4223fa, 0x42245d).
+pub(crate) fn after_cast(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    moved: Option<eq_client_core::world::TargetMove>,
+) {
+    let Some(eq_client_core::world::TargetMove(selected)) = moved else {
+        return;
+    };
+    let expected_pet = online
+        .world()
+        .pet_intent()
+        .filter(|pet| Some(pet.spawn_id) == selected);
+    if let Err(refusal) = try_select(online, outbox, selected, expected_pet) {
         outbox.refused(refusal);
     }
 }
@@ -1357,10 +1384,16 @@ impl crate::skinned::SkinWindow for Skin {
     fn label(
         &self,
         name: &str,
-        _owner: crate::windows::WindowId,
+        owner: crate::windows::WindowId,
     ) -> Option<crate::skinned::Labelled> {
-        name.ends_with("HPPercLabel")
-            .then(|| crate::skinned::Labelled::carries(crate::skinned::Shows::TargetPercent))
+        use crate::skinned::{Labelled, Shows};
+        name.ends_with("HPPercLabel").then(|| {
+            Labelled::carries(if owner == crate::windows::WindowId::TargetOfTarget {
+                Shows::TargetOfTargetPercent
+            } else {
+                Shows::TargetPercent
+            })
+        })
     }
 }
 
