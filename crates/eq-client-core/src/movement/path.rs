@@ -471,19 +471,32 @@ fn walk_floor(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) -> Opti
 /// A capsule sweep can lose contact against a large, thin triangle.
 /// A walk through the wall would also take the centre of the capsule
 /// through its face. Check that short segment against the same walls.
-/// Bodies that meet only the fronts of faces keep their own sweep.
+/// Keep the direction of one-sided walls. The sphere has its own
+/// contact calculation and does not use the capsule sweep.
 fn through_wall(world: &CollisionWorld, from: Vec3, to: Vec3, height: f32) -> bool {
-    if world.body.one_sided() || from == to {
+    if world.body.sphere().is_some() || from == to {
         return false;
     }
-    let (pose, _) = super::body(from, world.body.height_or(height));
+    let (pose, _) = super::body_from(from, world.body.base(), world.body.height_or(height));
     let ray = super::Ray::new(
         pose.translation,
         super::Vector::from_array((to - from).to_array()),
     );
     world
         .labelled_wall_meshes_for(super::SweepPurpose::Walking)
-        .any(|(_, mesh)| mesh.cast_ray(&ray, 1.0, false).is_some())
+        .any(|(_, mesh)| {
+            if !world.body.one_sided() {
+                return mesh.cast_ray(&ray, 1.0, false).is_some();
+            }
+            let local = ray.inverse_transform_by(&mesh.pose);
+            super::facing::Facing {
+                mesh: mesh.mesh,
+                from: local.origin,
+                along: local.dir,
+                radius: 0.0,
+            }
+            .crosses()
+        })
 }
 
 /// [`walk`] over gaps up to `gap` wide, with the cost along the ground.
