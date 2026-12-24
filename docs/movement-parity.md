@@ -439,9 +439,14 @@ takes only what hurts nobody. A script that allows damaging drops takes them all
 The map measures a ledge from its brink to its foot. On a hillside the player leaves
 the ground a little over the brink and lands past the foot, so the fall is deeper.
 Before each step the walk therefore follows the player's own fall to where it ends,
-also from the middle of a run downhill, and holds back a step whose fall would do
-harm. They first come to stand and try once more from there. If it still would, the
-walk leaves out ledges as deep as that one and looks for another way.
+also from the middle of a run downhill. It counts on landing a little further along
+than that, and a little harder where the brink held the body up, since one frame
+isn't cut as the next is. A step whose fall would do harm is taken slower, by half
+the stride down to an eighth: who runs over the crest of a hill flies on and lands
+far down it, where a slower one keeps to the ground. If the slowest does harm too,
+they come to stand and try once more from there. If it still would, the walk leaves
+out ledges as deep as that one and looks for another way. One who flew past the
+brink and stands under it already goes on from there.
 
 A step round an open door's leaf is planned for the player's own body, which may
 be wider than the one other ways are looked for with.
