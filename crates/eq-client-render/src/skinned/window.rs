@@ -170,6 +170,7 @@ pub(crate) trait SkinWindow: Send + Sync {
     /// Add controls over the pieces inside the clipped client area.
     fn client_controls(
         &self,
+        _frame: Entity,
         _area: &mut ChildSpawnerCommands,
         _pieces: &[(String, sidl::Element)],
     ) {

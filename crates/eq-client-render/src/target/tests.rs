@@ -5528,9 +5528,11 @@ fn gauge_frame(app: &mut App, member: Option<u8>, name: bool) -> (Entity, Entity
     let mut commands = app.world_mut().commands();
     windows::drag_anywhere(&mut commands, frame, id);
     commands.entity(frame).with_children(|parent| {
-        crate::window_skins::owner(id)
-            .skin
-            .client_controls(parent, &[("HP".into(), Element::Gauge(gauge))]);
+        crate::window_skins::owner(id).skin.client_controls(
+            frame,
+            parent,
+            &[("HP".into(), Element::Gauge(gauge))],
+        );
     });
     app.world_mut().flush();
     app.init_resource::<windows::DragState>()

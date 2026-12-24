@@ -98,10 +98,11 @@ pub(crate) struct Player;
 impl crate::skinned::SkinWindow for Player {
     fn client_controls(
         &self,
+        frame: Entity,
         area: &mut ChildSpawnerCommands,
         pieces: &[(String, eq_client_assets::sidl::Element)],
     ) {
-        draw(area, pieces, None);
+        draw(frame, area, pieces, None);
     }
 }
 
@@ -109,6 +110,7 @@ impl crate::skinned::SkinWindow for Player {
 /// label also passes clicks to that gauge. Velious stacks multiple fills
 /// over one backing gauge, so only the outer gauge owns the two hit areas.
 pub(crate) fn draw(
+    frame: Entity,
     parent: &mut ChildSpawnerCommands,
     pieces: &[(String, eq_client_assets::sidl::Element)],
     member: Option<u8>,
@@ -153,6 +155,7 @@ pub(crate) fn draw(
         }
         let mut control = parent.spawn((
             Health(member),
+            crate::windows::DragHandle(frame),
             crate::script::Named(crate::script::ClickTarget::Health { member, name }),
             Interaction::None,
             bevy::ui::FocusPolicy::Block,

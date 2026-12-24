@@ -121,6 +121,7 @@ pub(super) fn draw(
         width: inside.width,
         height: inside.height,
     };
+    let frame = window.target_entity();
     let mut area = window.spawn((
         Node {
             overflow: Overflow::clip(),
@@ -134,7 +135,10 @@ pub(super) fn draw(
     context.owner.skin.client(&mut area);
     area.with_children(|area| {
         pieces(area, art, &screen.pieces, &client, context);
-        context.owner.skin.client_controls(area, &screen.pieces);
+        context
+            .owner
+            .skin
+            .client_controls(frame, area, &screen.pieces);
     });
     title_bottom
 }

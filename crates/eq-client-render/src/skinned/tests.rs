@@ -3067,7 +3067,9 @@ fn health_clicks_reach_the_authored_name_and_bar_without_covering_the_next_gauge
         app.world_mut()
             .run_system_once(move |mut commands: Commands| {
                 commands.spawn(Node::default()).with_children(|parent| {
-                    owner.skin.client_controls(parent, &pieces);
+                    owner
+                        .skin
+                        .client_controls(parent.target_entity(), parent, &pieces);
                 });
             })
             .unwrap();

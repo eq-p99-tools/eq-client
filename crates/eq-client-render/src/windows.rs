@@ -654,8 +654,11 @@ pub(super) fn input(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     pointer: pointer::Pointer,
-    handles: Query<(&Interaction, &DragHandle)>,
-    minimizes: crate::clicks::Clicks<Minimize>,
+    handles: Query<(Entity, &Interaction, &DragHandle)>,
+    mut clicks: ParamSet<(
+        crate::clicks::Clicks<Minimize>,
+        Option<ResMut<crate::clicks::LeftButton>>,
+    )>,
     children: Query<&Children>,
     title_bars: Query<(), With<TitleBar>>,
     mut frames: Query<(&mut Node, &ComputedNode, &UiGlobalTransform, &mut Frame)>,
@@ -680,7 +683,7 @@ pub(super) fn input(
         drag.active = None;
         return;
     };
-    for Minimize(frame) in minimizes.iter() {
+    for Minimize(frame) in clicks.p0().iter() {
         let Ok((mut node, _, _, mut state)) = frames.get_mut(*frame) else {
             continue;
         };
@@ -733,9 +736,9 @@ pub(super) fn input(
     if drag.active.is_none()
         && !mouse.pressed(MouseButton::Left)
         && let Some(cursor) = cursor
-        && let Some((_, handle)) = handles
+        && let Some((_, _, handle)) = handles
             .iter()
-            .find(|(interaction, _)| **interaction == Interaction::Hovered)
+            .find(|(_, interaction, _)| **interaction == Interaction::Hovered)
         && !locked.contains(handle.0)
         && let Ok((_, computed, transform, state)) = frames.get(handle.0)
         && let Some(inverse) = transform.try_inverse()
@@ -756,8 +759,8 @@ pub(super) fn input(
         }) = point
         && let Some(frame) = handles
             .iter()
-            .find(|(interaction, _)| **interaction == Interaction::Pressed)
-            .map(|(_, handle)| handle.0)
+            .find(|(_, interaction, _)| **interaction == Interaction::Pressed)
+            .map(|(_, _, handle)| handle.0)
         && let Ok((node, computed, transform, state)) = frames.get(frame)
         && !locked.contains(frame)
         && let Some(inverse) = transform.try_inverse()
@@ -809,6 +812,17 @@ pub(super) fn input(
         if !active.valid(computed, &frame) {
             drag.active = None;
             return;
+        }
+        // A drag handle can also be a clickable control. Claim its press
+        // only once the pointer moves, even if it returns before release.
+        if cursor != active.cursor_physical
+            && let Some(mut left) = clicks.p1()
+        {
+            for (entity, _, handle) in &handles {
+                if handle.0 == active.frame {
+                    left.claim(entity);
+                }
+            }
         }
         let delta = active.inverse.transform_point2(cursor) * active.inverse_scale - active.cursor;
         let edges = active.edges;

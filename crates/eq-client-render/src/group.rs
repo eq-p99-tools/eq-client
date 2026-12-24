@@ -63,11 +63,12 @@ pub(crate) struct Skin;
 impl crate::skinned::SkinWindow for Skin {
     fn client_controls(
         &self,
+        frame: Entity,
         area: &mut ChildSpawnerCommands,
         pieces: &[(String, eq_client_assets::sidl::Element)],
     ) {
         for member in 0..5 {
-            crate::target::health::draw(area, pieces, Some(member));
+            crate::target::health::draw(frame, area, pieces, Some(member));
         }
     }
 
