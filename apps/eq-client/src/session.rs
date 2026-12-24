@@ -2,6 +2,8 @@
 //! logs in with, and the thread's ownership.
 mod effect_trace;
 mod freshness;
+#[cfg(test)]
+mod cards;
 mod machine;
 mod relay;
 
