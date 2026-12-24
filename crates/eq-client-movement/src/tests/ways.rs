@@ -1043,7 +1043,11 @@ fn a_jump_may_cost_who_misses_a_tenth_of_their_health() {
             world.hit_points().unwrap().0,
             u32::try_from(health).unwrap()
         );
-        depths.push(crate::bearable_fall(client, world));
+        let share = u32::try_from(health / 10).unwrap();
+        let bearable = crate::bearable_fall(client, world);
+        let most = crate::fall_costing(client, world, 200.0, share);
+        assert!((bearable - most).abs() < f32::EPSILON, "{health}");
+        depths.push(bearable);
         // Off a ledge nobody asks them to take harm.
         assert!(crate::harmless_drop(client, world) <= depths[0]);
     }

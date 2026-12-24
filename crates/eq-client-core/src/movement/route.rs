@@ -429,6 +429,8 @@ pub struct Route {
     ducks: Option<Ducked>,
     /// The last waypoint reached, where it ended a stretch of water.
     swum: Option<Vec3>,
+    /// The last waypoint reached, where the way jumps a gap from it.
+    brink: Option<Vec3>,
     /// The last finished search's expansions, and whether positions remained.
     searched: Option<(usize, bool)>,
     /// What planned the last finished search.
@@ -473,6 +475,7 @@ impl Route {
             swims: None,
             ducks: None,
             swum: None,
+            brink: None,
             waypoints: VecDeque::new(),
             crossings: VecDeque::new(),
             doors: Vec::new(),
@@ -1063,7 +1066,11 @@ impl Route {
                             self.ledges.up = (edge.y - feet.y - MAX_GROUNDED_STEP / 4.0).max(0.0);
                         }
                         (Some(Some(Passage::Ladder)), _) => self.ledges.ladders = false,
-                        (Some(Some(Passage::Leap)), _) => self.ledges.leap = None,
+                        // A jump they didn't get to. Who missed tries once more,
+                        // if a way leads back to one.
+                        (Some(Some(Passage::Leap)), _) if !self.missed(feet) => {
+                            self.ledges.leap = None;
+                        }
                         _ => (),
                     }
                     self.replan(feet, goal);
@@ -1133,6 +1140,13 @@ impl Route {
     pub fn leaps(&self) -> Option<Vec3> {
         let over = self.crossings.front() == Some(&Some(Passage::Leap));
         self.waypoints.front().copied().filter(|_| over)
+    }
+
+    /// Whether a walker who was to jump a gap is no longer where they set out.
+    fn missed(&self, feet: Vec3) -> bool {
+        self.brink.is_some_and(|brink| {
+            flat(feet - brink) > STRIDE_PROBE || (feet.y - brink.y).abs() > MAX_GROUNDED_STEP
+        })
     }
 
     /// Which waypoint ahead is the next one a pad or a lift leads to, if the
@@ -1463,8 +1477,8 @@ impl Route {
                 // As high as where they get off it, or on its floor already.
                 feet.y >= waypoint.y - 0.1
             } else if passage == Some(Passage::Leap) {
-                // Anywhere about there, on their feet again.
-                !falling && near(STRIDE_PROBE)
+                // Anywhere about there, or past it, on their feet again.
+                !falling && (near(STRIDE_PROBE) || crossed())
             } else if matches!(passage, Some(Passage::Ride(_))) {
                 // They have arrived wherever on it they stand.
                 (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
@@ -1485,6 +1499,7 @@ impl Route {
             self.waypoints.pop_front();
             self.crossings.pop_front();
             self.swum = (passage == Some(Passage::Swim)).then_some(waypoint);
+            self.brink = self.leaps().map(|_| waypoint);
             self.reached += 1;
         }
     }

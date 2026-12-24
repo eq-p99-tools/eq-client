@@ -901,6 +901,26 @@ impl NavMesh {
         (seen, swum)
     }
 
+    /// The ways [`spread`](Self::spread) takes from one island to another, the
+    /// water being None.
+    fn ways<'a>(
+        &'a self,
+        ledges: Ledges,
+        links: &'a [(u32, u32)],
+        shores: Option<&'a Shores>,
+    ) -> impl Iterator<Item = (Option<u32>, Option<u32>)> + 'a {
+        let off = (0..).zip(&self.ledges_to).flat_map(move |(at, steps)| {
+            let steps = steps.iter().filter(move |way| way.1.within(ledges));
+            steps.map(move |way| (Some(at), Some(way.0)))
+        });
+        let over = links.iter().map(|link| (Some(link.0), Some(link.1)));
+        let shores = shores.into_iter().flat_map(|shores| {
+            let into = shores.into.iter().map(|&at| (Some(at), None));
+            into.chain(shores.out.iter().map(|&at| (None, Some(at))))
+        });
+        off.chain(over).chain(shores)
+    }
+
     /// The shores for a body `height` tall in this mesh's zone.
     fn shores(&self, world: &CollisionWorld, height: f32) -> Arc<Shores> {
         let mut known = crate::locks::lock(&self.shores);

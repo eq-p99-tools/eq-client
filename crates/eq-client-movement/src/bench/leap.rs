@@ -1,11 +1,11 @@
 //! Running jumps over gaps on a script's route.
 
 use super::{
-    Bench,
+    Bench, ScriptWalk,
     edge::{FRAME, followed, mapped},
     rest::with_body,
 };
-use crate::Vec3;
+use crate::{Act, ActSet, Vec3};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::movement::{BodySphere, CollisionWorld, Leap, RunSpeedMultiplier};
 use std::time::Duration;
@@ -264,4 +264,91 @@ fn nobody_jumps_a_gap_their_own_speed_does_not_carry_them_over() {
         assert!(!why.starts_with("drop"), "{wide} {speed} {slowed:?}: {why}");
         assert!(lowest > -0.1, "{wide} {speed} {slowed:?}: {lowest}");
     }
+}
+
+/// [`gap`] 8 wide and `deep`, whose floor goes on to the side and leads up
+/// there, to floor that joins the near one and not the far one.
+fn way_out(deep: f32) -> Triangles {
+    let quad = |[a, b, c, d]: [[f32; 3]; 4]| [[a, b, c], [a, c, d]];
+    let lower = |[x, y, z]: [f32; 3]| [x, if y < -4.0 { -deep } else { y }, z];
+    let mut ground: Triangles = gap(8.0, 0.0).iter().map(|face| face.map(lower)).collect();
+    let (begins, ends) = (20.0, 20.0 + 2.0 * deep);
+    ground.extend(quad([
+        [0.0, -deep, begins],
+        [0.0, 0.0, ends],
+        [8.0, 0.0, ends],
+        [8.0, -deep, begins],
+    ]));
+    for ([low, high], [near, far]) in [
+        ([-40.0, 8.0], [ends, ends + 12.0]),
+        ([-40.0, -20.0], [begins, ends]),
+    ] {
+        ground.extend(quad([
+            [low, 0.0, near],
+            [low, 0.0, far],
+            [high, 0.0, far],
+            [high, 0.0, near],
+        ]));
+    }
+    ground
+}
+
+#[test]
+fn who_misses_falls_from_the_height_of_the_jump() {
+    let client = InstalledClient::Titanium;
+    let bench = Bench::new(
+        with_body(CollisionWorld::new(gap(8.0, 0.0)).unwrap()),
+        Vec3::new(-25.0, 3.0, 0.0),
+        0.0,
+    );
+    let mut controls = bench.controls;
+    controls.granted.speed = Some(RUN);
+    let seen = &bench.online.world;
+    let rise = controls
+        .leap(client, seen, &bench.body, None)
+        .unwrap()
+        .rise();
+    let bearable = crate::bearable_fall(client, seen);
+    assert!(rise > 2.0 && bearable > rise + 5.0, "{rise} {bearable}");
+    for (deep, jumped) in [
+        (bearable - rise - 0.5, true),
+        (bearable - rise + 0.5, false),
+    ] {
+        let ground = way_out(deep);
+        let world = with_body(CollisionWorld::new(ground.clone()).unwrap());
+        let (end, _) = walk(
+            (&ground, world),
+            (8.0, 0.0),
+            (0.0, 0.0),
+            (RUN, None),
+            std::convert::identity,
+        );
+        assert_eq!(end.is_ok(), jumped, "{deep}: {end:?}");
+    }
+}
+
+#[test]
+fn a_jump_waits_until_the_session_takes_it() {
+    let world = with_body(CollisionWorld::new(gap(8.0, 0.0)).unwrap());
+    let mut bench = Bench::new(world, Vec3::new(-1.5, 3.0, 0.0), 0.0);
+    bench.controls.granted.speed = Some(RUN);
+    let looks = |bench: &Bench, later: u64| {
+        bench.controls.leaps_to(
+            InstalledClient::Titanium,
+            &bench.online.world,
+            bench.body,
+            &scene(&bench.collision),
+            (Vec3::new(-1.5, 0.0, 0.0), Vec3::new(11.0, 0.0, 0.0)),
+            bench.now + Duration::from_millis(later),
+        )
+    };
+    // Too soon after the last sample, then while the next one is unanswered.
+    bench.controls.sample.last_accepted = bench.now;
+    assert!(!looks(&bench, 20) && looks(&bench, 200));
+    bench.script.walk = ScriptWalk::Routed;
+    bench.script.acts = ActSet::of(&[Act::Forward]);
+    while bench.controls.sample.pending.is_none() {
+        bench.frame(FRAME);
+    }
+    assert!(!looks(&bench, 200));
 }

@@ -2918,6 +2918,12 @@ impl KeyFacts {
     pub(crate) const fn pressed(&self, act: Act) -> bool {
         self.pressed.contains(act)
     }
+
+    /// Whether a running script asks for a jump, which it holds and doesn't
+    /// press: it is asked for afresh in every frame, till one goes.
+    pub(crate) const fn script_jumps(&self) -> bool {
+        self.script_walk && self.scripted.contains(Act::Jump)
+    }
 }
 
 /// What a frame sees of the camera.

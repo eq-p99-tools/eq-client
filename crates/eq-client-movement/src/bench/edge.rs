@@ -2,7 +2,7 @@
 //! onto and a script's route leads them to.
 
 use super::{Bench, ScriptWalk, moved, rest::with_body, stepped};
-use crate::{Act, InstalledClient, RouteStride, Vec3};
+use crate::{Act, ActSet, InstalledClient, RouteStride, Vec3};
 use eq_client_assets::regions::ZoneRegions;
 use eq_client_core::StepCommand;
 use eq_client_core::movement::{
@@ -124,7 +124,7 @@ pub(super) fn followed(
         let falling = airborne.is_some_and(|flight| flight.peak().is_some());
         match route.next_with(&world, (feet, falling), goal, 4096, now) {
             RouteStep::Arrived if !route.partial() => return Ok(feet),
-            RouteStep::Searching => bench.release(),
+            RouteStep::Searching => bench.script.acts = ActSet::NONE,
             RouteStep::Toward(next) => {
                 let to = next - feet;
                 let yaw = to.x.atan2(to.z);
@@ -150,11 +150,11 @@ pub(super) fn followed(
                 let faced = turned.map_or(yaw, eq_client_core::render_heading);
                 let ahead = || falling || route.can_advance_facing(&world, feet, next, faced);
                 if jumps == Some(true) {
-                    bench.hold(&[Act::Forward, Act::Jump]);
+                    bench.script.acts = ActSet::of(&[Act::Forward, Act::Jump]);
                 } else if jumps.is_none() && ahead() {
-                    bench.hold(&[Act::Forward]);
+                    bench.script.acts = ActSet::of(&[Act::Forward]);
                 } else {
-                    bench.release();
+                    bench.script.acts = ActSet::NONE;
                 }
             }
             other => return Err(format!("{other:?} at {feet}, {:?}", route.planned())),

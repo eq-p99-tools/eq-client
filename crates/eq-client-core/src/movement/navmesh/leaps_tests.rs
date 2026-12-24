@@ -2,11 +2,12 @@
 
 use super::{MeshNavigator, NavMesh, Settings};
 use crate::movement::{
-    CollisionWorld, HARMLESS_DROP, Leap, Ledges, Liquid, Navigator, Passage, PathProgress, Scope,
-    SearchRequest, liquids::Boxes,
+    CollisionWorld, HARMLESS_DROP, Leap, Ledges, Liquid, Navigator, Passage, PathProgress, Route,
+    RouteStep, Scope, SearchRequest, liquids::Boxes,
 };
 use glam::Vec3;
 use std::sync::{Arc, atomic::AtomicBool};
+use std::time::Duration;
 
 pub(super) type Triangles = Vec<[[f32; 3]; 3]>;
 
@@ -160,31 +161,48 @@ fn no_gap_is_jumped_that_a_way_leads_round() {
     assert_eq!(over(&ground, goal, jump()), Some(0));
 }
 
-/// Steps up out of the gap from x 0 to 9, beside the floor before it.
-fn steps() -> Triangles {
+/// Steps up out of the gap from x 0 to 9, beside the floor before it or the one
+/// `beyond`.
+fn steps(beyond: bool) -> Triangles {
+    let beside = |(from, to): (f32, f32), low: f32, top: f32| {
+        let (from, to) = if beyond {
+            (9.0 - to, 9.0 - from)
+        } else {
+            (from, to)
+        };
+        block(Vec3::new(from, low, 12.0), Vec3::new(to, top, 16.0))
+    };
     let step = |n: u8| {
         let n = f32::from(n);
-        let (x, y) = (6.0 - 2.0 * n, PIT + 1.5 * n);
-        block(Vec3::new(x, PIT, 12.0), Vec3::new(x + 2.0, y, 16.0))
+        let x = 6.0 - 2.0 * n;
+        beside((x, x + 2.0), PIT, PIT + 1.5 * n)
     };
-    let landing = block(Vec3::new(-2.0, PIT - 5.0, 12.0), Vec3::new(9.0, PIT, 16.0));
+    let landing = beside((-2.0, 9.0), PIT - 5.0, PIT);
     (1..=20).flat_map(step).chain(landing).collect()
 }
 
 #[test]
 fn a_gap_nothing_leads_out_of_is_jumped_only_by_who_takes_any() {
     let closed = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]);
-    let open = [closed.clone(), steps()].concat();
     let goal = Vec3::new(20.0, 0.0, 0.0);
     let careful = jump().map(|leap| leap.over_gaps(-PIT + 1.0));
-    assert_eq!(over(&open, goal, careful), Some(1));
+    // Back, or on to where the jump goes.
+    for beyond in [false, true] {
+        let open = [closed.clone(), steps(beyond)].concat();
+        assert_eq!(over(&open, goal, careful), Some(1), "{beyond}");
+    }
     assert_eq!(over(&closed, goal, careful), None);
+    // Not even one so shallow that a step down into it does no harm.
+    let bottom = block(Vec3::new(0.0, PIT, -12.0), Vec3::new(9.0, -6.0, 12.0));
+    let shallow = [closed.clone(), bottom].concat();
+    assert_eq!(over(&shallow, goal, careful), None);
+    assert_eq!(over(&shallow, goal, jump()), Some(1));
     assert_eq!(over(&closed, goal, jump()), Some(1));
 }
 
 #[test]
 fn no_gap_is_jumped_that_is_too_deep_to_fall_into() {
-    let ground = [row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]), steps()].concat();
+    let ground = [row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]), steps(false)].concat();
     let goal = Vec3::new(20.0, 0.0, 0.0);
     for (down, jumped) in [(-PIT + 1.0, Some(1)), (-PIT - 1.0, None)] {
         let leap = jump().map(|leap| leap.over_gaps(down));
@@ -217,5 +235,101 @@ fn nobody_jumps_into_a_beam_or_over_lava() {
         let world = CollisionWorld::new(ground.clone()).unwrap();
         let world = world.with_liquids(Boxes(vec![pool]));
         assert_eq!(jumps(&ground, &world, goal, jump()), jumped, "{liquid:?}");
+    }
+}
+
+/// A walk from x -20 to 40 over `ground`, by a walker who jumps by `leap`, and
+/// its clock.
+struct Walk {
+    world: CollisionWorld,
+    route: Route,
+    now: Duration,
+}
+
+const GOAL: Vec3 = Vec3::new(40.0, 0.0, 0.0);
+
+impl Walk {
+    fn new(ground: &Triangles, leap: Option<Leap>) -> Self {
+        let settings = Settings::walker(6.0);
+        let (mesh, _) = NavMesh::build(ground, &settings, 2, &AtomicBool::new(false)).unwrap();
+        let ledges = Ledges {
+            leap,
+            ..Ledges::default()
+        };
+        Self {
+            world: CollisionWorld::new(ground.clone()).unwrap(),
+            route: Route::new(Vec3::new(-20.0, 0.0, 0.0), GOAL, 2.0, 6.0)
+                .with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))))
+                .with_ledges(ledges),
+            now: Duration::ZERO,
+        }
+    }
+
+    /// The step from `feet`, a frame later.
+    fn at(&mut self, feet: Vec3, falling: bool) -> RouteStep {
+        self.now += Duration::from_millis(16);
+        self.route
+            .next_with(&self.world, (feet, falling), GOAL, 4096, self.now)
+    }
+
+    /// Goes from place to place up to where it jumps: there, and where to.
+    fn to_the_brink(&mut self) -> (Vec3, Vec3) {
+        let mut feet = Vec3::new(-20.0, 0.0, 0.0);
+        loop {
+            let step = self.at(feet, false);
+            if let Some(over) = self.route.leaps() {
+                return (feet, over);
+            }
+            match step {
+                RouteStep::Toward(next) => feet = next,
+                step => assert_eq!(step, RouteStep::Searching),
+            }
+        }
+    }
+
+    /// Stands at `feet` until the way is planned again.
+    fn planned_again(&mut self, feet: Vec3) {
+        let mut searched = false;
+        for _ in 0..2_000 {
+            let searching = self.at(feet, false) == RouteStep::Searching;
+            if searched && !searching {
+                return;
+            }
+            searched |= searching;
+        }
+        panic!("no new plan at {feet}");
+    }
+}
+
+#[test]
+fn one_carried_far_past_the_landing_goes_on_from_there() {
+    let ground = row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]);
+    let mut walk = Walk::new(&ground, jump());
+    let (_, over) = walk.to_the_brink();
+    // One sample from in the air to farther beyond it than counts as there.
+    walk.at(over + Vec3::new(-1.0, 1.0, 0.0), true);
+    assert_eq!(walk.route.leaps(), Some(over));
+    let step = walk.at(over + Vec3::new(4.5, 0.0, 0.0), false);
+    assert_eq!(walk.route.leaps(), None);
+    assert!(
+        matches!(step, RouteStep::Toward(next) if next.x > over.x + 4.5),
+        "{step:?}"
+    );
+}
+
+#[test]
+fn who_missed_a_jump_climbs_out_and_tries_again() {
+    let ground = [row(&[(-40.0, 0.0, 0.0), (9.0, 50.0, 0.0)]), steps(false)].concat();
+    // Who never left the brink plans on without the jump, and gets no farther.
+    for (fell, again) in [(true, true), (false, false)] {
+        let mut walk = Walk::new(&ground, jump());
+        let (brink, over) = walk.to_the_brink();
+        let feet = if fell {
+            Vec3::new(4.0, PIT, over.z)
+        } else {
+            brink
+        };
+        walk.planned_again(feet);
+        assert_eq!(!walk.route.partial(), again, "{fell}");
     }
 }

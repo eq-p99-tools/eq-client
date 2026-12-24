@@ -633,24 +633,34 @@ impl MeshSearch {
         let (mesh, ledges) = (&*self.mesh, self.request.ledges);
         let height = self.request.low_height();
         let island = |polygon| mesh.island_of(polygon);
-        let back: HashSet<u32> = (0..)
+        let reached: HashSet<u32> = (0..)
             .zip(known)
             .filter(|(_, known)| **known)
             .map(|(polygon, _)| island(polygon))
             .collect();
         let over = std::cell::OnceCell::new();
         let tried = std::cell::RefCell::new(HashMap::new());
-        let leads_out = |polygon: u32, to: u32| {
-            let (from, to) = (island(polygon), island(to));
-            *tried.borrow_mut().entry((from, to)).or_insert_with(|| {
+        let leads_out = |pit: u32, sides: [u32; 2]| {
+            *tried.borrow_mut().entry((pit, sides)).or_insert_with(|| {
                 let over = over.get_or_init(|| self.over(&self.links(world, &self.request.doors)));
-                let (out, _) = mesh.spread(Some(from), ledges, over, self.shores.as_deref());
-                (0..)
-                    .zip(out)
-                    .any(|(at, out)| out && (at == to || back.contains(&at)))
+                let (out, _) = mesh.spread(Some(pit), ledges, over, self.shores.as_deref());
+                sides.iter().any(|&side| out[side as usize])
             })
         };
-        super::leaps::links(mesh, world, ledges, height, known, &leads_out)
+        let reached = |island| reached.contains(&island);
+        let leads = self.leading(world, &reached);
+        super::leaps::links(mesh, world, ledges, height, (&reached, &leads), &leads_out)
+    }
+
+    /// The islands that may lead to the goal's over gaps, short of those
+    /// `reached`.
+    fn leading(&self, world: &CollisionWorld, reached: &dyn Fn(u32) -> bool) -> Vec<bool> {
+        let (mesh, ledges) = (&*self.mesh, self.request.ledges);
+        let to = mesh.locate(self.request.goal);
+        let to = to.map(|(polygon, _)| mesh.island_of(polygon));
+        let links = self.over(&self.links(world, &self.request.doors));
+        let ways = mesh.ways(ledges, &links, self.shores.as_deref());
+        super::leaps::leading(mesh, ledges, reached, to, ways)
     }
 
     /// The search to the place nearest a goal that no way leads to, such as the

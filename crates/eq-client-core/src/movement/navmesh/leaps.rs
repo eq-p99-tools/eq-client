@@ -19,17 +19,17 @@ const THINNING: f32 = 4.0;
 /// The most places aside of one on the brink that are tried, each way.
 const MOST_ASIDE: u8 = 24;
 
-/// The jumps from the polygons `reached` to the others, for a body `height`
-/// tall. From the floor of each gap a way has to lead out, unless the walker
-/// takes [any](Leap::over_any_gap): `leads_out` tells of one of its polygons
-/// whether that leads back or to another polygon, the one jumped to.
+/// The jumps from the islands `reached` to others that [lead](leading) to the
+/// goal, for a body `height` tall. From the floor of each gap a way has to lead
+/// out, unless the walker takes [any](Leap::over_any_gap): `leads_out` tells of
+/// an island whether it leads to one of the two on either side.
 pub(super) fn links(
     mesh: &NavMesh,
     world: &CollisionWorld,
     ledges: Ledges,
     height: f32,
-    reached: &[bool],
-    leads_out: &dyn Fn(u32, u32) -> bool,
+    (reached, leads): (&dyn Fn(u32) -> bool, &[bool]),
+    leads_out: &dyn Fn(u32, [u32; 2]) -> bool,
 ) -> Vec<GroundLink> {
     let Some(leap) = ledges.leap else {
         return Vec::new();
@@ -38,21 +38,23 @@ pub(super) fn links(
     let down = ledges.down.max(MAX_GROUNDED_STEP);
     let mut found: Vec<GroundLink> = Vec::new();
     for stretch in &mesh.outline {
-        if !reached[stretch.polygon as usize] {
+        if !reached(mesh.island_of(stretch.polygon)) {
             continue;
         }
         let Some(out) = outward(mesh, stretch) else {
             continue;
         };
         let out = Vec3::new(out.x, 0.0, out.y);
+        let wanted = |island: u32| leads[island as usize];
+        let far = |at| far_side(mesh, (at, out), &leap, down, reached, wanted);
         for at in samples(stretch) {
-            if far_side(mesh, (at, out), &leap, down, reached).is_none() {
+            if far(at).is_none() {
                 continue;
             }
             // Along the brink as far as a wall beside it can keep them off.
             let link = beside(&leap).find_map(|aside| {
                 let at = at + Vec3::new(out.z, 0.0, -out.x) * aside;
-                let (to, across, end) = far_side(mesh, (at, out), &leap, down, reached)?;
+                let (to, across, end) = far(at)?;
                 let near = |link: &GroundLink| {
                     mesh.island_of(link.to) == mesh.island_of(to)
                         && link.start.distance(at) < THINNING + leap.run()
@@ -62,7 +64,8 @@ pub(super) fn links(
                 }
                 let end = (to, across, end);
                 let jump = jump(mesh, world, (at, out), end, &leap, height)?;
-                let out_of_it = |polygon| leads_out(polygon, to);
+                let sides = [stretch.polygon, to].map(|side| mesh.island_of(side));
+                let out_of_it = |polygon| leads_out(mesh.island_of(polygon), sides);
                 let safe =
                     !leap.wants_out() || escapes(mesh, world, &leap, (at, out), end, &out_of_it);
                 safe.then_some(jump)
@@ -125,15 +128,16 @@ fn has_room(world: &CollisionWorld, leap: &Leap, (start, near): (Vec3, Vec3), he
     })
 }
 
-/// The first floor straight `out` from `at` that isn't `reached`: its
-/// polygon, how far across it begins and where. None where the floor goes on,
-/// or where the jump is too short for any.
+/// The first floor straight `out` from `at` on an island `wanted`: its polygon,
+/// how far across it begins and where. None where the floor goes on, of islands
+/// that are `own`, or where the jump is too short for any.
 fn far_side(
     mesh: &NavMesh,
     (at, out): (Vec3, Vec3),
     leap: &Leap,
     down: f32,
-    reached: &[bool],
+    own: &dyn Fn(u32) -> bool,
+    mut wanted: impl FnMut(u32) -> bool,
 ) -> Option<(u32, f32, Vec3)> {
     let mut across = 1.0;
     while across <= leap.farthest(down) + 2.0 * INSET {
@@ -145,14 +149,15 @@ fn far_side(
             .flatten()
             .filter_map(|&i| Some((i, height_in(&mesh.polygons[i as usize].vertices, over)?)));
         for (polygon, y) in floors {
-            let rise = y - at.y;
-            if reached[polygon as usize] {
+            let (rise, island) = (y - at.y, mesh.island_of(polygon));
+            if own(island) {
                 if rise.abs() <= MAX_GROUNDED_STEP {
                     return None;
                 }
             } else if rise >= -down
                 && leap.reach(rise) > 0.0
                 && across <= leap.reach(rise) + 2.0 * INSET
+                && wanted(island)
             {
                 return Some((polygon, across, over.with_y(y)));
             }
@@ -160,6 +165,59 @@ fn far_side(
         across += 1.0;
     }
     None
+}
+
+/// The islands a jump from those `reached` is worth looking for to: the goal's
+/// own, `to`, or the water for None, and every one that may lead there without
+/// coming back to those reached, by the `ways` known or over gaps no wider than
+/// the player jumps. Those gaps aren't tried, so there can be too many of these
+/// islands and never too few. A goal nobody can get to, as behind a shop's
+/// counter, has hardly any, where a town has hundreds of gaps between its roofs.
+pub(super) fn leading(
+    mesh: &NavMesh,
+    ledges: Ledges,
+    reached: &dyn Fn(u32) -> bool,
+    to: Option<u32>,
+    ways: impl Iterator<Item = (Option<u32>, Option<u32>)>,
+) -> Vec<bool> {
+    let water = mesh.islands;
+    let place = |island: Option<u32>| island.map_or(water, |island| island as usize);
+    let mut into = vec![Vec::new(); water + 1];
+    for (from, to) in ways {
+        into[place(to)].push(place(from));
+    }
+    if let Some(leap) = &ledges.leap {
+        let down = ledges.down.max(MAX_GROUNDED_STEP);
+        for stretch in &mesh.outline {
+            let own = mesh.island_of(stretch.polygon);
+            if reached(own) {
+                continue;
+            }
+            let Some(out) = outward(mesh, stretch) else {
+                continue;
+            };
+            for at in samples(stretch) {
+                let gap = (at, Vec3::new(out.x, 0.0, out.y));
+                // Every floor they may come down on, not only the first.
+                far_side(mesh, gap, leap, down, &|island| island == own, |island| {
+                    let from = &mut into[island as usize];
+                    if from.last() != Some(&(own as usize)) {
+                        from.push(own as usize);
+                    }
+                    false
+                });
+            }
+        }
+    }
+    let mut leads = vec![false; water + 1];
+    let mut stack = vec![place(to)];
+    while let Some(at) = stack.pop() {
+        let known = at != water && reached(u32::try_from(at).unwrap_or(u32::MAX));
+        if !known && !std::mem::replace(&mut leads[at], true) {
+            stack.extend(&into[at]);
+        }
+    }
+    leads
 }
 
 /// The jump out from `at`, near a brink, to the floor `far` side, whose first

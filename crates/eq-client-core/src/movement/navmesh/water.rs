@@ -29,6 +29,16 @@ const SHORE: f32 = 2.0;
 /// How far past a ledge's edge the water beside it is looked for: the mesh
 /// keeps its own room from the edge.
 const PAST: [f32; 3] = [1.5, 3.0, 4.5];
+/// How far from the bank the widest body is held by it.
+const WIDE: f32 = 3.0;
+/// How far to each side the widest body reaches as it is carried a little off
+/// the way.
+const ASIDE: f32 = 2.5;
+/// How far over a ledge a body passes it.
+const LIFTED: f32 = 0.5;
+/// What it costs to climb out where only a slim body has room: there is mostly
+/// a better place close by.
+const TIGHT_TOLL: f32 = 40.0;
 /// The highest edge over the water a swimmer gets out onto: what the first
 /// surface hop clears, wherever in its stroke it is made.
 const HOP: f32 = 4.0;
@@ -65,6 +75,9 @@ pub(super) struct Shore {
     afloat: Vec3,
     /// Whether a swimmer gets out there too.
     back: bool,
+    /// Whether only a slim body has room to climb out: something stands in the
+    /// water beside the way, or hangs low over it.
+    tight: bool,
 }
 
 impl Shore {
@@ -73,7 +86,7 @@ impl Shore {
         if self.over == self.stand {
             return clear(world, height, self.stand, self.afloat);
         }
-        let lifted = |at: Vec3| at + Vec3::Y * 0.5;
+        let lifted = |at: Vec3| at + Vec3::Y * LIFTED;
         clear(world, height, lifted(self.stand), lifted(self.over))
             && clear(world, height, lifted(self.over), self.afloat)
     }
@@ -171,6 +184,7 @@ fn shore(
                 over: stand,
                 afloat,
                 back: true,
+                tight: false,
             };
             return shore.passes(world, height).then_some(shore);
         }
@@ -198,12 +212,19 @@ fn shore(
         let rim = stand.y - (level + FLOAT + origin);
         // The hop is made at the bank, where the program looks for dry ground.
         let hops = rim <= HOP && world.hop_ground((at + out * PAST[0]).with_y(level), origin, -out);
+        // Something beside the way out, or over it, holds a wide body off.
+        let held = |aside: f32| {
+            let wide = (at + out * WIDE + side * aside).with_y(level);
+            !clear(world, height, afloat, wide)
+        };
+        let tight = hops && [-ASIDE, 0.0, ASIDE].into_iter().any(held);
         let shore = Shore {
             polygon,
             stand,
             over,
             afloat,
             back: hops,
+            tight,
         };
         (world.in_swimmable_water(afloat, height) && shore.passes(world, height)).then_some(shore)
     })
@@ -647,7 +668,8 @@ impl Water {
             .map(|shore| Stroke {
                 to: shore.polygon,
                 entry: shore.stand,
-                cost: from.at.distance(shore.stand) * STROKE_TOLL,
+                cost: from.at.distance(shore.stand) * STROKE_TOLL
+                    + if shore.tight { TIGHT_TOLL } else { 0.0 },
                 over: [from.at, shore.stand],
             })
             .collect();

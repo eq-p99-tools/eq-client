@@ -35,6 +35,8 @@ mod beside_tests;
 #[cfg(test)]
 mod journey_tests;
 #[cfg(test)]
+mod leap_tests;
+#[cfg(test)]
 mod lifts_tests;
 #[cfg(test)]
 mod pads_tests;
