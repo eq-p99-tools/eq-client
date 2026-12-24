@@ -2902,10 +2902,12 @@ fn the_gem_bars_labels_name_the_spell_in_each_gem() {
 }
 
 #[test]
-fn target_of_target_gauge_and_label_follow_received_health_without_a_local_target() {
+fn target_of_target_gauge_and_label_follow_received_health_until_the_selection_ends() {
     let mut online = OnlineState::new(true);
     testing::admit(&mut online, 1, testing::player(7));
     testing::spawn_entry(&mut online, 9, testing::pet(9, 7));
+    testing::spawn_entry(&mut online, 8, testing::pet(8, 7));
+    online.select_target(Some(8));
     testing::news(&mut online, [WorldEvent::TargetOfTarget(Some(9))]);
     let id = WindowId::TargetOfTarget;
     let mut app = crate::testing::app();
@@ -2939,7 +2941,7 @@ fn target_of_target_gauge_and_label_follow_received_health_without_a_local_targe
         testing::news(&mut app.world_mut().resource_mut::<OnlineState>(), [event]);
         app.update();
         let world = app.world().resource::<OnlineState>().world();
-        assert_eq!(world.target().selected, None);
+        assert_eq!(world.target().selected, Some(8));
         let ratio = hp.map(|value| f32::from(value) / 100.0);
         assert_eq!(fraction(world, None, 27), ratio);
         assert_eq!(
@@ -2950,6 +2952,27 @@ fn target_of_target_gauge_and_label_follow_received_health_without_a_local_targe
         assert_eq!(label_text(world, None, None, 120), expected);
         assert_eq!(app.world().get::<Text>(number).unwrap().0, expected);
     }
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::TargetOfTarget(Some(9))],
+    );
+    app.update();
+    assert_eq!(app.world().get::<Text>(number).unwrap().0, "100");
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Despawn(8)],
+    );
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .target()
+            .selected,
+        None
+    );
+    assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(0.0));
+    assert_eq!(app.world().get::<Text>(number).unwrap().0, "");
 }
 
 #[test]

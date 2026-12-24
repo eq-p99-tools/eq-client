@@ -9793,6 +9793,7 @@ fn duplicate_generic_click_before_release_keeps_identity_ambiguous() {
 #[test]
 fn target_of_target_resolves_the_current_actor_without_changing_selection() {
     let mut world = admitted();
+    world.select_target(Some(9));
     let selected = world.target().selected;
     let focus = WorldEvent::TargetOfTarget(Some(5));
     assert!(game(&mut world, focus.clone()).unshown.is_none());
@@ -9870,6 +9871,7 @@ fn target_of_target_resolves_the_current_actor_without_changing_selection() {
 #[test]
 fn target_of_target_can_point_at_self_but_never_outlives_the_admission() {
     let mut world = admitted();
+    world.select_target(Some(5));
     game(&mut world, hit_points(9, 50, 100));
     game(&mut world, WorldEvent::TargetOfTarget(Some(9)));
     assert_eq!(world.target_of_target_health(), Some(50));
@@ -9898,4 +9900,87 @@ fn target_of_target_keeps_other_dialects_unshown() {
         );
         assert_eq!(world.target_of_target_health(), None);
     }
+}
+
+fn fighting_target() -> ClientWorld {
+    let mut world = admitted();
+    game(&mut world, WorldEvent::Spawns(vec![spawn(6), spawn(7)]));
+    game(&mut world, target_changed(1, 0, 1, Some(5), true));
+    game(
+        &mut world,
+        WorldEvent::HealthPercent {
+            spawn_id: 6,
+            percent: 97,
+        },
+    );
+    game(&mut world, WorldEvent::TargetOfTarget(Some(6)));
+    assert_eq!(world.target_of_target_health(), Some(97));
+    world
+}
+
+#[test]
+fn target_of_target_ends_when_the_selected_actor_leaves_or_dies() {
+    for killed in [false, true] {
+        let mut world = fighting_target();
+        if killed {
+            game(
+                &mut world,
+                WorldEvent::Death(Death {
+                    spawn_id: 5,
+                    killer_id: 6,
+                    corpse_id: 5,
+                    bind_zone_id: 0,
+                    corpse_name: None,
+                }),
+            );
+            assert_eq!(world.target().selected, None);
+            assert_eq!(world.target_of_target_health(), None);
+        }
+        game(&mut world, WorldEvent::Despawn(5));
+        assert_eq!(world.target().selected, None);
+        assert_eq!(world.health(6), Some(97));
+        assert_eq!(world.target_of_target_health(), None);
+        // A report with no selection must not attach to a later choice.
+        game(&mut world, WorldEvent::TargetOfTarget(Some(6)));
+        assert_eq!(world.target_of_target_health(), None);
+        world.select_target(Some(7));
+        assert_eq!(world.target_of_target_health(), None);
+        game(&mut world, WorldEvent::TargetOfTarget(Some(6)));
+        assert_eq!(world.target_of_target_health(), Some(97));
+    }
+}
+
+#[test]
+fn target_of_target_never_follows_a_local_switch_or_reselection() {
+    let mut world = fighting_target();
+    world.select_target(Some(7));
+    assert_eq!(world.target_of_target_health(), None);
+    world.select_target(Some(5));
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, WorldEvent::TargetOfTarget(Some(6)));
+    assert_eq!(world.target_of_target_health(), Some(97));
+    world.select_target(None);
+    assert_eq!(world.target_of_target_health(), None);
+}
+
+#[test]
+fn target_of_target_follows_only_the_current_projection_and_incarnation() {
+    let mut world = fighting_target();
+    game(&mut world, target_changed(1, 0, 2, Some(5), true));
+    assert!(game(&mut world, target_changed(1, 0, 1, None, true)).ignored());
+    assert_eq!(world.target_of_target_health(), Some(97));
+    game(&mut world, target_changed(1, 0, 3, Some(7), true));
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, target_changed(1, 0, 4, Some(5), true));
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, WorldEvent::TargetOfTarget(Some(6)));
+    assert_eq!(world.target_of_target_health(), Some(97));
+    game(&mut world, WorldEvent::Spawns(vec![spawn(5)]));
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, target_changed(1, 0, 5, Some(5), true));
+    assert_eq!(world.target_of_target_health(), None);
+    game(&mut world, WorldEvent::TargetOfTarget(Some(6)));
+    assert_eq!(world.target_of_target_health(), Some(97));
+    game(&mut world, target_changed(1, 0, 6, None, true));
+    assert_eq!(world.target_of_target_health(), None);
 }
