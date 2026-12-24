@@ -222,7 +222,6 @@ impl Preview {
     ) {
         let job = self.job;
         let packs = self.packs.clone();
-        let settings_directory = settings.settings_directory.clone();
         let read_ahead = scene
             .warmup()
             .map(|read| read.preview(&directory, &zone, layout, &packs));
@@ -233,7 +232,6 @@ impl Preview {
         };
         self.loading.start(job, move || {
             let source = eq_client_world::zone::SceneSource {
-                settings_directory: settings_directory.as_deref(),
                 read_ahead: read_ahead.as_ref(),
                 directory: &directory,
                 packs: &packs,

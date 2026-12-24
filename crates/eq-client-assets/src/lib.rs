@@ -432,13 +432,7 @@ pub fn load_zone_with_graphics(
     let short_name = zone_name(short_name)?;
     let packs = GraphicsPacks::open(eq_directory, ids).map_err(LoadError::GraphicsPack)?;
     let archive = (short_name, layout);
-    read_zone(
-        eq_directory,
-        archive,
-        Textures::Realize,
-        &packs,
-        prepared::Textures::default(),
-    )
+    read_zone(eq_directory, archive, Textures::Realize, &packs)
 }
 
 /// Loads a zone's solids alone: its collision, its regions and its placed
@@ -457,7 +451,6 @@ pub fn load_zone_collision(eq_directory: &Path, short_name: &str) -> Result<Zone
         (short_name, ZoneLayout::default()),
         Textures::Skip,
         &GraphicsPacks::default(),
-        prepared::Textures::default(),
     )
 }
 
@@ -532,7 +525,6 @@ fn read_zone(
     (short_name, layout): (&str, ZoneLayout),
     textures_read: Textures,
     packs: &GraphicsPacks,
-    prepared: prepared::Textures,
 ) -> Result<ZoneAsset, LoadError> {
     let source = zone_source(eq_directory, short_name, layout)?;
     if source.is_eqg() {
@@ -542,14 +534,7 @@ fn read_zone(
     }
     let mut archive = open_zone(eq_directory, short_name)?;
     let objects = || open_zone_objects(eq_directory, short_name);
-    let mut zone = read_open_zone(
-        &mut archive,
-        objects,
-        short_name,
-        textures_read,
-        packs,
-        prepared,
-    )?;
+    let mut zone = read_open_zone(&mut archive, objects, short_name, textures_read, packs)?;
     if textures_read == Textures::Realize {
         zone.day_light = lighting::day_light(eq_directory);
         zone.sky_light = lighting::sky_light(eq_directory, short_name);
@@ -566,7 +551,6 @@ fn read_open_zone<O: io::Read + io::Seek>(
     short_name: &str,
     textures_read: Textures,
     packs: &GraphicsPacks,
-    prepared: prepared::Textures,
 ) -> Result<ZoneAsset, LoadError> {
     let (world_name, world_bytes) = zone_world(archive, short_name)?;
     let world = parse_wld(&world_bytes, &world_name)?;
@@ -592,7 +576,6 @@ fn read_open_zone<O: io::Read + io::Seek>(
 
     let mut textures = Vec::new();
     let mut texture_indices = packs.index(&archives::s3d_name(archives::zone(short_name)))?;
-    prepared.terrain(&mut texture_indices);
     let mut primitives = Vec::new();
     let mut terrain_materials = Vec::new();
 
@@ -626,7 +609,6 @@ fn read_open_zone<O: io::Read + io::Seek>(
     if objects.is_some() && packs.selected() {
         texture_indices = packs.index(&archives::s3d_name(&archives::zone_objects(short_name)))?;
     }
-    let prepared_textures = prepared.objects(&mut texture_indices, textures.len());
     let (models, objects, report) = load_object_models(
         objects,
         short_name,
@@ -645,7 +627,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         sky_light: None,
         own_ambient: own_ambient(doc),
         textures,
-        prepared_textures,
+        prepared_textures: Default::default(),
         models,
         objects,
         objects_unplaced: report.unplaced,

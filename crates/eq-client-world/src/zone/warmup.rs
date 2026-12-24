@@ -9,8 +9,7 @@ use eq_client_state::background::Background;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Maximum prepared texture bytes held by the one waiting zone. Oversized
-/// previews still display, and admission can use the regular disk cache.
+/// Maximum prepared texture bytes parked for a possible future admission.
 const IMAGE_BUDGET: usize = 256 * 1024 * 1024;
 
 /// The latest preview or destination the client expects to enter.
@@ -70,14 +69,7 @@ impl Warmup {
 
     /// Start archive work on a destination hint. A character preview knows
     /// the character's preferences better than a speculative hint does.
-    pub fn prefetch(
-        &mut self,
-        directory: &Path,
-        zone: &str,
-        layout: ZoneLayout,
-        packs: &[String],
-        settings_directory: Option<&Path>,
-    ) {
+    pub fn prefetch(&mut self, directory: &Path, zone: &str, layout: ZoneLayout, packs: &[String]) {
         if self
             .waiting
             .as_ref()
@@ -86,9 +78,8 @@ impl Warmup {
             return;
         }
         let read = self.preview(directory, zone, layout, packs);
-        let settings = settings_directory.map(Path::to_owned);
         self.work.start(0, move || {
-            let _ = read.0.read(Use::Hint, settings.as_deref());
+            let _ = read.0.read(Use::Hint);
         });
     }
 
@@ -125,7 +116,7 @@ impl ReadAhead {
         {
             return None;
         }
-        request.read(usage, source.settings_directory)
+        request.read(usage)
     }
 }
 
@@ -134,7 +125,7 @@ impl Request {
         self.directory == directory && self.zone == zone && self.packs == packs
     }
 
-    fn read(&self, usage: Use, settings: Option<&Path>) -> Option<ZoneAsset> {
+    fn read(&self, usage: Use) -> Option<ZoneAsset> {
         let mut slot = eq_client_core::locks::lock(&self.slot);
         // Do not delay a cold admission with speculative work.
         if usage == Use::Admission && slot.is_none() {
@@ -158,22 +149,37 @@ impl Request {
         if usage == Use::Admission {
             return None;
         }
-        let (asset, unchanged) = gpu_assets::load_keyed_zone(
+        let mut asset = eq_client_assets::load_zone_with_graphics(
             &self.directory,
             &self.zone,
             self.layout,
             &self.packs,
-            settings,
-            key,
         )
         .ok()?;
-        if !unchanged || gpu_assets::prepared_texture_bytes(&asset) > IMAGE_BUDGET {
+        gpu_assets::prepare_zone_images(&mut asset);
+        if gpu_assets::zone_cache_key(&self.directory, &self.zone, self.layout, &self.packs)
+            != Some(key)
+        {
             return Some(asset);
+        }
+        let bytes = gpu_assets::prepared_texture_bytes(&asset);
+        self.finish(&mut slot, Ready { key, zone: asset }, usage, bytes)
+    }
+
+    fn finish(
+        &self,
+        slot: &mut Option<Ready>,
+        ready: Ready,
+        usage: Use,
+        bytes: usize,
+    ) -> Option<ZoneAsset> {
+        if bytes > IMAGE_BUDGET {
+            return Some(ready.zone);
         }
         // Prepared texture data is shared. Each scene builds its own
         // animation timers, materials, meshes and collision state.
-        let preview = (usage == Use::Preview).then(|| asset.clone());
-        *slot = Some(Ready { key, zone: asset });
+        let preview = (usage == Use::Preview).then(|| ready.zone.clone());
+        *slot = Some(ready);
         preview
     }
 }
@@ -200,7 +206,7 @@ mod tests {
         let directory = Path::new("test-install");
         let packs = vec!["first".to_owned(), "last".to_owned()];
         let preview = work.preview(directory, "nexus", ZoneLayout::Revamped, &packs);
-        work.prefetch(directory, "nexus", ZoneLayout::Classic, &packs, None);
+        work.prefetch(directory, "nexus", ZoneLayout::Classic, &packs);
         assert!(Arc::ptr_eq(&preview.0, &work.take().unwrap().0));
         assert!(work.take().is_none());
 
@@ -252,5 +258,56 @@ mod tests {
         });
         assert!(reuse(&mut slot, [2; 32], &Use::Admission).is_none());
         assert!(slot.is_none());
+    }
+
+    #[test]
+    fn oversized_hint_passes_once_to_an_admission_that_joined_the_read() {
+        let mut work = Warmup::default();
+        let read = work.preview(Path::new("game"), "nexus", ZoneLayout::Classic, &[]);
+        let key = [7; 32];
+        let ready = || Ready {
+            key,
+            zone: ZoneAsset {
+                short_name: "nexus".into(),
+                ..Default::default()
+            },
+        };
+        // The worker still owns the slot while the frame thread hands off its ticket.
+        let mut slot = eq_client_core::locks::lock(&read.0.slot);
+        let admission = work.take().unwrap();
+        assert!(work.take().is_none());
+        assert!(
+            read.0
+                .finish(&mut slot, ready(), Use::Hint, IMAGE_BUDGET + 1)
+                .is_none()
+        );
+        drop(slot);
+        let mut slot = eq_client_core::locks::lock(&admission.0.slot);
+        assert_eq!(
+            reuse(&mut slot, key, &Use::Admission).unwrap().short_name,
+            "nexus"
+        );
+        assert!(reuse(&mut slot, key, &Use::Admission).is_none());
+    }
+
+    #[test]
+    fn oversized_zones_are_not_parked_for_a_possible_entry() {
+        let mut work = Warmup::default();
+        let read = work.preview(Path::new("game"), "nexus", ZoneLayout::Classic, &[]);
+        let mut slot = eq_client_core::locks::lock(&read.0.slot);
+        for usage in [Use::Hint, Use::Preview] {
+            let ready = Ready {
+                key: [1; 32],
+                zone: ZoneAsset::default(),
+            };
+            let _ = read.0.finish(&mut slot, ready, usage, IMAGE_BUDGET + 1);
+            assert!(slot.is_none());
+        }
+        let ready = Ready {
+            key: [1; 32],
+            zone: ZoneAsset::default(),
+        };
+        let _ = read.0.finish(&mut slot, ready, Use::Hint, IMAGE_BUDGET);
+        assert!(slot.is_some());
     }
 }

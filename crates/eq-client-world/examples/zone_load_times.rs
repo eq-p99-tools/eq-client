@@ -6,11 +6,8 @@
 //!     <installation> <repeats> <zone>[:<model>,<model>...] ...
 //! ```
 //!
-//! Insert `--entries <settings-directory>` before the first zone to measure
-//! the client's ordinary entry, preview and entry after preview instead.
-//! Use a separate, existing writable directory outside the installation.
-//! The first visit can populate its texture cache. Each subsequent pass
-//! uses the same cache, without a GPU, network or server-side wait.
+//! Add `--entries` before the first zone to time ordinary entry, character
+//! preview and entry after preview separately, without a GPU or server.
 //!
 //! Every zone is loaded `repeats` times over, the whole list in turn each
 //! time, as a player walking a circuit would meet them. The output is one JSON
@@ -235,7 +232,6 @@ fn spawns_together(directory: &Path, zone: &str, models: &[String], stores: &mut
             let (name, mut staged) = (model.clone(), stores.stage());
             loads.request(model.clone(), move || {
                 let source = SceneSource {
-                    settings_directory: None,
                     read_ahead: None,
                     directory: &directory,
                     packs: &[],
@@ -295,7 +291,6 @@ fn measure(
 ) -> Result<serde_json::Map<String, Value>, Box<dyn Error>> {
     let archives = CharacterArchives::default();
     let source = SceneSource {
-        settings_directory: None,
         read_ahead: None,
         directory,
         packs: &[],
@@ -395,7 +390,7 @@ fn measure(
 
 /// Compare ordinary entry with admission immediately after the same zone's
 /// preview. Each scene has independent stores and character archives.
-fn entries(directory: &Path, settings: &Path, zone: &str) -> Result<Value, Box<dyn Error>> {
+fn entries(directory: &Path, zone: &str) -> Result<Value, Box<dyn Error>> {
     use eq_client_world::zone::Warmup;
     let mut warmup = Warmup::default();
     let player = eq_client_state::testing::player(1);
@@ -421,7 +416,6 @@ fn entries(directory: &Path, settings: &Path, zone: &str) -> Result<Value, Box<d
             packs: &[],
             layout: eq_client_assets::ZoneLayout::default(),
             archives: &CharacterArchives::default(),
-            settings_directory: Some(settings),
             read_ahead: read.as_ref(),
         };
         let mut stores = Stores::default();
@@ -463,15 +457,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let directory = PathBuf::from(args.next().ok_or(usage)?);
     let repeats: usize = args.next().ok_or(usage)?.parse()?;
     let mut args = args.peekable();
-    let settings = if args.next_if(|arg| arg == "--entries").is_some() {
-        let path = PathBuf::from(args.next().ok_or(usage)?);
-        if !path.is_dir() || path.canonicalize()?.starts_with(directory.canonicalize()?) {
-            return Err("use an existing settings directory outside the installation".into());
-        }
-        Some(path)
-    } else {
-        None
-    };
+    let compare_entries = args.next_if(|arg| arg == "--entries").is_some();
     let zones: Vec<(String, Vec<String>)> = args
         .map(|zone| match zone.split_once(':') {
             Some((zone, models)) => (
@@ -492,9 +478,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|error| error.to_string())?;
 
     for pass in 1..=repeats {
-        if let Some(settings) = &settings {
+        if compare_entries {
             for (zone, _) in &zones {
-                let mut row = entries(&directory, settings, zone)?;
+                let mut row = entries(&directory, zone)?;
                 row["pass"] = json!(pass);
                 row["zone"] = json!(zone);
                 println!("{row}");

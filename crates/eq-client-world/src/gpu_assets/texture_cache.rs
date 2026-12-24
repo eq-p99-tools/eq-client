@@ -1,5 +1,4 @@
-//! Prepared static texture images. Re-read geometry and material references
-//! from the installation even when every image comes from disk.
+//! Share prepared static images between the preview and its admitted scene.
 use super::{BC_TEXTURES, BuiltTextures, repeat_sampler, zone_textures};
 use bevy::{
     asset::RenderAssetUsages,
@@ -7,7 +6,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use eq_client_assets::{
-    BlockFormat, LoadError, ZoneAsset, ZoneLayout,
+    BlockFormat, ZoneAsset, ZoneLayout,
     prepared::{self, Texture, Textures},
 };
 use std::{
@@ -16,7 +15,6 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-mod disk;
 #[cfg(test)]
 mod tests;
 
@@ -53,75 +51,6 @@ pub fn zone_cache_key(
     Some(*hash.finalize().as_bytes())
 }
 
-/// Read the zone and build its upload images. A missing or malformed cache
-/// is equivalent to a cold load. Overlay errors retain the ordinary reader's
-/// fallback policy at the caller.
-///
-/// # Errors
-/// As for the ordinary zone reader.
-pub fn load_zone(
-    directory: &Path,
-    name: &str,
-    layout: ZoneLayout,
-    ids: &[String],
-    settings_directory: Option<&Path>,
-) -> Result<ZoneAsset, LoadError> {
-    read(directory, name, layout, ids, settings_directory, None).map(|(zone, _)| zone)
-}
-
-/// Load after checking a warmup slot, reusing the key already computed by
-/// that lookup. The second result says whether the inputs still match and
-/// the zone can be retained in that slot.
-///
-/// # Errors
-/// As for the ordinary zone reader.
-pub fn load_keyed_zone(
-    directory: &Path,
-    name: &str,
-    layout: ZoneLayout,
-    ids: &[String],
-    settings_directory: Option<&Path>,
-    key: [u8; 32],
-) -> Result<(ZoneAsset, bool), LoadError> {
-    read(directory, name, layout, ids, settings_directory, Some(key))
-}
-
-fn read(
-    directory: &Path,
-    name: &str,
-    layout: ZoneLayout,
-    ids: &[String],
-    settings: Option<&Path>,
-    prior: Option<[u8; 32]>,
-) -> Result<(ZoneAsset, bool), LoadError> {
-    let key = || zone_cache_key(directory, name, layout, ids);
-    let cache = settings.and_then(|settings| {
-        let source = eq_client_assets::zone_source(directory, name, layout).ok()?;
-        if source.is_eqg() {
-            return None;
-        }
-        disk::Cache::new(directory, settings, prior.or_else(key)?)
-    });
-    if let Some(cache) = &cache
-        && let Some(table) = cache.read()
-        && let Ok(zone) = table.load(directory, name, layout, ids)
-        && zone.textures.is_empty()
-        && !zone.prepared_textures.images.is_empty()
-        && (prior.is_none() || prior == key())
-    {
-        return Ok((zone, true));
-    }
-    let mut zone = eq_client_assets::load_zone_with_graphics(directory, name, layout, ids)?;
-    prepare(&mut zone);
-    let unchanged = prior
-        .or_else(|| cache.as_ref().map(|c| c.key))
-        .is_some_and(|initial| key() == Some(initial));
-    if unchanged && let Some(cache) = cache {
-        cache.save(&zone.prepared_textures);
-    }
-    Ok((zone, unchanged))
-}
-
 /// Size of the shared texture bytes retained with a prepared zone.
 #[must_use]
 pub fn prepared_texture_bytes(zone: &ZoneAsset) -> usize {
@@ -132,7 +61,7 @@ pub fn prepared_texture_bytes(zone: &ZoneAsset) -> usize {
         .sum()
 }
 
-fn prepare(zone: &mut ZoneAsset) {
+pub(crate) fn prepare_zone_images(zone: &mut ZoneAsset) {
     let names: Vec<_> = zone.textures.iter().map(|t| t.name.clone()).collect();
     let built = zone_textures::build(zone);
     zone.prepared_textures.images = Arc::new(

@@ -372,7 +372,6 @@ fn pictured(directory: &Path, zone: &str) -> Result<(), String> {
 impl Source {
     fn scene(&self) -> SceneSource<'_> {
         SceneSource {
-            settings_directory: None,
             read_ahead: None,
             directory: &self.directory,
             packs: &self.packs,

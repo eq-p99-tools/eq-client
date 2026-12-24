@@ -928,13 +928,7 @@ pub(super) fn receive(
         let layout = options.as_deref().map_or_else(Default::default, |active| {
             super::zone::layout(&active.options.qol)
         });
-        warmup.prefetch(
-            directory,
-            zone,
-            layout,
-            &settings.0.graphics_packs,
-            settings.0.settings_directory.as_deref(),
-        );
+        warmup.prefetch(directory, zone, layout, &settings.0.graphics_packs);
     }
     let admission = state.world.session_id();
     if let Some(result) = state.loading.poll(admission) {
@@ -1113,7 +1107,6 @@ fn start_entry(
             terrain_only: settings.terrain_only,
         };
         let packs = settings.graphics_packs.clone();
-        let settings_directory = settings.settings_directory.clone();
         let asked = super::zone::layout(&own.qol);
         // The server's zone lines follow the admission in the session's news.
         let (lines, told) = std::sync::mpsc::channel();
@@ -1136,7 +1129,6 @@ fn start_entry(
                 );
             }
             let source = eq_client_world::zone::SceneSource {
-                settings_directory: settings_directory.as_deref(),
                 read_ahead: read_ahead.as_ref(),
                 directory: &directory,
                 packs: &packs,

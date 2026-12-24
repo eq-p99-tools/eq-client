@@ -18,7 +18,7 @@ use image::{RgbaImage, imageops::FilterType};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 pub use texture_cache::prepared_texture_bytes;
-pub(crate) use texture_cache::{load_keyed_zone, load_zone, zone_cache_key};
+pub(crate) use texture_cache::{prepare_zone_images, zone_cache_key};
 pub use zone_textures::{ZoneGraphics, ZoneTextures};
 /// A zone texture's images, as drawn and as masked.
 pub struct TextureImages {
