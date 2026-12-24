@@ -247,6 +247,10 @@ pub(super) fn show(
             });
         let job = preview.job;
         let packs = preview.packs.clone();
+        let settings_directory = settings.0.settings_directory.clone();
+        let read_ahead = scene
+            .warmup()
+            .map(|read| read.preview(&directory, &zone, layout, &packs));
         let staged = scene.stage();
         let preparing = super::zone::Preparing {
             terrain_only: settings.0.terrain_only,
@@ -254,6 +258,8 @@ pub(super) fn show(
         };
         preview.loading.start(job, move || {
             let source = eq_client_world::zone::SceneSource {
+                settings_directory: settings_directory.as_deref(),
+                read_ahead: read_ahead.as_ref(),
                 directory: &directory,
                 packs: &packs,
                 layout,

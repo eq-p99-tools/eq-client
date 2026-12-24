@@ -7,6 +7,13 @@ client stores its own files. By default it uses `eq-client` under the per-user
 settings directory. The installation's configuration is read as input; these
 preferences are written to the separate settings directory.
 
+The client keeps up to 4 GiB of prepared zone textures in `zone-textures`
+under the settings directory. Close the client and delete that folder to
+reclaim the space. The next visit rebuilds any missing entries. Changing
+the installed archives or graphics pack order invalidates affected entries.
+Loose texture replacements use the ordinary loader. The cache is optional
+and is skipped if the settings directory is inside the game installation.
+
 `NoSafeDrop` in the options file stores the original Titanium ground-drop
 preference per character. Its values are 0 to ask, 1 to drop immediately, and
 -1 to refuse drops. Missing values use the installation's `[Options]`

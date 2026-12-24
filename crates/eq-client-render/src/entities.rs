@@ -357,6 +357,8 @@ impl Resolve for NearbyEntities {
                 let mut made = stages.stage();
                 self.loading.request((code, generation), move || {
                     let source = eq_client_world::zone::SceneSource {
+                        settings_directory: None,
+                        read_ahead: None,
                         directory: &directory,
                         packs: &packs,
                         // Only characters are read here.

@@ -579,6 +579,47 @@ type Definitions<'w> = (
     Option<Res<'w, super::options::OptionsState>>,
 );
 
+/// Only the latest unresolved destination merits a speculative archive read.
+/// The server's admission and zone lines still choose what actually loads.
+#[derive(Default)]
+pub(super) struct ZoneHint {
+    last: Option<(u64, u32)>,
+}
+
+impl ZoneHint {
+    fn destination(state: &OnlineState) -> Option<u32> {
+        let world = state.world();
+        if !state.enabled || world.ended() {
+            return None;
+        }
+        if world.session_id().is_some() {
+            // Zero means the server will resolve the bind destination.
+            let zone = world.pending_transfer()?.zone_id;
+            return (zone != 0).then_some(u32::from(zone));
+        }
+        // Enter World can be asked for before the preview starts, or even
+        // without a listed model. A highlight alone belongs to the preview.
+        let selection = state.selection.as_ref()?;
+        if !selection.entering() || selection.scope() != world.characters()?.scope() {
+            return None;
+        }
+        selection.entry(selection.chosen()?)?.zone_id
+    }
+
+    fn take(&mut self, state: &OnlineState, ended: bool) -> Option<&'static str> {
+        let next = if ended {
+            None
+        } else {
+            Self::destination(state).map(|zone| (state.connection_revision, zone))
+        };
+        if self.last == next {
+            return None;
+        }
+        self.last = next;
+        eq_client_core::zones::short_name(next?.1)
+    }
+}
+
 /// Session input, the viewer-local ordinal used to trace its application and
 /// the interface recording that notes when it came.
 type ReceiveContext<'w, 's> = (
@@ -586,6 +627,7 @@ type ReceiveContext<'w, 's> = (
     Option<Res<'w, super::login::FrontEnd>>,
     Option<ResMut<'w, super::outbox::Outbox>>,
     Local<'s, u64>,
+    Local<'s, ZoneHint>,
     Option<ResMut<'w, super::ui_replay::Tape>>,
 );
 
@@ -598,7 +640,7 @@ type ReceiveContext<'w, 's> = (
 )]
 pub(super) fn receive(
     mut commands: Commands,
-    (updates, front, outbox, mut damage_trace_ordinal, mut tape): ReceiveContext<'_, '_>,
+    (updates, front, outbox, mut damage_trace_ordinal, mut hint, mut tape): ReceiveContext<'_, '_>,
     definitions: Definitions<'_>,
     mut state: ResMut<OnlineState>,
     mut panels: Panels,
@@ -791,7 +833,11 @@ pub(super) fn receive(
                     &mut state,
                     (&settings.0, own),
                     directory,
-                    (scene.stage(), scene.archives()),
+                    (
+                        scene.stage(),
+                        scene.archives(),
+                        scene.warmup().and_then(eq_client_world::zone::Warmup::take),
+                    ),
                     &mut chat,
                 );
             }
@@ -866,6 +912,24 @@ pub(super) fn receive(
         if ended || taken < BATCH || started.elapsed() >= share {
             break;
         }
+    }
+    // A later update in this batch may have withdrawn or superseded the
+    // offer. Use only the current in-memory layout as a hint here. The
+    // admitted load checks the character's actual options and server lines.
+    if let Some(zone) = hint.take(&state, ended)
+        && let Some(directory) = settings.0.eq_directory.as_deref()
+        && let Some(warmup) = scene.warmup()
+    {
+        let layout = options.as_deref().map_or_else(Default::default, |active| {
+            super::zone::layout(&active.options.qol)
+        });
+        warmup.prefetch(
+            directory,
+            zone,
+            layout,
+            &settings.0.graphics_packs,
+            settings.0.settings_directory.as_deref(),
+        );
     }
     let admission = state.world.session_id();
     if let Some(result) = state.loading.poll(admission) {
@@ -1012,9 +1076,10 @@ fn start_entry(
     state: &mut OnlineState,
     (settings, own): (&crate::ViewerConfig, eq_client_core::options::Options),
     directory: &std::path::Path,
-    (staged, archives): (
+    (staged, archives, read_ahead): (
         eq_client_world::staged::Staged,
         eq_client_assets::characters::CharacterArchives,
+        Option<eq_client_world::zone::ReadAhead>,
     ),
     chat: &mut super::chat::ChatState,
 ) {
@@ -1043,6 +1108,7 @@ fn start_entry(
             terrain_only: settings.terrain_only,
         };
         let packs = settings.graphics_packs.clone();
+        let settings_directory = settings.settings_directory.clone();
         let asked = super::zone::layout(&own.qol);
         // The server's zone lines follow the admission in the session's news.
         let (lines, told) = std::sync::mpsc::channel();
@@ -1065,6 +1131,8 @@ fn start_entry(
                 );
             }
             let source = eq_client_world::zone::SceneSource {
+                settings_directory: settings_directory.as_deref(),
+                read_ahead: read_ahead.as_ref(),
                 directory: &directory,
                 packs: &packs,
                 layout,
