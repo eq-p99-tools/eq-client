@@ -5623,3 +5623,96 @@ fn health_clicks_on_a_locked_window_select_without_moving_it() {
         }
     }
 }
+
+fn held_gauge_move(app: &mut App, at: Vec2) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    gauge_cursor(app, at);
+    app.update();
+}
+
+fn gauge_position(app: &App, frame: Entity) -> (Val, bool) {
+    (
+        app.world().get::<Node>(frame).unwrap().left,
+        app.world()
+            .get::<crate::windows::Frame>(frame)
+            .unwrap()
+            .placed(),
+    )
+}
+
+#[test]
+fn health_clicks_with_a_three_pixel_tremble_select_without_placing_the_window() {
+    for member in [None, Some(0)] {
+        for name in [true, false] {
+            let (mut app, commands) = health_app(false);
+            let (frame, control) = gauge_frame(&mut app, member, name);
+            let start = Vec2::new(130., if name { 108. } else { 122. });
+            gauge_cursor(&mut app, start);
+            health_edge(&mut app, control, MouseButton::Left, Interaction::Pressed);
+            assert_eq!(gauge_position(&app, frame), (Val::Px(100.), false));
+            held_gauge_move(&mut app, start + Vec2::X * 3.);
+            assert_eq!(gauge_position(&app, frame), (Val::Px(100.), false));
+            health_edge(&mut app, control, MouseButton::Left, Interaction::Hovered);
+            assert_eq!(gauge_position(&app, frame), (Val::Px(100.), false));
+            let expected = Some(if member.is_some() { 9 } else { 7 });
+            assert!(
+                matches!(commands.try_recv(),Ok(ClientCommand::Target(Stamped {
+                command:TargetCommand::Select{spawn_id,..},..
+            })) if spawn_id==expected)
+            );
+            assert!(commands.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn health_clicks_claim_at_six_logical_pixels_even_when_the_pointer_returns() {
+    let (mut app, commands) = health_app(false);
+    let (frame, control) = gauge_frame(&mut app, None, true);
+    let scale = 1.5;
+    let size = Vec2::new(120., 60.) * scale;
+    app.world_mut().entity_mut(frame).insert((
+        ComputedNode {
+            size,
+            inverse_scale_factor: 1. / scale,
+            ..default()
+        },
+        UiGlobalTransform::from(bevy::math::Affine2::from_translation(
+            Vec2::splat(100.) * scale + size / 2.,
+        )),
+    ));
+    let start = Vec2::new(130., 108.) * scale;
+    gauge_cursor(&mut app, start);
+    health_edge(&mut app, control, MouseButton::Left, Interaction::Pressed);
+    held_gauge_move(&mut app, start + Vec2::X * 8.);
+    assert_eq!(gauge_position(&app, frame), (Val::Px(100.), false));
+    held_gauge_move(&mut app, start + Vec2::X * 9.);
+    assert_eq!(gauge_position(&app, frame), (Val::Px(106.), true));
+    held_gauge_move(&mut app, start);
+    assert_eq!(gauge_position(&app, frame), (Val::Px(100.), true));
+    health_edge(&mut app, control, MouseButton::Left, Interaction::Hovered);
+    assert!(commands.try_recv().is_err());
+    assert_eq!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .target()
+            .selected,
+        None
+    );
+}
+
+#[test]
+fn health_clicks_leave_the_rest_of_the_frame_immediately_draggable() {
+    let (mut app, commands) = health_app(false);
+    let (frame, _) = gauge_frame(&mut app, None, true);
+    let start = Vec2::new(130., 145.);
+    gauge_cursor(&mut app, start);
+    health_edge(&mut app, frame, MouseButton::Left, Interaction::Pressed);
+    held_gauge_move(&mut app, start + Vec2::X);
+    assert_eq!(gauge_position(&app, frame), (Val::Px(101.), true));
+    health_edge(&mut app, frame, MouseButton::Left, Interaction::Hovered);
+    assert!(commands.try_recv().is_err());
+}
