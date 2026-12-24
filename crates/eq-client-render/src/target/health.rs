@@ -156,6 +156,7 @@ pub(crate) fn draw(
         let mut control = parent.spawn((
             Health(member),
             crate::windows::DragHandle(frame),
+            crate::windows::ClickableHandle,
             crate::script::Named(crate::script::ClickTarget::Health { member, name }),
             Interaction::None,
             bevy::ui::FocusPolicy::Block,
