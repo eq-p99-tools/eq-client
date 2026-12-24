@@ -407,7 +407,12 @@ fn entries(directory: &Path, settings: &Path, zone: &str) -> Result<Value, Box<d
     let mut result = json!({});
     for step in ["enter", "preview", "after_preview"] {
         let read = match step {
-            "preview" => Some(warmup.preview(directory, zone, Default::default(), &[])),
+            "preview" => Some(warmup.preview(
+                directory,
+                zone,
+                eq_client_assets::ZoneLayout::default(),
+                &[],
+            )),
             "after_preview" => warmup.take(),
             _ => None,
         };
