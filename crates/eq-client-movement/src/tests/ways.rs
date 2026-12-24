@@ -1283,7 +1283,11 @@ const STREET: f32 = -43.25;
 /// The zone gives the body a position as it loads. The only lower surface
 /// is the outer box, beyond the limit the zone sent.
 fn crossing(height: f32) -> Play {
-    let at = Vec3::from_array(eq_client_core::render_vector([5045.0, 875.75, height]));
+    crossing_at(875.75, height)
+}
+
+fn crossing_at(y: f32, height: f32) -> Play {
+    let at = Vec3::from_array(eq_client_core::render_vector([5045.0, y, height]));
     let faces = [STREET, -181.0].into_iter().flat_map(|y| {
         platform(0.0)
             .into_iter()
@@ -1414,6 +1418,48 @@ fn crossing_with_the_server_repeating_the_arrival_before_input() {
     repeat_position(&mut play);
     play.hold(&[F]);
     stands_on_street(play);
+}
+
+/// The zone gives the full position, then reports the same place in
+/// eighths. Use both the higher and lower starts on the same hillside.
+#[test]
+fn crossing_keeps_the_entry_when_the_first_update_truncates_to_eighths() {
+    for (y, z, to_y, to_z) in [
+        (875.703, -45.5897, 875.625, -45.5),
+        (875.715, -45.378, 875.625, -45.375),
+        (875.778, -45.5902, 875.75, -45.5),
+        (875.709, -45.4863, 875.625, -45.375),
+        (875.703, -45.592, 875.625, -45.5),
+        (875.709, -45.4912, 875.625, -45.375),
+        (875.73, -45.131, 875.625, -45.125),
+        (875.728, -45.1684, 875.625, -45.125),
+    ] {
+        let mut play = crossing_at(y, z);
+        let entry = play.session.position();
+        let update = eq_client_core::WorldPosition {
+            y: to_y,
+            z: to_z,
+            ..entry
+        };
+        correct(&mut play, update);
+        play.hold(&[F]);
+        stands_on_street(play);
+    }
+}
+
+/// A correction can be less than an eighth away without being the
+/// same place on the wire. Neither a neighbouring cell nor a general
+/// small displacement is an echo.
+#[test]
+fn crossing_rejects_nearby_moves_that_are_not_the_packed_entry() {
+    for (y, z) in [(875.75, -45.375), (875.625, -45.5), (875.71, -45.378)] {
+        let mut play = crossing_at(875.715, -45.378);
+        let entry = play.session.position();
+        correct(&mut play, eq_client_core::WorldPosition { y, z, ..entry });
+        play.frames(36);
+        let end = play.session.position();
+        assert!(end.z < z - 3.0, "move to {y}, {z}: {end:?}");
+    }
 }
 
 #[test]
