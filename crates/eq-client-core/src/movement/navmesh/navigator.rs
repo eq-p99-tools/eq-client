@@ -319,7 +319,12 @@ fn legs(
 /// when the straight way past it keeps the route's room from the mesh's
 /// outline, stays within the cost of the bends along the ground and
 /// passes no door the way through the corner didn't.
-fn straightened(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3>) -> Vec<Vec3> {
+pub(super) fn straightened(
+    mesh: &NavMesh,
+    areas: &Areas,
+    from: Vec3,
+    mut corners: Vec<Vec3>,
+) -> Vec<Vec3> {
     // How many corners ahead a straight way is looked for, to keep a long
     // winding way's work short.
     const AHEAD: usize = 16;

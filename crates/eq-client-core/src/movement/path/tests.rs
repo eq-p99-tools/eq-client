@@ -173,6 +173,41 @@ fn a_clear_line_through_a_dip_can_be_longer_than_going_around() {
 }
 
 #[test]
+fn a_grid_repair_cannot_walk_through_a_wide_thin_wall() {
+    // The sweep against a large triangle can miss a second contact
+    // when the first stopped only just clear of its face.
+    let land = quad(
+        [-14., 0., -3.],
+        [-14., 0., 5.],
+        [14., 0., 5.],
+        [14., 0., -3.],
+    );
+    let wall = quad(
+        [300., -250., -10.],
+        [-300., -250., 12.],
+        [-300., 250., 12.],
+        [300., 250., -10.],
+    );
+    let open = CollisionWorld::new(land).unwrap();
+    let shut = CollisionWorld::new(land.into_iter().chain(wall)).unwrap();
+    for x in [1.5, 1.497, 1.503] {
+        let a = Vec3::new(x, 0., -0.1);
+        let b = a + 2. * Vec3::Z;
+        for (start, goal) in [(a, b), (b, a)] {
+            for drops in [0., crate::movement::HARMLESS_DROP] {
+                let ask = || PathSearch::new(start, goal, 0.5, 6.).with_drops(drops);
+                assert!(matches!(search(ask(), &open), PathProgress::Found(_)));
+                assert_eq!(
+                    search(ask(), &shut),
+                    PathProgress::Failed,
+                    "{start} toward {goal}, drop {drops}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn an_open_floor_route_straightens_into_one_leg() {
     let world = CollisionWorld::new(floor()).unwrap();
     // Off the grid's eight directions, so the search returns a zigzag.
