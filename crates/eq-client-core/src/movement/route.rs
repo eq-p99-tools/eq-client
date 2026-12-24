@@ -1412,7 +1412,10 @@ impl Route {
                     && walks(feet, wait)
                     && fits(feet, wait)
                     && walks(wait, board)
-                    && fits(wait, board)
+                    // Prefer a detour over a walkable line only if both legs fit.
+                    // With no direct walk, return to the clear waiting spot and
+                    // let ordinary boarding handle a slide from there.
+                    && (!direct || fits(wait, board))
             })
             // Without a better approach, retain the ordinary walk and its
             // collision response. A level sphere sweep cannot predict a step up.
