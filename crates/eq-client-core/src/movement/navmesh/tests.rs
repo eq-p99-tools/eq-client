@@ -2134,6 +2134,39 @@ mod routes {
     }
 
     #[test]
+    fn a_dry_approach_keeps_its_door_and_needs_no_shore_search() {
+        // The door stands on the approach, outside the mapped hall.
+        let (_, planner) = zone(&floor(0.0, -20.0, 20.0));
+        let mut world = super::with_water(&floor(0.0, -40.0, 40.0), &[]);
+        let door = CollisionMesh::new(block([-41.0, 0.0, -25.25], [41.0, 10.0, -24.75])).unwrap();
+        world.set_door_obstacles(vec![(7, Arc::new(door))]);
+        let start = Vec3::Z * -32.0;
+        let goal = Vec3::Z * 16.0;
+        let mut ask = request(start, goal, vec![7]);
+        ask.swims = Some(100.0);
+        let mut search = planner.search(ask);
+        let path = found(run(&mut *search, &world, 16).0);
+        let passages = search.passages();
+        assert_eq!(path.len(), passages.len());
+        assert_eq!(
+            passages.iter().flatten().collect::<Vec<_>>(),
+            [&Passage::Door(7)]
+        );
+        let step = passages.iter().position(Option::is_some).unwrap();
+        assert!(step > 0 && path[step - 1].z < -25.0 && path[step].z > -25.0);
+        assert!(planner.mesh().locate(path[step]).is_none());
+        assert!(mesh_planned(&*search).0 > 0);
+        assert!(path.last().unwrap().distance(goal) <= 1.0);
+        // A gap at the start doesn't mean no dry way exists. Don't search
+        // the whole zone for shores before trying the mapped walk.
+        assert!(crate::locks::lock(&planner.mesh().shores).is_empty());
+
+        let mut shut = planner.search(request(start, goal, Vec::new()));
+        assert_eq!(run(&mut *shut, &world, 16).0, PathProgress::Failed);
+        assert!(shut.closest().unwrap().iter().all(|point| point.z < -25.0));
+    }
+
+    #[test]
     fn a_short_way_round_stays_with_the_grid() {
         let (world, mesh) = zone(&floor(0.0, -20.0, 20.0));
         let mut local = request(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec::new());
