@@ -775,19 +775,25 @@ impl AirborneController {
             .body_floor
             .filter(|cache| cache.at == feet && cache.dimensions == dimensions)
         {
-            let solid = cache.value.or_else(|| self.floor_over(world, feet));
-            return Ok(world.body_support(feet, solid));
+            return Ok(world.body_support(feet, cache.value));
         }
         // eqgame.exe 0x478512-0x478553: cold actor initialization at unlifted P.
         // [I] Other placement offsets/cache-counter optimizations stay separate.
         let solid = world.floor_with_room(feet, self.placed.unwrap_or(0.0))?;
-        let solid = solid.or_else(|| self.floor_over(world, feet));
         Ok(world.body_support(feet, solid))
     }
 
-    /// Where a body that arrived with no floor below it has to go.
-    fn floor_over(&self, world: &CollisionWorld, feet: Vec3) -> Option<f32> {
-        self.placed.and_then(|_| world.floor_over(feet))
+    /// Where a body that arrived with no floor below it goes, if it would
+    /// fall: a flying one stays where it is.
+    fn floor_over(
+        &self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        physics: VerticalPhysics,
+    ) -> Option<f32> {
+        (self.placed.is_some() && physics.gravity > 0.0)
+            .then(|| world.floor_over(feet))
+            .flatten()
     }
 
     // Keep the existing clock/velocity owner. Physics consumes its previous
@@ -803,6 +809,7 @@ impl AirborneController {
         let Ok(floor) = self.body_floor_at(world, feet) else {
             return feet;
         };
+        let floor = floor.or_else(|| self.floor_over(world, feet, physics));
         let dt = input.seconds.min(STEP);
         let guarded = !world.inside_guarded_liquid(feet, input.height, liquids);
         let grounded = self.velocity <= 0.0
@@ -893,7 +900,9 @@ impl AirborneController {
         }
         // The placement's probe is spent once a whole step has moved by it:
         // a shorter frame applies no gravity yet, so the body still owes
-        // its descent. A climb out of the ground goes on until it stands.
+        // its descent. A climb out of the ground goes on until it stands or
+        // comes no higher, as under the underside of a floor.
+        let climbing = climbing.filter(|_| position.y > feet.y);
         self.placed = climbing.or(self.placed.filter(|_| !stepped));
         self.rise = stepped.then_some(position.y - feet.y);
         if moved.refreshed

@@ -1132,3 +1132,90 @@ fn a_fall_past_a_floor_goes_on() {
     let at = play.bench.drawn.translation;
     assert!(at.y < 100.0, "{at}");
 }
+
+/// A platform `thick` through, with an underside, and nothing below it.
+fn platform(thick: f32) -> Vec<[[f32; 3]; 3]> {
+    let under = 210.0 - thick;
+    vec![
+        [
+            [-60.0, 210.0, -60.0],
+            [-60.0, 210.0, 60.0],
+            [60.0, 210.0, 60.0],
+        ],
+        [
+            [-60.0, 210.0, -60.0],
+            [60.0, 210.0, 60.0],
+            [60.0, 210.0, -60.0],
+        ],
+        [
+            [-60.0, under, -60.0],
+            [60.0, under, 60.0],
+            [-60.0, under, 60.0],
+        ],
+        [
+            [-60.0, under, -60.0],
+            [60.0, under, -60.0],
+            [60.0, under, 60.0],
+        ],
+    ]
+}
+
+/// One who can't get through to the floor over them falls, as in the program,
+/// and doesn't hang at its underside.
+#[test]
+fn an_arrival_under_a_platform_falls() {
+    for thick in [0.0, 1.0, 5.0, 25.0] {
+        for below in [5.0_f32, 6.5, 13.0, 30.0] {
+            for timing in [(7, 0), (16, 50), (33, 150)] {
+                for keys in [&[][..], &[F], &[Act::Jump]] {
+                    let mut play = zoned_in(platform(thick), 210.0 - thick - below, timing);
+                    play.hold(keys)
+                        .frames(usize::try_from(3000 / timing.0).unwrap());
+                    let at = play.bench.drawn.translation;
+                    let note = format!("{below} under {thick} thick, {timing:?}, {keys:?}: {at}");
+                    assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+                    assert!(at.y < 100.0, "{note}");
+                }
+            }
+        }
+    }
+}
+
+/// Nothing drops a flying player, so one whom the server moves under a floor
+/// stays there. One who levitates would sink, and so comes up onto it.
+#[test]
+fn a_flying_player_is_not_lifted_onto_the_floor_over_them() {
+    use crate::bench::{PLAYER, SESSION};
+    use eq_client_core::{WorldEvent, outfit::FlyMode};
+    use eq_network_game::{appearance::AppearanceChange, movement::MotionSession};
+    let island = platform(0.0)[..2].to_vec();
+    for (mode, height) in [(FlyMode::Flying, 150.0), (FlyMode::Levitating, 213.75)] {
+        let mut play = zoned_in(island.clone(), 213.75, (16, 50));
+        play.bench.news([WorldEvent::Appearance {
+            spawn_id: PLAYER,
+            change: AppearanceChange::FlyMode(mode),
+        }]);
+        play.frames(20);
+        let mut position = play.bench.online.world.player().unwrap().position;
+        position.z = 150.0;
+        let start = play.bench.now.checked_sub(Duration::from_secs(1)).unwrap();
+        play.session = MotionSession::new(SESSION, PLAYER, position, start)
+            .unwrap()
+            .with_swimming(true)
+            .with_falls(true)
+            .with_fall_speed(Some(792.0))
+            .with_heading_snapshots(true)
+            .with_jump(Some((44.55, 160.0)));
+        play.session.calibrate(swimmer_grant(), start).unwrap();
+        play.bench.news([WorldEvent::Position {
+            spawn_id: PLAYER,
+            position,
+            velocity: [0.0; 3],
+            forward: 0.0,
+            turn: 0.0,
+        }]);
+        play.frames(120);
+        let at = play.bench.origin();
+        assert!((at.y - height).abs() < 0.3, "{mode:?}: {at}");
+    }
+}

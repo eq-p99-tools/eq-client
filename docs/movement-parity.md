@@ -52,8 +52,9 @@ body's origin on a zone entry (`0x479e37`, `0x48a0fc`) and from 1 over it on a
 move inside the zone (`0x48aaa6`). With none there, by the read it drops the
 player until they are under the zone's lowest height, and then moves them to
 the safe point. Ours takes the nearest floor of the zone straight over them
-and climbs to it as above. A floor below is taken as the program takes it, and
-a fall that is no arrival is never lifted.
+and climbs to it as above. A floor below is taken as the program takes it. A
+player who comes no higher, as under the underside of a platform, falls after
+all. A fall that is no arrival is never lifted, nor is a flying player.
 
 Kept departure: where a door overhead leaves no room for that rise, the body
 would hang between the two. The program's ceiling probe skips doors (`0x42d123`,
