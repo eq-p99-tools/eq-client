@@ -56,7 +56,7 @@ pub(super) struct Play {
     /// The postures the player asked for.
     pub(super) asked: Vec<Posture>,
     pub(super) jumps: usize,
-    falls: usize,
+    pub(super) falls: usize,
     /// The places the player asked to cross a zone line from.
     crossed: Vec<WorldPosition>,
     /// The swim samples told.

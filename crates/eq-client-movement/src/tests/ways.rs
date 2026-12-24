@@ -1069,7 +1069,7 @@ fn a_jump_may_cost_who_misses_a_tenth_of_their_health() {
 }
 
 /// A server can put a player who zones in under the new zone's ground. With
-/// no floor below, climb to the first ground above at the session’s pace.
+/// no floor below, climb to the first ground above at the sessionâ€™s pace.
 #[test]
 fn an_arrival_under_the_ground_comes_out_onto_it() {
     let flat = |y: f32, half: f32| {
@@ -1184,9 +1184,9 @@ fn an_arrival_under_a_platform_falls() {
 #[test]
 fn an_arrival_takes_the_lower_storey_only_if_it_is_in_the_zone() {
     let ground = |at: f32| {
-        platform(0.0)[..2]
-            .to_vec()
+        platform(0.0)
             .into_iter()
+            .take(2)
             .map(move |tri| tri.map(|[x, _, z]| [x, at, z]))
     };
     for (lower, expected) in [(80.0, 210.0), (180.0, 180.0), (150.0, 150.0)] {
@@ -1201,8 +1201,44 @@ fn an_arrival_takes_the_lower_storey_only_if_it_is_in_the_zone() {
             let at = play.bench.drawn.translation;
             let note = format!("depth {depth}, lower {lower}, ended at {at}");
             play.settled(&note);
+            if lower < 150.0 {
+                assert_eq!(play.falls, 0, "{note}");
+            }
             assert!((at.y - 3.75 - expected).abs() < 0.3, "{note}");
         }
+    }
+}
+
+/// A resting body spends the arrival even when the floor disappears
+/// before the first walk. So does a swimmer who later comes out of water.
+#[test]
+fn neither_rest_nor_swimming_saves_an_arrival_for_a_later_fall() {
+    let ground = |at: f32| {
+        platform(0.0)[..2]
+            .iter()
+            .map(|tri| tri.map(|[x, _, z]| [x, at, z]))
+            .collect()
+    };
+    let height = 203.75;
+    for swimming in [false, true] {
+        let world = if swimming {
+            titanium_ground(ground(215.0)).with_liquids(Pool {
+                top: 230.,
+                liquid: Liquid::Water,
+            })
+        } else {
+            titanium_ground(ground(200.0))
+        };
+        let mut bench = Bench::new(world, Vec3::Y * height, 384.0);
+        bench.body = TITANIUM_BODY;
+        bench.controls.granted.speed = None;
+        let mut play = Play::entering(bench, 384.0, (16, 0));
+        let before = play.bench.origin().y;
+        assert!((before - height).abs() < 0.3, "{before}");
+        play.bench.collision = titanium_ground(ground(215.0));
+        play.frames(90);
+        let at = play.bench.origin().y;
+        assert!(at < 150.0, "swimming {swimming}, ended at {at}");
     }
 }
 
