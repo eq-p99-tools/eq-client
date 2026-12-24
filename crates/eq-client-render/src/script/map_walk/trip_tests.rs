@@ -307,7 +307,7 @@ fn a_trip_discards_a_walk_answer_that_arrives_after_the_zone_offer() {
     let drawn = walker.map().revision();
     enter(&mut walker.app, 2, "gfaydark", "butcher");
     walker.until(|walker| walker.map().revision() >= drawn + 2);
-    assert!(!walker.map().points().is_empty());
+    assert_ne!(walker.map().points(), []);
     leave(&mut walker, "butcher");
     enter(&mut walker.app, 3, "butcher", "gfaydark");
     walker.until(|walker| !walker.map().active() && !walker.walking());
