@@ -173,12 +173,15 @@ fn take(
             Action::NextServer | Action::Cancel | Action::Quit => (),
         }
     }
-    // A key-only Tab can also come through the input resource without a text event.
-    if input.just_pressed(KeyCode::Tab)
-        && !typing
-            .iter()
-            .any(|key| key.key_code == KeyCode::Tab && key.state.is_pressed())
-    {
+    // A key can also arrive through the input resource without a window
+    // event. Use that fallback only when there is no press to order.
+    let key_only = |code| {
+        input.just_pressed(code)
+            && !typing
+                .iter()
+                .any(|key| key.key_code == code && key.state.is_pressed())
+    };
+    if key_only(KeyCode::Tab) {
         next_box(front);
     }
     if input.just_pressed(KeyCode::Escape) {
@@ -192,13 +195,12 @@ fn take(
             front.choose((front.chosen + count - 1) % count);
         }
     }
+    let submit = !input.just_pressed(KeyCode::Escape)
+        && edit_until_enter(front, typing, input, logical, paste);
     if asked == Asked::Nothing
-        && (input.just_pressed(KeyCode::Enter) || input.just_pressed(KeyCode::NumpadEnter))
+        && (submit || key_only(KeyCode::Enter) || key_only(KeyCode::NumpadEnter))
     {
         asked = Asked::Connect;
-    }
-    if !input.just_pressed(KeyCode::Escape) {
-        edit(front, typing, logical, paste);
     }
     asked
 }
@@ -210,21 +212,32 @@ fn next_box(front: &mut FrontEnd) {
     };
 }
 
-fn edit(
+/// Return at the press that submits the form, before reading any later paste.
+fn edit_until_enter(
     front: &mut FrontEnd,
     typing: &[&KeyboardInput],
+    input: &ButtonInput<KeyCode>,
     logical: &ButtonInput<Key>,
     mut paste: impl FnMut() -> Option<String>,
-) {
+) -> bool {
     // A paste before Tab belongs to the old box even within a single frame.
     let modifiers = crate::keys::modifiers::snapshots(typing, logical);
     for (key, held) in typing.iter().zip(modifiers) {
         if !key.state.is_pressed() {
             continue;
         }
-        if key.key_code == KeyCode::Tab && !key.repeat {
-            next_box(front);
-            continue;
+        // A press another field took back is no longer just pressed.
+        let pressed = !key.repeat && input.just_pressed(key.key_code);
+        match key.key_code {
+            KeyCode::Tab => {
+                if pressed {
+                    next_box(front);
+                }
+                continue;
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter if pressed => return true,
+            KeyCode::Enter | KeyCode::NumpadEnter => continue,
+            _ => (),
         }
         let field = match front.field {
             Field::Account => &mut front.account,
@@ -248,6 +261,7 @@ fn edit(
             append(field, text);
         }
     }
+    false
 }
 
 fn append(field: &mut String, text: &str) {
