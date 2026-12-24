@@ -482,9 +482,30 @@ fn passage() -> Vec<[[f32; 3]; 3]> {
 
 /// A player with the body of a live one on this ground, at 10.
 fn titanium(faces: Vec<[[f32; 3]; 3]>) -> Play {
+    let mut play = Play::new(titanium_ground(faces), 13.75, 16, 0);
+    play.bench.body = TITANIUM_BODY;
+    play
+}
+
+const TITANIUM_BODY: PlayerBody = PlayerBody {
+    feet_offset: 3.75,
+    height: 6.677_319_5,
+    size: 6.0,
+};
+
+/// The same player as they zone in with their origin at this height: the
+/// session grants them their first speed here.
+fn zoned_in(faces: Vec<[[f32; 3]; 3]>, height: f32, timing: (u64, u64)) -> Play {
+    let mut bench = Bench::new(titanium_ground(faces), Vec3::Y * height, 384.0);
+    bench.body = TITANIUM_BODY;
+    bench.controls.granted.speed = None;
+    Play::entering(bench, 384.0, timing)
+}
+
+fn titanium_ground(faces: Vec<[[f32; 3]; 3]>) -> CollisionWorld {
     use eq_client_core::movement::{BodySphere, HeadroomProbe};
     let radius = 1.78;
-    let ground = CollisionWorld::new(faces)
+    CollisionWorld::new(faces)
         .unwrap()
         .with_liquids(super::surface::Water)
         .with_titanium_walking(3.75)
@@ -501,14 +522,7 @@ fn titanium(faces: Vec<[[f32; 3]; 3]>) -> Play {
             },
             7.5,
             0.5,
-        );
-    let mut play = Play::new(ground, 13.75, 16, 0);
-    play.bench.body = PlayerBody {
-        feet_offset: 3.75,
-        height: 6.677_319_5,
-        size: 6.0,
-    };
-    play
+        )
 }
 
 /// A wall that a placement left the body over pushes it off, and a slow
@@ -1052,4 +1066,178 @@ fn a_jump_may_cost_who_misses_a_tenth_of_their_health() {
         assert!(crate::harmless_drop(client, world) <= depths[0]);
     }
     assert!(depths[0] < depths[1] && depths[1] < depths[2], "{depths:?}");
+}
+
+/// A server can put a player who zones in under the new zone's ground. With
+/// no floor below, climb to the first ground above at the session’s pace.
+#[test]
+fn an_arrival_under_the_ground_comes_out_onto_it() {
+    let flat = |y: f32, half: f32| {
+        [
+            [[-half, y, -half], [-half, y, half], [half, y, half]],
+            [[-half, y, -half], [half, y, half], [half, y, -half]],
+        ]
+    };
+    let hill = |half: f32| {
+        flat(210.0, half).map(|face| face.map(|[x, y, z]| [x, y + f32::midpoint(x, z), z]))
+    };
+    let ground = flat(210.0, 400.0).to_vec();
+    let cave = [&ground[..], &flat(180.0, 400.0)].concat();
+    let ledge = [&ground[..], &flat(260.0, 400.0)].concat();
+    let depths = &[0.5, 3.0, 5.0, 7.0, 12.0, 40.0][..];
+    for (name, faces, rest, depths) in [
+        ("ground", &ground, 210.0, depths),
+        ("a second storey", &ledge, 210.0, depths),
+        // Only a whole body between the ground and the cave's floor falls.
+        ("a cave", &cave, 180.0, &[12.0]),
+        ("a hill", &hill(400.0).to_vec(), 210.0, depths),
+    ] {
+        for depth in depths {
+            for (frame, delay) in [(7, 0), (16, 50), (33, 150)] {
+                for keys in [&[][..], &[F], &[R], &[Act::Jump]] {
+                    let note = format!("{name}, {depth} under, {frame} ms, {delay} late, {keys:?}");
+                    let mut play = zoned_in(faces.clone(), 213.75 - depth, (frame, delay));
+                    play.hold(keys)
+                        .frames(usize::try_from(1000 / frame).unwrap());
+                    play.settled(&note);
+                    let at = play.bench.drawn.translation;
+                    let floor = rest
+                        + if name == "a hill" {
+                            f32::midpoint(at.x, at.z)
+                        } else {
+                            0.0
+                        };
+                    assert!((at.y - 3.75 - floor).abs() < 0.3, "{note}: {at}");
+                }
+            }
+        }
+    }
+}
+
+/// Only an arrival is lifted: a player who falls off an island in the sky
+/// goes on falling under the ones over them.
+#[test]
+fn a_fall_past_a_floor_goes_on() {
+    let island = |y: f32, [low, high]: [f32; 2]| {
+        [
+            [[-9.0, y, low], [-9.0, y, high], [9.0, y, high]],
+            [[-9.0, y, low], [9.0, y, high], [9.0, y, low]],
+        ]
+    };
+    let faces = [island(210.0, [-9.0, 9.0]), island(260.0, [12.0, 900.0])].concat();
+    let mut play = zoned_in(faces, 213.75, (16, 0));
+    play.frames(60).hold(&[F]).frames(200);
+    let at = play.bench.drawn.translation;
+    assert!(at.y < 100.0, "{at}");
+}
+
+/// A platform `thick` through, with an underside, and nothing below it.
+fn platform(thick: f32) -> Vec<[[f32; 3]; 3]> {
+    let under = 210.0 - thick;
+    vec![
+        [
+            [-60.0, 210.0, -60.0],
+            [-60.0, 210.0, 60.0],
+            [60.0, 210.0, 60.0],
+        ],
+        [
+            [-60.0, 210.0, -60.0],
+            [60.0, 210.0, 60.0],
+            [60.0, 210.0, -60.0],
+        ],
+        [
+            [-60.0, under, -60.0],
+            [60.0, under, 60.0],
+            [-60.0, under, 60.0],
+        ],
+        [
+            [-60.0, under, -60.0],
+            [60.0, under, -60.0],
+            [60.0, under, 60.0],
+        ],
+    ]
+}
+
+/// One who can't get through to the floor over them falls, as in the program,
+/// and doesn't hang at its underside.
+#[test]
+fn an_arrival_under_a_platform_falls() {
+    for thick in [0.0, 1.0, 5.0, 25.0] {
+        for below in [5.75_f32, 5.9, 6.5, 7.25, 8.75, 10.25, 16.75, 33.75] {
+            for timing in [(7, 0), (16, 50), (33, 150)] {
+                for keys in [&[][..], &[F], &[Act::Jump]] {
+                    let mut play = zoned_in(platform(thick), 213.75 - thick - below, timing);
+                    play.hold(keys)
+                        .frames(usize::try_from(3000 / timing.0).unwrap());
+                    let at = play.bench.drawn.translation;
+                    let note = format!("{below} under {thick} thick, {timing:?}, {keys:?}: {at}");
+                    assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+                    assert!(at.y < 100.0, "{note}");
+                }
+            }
+        }
+    }
+}
+
+/// A room has a floor one can actually stand on. Contact with the outer
+/// box below the zone would lead to a return to the safe point instead.
+#[test]
+fn an_arrival_takes_the_lower_storey_only_if_it_is_in_the_zone() {
+    let ground = |at: f32| {
+        platform(0.0)[..2]
+            .to_vec()
+            .into_iter()
+            .map(move |tri| tri.map(|[x, _, z]| [x, at, z]))
+    };
+    for (lower, expected) in [(80.0, 210.0), (180.0, 180.0), (150.0, 150.0)] {
+        for depth in [7.0, 12.0] {
+            let faces = ground(210.0).chain(ground(lower)).collect();
+            let mut bench = Bench::new(titanium_ground(faces), Vec3::Y * (213.75 - depth), 384.0);
+            bench.body = TITANIUM_BODY;
+            bench.controls.granted.speed = None;
+            bench.news([crate::bench::underworld::header(150.0)]);
+            let mut play = Play::entering(bench, 384.0, (16, 50));
+            play.frames(140);
+            let at = play.bench.drawn.translation;
+            let note = format!("depth {depth}, lower {lower}, ended at {at}");
+            play.settled(&note);
+            assert!((at.y - 3.75 - expected).abs() < 0.3, "{note}");
+        }
+    }
+}
+
+/// The arrival is decided while the initial mode is in effect.
+#[test]
+fn a_flying_arrival_stays_put_but_a_levitating_one_can_surface() {
+    use crate::bench::PLAYER;
+    use eq_client_core::{WorldEvent, outfit::FlyMode};
+    use eq_network_game::appearance::AppearanceChange;
+    for (mode, height) in [(FlyMode::Flying, 201.75), (FlyMode::Levitating, 213.75)] {
+        let mut bench = Bench::new(
+            titanium_ground(platform(0.0)[..2].to_vec()),
+            Vec3::Y * 201.75,
+            384.0,
+        );
+        bench.body = TITANIUM_BODY;
+        bench.controls.granted.speed = None;
+        bench.news([WorldEvent::Appearance {
+            spawn_id: PLAYER,
+            change: AppearanceChange::FlyMode(mode),
+        }]);
+        let mut play = Play::entering(bench, 384.0, (16, 50));
+        play.frames(120);
+        let at = play.bench.origin();
+        assert!((at.y - height).abs() < 0.3, "{mode:?}: {at}");
+        if mode == FlyMode::Flying {
+            play.bench.news([WorldEvent::Appearance {
+                spawn_id: PLAYER,
+                change: AppearanceChange::FlyMode(FlyMode::Off),
+            }]);
+            play.frames(90);
+            assert!(
+                play.bench.origin().y < 150.0,
+                "flight must spend the arrival"
+            );
+        }
+    }
 }

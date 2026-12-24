@@ -93,14 +93,14 @@ impl Play {
     }
 
     /// The same, facing this way: 0 is toward greater x.
-    fn facing(
-        heading: f32,
-        collision: CollisionWorld,
-        height: f32,
-        (frame, delay): (u64, u64),
-    ) -> Self {
-        let origin = Vec3::Y * height;
-        let mut bench = Bench::new(collision, origin, heading);
+    fn facing(heading: f32, collision: CollisionWorld, height: f32, timing: (u64, u64)) -> Self {
+        let bench = Bench::new(collision, Vec3::Y * height, heading);
+        Self::entering(bench, heading, timing)
+    }
+
+    /// A player who has just arrived where this bench has them.
+    pub(super) fn entering(mut bench: Bench, heading: f32, (frame, delay): (u64, u64)) -> Self {
+        let origin = bench.origin();
         let position = world_position(origin.to_array(), heading);
         let start = bench.now.checked_sub(Duration::from_secs(2)).unwrap();
         let grant = swimmer_grant();
