@@ -5467,3 +5467,157 @@ fn health_clicks_ignore_right_release_misses_and_a_replaced_member() {
         );
     }
 }
+
+fn gauge_cursor(app: &mut App, at: Vec2) {
+    app.world_mut()
+        .query_filtered::<&mut Window, With<bevy::window::PrimaryWindow>>()
+        .single_mut(app.world_mut())
+        .unwrap()
+        .set_physical_cursor_position(Some(at.as_dvec2()));
+}
+
+fn gauge_frame(app: &mut App, member: Option<u8>, name: bool) -> (Entity, Entity) {
+    use crate::windows::{self, WindowId};
+    use eq_client_assets::{
+        sidl::{Element, Gauge},
+        ui::Area,
+    };
+    let id = if member.is_some() {
+        WindowId::Group
+    } else {
+        WindowId::Player
+    };
+    let gauge = Gauge {
+        area: Area {
+            x: 0.,
+            y: 0.,
+            width: 108.,
+            height: 30.,
+        },
+        eq_type: Some(if member.is_some() { 11 } else { 1 }),
+        look: default(),
+        fill_tint: None,
+        draw_lines_fill: false,
+        lines_fill_tint: None,
+        text_color: None,
+        text_offset: (0., 0.),
+        bar_offset: 16.,
+        bar_left: 0.,
+    };
+    let size = Vec2::new(120., 60.);
+    let frame = app
+        .world_mut()
+        .spawn((
+            id,
+            windows::Frame::default(),
+            Node {
+                left: px(100),
+                top: px(100),
+                ..default()
+            },
+            ComputedNode {
+                size,
+                inverse_scale_factor: 1.,
+                ..default()
+            },
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(
+                Vec2::splat(100.) + size / 2.,
+            )),
+        ))
+        .id();
+    let mut commands = app.world_mut().commands();
+    windows::drag_anywhere(&mut commands, frame, id);
+    commands.entity(frame).with_children(|parent| {
+        crate::window_skins::owner(id)
+            .skin
+            .client_controls(parent, &[("HP".into(), Element::Gauge(gauge))]);
+    });
+    app.world_mut().flush();
+    app.init_resource::<windows::DragState>()
+        .add_systems(Update, windows::input.after(input));
+    let world = app.world_mut();
+    let control = world
+        .query::<(Entity, &crate::script::Named)>()
+        .iter(world)
+        .find(|(_, label)| label.0 == crate::script::ClickTarget::Health { member, name })
+        .unwrap()
+        .0;
+    (frame, control)
+}
+
+fn check_gauge_gesture(member: Option<u8>, name: bool, locked: bool, move_pointer: bool) {
+    use crate::windows::{DragState, PositionLocked};
+    let (mut app, commands) = health_app(false);
+    let (frame, control) = gauge_frame(&mut app, member, name);
+    if locked {
+        app.world_mut().entity_mut(frame).insert(PositionLocked);
+    }
+    let start = Vec2::new(130., if name { 108. } else { 122. });
+    gauge_cursor(&mut app, start);
+    health_edge(&mut app, control, MouseButton::Left, Interaction::Pressed);
+    assert!(commands.try_recv().is_err());
+    if move_pointer {
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        gauge_cursor(&mut app, start + Vec2::new(20., 5.));
+        app.update();
+    }
+    let moved = move_pointer && !locked;
+    let node = app.world().get::<Node>(frame).unwrap();
+    let expected = if moved {
+        (Val::Px(120.), Val::Px(105.))
+    } else {
+        (Val::Px(100.), Val::Px(100.))
+    };
+    assert_eq!((node.left, node.top), expected);
+    assert!(commands.try_recv().is_err());
+    // The same gauge is still under the pointer after moving the window.
+    health_edge(&mut app, control, MouseButton::Left, Interaction::Hovered);
+    assert!(!app.world().resource::<DragState>().dragging());
+    let target = (!moved).then_some(if member.is_some() { 9 } else { 7 });
+    assert_eq!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .target()
+            .selected,
+        target
+    );
+    if target.is_some() {
+        assert!(
+            matches!(commands.try_recv(),Ok(ClientCommand::Target(Stamped {
+            command:TargetCommand::Select{spawn_id,..},..
+        })) if spawn_id == target)
+        );
+    }
+    assert!(commands.try_recv().is_err());
+}
+
+#[test]
+fn health_clicks_drag_the_window_without_selecting_on_release() {
+    for member in [None, Some(0)] {
+        for name in [true, false] {
+            check_gauge_gesture(member, name, false, true);
+        }
+    }
+}
+
+#[test]
+fn health_clicks_in_place_select_with_window_dragging_enabled() {
+    for member in [None, Some(0)] {
+        for name in [true, false] {
+            check_gauge_gesture(member, name, false, false);
+        }
+    }
+}
+
+#[test]
+fn health_clicks_on_a_locked_window_select_without_moving_it() {
+    for member in [None, Some(0)] {
+        for name in [true, false] {
+            check_gauge_gesture(member, name, true, true);
+            check_gauge_gesture(member, name, true, false);
+        }
+    }
+}
