@@ -829,6 +829,7 @@ impl ClientWorld {
     pub fn target_of_target_health(&self) -> Option<u8> {
         let id = self.zone.target_of_target?;
         if !self.in_world()
+            || self.target_stale()
             || self.spawn(id).is_some_and(|actor| {
                 !matches!(
                     actor.state.kind,

@@ -669,15 +669,18 @@ impl super::ClientWorld {
         state: eq_network_game::targets::TargetState,
         server_selected: bool,
     ) {
-        self.target.selected = state.spawn_id;
-        self.target.sent = true;
-        self.target.server_selected = server_selected;
-        self.target.revision = state
-            .available
-            .then_some(state.spawn_id)
-            .flatten()
-            .and_then(|id| self.zone.spawns.get(&id))
-            .map(|spawn| spawn.revision);
+        self.replace_target(super::Target {
+            selected: state.spawn_id,
+            sent: true,
+            server_selected,
+            revision: state
+                .available
+                .then_some(state.spawn_id)
+                .flatten()
+                .and_then(|id| self.zone.spawns.get(&id))
+                .map(|spawn| spawn.revision),
+            ..self.target
+        });
     }
 
     /// Local refusal restores the session's target instead of leaving a
@@ -709,10 +712,10 @@ impl super::ClientWorld {
             self.target.request_id = self.target.reported_request;
             self.project_target(state, true);
         } else {
-            self.target = super::Target {
+            self.replace_target(super::Target {
                 accepts_updates: self.target.accepts_updates,
                 ..super::Target::default()
-            };
+            });
         }
         if !changes.ignored() {
             changes
