@@ -12,8 +12,7 @@ use eq_client_core::{
 use glam::Vec3;
 
 /// A known damaging drop that the run did not allow.
-pub const TOO_HIGH: &str =
-    "drop too high; use with_drops(True) to allow known damaging drops";
+pub const TOO_HIGH: &str = "drop too high; use with_drops(True) to allow known damaging drops";
 const UNKNOWN_LANDING: &str = "drop has no verified landing";
 const UNKNOWN_COST: &str = "drop damage is unavailable";
 const SLICE: f32 = 0.05;
