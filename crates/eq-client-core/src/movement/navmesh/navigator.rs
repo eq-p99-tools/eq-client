@@ -703,14 +703,19 @@ impl MeshSearch {
         // An unsuccessful local approach leaves the whole grid search
         // available. A rejoin after that search can keep only its partial walk.
         if let Some(approach) = &mut self.approach {
-            if let Some(from) = approach.from_local {
-                self.request.start = from;
-                self.approach = None;
-                return self.fall_back(Fallback::OffMesh);
-            }
-            approach.steps = approach.grid.path.len();
+            let Some(start) = approach.from_local else {
+                approach.steps = approach.grid.path.len();
+                self.walked = self.unwalked();
+                return Stage::Done(false);
+            };
+            // Retry from the actual start. The polygons reached from
+            // the end of the approach needn't be reachable from here.
+            self.request.start = start;
+            self.approach = None;
             self.walked = self.unwalked();
-            return Stage::Done(false);
+            self.body_at = start;
+            self.shut.clear();
+            reached = None;
         }
         if self.shores.is_none() && self.request.swims.is_some() && world.liquids.is_some() {
             self.shores = Some(self.mesh.shores(world, self.request.height));
@@ -735,15 +740,6 @@ impl MeshSearch {
         if let Some(stage) = self.nearest(world, &why, reached) {
             return stage;
         }
-        if why == Fallback::OffMesh
-            && self.mesh.locate(self.request.goal).is_some()
-            && self.off.is_none()
-            && self.hung.is_none()
-            && self.onto.is_none()
-            && let Some(grid) = self.mesh.onto_grid(world, &self.request)
-        {
-            return Stage::Joining(Box::new(grid));
-        }
         self.fall_back(why)
     }
 
@@ -760,7 +756,7 @@ impl MeshSearch {
         self.expanded += grid.expanded() - before;
         match progress {
             PathProgress::Searching => Stage::Joining(grid),
-            PathProgress::Failed => self.fall_back(Fallback::OffMesh),
+            PathProgress::Failed => self.no_way(world, Fallback::OffMesh, None),
             PathProgress::Found(path) => {
                 let approach = Approach {
                     steps: path.len(),
@@ -771,7 +767,7 @@ impl MeshSearch {
                     from_local: Some(self.request.start),
                 };
                 self.join(world, approach, &Fallback::OffMesh)
-                    .unwrap_or_else(|| self.fall_back(Fallback::OffMesh))
+                    .unwrap_or_else(|| self.no_way(world, Fallback::OffMesh, None))
             }
         }
     }
@@ -1010,6 +1006,16 @@ impl MeshSearch {
             self.request.reach = self.request.reach.min(REPAIR_REACH);
             self.request.goal_height = None;
             self.onto = Some((onto, goal));
+        }
+        // A gap at the start needn't send a dry walk looking for shores
+        // or jumps. Try the mapped way on foot before any of those.
+        if on_mesh
+            && self.off.is_none()
+            && self.hung.is_none()
+            && self.onto.is_none()
+            && let Some(grid) = self.mesh.onto_grid(world, &self.request)
+        {
+            return Stage::Joining(Box::new(grid));
         }
         let doors = self.request.doors.clone();
         match self.polygons(world, &doors) {
