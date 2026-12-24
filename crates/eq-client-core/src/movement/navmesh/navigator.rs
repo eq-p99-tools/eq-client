@@ -121,8 +121,9 @@ struct MeshSearch {
     mesh: Arc<NavMesh>,
     request: SearchRequest,
     stage: Stage,
-    /// A way over the grid to ground the mesh can lead on from.
-    approach: Option<Walked>,
+    /// The partial grid path and how many of its steps lead to the start
+    /// of the way onward. Keep the rest in case that way fails.
+    approach: Option<(Walked, usize)>,
     /// The legs that stood so far.
     walked: Walked,
     /// Where the walker's own body came to on them.
@@ -531,9 +532,9 @@ impl MeshSearch {
             }
             None => (),
         }
-        if let Some(approach) = &self.approach {
-            walked.path.extend_from_slice(&approach.path);
-            walked.passages.extend_from_slice(&approach.passages);
+        if let Some((grid, steps)) = &self.approach {
+            walked.path.extend_from_slice(&grid.path[..*steps]);
+            walked.passages.extend_from_slice(&grid.passages[..*steps]);
         }
         walked
     }
@@ -598,16 +599,21 @@ impl MeshSearch {
     }
 
     /// The grid can cross a break in the map but cannot use all its ways
-    /// onward, such as ladders. If it ended on mapped ground, try the mesh
-    /// from there. Keep the grid's steps and doors before every candidate.
+    /// onward, such as ladders. Its nearest point to the goal can lie
+    /// past the edge of the map. Try the mesh once from the last mapped
+    /// step, keeping every step and door the grid took to get there.
     fn rejoin(&mut self, world: &CollisionWorld, grid: &dyn RouteSearch) -> Option<Stage> {
         let why = self.fallback.clone()?;
         if self.short || !matches!(why, Fallback::OtherIsland | Fallback::OffMesh) {
             return None;
         }
         let path = grid.closest()?;
-        let at = *path.last()?;
-        let (end, floor) = self.mesh.locate(at)?;
+        let (index, end, floor) = path
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, &at)| self.mesh.locate(at).map(|(end, floor)| (i, end, floor)))?;
+        let at = path[index];
         if (floor - at.y).abs() > MAX_GROUNDED_STEP
             || self
                 .mesh
@@ -622,10 +628,11 @@ impl MeshSearch {
             return None;
         };
         self.expanded += grid.searched().0;
-        self.approach = Some(Walked {
+        let approach = Walked {
             path,
             passages: grid.passages(),
-        });
+        };
+        self.approach = Some((approach, index + 1));
         self.walked = self.unwalked();
         Some(stage)
     }
@@ -644,7 +651,8 @@ impl MeshSearch {
         const MOST_GAPS: usize = 4;
         // The grid already exhausted its search. If the way onward fails
         // its checks, keep just the original partial walk.
-        if self.approach.is_some() {
+        if let Some((grid, steps)) = &mut self.approach {
+            *steps = grid.path.len();
             self.walked = self.unwalked();
             return Stage::Done(false);
         }
