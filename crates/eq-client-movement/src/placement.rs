@@ -95,11 +95,15 @@ impl Placements {
             let entry_revision = if changes.entered {
                 Some(self.revision)
             } else if source == PlacementSource::PositionUpdate
-                && self.observed.is_some_and(|old| same_xyz(old, position))
+                && let (Some(last), Some(old)) = (self.last, self.observed)
+                && last.admission_id == admission_id
+                && (same_xyz(old, position)
+                    || (last.source == PlacementSource::Admission
+                        && crate::generations::dialect(world.generation()).packed_entry
+                        && same_xyz(last.position, old)
+                        && packed_entry(old, position)))
             {
-                self.last
-                    .filter(|last| last.admission_id == admission_id)
-                    .and_then(|last| last.entry_revision)
+                last.entry_revision
             } else {
                 None
             };
@@ -252,6 +256,16 @@ pub(crate) fn finish(controls: &mut super::Controls) {
     {
         arrival.floor.exchange(air);
     }
+}
+
+/// The first update can carry the full entry coordinates cut toward
+/// zero to signed eighths. Compare with that one representable point:
+/// even a nearer point in the next cell is a change of place.
+fn packed_entry(entry: WorldPosition, update: WorldPosition) -> bool {
+    [entry.x, entry.y, entry.z]
+        .map(|value| (value * 8.0).trunc() / 8.0)
+        .into_iter()
+        .eq([update.x, update.y, update.z])
 }
 
 fn same_xyz(first: WorldPosition, second: WorldPosition) -> bool {

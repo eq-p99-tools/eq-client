@@ -60,8 +60,13 @@ Without that height, every floor below counts. Where none counts, try
 the first ground directly above, unless a ceiling blocks it. The usual
 body sweep, room check and rise per step still apply. A stopped rise ends
 the attempt. A change of speed or a server update that repeats the current
-position keeps the unfinished climb. Rest, swimming and flight spend the
-entry too. A later fall or a move inside the zone cannot start this search.
+position keeps the unfinished climb. On Titanium the first position
+update can give the entry in signed eighths. We also accept that one
+point if all three coordinates are the entry cut toward zero to eighths
+and the player is still there. A different point, however close, ends
+the entry. Later updates must repeat the current position exactly.
+Rest, swimming and flight spend the entry too. A later fall or a move
+inside the zone cannot start this search.
 
 When the first step after loading leads onto flat ground, the client has
 no previous send time for that step. It uses the longest interval the
