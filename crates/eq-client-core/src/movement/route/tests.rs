@@ -1727,10 +1727,7 @@ fn a_walk_keeps_a_corner_when_turning_early_would_clip_a_post() {
     ];
     for pair in sides.windows(2) {
         let ((a, b), (c, d)) = (pair[0], pair[1]);
-        ground.extend([
-            [[a, 0.0, b], [a, 10.0, b], [c, 10.0, d]],
-            [[a, 0.0, b], [c, 10.0, d], [c, 0.0, d]],
-        ]);
+        ground.extend(quad([a, 0.0, b], [a, 10.0, b], [c, 10.0, d], [c, 0.0, d]));
     }
     let world = CollisionWorld::new(ground).unwrap();
     let body = crate::movement::BodySphere::new(1.8, 3.0, 1.9).unwrap();
