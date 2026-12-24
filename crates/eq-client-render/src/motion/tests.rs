@@ -4151,3 +4151,35 @@ fn received_placement_and_death_clear_the_preserved_descent_and_cost() {
         assert!(controls.vertical.unreported.is_none());
     }
 }
+
+/// A script's walk holds its keys itself, with no press on the keyboard.
+#[test]
+fn a_jump_a_scripts_walk_holds_leaves_the_ground() {
+    for (acts, starts) in [
+        (
+            vec![crate::keys::Act::Forward, crate::keys::Act::Jump],
+            true,
+        ),
+        (vec![crate::keys::Act::Forward], false),
+    ] {
+        let (mut app, receiver) = standing_jump(InstalledClient::Titanium);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        let route = eq_client_core::movement::Route::new(Vec3::ZERO, Vec3::Z * 100., 1., 6.);
+        app.insert_resource(
+            crate::script::Script::new(vec![crate::script::Step::WalkPlace {
+                destination: crate::script::PlaceDestination::Coordinates([0., 100., 0.]),
+                range: 1.,
+                duration: Duration::from_secs(60),
+            }])
+            .holding_for_test(acts.clone(), None)
+            .routing_for_test(route),
+        );
+        app.update();
+        let controls = app.world().resource::<Controls>();
+        let (crouch, jump) = (controls.vertical.crouch, controls.vertical.jump.is_some());
+        let (_, sent) = stances_and_jump(&receiver);
+        assert_eq!(crouch.is_some() || jump || sent, starts, "{acts:?}");
+    }
+}

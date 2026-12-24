@@ -452,8 +452,9 @@ just then, ends unhurt within 4 units of the landing. The step that takes the
 press looks once more, at the very sample it sends: a sample that would leave the
 brink without landing over there stays where it is, since a long frame or a slow
 can come between the two. Until a jump goes they stand still, and after a while
-the walk is planned again without jumps. The far zone line of Lower Guk
-leads to the rest of the zone over one such gap, 14 units wide.
+the walk is planned again without jumps. Who did jump and missed walks out of
+the gap and tries once more. The far zone line of Lower Guk leads to
+the rest of the zone over one such gap, 14 units wide.
 
 ## Walls with one side
 
