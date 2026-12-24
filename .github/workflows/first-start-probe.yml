@@ -1,0 +1,36 @@
+name: First start probe
+# Temporary: removed before review.
+on:
+  push:
+    branches: [claude/project-thread-smbr82]
+permissions:
+  contents: read
+jobs:
+  released:
+    runs-on: windows-2025
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - shell: pwsh
+        run: |
+          $d = New-Item -ItemType Directory "$env:RUNNER_TEMP/game"
+          gh release download v0.1.1 -R $env:GITHUB_REPOSITORY -p '*.exe' -D $d
+          $exe = (Get-ChildItem $d -Filter *.exe).FullName
+          function Try-It($what) {
+            $p = Start-Process $exe '--version' -WorkingDirectory $d -PassThru -NoNewWindow -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            if (-not $p.WaitForExit(20000)) { $p.Kill(); "$what : still running (error box?)" }
+            else { "$what : exit 0x{0:X8} {1}" -f $p.ExitCode, (Get-Content out.txt -Raw) }
+          }
+          Try-It 'alone'
+          foreach ($dll in 'dbghelp.dll','dxgi.dll','d3d12.dll','version.dll') {
+            Copy-Item "$env:WINDIR/SysWOW64/$dll" $d
+            Try-It "32-bit $dll beside it"
+            Remove-Item "$d/$dll"
+          }
+          $rt = "$env:WINDIR/System32/vcruntime140.dll"
+          Test-Path $rt
+          takeown /f $rt | Out-Null; icacls $rt /grant "Administrators:F" | Out-Null
+          Rename-Item $rt vcruntime140.off
+          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+          Try-It 'without the runtime'
+          exit 0
