@@ -90,16 +90,16 @@ impl Atlas {
     /// where no known way leads there.
     #[must_use]
     pub fn way(&self, from: u16, to: u16, shut: &BTreeSet<(u16, u16)>) -> Option<Vec<u16>> {
+        self.ways(from, shut).to(to)
+    }
+
+    /// The best ways from `from` to every zone a known way leads to, taking
+    /// none of the crossings in `shut`.
+    #[must_use]
+    pub fn ways(&self, from: u16, shut: &BTreeSet<(u16, u16)>) -> Ways {
         let mut best: BTreeMap<u16, (u32, u16)> = BTreeMap::from([(from, (0, from))]);
         let mut next = BinaryHeap::from([Reverse((0, from))]);
         while let Some(Reverse((cost, zone))) = next.pop() {
-            if zone == to {
-                let back = |zone: &u16| Some(best[zone].1).filter(|before| before != zone);
-                let mut way: Vec<u16> = std::iter::successors(Some(to), back).collect();
-                way.pop();
-                way.reverse();
-                return Some(way);
-            }
             if best[&zone].0 < cost {
                 continue;
             }
@@ -111,7 +111,7 @@ impl Atlas {
                 }
             }
         }
-        None
+        Ways { best }
     }
 
     /// The zones `zone` is known or thought to lead to, with what each
@@ -130,6 +130,71 @@ impl Atlas {
         let labelled = self.labelled.get(&zone).into_iter().flatten();
         back.chain(labelled.map(|to| (*to, LABELLED))).collect()
     }
+}
+
+/// The best ways from one zone to the others, as [`Atlas::ways`] finds them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ways {
+    /// What the way to each zone costs, and the zone before it on that way:
+    /// itself for the zone they all begin in.
+    best: BTreeMap<u16, (u32, u16)>,
+}
+
+impl Ways {
+    /// The zones to go through to `zone`, itself last. Empty for the zone the
+    /// ways begin in, and None where no known way leads there.
+    #[must_use]
+    pub fn to(&self, zone: u16) -> Option<Vec<u16>> {
+        let before = |zone: &u16| self.best.get(zone).map(|(_, before)| *before);
+        before(&zone)?;
+        let back = |zone: &u16| before(zone).filter(|before| before != zone);
+        let mut way: Vec<u16> = std::iter::successors(Some(zone), back).collect();
+        way.pop();
+        way.reverse();
+        Some(way)
+    }
+
+    /// Whether a known way leads to `zone`, or they begin in it.
+    #[must_use]
+    pub fn reach(&self, zone: u16) -> bool {
+        self.best.contains_key(&zone)
+    }
+}
+
+/// Every zone a number names, by number.
+pub fn zones_named() -> impl Iterator<Item = u16> {
+    (0..NUMBERS)
+        .filter(|number| zones::short_name(*number).is_some())
+        .filter_map(|number| u16::try_from(number).ok())
+}
+
+/// A zone's name as players know it, or its number where no table names it.
+#[must_use]
+pub fn name(zone: u16) -> String {
+    let short = zones::short_name(u32::from(zone));
+    short.map_or_else(
+        || format!("zone {zone}"),
+        |short| zones::long_name(short).unwrap_or(short).to_owned(),
+    )
+}
+
+/// Whether what a player typed so far may name this zone: each word begins
+/// one of its name's words or is another form of it ("north karana" for "The
+/// Northern Plains of Karana"), or all of it begins the zone's short name.
+#[must_use]
+pub fn may_name(typed: &str, zone: u16) -> bool {
+    let typed = split(typed);
+    let short = zones::short_name(u32::from(zone)).unwrap_or_default();
+    let name = split(&name(zone));
+    short.starts_with(&typed.concat())
+        || typed
+            .iter()
+            .filter(|word| !FILLER.contains(&word.as_str()))
+            .all(|word| {
+                name.iter().any(|other| {
+                    other.starts_with(word.as_str()) || same(plain(word), plain(other))
+                })
+            })
 }
 
 /// The zones a map's label says a way leads to: none for a label that names
@@ -152,15 +217,12 @@ pub fn labelled(label: &str) -> Vec<u16> {
         return Vec::new();
     }
     let mut found: Vec<(usize, u16)> = Vec::new();
-    for number in 0..NUMBERS {
-        let Some(long) = zones::short_name(number).and_then(zones::long_name) else {
-            continue;
-        };
-        let zone = words(long);
+    for number in zones_named() {
+        let zone = words(&self::name(number));
         let matches = named
             .iter()
             .all(|word| zone.iter().any(|other| same(word, other)));
-        if matches && let Ok(number) = u16::try_from(number) {
+        if matches {
             found.push((zone.len(), number));
         }
     }
@@ -175,15 +237,28 @@ pub fn labelled(label: &str) -> Vec<u16> {
 
 /// The words of a zone's name that tell it from others.
 fn words(name: &str) -> Vec<String> {
+    split(name)
+        .iter()
+        .map(|word| plain(word).to_owned())
+        .filter(|word| !FILLER.contains(&word.as_str()))
+        .collect()
+}
+
+/// The words of a name, in small letters.
+fn split(name: &str) -> Vec<String> {
     name.replace(['\'', '`'], "")
         .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
         .map(str::to_ascii_lowercase)
-        .map(|word| match word.strip_suffix("ern") {
-            Some(way @ ("north" | "south" | "east" | "west")) => way.to_owned(),
-            _ => word,
-        })
-        .filter(|word| !word.is_empty() && !FILLER.contains(&word.as_str()))
         .collect()
+}
+
+/// "north" for "northern", and so on: names use both.
+fn plain(word: &str) -> &str {
+    match word.strip_suffix("ern") {
+        Some(way @ ("north" | "south" | "east" | "west")) => way,
+        _ => word,
+    }
 }
 
 /// Whether two words of names are one: the same but for an "s", or both begin
@@ -258,6 +333,52 @@ mod tests {
         // Another world's server says other things; the maps are the same.
         atlas.forget();
         assert_eq!(way(&atlas, &[]), Some(vec![5, 4]));
+    }
+
+    #[test]
+    fn one_search_finds_the_way_to_every_zone_there_is_one_to() {
+        let mut atlas = Atlas::default();
+        atlas.tell(1, [2, 3]);
+        atlas.tell(2, [4]);
+        atlas.tell(5, [6]);
+        let ways = atlas.ways(1, &BTreeSet::new());
+        for (zone, way) in [
+            (1, Some(vec![])),
+            (3, Some(vec![3])),
+            (4, Some(vec![2, 4])),
+            (5, None),
+            (6, None),
+        ] {
+            assert_eq!(ways.to(zone), way, "{zone}");
+            assert_eq!(ways.reach(zone), way.is_some(), "{zone}");
+        }
+        assert!(!atlas.ways(1, &BTreeSet::from([(1, 2)])).reach(4));
+    }
+
+    #[test]
+    fn a_zone_is_found_by_the_words_players_use_for_it() {
+        for (typed, zone) in [
+            ("", "qeynos"),
+            ("west free", "freportw"),
+            ("The West Freeport", "freportw"),
+            ("north karana", "northkarana"),
+            ("northern pl", "northkarana"),
+            ("east commons", "ecommons"),
+            ("akanon", "akanon"),
+            ("Ak'A", "akanon"),
+            ("gfay", "gfaydark"),
+            ("freportw", "freportw"),
+        ] {
+            assert!(may_name(typed, number(zone)), "{typed}: {zone}");
+        }
+        for (typed, zone) in [
+            ("west free", "freporte"),
+            ("east karana", "northkarana"),
+            ("reeport", "freportw"),
+            ("faydark x", "gfaydark"),
+        ] {
+            assert!(!may_name(typed, number(zone)), "{typed}: {zone}");
+        }
     }
 
     #[test]
