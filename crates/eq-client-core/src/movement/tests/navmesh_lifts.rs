@@ -111,6 +111,61 @@ const GROUND: Vec3 = Vec3::new(20.0, 0.0, 40.0);
 const PLATFORM: Vec3 = Vec3::new(90.0, TRAVEL, 5.0);
 
 #[test]
+fn a_post_between_the_walker_and_the_lift_calls_for_a_step_aside() {
+    let scene = Scene::new();
+    let links = scene.lifts();
+    let ride = links.rides().find(|ride| !ride.from.open).unwrap();
+    let (wait, board) = (ride.wait, ride.board);
+    let across = (board - wait).cross(Vec3::Y).normalize();
+    let feet = wait + across * 1.4;
+    let away = scene.at(TRAVEL);
+    let mut route = scene.route(wait, PLATFORM);
+    let step = |route: &mut Route, world: &CollisionWorld, at| {
+        route.next(world, at, PLATFORM, 4096, Duration::ZERO)
+    };
+    for _ in 0..100 {
+        if step(&mut route, &away, wait) != RouteStep::Searching {
+            break;
+        }
+    }
+    assert_eq!(step(&mut route, &away, feet), RouteStep::Lift(ride.from));
+    // The deck has come down with a post across the direct line. The
+    // original approach still works and the walker can step back to it.
+    let post = feet.lerp(board, 0.3);
+    let mut triangles = lift_triangles(DECK, 0.0);
+    triangles.extend(block(
+        [post.x - 0.15, 0.0, post.z - 0.15],
+        [post.x + 0.15, 10.0, post.z + 0.15],
+    ));
+    let with_lift = |mesh| {
+        let mut world = scene.world.clone();
+        world.set_door_obstacles(vec![(ID, Arc::new(CollisionMesh::new(mesh).unwrap()))]);
+        world
+    };
+    let here = with_lift(triangles.clone());
+    // A post across both lines leaves no such option.
+    let other = wait.lerp(board, 0.3);
+    triangles.extend(block(
+        [other.x - 0.2, 0.0, other.z - 0.2],
+        [other.x + 0.2, 10.0, other.z + 0.2],
+    ));
+    let blocked = with_lift(triangles);
+    assert!(path::walk(&blocked, wait, board.xz(), HEIGHT).is_none());
+    assert_eq!(step(&mut route, &blocked, feet), RouteStep::Lift(ride.from));
+    assert!(
+        path::walk(&here, feet, board.xz(), HEIGHT).is_none(),
+        "{feet} {wait} {board}"
+    );
+    assert!(path::walk(&here, feet, wait.xz(), HEIGHT).is_some());
+    assert!(path::walk(&here, wait, board.xz(), HEIGHT).is_some());
+    assert_eq!(step(&mut route, &here, feet), RouteStep::Toward(wait));
+    assert!(route.can_advance_facing(&here, feet, wait, (-across.x).atan2(-across.z)));
+    assert_eq!(route.stride_end(&here, feet, wait, None), Some(wait));
+    assert_eq!(step(&mut route, &here, wait), RouteStep::Toward(board));
+    assert_eq!(step(&mut route, &here, board), RouteStep::Lift(ride.to()));
+}
+
+#[test]
 fn a_lift_is_got_on_and_off_where_its_deck_really_stands() {
     let scene = Scene::new();
     let links = scene.links(&[]);
