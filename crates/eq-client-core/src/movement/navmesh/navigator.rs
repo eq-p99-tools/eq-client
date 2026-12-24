@@ -121,6 +121,8 @@ struct MeshSearch {
     mesh: Arc<NavMesh>,
     request: SearchRequest,
     stage: Stage,
+    /// A way over the grid to ground the mesh can lead on from.
+    approach: Option<Walked>,
     /// The legs that stood so far.
     walked: Walked,
     /// Where the walker's own body came to on them.
@@ -476,6 +478,7 @@ impl MeshSearch {
             body_at: request.start,
             request,
             stage: Stage::Start,
+            approach: None,
             walked: Walked::default(),
             off: None,
             hung: None,
@@ -527,6 +530,10 @@ impl MeshSearch {
                 walked.push(landing, None);
             }
             None => (),
+        }
+        if let Some(approach) = &self.approach {
+            walked.path.extend_from_slice(&approach.path);
+            walked.passages.extend_from_slice(&approach.passages);
         }
         walked
     }
@@ -590,6 +597,39 @@ impl MeshSearch {
         Stage::Grid(GridNavigator.search(self.request.clone()))
     }
 
+    /// The grid can cross a break in the map but cannot use all its ways
+    /// onward, such as ladders. If it ended on mapped ground, try the mesh
+    /// from there. Keep the grid's steps and doors before every candidate.
+    fn rejoin(&mut self, world: &CollisionWorld, grid: &dyn RouteSearch) -> Option<Stage> {
+        let why = self.fallback.clone()?;
+        if self.short || !matches!(why, Fallback::OtherIsland | Fallback::OffMesh) {
+            return None;
+        }
+        let path = grid.closest()?;
+        let at = *path.last()?;
+        let (end, floor) = self.mesh.locate(at)?;
+        if (floor - at.y).abs() > MAX_GROUNDED_STEP
+            || self
+                .mesh
+                .locate(self.request.start)
+                .is_some_and(|(start, _)| self.mesh.connected(start, end))
+        {
+            return None;
+        }
+        let start = std::mem::replace(&mut self.request.start, at);
+        let Some(stage) = self.again(world, &why) else {
+            self.request.start = start;
+            return None;
+        };
+        self.expanded += grid.searched().0;
+        self.approach = Some(Walked {
+            path,
+            passages: grid.passages(),
+        });
+        self.walked = self.unwalked();
+        Some(stage)
+    }
+
     /// The stage once no way is left, for the reason `why`: the same search
     /// through the zone's water, for a walker who may swim, then over its gaps
     /// for one who jumps, then to the place nearest the goal, then the grid.
@@ -602,6 +642,12 @@ impl MeshSearch {
     ) -> Stage {
         /// The most gaps one way lies behind.
         const MOST_GAPS: usize = 4;
+        // The grid already exhausted its search. If the way onward fails
+        // its checks, keep just the original partial walk.
+        if self.approach.is_some() {
+            self.walked = self.unwalked();
+            return Stage::Done(false);
+        }
         if self.shores.is_none() && self.request.swims.is_some() && world.liquids.is_some() {
             self.shores = Some(self.mesh.shores(world, self.request.height));
             reached = None;
@@ -1528,6 +1574,12 @@ impl RouteSearch for MeshSearch {
                 }
                 Stage::Grid(mut search) => {
                     let progress = search.advance(world, left);
+                    if matches!(progress, PathProgress::Failed)
+                        && let Some(stage) = self.rejoin(world, &*search)
+                    {
+                        self.stage = stage;
+                        continue;
+                    }
                     self.stage = Stage::Grid(search);
                     return match progress {
                         PathProgress::Found(path) => {

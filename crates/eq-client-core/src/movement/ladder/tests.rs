@@ -269,7 +269,7 @@ fn toward_ladder(world: &CollisionWorld, mut route: Route) -> (Vec3, Route) {
         match route.next(world, feet, GOAL, 4096, now) {
             RouteStep::Searching => (),
             RouteStep::Toward(next) if next.y < 1. => {
-                feet += (next - feet).with_y(0.).clamp_length_max(0.4)
+                feet += (next - feet).with_y(0.).clamp_length_max(0.4);
             }
             RouteStep::Toward(_) | RouteStep::Arrived | RouteStep::Unreachable => {
                 return (feet, route);
