@@ -156,10 +156,9 @@ impl Atlas {
         for line in text.lines() {
             if let Some((zone, leads)) = line.split_once(':')
                 && let Some(zone) = number(zone.trim())
+                && !self.told.contains_key(&zone)
             {
-                if !self.told.contains_key(&zone) {
-                    self.tell(zone, leads.split_whitespace().filter_map(number));
-                }
+                self.tell(zone, leads.split_whitespace().filter_map(number));
             }
         }
     }
