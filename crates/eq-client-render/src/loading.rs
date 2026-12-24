@@ -52,11 +52,8 @@ use std::{
 
 type Picture = (Handle<Image>, Vec2);
 
-/// The least time the cover stays once the zone is admitted, so its windows
-/// and the chat have laid out before they show.
-const SETTLE: f32 = 0.25;
-/// The most it stays once the zone's scene is drawn, whatever spawns are
-/// still to come.
+/// The most it stays once the zone's scene is drawn, whatever spawns
+/// or window placements are still to come.
 const MOST: f32 = 4.0;
 /// The most it stays while a transfer runs, or while an admitted zone's
 /// scene loads. A transfer that hangs this long is stuck, and the player
@@ -574,10 +571,93 @@ impl Screen {
     }
 }
 
+type Surface<'a> = (
+    Entity,
+    &'a Node,
+    &'a ComputedNode,
+    &'a UiGlobalTransform,
+    &'a InheritedVisibility,
+);
+
+/// Only the physical rectangles. Chat lines, scrolling, animated children
+/// and status text can change even when the windows are in their final places.
+type Geometry = (Entity, Vec2, Vec2);
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct ArrivalLayout<'w, 's> {
+    frames: Query<
+        'w,
+        's,
+        (
+            &'static crate::windows::WindowId,
+            &'static crate::windows::Frame,
+            Surface<'static>,
+        ),
+    >,
+    chat: Query<
+        'w,
+        's,
+        (&'static crate::chat::InGroup, Surface<'static>),
+        With<crate::chat::Viewport>,
+    >,
+    previous: Local<'s, Option<Vec<Geometry>>>,
+}
+
+fn visible((_, node, _, _, inherited): Surface<'_>) -> bool {
+    node.display != Display::None && inherited.get()
+}
+
+fn rectangle((entity, _, measured, transform, _): Surface<'_>) -> Option<Geometry> {
+    let size = measured.size();
+    let centre = transform.translation;
+    (size.is_finite() && size.min_element() > 0.0 && centre.is_finite())
+        .then_some((entity, size, centre))
+}
+
+impl ArrivalLayout<'_, '_> {
+    /// Before input these are the previous frame's `PostUpdate` measurements,
+    /// including chat wrapping and scrolling, fitted windows and the final
+    /// window constraints. The latter can move one more window per layout.
+    fn measure(&self) -> Option<Vec<Geometry>> {
+        use crate::windows::{Layer, WindowId};
+        let mut places = Vec::new();
+        for (id, frame, surface) in &self.frames {
+            if *id == WindowId::Status
+                || !matches!(id.describe().layer, Layer::Hud | Layer::Floating)
+                || !visible(surface)
+            {
+                continue;
+            }
+            places.push(rectangle(surface)?);
+            if !frame.minimized() && matches!(id, WindowId::Chat | WindowId::ChatGroup(_)) {
+                for (group, view) in &self.chat {
+                    if group.0 == *id && visible(view) {
+                        places.push(rectangle(view)?);
+                    }
+                }
+            }
+        }
+        places.sort_unstable_by_key(|place| place.0);
+        Some(places)
+    }
+
+    /// Never reuse an old zone's measurements, or sample during ordinary play.
+    fn ready(&mut self, drawn: bool) -> bool {
+        if !drawn {
+            *self.previous = None;
+            return false;
+        }
+        let current = self.measure();
+        let stable = current.is_some() && *self.previous == current;
+        *self.previous = current;
+        stable
+    }
+}
+
 /// Follows the move between zones: a transfer the server offered puts the
 /// cover up for up to [`STUCK`] seconds, and a new admission keeps it up
 /// while its scene loads, for up to [`STUCK`] seconds, then until the spawns
-/// around the player are drawn, at least [`SETTLE`] and at most [`MOST`]
+/// around the player are drawn and the layout is stable, at most [`MOST`]
 /// seconds after the scene.
 fn track(
     time: Res<Time>,
@@ -585,11 +665,18 @@ fn track(
     nearby: Option<Res<crate::entities::NearbyEntities>>,
     mut loading: ResMut<Loading>,
     windows: Option<ResMut<crate::windows::Covered>>,
+    mut layout: ArrivalLayout,
 ) {
     let world = online.world();
     let now = time.elapsed_secs();
     let admission = world.session_id();
     let settled = world.connected() && nearby.is_none_or(|nearby| nearby.settled());
+    let layout_ready = layout.ready(
+        admission == loading.admission
+            && matches!(loading.phase, Phase::Arriving(_, Some(_)))
+            && !online.scene_loading(),
+    );
+    let mut arrival_wait = None;
     let phase = if !online.enabled || world.ended() {
         // Offline, or the session is over and the screen says why.
         Phase::Clear
@@ -615,9 +702,10 @@ fn track(
         } else {
             let since = drawn.unwrap_or(now);
             let waited = now - since;
-            if waited < MOST && (waited < SETTLE || !settled) {
+            if waited < MOST && (!layout_ready || !settled) {
                 Phase::Arriving(admitted, Some(since))
             } else {
+                arrival_wait = Some(waited);
                 Phase::Clear
             }
         }
@@ -626,7 +714,7 @@ fn track(
         Phase::Clear
     };
     if loading.phase != phase {
-        report(loading.phase, phase, settled);
+        report(loading.phase, phase, settled, layout_ready, arrival_wait);
     }
     if loading.phase != phase || loading.admission != admission || loading.settled != settled {
         loading.phase = phase;
@@ -641,7 +729,13 @@ fn track(
 /// Logs the cover going up and down, so a session's log says when each zone
 /// change kept the player waiting and whether the spawns around them were
 /// all drawn when it lifted.
-fn report(before: Phase, after: Phase, settled: bool) {
+fn report(
+    before: Phase,
+    after: Phase,
+    settled: bool,
+    layout_ready: bool,
+    arrival_wait: Option<f32>,
+) {
     match (before, after) {
         (_, Phase::Moving(_)) => info!("Loading screen up: a transfer began"),
         (Phase::Arriving(_, None), Phase::Arriving(_, Some(_))) => {
@@ -657,7 +751,17 @@ fn report(before: Phase, after: Phase, settled: bool) {
         (Phase::Arriving(_, None), Phase::Clear) => {
             warn!("Loading screen down before the zone's scene loaded");
         }
-        (Phase::Arriving(..), Phase::Clear) => info!(settled, "Loading screen down: in the zone"),
+        (Phase::Arriving(..), Phase::Clear) => {
+            if let Some(waited) = arrival_wait {
+                let capped = !settled || !layout_ready;
+                info!(
+                    settled,
+                    layout_ready, capped, waited, "Loading screen down: in the zone"
+                );
+            } else {
+                info!("Loading screen down: arrival ended");
+            }
+        }
         (Phase::Moving(_), Phase::Clear) => {
             info!("Loading screen down: the transfer ended without a new zone");
         }

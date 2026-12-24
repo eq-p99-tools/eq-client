@@ -54,7 +54,7 @@ fn a_transfer_covers_the_old_zone_until_the_new_one_has_settled() {
     testing::admit(&mut online(&mut app), 1, testing::player(7));
     assert!(after(&mut app, 0.0));
     assert!(after(&mut app, 0.1));
-    assert!(!after(&mut app, SETTLE));
+    assert!(!after(&mut app, 0.016));
     // Gate: the old zone is covered for the whole transfer.
     transfer(&mut app);
     assert!(after(&mut app, 0.0));
@@ -66,7 +66,8 @@ fn a_transfer_covers_the_old_zone_until_the_new_one_has_settled() {
     // The new zone's admission keeps it up until it has settled.
     testing::admit(&mut online(&mut app), 2, testing::player(7));
     assert!(after(&mut app, 0.1));
-    assert!(!after(&mut app, SETTLE));
+    assert!(after(&mut app, 0.016));
+    assert!(!after(&mut app, 0.016));
     assert!(!after(&mut app, 1.0));
 }
 
@@ -76,7 +77,7 @@ fn the_cover_waits_for_the_spawns_around_the_player_but_not_for_ever() {
     app.init_resource::<crate::entities::NearbyEntities>();
     testing::admit(&mut online(&mut app), 1, testing::player(7));
     assert!(after(&mut app, 0.0));
-    assert!(after(&mut app, SETTLE));
+    assert!(after(&mut app, 0.25));
     assert!(after(&mut app, 1.0));
     app.world_mut()
         .resource_mut::<crate::entities::NearbyEntities>()
@@ -115,7 +116,7 @@ fn the_cover_waits_for_the_zone_to_load_but_not_for_ever() {
     load_scene(&mut app, &release);
     assert!(after(&mut app, 0.0));
     assert!(after(&mut app, 0.1));
-    assert!(!after(&mut app, SETTLE));
+    assert!(!after(&mut app, 0.016));
     // A load that hangs lifts it once it has waited as long as a stuck
     // transfer.
     testing::admit(&mut online(&mut app), 2, testing::player(7));
@@ -146,7 +147,8 @@ fn a_refused_transfer_a_camp_or_an_ended_session_lifts_the_cover() {
     let mut app = app(true);
     testing::admit(&mut online(&mut app), 1, testing::player(7));
     after(&mut app, 0.0);
-    assert!(!after(&mut app, SETTLE));
+    assert!(after(&mut app, 0.016));
+    assert!(!after(&mut app, 0.016));
     transfer(&mut app);
     assert!(after(&mut app, 0.0));
     testing::news(
