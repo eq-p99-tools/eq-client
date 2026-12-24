@@ -182,17 +182,22 @@ fn a_grid_repair_cannot_walk_through_a_wide_thin_wall() {
         [14., 0., 5.],
         [14., 0., -3.],
     );
-    let wall = quad(
-        [300., -250., -10.],
-        [-300., -250., 12.],
-        [-300., 250., 12.],
-        [300., 250., -10.],
-    );
     let open = CollisionWorld::new(land).unwrap();
-    let shut = CollisionWorld::new(land.into_iter().chain(wall)).unwrap();
-    for x in [1.5, 1.497, 1.503] {
+    // Two angles exercise the ordinary stride and the fallback that
+    // tries stepping off a ledge. The wall crosses the whole floor.
+    for (skew, x) in [(11., 1.5), (11., 1.497), (11., 1.503), (15., 5.)] {
+        let wall = quad(
+            [300., -250., 1. - skew],
+            [-300., -250., 1. + skew],
+            [-300., 250., 1. + skew],
+            [300., 250., 1. - skew],
+        );
+        let shut = CollisionWorld::new(land.into_iter().chain(wall)).unwrap();
         let a = Vec3::new(x, 0., -0.1);
         let b = a + 2. * Vec3::Z;
+        // A capsule that sees only the front may leave through the back.
+        let facing = shut.clone().with_low_clearance(1.5);
+        assert!(walk_floor(&facing, b, Vec2::new(a.x, a.z), 6.).is_some());
         for (start, goal) in [(a, b), (b, a)] {
             for drops in [0., crate::movement::HARMLESS_DROP] {
                 let ask = || PathSearch::new(start, goal, 0.5, 6.).with_drops(drops);
