@@ -1065,6 +1065,47 @@ mod routes {
         }
     }
 
+    #[test]
+    fn a_level_crossing_can_beat_two_short_steep_slopes() {
+        let start = Vec3::new(-32., 0., 0.);
+        let goal = Vec3::new(32., 0., 0.);
+        for (depth, bridge, take_bridge) in
+            [(15., true, true), (4., true, false), (15., false, false)]
+        {
+            let mut ground = Vec::new();
+            for (x, y, end, finish, width) in [
+                (-48., 0., -10., 0., 38.),
+                (-10., 0., 0., -depth, 10.),
+                (0., -depth, 10., 0., 10.),
+                (10., 0., 48., 0., 38.),
+            ] {
+                ground.extend(super::quad(
+                    [x, y, -16.],
+                    [x, y, width],
+                    [end, finish, width],
+                    [end, finish, -16.],
+                ));
+            }
+            if bridge {
+                ground.extend(super::quad(
+                    [-10., 0., 21.],
+                    [-10., 0., 38.],
+                    [10., 0., 38.],
+                    [10., 0., 21.],
+                ));
+            }
+            let (world, mesh) = zone(&ground);
+            let mut search = mesh.search(request(start, goal, Vec::new()));
+            let path = found(run(&mut *search, &world, 64).0);
+            assert_eq!(mesh_planned(&*search).2, None);
+            assert_eq!(
+                path.iter().any(|p| p.z >= 21.),
+                take_bridge,
+                "depth {depth} bridge {bridge}: {path:?}"
+            );
+        }
+    }
+
     fn split_floor(gap: f32, rise: f32) -> NavMesh {
         let rectangle = |low, high, y| super::Polygon {
             vertices: vec![
