@@ -31,6 +31,8 @@ struct Request {
     // Admission claims the ticket without locking a slot busy reading files.
     // The slot, not this flag, synchronizes access to the finished zone.
     claimed: AtomicBool,
+    // Dropping a background task cannot interrupt a synchronous read.
+    abandoned: AtomicBool,
 }
 
 struct Ready {
@@ -60,7 +62,7 @@ impl Warmup {
         {
             return waiting.clone();
         }
-        self.work.clear();
+        self.clear();
         let read = ReadAhead(Arc::new(Request {
             directory: directory.to_owned(),
             zone: zone.to_owned(),
@@ -68,6 +70,7 @@ impl Warmup {
             packs: packs.to_owned(),
             slot: Mutex::default(),
             claimed: AtomicBool::new(false),
+            abandoned: AtomicBool::new(false),
         }));
         self.waiting = Some(read.clone());
         read
@@ -107,8 +110,10 @@ impl Warmup {
 
     /// Abandon a hint when its session ends.
     pub fn clear(&mut self) {
+        if let Some(read) = self.waiting.take() {
+            read.0.abandoned.store(true, Ordering::Relaxed);
+        }
         self.work.clear();
-        self.waiting = None;
     }
 }
 
@@ -140,11 +145,15 @@ impl Request {
         self.directory == directory && self.zone == zone && self.packs == packs
     }
 
+    fn waiting(&self) -> bool {
+        !self.claimed.load(Ordering::Relaxed) && !self.abandoned.load(Ordering::Relaxed)
+    }
+
     fn read(&self, usage: Use, cache: Option<&gpu_assets::ZoneCache>) -> Option<ZoneAsset> {
         let mut slot = eq_client_core::locks::lock(&self.slot);
         // If the admission already took the ticket before a queued hint
         // got the slot, let the ordinary loader do the only read.
-        if usage == Use::Hint && self.claimed.load(Ordering::Relaxed) {
+        if usage == Use::Hint && !self.waiting() {
             return None;
         }
         // Do not delay a cold admission with speculative work.
@@ -200,7 +209,11 @@ impl Request {
             },
             usage,
             bytes,
-            |_| {},
+            |faces| {
+                // Retain only the immutable index. The admitted scene owns
+                // error reporting and all movement and weather state.
+                let _ = super::INDICES.world(faces);
+            },
         )
     }
 
@@ -210,12 +223,34 @@ impl Request {
         ready: Ready,
         usage: Use,
         bytes: usize,
-        _index: impl FnMut(&[[[f32; 3]; 3]]),
+        mut index: impl FnMut(&[[[f32; 3]; 3]]),
     ) -> Option<ZoneAsset> {
         // A claimed ticket is no longer parked in Warmup. Pass the result
         // directly to the joining worker even if it exceeds the idle budget.
         if bytes > IMAGE_BUDGET && !self.claimed.load(Ordering::Relaxed) {
             return Some(ready.zone);
+        }
+        // A preview already builds its own scene. On a transfer, use the
+        // remaining handshake time for the same indices. Check between
+        // builds so a joining entry waits only for work already under way.
+        if usage == Use::Hint && self.waiting() {
+            let solids = super::collision_triangles(&ready.zone);
+            if !ready.zone.collision.is_empty()
+                && solids.len() > ready.zone.collision.len()
+                && self.waiting()
+            {
+                index(&ready.zone.collision);
+            }
+            if !solids.is_empty() && self.waiting() {
+                index(&solids);
+            }
+            drop(solids);
+            if self.waiting() {
+                let cover = crate::weather::Cover::triangles(&ready.zone);
+                if !cover.is_empty() && self.waiting() {
+                    index(&cover);
+                }
+            }
         }
         // Prepared texture data is shared. Each scene builds its own
         // animation timers, materials, meshes and collision state.
