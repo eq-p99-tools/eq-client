@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use eq_client_assets::{ZoneAsset, ZoneLayout};
 use eq_client_state::background::Background;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Maximum prepared texture bytes parked for a possible future admission.
@@ -27,6 +28,9 @@ struct Request {
     // Only background readers lock this slot. An entry arriving during a
     // read joins it without making the frame thread wait for archive I/O.
     slot: Mutex<Option<Ready>>,
+    // Admission claims the ticket without locking a slot busy reading files.
+    // The slot, not this flag, synchronizes access to the finished zone.
+    claimed: AtomicBool,
 }
 
 struct Ready {
@@ -62,6 +66,7 @@ impl Warmup {
             layout,
             packs: packs.to_owned(),
             slot: Mutex::default(),
+            claimed: AtomicBool::new(false),
         }));
         self.waiting = Some(read.clone());
         read
@@ -86,8 +91,10 @@ impl Warmup {
     /// Give the worker the current read once, before the server confirms
     /// which layout to use. A different final choice will bypass it.
     pub fn take(&mut self) -> Option<ReadAhead> {
+        let ticket = self.waiting.take()?;
+        ticket.0.claimed.store(true, Ordering::Relaxed);
         self.work.clear();
-        self.waiting.take()
+        Some(ticket)
     }
 
     /// Abandon a hint when its session ends.
@@ -127,6 +134,11 @@ impl Request {
 
     fn read(&self, usage: Use) -> Option<ZoneAsset> {
         let mut slot = eq_client_core::locks::lock(&self.slot);
+        // If the admission already took the ticket before a queued hint
+        // got the slot, let the ordinary loader do the only read.
+        if usage == Use::Hint && self.claimed.load(Ordering::Relaxed) {
+            return None;
+        }
         // Do not delay a cold admission with speculative work.
         if usage == Use::Admission && slot.is_none() {
             return None;
@@ -173,7 +185,9 @@ impl Request {
         usage: Use,
         bytes: usize,
     ) -> Option<ZoneAsset> {
-        if bytes > IMAGE_BUDGET {
+        // A claimed ticket is no longer parked in Warmup. Pass the result
+        // directly to the joining worker even if it exceeds the idle budget.
+        if bytes > IMAGE_BUDGET && !self.claimed.load(Ordering::Relaxed) {
             return Some(ready.zone);
         }
         // Prepared texture data is shared. Each scene builds its own
