@@ -1265,3 +1265,30 @@ fn waiting_for_the_mesh_still_has_its_own_five_minutes() {
             .contains("mesh")
     );
 }
+
+#[test]
+fn a_zone_line_answer_first_seen_at_the_deadline_cannot_start_the_walk() {
+    let (mut app, _, ms) = pending_exit(PlaceDestination::ExitZone(54));
+    let answer = AsyncComputeTaskPool::get().spawn(async { Ok(Vec3::new(10.0, 0.0, 0.0)) });
+    let start = Instant::now();
+    while !answer.is_finished() {
+        assert!(start.elapsed() < Duration::from_secs(30));
+        std::thread::yield_now();
+    }
+    app.world_mut()
+        .resource_mut::<Script>()
+        .place_lookup
+        .as_mut()
+        .unwrap()
+        .task = answer;
+    frame_at(&mut app, ms + 20_000);
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    assert!(script.route.is_none() && script.place.is_none());
+    assert!(!script.acts.contains(&FORWARD));
+    let end = script.status().events().back().unwrap();
+    assert!(
+        end.message.contains("ran out of time") && end.message.contains("zone line"),
+        "{end:?}"
+    );
+}
