@@ -1717,13 +1717,13 @@ fn a_walk_keeps_a_corner_when_turning_early_would_clip_a_post() {
         [100.0, 0.0, -100.0],
     )
     .to_vec();
-    let (x, z, r) = (0.4, 0.5, 0.3);
+    let (centre_x, centre_z, radius) = (0.4, 0.5, 0.3);
     let sides = [
-        (x - r, z - r),
-        (x - r, z + r),
-        (x + r, z + r),
-        (x + r, z - r),
-        (x - r, z - r),
+        (centre_x - radius, centre_z - radius),
+        (centre_x - radius, centre_z + radius),
+        (centre_x + radius, centre_z + radius),
+        (centre_x + radius, centre_z - radius),
+        (centre_x - radius, centre_z - radius),
     ];
     for pair in sides.windows(2) {
         let ((a, b), (c, d)) = (pair[0], pair[1]);
