@@ -32,7 +32,7 @@ fn header(lowest: f32) -> WorldEvent {
 }
 
 #[test]
-fn a_titanium_server_placement_under_the_street_falls_then_requests_one_underworld_check() {
+fn a_fall_under_the_street_requests_one_underworld_check() {
     let mut bench = Bench::new(CollisionWorld::new(floor(0.)).unwrap(), Vec3::Y * -6., 128.);
     bench.online.regions = ZoneRegions::test_region_above(0.);
     bench.controls.vertical.airborne = Some(AirborneController::default());

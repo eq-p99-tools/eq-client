@@ -45,11 +45,21 @@ be. The session takes a rise only by the walk's reach in 50 ms, so the client
 climbs the rest in the frames after (`VerticalPhysics::most_rise`). It is the
 same wherever a floor is that far up, a server's placement included.
 
+Kept departure: a server can put an arriving player under the ground, as a
+zone line that keeps the height of the zone before it does where the two
+grounds don't meet. The program looks for a floor only downward, from the
+body's origin on a zone entry (`0x479e37`, `0x48a0fc`) and from 1 over it on a
+move inside the zone (`0x48aaa6`). With none there, by the read it drops the
+player until they are under the zone's lowest height, and then moves them to
+the safe point. Ours takes the nearest floor of the zone straight over them
+and climbs to it as above. A floor below is taken as the program takes it, and
+a fall that is no arrival is never lifted.
+
 Kept departure: where a door overhead leaves no room for that rise, the body
 would hang between the two. The program's ceiling probe skips doors (`0x42d123`,
 `0x42cf5c`), and its sweep doesn't, so by the read it takes such a step. [I]
 Nobody has tried it in the original. Ours came to rest there under the lift
-platforms that a server hangs over Greater Faydark's orc tents, and neither the
+platforms that a server hangs round Greater Faydark's spire, and neither the
 way on nor the way back had room. Such a floor doesn't lift the body: it goes on
 over the floor at its feet. Where there is none, the step is refused, as one
 without headroom is.

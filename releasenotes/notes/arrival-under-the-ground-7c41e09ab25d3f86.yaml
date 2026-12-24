@@ -1,0 +1,3 @@
+---
+fixes:
+  - "Zoning in below the new zone's ground, as from West to East Commonlands in the north, no longer drops you out of the world: you come up onto the ground."

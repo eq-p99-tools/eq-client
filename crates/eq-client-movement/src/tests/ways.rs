@@ -482,9 +482,30 @@ fn passage() -> Vec<[[f32; 3]; 3]> {
 
 /// A player with the body of a live one on this ground, at 10.
 fn titanium(faces: Vec<[[f32; 3]; 3]>) -> Play {
+    let mut play = Play::new(titanium_ground(faces), 13.75, 16, 0);
+    play.bench.body = TITANIUM_BODY;
+    play
+}
+
+const TITANIUM_BODY: PlayerBody = PlayerBody {
+    feet_offset: 3.75,
+    height: 6.677_319_5,
+    size: 6.0,
+};
+
+/// The same player as they zone in with their origin at this height: the
+/// session grants them their first speed here.
+fn zoned_in(faces: Vec<[[f32; 3]; 3]>, height: f32, timing: (u64, u64)) -> Play {
+    let mut bench = Bench::new(titanium_ground(faces), Vec3::Y * height, 384.0);
+    bench.body = TITANIUM_BODY;
+    bench.controls.granted.speed = None;
+    Play::entering(bench, 384.0, timing)
+}
+
+fn titanium_ground(faces: Vec<[[f32; 3]; 3]>) -> CollisionWorld {
     use eq_client_core::movement::{BodySphere, HeadroomProbe};
     let radius = 1.78;
-    let ground = CollisionWorld::new(faces)
+    CollisionWorld::new(faces)
         .unwrap()
         .with_liquids(super::surface::Water)
         .with_titanium_walking(3.75)
@@ -501,14 +522,7 @@ fn titanium(faces: Vec<[[f32; 3]; 3]>) -> Play {
             },
             7.5,
             0.5,
-        );
-    let mut play = Play::new(ground, 13.75, 16, 0);
-    play.bench.body = PlayerBody {
-        feet_offset: 3.75,
-        height: 6.677_319_5,
-        size: 6.0,
-    };
-    play
+        )
 }
 
 /// A wall that a placement left the body over pushes it off, and a slow
@@ -1052,4 +1066,69 @@ fn a_jump_may_cost_who_misses_a_tenth_of_their_health() {
         assert!(crate::harmless_drop(client, world) <= depths[0]);
     }
     assert!(depths[0] < depths[1] && depths[1] < depths[2], "{depths:?}");
+}
+
+/// A server can put a player who zones in under the new zone's ground. With
+/// no floor below, the program drops them out of the world; ours stands them
+/// on the ground over them, at the session's own pace. A floor below is
+/// taken, as the program takes it.
+#[test]
+fn an_arrival_under_the_ground_comes_out_onto_it() {
+    let flat = |y: f32, half: f32| {
+        [
+            [[-half, y, -half], [-half, y, half], [half, y, half]],
+            [[-half, y, -half], [half, y, half], [half, y, -half]],
+        ]
+    };
+    let hill = |half: f32| {
+        flat(210.0, half).map(|face| face.map(|[x, y, z]| [x, y + f32::midpoint(x, z), z]))
+    };
+    let ground = flat(210.0, 400.0).to_vec();
+    let cave = [&ground[..], &flat(180.0, 400.0)].concat();
+    let ledge = [&ground[..], &flat(260.0, 400.0)].concat();
+    let depths = &[0.5, 3.0, 5.0, 7.0, 12.0, 40.0][..];
+    for (name, faces, rest, depths) in [
+        ("ground", &ground, 210.0, depths),
+        ("a second storey", &ledge, 210.0, depths),
+        // Only a whole body between the ground and the cave's floor falls.
+        ("a cave", &cave, 180.0, &[12.0]),
+        ("a hill", &hill(400.0).to_vec(), 210.0, depths),
+    ] {
+        for depth in depths {
+            for (frame, delay) in [(7, 0), (16, 50), (33, 150)] {
+                for keys in [&[][..], &[F], &[R], &[Act::Jump]] {
+                    let note = format!("{name}, {depth} under, {frame} ms, {delay} late, {keys:?}");
+                    let mut play = zoned_in(faces.clone(), 213.75 - depth, (frame, delay));
+                    play.hold(keys)
+                        .frames(usize::try_from(1000 / frame).unwrap());
+                    play.settled(&note);
+                    let at = play.bench.drawn.translation;
+                    let floor = rest
+                        + if name == "a hill" {
+                            f32::midpoint(at.x, at.z)
+                        } else {
+                            0.0
+                        };
+                    assert!((at.y - 3.75 - floor).abs() < 0.3, "{note}: {at}");
+                }
+            }
+        }
+    }
+}
+
+/// Only an arrival is lifted: a player who falls off an island in the sky
+/// goes on falling under the ones over them.
+#[test]
+fn a_fall_past_a_floor_goes_on() {
+    let island = |y: f32, [low, high]: [f32; 2]| {
+        [
+            [[-9.0, y, low], [-9.0, y, high], [9.0, y, high]],
+            [[-9.0, y, low], [9.0, y, high], [9.0, y, low]],
+        ]
+    };
+    let faces = [island(210.0, [-9.0, 9.0]), island(260.0, [12.0, 900.0])].concat();
+    let mut play = zoned_in(faces, 213.75, (16, 0));
+    play.frames(60).hold(&[F]).frames(200);
+    let at = play.bench.drawn.translation;
+    assert!(at.y < 100.0, "{at}");
 }

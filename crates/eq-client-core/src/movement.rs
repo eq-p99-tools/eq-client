@@ -1144,6 +1144,13 @@ impl CollisionWorld {
         center
     }
 
+    /// The nearest of the zone's floors straight over these feet.
+    pub(super) fn floor_over(&self, feet: Vec3) -> Option<f32> {
+        let up = Ray::new(Vector::from_array(feet.to_array()), Vector::Y);
+        let over = self.terrain_surface()?.cast_floor(&up, f32::MAX)?;
+        Some(feet.y + over)
+    }
+
     /// The floor the airborne controller stands feet here on, as its step
     /// finds it: under the footprint, from just above the feet to a little
     /// below them. None means the next step falls.

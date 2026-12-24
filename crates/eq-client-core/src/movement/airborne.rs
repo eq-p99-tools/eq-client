@@ -267,8 +267,8 @@ pub struct AirborneController {
     landing: Option<Landing>,
     pub(super) body_floor: Option<BodyFloor>,
     body_refusal: Option<super::BodyRoomRefusal>,
-    /// How far above the origin the first floor probe after a server's
-    /// same-zone placement starts, until a step has used it.
+    /// How far above the origin an arriving body's first floor probe starts,
+    /// until a step has used it and the body has come out of the ground.
     placed: Option<f32>,
     pub(super) grip: Grip,
 }
@@ -337,17 +337,25 @@ impl AirborneController {
         stepped.then_some(STEP)
     }
 
-    /// A body the server has just placed inside the zone: its first floor
-    /// probe starts `probe` above the origin, as the program's same-zone
-    /// placement probes (eqgame.exe 0x48ab46-0x48abaf), where a body at
-    /// rest probes from the origin itself. A floor found over the feet
-    /// stands them on it by the ordinary clamp (0x48b6c5-0x48b7aa).
+    /// A body that has just arrived at a place: its first floor probe starts
+    /// `probe` above the origin, 1 for the program's same-zone placement
+    /// (eqgame.exe 0x48ab46-0x48abaf) and 0 for a zone entry (0x479e37). A
+    /// floor found over the feet stands them on it by the ordinary clamp
+    /// (0x48b6c5-0x48b7aa).
+    ///
+    /// Where there is no floor below, it goes up to the nearest one over it.
+    /// Labelled departure `arrival-under-the-ground`: the program only looks
+    /// down (0x48a0fc), so it drops the body out of the world.
     #[must_use]
     pub fn placed(probe: f32) -> Self {
-        Self {
-            placed: (probe.is_finite() && probe > 0.0).then_some(probe),
-            ..Self::default()
-        }
+        let mut body = Self::default();
+        body.arrive(probe);
+        body
+    }
+
+    /// The same for a body that arrives with the speed it had.
+    pub(super) fn arrive(&mut self, probe: f32) {
+        self.placed = (probe.is_finite() && probe >= 0.0).then_some(probe);
     }
 
     /// The last actual body's room refusal, cleared by every new step or reset.
@@ -767,12 +775,19 @@ impl AirborneController {
             .body_floor
             .filter(|cache| cache.at == feet && cache.dimensions == dimensions)
         {
-            return Ok(world.body_support(feet, cache.value));
+            let solid = cache.value.or_else(|| self.floor_over(world, feet));
+            return Ok(world.body_support(feet, solid));
         }
         // eqgame.exe 0x478512-0x478553: cold actor initialization at unlifted P.
         // [I] Other placement offsets/cache-counter optimizations stay separate.
         let solid = world.floor_with_room(feet, self.placed.unwrap_or(0.0))?;
+        let solid = solid.or_else(|| self.floor_over(world, feet));
         Ok(world.body_support(feet, solid))
+    }
+
+    /// Where a body that arrived with no floor below it has to go.
+    fn floor_over(&self, world: &CollisionWorld, feet: Vec3) -> Option<f32> {
+        self.placed.and_then(|_| world.floor_over(feet))
     }
 
     // Keep the existing clock/velocity owner. Physics consumes its previous
@@ -853,6 +868,8 @@ impl AirborneController {
         if landing.is_some() {
             self.velocity = 0.0;
         }
+        // A climb out of the ground that has no room is not tried again.
+        let climbing = rising.and_then(|_| self.placed.take());
         let Ok(moved) = world.body_move(
             feet,
             proposal - feet,
@@ -876,10 +893,8 @@ impl AirborneController {
         }
         // The placement's probe is spent once a whole step has moved by it:
         // a shorter frame applies no gravity yet, so the body still owes
-        // its descent.
-        if stepped {
-            self.placed = None;
-        }
+        // its descent. A climb out of the ground goes on until it stands.
+        self.placed = climbing.or(self.placed.filter(|_| !stepped));
         self.rise = stepped.then_some(position.y - feet.y);
         if moved.refreshed
             && let Some(body) = world.body.sphere()

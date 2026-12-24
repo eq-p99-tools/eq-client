@@ -1706,7 +1706,7 @@ impl Controls {
             // A speed recalibration may withdraw input anywhere in the jump
             // or fall. Keep the vertical history and any unsent cost, and
             // release lateral drift. Placement and lifecycle events reset it.
-            let mut airborne = in_flight.unwrap_or_default();
+            let mut airborne = in_flight.unwrap_or_else(|| AirborneController::placed(0.0));
             airborne.limit_drift(0.0);
             self.vertical.airborne = Some(airborne);
             self.vertical.unreported = unreported;
@@ -1938,7 +1938,7 @@ impl Controls {
         self.turn.released_turn = released_turn;
         // Falls go on from the new place, with no momentum carried.
         if speeds.falls {
-            self.vertical.airborne = Some(AirborneController::default());
+            self.vertical.airborne = Some(AirborneController::placed(0.0));
         }
     }
 

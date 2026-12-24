@@ -43,6 +43,7 @@ impl PadArrival {
             .floor
             .filter(|floor| *floor > self.origin.y - self.stand_height)
         else {
+            airborne.arrive(1.0);
             return self.origin;
         };
         airborne.pad_floor(floor);
