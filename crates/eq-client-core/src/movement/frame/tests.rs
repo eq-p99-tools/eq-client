@@ -2464,7 +2464,6 @@ const A_SCRIPTS_STEP: ScriptDropFacts = ScriptDropFacts {
     swimming: false,
     placement_blocked: false,
     moves: true,
-    steers_in_air: false,
 };
 
 #[test]
@@ -2472,11 +2471,11 @@ fn a_scripts_step_on_the_ground_is_refused_for_the_reason_the_forecast_gives() {
     let resting = AirborneController::default();
     for body in [None, Some(&resting)] {
         assert_eq!(
-            script_drop_refusal(A_SCRIPTS_STEP, body, Some(false), |_| Err("a long fall")),
+            script_drop_refusal(A_SCRIPTS_STEP, body, Some(false), |_, _| Err("a long fall")),
             Some("a long fall")
         );
         assert_eq!(
-            script_drop_refusal(A_SCRIPTS_STEP, body, Some(false), |_| Ok::<(), &str>(())),
+            script_drop_refusal(A_SCRIPTS_STEP, body, Some(false), |_, _| Ok::<(), &str>(())),
             None
         );
     }
@@ -2485,18 +2484,18 @@ fn a_scripts_step_on_the_ground_is_refused_for_the_reason_the_forecast_gives() {
 #[test]
 fn the_forecast_is_given_the_scripts_own_policy() {
     for policy in [false, true] {
-        let mut given = None;
-        let refusal = script_drop_refusal(A_SCRIPTS_STEP, None, Some(policy), |allowed| {
-            given = Some(allowed);
+        let given = std::cell::Cell::new(None);
+        let refusal = script_drop_refusal(A_SCRIPTS_STEP, None, Some(policy), |allowed, _| {
+            given.set(Some(allowed));
             Ok::<(), &str>(())
         });
-        assert_eq!((refusal, given), (None, Some(policy)));
+        assert_eq!((refusal, given.get()), (None, Some(policy)));
     }
 }
 
 #[test]
 fn no_drop_is_forecast_where_no_script_steers_a_step_along_the_ground() {
-    let never = |_| -> Result<(), &str> { unreachable!("the forecast is not run") };
+    let never = |_, _| -> Result<(), &str> { unreachable!("the forecast is not run") };
     for facts in [
         ScriptDropFacts {
             flying: true,
@@ -2526,28 +2525,17 @@ fn no_drop_is_forecast_where_no_script_steers_a_step_along_the_ground() {
 }
 
 #[test]
-fn a_body_in_the_air_is_forecast_only_where_the_physics_steer_there() {
+fn a_body_in_the_air_is_held_back_only_from_a_fall_that_letting_go_avoids() {
     let world = floor(0.0);
     let body = rising(&world);
-    assert_eq!(
-        script_drop_refusal(
-            A_SCRIPTS_STEP,
-            Some(&body),
-            Some(false),
-            |_| -> Result<(), &str> { unreachable!("the forecast is not run") }
-        ),
-        None
-    );
-    assert_eq!(
-        script_drop_refusal(
-            ScriptDropFacts {
-                steers_in_air: true,
-                ..A_SCRIPTS_STEP
-            },
-            Some(&body),
-            Some(false),
-            |_| Err("a long fall")
-        ),
-        Some("a long fall")
-    );
+    for (kept_out_of, refusal) in [(true, Some("a long fall")), (false, None)] {
+        let forecast = |_, goes: bool| {
+            let fine = kept_out_of && !goes;
+            fine.then_some(()).ok_or("a long fall")
+        };
+        assert_eq!(
+            script_drop_refusal(A_SCRIPTS_STEP, Some(&body), Some(false), forecast),
+            refusal
+        );
+    }
 }

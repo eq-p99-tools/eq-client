@@ -399,6 +399,8 @@ fn consent(reads: &InputReads, controls: &mut Controls, before: &Before, trial: 
     let falling = previous_airborne
         .as_ref()
         .is_some_and(|flight| flight.peak().is_some());
+    let script_drop_policy = keys.script_drop_policy();
+    let harm = script_drop_policy.is_some_and(|(_, allowed)| allowed);
     if let Some(to) = keys.script_stride.over.filter(|_| moves && !falling)
         && !(jump
             && super::drops::lands(
@@ -407,24 +409,26 @@ fn consent(reads: &InputReads, controls: &mut Controls, before: &Before, trial: 
                 client,
                 previous_airborne.as_ref(),
                 probe,
-                to,
+                (to, harm),
             ))
     {
         return true;
     }
     // Probe the same pose and walking collision world as the actual step.
-    let script_drop_policy = keys.script_drop_policy();
     let script_drop_refusal = frame::script_drop_refusal(
         frame::ScriptDropFacts {
             flying,
             swimming,
             placement_blocked,
             moves,
-            steers_in_air: physics.steers_in_air,
         },
         previous_airborne.as_ref(),
         script_drop_policy.map(|(_, allowed)| allowed),
-        |allowed| {
+        |allowed, goes| {
+            let probe = super::drops::Probe {
+                delta: if goes { delta } else { Vec3::ZERO },
+                ..probe
+            };
             super::drops::input(
                 world,
                 online.world(),
@@ -437,7 +441,8 @@ fn consent(reads: &InputReads, controls: &mut Controls, before: &Before, trial: 
         },
     );
     let script_drop_blocked = script_drop_refusal.is_some();
-    if let Some(((identity, _), reason)) = script_drop_policy.zip(script_drop_refusal) {
+    // One who runs down a slope first comes to stand: a step from there may do.
+    if !falling && let Some(((identity, _), reason)) = script_drop_policy.zip(script_drop_refusal) {
         controls.sample.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
     }
     script_drop_blocked

@@ -1564,6 +1564,30 @@ fn a_follower_climbs_to_a_raised_floor_by_its_ramp_or_stops_at_the_ledge() {
 }
 
 #[test]
+fn a_ledge_is_shunned_only_where_another_search_would_leave_it_out() {
+    let world = ledge(false);
+    let (feet, goal) = (Vec3::new(0.0, 0.0, -20.0), Vec3::new(10.0, 0.0, -20.0));
+    // The way off a brink 1 on, as its distance and depth from here: a ledge
+    // the map holds, and walls that lean, which the grid goes down in several
+    // steps, each of a depth it may go, however deep the wall is.
+    for (way, shuns) in [
+        (&[(1.0, 0.0), (3.0, 20.0), (30.0, 20.0)][..], true),
+        (&[(1.0, 0.0), (3.0, 10.0), (5.0, 20.0), (30.0, 20.0)], true),
+        (&[(1.0, 0.0), (3.0, 10.0), (5.0, 20.0), (7.0, 27.0)], false),
+        (&[(1.0, 0.0), (30.0, 5.0)], false),
+        (&[(1.0, 0.0), (20.0, 0.0), (22.0, 10.0)], false),
+    ] {
+        let mut route = Route::new(feet, goal, 3.0, 6.0).with_ledges(Ledges::off(22.0));
+        while route.next(&world, feet, goal, 256, Duration::ZERO) == RouteStep::Searching {}
+        route.waypoints = way
+            .iter()
+            .map(|&(away, deep)| feet + Vec3::new(away, -deep, 0.0))
+            .collect();
+        assert_eq!(route.shun_ledge(), shuns, "{way:?}");
+    }
+}
+
+#[test]
 fn a_start_with_no_way_out_is_unreachable() {
     // A floor too small for any step, with nothing below to drop onto.
     let world = CollisionWorld::new(quad(

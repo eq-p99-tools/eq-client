@@ -436,6 +436,13 @@ those that do the player no harm with what they carry just then: about 30 units
 for one who carries nothing, less for a heavier one. One whose load isn't known
 takes only what hurts nobody. A script that allows damaging drops takes them all.
 
+The map measures a ledge from its brink to its foot. On a hillside the player leaves
+the ground a little over the brink and lands past the foot, so the fall is deeper.
+Before each step the walk therefore follows the player's own fall to where it ends,
+also from the middle of a run downhill, and holds back a step whose fall would do
+harm. They first come to stand and try once more from there. If it still would, the
+walk leaves out ledges as deep as that one and looks for another way.
+
 A step round an open door's leaf is planned for the player's own body, which may
 be wider than the one other ways are looked for with.
 
@@ -455,20 +462,21 @@ highest point of the jump to the floor of the gap may cost at most a tenth of th
 health the player has just then, by Titanium's falling damage with their load and
 skill, and a way has to lead out of the gap on foot, back or to the far side. The
 far side itself may lie no deeper under that highest point than a drop off a
-ledge may be.
+ledge may be, less one unit: at its top the body still rises a little, so it lands
+a step later than one that drops from there.
 Water breaks a fall of any depth. A script that allows damaging drops
 (`with_drops(True)`) takes a gap of any depth, with or without a way out. Nobody
 jumps over lava, or where a miss would find no floor.
 
 The walker goes to the place the jump sets out from. The script presses for it
 only once their own movement, tried from where they stand at the speed they have
-just then, ends unhurt within 4 units of the landing. The step that takes the
-press looks once more, at the very sample it sends: a sample that would leave the
-brink without landing over there stays where it is, since a long frame or a slow
-can come between the two. Until a jump goes they stand still, and after a while
-the walk is planned again without jumps. Who did jump and missed walks out of
-the gap and tries once more. The far zone line of Lower Guk leads to
-the rest of the zone over one such gap, 14 units wide.
+just then, ends within 4 units of the landing, unhurt unless the script allows
+harm. The step that takes the press looks once more, at the very sample it sends:
+a sample that would leave the brink without landing over there stays where it is,
+since a long frame or a slow can come between the two. Until a jump goes they
+stand still, and after a while the walk is planned again without jumps. Who did
+jump and missed walks out of the gap and tries once more. The far zone line of
+Lower Guk leads to the rest of the zone over one such gap, 14 units wide.
 
 ## Walls with one side
 

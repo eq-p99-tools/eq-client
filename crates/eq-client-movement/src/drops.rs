@@ -102,49 +102,62 @@ fn forecast(
         Vec3::ZERO
     };
     let mut at = next;
-    let mut rested = false;
+    let mut before = None;
+    // The first landing is not the end where the body goes on from it, as one
+    // that runs down a slope does.
+    let mut landed = None;
     for _ in 0..FORECAST_STEPS {
         if !at.is_finite() {
             return Err(UNKNOWN_LANDING);
         }
         // The existing landing-cost rule makes mapped liquid entry free.
         // It ends this fall-risk forecast, without claiming solid support.
+        let wet = collision.in_liquid(at);
         let landing = trial.take_landing().or_else(|| {
-            collision
-                .in_liquid(at)
-                .then(|| eq_client_core::movement::Landing {
-                    fall_distance: trial.peak().map_or(0.0, |peak| (peak - at.y).max(0.0)),
-                    impact_speed: (-trial.velocity()).max(0.0),
-                })
+            wet.then(|| eq_client_core::movement::Landing {
+                fall_distance: trial.peak().map_or(0.0, |peak| (peak - at.y).max(0.0)),
+                impact_speed: (-trial.velocity()).max(0.0),
+            })
         });
         if let Some(landing) = landing {
             let cost =
                 motion::landing_cost(client, collision, at, landing, world).ok_or(UNKNOWN_COST)?;
-            return if cost.damage > 0 && !allowed {
-                Err(TOO_HIGH)
-            } else {
-                Ok(Forecast {
+            // The body's own steps may end otherwise than these: as deep a fall
+            // hurts or not by when in one it lands.
+            let deep = || !wet && motion::may_hurt(client, world, physics, landing.fall_distance);
+            if !allowed && (cost.damage > 0 || deep()) {
+                return Err(TOO_HIGH);
+            }
+            landed = landed.or(Some(at));
+            if wet {
+                return Ok(Forecast {
                     next,
-                    landing: Some(at),
-                })
-            };
+                    landing: landed,
+                });
+            }
         }
-        // The body sphere stands on slopes the plain support query calls
-        // too steep. There a second still step in a row is the footing: the
-        // step that crosses an edge is still, the one after it falls.
+        // The body sphere stands on slopes the plain support query calls too
+        // steep, and not past an edge that query still reaches back to. Its
+        // footing is a still step that moves next to nowhere, as it goes up and
+        // down a hair on a slope: one that crosses an edge is still too, and
+        // drifts on from there to fall.
         let still = trial.peak().is_none() && trial.velocity() == 0.0;
+        let rested = before.is_some_and(|before: Vec3| before.abs_diff_eq(at, 0.01));
         // A ladder that holds the body is one too, however far up it leads.
         if trial.peak().is_none()
             && (trial.on_ladder()
-                || collision.support(at).is_some()
-                || rested && still && collision.body_probe().is_some())
+                || if collision.body_probe().is_some() {
+                    rested && still
+                } else {
+                    collision.support(at).is_some()
+                })
         {
             return Ok(Forecast {
                 next,
-                landing: None,
+                landing: landed,
             });
         }
-        rested = still;
+        before = Some(at);
         // Native movement keeps its drift without air input. The existing
         // provisional physics can steer, so it forecasts this held input.
         at = step(&mut trial, at, steering, SLICE, None);
@@ -236,8 +249,8 @@ fn physics(
 }
 
 /// Whether a running jump, pressed for at `from` with the sample that now goes
-/// `stride` in `seconds`, sets the player's own body down unhurt on the floor
-/// about `to`. They jump at the share `factor` of the speed of a body in good
+/// `stride` in `seconds`, sets the player's own body down on the floor about
+/// `to`, unhurt or with leave to take `harm`. They jump at the share `factor` of the speed of a body in good
 /// health.
 #[must_use]
 pub fn leap(
@@ -247,6 +260,7 @@ pub fn leap(
     body: PlayerBody,
     (from, to): (Vec3, Vec3),
     (stride, seconds, factor): (Vec3, f32, f32),
+    harm: bool,
 ) -> bool {
     let walking = motion::carrier_walking_world(collision, client, body.feet_offset, false, false);
     let collision = walking.as_ref().unwrap_or(collision);
@@ -260,22 +274,23 @@ pub fn leap(
         jump: Some(seconds),
         physics,
     };
-    lands(collision, world, client, None, probe, to)
+    lands(collision, world, client, None, probe, (to, harm))
 }
 
-/// Whether this input sets the body down unhurt on the floor about `to`.
+/// Whether this input sets the body down on the floor about `to`, unhurt or
+/// with leave to take `harm`.
 pub(crate) fn lands(
     collision: &CollisionWorld,
     world: &ClientWorld,
     client: InstalledClient,
     previous: Option<&AirborneController>,
     probe: Probe,
-    to: Vec3,
+    (to, harm): (Vec3, bool),
 ) -> bool {
     /// How far from where it was to land a jump may end, for the route to take
     /// it as over.
     const ABOUT: f32 = 4.0;
-    forecast(collision, world, client, previous, probe, false)
+    forecast(collision, world, client, previous, probe, harm)
         .ok()
         .and_then(|forecast| forecast.landing)
         .is_some_and(|landing| {
