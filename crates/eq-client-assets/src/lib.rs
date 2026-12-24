@@ -627,7 +627,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         sky_light: None,
         own_ambient: own_ambient(doc),
         textures,
-        prepared_textures: Default::default(),
+        prepared_textures: prepared::Textures::default(),
         models,
         objects,
         objects_unplaced: report.unplaced,
