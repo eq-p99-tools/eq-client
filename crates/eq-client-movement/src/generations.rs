@@ -90,6 +90,8 @@ const DIALECT_ROF2: Dialect = Dialect {
     reason = "a table of yes-or-no rules, one column for each generation"
 )]
 pub(crate) struct Installed {
+    /// Check Safe Fall against the skill table and read the full skill word.
+    pub(crate) trained_safe_fall: bool,
     /// The headroom rule arms whatever the posture and option.
     pub(crate) always_arms_headroom: bool,
     /// The body walks as the program's sphere; elsewhere as the capsule.
@@ -118,6 +120,7 @@ pub(crate) struct Installed {
 
 /// Titanium's column.
 const INSTALLED_TITANIUM: Installed = Installed {
+    trained_safe_fall: true,
     always_arms_headroom: false,
     body_sphere: true,
     carrier_walking_sweep: true,
@@ -134,6 +137,7 @@ const INSTALLED_TITANIUM: Installed = Installed {
 
 /// The Mac-era client's column.
 const INSTALLED_EQMAC: Installed = Installed {
+    trained_safe_fall: false,
     always_arms_headroom: true,
     body_sphere: false,
     carrier_walking_sweep: false,
@@ -150,6 +154,7 @@ const INSTALLED_EQMAC: Installed = Installed {
 
 /// `RoF2`'s column.
 const INSTALLED_ROF2: Installed = Installed {
+    trained_safe_fall: false,
     always_arms_headroom: false,
     body_sphere: false,
     carrier_walking_sweep: false,
