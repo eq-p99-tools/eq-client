@@ -47,11 +47,6 @@ const FORMATS: [u8; 3] = [1, 1, 1];
 /// The colour depth, 32 in every record watched (both captures).
 const COLOR_DEPTH: u32 = 32;
 
-/// The original calls `GlobalMemoryStatus` from a 32-bit process without
-/// large-address support. Two Windows 11 probes saw 2 GiB for both
-/// totals. The 1 GiB physical figure came from XP compatibility mode.
-const ADDRESS_SPACE_MB: u32 = 2048;
-
 /// The host's machine, for the session's weekly report.
 #[derive(Debug)]
 pub struct HostMachine {
@@ -102,11 +97,12 @@ impl Machine for HostMachine {
 fn account(cpu: &str, total_mb: u32, display: &Display) -> SysInfo {
     let (desktop_width, desktop_height, refresh_hz) = display.desktop;
     let (screen_width, screen_height) = display.window;
+    let windows = WindowsVersion::Windows11;
     SysInfo {
-        windows: WindowsVersion::Windows11,
+        windows,
         cpu: cpu.to_owned(),
-        physical_mb: total_mb.min(ADDRESS_SPACE_MB),
-        virtual_mb: ADDRESS_SPACE_MB,
+        physical_mb: windows.physical_mb(total_mb),
+        virtual_mb: WindowsVersion::VIRTUAL_MB,
         color_depth: COLOR_DEPTH,
         desktop_width,
         desktop_height,
