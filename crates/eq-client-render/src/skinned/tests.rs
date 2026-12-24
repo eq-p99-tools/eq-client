@@ -4353,12 +4353,18 @@ fn wide_leader_names_keep_the_default_gauge_space_and_avoid_velious_key_labels()
     use eq_client_core::group::GroupUpdate;
     const WIDE: &str = "Wmmmmmmmmmmmmmm";
     // Default Player and Group, then the visible name on Velious Group.
-    for (window, kind, width, height, x, y, inset) in [
-        (WindowId::Player, 1, 108.0, 41.0, 8.0, 0.0, true),
-        (WindowId::Group, 11, 108.0, 26.0, 16.0, 0.0, true),
-        (WindowId::Group, 11, 124.0, 30.0, 25.0, -3.0, false),
+    for (window, kind, left, width, height, x, y, inset) in [
+        (WindowId::Player, 1, 0.0, 108.0, 41.0, 8.0, 0.0, true),
+        (WindowId::Group, 11, 0.0, 108.0, 26.0, 16.0, 0.0, true),
+        (WindowId::Group, 11, 0.0, 124.0, 30.0, 25.0, -3.0, false),
         // Velious parks this gauge caption and shows a separate Player label.
-        (WindowId::Player, 1, 280.0, 57.0, 8000.0, 0.0, false),
+        (WindowId::Player, 1, 0.0, 280.0, 57.0, 8000.0, 0.0, false),
+        // A gauge that starts left of the window: its name begins 7 pixels
+        // inside, one too few for the mark, then 8.
+        (WindowId::Player, 1, -13.0, 128.0, 41.0, 20.0, 0.0, false),
+        (WindowId::Group, 11, -13.0, 128.0, 26.0, 20.0, 0.0, false),
+        (WindowId::Player, 1, -12.0, 128.0, 41.0, 20.0, 0.0, true),
+        (WindowId::Group, 11, -12.0, 128.0, 26.0, 20.0, 0.0, true),
     ] {
         let mut app = crate::testing::app();
         let mut online = OnlineState::new(true);
@@ -4370,8 +4376,12 @@ fn wide_leader_names_keep_the_default_gauge_space_and_avoid_velious_key_labels()
         app.insert_resource(online).add_systems(Update, show);
         let mut gauge = test_gauge(eq_client_assets::sidl::GaugeLook::default(), 0.0, 0.0);
         gauge.eq_type = Some(kind);
-        gauge.area.width = width;
-        gauge.area.height = height;
+        gauge.area = Area {
+            x: left,
+            y: 0.0,
+            width,
+            height,
+        };
         gauge.text_offset = (x, y);
         draw_gauges(&mut app, window, vec![gauge]);
         let member = if kind == 1 { "Other" } else { WIDE };
@@ -4415,10 +4425,11 @@ fn wide_leader_names_keep_the_default_gauge_space_and_avoid_velious_key_labels()
                     .unwrap();
                 assert_eq!(parent.parent(), same.parent());
                 assert_eq!(mark.top, name.top);
-                let (Val::Px(left), Val::Px(size)) = (mark.left, mark.width) else {
+                let (Val::Px(start), Val::Px(size)) = (mark.left, mark.width) else {
                     panic!("expected a mark in the gauge inset");
                 };
-                assert!(left >= 0.0 && size > 0.0 && left + size <= x);
+                assert!(start >= 0.0 && size > 0.0 && start + size <= x);
+                assert!(left + start >= 0.0, "the mark lies inside the window");
             }
         }
     }

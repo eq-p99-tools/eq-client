@@ -2203,7 +2203,8 @@ fn gauge_layer(
     }
 }
 
-/// Use the inset only when a separate mark fits wholly inside the gauge.
+/// Use the inset only when a separate mark fits wholly inside the gauge and
+/// the window, whose client area starts at zero: a gauge may start left of it.
 /// Keep the inline mark for clipped rows (Velious has function key labels
 /// there) and never pull parked text back into view.
 fn gauge_name_binding(
@@ -2216,6 +2217,7 @@ fn gauge_name_binding(
     let (x, y) = gauge.text_offset;
     if matches!(kind, 1 | 11..=15)
         && (MARK..gauge.area.width).contains(&x)
+        && gauge.area.x + x >= MARK
         && y >= 0.0
         && y + 12.0 <= gauge.area.height
     {
