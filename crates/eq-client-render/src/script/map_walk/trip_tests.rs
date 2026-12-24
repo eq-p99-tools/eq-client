@@ -301,10 +301,13 @@ fn a_trip_discards_a_walk_answer_that_arrives_after_the_zone_offer() {
     let script = walker.app.world().resource::<Script>();
     assert!(script.place_lookup.is_none() && script.place.is_none() && script.route.is_none());
     assert!(walker.map().active() && walker.walking());
-    assert!(walker.map().points().is_empty());
     assert_eq!(walker.said(), [STARTS]);
+    // The map keeps the last drawn route until the next admission.
+    // Require it to clear the old route and draw a new one.
+    let drawn = walker.map().revision();
     enter(&mut walker.app, 2, "gfaydark", "butcher");
-    walker.until(|walker| !walker.map().points().is_empty());
+    walker.until(|walker| walker.map().revision() >= drawn + 2);
+    assert!(!walker.map().points().is_empty());
     leave(&mut walker, "butcher");
     enter(&mut walker.app, 3, "butcher", "gfaydark");
     walker.until(|walker| !walker.map().active() && !walker.walking());

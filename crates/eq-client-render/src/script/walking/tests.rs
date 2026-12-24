@@ -1367,8 +1367,13 @@ pub(in crate::script) fn hold_exit_answer(
     });
     move |app| {
         let mut script = app.world_mut().resource_mut::<Script>();
-        script.place_lookup.as_mut().unwrap().task =
-            AsyncComputeTaskPool::get().spawn(async move { Ok(feet) });
+        let answer = AsyncComputeTaskPool::get().spawn(async move { Ok(feet) });
+        let start = Instant::now();
+        while !answer.is_finished() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::yield_now();
+        }
+        script.place_lookup.as_mut().unwrap().task = answer;
         assert!(!cancelled.load(Ordering::Relaxed));
         cancelled
     }
