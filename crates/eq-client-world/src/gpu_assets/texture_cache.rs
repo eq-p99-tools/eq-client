@@ -55,6 +55,18 @@ pub fn zone_cache_key(
     Some(*hash.finalize().as_bytes())
 }
 
+fn eligible(directory: &Path, name: &str, layout: ZoneLayout) -> bool {
+    let eligible =
+        eq_client_assets::zone_source(directory, name, layout).is_ok_and(|source| !source.is_eqg());
+    if !eligible {
+        bevy::log::info!(
+            zone = name,
+            "Skipped zone texture cache: only S3D archives are eligible"
+        );
+    }
+    eligible
+}
+
 /// Load directly for entry. Only admission authorizes publication.
 pub(crate) fn load_zone(
     directory: &Path,
@@ -63,7 +75,7 @@ pub(crate) fn load_zone(
     ids: &[String],
     cache: Option<&ZoneCache>,
 ) -> Result<ZoneAsset, LoadError> {
-    if let Some(cache) = cache {
+    if let Some(cache) = cache.filter(|_| eligible(directory, name, layout)) {
         if let Some(key) = zone_cache_key(directory, name, layout, ids) {
             let read = load_keyed_zone(directory, name, layout, ids, Some(cache), key)?;
             if read.publish {
@@ -95,17 +107,7 @@ pub(crate) fn load_keyed_zone(
     key: [u8; 32],
 ) -> Result<Loaded, LoadError> {
     let same = || zone_cache_key(directory, name, layout, ids) == Some(key);
-    let cache = cache.filter(|_| {
-        let eligible = eq_client_assets::zone_source(directory, name, layout)
-            .is_ok_and(|source| !source.is_eqg());
-        if !eligible {
-            bevy::log::info!(
-                zone = name,
-                "Skipped zone texture cache: only S3D archives are eligible"
-            );
-        }
-        eligible
-    });
+    let cache = cache.filter(|_| eligible(directory, name, layout));
     if let Some(cache) = cache {
         let table = cache
             .with_root(|root| disk::Cache::new(directory, root, key)?.read())

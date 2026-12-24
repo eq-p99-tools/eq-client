@@ -446,7 +446,10 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     login::read_look,
                     (login::form, login::worlds, login::light),
-                    (crate::texture_cache::press, crate::texture_cache::update)
+                    (
+                        crate::texture_cache::press,
+                        crate::texture_cache::update.before(login::quit),
+                    )
                         .chain()
                         .run_if(resource_exists::<crate::texture_cache::Preference>),
                     navmesh_prebuild::run_batch(),

@@ -206,7 +206,7 @@ fn writer(folder: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-/// Number of bytes in saved zone texture entries under the local cache root.
+/// Bytes occupied by saved textures and any interrupted save.
 /// No files or directories are created by this query.
 ///
 /// # Errors
@@ -269,10 +269,13 @@ fn entries(folder: &Path) -> io::Result<(Vec<Entry>, u64)> {
     for file in fs::read_dir(folder)? {
         let item = file?;
         let name = item.file_name();
-        if !name
-            .to_str()
-            .and_then(|s| s.strip_suffix(".mips"))
-            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        // A save interrupted by process exit still occupies space. The writer
+        // lock excludes live saves while we measure or clear this directory.
+        if name != "images.partial"
+            && !name
+                .to_str()
+                .and_then(|s| s.strip_suffix(".mips"))
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         {
             continue;
         }
@@ -583,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn usage_and_clear_respect_the_writer_and_only_own_regular_digest_files() {
+    fn usage_and_clear_include_interrupted_saves_but_respect_the_writer_and_other_files() {
         let root = Scratch::new();
         let valid = cache(&root, 1);
         let empty = cache(&root, 2);
@@ -599,21 +602,25 @@ mod tests {
             nested.path().join("user"),
             folder.join("custom.mips"),
             folder.join(format!("{}.mips", "z".repeat(64))),
-            folder.join("images.partial"),
+            folder.join("other.partial"),
         ];
         for path in &keep {
             fs::write(path, b"preserve").unwrap();
         }
-        assert_eq!(usage(&root.0).unwrap(), 7);
+        let partial = folder.join("images.partial");
+        fs::write(&partial, b"part").unwrap();
+        assert_eq!(usage(&root.0).unwrap(), 11);
         assert!(!folder.join("writer.lock").exists());
         let lock = writer(folder).unwrap();
         assert!(usage(&root.0).is_err());
         assert!(clear(&root.0).is_err());
         assert!(valid.path().exists() && empty.path().exists());
+        assert_eq!(fs::read(&partial).unwrap(), b"part");
         drop(lock);
         clear(&root.0).unwrap();
         assert_eq!(usage(&root.0).unwrap(), 0);
         assert!(!valid.path().exists() && !empty.path().exists());
+        assert!(!partial.exists());
         assert!(folder.join("writer.lock").is_file());
         for path in keep {
             assert_eq!(fs::read(path).unwrap(), b"preserve");
