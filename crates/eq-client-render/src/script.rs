@@ -2051,7 +2051,13 @@ fn run<'w, 's>(
         }
         match stage {
             safeguards::Stage::Source if !crossing.waiting => (),
-            safeguards::Stage::Source => return,
+            safeguards::Stage::Source => {
+                if crossing.came_out_here(&online) {
+                    let reason = "the zone line led to another place in the same zone";
+                    script.walk_failed(&mut keys, &mut mouse, reason);
+                }
+                return;
+            }
             stage => {
                 script.cancel_press(&mut buttons, &mut commands);
                 script.release(&mut keys, &mut mouse);
