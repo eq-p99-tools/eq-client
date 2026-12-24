@@ -47,7 +47,7 @@ const FORMATS: [u8; 3] = [1, 1, 1];
 /// The colour depth, 32 in every record watched (both captures).
 const COLOR_DEPTH: u32 = 32;
 
-/// The original calls GlobalMemoryStatus from a 32-bit process without
+/// The original calls `GlobalMemoryStatus` from a 32-bit process without
 /// large-address support. Two Windows 11 probes saw 2 GiB for both
 /// totals. The 1 GiB physical figure came from XP compatibility mode.
 const ADDRESS_SPACE_MB: u32 = 2048;
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(record.texture_memory, 0xfff0_0000);
         assert_eq!(record.formats, [1, 1, 1]);
         assert_eq!(record.adapter, "Test Adapter");
-        assert!(record.device.is_empty());
+        assert_eq!(record.device, "");
         // Check the host and the SDK together with distinct dimensions.
         let bytes = record.encode().body;
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
