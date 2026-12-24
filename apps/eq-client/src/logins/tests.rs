@@ -134,6 +134,7 @@ fn only_the_preset_at_the_official_clients_login_server_starts_from_its_account(
     let installation = || Installation {
         directory: directory.clone(),
         client: InstalledClient::Titanium,
+        started_in: false,
     };
     let mut unnamed = launcher(installation());
     unnamed.presets.list[2].host = None;
@@ -267,7 +268,7 @@ fn a_titanium_run_begun_on_takp_logs_in_there_only_by_opening_its_installation()
     };
     // The hover names this run's folder and how it is read, and which
     // preset names that folder, where one does.
-    assert!(reason.contains("this run's, C:/EverQuest, is read as Titanium's. Run"));
+    assert!(reason.contains("this run's, C:/EverQuest, is read as Titanium's. Start"));
     assert!(launcher.connect(3, "someone", "secret").is_err());
     assert_eq!(offered[2].availability, Availability::Here);
     let mut named = presets.clone();

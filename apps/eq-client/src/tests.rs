@@ -735,7 +735,7 @@ fn a_run_uses_the_installation_it_starts_in() {
     // P99's own files, unpacked beside the installation instead of into it.
     let patch = folder("patch", &["global4_chr.s3d", "spells_us.txt"]);
     let missing = root.join("missing");
-    let choose = |named: Option<&PathBuf>, current: &Path, saved: &Path, needed| {
+    let choose = |named: Option<&super::PathBuf>, current: &Path, saved: &Path, needed| {
         super::choose_installation(named.cloned(), Some(current), Some(saved), needed)
     };
     let found = [
