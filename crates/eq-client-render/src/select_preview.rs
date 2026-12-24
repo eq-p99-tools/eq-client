@@ -602,6 +602,168 @@ mod tests {
         }
     }
 
+    // Only the archive result is held back. The normal preview owner must poll
+    // it without waiting, including when a different slot becomes current.
+    fn hold_scenery(online: Res<OnlineState>, mut preview: ResMut<Preview>) {
+        if let Some(key) = current_listed(&online)
+            && preview.request(Some(key), None, &[])
+        {
+            let job = preview.job;
+            preview.loading.keep_pending(job);
+        }
+    }
+
+    type SessionLog = std::sync::Arc<std::sync::Mutex<crate::login::testing::Heard>>;
+
+    fn selection_app(launched: bool) -> (App, SessionLog) {
+        use crate::login::{self, Logins, testing};
+        use bevy::ecs::system::RunSystemOnce;
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(testing::Heard::default()));
+        let mut fake = testing::Fake {
+            servers: vec![testing::server("Example", "Player")],
+            heard: heard.clone(),
+        };
+        let session = launched.then(|| {
+            let login::Connection::Session(session) = fake.connect(0, "Player", "").unwrap() else {
+                panic!("expected a local test session");
+            };
+            session
+        });
+        let (front, updates, commands) = login::FrontEnd::launched(Box::new(fake), session);
+        let mut app = crate::testing::app();
+        crate::navigation::install(&mut app);
+        app.insert_resource(front)
+            .insert_resource(crate::online::Updates(std::sync::Mutex::new(updates)))
+            .insert_resource(crate::outbox::Outbox::new(commands))
+            .insert_resource(OnlineState::new(true))
+            .init_resource::<crate::loading::Screen>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .add_systems(
+                Update,
+                (
+                    crate::online::receive,
+                    login::watch,
+                    start_on_last_played,
+                    hold_scenery,
+                    show,
+                    login::claim,
+                    crate::character_select::update,
+                    crate::character_select::names,
+                )
+                    .chain(),
+            );
+        app.world_mut()
+            .resource_mut::<ViewerSettings>()
+            .0
+            .eq_directory = Some("synthetic".into());
+        if !launched {
+            app.update();
+            app.world_mut()
+                .run_system_once(
+                    |mut front: ResMut<login::FrontEnd>,
+                     mut online: ResMut<OnlineState>,
+                     mut link: login::Link| {
+                        assert!(matches!(
+                            front.connect(&mut online, &mut link),
+                            login::Connected::Session
+                        ));
+                    },
+                )
+                .unwrap();
+        }
+        (app, heard)
+    }
+
+    #[test]
+    fn character_selection_accepts_input_while_each_preview_is_still_pending() {
+        use crate::{
+            character_select::Action,
+            windows::{Shown, WindowId},
+        };
+        use eq_client_core::{ClientCommand, WorldEvent, WorldUpdate};
+        for launched in [true, false] {
+            let (mut app, heard) = selection_app(launched);
+            let choice = |slot, name: &str| CharacterChoice {
+                slot,
+                name: name.into(),
+                level: Some(1),
+                zone_id: Some(22),
+                look: Some(CharacterLook {
+                    race: 1,
+                    ..default()
+                }),
+            };
+            heard.lock().unwrap().sessions[0]
+                .0
+                .try_send(WorldUpdate::Game(WorldEvent::CharacterSelection {
+                    connection_id: 2,
+                    selection_id: 7,
+                    characters: vec![choice(1, "First"), choice(4, "Second")],
+                    creation: None,
+                    deletion: None,
+                }))
+                .unwrap();
+            if !launched {
+                // On a running login screen the login field owned the keyboard
+                // last frame. The new list takes input in its very first update.
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(KeyCode::ArrowDown);
+            }
+            app.update();
+            assert!(
+                app.world()
+                    .resource::<Shown>()
+                    .is_open(WindowId::CharacterSelect)
+            );
+            assert_eq!(heard.lock().unwrap().played.len(), usize::from(!launched));
+            let pending = |app: &App, slot| {
+                let state = app.world().resource::<OnlineState>();
+                let preview = app.world().resource::<Preview>();
+                assert_eq!(preview.wanted, Some((state.connection_revision, 7, slot)));
+                assert!(preview.loading.pending(Some(preview.job)));
+                assert!(!preview.showing());
+            };
+            pending(&app, 1);
+            let control = |app: &mut App, matches: fn(&Action) -> bool| {
+                app.world_mut()
+                    .query::<(Entity, &Action)>()
+                    .iter(app.world())
+                    .find_map(|(entity, action)| matches(action).then_some(entity))
+                    .unwrap()
+            };
+            if launched {
+                let choose = control(&mut app, |a| matches!(a, Action::Choose(4)));
+                crate::clicks::testing::click(&mut app, choose);
+            } else {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .clear();
+            }
+            app.update();
+            pending(&app, 4);
+            let enter = control(&mut app, |a| matches!(a, Action::Enter));
+            crate::clicks::testing::press(&mut app, Some(enter));
+            assert!(heard.lock().unwrap().sessions[0].1.try_recv().is_err());
+            crate::clicks::testing::release(&mut app, Some(enter));
+            pending(&app, 4);
+            let heard = heard.lock().unwrap();
+            let requests = &heard.sessions[0].1;
+            assert_eq!(
+                requests.try_recv().unwrap(),
+                ClientCommand::SelectCharacter {
+                    selection_id: 7,
+                    slot: 4,
+                    player_trade: eq_client_core::exchange::PlayerTrade::Everyone,
+                }
+            );
+            assert!(requests.try_recv().is_err());
+            assert!(current_listed(app.world().resource::<OnlineState>()).is_none());
+        }
+    }
+
     fn turning_app() -> (App, Entity, Entity) {
         let mut app = App::new();
         app.init_resource::<Time>().insert_resource(Preview {
