@@ -268,6 +268,23 @@ impl PathSearch {
 
     /// Expands up to `budget` positions.
     pub fn advance(&mut self, world: &CollisionWorld, budget: usize) -> PathProgress {
+        self.advance_until(world, budget, Self::arrived)
+    }
+
+    /// A search whose destination isn't known until a step gets there.
+    /// Without a distance estimate, the cheapest position comes first.
+    pub(super) fn outward(start: Vec3, height: f32) -> Self {
+        let mut search = Self::new(start, start, 0.0, height);
+        search.weight = 0.0;
+        search
+    }
+
+    pub(super) fn advance_until(
+        &mut self,
+        world: &CollisionWorld,
+        budget: usize,
+        arrived: impl Fn(&Self, Vec3) -> bool,
+    ) -> PathProgress {
         for _ in 0..budget {
             let Some(Open { key, .. }) = self.open.pop() else {
                 return PathProgress::Failed;
@@ -279,7 +296,7 @@ impl PathSearch {
                 }
                 _ => continue,
             };
-            if self.arrived(feet) {
+            if arrived(self, feet) {
                 self.found = Some(key);
                 return PathProgress::Found(self.trace(key));
             }
