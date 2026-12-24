@@ -276,6 +276,9 @@ impl Panels<'_> {
                     state.world.creation(),
                 )
             });
+            if state.selection.is_some() {
+                info!("Character list applied");
+            }
         }
         if let Some(selection) = state.selection.as_mut() {
             for notice in &changes.notices {
