@@ -165,6 +165,11 @@ fn a_clear_line_through_a_dip_can_be_longer_than_going_around() {
         goal,
     ];
     assert_eq!(straighten(&world, start, &path, 6.), [goal]);
+    // A single bend leaves a clear shot at the goal, back through the dip.
+    let bend = [Vec3::new(0., 0., 17.), goal];
+    assert!(clear_leg(&world, start, bend[0], 6.));
+    assert!(clear_leg(&world, bend[0], goal, 6.));
+    assert_eq!(straighten(&world, start, &bend, 6.), bend);
 }
 
 #[test]
