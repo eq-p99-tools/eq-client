@@ -352,6 +352,28 @@ fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
 }
 
 #[test]
+fn the_session_log_keeps_a_timed_out_handshake_and_its_stage() {
+    let error = RunError::Failed(anyhow::anyhow!("world handshake timed out"));
+    let failure = Failure::new(&error, Link::Entering);
+    assert_eq!(failure.diagnostic, "Entering: world handshake timed out");
+}
+
+#[test]
+fn session_diagnostics_keep_the_causes_of_io_and_delivery_errors() {
+    let cause = std::io::Error::new(std::io::ErrorKind::TimedOut, "reply deadline passed");
+    let error = RunError::Failed(anyhow::Error::new(cause).context("world handshake timed out"));
+    assert_eq!(
+        Failure::new(&error, Link::LoggingIn).diagnostic,
+        "LoggingIn: world handshake timed out: reply deadline passed"
+    );
+    let error = RunError::Handler(anyhow::anyhow!("receiver closed").context("forward update"));
+    assert_eq!(
+        Failure::new(&error, Link::Connected).diagnostic,
+        "Connected: deliver client event: forward update: receiver closed"
+    );
+}
+
+#[test]
 fn only_a_received_close_can_suggest_the_character_is_still_in_the_world() {
     let error = RunError::Failed(anyhow::anyhow!("server closed session"));
     assert_eq!(diagnostic(&error), "session failed");
