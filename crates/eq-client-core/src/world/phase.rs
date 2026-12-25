@@ -5,6 +5,13 @@ use super::{Changes, ClientWorld, Ignored, zone::EntryStage};
 use crate::{WorldUpdate, gaps::Kind};
 
 impl ClientWorld {
+    /// Whether the new zone has admitted this character and can still send
+    /// its initial state before the next link update.
+    #[must_use]
+    pub const fn receiving_zone_entry(&self) -> bool {
+        matches!(self.zone.entry_stage, EntryStage::Receiving)
+    }
+
     /// Why news that needs a connection can't be taken now; none while
     /// connected.
     pub(super) fn unlinked(&self) -> Option<Ignored> {
@@ -40,7 +47,7 @@ impl ClientWorld {
     pub(super) fn out_of_zone_entry(&self) -> Option<Ignored> {
         if self.transfers.pending() {
             Some(Ignored::ZoneChange)
-        } else if self.zone.entry_stage == EntryStage::Receiving {
+        } else if self.receiving_zone_entry() {
             None
         } else if let Some(why) = self.unlinked() {
             Some(why)

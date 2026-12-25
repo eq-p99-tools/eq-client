@@ -543,11 +543,18 @@ fn check_script_zone_handoff(offers: u8, split: bool) {
     let mut app = waiting_for_transfer(offers);
     destination_before_connected(&mut app);
     if split {
-        frame_at(&mut app, 40);
-        assert!(
-            app.world().contains_resource::<Script>(),
-            "lost script after Entered and before Connected"
-        );
+        for ms in 40..46 {
+            frame_at(&mut app, ms);
+            assert!(
+                app.world().contains_resource::<Script>(),
+                "lost script after Entered and before Connected"
+            );
+            assert!(
+                !app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .pressed(KeyCode::KeyW)
+            );
+        }
     }
     testing::connect(&mut app.world_mut().resource_mut::<OnlineState>(), true);
     for ms in 50..55 {
@@ -579,18 +586,34 @@ fn coalesced_entry_and_connection_keep_the_script_running() {
 }
 
 #[test]
-fn a_real_end_during_transfer_or_after_entry_still_aborts() {
-    for staged in [false, true] {
+fn a_lost_or_replaced_connection_still_aborts_during_a_transfer() {
+    use eq_client_core::world::Link;
+    for (staged, link) in [
+        (false, Some(Link::Ended)),
+        (true, Some(Link::Ended)),
+        (true, Some(Link::Entering)),
+        (true, None),
+    ] {
         let mut app = waiting_for_transfer(2);
         if staged {
             destination_before_connected(&mut app);
         }
-        testing::link(
-            &mut app.world_mut().resource_mut::<OnlineState>(),
-            eq_client_core::world::Link::Ended,
-        );
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        if let Some(link) = link {
+            testing::link(&mut online, link);
+        } else {
+            online.connection_revision += 1;
+        }
         frame_at(&mut app, 40);
-        assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+        let status = app.world().resource::<RunStatus>();
+        assert_eq!(status.phase(), Phase::Failed);
+        // An admitted run handles the terminal link before checking guards.
+        let reason = if link == Some(Link::Ended) {
+            "Session ended"
+        } else {
+            "abort_if: disconnected"
+        };
+        assert_eq!(status.events().back().unwrap().message, reason);
         assert!(!app.world().contains_resource::<Script>());
         assert!(
             !app.world()

@@ -263,7 +263,11 @@ impl Guards {
         if self.connection.is_some_and(|connection| {
             connection != online.connection_revision
                 || world.ended()
-                || (!world.connected() && !crossing && world.pending_transfer().is_none())
+                // Entry retires the offer before the new zone connects.
+                || (!world.connected()
+                    && !crossing
+                    && world.pending_transfer().is_none()
+                    && !world.receiving_zone_entry())
         }) {
             return Some("abort_if: disconnected");
         }
