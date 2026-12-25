@@ -48,8 +48,7 @@ impl Crossing {
         }
         let requested = match exit {
             Some(PlaceDestination::ExitZone(zone)) => Some(zone),
-            Some(_) => destination.and_then(eq_client_core::zones::number),
-            None => None,
+            _ => destination.and_then(eq_client_core::zones::number),
         };
         Ok(Self {
             source,
