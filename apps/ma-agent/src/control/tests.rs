@@ -648,3 +648,67 @@ fn busy_inbox_survives_bad_or_closed_status() {
     bridge.refused("observe", &json!({}), "client_unavailable");
     assert_eq!(bridge.client.request(), prior);
 }
+
+#[test]
+fn a_failed_target_reports_the_clients_pick_reason_from_its_own_run() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.call("target", &actor()).unwrap();
+    let why =
+        "that spawn is covered or off screen from here: it isn't drawn, or is behind the camera";
+    let mut run = bridge.client.status["run"].take();
+    run["message"] = json!(why);
+    run["phase"] = json!("failed");
+    bridge.client.status["recent_runs"] = json!([run]);
+    bridge.client.status["run"] =
+        json!({"id":30,"origin":"other","phase":"failed","message":"PRIVATE"});
+    bridge.client.publish();
+    let answer = bridge.operation();
+    assert_eq!(answer["phase"], "failed");
+    assert_eq!(answer["reason"], why);
+    assert!(answer.get("player_takeover").is_none());
+}
+
+#[test]
+fn a_real_key_interrupting_a_move_is_distinct_from_a_failure_or_stop() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.call("move", &movement()).unwrap();
+    let why = "native input reclaimed the background window";
+    bridge.client.status["run"]["message"] = json!(why);
+    for phase in ["running", "stopped", "completed"] {
+        bridge.client.status["run"]["phase"] = json!(phase);
+        bridge.client.publish();
+        let answer = bridge.operation();
+        assert!(answer.get("reason").is_none());
+        assert!(answer.get("player_takeover").is_none());
+    }
+    bridge.client.status["run"]["phase"] = json!("failed");
+    bridge.client.publish();
+    let answer = bridge.operation();
+    assert_eq!(answer["phase"], "failed");
+    assert_eq!(answer["reason"], why);
+    assert_eq!(answer["player_takeover"], true);
+    bridge.client.status["run"]["message"] = json!("PRIVATE");
+    bridge.client.publish();
+    assert!(bridge.operation().get("player_takeover").is_none());
+}
+
+#[test]
+fn a_target_does_not_forward_malformed_or_unbounded_diagnostics() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.call("target", &actor()).unwrap();
+    bridge.client.status["run"]["phase"] = json!("failed");
+    for message in [
+        Value::Null,
+        json!({"raw":"PRIVATE"}),
+        json!("PRIVATE\nline"),
+        json!(""),
+        json!("é".repeat(513)),
+    ] {
+        bridge.client.status["run"]["message"] = message;
+        bridge.client.publish();
+        assert!(bridge.operation().get("reason").is_none());
+    }
+}
