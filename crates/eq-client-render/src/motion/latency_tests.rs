@@ -51,6 +51,7 @@ pub(super) fn timing_app() -> (
     }
     let (news, updates) = mpsc::channel();
     app.insert_resource(online::Updates(Mutex::new(Some(updates))))
+        .add_message::<bevy::window::WindowEvent>()
         .add_message::<bevy::input::mouse::MouseMotion>()
         .init_resource::<crate::spellbook::SpellNames>()
         .init_resource::<Assets<Image>>()

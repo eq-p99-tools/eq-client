@@ -8,6 +8,7 @@ pub(super) fn fixture(steps: Vec<Step>) -> (App, Entity, Entity) {
     app.world_mut().resource_mut::<Script>().offline = true;
     crate::systems::configure_stages(&mut app);
     app.init_resource::<crate::navigation::NavigationKeys>()
+        .add_message::<bevy::window::WindowEvent>()
         .add_systems(
             PreUpdate,
             crate::camera::look
@@ -163,11 +164,14 @@ fn explicit_holds_release_on_completion_stop_pause_and_native_takeover_error() {
                 .request(Request::Pause);
         } else if ending == 2 {
             set_focus(&mut app, window, true);
-            app.world_mut().write_message(MouseButtonInput {
-                window,
-                button: MouseButton::Left,
-                state: bevy::input::ButtonState::Pressed,
-            });
+            crate::camera::testing::native(
+                app.world_mut(),
+                MouseButtonInput {
+                    window,
+                    button: MouseButton::Left,
+                    state: bevy::input::ButtonState::Pressed,
+                },
+            );
         }
         for ms in (30..=200).step_by(10) {
             frame(&mut app, ms);
@@ -349,9 +353,12 @@ fn a_mouse_that_only_moves_neither_stops_a_scripts_look_nor_turns_it() {
             set_focus(&mut app, window, focused);
             for ms in (0..=500).step_by(10) {
                 if moves {
-                    app.world_mut().write_message(MouseMotion {
-                        delta: Vec2::new(500.0, 100.0),
-                    });
+                    crate::camera::testing::native(
+                        app.world_mut(),
+                        MouseMotion {
+                            delta: Vec2::new(500.0, 100.0),
+                        },
+                    );
                 }
                 frame(&mut app, ms);
             }
@@ -433,11 +440,14 @@ fn the_players_left_press_during_a_scripts_look_is_a_click_of_their_own() {
     frame(&mut app, 0);
     frame(&mut app, 10);
     assert!(app.world().resource::<MouseLook>().held);
-    app.world_mut().write_message(MouseButtonInput {
-        window,
-        button: MouseButton::Left,
-        state: bevy::input::ButtonState::Pressed,
-    });
+    crate::camera::testing::native(
+        app.world_mut(),
+        MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: bevy::input::ButtonState::Pressed,
+        },
+    );
     frame(&mut app, 20);
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
     assert_eq!(*app.world().resource::<MouseLook>(), MouseLook::default());
@@ -453,11 +463,14 @@ fn native_right_press_survives_script_look_cancellation() {
     let (mut app, window, _) = fixture(vec![look(1000)]);
     frame(&mut app, 0);
     set_focus(&mut app, window, true);
-    app.world_mut().write_message(MouseButtonInput {
-        window,
-        button: MouseButton::Right,
-        state: bevy::input::ButtonState::Pressed,
-    });
+    crate::camera::testing::native(
+        app.world_mut(),
+        MouseButtonInput {
+            window,
+            button: MouseButton::Right,
+            state: bevy::input::ButtonState::Pressed,
+        },
+    );
     frame(&mut app, 10);
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
     assert!(!app.world().resource::<WorldInput>().active);

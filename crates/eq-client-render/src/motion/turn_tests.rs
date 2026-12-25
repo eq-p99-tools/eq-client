@@ -157,11 +157,12 @@ impl Native {
             .resource_mut::<crate::outbox::Outbox>()
             .set_test_time(self.now);
         if dx != 0. {
-            self.app
-                .world_mut()
-                .write_message(bevy::input::mouse::MouseMotion {
+            crate::camera::testing::native(
+                self.app.world_mut(),
+                bevy::input::mouse::MouseMotion {
                     delta: Vec2::new(dx, 0.),
-                });
+                },
+            );
         }
         self.app.update();
         self.requests.try_iter().collect()

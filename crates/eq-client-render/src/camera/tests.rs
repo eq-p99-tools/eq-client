@@ -58,6 +58,7 @@ fn free_app() -> (App, Entity, Entity) {
         .init_resource::<crate::navigation::NavigationKeys>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<MouseLook>()
+        .init_resource::<MouseAim>()
         .init_resource::<chat::ChatState>()
         .init_resource::<eq_client_state::asks::Asks>()
         .init_resource::<items::ItemState>()
@@ -141,6 +142,46 @@ fn press(app: &mut App, key: KeyCode) {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .clear();
+}
+
+#[test]
+fn detached_look_uses_the_swapped_press_and_keeps_motion_across_the_other_button() {
+    let (mut app, camera, _) = free_app();
+    testing::install_look(&mut app);
+    app.init_resource::<crate::mouse::Handedness>().add_systems(
+        PreUpdate,
+        crate::mouse::handedness.before(bevy::input::mouse::mouse_button_input_system),
+    );
+    app.world_mut()
+        .resource_mut::<options::OptionsState>()
+        .options
+        .right_handed_mouse = false;
+    press(&mut app, KeyCode::F9);
+    let angles = |app: &App| {
+        let view = app.world().get::<FreeCamera>(camera).unwrap();
+        Vec2::new(view.yaw, view.pitch)
+    };
+    let before = angles(&app);
+    let movement = |app: &mut App, delta| testing::native(app.world_mut(), MouseMotion { delta });
+    movement(&mut app, Vec2::new(-80., 45.));
+    testing::button(&mut app, MouseButton::Left, true);
+    movement(&mut app, Vec2::new(15., 3.));
+    testing::button(&mut app, MouseButton::Right, true);
+    movement(&mut app, Vec2::new(5., 8.));
+    app.update();
+    assert!(app.world().resource::<MouseLook>().left);
+    let turn = app
+        .world()
+        .resource::<options::OptionsState>()
+        .options
+        .turn_per_pixel(1280.);
+    let expected = before - Vec2::new(20., 11.) * turn;
+    assert!(angles(&app).abs_diff_eq(expected, 1e-5));
+    testing::button(&mut app, MouseButton::Left, false);
+    testing::button(&mut app, MouseButton::Right, false);
+    movement(&mut app, Vec2::splat(50.));
+    app.update();
+    assert!(angles(&app).abs_diff_eq(expected, 1e-5));
 }
 
 #[test]
@@ -646,9 +687,12 @@ fn a_look_turns_the_view_round_a_seated_player_and_aims_nothing() {
         .id();
     testing::button(&mut app, MouseButton::Right, true);
     let drag = |app: &mut App| {
-        app.world_mut().write_message(MouseMotion {
-            delta: Vec2::new(40.0, 0.0),
-        });
+        crate::camera::testing::native(
+            app.world_mut(),
+            MouseMotion {
+                delta: Vec2::new(40.0, 0.0),
+            },
+        );
         app.update();
         (
             app.world().get::<OrbitCamera>(camera).unwrap().yaw,

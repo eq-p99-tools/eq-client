@@ -570,6 +570,7 @@ pub(super) mod testing {
         app.init_resource::<MouseLook>()
             .init_resource::<MouseAim>()
             .init_resource::<ButtonInput<MouseButton>>()
+            .add_message::<bevy::window::WindowEvent>()
             .add_message::<MouseButtonInput>()
             .add_message::<MouseMotion>()
             .init_resource::<ButtonInput<KeyCode>>()
@@ -585,21 +586,94 @@ pub(super) mod testing {
             );
     }
 
+    /// Winit publishes each native event on both its typed stream and the ordered stream.
+    pub(crate) fn native<M: Message + Clone + Into<bevy::window::WindowEvent>>(
+        world: &mut World,
+        event: M,
+    ) {
+        world.write_message(event.clone());
+        world.write_message::<bevy::window::WindowEvent>(event.into());
+    }
+
     pub(crate) fn button(app: &mut App, button: MouseButton, pressed: bool) {
         let world = app.world_mut();
         let window = world
             .query_filtered::<Entity, With<PrimaryWindow>>()
             .single(world)
             .unwrap();
-        world.write_message(MouseButtonInput {
-            button,
-            state: if pressed {
-                ButtonState::Pressed
-            } else {
-                ButtonState::Released
+        native(
+            world,
+            MouseButtonInput {
+                button,
+                state: if pressed {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                },
+                window,
             },
-            window,
-        });
+        );
+    }
+
+    /// Exercise the same native event batches in the attached view and the character preview.
+    pub(crate) fn check_drag_order(make: impl Fn() -> (App, Entity)) {
+        #[derive(Debug)]
+        enum Input {
+            Move(Vec2),
+            Press,
+            Release,
+            Left,
+        }
+        use Input::{Left, Move, Press, Release};
+        let a = Vec2::new(31.0, 12.0);
+        let b = Vec2::new(-7.0, 4.0);
+        let cases: &[(bool, &[Input], Vec2)] = &[
+            (false, &[Move(a), Press], Vec2::ZERO),
+            (false, &[Press, Move(b)], b),
+            (false, &[Move(a), Press, Move(b)], b),
+            (true, &[Move(a), Release], Vec2::ZERO),
+            (false, &[Press, Move(a), Release], Vec2::ZERO),
+            (true, &[Move(a), Left, Move(b)], a + b),
+            (true, &[Move(a), Release, Move(a), Press, Move(b)], b),
+        ];
+        let mut failures = Vec::new();
+        for &(held, batch, expected) in cases {
+            let (mut app, camera) = make();
+            app.update();
+            if held {
+                button(&mut app, MouseButton::Right, true);
+                app.update();
+            }
+            let angles = |app: &App| {
+                let view = app.world().get::<OrbitCamera>(camera).unwrap();
+                Vec2::new(view.yaw, view.view_pitch())
+            };
+            let before = angles(&app);
+            for event in batch {
+                match event {
+                    Move(delta) => native(app.world_mut(), MouseMotion { delta: *delta }),
+                    Press => button(&mut app, MouseButton::Right, true),
+                    Release => button(&mut app, MouseButton::Right, false),
+                    Left => button(&mut app, MouseButton::Left, true),
+                }
+            }
+            app.update();
+            let turn = app
+                .world()
+                .resource::<options::OptionsState>()
+                .options
+                .turn_per_pixel(1280.0);
+            let wanted = before - expected * turn;
+            let after = angles(&app);
+            app.update();
+            if !after.abs_diff_eq(wanted, 1e-5) || !angles(&app).abs_diff_eq(wanted, 1e-5) {
+                failures.push(format!(
+                    "held={held} {batch:?}: expected {wanted:?}, got {after:?}, then {:?}",
+                    angles(&app)
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }
 
