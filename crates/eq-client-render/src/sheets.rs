@@ -38,6 +38,11 @@ pub(crate) struct Art<'w> {
 }
 
 impl Art<'_> {
+    /// Give a prepared image to its caller without caching it as a skin sheet.
+    pub(crate) fn add(&mut self, image: Image) -> Handle<Image> {
+        self.images.add(image)
+    }
+
     /// An optional icon, falling back when an installation retains its XML but
     /// blanks the texture region. Cache that check without retaining CPU sheets.
     pub(crate) fn visible_cut(&mut self, piece: &Piece) -> Option<ImageNode> {

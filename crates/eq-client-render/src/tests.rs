@@ -504,9 +504,12 @@ fn the_top_down_view_keeps_its_own_pitch_and_zoom() {
     // Dragged far and wheeled out: it tilts to its steepest and
     // backs off past the chase camera's 200 units.
     for _ in 0..20 {
-        app.world_mut().write_message(MouseMotion {
-            delta: Vec2::new(0.0, 200.0),
-        });
+        crate::camera::testing::native(
+            app.world_mut(),
+            MouseMotion {
+                delta: Vec2::new(0.0, 200.0),
+            },
+        );
         app.world_mut().write_message(MouseWheel {
             unit: bevy::input::mouse::MouseScrollUnit::Line,
             phase: bevy::input::touch::TouchPhase::Moved,
@@ -590,9 +593,12 @@ fn camera_input_is_consumed_over_panels() {
         .id();
     camera::testing::button(&mut app, MouseButton::Right, true);
     let send_input = |app: &mut App| {
-        app.world_mut().write_message(MouseMotion {
-            delta: Vec2::new(20.0, 10.0),
-        });
+        crate::camera::testing::native(
+            app.world_mut(),
+            MouseMotion {
+                delta: Vec2::new(20.0, 10.0),
+            },
+        );
         app.world_mut().write_message(MouseWheel {
             unit: bevy::input::mouse::MouseScrollUnit::Line,
             phase: bevy::input::touch::TouchPhase::Moved,

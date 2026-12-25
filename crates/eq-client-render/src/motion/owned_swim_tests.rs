@@ -594,11 +594,12 @@ fn held_mouse_strafe_and_turn_use_actual_slow_and_fast_inputs_in_both_views() {
                     // Actual owned mouse events continue while a worker result
                     // is pending. Only the input really consumed by each
                     // physical slice is captured; no interpolated arc is used.
-                    f.app
-                        .world_mut()
-                        .write_message(bevy::input::mouse::MouseMotion {
+                    crate::camera::testing::native(
+                        f.app.world_mut(),
+                        bevy::input::mouse::MouseMotion {
                             delta: Vec2::new(mouse, 0.),
-                        });
+                        },
+                    );
                     for command in frame(&mut f, &mut owner) {
                         let before = owner.position();
                         let request = settle(&f, &mut owner, command);

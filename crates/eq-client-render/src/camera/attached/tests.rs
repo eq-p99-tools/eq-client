@@ -193,8 +193,20 @@ fn start_look(app: &mut App) {
     camera::testing::button(app, MouseButton::Right, true);
 }
 
+#[test]
+fn world_look_counts_only_motion_after_the_press_still_held() {
+    camera::testing::check_drag_order(|| {
+        let (mut app, camera, _, _) = app();
+        app.world_mut()
+            .get_mut::<OrbitCamera>(camera)
+            .unwrap()
+            .look_first_person_for_test();
+        (app, camera)
+    });
+}
+
 fn drag(app: &mut App, delta: Vec2) {
-    app.world_mut().write_message(MouseMotion { delta });
+    crate::camera::testing::native(app.world_mut(), MouseMotion { delta });
     app.update();
 }
 

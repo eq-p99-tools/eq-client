@@ -213,6 +213,38 @@ type Placed<'w, 's> = (
 #[derive(Component)]
 pub struct Model(pub PreparedCharacter);
 
+/// Measurements for an upright mask copy, before the root's own scale.
+#[derive(Component, Clone, Copy)]
+pub struct BodyBounds {
+    /// Spans along the root's axes.
+    pub sides: Vec3,
+    /// Middle of the drawn pose relative to its root, when measurable.
+    pub centre: Option<Vec3>,
+}
+
+impl BodyBounds {
+    /// The model hangs at unit scale inside the mask root.
+    #[must_use]
+    pub fn measure(asset: &CharacterAsset, joints: &[Mat4], lift: f32) -> Self {
+        let (low, high) = asset.body_bounds(joints).unwrap_or_default();
+        let sides = high - low;
+        if sides.is_finite() && sides.max_element() > 0.0 {
+            // The quarter turn in hang exchanges the two horizontal axes.
+            let turn = Quat::from_rotation_y(eq_client_core::model_yaw());
+            let centre = turn * (low + 0.5 * sides) + Vec3::Y * lift;
+            Self {
+                sides: (turn * sides).abs(),
+                centre: centre.is_finite().then_some(centre),
+            }
+        } else {
+            Self {
+                sides: Vec3::ONE,
+                centre: None,
+            }
+        }
+    }
+}
+
 /// Attaches the model to the movement root while keeping feet at terrain
 /// height: `feet_offset` under the root in the root's units, the model drawn
 /// at `scale` times its authored size. The root is the player's movement
@@ -261,6 +293,16 @@ impl PreparedCharacter {
     pub fn collision_definition(&self) -> Option<eq_client_assets::body::DefinitionRadius> {
         self.asset.collision_definition()
     }
+    /// Bounds at creation, before the first animation sample.
+    #[must_use]
+    pub fn body_bounds(&self, feet_offset: f32) -> BodyBounds {
+        BodyBounds::measure(
+            &self.asset,
+            &self.asset.joints("", 0.0, true),
+            -feet_offset - self.soles,
+        )
+    }
+
     /// The model's authored height.
     #[must_use]
     pub fn height(&self) -> f32 {
@@ -879,6 +921,7 @@ type Animated<'w, 's> = Query<
         Has<crate::scene::Player>,
         Option<&'static Corpse>,
         Option<&'static Acting>,
+        Option<&'static mut BodyBounds>,
     ),
 >;
 
@@ -922,7 +965,9 @@ pub fn animate(
         .as_deref()
         .map(|options| &options.options.presentation);
     let eye = camera.single().ok().map(|camera| camera.translation);
-    for (transform, mut character, overhead, remote, player, corpse, acting) in &mut characters {
+    for (transform, mut character, overhead, remote, player, corpse, acting, sides) in
+        &mut characters
+    {
         let own = player && acting.is_none();
         let id = remote.map(|entity| entity.id).or_else(|| {
             own.then(|| world.player().map(|player| player.spawn_id))
@@ -1287,6 +1332,9 @@ pub fn animate(
         };
         let pose = character.arms.over(&character.asset, pose);
         let posed = character.asset.joints_of(&pose);
+        if let Some(mut sides) = sides {
+            *sides = BodyBounds::measure(&character.asset, &posed, character.lift);
+        }
         if measuring {
             log_soles(
                 character,
@@ -1298,11 +1346,9 @@ pub fn animate(
         let attachments = character.asset.attachments(&posed);
         // The name rides just over the head as the pose moves it (inferred,
         // a recording item); a corpse's stays where its lying body puts it.
-        if let (Some(mut overhead), Some(top), None) = (
-            overhead,
-            character.asset.top(&posed, &character.shown),
-            lying,
-        ) {
+        if let (Some(mut overhead), None) = (overhead, lying)
+            && let Some(top) = character.asset.top(&posed, &character.shown)
+        {
             overhead.set_if_neq(character.overhead(top));
         }
         // Held items follow their hand or shield point, and stay hidden on a

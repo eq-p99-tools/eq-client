@@ -1,13 +1,11 @@
 //! The live scene behind the login screens: the character last played runs down
-//! a creature, over the still picture until it is ready. Our own (Adam,
-//! 12-22); the official client shows a picture.
+//! a creature. Our own scene. The official client shows a picture.
 //!
-//! The login screen opens at once on its picture. The scene is read after it
+//! The login screen opens on the client's emblem. The scene is read after it
 //! has drawn, off the frame, from the player's own installation, and shows
 //! once its character is dressed. It goes when the login screens do, and
-//! nothing waits for it. The picture stays where the player turned the scene
-//! off, the installation lacks a file for it, or the computer can't keep up
-//! with it.
+//! no login waits for it. The painted lake stays when the player turns the
+//! scene off or it fails. The installed picture backs up the painting.
 use crate::{
     background::Background,
     character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
@@ -48,6 +46,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 #[cfg(test)]
@@ -55,12 +54,20 @@ mod tests;
 
 /// How many frames the login screen draws before the scene is read.
 const FIRST_FRAMES: u8 = 10;
-/// The most frames the picture waits for the character's gear.
+/// The idle opening shows the painting at full brightness for at least a second.
+const MINIMUM_COVER: Duration = Duration::from_secs(1);
+/// A slow read may continue behind the controls, never hide them indefinitely.
+const FORM_AFTER: Duration = Duration::from_secs(5);
+/// The time for the loading art to clear after the scene can draw.
+pub(crate) const FADE_SECONDS: f32 = 0.5;
+/// Leave several frames even for the shorter logo fade after a long first draw.
+const MAX_FADE_STEP: f32 = 0.05;
+/// The most frames the cover waits for the character's gear.
 const DRESSING_FRAMES: u16 = 60;
 /// How many frames in a row no graphics program may be missing before the scene
 /// shows: its sky and fog ask for the ground's anew, a few frames in.
 const BUILT_FRAMES: u8 = 6;
-/// The most frames the picture waits for the graphics programs, about ten
+/// The most frames the cover waits for the graphics programs, about ten
 /// seconds. One no surface here needs may never come.
 const BUILDING_FRAMES: u16 = 600;
 /// How many spots are tried before the picture stays, for a load, and for a
@@ -82,6 +89,19 @@ const ONE_HAND_SWING: u16 = 5;
 const BARE_HAND_SWING: u16 = 8;
 const STRUCK: u16 = 12;
 
+/// Only the centred painting on an idle login screen holds up the scene.
+/// The lake stays behind the form when the player turns the scene off.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpeningCover {
+    Centre,
+    Beside,
+    Lake,
+}
+
+/// The bundled pictures failed to decode. Their bytes cannot change this run.
+#[derive(Resource)]
+pub(crate) struct CoverUnavailable;
+
 /// Whether the live scene is what stands behind the login screens, and what
 /// it is made of.
 #[derive(Resource, Default)]
@@ -89,6 +109,12 @@ pub(crate) struct LoginScene {
     /// A login screen is up that the scene can stand behind ([`watch`]).
     wanted: bool,
     phase: Phase,
+    /// First real clock sample after the centred cover had a frame to draw.
+    covered_since: Option<Duration>,
+    /// Once the opening has shown the form, keep it up through the fade.
+    form_due: bool,
+    /// Seconds of the opening fade left once the live scene is visible.
+    fade: f32,
     /// The scene could not be shown or kept up with, so this run doesn't
     /// try again.
     given_up: bool,
@@ -117,27 +143,33 @@ impl Asked<'_> {
         self.settings
             .as_ref()
             .is_some_and(|run| run.0.login_scene.is_some())
-            && self.scene.as_ref().is_some_and(|scene| !scene.settled())
+            && self
+                .scene
+                .as_ref()
+                .is_some_and(|scene| !scene.settled() || scene.fading())
     }
 }
 
 /// How far the scene has come.
 #[derive(Default)]
 enum Phase {
-    /// Off the login screens, or this many frames into them.
+    /// Off the login screens.
     #[default]
     Away,
-    Opening(u8),
-    /// The picture stays for as long as these login screens do.
+    /// Frames drawn and the character whose option allowed the scene.
+    Opening(u8, Option<Box<Hunter>>),
+    /// The player turned the live scene off, or it could not run.
+    Lake,
+    /// The installed login picture if the art or installation is unavailable.
     Picture,
     Loading,
-    /// In place behind the picture until its character is dressed and all of
+    /// In place behind the loading art until its character is dressed and all of
     /// it can be drawn.
     Dressing(Dressing, Box<Stage>),
     Shown(Box<Stage>),
 }
 
-/// How long the scene has stood behind the picture, in frames.
+/// How long the scene has stood behind the loading art, in frames.
 #[derive(Clone, Copy, Debug, Default)]
 struct Dressing {
     frames: u16,
@@ -222,10 +254,36 @@ impl LoginScene {
         matches!(self.phase, Phase::Shown(_))
     }
 
+    /// Only a scene that is on its way gets the opening cover. A script or
+    /// screenshot without a scene, for instance, stays Away.
+    pub(crate) const fn opening(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Opening(..) | Phase::Loading | Phase::Dressing(..)
+        )
+    }
+
+    pub(crate) const fn lake(&self) -> bool {
+        matches!(self.phase, Phase::Lake)
+    }
+
+    /// Time since the scene could first draw, for the two fades.
+    pub(crate) fn fade_elapsed(&self) -> f32 {
+        if self.shown() {
+            FADE_SECONDS - self.fade
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn fading(&self) -> bool {
+        self.fade > 0.0
+    }
+
     /// Whether what stands behind the login screens will stay: the scene, or
     /// the picture for good.
     pub(crate) const fn settled(&self) -> bool {
-        self.shown() || self.given_up || matches!(self.phase, Phase::Picture)
+        self.shown() || self.given_up || matches!(self.phase, Phase::Lake | Phase::Picture)
     }
 
     /// The frames a second the scene is held to, once it is known to keep up.
@@ -240,11 +298,46 @@ impl LoginScene {
         }
     }
 
+    /// Whether to leave room for the form while the scene finishes loading.
+    pub(crate) const fn form_due(&self) -> bool {
+        self.form_due
+    }
+
+    /// The cover is drawn later in the frame. Finding it here means the
+    /// previous frame had it. Never charge startup or image decoding to it.
+    fn covered_long_enough(&mut self, centred: bool, now: Duration) -> bool {
+        if !centred {
+            self.covered_since = None;
+            return true;
+        }
+        let since = *self.covered_since.get_or_insert(now);
+        let elapsed = now.saturating_sub(since);
+        if self.opening() && elapsed >= FORM_AFTER {
+            self.form_due = true;
+        }
+        elapsed >= MINIMUM_COVER
+    }
+
+    /// Only a matching job can still deliver a scene. Bevy's task propagates
+    /// a worker panic or cancellation when polled. Abandon that job along
+    /// with any other failed read, without catching errors raising the scene.
+    fn poll_load(&mut self) -> Option<Result<Loaded, String>> {
+        let job = Some(self.job);
+        if !self.loading.pending(job) {
+            return Some(Err("the scene read was dropped".to_owned()));
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.loading.poll(job)))
+            .unwrap_or_else(|_| Some(Err("the scene read stopped unexpectedly".to_owned())))
+    }
+
     /// Drops the scene and whatever was being read for it. Gives whether a
     /// scene was in place.
     fn strike(&mut self, phase: Phase) -> bool {
         let placed = self.stage().is_some();
         self.phase = phase;
+        self.covered_since = None;
+        self.form_due = false;
+        self.fade = 0.0;
         self.loading.clear();
         self.stop.store(true, Ordering::Relaxed);
         self.stop = Arc::default();
@@ -252,22 +345,32 @@ impl LoginScene {
         placed
     }
 
+    /// A failed scene stays off for this run, including a return from
+    /// character select before the next scene update.
+    fn open(&mut self, wanting: &mut Wanting) {
+        self.phase = if self.given_up {
+            Phase::Lake
+        } else {
+            wanting.opening(0)
+        };
+    }
+
     /// Leaves a place no other creature can come to for another, with the
     /// picture between them; for the picture alone after a few.
-    fn move_on(&mut self) -> bool {
+    fn move_on(&mut self, wanting: &mut Wanting) -> bool {
         self.spent += 1;
         if self.spent >= TRIES {
             return self.give_up("no other creature could come");
         }
         info!("No other creature could come: the login scene moves on");
-        self.strike(Phase::Opening(FIRST_FRAMES))
+        self.strike(wanting.opening(FIRST_FRAMES))
     }
 
-    /// Leaves the picture for the rest of the run.
+    /// Keep the painting and show the form as soon as the scene fails.
     fn give_up(&mut self, why: &str) -> bool {
-        info!("The login screen keeps its still picture: {why}");
+        info!("The login screen keeps the lake: {why}");
         self.given_up = true;
-        self.strike(Phase::Picture)
+        self.strike(Phase::Lake)
     }
 }
 
@@ -547,8 +650,8 @@ pub(crate) struct Wanting<'w> {
 
 impl Wanting<'_> {
     /// The character last played, and the options they play with, which
-    /// decide here too: no one has been chosen yet.
-    fn hunter(&mut self) -> (Option<LastPlayed>, eq_client_core::options::Options) {
+    /// decide before the cover is drawn. Keep the look for the delayed read.
+    fn opening(&mut self, frames: u8) -> Phase {
         let root = self.settings.0.settings_directory.as_ref();
         let played = self.history.last_played(root);
         let options = self
@@ -557,24 +660,61 @@ impl Wanting<'_> {
             .map_or_else(Default::default, |options| {
                 options.of(played.as_ref().map(|played| &played.profile))
             });
-        (played, options)
+        if options.qol.on(Fix::LiveLoginScene) {
+            Phase::Opening(frames, played.map(|played| Box::new(Hunter::from(played))))
+        } else {
+            Phase::Lake
+        }
     }
 }
 
-/// Notes whether one of the login screens is up that the scene can stand
-/// behind. A picture taken or a script run keeps the still picture, which is
-/// the same each time, unless the run asks for the scene.
+/// Comparison runs keep the original skin pieces, even on a skin with a
+/// blank picture, unless they explicitly ask for the live scene.
+pub(crate) const fn comparison(run: &crate::ViewerConfig) -> bool {
+    run.login_scene.is_none() && (run.screenshot.is_some() || run.script.is_some())
+}
+
+/// Notes whether one of the login screens is up that the scene can stand behind.
 pub(crate) fn watch(
     mut live: ResMut<LoginScene>,
     (front, online): (Res<FrontEnd>, Res<OnlineState>),
     settings: Res<ViewerSettings>,
 ) {
-    let run = &settings.0;
-    let wanted = login::up(&front, &online)
-        && (run.login_scene.is_some() || (run.screenshot.is_none() && run.script.is_none()));
+    let wanted = login::up(&front, &online) && !comparison(&settings.0);
     if live.wanted != wanted {
         live.wanted = wanted;
     }
+}
+
+/// Character select can return to login during input, after the scene has
+/// already run for this frame but before the login screen draws.
+#[derive(SystemParam)]
+pub(crate) struct ReturnToLogin<'w> {
+    live: ResMut<'w, LoginScene>,
+    wanting: Wanting<'w>,
+    unavailable: Option<Res<'w, CoverUnavailable>>,
+}
+
+impl ReturnToLogin<'_> {
+    /// Choose the same first picture now. The normal scene update owns
+    /// the clock and the background read, starting on the next frame.
+    pub(crate) fn open(&mut self) {
+        if matches!(self.live.phase, Phase::Away)
+            && self.unavailable.is_none()
+            && !comparison(&self.wanting.settings.0)
+        {
+            self.live.open(&mut self.wanting);
+        }
+    }
+}
+
+/// What is already on screen when deciding whether to reveal the scene.
+#[derive(SystemParam)]
+pub(crate) struct Readiness<'w, 's> {
+    dressed: Query<'w, 's, &'static AnimatedCharacter>,
+    programs: Option<Res<'w, Programs>>,
+    cover: Query<'w, 's, &'static OpeningCover>,
+    unavailable: Option<Res<'w, CoverUnavailable>>,
 }
 
 /// Reads the scene once the login screen has drawn, puts it in place, brings
@@ -583,11 +723,17 @@ pub(crate) fn run(
     mut commands: Commands,
     mut live: ResMut<LoginScene>,
     (front, mut online): (Res<FrontEnd>, ResMut<OnlineState>),
-    mut wanting: Wanting,
+    (mut wanting, clock): (Wanting, Res<Time<Real>>),
     mut scene: Scene,
     ground: Option<Res<crate::Collision>>,
-    (dressed, programs): (Query<&AnimatedCharacter>, Option<Res<Programs>>),
+    readiness: Readiness,
 ) {
+    let Readiness {
+        dressed,
+        programs,
+        cover,
+        unavailable,
+    } = readiness;
     let live = &mut *live;
     if !live.wanted {
         if !matches!(live.phase, Phase::Away) && live.strike(Phase::Away) {
@@ -595,46 +741,54 @@ pub(crate) fn run(
         }
         return;
     }
-    if live.given_up {
+    // Artwork can fail to decode on a later visit, even after the live
+    // scene has already given up. Keep the installed backup in that case.
+    if unavailable.is_some() {
+        if !matches!(live.phase, Phase::Picture) && live.strike(Phase::Picture) {
+            leave(&mut commands, &front, &mut online, &mut scene);
+        }
         return;
     }
+    let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
+    let can_fade = live.covered_long_enough(centred, clock.elapsed());
     match &mut live.phase {
-        Phase::Away => live.phase = Phase::Opening(0),
-        Phase::Opening(frames) if *frames < FIRST_FRAMES => *frames += 1,
-        Phase::Opening(_) => start(live, &mut wanting, &scene),
-        Phase::Picture => (),
-        Phase::Loading => {
-            let job = live.job;
-            match live.loading.poll(Some(job)) {
-                None => (),
-                Some(Ok(loaded)) => {
-                    info!(
-                        zone = loaded.zone,
-                        creature = CREATURES[loaded.cast.creature].name,
-                        "Login scene"
-                    );
-                    let stage = raise(&mut commands, loaded, &mut online, &mut scene);
-                    live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
-                }
-                Some(Err(why)) => {
-                    live.give_up(&why);
-                }
-            }
+        Phase::Away => live.open(&mut wanting),
+        Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,
+        Phase::Opening(_, hunter) => {
+            let hunter = hunter.take().map(|hunter| *hunter);
+            start(live, &wanting.settings, &scene, hunter);
         }
+        Phase::Lake | Phase::Picture => (),
+        Phase::Loading => match live.poll_load() {
+            None => (),
+            Some(Ok(loaded)) => {
+                info!(
+                    zone = loaded.zone,
+                    creature = CREATURES[loaded.cast.creature].name,
+                    "Login scene"
+                );
+                let stage = raise(&mut commands, loaded, &mut online, &mut scene);
+                live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
+            }
+            Some(Err(why)) => {
+                live.give_up(&why);
+            }
+        },
         Phase::Dressing(dressing, stage) => {
             let dressed = dressed
                 .get(stage.hunter)
                 .is_ok_and(|hunter| hunter.dressed.is_some());
             let unbuilt = programs.map_or(0, |programs| programs.waiting());
-            if dressing.frame(dressed, unbuilt) {
+            if dressing.frame(dressed, unbuilt) && can_fade {
                 info!(
                     frames = dressing.frames,
-                    unbuilt, "The login scene takes the picture's place"
+                    unbuilt, "The login scene is ready to show"
                 );
                 let Phase::Dressing(_, stage) = std::mem::take(&mut live.phase) else {
                     unreachable!("the phase was just matched")
                 };
                 live.phase = Phase::Shown(stage);
+                live.fade = FADE_SECONDS;
             }
         }
         Phase::Shown(_) if live.pace.verdict() == Some(false) => {
@@ -643,9 +797,10 @@ pub(crate) fn run(
             }
         }
         Phase::Shown(_) => {
+            live.fade = (live.fade - clock.delta_secs().min(MAX_FADE_STEP)).max(0.0);
             if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref())
                 && !next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene)
-                && live.move_on()
+                && live.move_on(&mut wanting)
             {
                 leave(&mut commands, &front, &mut online, &mut scene);
             }
@@ -673,25 +828,23 @@ fn source(live: &LoginScene, settings: &ViewerSettings, stages: Stages) -> Optio
     })
 }
 
-/// Starts reading the scene, unless the player turned it off.
-fn start(live: &mut LoginScene, wanting: &mut Wanting, scene: &Scene) {
-    let (played, options) = wanting.hunter();
-    let source = source(live, &wanting.settings, scene.stages());
-    let (true, Some(source)) = (options.qol.on(Fix::LiveLoginScene), source) else {
+/// Starts the read after the login screen has drawn.
+fn start(live: &mut LoginScene, settings: &ViewerSettings, scene: &Scene, hunter: Option<Hunter>) {
+    let Some(source) = source(live, settings, scene.stages()) else {
         live.phase = Phase::Picture;
         return;
     };
     let seed = seed();
-    let asked = (wanting.settings.0.login_scene)
+    let asked = (settings.0.login_scene)
         .and_then(|number| SPOTS.get(usize::from(number).checked_sub(1)?).copied());
-    let hunter = played.map_or_else(|| stranger(seed).into(), Hunter::from);
+    let hunter = hunter.unwrap_or_else(|| stranger(seed).into());
     live.job += 1;
     live.loading
         .start(live.job, move || source.load(&hunter, asked, seed));
     live.phase = Phase::Loading;
 }
 
-/// Puts what was read in place, behind the picture.
+/// Puts what was read in place, behind the loading art.
 fn raise(
     commands: &mut Commands,
     loaded: Loaded,
@@ -879,7 +1032,7 @@ pub(crate) fn play(
         return;
     };
     stage.chase.draw_in(clear);
-    // Behind the picture they wait at the start.
+    // Behind the loading art they wait at the start.
     let step = if shown {
         time.delta_secs().min(0.1)
     } else {

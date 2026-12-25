@@ -194,11 +194,12 @@ fn delayed_real_reset_keeps_both_strafe_turn_sides_and_turn_only_validated() {
             let mut path = 0_f64;
             let mut accepted = 0;
             for _ in 0..600 {
-                f.app
-                    .world_mut()
-                    .write_message(bevy::input::mouse::MouseMotion {
+                crate::camera::testing::native(
+                    f.app.world_mut(),
+                    bevy::input::mouse::MouseMotion {
                         delta: Vec2::new(40., 0.),
-                    });
+                    },
+                );
                 for command in frame(&mut f, &mut owner) {
                     let before = owner.position();
                     let request = settle(&f, &mut owner, command);

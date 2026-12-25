@@ -70,11 +70,9 @@ fn everything_stands_whole_and_in_order_in_every_window() {
             // The scene is darkest before the form begins, and left alone well
             // before the window's left.
             let darkest = middle_of(&form) - DARKEST;
-            assert!(
-                beside.darkens >= 16.0 && beside.darkens < form.x,
-                "{window:?}"
-            );
-            assert!(darkest > beside.darkens + 200.0, "{window:?}");
+            let start = beside.darkens.expect("live scene shading");
+            assert!(start >= 16.0 && start < form.x, "{window:?}");
+            assert!(darkest > start + 200.0, "{window:?}");
             // The words at the foot keep clear of the form.
             assert!(
                 beside.words.y - 2.0 * LINE >= form.y + form.height

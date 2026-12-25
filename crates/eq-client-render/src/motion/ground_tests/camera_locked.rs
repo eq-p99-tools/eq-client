@@ -54,7 +54,7 @@ fn camera_locked(scene: &Scene) -> bool {
 }
 
 fn motion(scene: &mut Scene, delta: Vec2) {
-    scene.app.world_mut().write_message(MouseMotion { delta });
+    crate::camera::testing::native(scene.app.world_mut(), MouseMotion { delta });
 }
 
 fn turn_per_pixel(scene: &mut Scene) -> f32 {

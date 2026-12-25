@@ -87,6 +87,14 @@ wmi = { version = "0.18.4", default-features = false }
 winsafe = { version = "0.0.29", features = ["user"] }
 zeroize = "1"
 
+[patch.crates-io]
+# Convert absolute Windows pointer positions to motion before Bevy loses the flags.
+winit = { git = "https://github.com/eq-p99-tools/winit", rev = "18aa4b791e175f1b96d743aee9d0fd292f9e9aa1" }
+
+# The Git checkout also contains an older dpi. Keep the published crate.
+[patch."https://github.com/eq-p99-tools/winit"]
+dpi = { version = "=0.1.2", registry = "crates-io" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

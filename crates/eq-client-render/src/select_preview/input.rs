@@ -1,10 +1,11 @@
 //! Preview-only orbit and wheel zoom: never turns or selects the character.
 use super::{Listed, Preview};
 use crate::{OrbitCamera, camera, options, windows};
+#[cfg(test)]
+use bevy::input::mouse::MouseMotion;
 use bevy::{
-    input::mouse::{MouseButtonInput, MouseMotion},
     prelude::*,
-    window::PrimaryWindow,
+    window::{PrimaryWindow, WindowEvent},
 };
 
 #[derive(Default)]
@@ -19,8 +20,7 @@ pub(crate) struct Drag {
 pub(crate) fn orbit_input(
     mut preview: ResMut<Preview>,
     mut drag: Local<Drag>,
-    mut buttons: MessageReader<MouseButtonInput>,
-    mut motion: MessageReader<MouseMotion>,
+    mut events: MessageReader<WindowEvent>,
     keyboard: Res<ButtonInput<KeyCode>>,
     held: Res<ButtonInput<MouseButton>>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
@@ -39,7 +39,7 @@ pub(crate) fn orbit_input(
         drag.held = false;
     }
     drag.listed = listed;
-    for event in buttons.read().filter(|event| Some(event.window) == primary) {
+    let delta = crate::mouse::look_motion(events.read(), primary, drag.held, |event| {
         if event.button == MouseButton::Right {
             drag.held = event.state.is_pressed()
                 && held.pressed(MouseButton::Right)
@@ -51,7 +51,8 @@ pub(crate) fn orbit_input(
                 preview.turning = false;
             }
         }
-    }
+        drag.held
+    });
     // A captured RMB drag can cross UI; its wheel still belongs to the UI
     // beneath the pointer. Reuse the in-game exponential notch scale without
     // entering its first-person modes or altering the character's heading.
@@ -93,10 +94,8 @@ pub(crate) fn orbit_input(
         preview.turning = false;
     }
     if !drag.held {
-        motion.clear();
         return;
     }
-    let delta: Vec2 = motion.read().map(|event| event.delta).sum();
     let turn = options
         .options
         .turn_per_pixel(camera::screen_width(window.map(|(_, window)| window)));

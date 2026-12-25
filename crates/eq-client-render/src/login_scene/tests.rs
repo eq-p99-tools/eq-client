@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls_base::{Button, Interaction};
 use crate::login::testing as logins;
 use bevy::ecs::system::RunSystemOnce;
 use eq_client_assets::{MaterialMode, ZoneAsset, ZonePrimitive};
@@ -22,6 +23,29 @@ const LOOKS: StagedZone = StagedZone {
 };
 
 impl LoginScene {
+    /// Hold a real read until the login test supplies a completed scene.
+    pub(crate) fn pending_for_tests(app: &mut App) -> impl FnOnce(&mut App) + use<> {
+        let sender = reading(app);
+        move |app| {
+            sender.send(Ok(loaded(app))).ok().unwrap();
+            until(app, "shown", Self::shown);
+        }
+    }
+
+    pub(crate) fn fail_read_for_tests(app: &mut App) {
+        let send = reading(app);
+        send.send(Err("no zone".to_owned())).ok().unwrap();
+        until(app, "failed login scene", |live| live.given_up);
+    }
+
+    pub(crate) fn opening_for_tests() -> Self {
+        Self {
+            wanted: true,
+            phase: Phase::Opening(0, None),
+            ..default()
+        }
+    }
+
     /// A scene on screen, or none, for the login screens' own tests.
     pub(crate) fn for_tests(shown: bool) -> Self {
         if !shown {
@@ -209,6 +233,418 @@ fn frame(app: &mut App, seconds: f32) {
 
 fn live(app: &App) -> &LoginScene {
     app.world().resource::<LoginScene>()
+}
+
+/// Both layers start fading together. A cover left over on a later screen counts too.
+fn title_alpha(app: &mut App) -> Option<(f32, f32)> {
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    let mut alpha = |name: &str| {
+        let mut found = pictures
+            .iter(app.world())
+            .filter(|(id, _)| id.as_str() == name);
+        let alpha = found.next().map(|(_, image)| image.color.alpha());
+        assert!(found.next().is_none());
+        alpha
+    };
+    let logo = alpha("Marginal Advantage logo");
+    let background = alpha("Login loading background");
+    assert_eq!(logo.is_some(), background.is_some());
+    logo.zip(background)
+}
+
+fn covered_login() -> App {
+    let mut app = login();
+    app.insert_resource(login_front()).add_systems(
+        Update,
+        (login::read_look, login::login_screen)
+            .chain()
+            .after(run)
+            .before(play),
+    );
+    app
+}
+
+fn login_front() -> FrontEnd {
+    FrontEnd::new(Box::new(logins::Fake {
+        servers: vec![logins::server("Example", "remembered")],
+        heard: default(),
+    }))
+}
+
+/// Finish the load without running a background job or advancing either clock.
+fn ready_on_the_next_frame(app: &mut App) {
+    let Phase::Shown(stage) = LoginScene::for_tests(true).phase else {
+        unreachable!()
+    };
+    app.world_mut().resource_mut::<LoginScene>().phase = Phase::Dressing(
+        Dressing {
+            frames: DRESSING_FRAMES,
+            built: BUILT_FRAMES - 1,
+        },
+        stage,
+    );
+}
+
+#[test]
+fn the_idle_cover_gets_a_full_second_after_its_first_frame_before_the_fade() {
+    let mut app = covered_login();
+    for _ in 0..2 {
+        // Neither startup nor time spent preparing the first frame counts.
+        frame(&mut app, 2.0);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        ready_on_the_next_frame(&mut app);
+        frame(&mut app, 2.0);
+        for seconds in [0.0, 0.625, 0.25, 0.124] {
+            frame(&mut app, seconds);
+            assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+            assert!(!live(&app).settled());
+        }
+        frame(&mut app, 0.002);
+        assert!(live(&app).shown());
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        frame(&mut app, 0.1);
+        let (logo, background) = title_alpha(&mut app).unwrap();
+        assert!(0.0 < logo && logo < background && background < 1.0);
+        app.insert_resource(logins::past_login());
+        app.world_mut().resource_mut::<LoginScene>().wanted = false;
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), None);
+        app.insert_resource(login_front());
+        app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    }
+}
+
+#[test]
+fn the_scripted_login_does_not_wait_for_a_second_of_art() {
+    let mut app = covered_login();
+    app.world_mut().resource_mut::<ViewerSettings>().0.script =
+        Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    assert!(live(&app).shown());
+    frame(&mut app, 0.01);
+    assert!(title_alpha(&mut app).unwrap().1 < 1.0);
+}
+
+#[test]
+fn a_long_frame_cannot_skip_the_logo_or_landscape_fade() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.1);
+    assert!(live(&app).shown());
+    frame(&mut app, 2.0);
+    let (logo, background) = title_alpha(&mut app).unwrap();
+    assert!(0.0 < logo && logo < background && background < 1.0);
+    frame(&mut app, 1.0);
+    let (next_logo, next_background) = title_alpha(&mut app).unwrap();
+    assert!(0.0 < next_logo && next_logo < logo);
+    assert!(0.0 < next_background && next_background < background);
+}
+
+/// Use Bevy focus and visibility propagation, supplying just the button's
+/// rectangle and stack slot in place of a full layout.
+fn game_button(app: &mut App) -> (Entity, Entity) {
+    use bevy::{
+        app::{HierarchyPropagatePlugin, PropagateSet},
+        camera::{RenderTarget, visibility::VisibilityPlugin},
+        ui::{UiStack, ui_focus_system, update::propagate_ui_target_cameras},
+    };
+    app.init_resource::<crate::select_preview::Preview>()
+        .init_resource::<bevy::input::touch::Touches>()
+        .init_resource::<UiScale>()
+        .add_plugins(VisibilityPlugin)
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+            PostUpdate,
+        ))
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
+            PostUpdate,
+        ))
+        .add_systems(PreUpdate, ui_focus_system.before(crate::clicks::track))
+        .add_systems(
+            Update,
+            crate::select_preview::veil
+                .after(login::login_screen)
+                .before(play),
+        )
+        .add_systems(
+            PostUpdate,
+            propagate_ui_target_cameras
+                .before(PropagateSet::<ComputedUiTargetCamera>::default())
+                .before(PropagateSet::<ComputedUiRenderTargetInfo>::default()),
+        );
+    let world = app.world_mut();
+    world.spawn((
+        Camera2d,
+        Camera::default(),
+        RenderTarget::default(),
+        IsDefaultUiCamera,
+    ));
+    let hud = world.spawn((Node::default(), GlobalZIndex(10))).id();
+    let centre = Vec2::new(24.0, 80.0);
+    let button = world
+        .spawn((
+            ChildOf(hud),
+            Button,
+            ComputedNode {
+                size: Vec2::splat(32.0),
+                inverse_scale_factor: 1.0,
+                ..default()
+            },
+            UiGlobalTransform::from_translation(centre),
+        ))
+        .id();
+    world.insert_resource(UiStack {
+        partition: std::iter::once(0..1).collect(),
+        uinodes: vec![button],
+    });
+    world
+        .query::<&mut Window>()
+        .single_mut(world)
+        .unwrap()
+        .set_physical_cursor_position(Some(centre.as_dvec2()));
+    (hud, button)
+}
+
+fn assert_still_lake_blocks_game_button(app: &mut App, hud: Entity, button: Entity) {
+    assert!(live(app).lake());
+    assert_eq!(title_alpha(app), Some((1.0, 1.0)));
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    frame(app, 0.01);
+    assert_eq!(
+        app.world().get::<Interaction>(button),
+        Some(&Interaction::None)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(app, 0.01);
+    assert_eq!(
+        app.world().get::<Interaction>(button),
+        Some(&Interaction::None)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+}
+
+#[test]
+fn turning_off_the_live_scene_still_keeps_game_windows_out_of_reach() {
+    let mut app = covered_login();
+    turn(&mut app, false);
+    let (hud, button) = game_button(&mut app);
+    frame(&mut app, 0.01);
+    assert_still_lake_blocks_game_button(&mut app, hud, button);
+}
+
+#[test]
+fn the_opening_painting_keeps_the_pointer_off_game_windows_even_after_the_scene_fails() {
+    let mut app = covered_login();
+    let (hud, button) = game_button(&mut app);
+    let closed = app
+        .world_mut()
+        .spawn((Node::default(), Visibility::Hidden))
+        .id();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    assert!(live(&app).opening());
+    let interaction = |app: &App| *app.world().get::<Interaction>(button).unwrap();
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::None);
+    let read = reading(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::None);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    read.send(Err("no zone".to_owned())).ok().unwrap();
+    until(&mut app, "still lake", LoginScene::settled);
+    assert_still_lake_blocks_game_button(&mut app, hud, button);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Inherited)
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(closed),
+        Some(&Visibility::Hidden)
+    );
+    // This harness has no form over the HUD after the cover leaves. Prove
+    // that the same pointer and geometry really reach the restored button.
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::Hovered);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::Pressed);
+}
+
+#[test]
+fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
+    let mut app = covered_login();
+    let mut fake = logins::Fake {
+        servers: vec![logins::server("Example", "remembered")],
+        heard: default(),
+    };
+    let crate::Connection::Session(session) =
+        crate::Logins::connect(&mut fake, 0, "actor", "test").unwrap()
+    else {
+        unreachable!()
+    };
+    let (front, _updates, _commands) = FrontEnd::launched(Box::new(fake), Some(session));
+    assert!(front.running());
+    app.insert_resource(front)
+        .init_resource::<crate::select_preview::Preview>()
+        .add_systems(
+            Update,
+            crate::select_preview::veil
+                .after(login::login_screen)
+                .before(play),
+        );
+    let hud = app.world_mut().spawn(Node::default()).id();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    assert!(live(&app).shown());
+    frame(&mut app, 0.02);
+    assert!(title_alpha(&mut app).unwrap().1 < 1.0);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    let mut pictures = app.world_mut().query::<(&Name, &ChildOf)>();
+    for layer in ["Login loading background", "Marginal Advantage logo"] {
+        let (_, parent) = pictures
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == layer)
+            .unwrap();
+        assert_ne!(
+            *app.world().get::<Visibility>(parent.parent()).unwrap(),
+            Visibility::Hidden,
+            "{layer}"
+        );
+    }
+}
+
+fn cover_images(app: &mut App) -> [AssetId<Image>; 2] {
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    ["Login loading background", "Marginal Advantage logo"].map(|layer| {
+        pictures
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == layer)
+            .unwrap()
+            .1
+            .image
+            .id()
+    })
+}
+
+#[test]
+fn the_cover_releases_both_images_after_the_fade_or_on_leaving_and_reads_once_per_visit() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    let first = cover_images(&mut app);
+    frame(&mut app, 0.01);
+    frame(&mut app, 1.1);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.1);
+    assert_eq!(cover_images(&mut app), first);
+    for _ in 0..10 {
+        frame(&mut app, 0.05);
+    }
+    let released = |app: &mut App, ids: [AssetId<Image>; 2]| {
+        // Let Bevy collect images whose last strong handle has gone.
+        for _ in 0..3 {
+            frame(app, 0.01);
+            assert_eq!(title_alpha(app), None);
+        }
+        let images = app.world().resource::<Assets<Image>>();
+        for id in ids {
+            assert!(!images.contains(id), "{id:?} was retained");
+        }
+    };
+    released(&mut app, first);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    app.insert_resource(login_front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    frame(&mut app, 0.01);
+    let second = cover_images(&mut app);
+    assert_ne!(first, second);
+    frame(&mut app, 0.1);
+    assert_eq!(cover_images(&mut app), second);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    released(&mut app, second);
+}
+
+#[test]
+fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    let send = reading(&mut app);
+    frame(&mut app, 3.0);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    send.send(Ok(loaded(&mut app))).ok().unwrap();
+    until(&mut app, "in place", |live| {
+        matches!(live.phase, Phase::Dressing(..))
+    });
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    until(&mut app, "shown", LoginScene::shown);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    for step in [0.05, 0.05, 0.05] {
+        frame(&mut app, step);
+    }
+    let (letters, sky) = title_alpha(&mut app).unwrap();
+    assert!(
+        0.0 < letters && letters < sky && sky < 1.0,
+        "{letters}, {sky}"
+    );
+    for step in [0.04, 0.04, 0.03] {
+        frame(&mut app, step);
+    }
+    let (letters, midway) = title_alpha(&mut app).unwrap();
+    assert!(letters <= f32::EPSILON && 0.0 < midway && midway < sky);
+    for step in [0.05, 0.05, 0.05, 0.04, 0.04] {
+        frame(&mut app, step);
+    }
+    assert!(title_alpha(&mut app).unwrap().1 > 0.0);
+    frame(&mut app, 0.02);
+    assert_eq!(title_alpha(&mut app), None);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
+    app.insert_resource(login_front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    // Character select takes over even if the next read hasn't finished.
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
 }
 
 /// Frames until `done`, giving the read's thread time.
@@ -404,7 +840,7 @@ fn it_goes_with_the_login_screens_and_comes_back_with_them() {
     app.insert_resource(FrontEnd::default());
     app.world_mut().resource_mut::<LoginScene>().wanted = true;
     frame(&mut app, 0.01);
-    assert!(matches!(live(&app).phase, Phase::Opening(_)));
+    assert!(matches!(live(&app).phase, Phase::Opening(..)));
 }
 
 #[test]
@@ -460,6 +896,8 @@ fn a_computer_that_cant_keep_up_gets_the_picture_for_the_rest_of_the_run() {
         (count::<Acting>(&mut app), count::<SceneEntity>(&mut app)),
         (0, 0)
     );
+    assert!(live(&app).lake() && live(&app).given_up);
+    let job = live(&app).job;
     // Not even after the login screens went and came back.
     for wanted in [false, true] {
         app.world_mut().resource_mut::<LoginScene>().wanted = wanted;
@@ -468,7 +906,8 @@ fn a_computer_that_cant_keep_up_gets_the_picture_for_the_rest_of_the_run() {
         }
     }
     assert!(!matches!(live(&app).phase, Phase::Loading));
-    assert!(live(&app).settled());
+    assert!(live(&app).settled() && live(&app).lake());
+    assert_eq!(live(&app).job, job);
 }
 
 #[test]
@@ -483,12 +922,97 @@ fn a_computer_that_keeps_up_is_held_to_the_scenes_rate() {
 }
 
 #[test]
+fn a_lost_or_superseded_scene_job_keeps_the_lake_but_a_slow_one_can_finish() {
+    for superseded in [true, false] {
+        let mut app = covered_login();
+        let sender = reading(&mut app);
+        frame(&mut app, 30.0);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        assert!(!live(&app).settled());
+        {
+            let mut scene = app.world_mut().resource_mut::<LoginScene>();
+            if superseded {
+                scene.job += 1;
+            } else {
+                scene.loading.clear();
+            }
+        }
+        drop(sender);
+        frame(&mut app, 0.01);
+        assert!(live(&app).given_up && live(&app).settled());
+        assert!(live(&app).lake());
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+}
+
+#[test]
+fn a_panicking_scene_job_keeps_the_lake_instead_of_unwinding_the_window() {
+    let mut app = covered_login();
+    {
+        let mut scene = app.world_mut().resource_mut::<LoginScene>();
+        scene.phase = Phase::Loading;
+        scene.job = 1;
+        scene
+            .loading
+            .start(1, || panic!("failed optional scene read"));
+    }
+    until(&mut app, "the still login", LoginScene::settled);
+    assert!(live(&app).given_up && !live(&app).shown());
+    assert!(live(&app).lake());
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+}
+
+#[test]
+fn a_failed_scene_keeps_the_same_art_until_login_ends_and_returns_without_a_new_job() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    let first = cover_images(&mut app);
+    let stop = Arc::clone(&live(&app).stop);
+    LoginScene::fail_read_for_tests(&mut app);
+    let job = live(&app).job;
+    assert!(stop.load(Ordering::Relaxed));
+    assert!(!live(&app).loading.pending(Some(job)));
+    assert!(live(&app).lake() && !live(&app).fading());
+    assert_eq!(cover_images(&mut app), first);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    for _ in 0..4 {
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), None);
+    }
+    let images = app.world().resource::<Assets<Image>>();
+    assert!(first.into_iter().all(|id| !images.contains(id)));
+    app.insert_resource(login_front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    for _ in 0..=FIRST_FRAMES + 2 {
+        frame(&mut app, 0.01);
+        assert!(live(&app).lake() && live(&app).settled());
+        assert_eq!(live(&app).job, job);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+    assert_ne!(cover_images(&mut app), first);
+}
+
+#[test]
+fn a_run_without_an_installation_keeps_the_original_picture_path() {
+    let mut app = login();
+    app.world_mut()
+        .resource_mut::<ViewerSettings>()
+        .0
+        .eq_directory = None;
+    until(&mut app, "unsupported configuration", LoginScene::settled);
+    assert!(matches!(live(&app).phase, Phase::Picture));
+    assert_eq!((live(&app).job, live(&app).given_up), (0, false));
+}
+
+#[test]
 fn a_scene_that_cant_be_read_leaves_the_picture() {
     let mut app = login();
     let send = reading(&mut app);
     send.send(Err("no zone".to_owned())).ok().unwrap();
     until(&mut app, "settled", LoginScene::settled);
     assert!(live(&app).given_up && !live(&app).shown());
+    assert!(live(&app).lake());
 }
 
 /// Turns the scene on or off for whoever has no choice of their own.
@@ -648,6 +1172,7 @@ fn a_place_no_creature_can_come_to_is_left_for_another_a_few_times() {
         let live = app.world().resource::<LoginScene>();
         assert!(!live.shown());
         assert_eq!((live.given_up, live.settled()), (gives_up, gives_up));
+        assert_eq!(live.lake(), gives_up);
         // Another place is read.
         frame(&mut app, 0.01);
         let live = app.world().resource::<LoginScene>();

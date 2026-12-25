@@ -490,6 +490,8 @@ fn without_both_of_the_skins_screens_the_clients_own_windows_show() {
         assert!(!app.world().resource::<LoginLook>().official(), "{name}");
         assert_eq!(count::<LoginRoot>(&mut app), 0, "{name}");
         assert_eq!(count::<form::Root>(&mut app), 1, "{name}");
+        assert_no_login_art(&mut app);
+        assert_eq!(behind::<form::Root>(&mut app), theme::COVER);
     }
 }
 
@@ -587,6 +589,683 @@ fn pictured(name: &str) -> PathBuf {
 fn show_scene(app: &mut App, shown: bool) {
     app.insert_resource(LoginScene::for_tests(shown));
     app.update();
+}
+
+fn assert_login_art(app: &mut App) {
+    let mut nodes = app.world_mut().query::<(&Name, &ImageNode, Has<Button>)>();
+    for layer in ["Login loading background", "Marginal Advantage logo"] {
+        let drawn = nodes
+            .iter(app.world())
+            .filter(|(name, _, _)| name.as_str() == layer)
+            .map(|(_, image, button)| (image.color.alpha(), button))
+            .collect::<Vec<_>>();
+        assert_eq!(drawn, [(1.0, false)], "{layer}");
+    }
+}
+
+#[test]
+fn the_live_login_opens_on_the_client_title_without_a_centred_picture_or_form() {
+    let install = pictured("opening");
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    app.insert_resource(LoginScene::opening_for_tests())
+        .add_systems(Update, (claim, read, form::form, login_screen).chain());
+    app.update();
+    std::fs::remove_dir_all(&install).unwrap();
+    assert_login_art(&mut app);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    assert_eq!(count::<form::Root>(&mut app), 0);
+    type_text(&mut app, "abc");
+    show_scene(&mut app, true);
+    assert!(shown(&mut app).iter().any(|word| word == "***_"));
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+}
+
+#[test]
+fn a_scripted_request_and_cancel_work_during_the_login_cover() {
+    let install = pictured("scripted-cover");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    app.insert_resource(LoginScene::opening_for_tests())
+        .init_resource::<crate::select_preview::Preview>()
+        .add_systems(
+            Update,
+            (
+                claim,
+                read,
+                form::form,
+                login_screen,
+                crate::select_preview::veil,
+            )
+                .chain(),
+        );
+    let hud = app.world_mut().spawn(Node::default()).id();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script = Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+    app.update();
+    std::fs::remove_dir_all(&install).unwrap();
+    assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    // The script's login step fills the ordinary request and the ordinary
+    // form consumes it, before the scene is shown or even read.
+    {
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        front.type_scripted().unwrap();
+        front.request = Some(Request::Connect);
+    }
+    app.update();
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "scripted".into(), "secret".into())]
+    );
+    assert!(app.world().resource::<FrontEnd>().running());
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script = None;
+    app.update();
+    assert_eq!(control(&mut app, &form::Action::Cancel), (false, false));
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    assert!(
+        shown(&mut app)
+            .iter()
+            .any(|text| text == "Logging in... | Escape: stop")
+    );
+    let mut roots = app
+        .world_mut()
+        .query_filtered::<&Visibility, Or<(With<LoginRoot>, With<OpeningCover>)>>();
+    let visible = roots
+        .iter(app.world())
+        .filter(|v| **v != Visibility::Hidden)
+        .count();
+    assert_eq!(visible, 2);
+    press(&mut app, &form::Action::Cancel);
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert_eq!(heard.lock().unwrap().connects.len(), 1);
+}
+
+#[test]
+fn the_loading_pictures_fit_the_window_and_do_not_intercept_input() {
+    let install = pictured("loading-fit");
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    app.insert_resource(LoginScene::opening_for_tests())
+        .add_systems(Update, (claim, read, form::form, login_screen).chain());
+    for (wide, high) in [
+        (800.0, 600.0),
+        (1280.0, 720.0),
+        (3840.0, 1080.0),
+        (4400.0, 1080.0),
+        (3840.0, 2160.0),
+    ] {
+        let mut windows = app.world_mut().query::<&mut Window>();
+        windows
+            .single_mut(app.world_mut())
+            .unwrap()
+            .resolution
+            .set(wide, high);
+        app.update();
+        assert_login_art(&mut app);
+        let mut nodes = app.world_mut().query::<(
+            &Name,
+            &Node,
+            &bevy::ui::FocusPolicy,
+            &bevy::picking::Pickable,
+        )>();
+        let scale = (0.9 * wide / 1240.0).min(0.54 * high / 760.0);
+        for (name, w, h) in [
+            ("Login loading background", high * (32.0 / 9.0), high),
+            ("Marginal Advantage logo", 1320.0 * scale, 840.0 * scale),
+        ] {
+            let (_, node, focus, pick) = nodes
+                .iter(app.world())
+                .find(|(id, ..)| id.as_str() == name)
+                .unwrap();
+            assert_eq!(*focus, bevy::ui::FocusPolicy::Pass);
+            assert!(!pick.is_hoverable && !pick.should_block_lower);
+            for (val, expected) in [
+                (node.left, (wide - w) * 0.5),
+                (node.top, (high - h) * 0.5),
+                (node.width, w),
+                (node.height, h),
+            ] {
+                let Val::Px(actual) = val else {
+                    panic!("expected pixel placement")
+                };
+                assert!(
+                    (actual - expected).abs() < 0.01,
+                    "{name} at {wide}x{high}: {actual}, expected {expected}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+fn blank_tiles(install: &Path, pixel: image::Rgba<u8>) {
+    for number in 0..6 {
+        image::RgbaImage::from_pixel(256, 256, pixel)
+            .save(install.join(format!("uifiles/default/tile{number}.tga")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
+    let install = pictured("whole-backup");
+    for (skin, colour) in [
+        ("default_old", [42_u8, 132, 191, 255]),
+        ("velious", [198, 51, 68, 255]),
+    ] {
+        let folder = install.join("uifiles").join(skin);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut picture = panel::testing::picture();
+        picture.put_pixel(20, 20, image::Rgba(colour));
+        for (number, (_, tile)) in panel::testing::tiles(&picture).into_iter().enumerate() {
+            tile.save(folder.join(format!("tile{number}.tga"))).unwrap();
+        }
+    }
+    blank_tiles(&install, image::Rgba([255, 255, 255, 0]));
+    for (skin, colour) in [
+        ("default_old", [42_u8, 132, 191, 255]),
+        ("velious", [198, 51, 68, 255]),
+    ] {
+        let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
+        assert_eq!(pictures(&mut app, 640.0, 480.0), 1, "{skin}");
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        let mut nodes = app.world_mut().query::<(&Node, &ImageNode)>();
+        let (_, picture) = nodes
+            .iter(app.world())
+            .find(|(node, _)| node.width == px(640))
+            .unwrap();
+        let image = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&picture.image)
+            .unwrap();
+        let pixels = image.data.as_deref().unwrap();
+        let at = 4 * (20 * 640 + 20);
+        assert_eq!(&pixels[at..at + 4], &colour);
+        let at = 4 * (100 * 640 + 500);
+        assert_eq!(&pixels[at..at + 4], &panel::testing::GOLD.0);
+        assert!(
+            shown(&mut app)
+                .iter()
+                .any(|word| word == "Skin LOGIN_Connect")
+        );
+        std::fs::remove_dir_all(install.join("uifiles").join(skin)).unwrap();
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+fn with_live_scene(app: &mut App) {
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .add_systems(
+            Update,
+            (
+                crate::login_scene::watch,
+                crate::login_scene::run,
+                claim,
+                read,
+                form::form,
+                login_screen,
+            )
+                .chain(),
+        );
+}
+
+fn advance_login(app: &mut App, millis: u64) {
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(millis));
+    app.update();
+}
+
+#[test]
+fn a_pending_read_opens_the_working_form_after_five_seconds_and_still_fades_in() {
+    let install = pictured("pending-login");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    let finish = LoginScene::pending_for_tests(&mut app);
+    // Startup and preparing the first frame don't count.
+    advance_login(&mut app, 8000);
+    advance_login(&mut app, 7000);
+    advance_login(&mut app, 4999);
+    assert_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    advance_login(&mut app, 1);
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    for delay in [10, 30000] {
+        advance_login(&mut app, delay);
+        assert_login_art(&mut app);
+        assert_eq!(count::<OpeningCover>(&mut app), 1);
+        assert!(matches!(
+            app.world_mut().query::<&OpeningCover>().single(app.world()),
+            Ok(OpeningCover::Beside)
+        ));
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    }
+    type_text(&mut app, "abc");
+    press(&mut app, &form::Action::Connect);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "remembered".into(), "abc".into())]
+    );
+    press(&mut app, &form::Action::Cancel);
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    finish(&mut app);
+    assert_login_art(&mut app);
+    advance_login(&mut app, 40);
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    let (_, sky) = pictures
+        .iter(app.world())
+        .find(|(name, _)| name.as_str() == "Login loading background")
+        .unwrap();
+    assert!(sky.color.alpha() > 0.0 && sky.color.alpha() < 1.0);
+    for _ in 0..12 {
+        advance_login(&mut app, 50);
+    }
+    assert_no_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    app.insert_resource(super::super::testing::past_login());
+    app.update();
+    app.insert_resource(FrontEnd::new(Box::new(Fake {
+        servers: vec![server("Example", "remembered")],
+        heard,
+    })));
+    app.update();
+    assert_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn the_plain_login_form_also_appears_beside_a_slow_opening() {
+    let install = installation("pending-no-skin", &[]);
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    advance_login(&mut app, 10);
+    advance_login(&mut app, 10);
+    assert_eq!(count::<form::Root>(&mut app), 0);
+    // Even the first few frames can take a long time on a busy computer.
+    advance_login(&mut app, 6000);
+    assert_login_art(&mut app);
+    let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
+    assert_eq!(
+        roots.single(app.world()).unwrap().justify_content,
+        JustifyContent::FlexEnd
+    );
+    assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+fn turn_off_scene(app: &mut App) {
+    let mut options = eq_client_core::options::Options::default();
+    options
+        .qol
+        .set(eq_client_core::qol::Fix::LiveLoginScene, false);
+    app.insert_resource(crate::options::OptionsState::new(&options));
+}
+
+/// Scene runs before input. Character select can quit after that check but
+/// before the official login screen draws, all in the same update.
+fn quit_to_login(
+    install: &Path,
+    off: bool,
+    comparison: bool,
+    before_connect: impl FnOnce(&mut App),
+) -> App {
+    use crate::clicks::testing::{press, release};
+    let (mut app, heard) = login_host(install, vec![server("Example", "remembered")]);
+    if off {
+        turn_off_scene(&mut app);
+    }
+    if comparison {
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .screenshot = Some("login.png".into());
+    }
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (
+            watch.before(crate::login_scene::watch),
+            super::super::quit.after(form::form).before(login_screen),
+        ),
+    );
+    app.update();
+    before_connect(&mut app);
+    app.world_mut()
+        .resource_mut::<FrontEnd>()
+        .type_scripted()
+        .unwrap();
+    app.world_mut().resource_mut::<FrontEnd>().request = Some(Request::Connect);
+    app.update();
+    assert!(app.world().resource::<FrontEnd>().running());
+    app.world_mut().resource_mut::<OnlineState>().selection =
+        Some(crate::character_select::Selection::new(7, Vec::new()));
+    let button = app
+        .world_mut()
+        .spawn((
+            crate::controls_base::Interaction::None,
+            crate::character_select::Action::Quit,
+        ))
+        .id();
+    press(&mut app, Some(button));
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    assert_no_login_art(&mut app);
+    assert!(app.world().resource::<FrontEnd>().running());
+    release(&mut app, Some(button));
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert!(app.world().resource::<OnlineState>().selection.is_none());
+    assert_eq!(heard.lock().unwrap().connects.len(), 1);
+    app
+}
+
+#[test]
+fn character_select_quit_draws_the_painting_on_the_release_frame() {
+    let install = pictured("quit-to-painting");
+    let mut app = quit_to_login(&install, false, false, |_| {});
+    for _ in 0..2 {
+        assert_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        assert_eq!(count::<LoginRoot>(&mut app), 0);
+        assert!(app.world().resource::<LoginScene>().opening());
+        app.update();
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn character_select_quit_respects_the_lake_and_comparison_on_the_release_frame() {
+    let install = pictured("quit-to-still");
+    for comparison in [true, false] {
+        let mut app = quit_to_login(&install, true, comparison, |_| {});
+        assert_eq!(count::<LoginRoot>(&mut app), 1);
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+        if comparison {
+            assert_no_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        } else {
+            assert_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+            assert!(app.world().resource::<LoginScene>().lake());
+        }
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn character_select_quit_after_a_failed_scene_restores_the_lake_unless_the_art_failed() {
+    let install = pictured("quit-failed-scene");
+    for broken in [false, true] {
+        let mut app = quit_to_login(&install, false, false, |app| {
+            LoginScene::fail_read_for_tests(app);
+            if broken {
+                // The next visit must decode the painting again.
+                app.world_mut().resource_mut::<LoginLook>().loading.logo = b"broken";
+            }
+        });
+        if broken {
+            app.update();
+            assert!(
+                app.world()
+                    .contains_resource::<crate::login_scene::CoverUnavailable>()
+            );
+            assert_no_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        } else {
+            assert_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+            assert!(app.world().resource::<LoginScene>().lake());
+        }
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn a_failed_scene_immediately_centres_the_working_form_over_the_lake() {
+    let install = pictured("failed-scene");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    app.update();
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    LoginScene::fail_read_for_tests(&mut app);
+    assert_login_art(&mut app);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+    assert!(app.world().resource::<LoginScene>().lake());
+    type_text(&mut app, "abc");
+    press(&mut app, &form::Action::Connect);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "remembered".into(), "abc".into())]
+    );
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn live_scene_off_shows_the_lake_and_working_form_on_the_first_frame_and_every_return() {
+    let install = pictured("login-off");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    turn_off_scene(&mut app);
+    with_live_scene(&mut app);
+    for _ in 0..2 {
+        app.update();
+        assert_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+        assert!(app.world().resource::<LoginScene>().settled());
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+        type_text(&mut app, "abc");
+        assert!(shown(&mut app).iter().any(|word| word == "***_"));
+        app.insert_resource(super::super::testing::past_login());
+        app.update();
+        assert_no_login_art(&mut app);
+        app.insert_resource(FrontEnd::new(Box::new(Fake {
+            servers: vec![server("Example", "remembered")],
+            heard: heard.clone(),
+        })));
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn lake_login_centres_the_authored_controls_and_keeps_a_small_corner_logo() {
+    let install = pictured("login-lake");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    turn_off_scene(&mut app);
+    with_live_scene(&mut app);
+    app.update();
+    offer_batch(&mut app, &install);
+    offer_cache(&mut app);
+    let screens = app.world().resource::<LoginLook>().current.clone().unwrap();
+    let (_, eq_logo) = screens.logo.as_ref().unwrap();
+    let mut first = None;
+    for (width, height) in [
+        (1280.0, 720.0),
+        (640.0, 480.0),
+        (800.0, 600.0),
+        (3440.0, 1440.0),
+    ] {
+        cache_place(&mut app, width, height);
+        advance_login(&mut app, 6000);
+        assert_login_art(&mut app);
+        assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+        assert_eq!(pictures(&mut app, eq_logo.width, eq_logo.height), 0);
+        assert_eq!(count::<navmesh_prebuild::Toggle>(&mut app), 1);
+        let words = shown(&mut app);
+        for expected in [
+            "Login server",
+            "Example",
+            "Skin account words",
+            "Skin trademark words",
+        ] {
+            assert_eq!(words.iter().filter(|word| *word == expected).count(), 1);
+        }
+        let mut actions = app.world_mut().query::<(&form::Action, &Node)>();
+        let (_, picker) = actions
+            .iter(app.world())
+            .find(|(a, _)| **a == form::Action::NextServer)
+            .unwrap();
+        assert_eq!(picker.left, px((width - PICKER.width) * 0.5));
+        // The test skin's edit boxes run from 325 to 525 on the 640px stage.
+        let mut nodes = app.world_mut().query::<&Node>();
+        assert!(nodes.iter(app.world()).any(|node| node.width == px(640)
+            && node.height == px(480)
+            && node.left == px(width * 0.5 - 425.0)));
+        let mut layers = app.world_mut().query::<(&Name, &Node, &ImageNode)>();
+        let (_, logo, image) = layers
+            .iter(app.world())
+            .find(|(name, ..)| name.as_str() == "Marginal Advantage logo")
+            .unwrap();
+        assert_eq!(*first.get_or_insert(image.image.id()), image.image.id());
+        let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) =
+            (logo.left, logo.top, logo.width, logo.height)
+        else {
+            panic!("expected pixel placement")
+        };
+        assert!(x > 0.0 && y > 0.0 && y + h < height * 0.25);
+        assert!(w > 0.0 && x + w < width * 0.5 - 189.0);
+        assert!((w / h - 1320.0 / 840.0).abs() < 0.001);
+    }
+    type_text(&mut app, "abc");
+    press(&mut app, &form::Action::Connect);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "remembered".into(), "abc".into())]
+    );
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn without_a_skin_the_plain_form_is_centred_on_the_lake() {
+    let install = installation("plain-lake", &[]);
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    turn_off_scene(&mut app);
+    with_live_scene(&mut app);
+    app.update();
+    assert_login_art(&mut app);
+    assert_eq!(behind::<form::Root>(&mut app), Color::NONE);
+    let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
+    assert_eq!(
+        roots.single(app.world()).unwrap().justify_content,
+        JustifyContent::Center
+    );
+    assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn either_unreadable_cover_layer_returns_to_the_installed_login_and_its_controls() {
+    let install = pictured("unreadable-cover");
+    for (background, off) in [(true, false), (false, false), (true, true), (false, true)] {
+        let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+        if off {
+            turn_off_scene(&mut app);
+        }
+        {
+            let mut look = app.world_mut().resource_mut::<LoginLook>();
+            if background {
+                look.loading.background = b"broken landscape";
+            } else {
+                look.loading.logo = b"broken logo";
+            }
+        }
+        with_live_scene(&mut app);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<LoginScene>().settled());
+        assert_no_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        assert_eq!(count::<LoginRoot>(&mut app), 1);
+        type_text(&mut app, "abc");
+        press(&mut app, &form::Action::Connect);
+        assert_eq!(
+            heard.lock().unwrap().connects,
+            [(0, "remembered".into(), "abc".into())]
+        );
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn comparison_runs_without_a_scene_keep_the_original_tiles_even_when_blank() {
+    let install = pictured("comparison");
+    blank_tiles(&install, image::Rgba([255, 255, 255, 0]));
+    let folder = install.join("uifiles/default_old");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (number, (_, tile)) in panel::testing::tiles(&panel::testing::picture())
+        .into_iter()
+        .enumerate()
+    {
+        tile.save(folder.join(format!("tile{number}.tga"))).unwrap();
+    }
+    for script in [true, false] {
+        let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+        {
+            let mut settings = app.world_mut().resource_mut::<crate::ViewerSettings>();
+            if script {
+                settings.0.script =
+                    Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+            } else {
+                settings.0.screenshot = Some("comparison.png".into());
+            }
+        }
+        app.add_systems(
+            Update,
+            (
+                crate::login_scene::watch,
+                claim,
+                read,
+                form::form,
+                login_screen,
+            )
+                .chain(),
+        );
+        app.update();
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        assert_eq!(pictures(&mut app, 640.0, 480.0), 0);
+        assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+        assert_no_login_art(&mut app);
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+fn assert_no_login_art(app: &mut App) {
+    let mut names = app.world_mut().query_filtered::<&Name, With<ImageNode>>();
+    assert!(!names.iter(app.world()).any(|name| matches!(
+        name.as_str(),
+        "Login loading background" | "Marginal Advantage logo"
+    )));
+}
+
+#[test]
+fn without_a_usable_login_picture_working_controls_stand_on_the_plain_theme() {
+    let install = pictured("last-resort");
+    for blank in [[0, 0, 0, 255], [255, 255, 255, 0]] {
+        blank_tiles(&install, image::Rgba(blank));
+        let (mut app, heard) = launch(&install, vec![server("Example", "remembered")]);
+        assert_no_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        assert_eq!(behind::<LoginRoot>(&mut app), theme::COVER);
+        type_text(&mut app, "abc");
+        press(&mut app, &form::Action::Connect);
+        assert_eq!(
+            heard.lock().unwrap().connects,
+            [(0, "remembered".to_owned(), "abc".to_owned())]
+        );
+    }
+    std::fs::remove_dir_all(&install).unwrap();
 }
 
 /// The colour behind the screen with this root.
@@ -951,4 +1630,69 @@ fn a_close_during_login_or_entry_shows_the_worker_reason_without_reconnecting() 
             std::fs::remove_dir_all(install).unwrap();
         }
     }
+}
+
+#[test]
+fn wrapped_notices_stay_above_the_bottom_edge_without_overprinting() {
+    let install = pictured("lake-notices");
+    let skin = install.join("uifiles/default");
+    let pieces = skin.join("EQLSUI_Pieces.xml");
+    let login = skin.join(LOGIN.0);
+    let words = "Sample notice from the login skin containing enough words to wrap twice";
+    let second = format!(
+        r#"<Label item="Second"><Location><X>25</X><Y>420</Y></Location>
+        <Size><CX>200</CX><CY>32</CY></Size><Text>Second {words}</Text></Label></XML>"#,
+    );
+    let labels = std::fs::read_to_string(&pieces)
+        .unwrap()
+        .replace("Skin trademark words", &format!("First {words}"))
+        .replace("</XML>", &second);
+    std::fs::write(pieces, labels).unwrap();
+    let screen = std::fs::read_to_string(&login).unwrap().replace(
+        "<Pieces>Mark</Pieces>",
+        "<Pieces>Mark</Pieces><Pieces>Second</Pieces>",
+    );
+    std::fs::write(login, screen).unwrap();
+
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    let size = UVec2::new(640, 480);
+    crate::testing::label_layout(&mut app, 1.0, size);
+    turn_off_scene(&mut app);
+    with_live_scene(&mut app);
+    app.update();
+    offer_cache(&mut app);
+    cache_place(&mut app, 640.0, 480.0);
+    app.update();
+    let mut notices = app.world_mut().query::<(
+        &Text,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &bevy::text::TextLayoutInfo,
+    )>();
+    let mut boxes: Vec<_> = notices
+        .iter(app.world())
+        .filter(|(text, ..)| text.0.ends_with(words))
+        .map(|(_, node, transform, layout)| {
+            let rect = crate::windows::logical_rect(node, transform);
+            assert!(layout.size.y > 20.0 && !layout.glyphs.is_empty());
+            assert!(
+                rect.height() + 1.0 >= layout.size.y,
+                "{rect:?} for {:?}",
+                layout.size
+            );
+            rect
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+    assert_eq!(boxes.len(), 2);
+    assert!(
+        boxes[0].max.y <= boxes[1].min.y && boxes[1].max.y <= 480.0,
+        "{boxes:?}"
+    );
+    assert!(
+        boxes
+            .iter()
+            .all(|rect| rect.min.y >= 0.0 && rect.max.x < 131.0)
+    );
+    std::fs::remove_dir_all(&install).unwrap();
 }

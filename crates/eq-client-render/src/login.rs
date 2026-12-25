@@ -20,7 +20,7 @@ mod worlds;
 
 pub(super) use form::form;
 pub(super) use official::{
-    LoginLook, free_share, login_screen, read as read_look, up, worlds_screen,
+    LOADING_CLEAR, LoginLook, free_share, login_screen, read as read_look, up, worlds_screen,
 };
 pub(super) use worlds::{LoginStrings, follow_highlight, worlds};
 
@@ -670,9 +670,8 @@ pub(super) fn watch(mut front: ResMut<FrontEnd>, online: Res<OnlineState>, mut l
 /// server's session ended when the world was chosen and the password is
 /// never kept.
 pub(super) fn quit(
-    mut front: ResMut<FrontEnd>,
-    mut online: ResMut<OnlineState>,
-    mut link: Link,
+    (mut front, mut online, mut link): (ResMut<FrontEnd>, ResMut<OnlineState>, Link),
+    mut backdrop: crate::login_scene::ReturnToLogin,
     keys: crate::keys::Keys,
     editor: Option<Res<crate::character_create::Editor>>,
     buttons: crate::clicks::Clicks<super::character_select::Action>,
@@ -690,6 +689,7 @@ pub(super) fn quit(
     }
     if front.has_login() {
         front.back_to_login(&mut online, &mut link);
+        backdrop.open();
     } else {
         exit.write(AppExit::Success);
     }
@@ -909,12 +909,29 @@ pub(crate) fn cover<'a>(commands: &'a mut Commands, root: impl Bundle) -> Entity
 pub(crate) struct Backdrop<'w> {
     look: Option<Res<'w, official::LoginLook>>,
     scene: Option<Res<'w, crate::login_scene::LoginScene>>,
+    settings: Option<Res<'w, crate::ViewerSettings>>,
 }
 
 impl Backdrop<'_> {
     /// Whether the skin's own screens show instead of the windows.
     fn official(&self) -> bool {
         self.look.as_ref().is_some_and(|look| look.official())
+    }
+
+    /// Only the idle form waits to be drawn. A login that has begun keeps
+    /// its status and Cancel button; scripts keep their click targets.
+    fn idle(&self, front: &FrontEnd) -> bool {
+        !front.running()
+            && front.status.is_empty()
+            && !self.scene.as_ref().is_some_and(|scene| scene.form_due())
+            && self
+                .settings
+                .as_ref()
+                .is_none_or(|run| run.0.script.is_none())
+    }
+
+    fn opening(&self, front: &FrontEnd) -> bool {
+        self.scene.as_ref().is_some_and(|scene| scene.opening()) && self.idle(front)
     }
 
     /// Whether the live scene stands behind them.
@@ -1145,6 +1162,9 @@ mod tests {
         crate::keys::testing::install(&mut app);
         app.insert_resource(front)
             .insert_resource(online)
+            .init_resource::<crate::ViewerSettings>()
+            .init_resource::<crate::select_preview::History>()
+            .init_resource::<crate::login_scene::LoginScene>()
             .insert_resource(crate::online::Updates(Mutex::new(updates)))
             .insert_resource(Outbox::new(commands))
             .init_resource::<ButtonInput<KeyCode>>()

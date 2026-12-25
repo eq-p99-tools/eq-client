@@ -74,7 +74,7 @@ fn app() -> (App, Entity, Entity, Entity) {
 }
 
 fn drag(app: &mut App, delta: Vec2) {
-    app.world_mut().write_message(MouseMotion { delta });
+    crate::camera::testing::native(app.world_mut(), MouseMotion { delta });
     app.update();
 }
 
@@ -95,6 +95,14 @@ fn leave(app: &mut App, window: Entity) {
 fn press(app: &mut App, down: bool) {
     camera::testing::button(app, MouseButton::Right, down);
     app.update();
+}
+
+#[test]
+fn preview_look_counts_only_motion_after_the_press_still_held() {
+    camera::testing::check_drag_order(|| {
+        let (app, camera, _, _) = app();
+        (app, camera)
+    });
 }
 
 #[test]

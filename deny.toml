@@ -52,5 +52,6 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
     "https://github.com/djhenry/libeq",
     "https://github.com/eq-p99-tools/eq-network",
+    "https://github.com/eq-p99-tools/winit",
     "https://github.com/eq-p99-tools/libeq",
 ]
