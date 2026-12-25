@@ -12,10 +12,6 @@ pub struct Display {
     pub desktop: (u32, u32, u32),
     /// The last nonzero physical size of the game window in pixels.
     pub window: (u32, u32),
-    /// The monitor's place among the monitors, from 0, left to right.
-    pub monitor: usize,
-    /// The monitor's name as the windowing system gives it, if any.
-    pub monitor_name: Option<String>,
     /// The graphics adapter's name, as the renderer reports it.
     pub adapter: String,
 }
@@ -85,8 +81,6 @@ mod tests {
         let display = Display {
             desktop: (1920, 1080, 60),
             window: (1920, 1080),
-            monitor: 0,
-            monitor_name: None,
             adapter: "Test Adapter".into(),
         };
         window.set(display.clone());

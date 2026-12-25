@@ -15,6 +15,12 @@ use eq_client_core::{
 };
 use std::path::PathBuf;
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", any(target_arch = "x86", target_arch = "x86_64"))
+))]
+mod brand;
+
 #[cfg(windows)]
 mod platform {
     /// The adapter's name, which on Windows is the driver's own string, as
@@ -129,13 +135,18 @@ fn processor_and_memory() -> (String, u32) {
         return (String::new(), 0);
     };
     system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
+    let memory = ceil_megabytes(system.total_memory());
+    #[cfg(all(target_os = "linux", any(target_arch = "x86", target_arch = "x86_64")))]
+    if let Some(name) = brand::read() {
+        return (name, memory);
+    }
     system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
     let brand = system
         .cpus()
         .first()
         .map(|cpu| cpu.brand().to_owned())
         .unwrap_or_default();
-    (brand, ceil_megabytes(system.total_memory()))
+    (brand, memory)
 }
 
 /// Round physical memory up once, including any partial megabyte.
@@ -151,8 +162,6 @@ mod tests {
         Display {
             desktop: (1920, 1080, 60),
             window: (1280, 720),
-            monitor: 1,
-            monitor_name: None,
             adapter: "Test Adapter".into(),
         }
     }
