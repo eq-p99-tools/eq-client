@@ -198,7 +198,7 @@ mod tests {
         let before = crate::program::COMPILES.get();
         let program = action.program();
         assert_eq!(crate::program::COMPILES.get(), before);
-        assert!(program.source().is_empty());
+        assert_eq!(program.source(), "");
         assert_eq!(program.statement_count(), 1);
         assert_eq!(program.action_count(), 1);
         assert_eq!(program.instructions()[0].line(), 1);
