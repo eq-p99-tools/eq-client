@@ -388,11 +388,11 @@ impl Standing {
 pub(crate) fn login_screen(
     mut commands: Commands,
     (front, online, backdrop): (Res<FrontEnd>, Res<OnlineState>, super::Backdrop),
-    (windows, scale, clock): (
+    (windows, scale): (
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<UiScale>>,
-        Option<Res<Time<Real>>>,
     ),
+    clock: Option<Res<Time<Real>>>,
     mut art: crate::sheets::Art,
     (roots, tools): (Query<Entity, With<LoginRoot>>, Tools),
     (mut previous, mut cover): (Local<Option<String>>, Local<Option<loading::Drawn>>),

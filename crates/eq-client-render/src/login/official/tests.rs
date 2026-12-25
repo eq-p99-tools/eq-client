@@ -2079,8 +2079,11 @@ fn character_selection_fits_the_bottom_button_without_changing_the_saved_scale()
             .set(width, height);
         app.update();
         assert_eq!(app.world().resource::<UiScale>().0, scale);
-        if width == 800.0 {
-            let mut buttons = app.world_mut().query_filtered::<(&ComputedNode, &UiGlobalTransform), With<crate::character_select::Action>>();
+        // Only the small window matches the fixture camera's render target.
+        if width <= 800.0 {
+            let mut buttons = app.world_mut().query_filtered::<
+                (&ComputedNode, &UiGlobalTransform), With<crate::character_select::Action>
+            >();
             let (button, at) = buttons.single(app.world()).unwrap();
             let bounds = crate::windows::logical_rect(button, at);
             assert!(
