@@ -1815,3 +1815,153 @@ fn wrapped_notices_stay_above_the_bottom_edge_without_overprinting() {
     );
     std::fs::remove_dir_all(&install).unwrap();
 }
+
+/// Real scene read held across the server reply. Let the job finish only
+/// after the player can see and use the list.
+fn server_list_before_scene(install: PathBuf, skin: bool) {
+    let (mut app, _heard) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (
+            watch.before(crate::login_scene::watch),
+            worlds::worlds.after(form::form).before(login_screen),
+            worlds_screen.after(login_screen),
+        ),
+    );
+    let finish = LoginScene::pending_for_tests(&mut app);
+    for millis in [1, 1, 5000] {
+        advance_login(&mut app, millis);
+    }
+    assert!(app.world().resource::<LoginScene>().form_due());
+    let layers = lake_layers(&mut app);
+    open_list_on_lake(&mut app, layers, skin);
+    assert!(app.world().resource::<LoginScene>().opening());
+    finish(&mut app);
+    assert_eq!(lake_layers(&mut app), layers);
+    for _ in 0..12 {
+        advance_login(&mut app, 50);
+    }
+    assert_no_login_art(&mut app);
+    assert!(app.world().resource::<LoginScene>().shown());
+    assert_eq!(
+        count::<WorldsRoot>(&mut app) + count::<worlds::Root>(&mut app),
+        1
+    );
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
+fn a_skin_server_list_keeps_the_lake_until_the_live_scene_can_show() {
+    server_list_before_scene(pictured("pending-list"), true);
+}
+
+#[test]
+fn a_plain_server_list_keeps_the_lake_until_the_live_scene_can_show() {
+    server_list_before_scene(installation("pending-plain-list", &[]), false);
+}
+
+fn character_screen(name: &str, skin: bool) -> App {
+    use crate::character_select::{self, Selection};
+    let install = pictured(name);
+    if skin {
+        let directory = install.join("uifiles/default");
+        for file in ["EQUI_Animations.xml", "EQUI_Templates.xml"] {
+            std::fs::write(directory.join(file), "<XML/>").unwrap();
+        }
+        let xml = format!(
+            r#"<XML>{}
+            <Screen item="CharacterSelectWindow"><Size><CX>228</CX><CY>480</CY></Size>
+            <Pieces>Quit</Pieces></Screen></XML>"#,
+            button("Quit", "Quit_Button", 425)
+        );
+        std::fs::write(directory.join("EQUI_CharacterSelect.xml"), xml).unwrap();
+    }
+    let (mut app, _heard) = login_host(&install, vec![server("Example", "remembered")]);
+    app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = "default".into();
+    turn_off_scene(&mut app);
+    with_live_scene(&mut app);
+    app.init_resource::<crate::navigation::NavigationKeys>()
+        .init_resource::<crate::loading::Screen>()
+        .add_systems(
+            Update,
+            (
+                watch.before(crate::login_scene::watch),
+                (
+                    character_select::update,
+                    character_select::names,
+                    super::super::quit,
+                    crate::item_slots::frames,
+                    crate::skinned::apply,
+                )
+                    .chain()
+                    .after(form::form)
+                    .before(login_screen),
+            ),
+        );
+    app.update();
+    app.world_mut()
+        .resource_mut::<FrontEnd>()
+        .type_scripted()
+        .unwrap();
+    app.world_mut().resource_mut::<FrontEnd>().request = Some(Request::Connect);
+    app.update();
+    assert!(app.world().resource::<FrontEnd>().running());
+    app.world_mut().resource_mut::<OnlineState>().selection = Some(Selection::new(7, Vec::new()));
+    app.update();
+    assert_no_login_art(&mut app);
+    assert_eq!(
+        app.world()
+            .resource::<crate::skinned::Skinned>()
+            .has(crate::windows::WindowId::CharacterSelect),
+        skin
+    );
+    std::fs::remove_dir_all(install).unwrap();
+    app
+}
+
+#[test]
+fn a_skinned_character_list_never_draws_the_plain_panel_on_entry() {
+    let mut app = character_screen("skin-entry", true);
+    for _ in 0..2 {
+        assert!(
+            !shown(&mut app)
+                .iter()
+                .any(|word| word == "CHARACTER SELECT")
+        );
+        assert_eq!(count::<crate::character_select::Action>(&mut app), 1);
+        app.update();
+    }
+}
+
+fn quit_character_screen(name: &str, skin: bool) {
+    use crate::character_select::{Action, Root};
+    use crate::clicks::testing::{press, release};
+    let mut app = character_screen(name, skin);
+    app.update();
+    let mut actions = app.world_mut().query::<(Entity, &Action)>();
+    let button = actions
+        .iter(app.world())
+        .find(|(_, action)| matches!(action, Action::Quit))
+        .unwrap()
+        .0;
+    press(&mut app, Some(button));
+    assert!(app.world().resource::<FrontEnd>().running());
+    assert_eq!(count::<Root>(&mut app), 1);
+    release(&mut app, Some(button));
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    assert_eq!(count::<Root>(&mut app), 0);
+    assert_eq!(count::<Action>(&mut app), 0);
+}
+
+#[test]
+fn the_skin_character_list_leaves_on_the_quit_release() {
+    quit_character_screen("skin-exit", true);
+}
+
+#[test]
+fn the_plain_character_list_leaves_on_the_quit_release() {
+    quit_character_screen("plain-exit", false);
+}
