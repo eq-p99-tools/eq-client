@@ -410,7 +410,42 @@ fn game_button(app: &mut App) -> (Entity, Entity) {
 }
 
 #[test]
-fn the_opening_painting_keeps_the_pointer_off_game_windows_until_the_scene_fails() {
+fn assert_still_lake_blocks_game_button(app: &mut App, hud: Entity, button: Entity) {
+    assert!(live(app).lake());
+    assert_eq!(title_alpha(app), Some((1.0, 1.0)));
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    frame(app, 0.01);
+    assert_eq!(
+        app.world().get::<Interaction>(button),
+        Some(&Interaction::None)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(app, 0.01);
+    assert_eq!(
+        app.world().get::<Interaction>(button),
+        Some(&Interaction::None)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+}
+
+#[test]
+fn turning_off_the_live_scene_still_keeps_game_windows_out_of_reach() {
+    let mut app = covered_login();
+    turn(&mut app, false);
+    let (hud, button) = game_button(&mut app);
+    frame(&mut app, 0.01);
+    assert_still_lake_blocks_game_button(&mut app, hud, button);
+}
+
+#[test]
+fn the_opening_painting_keeps_the_pointer_off_game_windows_even_after_the_scene_fails() {
     let mut app = covered_login();
     let (hud, button) = game_button(&mut app);
     let closed = app
@@ -437,7 +472,11 @@ fn the_opening_painting_keeps_the_pointer_off_game_windows_until_the_scene_fails
         .resource_mut::<ButtonInput<MouseButton>>()
         .reset_all();
     read.send(Err("no zone".to_owned())).ok().unwrap();
-    until(&mut app, "installed picture", LoginScene::settled);
+    until(&mut app, "still lake", LoginScene::settled);
+    assert_still_lake_blocks_game_button(&mut app, hud, button);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
     assert_eq!(title_alpha(&mut app), None);
     assert_eq!(
         app.world().get::<Visibility>(hud),
