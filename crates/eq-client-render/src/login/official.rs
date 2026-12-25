@@ -143,9 +143,9 @@ enum Still {
 
 impl Screens {
     /// The original tiles for comparison runs, otherwise a working picture
-    /// if the installation has one. None while drawing over the live scene.
-    fn still(&self, backdrop: &super::Backdrop, live: bool) -> Option<&Still> {
-        if live {
+    /// if the installation has one. None over the lake or the live scene.
+    fn still(&self, backdrop: &super::Backdrop, over: bool) -> Option<&Still> {
+        if over {
             None
         } else if backdrop
             .settings
@@ -344,8 +344,43 @@ enum Standing {
     /// In the middle of the window, with the login server picker
     /// here ([`picker_place`]).
     Middle { picker: Area, tools: Area },
-    /// At the window's right, over the live scene.
+    /// At the right over the live scene, or centred over the lake.
     Beside(Beside),
+}
+
+impl Standing {
+    fn for_login(
+        screens: &Screens,
+        window: Option<(f32, f32)>,
+        scene: &LoginScene,
+        tools: &Tools,
+    ) -> Self {
+        if let Some((controls, form)) = &screens.form {
+            let batch = tools.prebuild.is_some();
+            let cache = tools.cache.is_some();
+            if scene.lake() {
+                return Self::Beside(Beside::on_lake(
+                    window.unwrap_or(SIZE),
+                    &screens.login,
+                    controls,
+                    batch,
+                    cache,
+                ));
+            }
+            if (scene.shown() || scene.opening())
+                && let Some(beside) =
+                    window.and_then(|window| Beside::in_window(window, form, batch, cache))
+            {
+                return Self::Beside(beside);
+            }
+        }
+        let height = window.map(|(_, height)| height);
+        let screen_height = size(&screens.login).1;
+        Self::Middle {
+            picker: picker_place(height, screen_height),
+            tools: tools_place(height, screen_height, tools),
+        }
+    }
 }
 
 /// Draws the skin's login screen while it shows, and again when what it
@@ -367,9 +402,11 @@ pub(crate) fn login_screen(
     let login = front.has_login() && front.screen(&online) == Showing::Login;
     let opening = backdrop.opening(&front);
     let screens = look.current.as_ref().filter(|_| login && !opening);
-    let live = scene.shown() || scene.opening();
-    let place = (login && (scene.opening() || scene.fading())).then(|| {
-        if backdrop.idle(&front) {
+    let over = scene.shown() || scene.opening() || scene.lake();
+    let place = (login && (scene.opening() || scene.fading() || scene.lake())).then(|| {
+        if scene.lake() {
+            OpeningCover::Lake
+        } else if backdrop.idle(&front) {
             OpeningCover::Centre
         } else {
             OpeningCover::Beside
@@ -391,31 +428,11 @@ pub(crate) fn login_screen(
         window,
         scene,
     );
-    let height = window.map(|(_, height)| height);
-    let shown = screens.map(|screens| {
-        let beside = window.filter(|_| live).and_then(|window| {
-            Beside::in_window(
-                window,
-                &screens.form?.1,
-                tools.prebuild.is_some(),
-                tools.cache.is_some(),
-            )
-        });
-        let standing = beside.map_or_else(
-            || {
-                let screen_height = size(&screens.login).1;
-                Standing::Middle {
-                    picker: picker_place(height, screen_height),
-                    tools: tools_place(height, screen_height, &tools),
-                }
-            },
-            Standing::Beside,
-        );
-        (screens, standing)
-    });
+    let shown =
+        screens.map(|screens| (screens, Standing::for_login(screens, window, scene, &tools)));
     let signature = shown.map(|(screens, standing)| {
         format!(
-            "{:p}:{}:{standing:?}:{live}:{}",
+            "{:p}:{}:{standing:?}:{over}:{}",
             Arc::as_ptr(screens),
             form::appearance(&front),
             tools.appearance()
@@ -438,7 +455,8 @@ pub(crate) fn login_screen(
     };
     let (place, start) = match (standing, &screens.form) {
         (Standing::Beside(beside), Some((controls, _))) => {
-            let drawn = (&screens.login, screens.logo.as_ref(), controls);
+            let logo = screens.logo.as_ref().filter(|_| !scene.lake());
+            let drawn = (&screens.login, logo, controls);
             let context = Context {
                 over: true,
                 ..context
@@ -456,7 +474,7 @@ pub(crate) fn login_screen(
         context,
         &tools,
         (place, start),
-        screens.still(&backdrop, live),
+        screens.still(&backdrop, over),
     );
 }
 

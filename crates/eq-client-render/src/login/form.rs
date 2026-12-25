@@ -98,14 +98,17 @@ pub(crate) fn form(
         }
     }
     let draw = visible && !official && !backdrop.opening(&front);
-    let loading = backdrop.scene.as_ref().is_some_and(|scene| scene.opening());
+    let painted = backdrop
+        .scene
+        .as_ref()
+        .is_some_and(|scene| scene.opening() || scene.lake());
     let beside = backdrop.scene()
         || backdrop
             .scene
             .as_ref()
             .is_some_and(|scene| scene.form_due());
     let signature = format!(
-        "{draw}:{official}:{loading}:{beside}:{}:{}",
+        "{draw}:{official}:{painted}:{beside}:{}:{}",
         appearance(&front),
         tools.appearance()
     );
@@ -117,7 +120,7 @@ pub(crate) fn form(
         commands.entity(root).despawn();
     }
     if draw {
-        spawn(&mut commands, &front, &tools, beside, loading);
+        spawn(&mut commands, &front, &tools, beside, painted);
     }
 }
 
@@ -221,11 +224,11 @@ fn take(
 /// Draws the window: the login servers, the boxes, the buttons and the
 /// line under them, with the navmesh batch's button and line where it is
 /// offered; at the window's right over the live scene.
-fn spawn(commands: &mut Commands, front: &FrontEnd, tools: &Tools, beside: bool, loading: bool) {
+fn spawn(commands: &mut Commands, front: &FrontEnd, tools: &Tools, beside: bool, painted: bool) {
     let logging_in = front.running();
     let prebuild = tools.prebuild.as_deref();
     let mut cover = super::cover_or_scene(commands, Root, beside);
-    if loading {
+    if painted {
         cover.insert(BackgroundColor(Color::NONE));
     }
     cover.with_children(|root| {

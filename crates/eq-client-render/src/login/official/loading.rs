@@ -1,4 +1,5 @@
-//! Our login cover. Each layer fades on its own. Both let input through.
+//! Our login painting. Both layers let input through. Each fades on its
+//! own when the live scene opens, or stays put when the scene is off.
 use super::{LoginScene, SIZE};
 use crate::login_scene::OpeningCover as Place;
 use bevy::prelude::*;
@@ -63,18 +64,28 @@ impl Layout {
     /// The shadow reaches past the logo's design box on all four sides.
     fn nodes(self, aspect: f32) -> [Node; 2] {
         let (width, height) = self.window;
-        let room = match self.place {
-            Place::Centre => width,
-            Place::Beside => width * 0.5,
-        };
         let (wide, tall, limit) = DESIGN;
-        let scale = (0.9 * room / wide).min(limit * height / tall);
+        let full = (wide + 2.0 * MARGIN, tall + 2.0 * MARGIN);
         let background = height * aspect;
-        let logo = (wide + 2.0 * MARGIN) * scale;
-        let high = (tall + 2.0 * MARGIN) * scale;
+        let logo = if self.place == Place::Lake {
+            // Keep clear even of the wider plain login panel.
+            let inset = height.min(width) * 0.02;
+            let space = (width - 460.0) * 0.5 - 2.0 * inset;
+            let scale = (space.max(0.0) / full.0).min(height * 0.18 / full.1);
+            super::at(inset, inset, full.0 * scale, full.1 * scale)
+        } else {
+            let room = if self.place == Place::Centre {
+                width
+            } else {
+                width * 0.5
+            };
+            let scale = (0.9 * room / wide).min(limit * height / tall);
+            let (w, h) = (full.0 * scale, full.1 * scale);
+            super::at((room - w) * 0.5, (height - h) * 0.5, w, h)
+        };
         [
             super::at((width - background) * 0.5, 0.0, background, height),
-            super::at((room - logo) * 0.5, (height - high) * 0.5, logo, high),
+            logo,
         ]
     }
 
@@ -90,7 +101,7 @@ impl Layout {
         let screen = crate::windows::Layer::Screen.base();
         let layer = match self.place {
             Place::Centre => screen,
-            Place::Beside => screen - 2,
+            Place::Beside | Place::Lake => screen - 2,
         };
         commands
             .entity(root)

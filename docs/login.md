@@ -56,9 +56,13 @@ We made the landscape with an image generator and drew the logo ourselves.
 The lettering uses Cinzel (SIL Open Font License 1.1). Only the finished
 picture ships with the client.
 
-With **Live Login Scene** off, the login form opens directly on the installed
-login picture. The same picture appears if the scene can't run. If the picture
-is blank or missing, the client tries the full picture from `default`,
+With **Live Login Scene** off, the form opens immediately in the middle of
+the painted lake, with a small **Marginal Advantage** logo at the top left.
+The client skips loading the live scene.
+
+If the live scene fails or the painting can't be displayed, the client uses
+the installed login picture. If that picture is blank or missing, the client
+tries the full picture from `default`,
 `default_old`, then `velious`, skipping the chosen skin. If none is usable,
 the controls sit on a plain background. Scripts and screenshots that do not
 request the live scene keep the chosen skin's original picture, even when it is

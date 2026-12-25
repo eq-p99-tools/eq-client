@@ -4,6 +4,8 @@
 //! them, the navmesh batch under them, and what else the skin's screen says,
 //! its trademark lines, at the window's bottom left. Ours, laid out as Adam
 //! chose (12-22) and with the soft edges asked for after (12-23).
+//! With the scene off, the same column stands over the lake, centred
+//! without the skin logo or the darkening.
 use super::{
     Area, CACHE_HEIGHT, Context, Element, Justify, LOGIN_STATUS, LoginRoot, PICKER, PICKER_NAME,
     Screen, Tools, at, hint, picker, pieces, place, size, status, still, whole_picture, words_at,
@@ -58,8 +60,8 @@ pub(super) struct Beside {
     pub(super) picker: Area,
     /// The navmesh batch's line.
     pub(super) prebuild: Area,
-    /// Where the scene begins to darken.
-    pub(super) darkens: f32,
+    /// Where the scene begins to darken. Leave the painted lake alone.
+    darkens: Option<f32>,
     /// Where the checkbox stands when the disk cache is offered.
     pub(super) cache: Option<Area>,
     /// Under where the last of the skin's other words stands.
@@ -98,6 +100,38 @@ impl Beside {
             return None;
         }
         let middle = middle(width);
+        let darkens = (middle - DARKEST - FADE.0.min(width * FADE.1)).floor();
+        Some(Self::column(
+            middle,
+            height,
+            form,
+            batch,
+            cache,
+            Some(darkens),
+        ))
+    }
+
+    /// Keep the skin's buttons, labels and status together, without the
+    /// installed logo. Even a 640 by 480 window has room for this column.
+    pub(super) fn on_lake(
+        (width, height): (f32, f32),
+        screen: &Screen,
+        controls: &Area,
+        batch: bool,
+        cache: bool,
+    ) -> Self {
+        let form = form_box(screen, controls, None);
+        Self::column((width * 0.5).floor(), height, &form, batch, cache, None)
+    }
+
+    fn column(
+        middle: f32,
+        height: f32,
+        form: &Area,
+        batch: bool,
+        cache: bool,
+        darkens: Option<f32>,
+    ) -> Self {
         let over = PICKER_NAME + PICKER.height + GAP;
         let offset = if batch { PREBUILD_HEIGHT + 2.0 } else { 0.0 };
         let footer = if cache {
@@ -117,7 +151,7 @@ impl Beside {
             width: 2.0 * SIDE,
             height: PREBUILD_HEIGHT,
         };
-        Some(Self {
+        Self {
             origin,
             picker: Area {
                 x: middle - PICKER.width / 2.0,
@@ -130,9 +164,9 @@ impl Beside {
                 height: CACHE_HEIGHT,
                 ..prebuild
             }),
-            darkens: (middle - DARKEST - FADE.0.min(width * FADE.1)).floor(),
+            darkens,
             words: Vec2::new(CORNER, height - CORNER),
-        })
+        }
     }
 }
 
@@ -222,7 +256,7 @@ fn darkness() -> Vec<ColorStop> {
         .collect()
 }
 
-/// Draws the login screen over the live scene.
+/// Draws the login screen over the live scene or the lake.
 pub(super) fn draw(
     commands: &mut Commands,
     art: &mut crate::sheets::Art,
@@ -232,35 +266,42 @@ pub(super) fn draw(
 ) {
     let inside = whole(screen);
     let front = context.front;
-    let ends = stands.picker.x + stands.picker.width / 2.0 - DARKEST;
     super::super::cover(commands, LoginRoot)
         .insert(BackgroundColor(Color::NONE))
         .with_children(|window| {
-            window.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(stands.darkens),
-                    width: px(ends - stands.darkens),
-                    height: percent(100),
-                    ..default()
-                },
-                BackgroundGradient::from(LinearGradient::to_right(darkness())),
-            ));
-            window.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(ends),
-                    right: px(0),
-                    height: percent(100),
-                    ..default()
-                },
-                BackgroundColor(NIGHT.with_alpha(DARK).into()),
-            ));
+            let footer = if let Some(start) = stands.darkens {
+                let ends = stands.picker.x + stands.picker.width / 2.0 - DARKEST;
+                window.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(start),
+                        width: px(ends - start),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundGradient::from(LinearGradient::to_right(darkness())),
+                ));
+                window.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(ends),
+                        right: px(0),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(NIGHT.with_alpha(DARK).into()),
+                ));
+                stands.cache
+            } else {
+                // Wrap trademark lines clear of the centred column even
+                // when the cache checkbox isn't offered.
+                Some(stands.prebuild)
+            };
             let said = screen
                 .pieces
                 .iter()
                 .filter(|(_, element)| elsewhere(element, &inside, controls));
-            other_words(window, said, stands.words, stands.cache);
+            other_words(window, said, stands.words, footer);
             if front.chosen().is_some() {
                 picker(window, art, (screen, stands.picker), front);
             }
@@ -343,7 +384,7 @@ fn other_words<'a>(
             position_type: PositionType::Absolute,
             left: px(CORNER),
             bottom: px(CORNER),
-            width: px(cache.x - 2.0 * CORNER),
+            width: px((cache.x - 2.0 * CORNER).max(0.0)),
             flex_direction: FlexDirection::Column,
             ..default()
         })

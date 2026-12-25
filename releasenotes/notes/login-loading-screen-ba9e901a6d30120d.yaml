@@ -1,2 +1,2 @@
 fixes:
-  - "The **Marginal Advantage** loading screen fades into the live login scene. If the scene can't run and your skin's picture is blank, the client looks for a complete login picture in another installed skin."
+  - "The **Marginal Advantage** loading screen fades into the live login scene. Turn off **Live Login Scene** to open the form immediately over the painted lake. If the scene can't run and your skin's picture is blank, the client looks for a complete login picture in another installed skin."

@@ -90,12 +90,13 @@ const ONE_HAND_SWING: u16 = 5;
 const BARE_HAND_SWING: u16 = 8;
 const STRUCK: u16 = 12;
 
-/// Both placements stay visible over the live scene during the fade.
 /// Only the centred painting on an idle login screen holds up the scene.
+/// The lake stays behind the form when the player turns the scene off.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpeningCover {
     Centre,
     Beside,
+    Lake,
 }
 
 /// The bundled pictures failed to decode. Their bytes cannot change this run.
@@ -158,7 +159,9 @@ enum Phase {
     Away,
     /// Frames drawn and the character whose option allowed the scene.
     Opening(u8, Option<Box<Hunter>>),
-    /// The picture stays for as long as these login screens do.
+    /// The player chose the painted lake instead of a live scene.
+    Lake,
+    /// The installed login picture when a scene or the art is unavailable.
     Picture,
     Loading,
     /// In place behind the loading art until its character is dressed and all of
@@ -261,6 +264,10 @@ impl LoginScene {
         )
     }
 
+    pub(crate) const fn lake(&self) -> bool {
+        matches!(self.phase, Phase::Lake)
+    }
+
     /// Time since the scene could first draw, for the two fades.
     pub(crate) fn fade_elapsed(&self) -> f32 {
         if self.shown() {
@@ -277,7 +284,7 @@ impl LoginScene {
     /// Whether what stands behind the login screens will stay: the scene, or
     /// the picture for good.
     pub(crate) const fn settled(&self) -> bool {
-        self.shown() || self.given_up || matches!(self.phase, Phase::Picture)
+        self.shown() || self.given_up || matches!(self.phase, Phase::Lake | Phase::Picture)
     }
 
     /// The frames a second the scene is held to, once it is known to keep up.
@@ -647,7 +654,7 @@ impl Wanting<'_> {
         if options.qol.on(Fix::LiveLoginScene) {
             Phase::Opening(frames, played.map(|played| Box::new(Hunter::from(played))))
         } else {
-            Phase::Picture
+            Phase::Lake
         }
     }
 }
@@ -721,7 +728,7 @@ pub(crate) fn run(
             let hunter = hunter.take().map(|hunter| *hunter);
             start(live, &wanting.settings, &scene, hunter);
         }
-        Phase::Picture => (),
+        Phase::Lake | Phase::Picture => (),
         Phase::Loading => match live.poll_load() {
             None => (),
             Some(Ok(loaded)) => {
