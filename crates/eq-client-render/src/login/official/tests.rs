@@ -902,6 +902,8 @@ fn a_close_during_login_or_entry_shows_the_worker_reason_without_reconnecting() 
                 let heard = heard.lock().unwrap();
                 let (updates, _, worker) = heard.sessions.last().unwrap();
                 *worker.reason.lock().unwrap() = Some(reason.into());
+                *worker.diagnostic.lock().unwrap() =
+                    Some(format!("{phase:?}: server closed session"));
                 worker
                     .closed
                     .store(true, std::sync::atomic::Ordering::Release);
@@ -909,6 +911,17 @@ fn a_close_during_login_or_entry_shows_the_worker_reason_without_reconnecting() 
                     updates.send(WorldUpdate::Connection(link)).unwrap();
                 }
             }
+            // Automatic login can finish before the viewer opens its log.
+            // Install the subscriber only after all updates have arrived.
+            app.edit_schedule(Update, |schedule| {
+                schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+            });
+            let log = install.join("late.log");
+            let capture = bevy::log::tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(std::fs::File::create(&log).unwrap())
+                .finish();
+            let guard = bevy::log::tracing::subscriber::set_default(capture);
             for _ in 0..2 {
                 app.update();
                 assert!(!app.world().resource::<FrontEnd>().running());
@@ -926,6 +939,15 @@ fn a_close_during_login_or_entry_shows_the_worker_reason_without_reconnecting() 
                 );
                 assert_eq!(heard.lock().unwrap().connects.len(), 1);
             }
+            drop(guard);
+            let logged = std::fs::read_to_string(log).unwrap();
+            assert_eq!(
+                logged
+                    .matches(&format!("{phase:?}: server closed session"))
+                    .count(),
+                1
+            );
+            assert!(!logged.contains(reason));
             std::fs::remove_dir_all(install).unwrap();
         }
     }
