@@ -388,9 +388,10 @@ impl Standing {
 pub(crate) fn login_screen(
     mut commands: Commands,
     (front, online, backdrop): (Res<FrontEnd>, Res<OnlineState>, super::Backdrop),
-    (windows, scale): (
+    (windows, scale, clock): (
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<UiScale>>,
+        Option<Res<Time<Real>>>,
     ),
     mut art: crate::sheets::Art,
     (roots, tools): (Query<Entity, With<LoginRoot>>, Tools),
@@ -432,7 +433,7 @@ pub(crate) fn login_screen(
         &look.loading,
         place,
         window,
-        scene,
+        (scene, clock.as_deref().map_or(0.0, Time::delta_secs)),
     );
     let shown =
         screens.map(|screens| (screens, Standing::for_login(screens, window, scene, &tools)));
