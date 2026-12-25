@@ -47,9 +47,10 @@ password, and press Connect or Enter. Tab moves between fields. Choose a world
 from the login server's list, then a character and Enter World. Up/Down and Enter
 also navigate the lists. No preconfigured character name is required.
 
-A **Marginal Advantage** loading screen fades away when the live login scene is
-ready. You can start typing while the picture loads. Automatic logins and scripts
-continue during loading and the fade.
+The **Marginal Advantage** painting stays on the idle login screen for at least
+one second before fading into the live scene. If the scene takes longer to load,
+the painting stays until it is ready. You can start typing during loading.
+Automatic logins and scripts continue during loading and the fade.
 
 We made the landscape with an image generator and drew the logo ourselves.
 The lettering uses Cinzel (SIL Open Font License 1.1). Only the finished

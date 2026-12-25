@@ -9,15 +9,15 @@ pub(crate) const CLEAR: Color = Color::srgb_u8(6, 20, 28);
 const MARGIN: f32 = 40.0;
 const LOGO_SECONDS: f32 = 0.25;
 
-/// The client's own pictures, kept across skin changes.
-pub(super) struct Pictures {
+/// The two image nodes own the only lasting handles to the decoded art.
+struct Pictures {
     background: Handle<Image>,
     logo: Handle<Image>,
     aspect: f32,
 }
 
 impl Pictures {
-    pub(super) fn read(images: &mut Assets<Image>) -> Self {
+    fn read(images: &mut crate::sheets::Art) -> Self {
         let read = |bytes: &[u8]| {
             let pixels = image::load_from_memory(bytes)
                 .expect("bundled login picture")
@@ -78,12 +78,18 @@ impl Layout {
         [0.0, width - gap].map(|x| super::at(x, 0.0, gap, height))
     }
 
-    fn layer(self) -> GlobalZIndex {
+    fn set_layer(self, commands: &mut Commands, root: Entity) {
         let screen = crate::windows::Layer::Screen.base();
-        GlobalZIndex(match self.place {
-            Place::Centre => screen,
-            Place::Beside => screen - 2,
-        })
+        let mut root = commands.entity(root);
+        match self.place {
+            Place::Centre => {
+                root.insert((GlobalZIndex(screen), crate::login_scene::OpeningCover));
+            }
+            Place::Beside => {
+                root.insert(GlobalZIndex(screen - 2))
+                    .remove::<crate::login_scene::OpeningCover>();
+            }
+        }
     }
 }
 
@@ -93,6 +99,7 @@ pub(crate) struct Drawn {
     layers: [Entity; 2],
     margins: [Entity; 2],
     layout: Layout,
+    aspect: f32,
     elapsed: f32,
 }
 
@@ -100,12 +107,12 @@ impl Drawn {
     pub(super) fn present(
         previous: &mut Option<Self>,
         commands: &mut Commands,
-        pictures: Option<&Pictures>,
+        art: &mut crate::sheets::Art,
         place: Option<Place>,
         window: Option<(f32, f32)>,
         scene: &LoginScene,
     ) {
-        let (Some(pictures), Some(place)) = (pictures, place) else {
+        let Some(place) = place else {
             if let Some(old) = previous.take() {
                 commands.entity(old.root).despawn();
             }
@@ -115,19 +122,16 @@ impl Drawn {
             place,
             window: window.unwrap_or(SIZE),
         };
-        let drawn = previous.get_or_insert_with(|| Self::spawn(commands, pictures, layout));
+        let drawn =
+            previous.get_or_insert_with(|| Self::spawn(commands, &Pictures::read(art), layout));
         if drawn.layout != layout {
-            for (id, node) in drawn.layers.into_iter().zip(layout.nodes(pictures.aspect)) {
+            for (id, node) in drawn.layers.into_iter().zip(layout.nodes(drawn.aspect)) {
                 commands.entity(id).insert(node);
             }
-            for (id, node) in drawn
-                .margins
-                .into_iter()
-                .zip(layout.margins(pictures.aspect))
-            {
+            for (id, node) in drawn.margins.into_iter().zip(layout.margins(drawn.aspect)) {
                 commands.entity(id).insert(node);
             }
-            commands.entity(drawn.root).insert(layout.layer());
+            layout.set_layer(commands, drawn.root);
             drawn.layout = layout;
         }
         let elapsed = scene.fade_elapsed();
@@ -154,7 +158,6 @@ impl Drawn {
     fn spawn(commands: &mut Commands, pictures: &Pictures, layout: Layout) -> Self {
         let root = commands
             .spawn((
-                layout.layer(),
                 bevy::ui::FocusPolicy::Pass,
                 bevy::picking::Pickable::IGNORE,
                 Node {
@@ -166,6 +169,7 @@ impl Drawn {
                 },
             ))
             .id();
+        layout.set_layer(commands, root);
         let margins = layout.margins(pictures.aspect).map(|node| {
             commands
                 .spawn((
@@ -199,6 +203,7 @@ impl Drawn {
             layers,
             margins,
             layout,
+            aspect: pictures.aspect,
             elapsed: 0.0,
         }
     }

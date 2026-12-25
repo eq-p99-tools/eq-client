@@ -149,7 +149,6 @@ enum Still {
 pub(crate) struct LoginLook {
     read: HashMap<String, Option<Arc<Screens>>>,
     current: Option<Arc<Screens>>,
-    art: Option<loading::Pictures>,
 }
 
 impl LoginLook {
@@ -206,9 +205,6 @@ pub(crate) fn read(
     skin: Res<crate::skin::UiSkin>,
     (mut look, mut images): (ResMut<LoginLook>, ResMut<Assets<Image>>),
 ) {
-    if front.has_login() && look.art.is_none() {
-        look.art = Some(loading::Pictures::read(&mut images));
-    }
     let directory = settings.0.eq_directory.as_deref();
     let wanted = directory
         .filter(|_| front.has_login())
@@ -386,14 +382,7 @@ pub(crate) fn login_screen(
         .single()
         .ok()
         .map(|window| (window.width() / factor, window.height() / factor));
-    loading::Drawn::present(
-        &mut cover,
-        &mut commands,
-        look.art.as_ref(),
-        place,
-        window,
-        scene,
-    );
+    loading::Drawn::present(&mut cover, &mut commands, &mut art, place, window, scene);
     let height = window.map(|(_, height)| height);
     let shown = screens.map(|screens| {
         let beside = window.filter(|_| live).and_then(|window| {

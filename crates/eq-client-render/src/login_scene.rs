@@ -47,6 +47,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 #[cfg(test)]
@@ -54,6 +55,8 @@ mod tests;
 
 /// How many frames the login screen draws before the scene is read.
 const FIRST_FRAMES: u8 = 10;
+/// The idle opening shows the painting at full brightness for at least a second.
+const MINIMUM_COVER: Duration = Duration::from_secs(1);
 /// The time for the loading art to clear after the scene can draw.
 pub(crate) const FADE_SECONDS: f32 = 0.5;
 /// The most frames the cover waits for the character's gear.
@@ -83,6 +86,11 @@ const ONE_HAND_SWING: u16 = 5;
 const BARE_HAND_SWING: u16 = 8;
 const STRUCK: u16 = 12;
 
+/// A centred painting on the idle login screen. The background beside an
+/// active login or a script never holds up the scene.
+#[derive(Component)]
+pub(crate) struct OpeningCover;
+
 /// Whether the live scene is what stands behind the login screens, and what
 /// it is made of.
 #[derive(Resource, Default)]
@@ -90,6 +98,8 @@ pub(crate) struct LoginScene {
     /// A login screen is up that the scene can stand behind ([`watch`]).
     wanted: bool,
     phase: Phase,
+    /// First real clock sample after the centred cover had a frame to draw.
+    covered_since: Option<Duration>,
     /// Seconds of the opening fade left once the live scene is visible.
     fade: f32,
     /// The scene could not be shown or kept up with, so this run doesn't
@@ -268,11 +278,23 @@ impl LoginScene {
         }
     }
 
+    /// The cover is drawn later in the frame. Finding it here means the
+    /// previous frame had it. Never charge startup or image decoding to it.
+    fn covered_long_enough(&mut self, centred: bool, now: Duration) -> bool {
+        if !centred {
+            self.covered_since = None;
+            return true;
+        }
+        let since = *self.covered_since.get_or_insert(now);
+        now.saturating_sub(since) >= MINIMUM_COVER
+    }
+
     /// Drops the scene and whatever was being read for it. Gives whether a
     /// scene was in place.
     fn strike(&mut self, phase: Phase) -> bool {
         let placed = self.stage().is_some();
         self.phase = phase;
+        self.covered_since = None;
         self.fade = 0.0;
         self.loading.clear();
         self.stop.store(true, Ordering::Relaxed);
@@ -615,7 +637,11 @@ pub(crate) fn run(
     (mut wanting, clock): (Wanting, Res<Time<Real>>),
     mut scene: Scene,
     ground: Option<Res<crate::Collision>>,
-    (dressed, programs): (Query<&AnimatedCharacter>, Option<Res<Programs>>),
+    (dressed, programs, cover): (
+        Query<&AnimatedCharacter>,
+        Option<Res<Programs>>,
+        Query<(), With<OpeningCover>>,
+    ),
 ) {
     let live = &mut *live;
     if !live.wanted {
@@ -627,6 +653,7 @@ pub(crate) fn run(
     if live.given_up {
         return;
     }
+    let can_fade = live.covered_long_enough(!cover.is_empty(), clock.elapsed());
     match &mut live.phase {
         Phase::Away => live.phase = Phase::Opening(0),
         Phase::Opening(frames) if *frames < FIRST_FRAMES => *frames += 1,
@@ -655,7 +682,7 @@ pub(crate) fn run(
                 .get(stage.hunter)
                 .is_ok_and(|hunter| hunter.dressed.is_some());
             let unbuilt = programs.map_or(0, |programs| programs.waiting());
-            if dressing.frame(dressed, unbuilt) {
+            if dressing.frame(dressed, unbuilt) && can_fade {
                 info!(
                     frames = dressing.frames,
                     unbuilt, "The login scene is ready to show"
