@@ -857,6 +857,26 @@ fn a_pending_read_opens_the_working_form_after_five_seconds_and_still_fades_in()
 }
 
 #[test]
+fn the_plain_login_form_also_appears_beside_a_slow_opening() {
+    let install = installation("pending-no-skin", &[]);
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    advance_login(&mut app, 10);
+    advance_login(&mut app, 10);
+    assert_eq!(count::<form::Root>(&mut app), 0);
+    // Even the first few frames can take a long time on a busy computer.
+    advance_login(&mut app, 6000);
+    assert_login_art(&mut app);
+    let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
+    assert_eq!(
+        roots.single(app.world()).unwrap().justify_content,
+        JustifyContent::FlexEnd
+    );
+    assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
 fn live_scene_off_shows_the_installed_picture_on_the_first_frame_and_every_return() {
     let install = pictured("login-off");
     let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
