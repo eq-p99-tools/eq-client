@@ -18,7 +18,14 @@ impl ExportFolder {
     }
 
     fn export(&self, name: &str) {
-        write(Some(&self.0.join("game")), Some(name), "unused", "dump\n");
+        write(
+            &mut ChatState::default(),
+            Some(&self.0.join("game")),
+            Some(name),
+            "unused",
+            "dump\n",
+            None,
+        );
     }
 }
 
@@ -126,11 +133,11 @@ fn the_files_end_their_lines_as_the_programs_text_mode_does() {
 fn a_relative_or_default_name_lands_in_the_game_folder() {
     let folder = Path::new("eq");
     assert_eq!(
-        destination(folder, None, "Name-Inventory.txt"),
+        destination(folder, None, "Name-Inventory.txt").unwrap(),
         folder.join("Name-Inventory.txt")
     );
     assert_eq!(
-        destination(folder, Some("mine.txt"), "Name-Inventory.txt"),
+        destination(folder, Some("mine.txt"), "Name-Inventory.txt").unwrap(),
         folder.join("mine.txt")
     );
 }
@@ -298,7 +305,7 @@ fn a_default_name_from_the_server_stays_one_file_in_the_game_folder() {
         "C:\\evil.txt",
         "..",
     ] {
-        let path = destination(folder, None, hostile);
+        let path = destination(folder, None, hostile).unwrap();
         assert_eq!(path, folder.join(bare_name(hostile)));
         assert_eq!(path.parent(), Some(folder), "{hostile}");
     }
@@ -308,13 +315,57 @@ fn a_default_name_from_the_server_stays_one_file_in_the_game_folder() {
         ("com1.txt", "_com1.txt"),
         ("NULs-20261209-010203.txt", "NULs-20261209-010203.txt"),
     ] {
-        assert_eq!(destination(folder, None, device), folder.join(name));
+        assert_eq!(
+            destination(folder, None, device).unwrap(),
+            folder.join(name)
+        );
     }
-    // A path the player typed goes as typed, as the program takes it.
-    assert_eq!(
-        destination(folder, Some("..\\mine.txt"), "x"),
-        folder.join("..\\mine.txt")
-    );
+}
+
+#[test]
+fn refused_paths_explain_the_limit_instead_of_announcing_a_guild_report() {
+    let root = ExportFolder::new("refusal");
+    let game = root.0.join("game");
+    std::fs::create_dir_all(game.join("reports")).unwrap();
+    for name in [
+        r"C:\list.txt",
+        "c:list",
+        r"\\server\list",
+        r"\list",
+        "/list",
+        r"..\mine.txt",
+        "reports/../../mine.txt",
+        "reports/c:list",
+        "file:stream",
+        "NUL.txt",
+        "reports",
+        "missing/list.txt",
+        "reports/..",
+        "reports/",
+        "./.. /outside",
+    ] {
+        let mut chat = ChatState::default();
+        write(
+            &mut chat,
+            Some(&game),
+            Some(name),
+            "fallback",
+            "sample",
+            Some(Said::own("written")),
+        );
+        assert_eq!(chat.history.revision(), 1, "{name}");
+        assert!(
+            chat.history
+                .line(1)
+                .unwrap()
+                .message
+                .text
+                .contains("EverQuest"),
+            "{name}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(&game).unwrap().count(), 1);
+    assert!(!root.0.join("mine.txt").exists());
 }
 
 #[test]

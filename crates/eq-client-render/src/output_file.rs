@@ -29,7 +29,7 @@
 use super::chat::{ChatState, Said};
 use crate::chat::commands::{Handled, Line};
 use bevy::prelude::*;
-use eq_client_assets::pack_paths::reserved;
+use eq_client_assets::pack_paths::{metadata, reserved};
 use eq_client_core::{
     file_names::bare_name,
     guild::GuildMember,
@@ -108,13 +108,33 @@ impl Asked {
     }
 }
 
-/// Where a file goes: the path typed, or the default name, either in the
-/// game's folder when relative.
-/// A path the player typed is used as typed, as the program does. A default
-/// name, built from names the server sends, is kept to one file in the
-/// game's folder ([`default_name`]).
-fn destination(folder: &Path, typed: Option<&str>, default: &str) -> PathBuf {
-    folder.join(typed.map_or_else(|| default_name(default), str::to_owned))
+/// The original accepts any path. Labelled departure `report-folder`:
+/// reports stay under the installation, with either spelling of a separator.
+fn destination(folder: &Path, typed: Option<&str>, default: &str) -> Result<PathBuf, &'static str> {
+    let Some(name) = typed else {
+        return Ok(folder.join(default_name(default)));
+    };
+    let relative = "Use a relative file name inside the EverQuest folder.";
+    if name.starts_with(['/', '\\']) || name.contains(':') {
+        return Err(relative);
+    }
+    let mut path = PathBuf::new();
+    let mut parts = name.split(['/', '\\']).peekable();
+    while let Some(part) = parts.next() {
+        match part {
+            "" | "." if parts.peek().is_some() => continue,
+            ".." if parts.peek().is_some() && path.pop() => continue,
+            "" | "." | ".." => return Err(relative),
+            _ if reserved(part) || part.ends_with(['.', ' ']) || bare_name(part) != part => {
+                return Err("Choose a valid file name in the EverQuest folder.");
+            }
+            _ => path.push(part),
+        }
+        if parts.peek().is_some() && !metadata(&folder.join(&path)).is_ok_and(|m| m.is_dir()) {
+            return Err("Use an existing subfolder of EverQuest without links.");
+        }
+    }
+    Ok(folder.join(path))
 }
 
 /// A default name as one bare file name ([`bare_name`]), with `_` before one
@@ -469,16 +489,21 @@ pub(super) fn answers(
             };
             let typed = typed.as_deref();
             let name = typed.map_or_else(default, str::to_owned);
-            // The program says where before it opens the file, whether or
-            // not the file is then written.
+            // Announce a guild report only when it was actually written.
             let fallback = GUILD_WRITTEN_WORDS.replace("%1", &name);
             let line = messages.map_or_else(
                 || Said::own(fallback.clone()),
                 |messages| messages.said_or(GUILD_WRITTEN, std::slice::from_ref(&name), &fallback),
             );
-            chat.history.push(super::chat::system_line(line));
             let text = guild_file(world, messages, guild_notes.as_deref(), &time_zone);
-            return write(settings.0.eq_directory.as_deref(), typed, &name, &text);
+            return write(
+                &mut chat,
+                settings.0.eq_directory.as_deref(),
+                typed,
+                &name,
+                &text,
+                Some(line),
+            );
         }
         Dump::Raid => {
             let text = world.raid().map_or_else(String::new, |raid| {
@@ -490,10 +515,12 @@ pub(super) fn answers(
             });
             let default = format!("RaidRoster-{}.txt", stamp(&time_zone));
             return write(
+                &mut chat,
                 settings.0.eq_directory.as_deref(),
                 typed.as_deref(),
                 &default,
                 &text,
+                None,
             );
         }
     };
@@ -502,23 +529,47 @@ pub(super) fn answers(
         _ => format!("{}-Spellbook.txt", player.name),
     };
     write(
+        &mut chat,
         settings.0.eq_directory.as_deref(),
         typed.as_deref(),
         &default,
         &text,
+        None,
     );
 }
 
-/// Writes a file's text where a `/outputfile` puts it: the path typed, or
-/// the default name, in the game's folder when relative.
-fn write(folder: Option<&Path>, typed: Option<&str>, default: &str, text: &str) {
+/// Replace only the directory entry. Writing through an existing handle
+/// could change a hard-linked file in another folder too.
+fn save(folder: &Path, typed: Option<&str>, default: &str, text: &str) -> Result<(), &'static str> {
+    let path = destination(folder, typed, default)?;
+    match metadata(&path) {
+        Ok(info) if info.is_file() => (),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        _ => return Err("Choose a regular file in the EverQuest folder, not a directory or link."),
+    }
+    eq_client_core::atomic_file::replace(&path, text_mode(text).as_bytes()).map_err(|error| {
+        warn!("Could not write {}: {error}", path.display());
+        "Could not write the report in the EverQuest folder."
+    })
+}
+
+fn write(
+    chat: &mut ChatState,
+    folder: Option<&Path>,
+    typed: Option<&str>,
+    default: &str,
+    text: &str,
+    success: Option<Said>,
+) {
     let Some(folder) = folder else {
         return;
     };
-    let path = destination(folder, typed, default);
-    // The program says nothing when the file can't be written.
-    if let Err(error) = std::fs::write(&path, text_mode(text)) {
-        warn!("Could not write {}: {error}", path.display());
+    let line = match save(folder, typed, default, text) {
+        Ok(()) => success,
+        Err(reason) => Some(Said::own(reason)),
+    };
+    if let Some(line) = line {
+        chat.history.push(super::chat::system_line(line));
     }
 }
 
