@@ -46,7 +46,7 @@ pub(super) enum Background {
 impl Background {
     pub(super) fn of(scene: Option<&crate::login_scene::LoginScene>) -> Self {
         match scene {
-            Some(scene) if scene.lake() => Self::Lake,
+            Some(scene) if scene.lake() || scene.opening() => Self::Lake,
             Some(scene) if scene.shown() => Self::Live,
             _ => Self::Skin,
         }

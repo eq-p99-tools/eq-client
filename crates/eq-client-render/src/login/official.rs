@@ -405,7 +405,9 @@ pub(crate) fn login_screen(
     let over = scene.shown() || scene.opening() || scene.lake();
     // The still lake belongs to both screens. Keep the same image handles
     // when the form gives way to the world list and on Escape back to login.
-    let place = if scene.lake() && up(&front, &online) {
+    let list = front.screen(&online) == Showing::Servers;
+    let keep_lake = scene.lake() || (list && (scene.opening() || scene.fading()));
+    let place = if keep_lake && up(&front, &online) {
         Some(OpeningCover::Lake)
     } else if login && (scene.opening() || scene.fading()) {
         Some(if backdrop.idle(&front) {

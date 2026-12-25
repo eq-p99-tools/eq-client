@@ -1888,11 +1888,12 @@ fn character_screen(name: &str, skin: bool) -> App {
             (
                 watch.before(crate::login_scene::watch),
                 (
-                    character_select::update,
-                    character_select::names,
                     super::super::quit,
+                    character_select::update,
                     crate::item_slots::frames,
                     crate::skinned::apply,
+                    character_select::present,
+                    character_select::names,
                 )
                     .chain()
                     .after(form::form)

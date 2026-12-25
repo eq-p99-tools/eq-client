@@ -456,12 +456,8 @@ pub(super) fn schedule(app: &mut App) {
                     navmesh_prebuild::run_batch(),
                 )
                     .chain(),
-                (
-                    character_select::update,
-                    character_select::names,
-                    login::quit,
-                )
-                    .chain(),
+                // A release on Quit changes the screen before we open its windows.
+                (login::quit, character_select::update).chain(),
             ),
             (chat::close_groups, windows::input).chain(),
             (
@@ -548,6 +544,8 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     chat::reconcile,
                     skinned::apply,
+                    character_select::present,
+                    character_select::names,
                     (chat::sync_tabs, chat::refresh).chain(),
                     map::ensure_window,
                     skinned::place_own,

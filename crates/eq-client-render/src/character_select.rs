@@ -43,36 +43,28 @@ pub(crate) struct SlotName {
     pub(crate) ink: Color,
 }
 
-/// Applies selection input, shows the skin's list while the character list
-/// is up, and rebuilds the cover and the client's own panel only when their
-/// state changes.
+/// Opens or closes the list and takes input before its frame is built.
 #[allow(clippy::too_many_arguments)]
 #[allow(
     clippy::too_many_lines,
-    reason = "one selection frame orders confirmation, selection input and panel refresh"
+    reason = "one selection frame orders confirmation and selection input"
 )]
 pub(super) fn update(
-    mut commands: Commands,
     mut online: ResMut<OnlineState>,
     mut editor: ResMut<crate::character_create::Editor>,
     mut asked: ResMut<crate::confirm::Asked>,
-    lines: Res<crate::notices::Lines>,
     outbox: ResMut<Outbox>,
     keys: crate::keys::Keys,
     navigation: Res<super::navigation::NavigationKeys>,
     buttons: crate::clicks::Clicks<Action>,
-    roots: Query<Entity, With<Root>>,
-    mut previous: Local<String>,
     mut ready_list: Local<Option<(u64, u64, u64)>>,
-    (mut shown, skinned, front, screen): (
+    (mut shown, skinned, front): (
         ResMut<super::windows::Shown>,
         Res<crate::skinned::Skinned>,
         Res<crate::login::FrontEnd>,
-        Res<crate::loading::Screen>,
     ),
-    (preview, messages, clock): (
+    (preview, clock): (
         Res<crate::select_preview::Preview>,
-        Res<crate::hud::messages::Messages>,
         crate::real_clock::RealClock,
     ),
     mut options: ResMut<crate::options::OptionsState>,
@@ -239,6 +231,27 @@ pub(super) fn update(
             }
         }
     }
+}
+
+/// The skin decides whether it can draw the list when it builds the frame.
+/// Use that decision even for the very first picture after a server reply.
+pub(super) fn present(
+    mut commands: Commands,
+    online: Res<OnlineState>,
+    (shown, skinned): (Res<super::windows::Shown>, Res<crate::skinned::Skinned>),
+    (screen, options): (
+        Res<crate::loading::Screen>,
+        Res<crate::options::OptionsState>,
+    ),
+    (preview, messages, lines): (
+        Res<crate::select_preview::Preview>,
+        Res<crate::hud::messages::Messages>,
+        Res<crate::notices::Lines>,
+    ),
+    roots: Query<Entity, With<Root>>,
+    mut previous: Local<String>,
+) {
+    let visible = shown.is_open(WindowId::CharacterSelect);
     let status = lines.status.text();
     let fallback_confirmation = !skinned.has(WindowId::Confirmation);
     let skinned = skinned.has(WindowId::CharacterSelect);
