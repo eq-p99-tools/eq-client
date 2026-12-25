@@ -158,7 +158,7 @@ mod tests {
             ("--desk_top-42--", "desktop-42"),
             ("abcdefghijklmnop.example", "abcdefghijklmno"),
             ("abcdefghijklmn-tail", "abcdefghijklmn"),
-            ("--a-b-Ã§-.local", "a-b"),
+            ("--a-b-ç-.local", "a-b"),
             ("localhost.localdomain", "EQCLIENT"),
             ("LoCaLhOsT", "EQCLIENT"),
             ("_-.example", "EQCLIENT"),
@@ -189,6 +189,7 @@ mod tests {
                 virtual_device: true,
                 ..card
             },
+            Adapter { index: 0, ..card },
             Adapter { status: 2, ..card },
             Adapter { kind: 131, ..card },
             Adapter { kind: 24, ..card },
@@ -213,6 +214,10 @@ mod tests {
         assert_eq!(with_loopback(Some(vec![])), Vec::<Ipv4Addr>::new());
         assert_eq!(
             with_loopback(Some(vec![Ipv4Addr::UNSPECIFIED])),
+            Vec::<Ipv4Addr>::new()
+        );
+        assert_eq!(
+            with_loopback(Some(vec![Ipv4Addr::LOCALHOST])),
             Vec::<Ipv4Addr>::new()
         );
         let wired = Ipv4Addr::new(192, 0, 2, 1);
