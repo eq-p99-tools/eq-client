@@ -178,7 +178,7 @@ pub(super) fn next(mut frame: Frame<'_, '_, '_>) {
                 // A journey goes on from whatever zone takes the player in.
                 script.journey.is_none().then_some(zone),
                 now + *timeout,
-                exit.is_none(),
+                exit.map(|(line, _)| line),
             ) {
                 Err(reason) => {
                     script.stop(&mut *keys, &mut *mouse, reason);

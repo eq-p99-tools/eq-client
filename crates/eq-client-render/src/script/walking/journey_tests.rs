@@ -279,18 +279,22 @@ fn run_frame(app: &mut App) {
     frame_at(app, u64::try_from(ms).unwrap() + 1);
 }
 
+fn line_offer(zone: &str) -> WorldEvent {
+    WorldEvent::ZoneTransfer(eq_client_core::ZoneOffer {
+        zone_id: number(zone),
+        instance_id: 0,
+        position: eq_client_core::WorldPosition::default(),
+        reason: 0,
+        to_bind: false,
+        solicited: false,
+    })
+}
+
 fn refused_at_the_line(source: &str, split: bool) {
     let mut app = at_the_zone_line(source);
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
-        [WorldEvent::ZoneTransfer(eq_client_core::ZoneOffer {
-            zone_id: number("gfaydark"),
-            instance_id: 0,
-            position: eq_client_core::WorldPosition::default(),
-            reason: 0,
-            to_bind: false,
-            solicited: false,
-        })],
+        [line_offer("gfaydark")],
     );
     if split {
         run_frame(&mut app);
@@ -331,4 +335,26 @@ fn a_trip_stops_on_a_refusal_instead_of_looking_for_another_route() {
     for split in [false, true] {
         refused_at_the_line("travel_to(\"butcher\", 600000)\n", split);
     }
+}
+
+#[test]
+fn an_old_refusal_or_one_for_another_line_does_not_stop_a_new_crossing() {
+    let mut app = journey("cross_zone(\"gfaydark\", 3, 2, 600000)\n", [8.0, 12.0]);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [line_offer("gfaydark"), refuse_transfer(1)],
+    );
+    until(&mut app, |app| crossing(app).is_some());
+    run_frame(&mut app);
+    assert!(crossing(&app).is_some());
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [line_offer("butcher"), refuse_transfer(1)],
+    );
+    run_frame(&mut app);
+    assert!(crossing(&app).is_some());
+    assert_eq!(
+        app.world().resource::<Script>().status().phase(),
+        Phase::Running
+    );
 }

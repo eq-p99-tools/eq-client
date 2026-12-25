@@ -1,0 +1,5 @@
+---
+fixes:
+  - >
+    When the server turns you back at a zone line, `cross_zone` and
+    `travel_to` now stop and show the server's reason.
