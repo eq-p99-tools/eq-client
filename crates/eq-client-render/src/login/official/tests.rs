@@ -1575,3 +1575,68 @@ fn a_close_during_login_or_entry_shows_the_worker_reason_without_reconnecting() 
         }
     }
 }
+
+#[test]
+fn wrapped_notices_stay_above_the_bottom_edge_without_overprinting() {
+    let install = pictured("lake-notices");
+    let skin = install.join("uifiles/default");
+    let pieces = skin.join("EQLSUI_Pieces.xml");
+    let login = skin.join(LOGIN.0);
+    let words = "Sample notice from the login skin containing enough words to wrap twice";
+    let second = format!(
+        r#"<Label item="Second"><Location><X>25</X><Y>420</Y></Location>
+        <Size><CX>200</CX><CY>32</CY></Size><Text>Second {words}</Text></Label></XML>"#,
+    );
+    let labels = std::fs::read_to_string(&pieces)
+        .unwrap()
+        .replace("Skin trademark words", &format!("First {words}"))
+        .replace("</XML>", &second);
+    std::fs::write(pieces, labels).unwrap();
+    let screen = std::fs::read_to_string(&login).unwrap().replace(
+        "<Pieces>Mark</Pieces>",
+        "<Pieces>Mark</Pieces><Pieces>Second</Pieces>",
+    );
+    std::fs::write(login, screen).unwrap();
+
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    let size = UVec2::new(640, 480);
+    crate::testing::label_layout(&mut app, 1.0, size);
+    turn_off_scene(&mut app);
+    with_live_scene(&mut app);
+    app.update();
+    offer_cache(&mut app);
+    cache_place(&mut app, 640.0, 480.0);
+    app.update();
+    let mut notices = app.world_mut().query::<(
+        &Text,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &bevy::text::TextLayoutInfo,
+    )>();
+    let mut boxes: Vec<_> = notices
+        .iter(app.world())
+        .filter(|(text, ..)| text.0.ends_with(words))
+        .map(|(_, node, transform, layout)| {
+            let rect = crate::windows::logical_rect(node, transform);
+            assert!(layout.size.y > 20.0 && !layout.glyphs.is_empty());
+            assert!(
+                rect.height() + 1.0 >= layout.size.y,
+                "{rect:?} for {:?}",
+                layout.size
+            );
+            rect
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+    assert_eq!(boxes.len(), 2);
+    assert!(
+        boxes[0].max.y <= boxes[1].min.y && boxes[1].max.y <= 480.0,
+        "{boxes:?}"
+    );
+    assert!(
+        boxes
+            .iter()
+            .all(|rect| rect.min.y >= 0.0 && rect.max.x < 131.0)
+    );
+    std::fs::remove_dir_all(&install).unwrap();
+}

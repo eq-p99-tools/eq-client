@@ -594,6 +594,79 @@ fn assemble(
 pub(crate) mod testing {
     use super::*;
 
+    /// CPU text shaping and layout with a fixed camera target.
+    pub(crate) fn label_layout(app: &mut App, scale: f32, physical_size: UVec2) {
+        use bevy::{
+            app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
+            asset::AssetPlugin,
+            camera::{ComputedCameraValues, RenderTargetInfo},
+            image::ImagePlugin,
+            text::TextPlugin,
+            ui::{
+                ui_layout_system,
+                ui_surface::UiSurface,
+                update::{propagate_ui_target_cameras, update_clipping_system},
+                widget::{measure_text_system, text_system},
+            },
+        };
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ImagePlugin::default(),
+            TextPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+        ))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+            PostUpdate,
+        ))
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
+            PostUpdate,
+        ))
+        .init_resource::<UiSurface>()
+        .init_resource::<bevy::text::RemSize>()
+        .insert_resource(UiScale(scale))
+        .add_systems(
+            PostUpdate,
+            (
+                propagate_ui_target_cameras,
+                measure_text_system,
+                ui_layout_system,
+                text_system,
+                update_clipping_system,
+            )
+                .chain()
+                .after(bevy::text::load_font_assets_into_font_collection)
+                .after(bevy::text::detect_text_needs_rerender),
+        )
+        .configure_sets(
+            PostUpdate,
+            PropagateSet::<ComputedUiTargetCamera>::default()
+                .after(propagate_ui_target_cameras)
+                .before(measure_text_system),
+        )
+        .configure_sets(
+            PostUpdate,
+            PropagateSet::<ComputedUiRenderTargetInfo>::default()
+                .after(propagate_ui_target_cameras)
+                .before(measure_text_system),
+        );
+        app.world_mut().spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size,
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+        ));
+    }
+
     /// An adapter-backed probe without a visible window, input or audio output.
     pub(crate) fn hidden_graphics_probe(title: &str, resolution: (u32, u32)) -> App {
         let mut app = App::new();
