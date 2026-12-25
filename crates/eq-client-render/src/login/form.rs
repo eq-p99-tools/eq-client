@@ -88,7 +88,9 @@ pub(crate) fn form(
                 front.end(None, &mut link);
             }
         } else {
-            let connected = match take(&mut front, &pressed, &typing, &keys.input, &logical) {
+            let connected = match take(&mut front, &pressed, &typing, &keys.input, &logical, || {
+                None
+            }) {
                 Asked::Nothing => Connected::No,
                 Asked::Connect => front.connect(&mut online, &mut link),
                 Asked::QuickConnect => front.quick_connect(&mut online, &mut link),
@@ -153,6 +155,7 @@ fn take(
     typing: &[&KeyboardInput],
     input: &ButtonInput<KeyCode>,
     logical: &ButtonInput<Key>,
+    _paste: impl FnMut() -> Option<String>,
 ) -> Asked {
     let mut asked = if front.request.take() == Some(Request::Connect) {
         Asked::Connect
@@ -553,6 +556,117 @@ mod tests {
         key(&mut app, KeyCode::ShiftLeft, Key::Shift, true, None);
         type_text(&mut app, "A ");
         assert_eq!(app.world().resource::<FrontEnd>().password.as_str(), "@A ");
+    }
+
+    fn event(code: KeyCode, logical_key: Key, down: bool) -> KeyboardInput {
+        use bevy::input::ButtonState;
+        KeyboardInput {
+            key_code: code,
+            logical_key,
+            state: if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        }
+    }
+
+    fn paste_keys() -> [KeyboardInput; 4] {
+        [
+            event(KeyCode::ControlLeft, Key::Control, true),
+            event(KeyCode::KeyV, Key::Character("v".into()), true),
+            event(KeyCode::KeyV, Key::Character("v".into()), false),
+            event(KeyCode::ControlLeft, Key::Control, false),
+        ]
+    }
+
+    #[test]
+    fn a_fast_paste_in_each_box_keeps_the_password_hidden_until_connect() {
+        let (mut app, heard) = app(vec![server("Example", "")]);
+        app.update();
+        let mut batch = paste_keys().to_vec();
+        batch.push(event(KeyCode::Tab, Key::Tab, true));
+        batch.extend(paste_keys());
+        let mut input = ButtonInput::default();
+        input.press(KeyCode::Tab);
+        let mut clipboard = ["example\r\nignored", " zqx\t界 \nunused"].into_iter();
+        let asked = take(
+            &mut app.world_mut().resource_mut::<FrontEnd>(),
+            &[],
+            &batch.iter().collect::<Vec<_>>(),
+            &input,
+            &ButtonInput::default(),
+            || clipboard.next().map(String::from),
+        );
+        assert_eq!(asked, Asked::Nothing);
+        app.update();
+        let front = app.world().resource::<FrontEnd>();
+        assert_eq!(front.account, "example");
+        assert_eq!(front.password.as_str(), " zqx界 ");
+        assert!(!front.running());
+        let mut texts = app.world_mut().query::<&Text>();
+        assert!(texts.iter(app.world()).any(|text| text.0 == "******_"));
+        assert!(!texts.iter(app.world()).any(|text| text.0.contains("zqx")));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<FrontEnd>().password.is_empty());
+        assert_eq!(
+            heard.lock().unwrap().connects,
+            [(0, "example".into(), " zqx界 ".into())]
+        );
+    }
+
+    #[test]
+    fn pasting_before_tab_never_moves_the_password_into_the_account() {
+        let (mut app, _) = app(vec![server("Example", "saved")]);
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        front.password.push_str("ab");
+        let mut batch = paste_keys().to_vec();
+        batch.push(event(KeyCode::Tab, Key::Tab, true));
+        let mut input = ButtonInput::default();
+        input.press(KeyCode::Tab);
+        take(
+            &mut front,
+            &[],
+            &batch.iter().collect::<Vec<_>>(),
+            &input,
+            &ButtonInput::default(),
+            || Some("界".repeat(80)),
+        );
+        assert_eq!(front.account, "saved");
+        assert_eq!(front.field, Field::Account);
+        assert_eq!(front.password.as_str(), format!("ab{}", "界".repeat(62)));
+    }
+
+    #[test]
+    fn paste_reads_once_per_press_only_while_a_box_is_selected() {
+        let (mut app, _) = app(vec![server("Example", "")]);
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        let mut batch = paste_keys().to_vec();
+        let mut repeat = batch[1].clone();
+        repeat.repeat = true;
+        batch.insert(2, repeat);
+        let events = batch.iter().collect::<Vec<_>>();
+        let mut reads = 0;
+        for field in [Field::None, Field::Account] {
+            front.field = field;
+            take(
+                &mut front,
+                &[],
+                &events,
+                &ButtonInput::default(),
+                &ButtonInput::default(),
+                || {
+                    reads += 1;
+                    None
+                },
+            );
+            assert_eq!(reads, usize::from(field == Field::Account));
+        }
+        assert!(front.account.is_empty());
+        assert!(front.password.is_empty());
     }
 
     #[test]
