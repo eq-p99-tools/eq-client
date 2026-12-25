@@ -1129,6 +1129,10 @@ fn lake_through_server_list(install: PathBuf, skin: bool, failure: bool) {
     }
     with_live_scene(&mut app);
     app.add_systems(
+        PreUpdate,
+        crate::escape_route::route.after(crate::clicks::track),
+    );
+    app.add_systems(
         Update,
         (
             watch.before(crate::login_scene::watch),
