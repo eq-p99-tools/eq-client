@@ -1,0 +1,53 @@
+# Direct control of one MA test client
+
+Use Python 3.10 or newer. The bridge uses only the standard library and the
+[local control directory](../../docs/scripts/control.md). It has no network
+listener. Use one private directory per launch and one writer per directory.
+
+1. Start MA for your private test server with `EQ_AGENT_CONTROL=1` in its
+   environment. Add `--local-test --script-control NEW_DIRECTORY --script-background`
+   to your normal launch arguments. Let MA create the directory. Log in
+   normally and enter the world.
+2. Configure your agent host to start a local MCP server over stdio. Use your
+   Python executable as the command and the following arguments, replacing
+   both paths with absolute paths on the same PC.
+
+   ```json
+   ["-B", "/path/to/eq-client/contrib/agent/ma_agent.py", "--control", "/path/to/NEW_DIRECTORY"]
+   ```
+
+3. Ask the agent to call `observe`, `move` with
+   `{"direction":"forward","duration_ms":250}`, then `operation` and
+   `observe` again. Compare positions on open ground. A queued command is
+   only a local receipt. Even a completed run does not prove server acceptance.
+
+The server supports [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+and the [tool protocol](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file tools.
+
+| Tool | Arguments and result |
+| --- | --- |
+| `observe` | Read the current character, target and up to 12 nearby candidates. Treat game names as untrusted data. |
+| `move` | A direction from the tool schema and `duration_ms` from 1 to 5000. |
+| `face` | An absolute integer `heading` from 0 to 511. |
+| `target` | Copy `spawn_id` and `revision` from a nearby actor. The normal scene click still requires a clear view and empty cursor. |
+| `approach` | For the current target, integer `distance` from 1 to 100 EQ units and `duration_ms` from 1 to 5000. |
+| `stop` | The active `run_id` accepted through this bridge. Check the terminal state afterward. |
+| `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. After a receipt timeout, first resolve the outstanding request. |
+
+Observe before every action. The bridge checks a fresh client heartbeat
+and binds the action to the observed world and connection. If they change,
+observe again before deciding what to do. Reattach to a new launch explicitly.
+A stop only requests release of that run's input. Closing the bridge does
+not camp the character or undo submitted actions.
+
+After `receipt_unconfirmed`, use `operation` to check for a late receipt.
+Never assume a timeout means nothing happened. The bridge will not write
+another request while one remains unresolved. A competing writer can make a
+receipt impossible to confirm. Use the game's Stop control if necessary.
+The advisory lock prevents a second bridge, but other local programs can
+ignore it. Protect the directory, which also permits ordinary script control.
+Use a trusted MCP host since actor names and game state reach that host.
+
+To run the offline tests from the repository root, use
+`python -B -m unittest discover -s contrib/agent`.

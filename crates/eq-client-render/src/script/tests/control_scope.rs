@@ -580,6 +580,152 @@ fn enter(online: &mut OnlineState, id: u64, zone: &str) {
     );
 }
 
+fn direct(action: Value) -> Value {
+    json!({"op":"act","expected_world":{"admission_id":7,"zone":"samplezone"},
+        "observed_revision":3,"action":action})
+}
+
+fn forward() -> Value {
+    direct(json!({"kind":"move","direction":"forward","duration_ms":5000}))
+}
+
+fn observe_agent(app: &mut App) -> Instant {
+    let now = app.world().resource::<Time<Real>>().startup();
+    app.insert_resource(crate::real_clock::TestNow(now));
+    let mut view = agent::Observations::default();
+    view.record(app.world().resource::<OnlineState>(), 3, now);
+    let mut bridge = app.world_mut().resource_mut::<Bridge>();
+    bridge.agent = Some(view);
+    let snapshot: Value = serde_json::from_slice(&bridge.snapshot()).unwrap();
+    assert_eq!(snapshot["agent"]["version"], 1);
+    now
+}
+
+#[test]
+fn direct_movement_uses_the_normal_input_owner_and_scoped_stop() {
+    let mut app = admitted();
+    assert_eq!(request(&mut app, 1, forward()).code, "agent_disabled");
+    observe_agent(&mut app);
+    let first = request(&mut app, 2, forward());
+    assert_eq!(first.run_id, Some(1));
+    assert_eq!(first.code, "start_queued");
+    assert_eq!(
+        app.world().resource::<Script>().acts(),
+        [crate::keys::Act::Forward]
+    );
+    assert_eq!(request(&mut app, 2, forward()), first);
+    assert_eq!(request(&mut app, 3, forward()).code, "busy");
+    let status: Value =
+        serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+    assert_eq!(status["run"]["origin"], "agent");
+    let stop = request(&mut app, 4, json!({"op":"stop","run_id":1}));
+    assert_eq!(stop.outcome, "stop_requested");
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Stopped);
+    assert!(!app.world().contains_resource::<Script>());
+}
+
+#[test]
+fn direct_input_rejects_an_old_observation_or_replaced_session() {
+    let mut app = admitted();
+    let now = observe_agent(&mut app);
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = false;
+    assert_eq!(request(&mut app, 1, forward()).code, "agent_disabled");
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = true;
+    let mut other = forward();
+    other["expected_world"]["zone"] = json!("other");
+    assert_eq!(request(&mut app, 2, other).code, "world_changed");
+    let mut stale = forward();
+    stale["observed_revision"] = json!(1);
+    assert_eq!(request(&mut app, 3, stale).code, "observation_expired");
+    app.insert_resource(crate::real_clock::TestNow(
+        now + Duration::from_millis(2001),
+    ));
+    assert_eq!(request(&mut app, 4, forward()).code, "observation_expired");
+    app.world_mut()
+        .resource_mut::<OnlineState>()
+        .connection_revision += 1;
+    assert_eq!(request(&mut app, 5, forward()).code, "world_changed");
+    assert!(!app.world().contains_resource::<Script>());
+}
+
+#[test]
+fn direct_movement_stops_on_a_new_connection_or_an_expired_controller() {
+    for reconnect in [false, true] {
+        let mut app = admitted();
+        let now = observe_agent(&mut app);
+        app.insert_resource(crate::real_clock::TestNow(now + Duration::from_secs(2)));
+        assert_eq!(request(&mut app, 1, forward()).code, "start_queued");
+        if reconnect {
+            app.world_mut()
+                .resource_mut::<OnlineState>()
+                .connection_revision += 1;
+        } else {
+            app.insert_resource(crate::real_clock::TestNow(now + Duration::from_secs(9)));
+        }
+        frame(&mut app, 1);
+        assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+        assert!(!app.world().contains_resource::<Script>());
+    }
+}
+
+#[test]
+fn direct_targeting_never_stores_an_item_or_clicks_through_an_unknown_cursor() {
+    use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
+    let mut app = admitted();
+    observe_agent(&mut app);
+    app.world_mut().resource_mut::<Bridge>().store_cursor_items = true;
+    let target = direct(json!({"kind":"target","spawn_id":8,"revision":1}));
+    assert_eq!(
+        request(&mut app, 1, target.clone()).code,
+        "cursor_inventory_unknown"
+    );
+    let mut item = crate::preview::items().remove(0);
+    item.slot = InventorySlot::CURSOR;
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    session::empty_carried_coins(&mut online);
+    session::inventory(&mut online, InventoryUpdate::Snapshot(vec![item]));
+    assert_eq!(request(&mut app, 2, target).code, "cursor_item");
+    assert!(!app.world().contains_resource::<Script>());
+    let approach = direct(
+        json!({"kind":"approach","spawn_id":8,"revision":1,"distance":5,"duration_ms":1000}),
+    );
+    assert_eq!(request(&mut app, 3, approach).code, "start_queued");
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+    assert!(!app.world().contains_resource::<Script>());
+}
+
+#[test]
+fn direct_movement_is_withdrawn_at_death_and_cannot_restart() {
+    let mut app = admitted();
+    observe_agent(&mut app);
+    assert_eq!(request(&mut app, 1, forward()).code, "start_queued");
+    assert!(app.world().contains_resource::<Script>());
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    session::news(
+        &mut online,
+        [WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 9,
+            killer_id: 0,
+            corpse_id: 9,
+            bind_zone_id: 0,
+            corpse_name: None,
+        })],
+    );
+    assert!(!online.in_world());
+    frame(&mut app, 1);
+    assert!(!app.world().contains_resource::<Script>());
+    assert_eq!(
+        request(&mut app, 2, forward()).code,
+        "character_unavailable"
+    );
+}
+
 fn scoped(app: &mut App, source: &str) -> Receipt {
     request(
         app,

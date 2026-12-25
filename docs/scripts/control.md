@@ -27,6 +27,45 @@ an error, a session ending or the runtime limit. It does not resume or retry a
 failed scenario automatically. Every run uses the same parser, input ownership,
 local-only commands and limits as the workbench.
 
+## Direct control for a private test server
+
+For one action at a time, set `EQ_AGENT_CONTROL=1` and start a local EQEmu
+or TAKP test session with `--local-test --script-control NEW_DIRECTORY`.
+Log in normally. The [MCP bridge](../../contrib/agent/README.md) lets an
+agent observe, move, face, target, approach, check progress and stop its run.
+It runs locally over stdio. Use a trusted host and protect this directory
+as you would any script inbox. Direct control is off by default.
+
+To implement another controller, read `status.json` after entering the world.
+When available, `agent` contains a version, connection revision, player
+position and heading, health percentage when known, the usable target and
+up to twelve nearby actors. Coordinates are native EQ units. Nearby actors
+may be off screen or behind walls. Copy the status `instance`, `world`
+and top-level `revision` into the next request as shown below.
+
+```json
+{
+  "version": 1, "instance": "1234-5678", "id": 1, "op": "act",
+  "expected_world": {"admission_id": 7, "zone": "qeynos"},
+  "observed_revision": 23,
+  "action": {"kind": "move", "direction": "forward", "duration_ms": 250}
+}
+```
+
+Use `forward`, `back`, `strafe_left`, `strafe_right`, `turn_left` or
+`turn_right` for movement. A `face` takes an integer `heading` from 0 to 511.
+A `target` takes a nearby actor's `spawn_id` and `revision` and attempts
+a normal scene click. It requires an empty cursor and never puts items away.
+An `approach` takes the current target's same two fields, an integer
+`distance` from 1 to 100 and a `duration_ms` limit. Both durations must be
+between 1 and 5000 milliseconds.
+
+An observation expires after two seconds or when its connection or world
+changes. Runs use the ordinary input and Stop rules. Each action has a
+seven-second deadline including time spent waiting for input. A queued
+receipt only means MA accepted the request. Check the run result and
+observe the world again before deciding what to do next.
+
 ## Submit a request
 
 Read `status.json` and copy its `instance` into a request. Write a temporary file

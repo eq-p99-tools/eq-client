@@ -73,6 +73,16 @@ pub enum AppendError {
 }
 
 impl Program {
+    /// Direct control has one validated instruction and no source document.
+    pub(crate) fn single(step: Step) -> Self {
+        Self {
+            source: Arc::default(),
+            instructions: vec![Instruction { line: 1, step }],
+            code: None,
+            statements: 1,
+        }
+    }
+
     /// Validates source using the same language as command-line scripts.
     /// Screenshot paths are relative to `base`, normally the source file's folder.
     ///

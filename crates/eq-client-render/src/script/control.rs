@@ -1,4 +1,6 @@
 //! Opt-in local control of the existing executor. No gameplay is implemented here.
+pub(super) mod agent;
+mod observe;
 mod runbook;
 
 use std::{
@@ -204,6 +206,7 @@ pub(crate) struct Bridge {
     #[cfg(test)]
     shutdown_done: Option<std::sync::mpsc::Sender<()>>,
     next_poll: Duration,
+    agent: Option<agent::Observations>,
     revision: u64,
     next_run: u64,
     processed: Option<(Envelope, Receipt)>,
@@ -258,6 +261,7 @@ impl Bridge {
             #[cfg(test)]
             shutdown_done: None,
             next_poll: Duration::ZERO,
+            agent: None,
             revision: 0,
             next_run: 0,
             processed: None,
@@ -430,6 +434,7 @@ impl Bridge {
             "run":self.current.as_ref().map(|run| run.snapshot.json()),
             "admission_id":self.admission_id,"control_health":self.channel_health(),
             "world":world_json(self.world.as_ref()),
+            "agent":self.agent.as_ref().map(|view| &view.latest),
             "cursor_setup":{
                 "state":self.cursor.blocked.unwrap_or("empty"),
                 "queued":self.cursor.queued,
@@ -450,6 +455,7 @@ impl Drop for Bridge {
             return;
         }
         self.closed = true;
+        self.agent = None;
         self.admission_id = None;
         self.world = None;
         self.export.poll();
@@ -509,6 +515,10 @@ pub(crate) fn install(app: &mut App) -> std::io::Result<Option<std::sync::mpsc::
     );
     let (published, receipt) = std::sync::mpsc::sync_channel(1);
     let mut bridge = Bridge::new(root, instance);
+    let settings = &app.world().resource::<crate::ViewerSettings>().0;
+    if settings.local_session && std::env::var_os("EQ_AGENT_CONTROL").is_some_and(|v| v == "1") {
+        bridge.agent = Some(agent::Observations::default());
+    }
     let flag = std::env::var_os("EQ_TEST_EMPTY_CURSOR");
     bridge.store_cursor_items = flag.as_deref().is_some_and(|v| v == "store");
     bridge.require_empty_cursor =
@@ -592,15 +602,12 @@ fn receive(
         .require_empty_cursor
         .unwrap_or(bridge.require_empty_cursor);
     let receipt = match &request.operation {
-        Operation::Start(_) if script.is_some() => Receipt::rejected(request.id, "busy"),
-        Operation::Start(source) => start_request(
+        Operation::Start(_) | Operation::Act(_) if script.is_some() => {
+            Receipt::rejected(request.id, "busy")
+        }
+        Operation::Start(_) | Operation::Act(_) => start_request(
             &mut bridge,
-            (
-                request.id,
-                source,
-                request.expected_world.as_ref(),
-                require_empty,
-            ),
+            (&request, require_empty, real.now()),
             (&settings.0, &online),
             &mut commands,
             focus.as_deref_mut(),
@@ -643,19 +650,31 @@ fn receive(
 
 fn start_request(
     bridge: &mut Bridge,
-    (request_id, source, expected_world, require_empty): (
-        u64,
-        &str,
-        Option<&super::ExpectedWorld>,
-        bool,
-    ),
+    (request, require_empty, now): (&Envelope, bool, Instant),
     (settings, online): (&crate::ViewerConfig, &crate::online::OnlineState),
     commands: &mut Commands,
     focus: Option<&mut InputFocus>,
 ) -> Receipt {
+    let request_id = request.id;
+    let expected_world = request.expected_world.as_ref();
+    let direct = if let Operation::Act(action) = &request.operation {
+        let Some(view) = bridge.agent.as_ref().filter(|_| settings.local_session) else {
+            return Receipt::rejected(request_id, "agent_disabled");
+        };
+        match view.authorize(action, expected_world, online, now) {
+            Ok(guard) => Some(guard),
+            Err(reason) => return Receipt::rejected(request_id, reason),
+        }
+    } else {
+        None
+    };
+    let require_empty = require_empty || direct.as_ref().is_some_and(|guard| guard.empty_cursor);
     let mut storage = None;
     if require_empty && let Some(reason) = bridge.cursor.blocked {
-        if !bridge.store_cursor_items || !matches!(reason, "cursor_item" | "cursor_queued") {
+        if direct.is_some()
+            || !bridge.store_cursor_items
+            || !matches!(reason, "cursor_item" | "cursor_queued")
+        {
             return Receipt::rejected(request_id, reason);
         }
         let Some(admission) = bridge.admission_id else {
@@ -663,7 +682,12 @@ fn start_request(
         };
         storage = Some(super::cursor_storage::Storage::new(admission, online));
     }
-    let program = match prepare(source, &bridge.root) {
+    let (compiled, origin) = match &request.operation {
+        Operation::Start(source) => (prepare(source, &bridge.root), "control"),
+        Operation::Act(action) => (Ok(action.program()), "agent"),
+        _ => return Receipt::rejected(request_id, "invalid_operation"),
+    };
+    let program = match compiled {
         Ok(program) => program,
         Err(error) => {
             let mut receipt = Receipt::rejected(request_id, "invalid_program");
@@ -681,11 +705,12 @@ fn start_request(
         return receipt;
     }
     script.cursor_storage = storage;
+    script.direct = direct;
     script.progress.expected_world = expected_world.cloned();
     if require_empty {
         script.cursor_start = bridge.admission_id;
     }
-    let Some(id) = bridge.bind(script.status(), "control") else {
+    let Some(id) = bridge.bind(script.status(), origin) else {
         return Receipt::rejected(request_id, "run_ids_exhausted");
     };
     commands.insert_resource(script.status().clone());
@@ -732,6 +757,7 @@ fn prepare(source: &str, base: &std::path::Path) -> Result<Program, super::Parse
 
 fn publish(
     time: Res<Time<Real>>,
+    real: crate::real_clock::RealClock,
     script: Option<Res<Script>>,
     status: Res<RunStatus>,
     online: Res<crate::online::OnlineState>,
@@ -745,8 +771,15 @@ fn publish(
     if bridge.job.pending(Some(0)) || time.elapsed() < bridge.next_poll {
         return;
     }
-    bridge.next_poll = time.elapsed() + POLL;
     bridge.revision = bridge.revision.saturating_add(1);
+    let revision = bridge.revision;
+    let interval = if let Some(view) = &mut bridge.agent {
+        view.record(&online, revision, real.now());
+        agent::POLL
+    } else {
+        POLL
+    };
+    bridge.next_poll = time.elapsed() + interval;
     let bytes = bridge.snapshot();
     let writer = bridge.writer.clone();
     bridge.job.start(0, move || writer.exchange(&bytes));
