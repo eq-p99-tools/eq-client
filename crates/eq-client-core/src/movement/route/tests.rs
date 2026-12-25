@@ -1943,6 +1943,52 @@ fn planned(goal: Vec3, waypoints: &[(Vec3, Option<Passage>)]) -> Route {
 }
 
 #[test]
+fn a_short_stride_can_finish_a_walk_after_its_last_waypoint_is_passed() {
+    let world = open_field();
+    let goal = Vec3::ZERO;
+    let feet = Vec3::Z * 1.25;
+    let mut route = planned(goal, &[(goal, None)]);
+    assert_eq!(
+        route.next(&world, feet, goal, 4096, Duration::ZERO),
+        RouteStep::Toward(goal)
+    );
+    // Just outside the requested range of one, even though the waypoint
+    // is close enough for steering to have moved on from it.
+    assert_eq!(route.waypoints_reached(), 1);
+    assert!(route.can_advance_facing(&world, feet, goal, std::f32::consts::PI));
+    let end = route.stride_end(&world, feet, goal, Some(3.5));
+    assert_eq!(end, Some(goal));
+    assert_eq!(
+        route.next(&world, end.unwrap(), goal, 4096, Duration::from_millis(100)),
+        RouteStep::Arrived
+    );
+}
+
+#[test]
+fn crossing_a_small_goal_between_samples_still_needs_a_step_back_into_range() {
+    let world = open_field();
+    let goal = Vec3::ZERO;
+    let mut route = planned(goal, &[(goal, None)]);
+    for (time, feet) in [(0, Vec3::Z * 5.0), (100, Vec3::NEG_Z * 2.25)] {
+        assert_eq!(
+            route.next(&world, feet, goal, 4096, Duration::from_millis(time)),
+            RouteStep::Toward(goal)
+        );
+    }
+    let feet = Vec3::NEG_Z * 2.25;
+    assert_eq!(route.waypoints_reached(), 1);
+    assert_eq!(route.stride_end(&world, feet, goal, Some(3.5)), Some(goal));
+    // Zone lines are reached by entering them, not by stopping at their centre.
+    let mut exit = planned(goal, &[(goal, None)]).with_walk_to_goal();
+    let close = Vec3::Z * 1.25;
+    assert_eq!(
+        exit.next(&world, close, goal, 4096, Duration::ZERO),
+        RouteStep::Toward(goal)
+    );
+    assert_eq!(exit.stride_end(&world, close, goal, Some(3.5)), None);
+}
+
+#[test]
 fn a_stride_ends_at_the_corner_a_walker_turns_at() {
     let world = open_field();
     let (corner, goal) = (Vec3::X * 3.0, Vec3::new(3.0, 0.0, 20.0));
