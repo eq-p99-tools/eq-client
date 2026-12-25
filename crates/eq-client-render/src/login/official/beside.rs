@@ -379,8 +379,8 @@ fn other_words<'a>(
         }
         return;
     };
-    // Give text measurement the final wrap width. With only a stretched
-    // column, layout can reserve one line for a notice that draws several.
+    // Bevy uses a minimum height as the measured height of auto-sized
+    // text. Leave it unset so every wrapped line contributes to the column.
     let width = px((cache.x - 2.0 * CORNER).max(0.0));
     window
         .spawn(Node {
@@ -389,6 +389,7 @@ fn other_words<'a>(
             bottom: px(CORNER),
             width,
             flex_direction: FlexDirection::Column,
+            row_gap: px(2.0),
             ..default()
         })
         .with_children(|column| {
@@ -398,7 +399,6 @@ fn other_words<'a>(
                     theme::text(words, skinned::font(label.font), ink),
                     Node {
                         width,
-                        min_height: px(LINE),
                         flex_shrink: 0.0,
                         ..default()
                     },
