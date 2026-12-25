@@ -47,6 +47,9 @@ password, and press Connect or Enter. Tab moves between fields. Choose a world
 from the login server's list, then a character and Enter World. Up/Down and Enter
 also navigate the lists. No preconfigured character name is required.
 
+Keyboard shortcuts such as **Ctrl+B** do not type letters into the account or
+password box. You can still type characters with **Shift** or **AltGr**.
+
 The **Marginal Advantage** painting stays on the idle login screen for at least
 one second before fading into the live scene. You can start typing during
 loading. After five seconds the login form appears beside the painting, even

@@ -60,6 +60,7 @@ pub(crate) fn form(
     (mut front, mut online, mut link): (ResMut<FrontEnd>, ResMut<OnlineState>, Link),
     keys: crate::keys::Keys,
     mut typed: MessageReader<KeyboardInput>,
+    logical: Res<ButtonInput<Key>>,
     buttons: crate::clicks::Clicks<Action>,
     (roots, backdrop): (Query<Entity, With<Root>>, super::Backdrop),
     tools: Tools,
@@ -68,7 +69,7 @@ pub(crate) fn form(
 ) {
     let visible = front.has_login() && front.screen(&online) == Screen::Login;
     let official = backdrop.official();
-    let typing: Vec<_> = typed.read().filter(|key| key.state.is_pressed()).collect();
+    let typing: Vec<_> = typed.read().collect();
     let skip_input = front.skip_form_input;
     if skip_input {
         front.skip_form_input = false;
@@ -87,7 +88,7 @@ pub(crate) fn form(
                 front.end(None, &mut link);
             }
         } else {
-            let connected = match take(&mut front, &pressed, &typing, &keys.input) {
+            let connected = match take(&mut front, &pressed, &typing, &keys.input, &logical) {
                 Asked::Nothing => Connected::No,
                 Asked::Connect => front.connect(&mut online, &mut link),
                 Asked::QuickConnect => front.quick_connect(&mut online, &mut link),
@@ -151,6 +152,7 @@ fn take(
     pressed: &[Action],
     typing: &[&KeyboardInput],
     input: &ButtonInput<KeyCode>,
+    logical: &ButtonInput<Key>,
 ) -> Asked {
     let mut asked = if front.request.take() == Some(Request::Connect) {
         Asked::Connect
@@ -192,7 +194,12 @@ fn take(
     {
         asked = Asked::Connect;
     }
-    for key in typing {
+    // Keep releases in the batch until each press has its own modifiers.
+    let modifiers = crate::keys::modifiers::snapshots(typing, logical);
+    for (key, held) in typing.iter().zip(modifiers) {
+        if !key.state.is_pressed() || crate::keys::modifiers::chorded(held) {
+            continue;
+        }
         let field = match front.field {
             Field::Account => &mut front.account,
             Field::Password => &mut *front.password,

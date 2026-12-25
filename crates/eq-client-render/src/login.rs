@@ -1121,7 +1121,8 @@ pub(crate) mod testing {
     /// runs before the systems the test adds.
     pub(crate) fn front_end_input(app: &mut App) {
         crate::clicks::testing::install(app);
-        app.init_resource::<crate::inventory::InventoryState>()
+        app.init_resource::<ButtonInput<bevy::input::keyboard::Key>>()
+            .init_resource::<crate::inventory::InventoryState>()
             .init_resource::<crate::spellbook::SpellNames>()
             .init_resource::<crate::windows::Stack>()
             .init_resource::<crate::windows::menu::Menu>()

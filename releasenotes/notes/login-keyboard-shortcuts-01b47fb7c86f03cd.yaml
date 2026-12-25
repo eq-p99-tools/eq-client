@@ -1,0 +1,5 @@
+---
+fixes:
+  - >
+    Using a shortcut such as **Ctrl+B** on the login screen no longer adds
+    a letter to your account name or password.
