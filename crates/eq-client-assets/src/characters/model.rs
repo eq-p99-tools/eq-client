@@ -422,6 +422,29 @@ impl CharacterAsset {
         .or(Some(bottom))
     }
 
+    fn base_points<'a>(&'a self, joints: &'a [Mat4]) -> impl Iterator<Item = Vec3> + 'a {
+        self.skins
+            .iter()
+            .zip(&self.pieces)
+            .filter(|(_, piece)| piece.base())
+            .flat_map(move |(skin, _)| {
+                (0..skin.positions.len()).filter_map(move |index| skin.point(index, joints))
+            })
+    }
+
+    /// The lower and upper corners of the base pieces in this pose, in the
+    /// joints' frame. Place each vertex once for both size and centre.
+    #[must_use]
+    pub fn body_bounds(&self, joints: &[Mat4]) -> Option<(Vec3, Vec3)> {
+        let joints = self.skin_joints(joints);
+        let mut points = self.base_points(&joints);
+        let first = points.next()?;
+        let (low, high) = points.fold((first, first), |(low, high), point| {
+            (low.min(point), high.max(point))
+        });
+        Some((low, high))
+    }
+
     /// The lowest point of the base pieces placed by these joints, in the
     /// joints' frame: the model's own for [`Self::joints`], the world's for
     /// joints already hung where the model is drawn. None without base
@@ -429,14 +452,7 @@ impl CharacterAsset {
     #[must_use]
     pub fn bottom(&self, joints: &[Mat4]) -> Option<Vec3> {
         let joints = self.skin_joints(joints);
-        let joints = joints.as_ref();
-        self.skins
-            .iter()
-            .zip(&self.pieces)
-            .filter(|(_, piece)| piece.base())
-            .flat_map(|(skin, _)| {
-                (0..skin.positions.len()).filter_map(move |index| skin.point(index, joints))
-            })
+        self.base_points(&joints)
             .reduce(|lowest, point| if point.y < lowest.y { point } else { lowest })
     }
 
@@ -448,14 +464,7 @@ impl CharacterAsset {
     #[must_use]
     pub fn extent(&self, joints: &[Mat4], axis: Vec3) -> Option<(f32, f32)> {
         let joints = self.skin_joints(joints);
-        let joints = joints.as_ref();
-        self.skins
-            .iter()
-            .zip(&self.pieces)
-            .filter(|(_, piece)| piece.base())
-            .flat_map(|(skin, _)| {
-                (0..skin.positions.len()).filter_map(move |index| skin.point(index, joints))
-            })
+        self.base_points(&joints)
             .map(|point| point.dot(axis))
             .fold(None, |extent, along| match extent {
                 None => Some((along, along)),
@@ -988,6 +997,16 @@ impl CharacterAsset {
             primitive.positions = pose.positions;
             primitive.normals = pose.normals;
         }
+        asset
+    }
+
+    /// The test triangle with given bone-local points, in both the skin
+    /// posed by the GPU and the primitive in its initial pose.
+    #[must_use]
+    pub fn testing_triangle(points: [[f32; 3]; 3]) -> Self {
+        let mut asset = Self::testing();
+        asset.skins[0].positions = points.to_vec();
+        asset.primitives[0].positions = asset.pose("", 0.0).remove(0).positions;
         asset
     }
 

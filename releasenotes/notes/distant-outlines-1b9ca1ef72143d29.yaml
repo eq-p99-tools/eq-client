@@ -1,0 +1,3 @@
+---
+fixes:
+  - Outlines of distant tracked creatures shrink with distance. Thin shapes such as snakes keep a small outline even when seen end on.
