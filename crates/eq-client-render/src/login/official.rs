@@ -20,7 +20,7 @@
 use super::{Availability, CACHE_HEIGHT, Field, FrontEnd, Screen as Showing, Tools, form, worlds};
 use crate::controls_base::Button;
 use crate::{
-    login_scene::LoginScene,
+    login_scene::{LoginScene, OpeningCover},
     navmesh_prebuild::{self, NavmeshPrebuild},
     online::OnlineState,
     skinned::{self, at},
@@ -44,9 +44,9 @@ const LOGIN: (&str, &str) = ("EQLSUI_ConnectWnd.xml", "connect");
 /// The skin's list of worlds: its file, and the screen's name there.
 const WORLDS: (&str, &str) = ("EQLSUI_ServerSelectWnd.xml", "serverselect");
 
-/// The official client's own skins, whose login pictures may show the logo
-/// where the player's skin has none.
-const LOGO_SKINS: [&str; 3] = ["default", "velious", "default_old"];
+/// A complete picture from one installed skin can stand in for a blank
+/// one, a cosmetic choice of ours (labelled departure `login-picture`).
+const PICTURE_SKINS: [&str; 3] = ["default", "default_old", "velious"];
 
 /// The official client's size for its login screens, where the skin gives
 /// a screen none.
@@ -109,6 +109,8 @@ const WORLDS_STATUS: Area = Area {
 const HIGHLIGHT: Color = Color::srgba(1.0, 0.86, 0.38, 0.55);
 
 mod beside;
+mod loading;
+pub(crate) use loading::CLEAR as LOADING_CLEAR;
 mod panel;
 use beside::Beside;
 pub(crate) use beside::free_share;
@@ -125,9 +127,36 @@ pub(crate) struct Screens {
     /// The logo cut out of the login screen's picture, and its place there;
     /// None where none was found.
     logo: Option<(Handle<Image>, Area)>,
+    /// Whether to draw the skin's pieces, a complete replacement, or the
+    /// plain theme when the scene is unavailable.
+    picture: Still,
     /// The list of worlds' picture, clear outside its frame; None where it
     /// has no closed frame.
     list: Option<Handle<Image>>,
+}
+
+enum Still {
+    Skin,
+    Backup(Handle<Image>),
+    Missing,
+}
+
+impl Screens {
+    /// The original tiles for comparison runs, otherwise a working picture
+    /// if the installation has one. None while drawing over the live scene.
+    fn still(&self, backdrop: &super::Backdrop, live: bool) -> Option<&Still> {
+        if live {
+            None
+        } else if backdrop
+            .settings
+            .as_ref()
+            .is_some_and(|run| crate::login_scene::comparison(&run.0))
+        {
+            Some(&Still::Skin)
+        } else {
+            Some(&self.picture)
+        }
+    }
 }
 
 /// The login screens of the skin the windows follow, if it has them. Each
@@ -138,6 +167,7 @@ pub(crate) struct Screens {
 pub(crate) struct LoginLook {
     read: HashMap<String, Option<Arc<Screens>>>,
     current: Option<Arc<Screens>>,
+    loading: loading::Files,
 }
 
 impl LoginLook {
@@ -206,27 +236,9 @@ fn load(directory: &Path, skin: &str, images: &mut Assets<Image>) -> Option<Arc<
             .ok()
     };
     let (login, worlds) = (screen(LOGIN)?, screen(WORLDS)?);
-    let picture = |skin: &str, screen: &Screen| {
-        panel::Picture::of(&screen.pieces, size(screen), |file| {
-            eq_client_assets::ui::texture(directory, skin, file).ok()
-        })
-    };
     let mut add = |pixels| images.add(crate::sheets::image(pixels));
     let controls = beside::controls(&login);
-    // An installation may have blanked one skin's pictures and not another's.
-    let logo = controls.as_ref().and_then(|controls| {
-        picture(skin, &login)
-            .and_then(|own| own.logo(controls))
-            .or_else(|| {
-                LOGO_SKINS
-                    .into_iter()
-                    .filter(|other| !other.eq_ignore_ascii_case(skin))
-                    .find_map(|other| {
-                        let set = InterfaceSet::read(directory, other, LOGIN_SET).ok()?;
-                        picture(other, &set.screen(LOGIN.0, LOGIN.1).ok()?)?.logo(controls)
-                    })
-            })
-    });
+    let (still, logo) = still_and_logo(directory, skin, &login, controls.as_ref(), &mut add);
     if logo.is_none() {
         info!("Skin {skin}'s login picture has no logo to stand over the live scene");
     }
@@ -238,13 +250,74 @@ fn load(directory: &Path, skin: &str, images: &mut Assets<Image>) -> Option<Arc<
                 beside::form_box(&login, &controls, letters.as_ref()),
             )
         }),
+        picture: still,
         logo: logo.map(|logo| (add(logo.image), logo.area)),
-        list: picture(skin, &worlds)
-            .and_then(panel::Picture::framed)
-            .map(add),
+        list: panel::Picture::of(&worlds.pieces, size(&worlds), |file| {
+            eq_client_assets::ui::texture(directory, skin, file).ok()
+        })
+        .and_then(panel::Picture::framed)
+        .map(add),
         login,
         worlds,
     }))
+}
+
+/// Keep the chosen skin's controls. Look for a whole picture and for the
+/// letters independently, so a good picture need not have a gold logo.
+fn still_and_logo(
+    directory: &Path,
+    skin: &str,
+    login: &Screen,
+    controls: Option<&Area>,
+    add: &mut impl FnMut(image::RgbaImage) -> Handle<Image>,
+) -> (Still, Option<panel::Logo>) {
+    let mut still = Still::Missing;
+    let mut logo = None;
+    let others = PICTURE_SKINS
+        .into_iter()
+        .filter(|other| !other.eq_ignore_ascii_case(skin));
+    for name in std::iter::once(skin).chain(others) {
+        let own = name.eq_ignore_ascii_case(skin);
+        let other;
+        let screen = if own {
+            login
+        } else {
+            let Some(backup) = InterfaceSet::read(directory, name, LOGIN_SET)
+                .ok()
+                .and_then(|set| set.screen(LOGIN.0, LOGIN.1).ok())
+            else {
+                continue;
+            };
+            other = backup;
+            &other
+        };
+        let Some(picture) = panel::Picture::of(&screen.pieces, size(screen), |file| {
+            // A missing tile would otherwise silently come from default.
+            // Try that whole picture in its own turn.
+            let path = eq_client_assets::ui::skin_file(directory, name, file).ok()?;
+            if !path.parent()?.ends_with(name) {
+                return None;
+            }
+            eq_client_assets::ui::texture(directory, name, file).ok()
+        })
+        .filter(panel::Picture::visible) else {
+            continue;
+        };
+        if logo.is_none() {
+            logo = controls.and_then(|area| picture.logo(area));
+        }
+        if matches!(still, Still::Missing) {
+            still = if own {
+                Still::Skin
+            } else {
+                Still::Backup(add(picture.into_pixels()))
+            };
+        }
+        if controls.is_none() || logo.is_some() {
+            break;
+        }
+    }
+    (still, logo)
 }
 
 /// The skin's login screen's root.
@@ -268,7 +341,7 @@ struct Context<'a> {
 /// Where the login screen stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Standing {
-    /// In the middle of the window, on black, with the login server picker
+    /// In the middle of the window, with the login server picker
     /// here ([`picker_place`]).
     Middle { picker: Area, tools: Area },
     /// At the window's right, over the live scene.
@@ -279,24 +352,29 @@ enum Standing {
 /// shows changes, or where it or the login server picker stands.
 pub(crate) fn login_screen(
     mut commands: Commands,
-    (front, online, look, scene): (
-        Res<FrontEnd>,
-        Res<OnlineState>,
-        Res<LoginLook>,
-        Res<LoginScene>,
-    ),
+    (front, online, backdrop): (Res<FrontEnd>, Res<OnlineState>, super::Backdrop),
     (windows, scale): (
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<UiScale>>,
     ),
     mut art: crate::sheets::Art,
     (roots, tools): (Query<Entity, With<LoginRoot>>, Tools),
-    mut previous: Local<Option<String>>,
+    (mut previous, mut cover): (Local<Option<String>>, Local<Option<loading::Drawn>>),
 ) {
-    let screens = look
-        .current
-        .as_ref()
-        .filter(|_| front.screen(&online) == Showing::Login && look.drawn(&front, &online));
+    let (Some(look), Some(scene)) = (backdrop.look.as_deref(), backdrop.scene.as_deref()) else {
+        return;
+    };
+    let login = front.has_login() && front.screen(&online) == Showing::Login;
+    let opening = backdrop.opening(&front);
+    let screens = look.current.as_ref().filter(|_| login && !opening);
+    let live = scene.shown() || scene.opening();
+    let place = (login && (scene.opening() || scene.fading())).then(|| {
+        if backdrop.idle(&front) {
+            OpeningCover::Centre
+        } else {
+            OpeningCover::Beside
+        }
+    });
     // The window's size as the UI lays out, which places the form and the
     // picker.
     let factor = scale.as_ref().map_or(1.0, |scale| scale.0);
@@ -304,9 +382,18 @@ pub(crate) fn login_screen(
         .single()
         .ok()
         .map(|window| (window.width() / factor, window.height() / factor));
+    loading::Drawn::present(
+        &mut cover,
+        &mut commands,
+        &mut art,
+        &look.loading,
+        place,
+        window,
+        scene,
+    );
     let height = window.map(|(_, height)| height);
     let shown = screens.map(|screens| {
-        let beside = window.filter(|_| scene.shown()).and_then(|window| {
+        let beside = window.filter(|_| live).and_then(|window| {
             Beside::in_window(
                 window,
                 &screens.form?.1,
@@ -328,7 +415,7 @@ pub(crate) fn login_screen(
     });
     let signature = shown.map(|(screens, standing)| {
         format!(
-            "{:p}:{}:{standing:?}:{}",
+            "{:p}:{}:{standing:?}:{live}:{}",
             Arc::as_ptr(screens),
             form::appearance(&front),
             tools.appearance()
@@ -362,13 +449,52 @@ pub(crate) fn login_screen(
         (Standing::Beside(_), None) => (PICKER, PREBUILD),
         (Standing::Middle { picker, tools }, _) => (picker, tools),
     };
-    let root = (LoginRoot, Color::BLACK);
-    let frame = stage(&mut commands, root, &screens.login, |stage, inside| {
-        pieces(stage, &mut art, &screens.login.pieces, &inside, context);
-        status(stage, LOGIN_STATUS, hint(&front), Justify::Center);
-    });
+    draw_middle(
+        &mut commands,
+        &mut art,
+        screens,
+        context,
+        &tools,
+        (place, start),
+        screens.still(&backdrop, live),
+    );
+}
+
+fn draw_middle(
+    commands: &mut Commands,
+    art: &mut crate::sheets::Art,
+    screens: &Screens,
+    context: Context,
+    tools: &Tools,
+    (place, start): (Area, Area),
+    picture: Option<&Still>,
+) {
+    let front = context.front;
+    let behind = match picture {
+        None => theme::SCRIM,
+        Some(Still::Missing) => theme::COVER,
+        Some(Still::Skin | Still::Backup(_)) => Color::BLACK,
+    };
+    let frame = stage(
+        commands,
+        (LoginRoot, behind),
+        &screens.login,
+        |stage, inside| {
+            if let Some(Still::Backup(image)) = picture {
+                whole_picture(stage, image.clone(), inside);
+            }
+            let own = matches!(picture, Some(Still::Skin));
+            let drawn = screens
+                .login
+                .pieces
+                .iter()
+                .filter(|(_, element)| own || !still(element));
+            pieces(stage, art, drawn, &inside, context);
+            status(stage, LOGIN_STATUS, hint(front), Justify::Center);
+        },
+    );
     commands.entity(frame).with_children(|frame| {
-        picker(frame, &mut art, (&screens.login, place), &front);
+        picker(frame, art, (&screens.login, place), front);
         let mut y = start.y;
         if let Some(prebuild) = tools.prebuild.as_deref() {
             let line = Area {
@@ -381,7 +507,7 @@ pub(crate) fn login_screen(
                 height: 16.0,
                 ..start
             };
-            prebuild_control(frame, &mut art, &screens.login, (start, line), prebuild);
+            prebuild_control(frame, art, &screens.login, (start, line), prebuild);
             y = line.y + line.height + 2.0;
         }
         tools.cache_row(frame, at(start.x, y, TOOLS_WIDTH, CACHE_HEIGHT));

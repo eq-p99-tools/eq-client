@@ -47,14 +47,31 @@ password, and press Connect or Enter. Tab moves between fields. Choose a world
 from the login server's list, then a character and Enter World. Up/Down and Enter
 also navigate the lists. No preconfigured character name is required.
 
+The **Marginal Advantage** painting stays on the idle login screen for at least
+one second before fading into the live scene. You can start typing during
+loading. After five seconds the login form appears beside the painting, even
+if the scene is still loading. Automatic logins and scripts continue throughout.
+
+We made the landscape with an image generator and drew the logo ourselves.
+The lettering uses Cinzel (SIL Open Font License 1.1). Only the finished
+picture ships with the client.
+
+With **Live Login Scene** off, the login form opens directly on the installed
+login picture. The same picture appears if the scene can't run. If the picture
+is blank or missing, the client tries the full picture from `default`,
+`default_old`, then `velious`, skipping the chosen skin. If none is usable,
+the controls sit on a plain background. Scripts and screenshots that do not
+request the live scene keep the chosen skin's original picture, even when it is
+blank.
+
 While the live scene plays behind the login screen, the skin's login controls stand
 at the window's right, where the scene darkens gently, with no frame round them. The
 client cuts the logo over them out of the installed skin's login picture as it runs;
 if that picture has no logo, it takes the logo of another installed skin, or leaves it
 out. The login server button sits over the logo, the navmesh batch under the controls,
 and the skin's trademark lines at the window's bottom left. The world list stays in
-the middle, over the scene. In a window smaller than 800 by 600 the login screen shows
-whole on black, as it does without the scene.
+the middle, over the scene. In a window smaller than 800 by 600 the controls sit in
+the middle over a darkened scene.
 
 Escape backs out of an in-progress login or a list once other applicable UI
 actions have been handled. Leaving character selection returns to login, not

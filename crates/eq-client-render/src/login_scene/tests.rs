@@ -22,6 +22,23 @@ const LOOKS: StagedZone = StagedZone {
 };
 
 impl LoginScene {
+    /// Hold a real read until the login test supplies a completed scene.
+    pub(crate) fn pending_for_tests(app: &mut App) -> impl FnOnce(&mut App) + use<> {
+        let sender = reading(app);
+        move |app| {
+            sender.send(Ok(loaded(app))).ok().unwrap();
+            until(app, "shown", Self::shown);
+        }
+    }
+
+    pub(crate) fn opening_for_tests() -> Self {
+        Self {
+            wanted: true,
+            phase: Phase::Opening(0, None),
+            ..default()
+        }
+    }
+
     /// A scene on screen, or none, for the login screens' own tests.
     pub(crate) fn for_tests(shown: bool) -> Self {
         if !shown {
@@ -209,6 +226,267 @@ fn frame(app: &mut App, seconds: f32) {
 
 fn live(app: &App) -> &LoginScene {
     app.world().resource::<LoginScene>()
+}
+
+/// Both layers start fading together. A cover left over on a later screen counts too.
+fn title_alpha(app: &mut App) -> Option<(f32, f32)> {
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    let mut alpha = |name: &str| {
+        let mut found = pictures
+            .iter(app.world())
+            .filter(|(id, _)| id.as_str() == name);
+        let alpha = found.next().map(|(_, image)| image.color.alpha());
+        assert!(found.next().is_none());
+        alpha
+    };
+    let logo = alpha("Marginal Advantage logo");
+    let background = alpha("Login loading background");
+    assert_eq!(logo.is_some(), background.is_some());
+    logo.zip(background)
+}
+
+fn covered_login() -> App {
+    let mut app = login();
+    app.insert_resource(login_front()).add_systems(
+        Update,
+        (login::read_look, login::login_screen)
+            .chain()
+            .after(run)
+            .before(play),
+    );
+    app
+}
+
+fn login_front() -> FrontEnd {
+    FrontEnd::new(Box::new(logins::Fake {
+        servers: vec![logins::server("Example", "remembered")],
+        heard: default(),
+    }))
+}
+
+/// Finish the load without running a background job or advancing either clock.
+fn ready_on_the_next_frame(app: &mut App) {
+    let Phase::Shown(stage) = LoginScene::for_tests(true).phase else {
+        unreachable!()
+    };
+    app.world_mut().resource_mut::<LoginScene>().phase = Phase::Dressing(
+        Dressing {
+            frames: DRESSING_FRAMES,
+            built: BUILT_FRAMES - 1,
+        },
+        stage,
+    );
+}
+
+#[test]
+fn the_idle_cover_gets_a_full_second_after_its_first_frame_before_the_fade() {
+    let mut app = covered_login();
+    for _ in 0..2 {
+        // Neither startup nor time spent preparing the first frame counts.
+        frame(&mut app, 2.0);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        ready_on_the_next_frame(&mut app);
+        frame(&mut app, 2.0);
+        for seconds in [0.0, 0.625, 0.25, 0.124] {
+            frame(&mut app, seconds);
+            assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+            assert!(!live(&app).settled());
+        }
+        frame(&mut app, 0.002);
+        assert!(live(&app).shown());
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        frame(&mut app, 0.1);
+        let (logo, background) = title_alpha(&mut app).unwrap();
+        assert!(0.0 < logo && logo < background && background < 1.0);
+        app.insert_resource(logins::past_login());
+        app.world_mut().resource_mut::<LoginScene>().wanted = false;
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), None);
+        app.insert_resource(login_front());
+        app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    }
+}
+
+#[test]
+fn the_scripted_login_does_not_wait_for_a_second_of_art() {
+    let mut app = covered_login();
+    app.world_mut().resource_mut::<ViewerSettings>().0.script =
+        Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    assert!(live(&app).shown());
+    frame(&mut app, 0.01);
+    assert!(title_alpha(&mut app).unwrap().1 < 1.0);
+}
+
+#[test]
+fn a_long_frame_cannot_skip_the_logo_or_landscape_fade() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.1);
+    assert!(live(&app).shown());
+    frame(&mut app, 2.0);
+    let (logo, background) = title_alpha(&mut app).unwrap();
+    assert!(0.0 < logo && logo < background && background < 1.0);
+    frame(&mut app, 1.0);
+    let (next_logo, next_background) = title_alpha(&mut app).unwrap();
+    assert!(0.0 < next_logo && next_logo < logo);
+    assert!(0.0 < next_background && next_background < background);
+}
+
+#[test]
+fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
+    let mut app = covered_login();
+    let mut fake = logins::Fake {
+        servers: vec![logins::server("Example", "remembered")],
+        heard: default(),
+    };
+    let crate::Connection::Session(session) =
+        crate::Logins::connect(&mut fake, 0, "actor", "test").unwrap()
+    else {
+        unreachable!()
+    };
+    let (front, _updates, _commands) = FrontEnd::launched(Box::new(fake), Some(session));
+    assert!(front.running());
+    app.insert_resource(front)
+        .init_resource::<crate::select_preview::Preview>()
+        .add_systems(
+            Update,
+            crate::select_preview::veil
+                .after(login::login_screen)
+                .before(play),
+        );
+    let hud = app.world_mut().spawn(Node::default()).id();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    assert!(live(&app).shown());
+    frame(&mut app, 0.02);
+    assert!(title_alpha(&mut app).unwrap().1 < 1.0);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    let mut pictures = app.world_mut().query::<(&Name, &ChildOf)>();
+    for layer in ["Login loading background", "Marginal Advantage logo"] {
+        let (_, parent) = pictures
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == layer)
+            .unwrap();
+        assert_ne!(
+            *app.world().get::<Visibility>(parent.parent()).unwrap(),
+            Visibility::Hidden,
+            "{layer}"
+        );
+    }
+}
+
+fn cover_images(app: &mut App) -> [AssetId<Image>; 2] {
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    ["Login loading background", "Marginal Advantage logo"].map(|layer| {
+        pictures
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == layer)
+            .unwrap()
+            .1
+            .image
+            .id()
+    })
+}
+
+#[test]
+fn the_cover_releases_both_images_after_the_fade_or_on_leaving_and_reads_once_per_visit() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    let first = cover_images(&mut app);
+    frame(&mut app, 0.01);
+    frame(&mut app, 1.1);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.1);
+    assert_eq!(cover_images(&mut app), first);
+    for _ in 0..10 {
+        frame(&mut app, 0.05);
+    }
+    let released = |app: &mut App, ids: [AssetId<Image>; 2]| {
+        // Let Bevy collect images whose last strong handle has gone.
+        for _ in 0..3 {
+            frame(app, 0.01);
+            assert_eq!(title_alpha(app), None);
+        }
+        let images = app.world().resource::<Assets<Image>>();
+        for id in ids {
+            assert!(!images.contains(id), "{id:?} was retained");
+        }
+    };
+    released(&mut app, first);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    app.insert_resource(login_front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    frame(&mut app, 0.01);
+    let second = cover_images(&mut app);
+    assert_ne!(first, second);
+    frame(&mut app, 0.1);
+    assert_eq!(cover_images(&mut app), second);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    released(&mut app, second);
+}
+
+#[test]
+fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    let send = reading(&mut app);
+    frame(&mut app, 3.0);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    send.send(Ok(loaded(&mut app))).ok().unwrap();
+    until(&mut app, "in place", |live| {
+        matches!(live.phase, Phase::Dressing(..))
+    });
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    until(&mut app, "shown", LoginScene::shown);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    for step in [0.05, 0.05, 0.05] {
+        frame(&mut app, step);
+    }
+    let (letters, sky) = title_alpha(&mut app).unwrap();
+    assert!(
+        0.0 < letters && letters < sky && sky < 1.0,
+        "{letters}, {sky}"
+    );
+    for step in [0.04, 0.04, 0.03] {
+        frame(&mut app, step);
+    }
+    let (letters, midway) = title_alpha(&mut app).unwrap();
+    assert!(letters <= f32::EPSILON && 0.0 < midway && midway < sky);
+    for step in [0.05, 0.05, 0.05, 0.04, 0.04] {
+        frame(&mut app, step);
+    }
+    assert!(title_alpha(&mut app).unwrap().1 > 0.0);
+    frame(&mut app, 0.02);
+    assert_eq!(title_alpha(&mut app), None);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
+    app.insert_resource(login_front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    // Character select takes over even if the next read hasn't finished.
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
 }
 
 /// Frames until `done`, giving the read's thread time.
@@ -404,7 +682,7 @@ fn it_goes_with_the_login_screens_and_comes_back_with_them() {
     app.insert_resource(FrontEnd::default());
     app.world_mut().resource_mut::<LoginScene>().wanted = true;
     frame(&mut app, 0.01);
-    assert!(matches!(live(&app).phase, Phase::Opening(_)));
+    assert!(matches!(live(&app).phase, Phase::Opening(..)));
 }
 
 #[test]
@@ -480,6 +758,45 @@ fn a_computer_that_keeps_up_is_held_to_the_scenes_rate() {
     }
     assert!(live(&app).shown());
     assert_eq!(live(&app).frame_cap(), Some(HELD_FPS));
+}
+
+#[test]
+fn a_lost_or_superseded_scene_job_releases_the_cover_but_a_slow_one_can_finish() {
+    for superseded in [true, false] {
+        let mut app = covered_login();
+        let sender = reading(&mut app);
+        frame(&mut app, 30.0);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        assert!(!live(&app).settled());
+        {
+            let mut scene = app.world_mut().resource_mut::<LoginScene>();
+            if superseded {
+                scene.job += 1;
+            } else {
+                scene.loading.clear();
+            }
+        }
+        drop(sender);
+        frame(&mut app, 0.01);
+        assert!(live(&app).given_up && live(&app).settled());
+        assert_eq!(title_alpha(&mut app), None);
+    }
+}
+
+#[test]
+fn a_panicking_scene_job_releases_the_cover_instead_of_unwinding_the_window() {
+    let mut app = covered_login();
+    {
+        let mut scene = app.world_mut().resource_mut::<LoginScene>();
+        scene.phase = Phase::Loading;
+        scene.job = 1;
+        scene
+            .loading
+            .start(1, || panic!("failed optional scene read"));
+    }
+    until(&mut app, "the still login", LoginScene::settled);
+    assert!(live(&app).given_up && !live(&app).shown());
+    assert_eq!(title_alpha(&mut app), None);
 }
 
 #[test]

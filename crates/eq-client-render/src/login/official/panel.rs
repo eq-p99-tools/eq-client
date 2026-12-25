@@ -122,6 +122,16 @@ impl Picture {
         Some(Self { pixels, scale })
     }
 
+    /// The still picture as it would actually show on black. A blank skin
+    /// can have all its original colours under fully transparent pixels.
+    pub(super) fn visible(&self) -> bool {
+        self.pixels.pixels().any(|pixel| light(*pixel) >= BLACK)
+    }
+
+    pub(super) fn into_pixels(self) -> RgbaImage {
+        self.pixels
+    }
+
     /// The whole picture, clear outside its frame. None where the picture
     /// has no frame that closes round its middle.
     pub(super) fn framed(self) -> Option<RgbaImage> {
@@ -136,8 +146,9 @@ impl Picture {
 
     /// The logo over the form, whose controls lie within `form`. None for a
     /// picture with no gold logo there.
-    pub(super) fn logo(self, form: &Area) -> Option<Logo> {
-        let Self { pixels, scale } = self;
+    pub(super) fn logo(&self, form: &Area) -> Option<Logo> {
+        let pixels = &self.pixels;
+        let scale = self.scale;
         let unit = as_f32(scale);
         let columns = span(
             (form.x - REACH) * unit,
@@ -149,7 +160,7 @@ impl Picture {
             return None;
         }
         let part = image::imageops::crop_imm(
-            &pixels,
+            pixels,
             columns.start,
             rows.start,
             columns.end - columns.start,
