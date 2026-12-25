@@ -627,7 +627,19 @@ fn a_scripted_request_and_cancel_work_during_the_login_cover() {
     let install = pictured("scripted-cover");
     let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
     app.insert_resource(LoginScene::opening_for_tests())
-        .add_systems(Update, (claim, read, form::form, login_screen).chain());
+        .init_resource::<crate::select_preview::Preview>()
+        .add_systems(
+            Update,
+            (
+                claim,
+                read,
+                form::form,
+                login_screen,
+                crate::select_preview::veil,
+            )
+                .chain(),
+        );
+    let hud = app.world_mut().spawn(Node::default()).id();
     app.world_mut()
         .resource_mut::<crate::ViewerSettings>()
         .0
@@ -654,6 +666,23 @@ fn a_scripted_request_and_cancel_work_during_the_login_cover() {
         .script = None;
     app.update();
     assert_eq!(control(&mut app, &form::Action::Cancel), (false, false));
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    assert!(
+        shown(&mut app)
+            .iter()
+            .any(|text| text == "Logging in... | Escape: stop")
+    );
+    let mut roots = app
+        .world_mut()
+        .query_filtered::<&Visibility, Or<(With<LoginRoot>, With<OpeningCover>)>>();
+    let visible = roots
+        .iter(app.world())
+        .filter(|v| **v != Visibility::Hidden)
+        .count();
+    assert_eq!(visible, 2);
     press(&mut app, &form::Action::Cancel);
     assert!(!app.world().resource::<FrontEnd>().running());
     assert_eq!(heard.lock().unwrap().connects.len(), 1);

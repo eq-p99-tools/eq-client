@@ -338,6 +338,119 @@ fn a_long_frame_cannot_skip_the_logo_or_landscape_fade() {
     assert!(0.0 < next_background && next_background < background);
 }
 
+/// Use Bevy focus and visibility propagation, supplying just the button's
+/// rectangle and stack slot in place of a full layout.
+fn game_button(app: &mut App) -> (Entity, Entity) {
+    use bevy::{
+        app::{HierarchyPropagatePlugin, PropagateSet},
+        camera::{RenderTarget, visibility::VisibilityPlugin},
+        ui::{UiStack, ui_focus_system, update::propagate_ui_target_cameras},
+    };
+    app.init_resource::<crate::select_preview::Preview>()
+        .init_resource::<bevy::input::touch::Touches>()
+        .init_resource::<UiScale>()
+        .add_plugins(VisibilityPlugin)
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+            PostUpdate,
+        ))
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
+            PostUpdate,
+        ))
+        .add_systems(PreUpdate, ui_focus_system.before(crate::clicks::track))
+        .add_systems(
+            Update,
+            crate::select_preview::veil
+                .after(login::login_screen)
+                .before(play),
+        )
+        .add_systems(
+            PostUpdate,
+            propagate_ui_target_cameras
+                .before(PropagateSet::<ComputedUiTargetCamera>::default())
+                .before(PropagateSet::<ComputedUiRenderTargetInfo>::default()),
+        );
+    let world = app.world_mut();
+    world.spawn((
+        Camera2d,
+        Camera::default(),
+        RenderTarget::default(),
+        IsDefaultUiCamera,
+    ));
+    let hud = world.spawn((Node::default(), GlobalZIndex(10))).id();
+    let centre = Vec2::new(24.0, 80.0);
+    let button = world
+        .spawn((
+            ChildOf(hud),
+            Button,
+            ComputedNode {
+                size: Vec2::splat(32.0),
+                inverse_scale_factor: 1.0,
+                ..default()
+            },
+            UiGlobalTransform::from_translation(centre),
+        ))
+        .id();
+    world.insert_resource(UiStack {
+        partition: std::iter::once(0..1).collect(),
+        uinodes: vec![button],
+    });
+    world
+        .query::<&mut Window>()
+        .single_mut(world)
+        .unwrap()
+        .set_physical_cursor_position(Some(centre.as_dvec2()));
+    (hud, button)
+}
+
+#[test]
+fn the_opening_painting_keeps_the_pointer_off_game_windows_until_the_scene_fails() {
+    let mut app = covered_login();
+    let (hud, button) = game_button(&mut app);
+    let closed = app
+        .world_mut()
+        .spawn((Node::default(), Visibility::Hidden))
+        .id();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    assert!(live(&app).opening());
+    let interaction = |app: &App| *app.world().get::<Interaction>(button).unwrap();
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::None);
+    let read = reading(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::None);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    read.send(Err("no zone".to_owned())).ok().unwrap();
+    until(&mut app, "installed picture", LoginScene::settled);
+    assert_eq!(title_alpha(&mut app), None);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Inherited)
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(closed),
+        Some(&Visibility::Hidden)
+    );
+    // This harness has no form over the HUD after the cover leaves. Prove
+    // that the same pointer and geometry really reach the restored button.
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::Hovered);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(&mut app, 0.01);
+    assert_eq!(interaction(&app), Interaction::Pressed);
+}
+
 #[test]
 fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
     let mut app = covered_login();
