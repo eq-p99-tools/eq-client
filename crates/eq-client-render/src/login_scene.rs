@@ -1,13 +1,12 @@
 //! The live scene behind the login screens: the character last played runs down
-//! a creature, over the still picture until it is ready. Our own (Adam,
-//! 12-22); the official client shows a picture.
+//! a creature. Our own scene. The official client shows a picture.
 //!
-//! The login screen opens at once on its picture. The scene is read after it
+//! The login screen opens on the client's emblem. The scene is read after it
 //! has drawn, off the frame, from the player's own installation, and shows
 //! once its character is dressed. It goes when the login screens do, and
-//! nothing waits for it. The picture stays where the player turned the scene
-//! off, the installation lacks a file for it, or the computer can't keep up
-//! with it.
+//! no login waits for it. The installed picture shows where the player
+//! turned the scene off, the installation lacks a file for it, or the
+//! computer can't keep up with it.
 use crate::{
     background::Background,
     character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
@@ -55,12 +54,14 @@ mod tests;
 
 /// How many frames the login screen draws before the scene is read.
 const FIRST_FRAMES: u8 = 10;
-/// The most frames the picture waits for the character's gear.
+/// The time for the loading art to clear after the scene can draw.
+pub(crate) const FADE_SECONDS: f32 = 0.5;
+/// The most frames the cover waits for the character's gear.
 const DRESSING_FRAMES: u16 = 60;
 /// How many frames in a row no graphics program may be missing before the scene
 /// shows: its sky and fog ask for the ground's anew, a few frames in.
 const BUILT_FRAMES: u8 = 6;
-/// The most frames the picture waits for the graphics programs, about ten
+/// The most frames the cover waits for the graphics programs, about ten
 /// seconds. One no surface here needs may never come.
 const BUILDING_FRAMES: u16 = 600;
 /// How many spots are tried before the picture stays, for a load, and for a
@@ -89,6 +90,8 @@ pub(crate) struct LoginScene {
     /// A login screen is up that the scene can stand behind ([`watch`]).
     wanted: bool,
     phase: Phase,
+    /// Seconds of the opening fade left once the live scene is visible.
+    fade: f32,
     /// The scene could not be shown or kept up with, so this run doesn't
     /// try again.
     given_up: bool,
@@ -117,7 +120,10 @@ impl Asked<'_> {
         self.settings
             .as_ref()
             .is_some_and(|run| run.0.login_scene.is_some())
-            && self.scene.as_ref().is_some_and(|scene| !scene.settled())
+            && self
+                .scene
+                .as_ref()
+                .is_some_and(|scene| !scene.settled() || scene.fading())
     }
 }
 
@@ -131,13 +137,13 @@ enum Phase {
     /// The picture stays for as long as these login screens do.
     Picture,
     Loading,
-    /// In place behind the picture until its character is dressed and all of
+    /// In place behind the loading art until its character is dressed and all of
     /// it can be drawn.
     Dressing(Dressing, Box<Stage>),
     Shown(Box<Stage>),
 }
 
-/// How long the scene has stood behind the picture, in frames.
+/// How long the scene has stood behind the loading art, in frames.
 #[derive(Clone, Copy, Debug, Default)]
 struct Dressing {
     frames: u16,
@@ -222,6 +228,28 @@ impl LoginScene {
         matches!(self.phase, Phase::Shown(_))
     }
 
+    /// Only a scene that is on its way gets the opening cover. A script or
+    /// screenshot without a scene, for instance, stays Away.
+    pub(crate) const fn opening(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Opening(_) | Phase::Loading | Phase::Dressing(..)
+        )
+    }
+
+    /// Time since the scene could first draw, for the two fades.
+    pub(crate) fn fade_elapsed(&self) -> f32 {
+        if self.shown() {
+            FADE_SECONDS - self.fade
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn fading(&self) -> bool {
+        self.fade > 0.0
+    }
+
     /// Whether what stands behind the login screens will stay: the scene, or
     /// the picture for good.
     pub(crate) const fn settled(&self) -> bool {
@@ -245,6 +273,7 @@ impl LoginScene {
     fn strike(&mut self, phase: Phase) -> bool {
         let placed = self.stage().is_some();
         self.phase = phase;
+        self.fade = 0.0;
         self.loading.clear();
         self.stop.store(true, Ordering::Relaxed);
         self.stop = Arc::default();
@@ -583,7 +612,7 @@ pub(crate) fn run(
     mut commands: Commands,
     mut live: ResMut<LoginScene>,
     (front, mut online): (Res<FrontEnd>, ResMut<OnlineState>),
-    mut wanting: Wanting,
+    (mut wanting, clock): (Wanting, Res<Time<Real>>),
     mut scene: Scene,
     ground: Option<Res<crate::Collision>>,
     (dressed, programs): (Query<&AnimatedCharacter>, Option<Res<Programs>>),
@@ -629,12 +658,13 @@ pub(crate) fn run(
             if dressing.frame(dressed, unbuilt) {
                 info!(
                     frames = dressing.frames,
-                    unbuilt, "The login scene takes the picture's place"
+                    unbuilt, "The login scene is ready to show"
                 );
                 let Phase::Dressing(_, stage) = std::mem::take(&mut live.phase) else {
                     unreachable!("the phase was just matched")
                 };
                 live.phase = Phase::Shown(stage);
+                live.fade = FADE_SECONDS;
             }
         }
         Phase::Shown(_) if live.pace.verdict() == Some(false) => {
@@ -643,6 +673,7 @@ pub(crate) fn run(
             }
         }
         Phase::Shown(_) => {
+            live.fade = (live.fade - clock.delta_secs()).max(0.0);
             if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref())
                 && !next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene)
                 && live.move_on()
@@ -691,7 +722,7 @@ fn start(live: &mut LoginScene, wanting: &mut Wanting, scene: &Scene) {
     live.phase = Phase::Loading;
 }
 
-/// Puts what was read in place, behind the picture.
+/// Puts what was read in place, behind the loading art.
 fn raise(
     commands: &mut Commands,
     loaded: Loaded,
@@ -879,7 +910,7 @@ pub(crate) fn play(
         return;
     };
     stage.chase.draw_in(clear);
-    // Behind the picture they wait at the start.
+    // Behind the loading art they wait at the start.
     let step = if shown {
         time.delta_secs().min(0.1)
     } else {

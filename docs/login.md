@@ -47,14 +47,28 @@ password, and press Connect or Enter. Tab moves between fields. Choose a world
 from the login server's list, then a character and Enter World. Up/Down and Enter
 also navigate the lists. No preconfigured character name is required.
 
+A **Marginal Advantage** loading screen fades away when the live login scene is
+ready. You can start typing while the picture loads. Automatic logins and scripts
+continue during loading and the fade.
+
+We made the landscape with an image generator and drew the logo ourselves.
+The lettering uses Cinzel (SIL Open Font License 1.1). Only the finished
+picture ships with the client.
+
+When **Live Login Scene** is off or the scene can't run, the login form appears
+in the middle of the installed login picture. If the picture is blank or missing,
+the client tries the full picture from `default`, `default_old`, then `velious`,
+skipping the chosen skin. With no usable picture it keeps the **Marginal Advantage**
+art behind the controls.
+
 While the live scene plays behind the login screen, the skin's login controls stand
 at the window's right, where the scene darkens gently, with no frame round them. The
 client cuts the logo over them out of the installed skin's login picture as it runs;
 if that picture has no logo, it takes the logo of another installed skin, or leaves it
 out. The login server button sits over the logo, the navmesh batch under the controls,
 and the skin's trademark lines at the window's bottom left. The world list stays in
-the middle, over the scene. In a window smaller than 800 by 600 the login screen shows
-whole on black, as it does without the scene.
+the middle, over the scene. In a window smaller than 800 by 600 the controls sit in
+the middle over a darkened scene.
 
 Escape backs out of an in-progress login or a list once other applicable UI
 actions have been handled. Leaving character selection returns to login, not

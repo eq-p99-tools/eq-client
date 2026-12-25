@@ -20,7 +20,7 @@ mod worlds;
 
 pub(super) use form::form;
 pub(super) use official::{
-    LoginLook, free_share, login_screen, read as read_look, up, worlds_screen,
+    LOADING_CLEAR, LoginLook, free_share, login_screen, read as read_look, up, worlds_screen,
 };
 pub(super) use worlds::{LoginStrings, follow_highlight, worlds};
 
@@ -909,12 +909,28 @@ pub(crate) fn cover<'a>(commands: &'a mut Commands, root: impl Bundle) -> Entity
 pub(crate) struct Backdrop<'w> {
     look: Option<Res<'w, official::LoginLook>>,
     scene: Option<Res<'w, crate::login_scene::LoginScene>>,
+    settings: Option<Res<'w, crate::ViewerSettings>>,
 }
 
 impl Backdrop<'_> {
     /// Whether the skin's own screens show instead of the windows.
     fn official(&self) -> bool {
         self.look.as_ref().is_some_and(|look| look.official())
+    }
+
+    /// Only the idle form waits to be drawn. A login that has begun keeps
+    /// its status and Cancel button; scripts keep their click targets.
+    fn idle(&self, front: &FrontEnd) -> bool {
+        !front.running()
+            && front.status.is_empty()
+            && self
+                .settings
+                .as_ref()
+                .is_none_or(|run| run.0.script.is_none())
+    }
+
+    fn opening(&self, front: &FrontEnd) -> bool {
+        self.scene.as_ref().is_some_and(|scene| scene.opening()) && self.idle(front)
     }
 
     /// Whether the live scene stands behind them.

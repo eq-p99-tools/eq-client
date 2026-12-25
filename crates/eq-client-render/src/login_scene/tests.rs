@@ -273,7 +273,7 @@ fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
     frame(&mut app, 0.11);
     let (letters, midway) = title_alpha(&mut app).unwrap();
     assert!(letters <= f32::EPSILON && 0.0 < midway && midway < sky);
-    frame(&mut app, 0.43);
+    frame(&mut app, 0.23);
     assert!(title_alpha(&mut app).unwrap().1 > 0.0);
     frame(&mut app, 0.02);
     assert_eq!(title_alpha(&mut app), None);

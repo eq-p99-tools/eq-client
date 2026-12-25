@@ -684,7 +684,7 @@ fn the_loading_pictures_fit_the_window_and_do_not_intercept_input() {
             &bevy::ui::FocusPolicy,
             &bevy::picking::Pickable,
         )>();
-        let scale = (0.9 * wide / 1240.0).min(0.72 * high / 760.0);
+        let scale = (0.9 * wide / 1240.0).min(0.54 * high / 760.0);
         for (name, w, h) in [
             ("Login loading background", high * (32.0 / 9.0), high),
             ("Marginal Advantage logo", 1320.0 * scale, 840.0 * scale),

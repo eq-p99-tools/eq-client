@@ -97,8 +97,9 @@ pub(crate) fn form(
             }
         }
     }
+    let draw = visible && !official && !backdrop.opening(&front);
     let signature = format!(
-        "{visible}:{official}:{}:{}:{}",
+        "{draw}:{official}:{}:{}:{}",
         backdrop.scene(),
         appearance(&front),
         tools.appearance()
@@ -110,8 +111,14 @@ pub(crate) fn form(
     for root in &roots {
         commands.entity(root).despawn();
     }
-    if visible && !official {
-        spawn(&mut commands, &front, &tools, backdrop.scene());
+    if draw {
+        spawn(
+            &mut commands,
+            &front,
+            &tools,
+            backdrop.scene(),
+            backdrop.look.is_some(),
+        );
     }
 }
 
@@ -215,10 +222,14 @@ fn take(
 /// Draws the window: the login servers, the boxes, the buttons and the
 /// line under them, with the navmesh batch's button and line where it is
 /// offered; at the window's right over the live scene.
-fn spawn(commands: &mut Commands, front: &FrontEnd, tools: &Tools, scene: bool) {
+fn spawn(commands: &mut Commands, front: &FrontEnd, tools: &Tools, scene: bool, branded: bool) {
     let logging_in = front.running();
     let prebuild = tools.prebuild.as_deref();
-    super::cover_or_scene(commands, Root, scene).with_children(|root| {
+    let mut cover = super::cover_or_scene(commands, Root, scene);
+    if branded && !scene {
+        cover.insert(BackgroundColor(Color::NONE));
+    }
+    cover.with_children(|root| {
         root.spawn(super::panel()).with_children(|panel| {
             theme::label(panel, "LOGIN", Size::Display);
             theme::label(panel, "Login server", Size::Label);
