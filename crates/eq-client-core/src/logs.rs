@@ -258,6 +258,22 @@ mod tests {
     }
 
     #[test]
+    fn embedded_breaks_stay_inside_one_log_record() {
+        let local = jiff::civil::date(2024, 7, 3).at(22, 4, 5, 0);
+        for (words, expected) in [
+            ("café\t\\n", "café\t\\n"),
+            ("a\rb", r"a\rb"),
+            ("a\nb", r"a\nb"),
+            ("\r\n[Another] line\n", r"\r\n[Another] line\n"),
+        ] {
+            assert_eq!(
+                line(local, words),
+                format!("[Wed Jul 03 22:04:05 2024] {expected}\r\n")
+            );
+        }
+    }
+
+    #[test]
     fn local_dates_keep_timezone_offsets_and_daylight_saving() {
         for (instant, log, earth) in [
             (
