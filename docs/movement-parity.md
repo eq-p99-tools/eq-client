@@ -45,6 +45,11 @@ be. The session takes a rise only by the walk's reach in 50 ms, so the client
 climbs the rest in the frames after (`VerticalPhysics::most_rise`). It is the
 same wherever a floor is that far up, a server's placement included.
 
+The old search under the sphere could miss a floor entirely. The direct
+sphere check can therefore land the player on a different floor in rare
+spots. The capsule still uses the collision library. If a sweep stops short
+without an answer, the body stays in place for that step.
+
 [I] A crossing can keep the old zone's height and put the player under
 the new ground. The original searches down from the body on entry
 (`0x479e37`, `0x48a0fc`). We have yet to see the result in the original

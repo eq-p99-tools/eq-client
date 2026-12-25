@@ -11,17 +11,28 @@ use parry3d::{
     query::{self, Contact, DefaultQueryDispatcher, ShapeCastHit, ShapeCastOptions, Unsupported},
     shape::{CompositeShape, CompositeShapeRef, Shape},
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    cell::Cell,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
+thread_local! {
+    // The hook runs before catch_unwind and on the thread that panicked.
+    static SEARCH: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Whether this thread is running a collision query that catches a panic.
 #[must_use]
 pub fn catching_collision_search() -> bool {
-    false
+    cfg!(panic = "unwind") && SEARCH.try_with(Cell::get).unwrap_or(false)
 }
 
 /// Nothing outlives a search that stopped, so nothing is left half done.
 fn asked<T>(search: impl FnOnce() -> Result<T, Unsupported>) -> Result<T, Unsupported> {
-    catch_unwind(AssertUnwindSafe(search)).unwrap_or(Err(Unsupported))
+    let previous = SEARCH.replace(true);
+    let answer = catch_unwind(AssertUnwindSafe(search));
+    SEARCH.set(previous);
+    answer.unwrap_or(Err(Unsupported))
 }
 
 /// Where a shape that moves first meets one at rest.

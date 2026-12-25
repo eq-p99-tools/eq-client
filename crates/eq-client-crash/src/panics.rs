@@ -12,24 +12,37 @@ use crate::report::{self, Kind, Log, Report};
 
 static REPORTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// A panic reaches the log, and with it the log file, a crash report once
-/// the settings folder is known, and the standard error stream.
-pub fn install_panic_hook(_catching_search: fn() -> bool) {
+/// Install the client's panic hook. Only a collision search with its own
+/// recovery on this thread bypasses the normal log, report and console.
+pub fn install_panic_hook(catching_search: fn() -> bool) {
+    let warned = Mutex::new(HashSet::new());
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
+        if catching_search() {
+            let place = location(panic);
+            // Keep these places separate from actual crashes, even if the
+            // same library code later panics outside a guarded search.
+            let first = warned
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(place.clone());
+            if first {
+                tracing::warn!(
+                    target: "eq_client",
+                    at = short_place(&place),
+                    "A collision check failed. The client continued."
+                );
+            }
+            return;
+        }
         tracing::error!(target: "eq_client", "The client panicked: {panic}");
         report_panic(panic);
         report(panic);
     }));
 }
 
-/// Writes a report of `panic`, for the client's panic hook. Logs where the
-/// report went. Does nothing before [`crate::configure`].
-pub fn report_panic(panic: &PanicHookInfo<'_>) {
-    if crate::reports().is_none() {
-        return;
-    }
-    let place = panic.location().map_or_else(
+fn location(panic: &PanicHookInfo<'_>) -> String {
+    panic.location().map_or_else(
         || "an unknown place".to_owned(),
         |location| {
             format!(
@@ -39,7 +52,16 @@ pub fn report_panic(panic: &PanicHookInfo<'_>) {
                 location.column()
             )
         },
-    );
+    )
+}
+
+/// Writes a report of `panic`, for the client's panic hook. Logs where the
+/// report went. Does nothing before [`crate::configure`].
+pub fn report_panic(panic: &PanicHookInfo<'_>) {
+    if crate::reports().is_none() {
+        return;
+    }
+    let place = location(panic);
     // A panic while the set is held (a panic in here) only skips the check.
     let first = match REPORTED.try_lock() {
         Ok(mut reported) => reported.get_or_insert_default().insert(place.clone()),
