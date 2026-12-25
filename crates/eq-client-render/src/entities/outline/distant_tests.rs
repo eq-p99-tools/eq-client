@@ -134,7 +134,7 @@ fn only_the_silhouette_lens_reaches_a_distant_body_and_its_edge_is_sampled() {
     assert_eq!(pose.translation, point);
     let height = model.height * pose.scale.y * view.pixels
         / (2.0 * view.depth(point) * (lens.fov / 2.0).tan());
-    assert!((height - 8.0).abs() < 0.001);
+    assert!((height - 3.0).abs() < 0.001);
     assert!(crate::camera::past_far(&scene, &eye, point));
     assert!(!crate::camera::past_far(
         &projection(&scene, mask.reach),
@@ -146,4 +146,46 @@ fn only_the_silhouette_lens_reaches_a_distant_body_and_its_edge_is_sampled() {
         &eye,
         point
     ));
+}
+
+#[test]
+fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 3, session::player(1));
+    session::spawns(&mut online, vec![session::pet(2, 1)]);
+    let mut model = example(online.world().spawn(2).unwrap(), online.world());
+    let mut stores = World::new();
+    character::testing::stores(&mut stores);
+    let mut body = eq_client_assets::characters::CharacterAsset::testing();
+    let lens = lens();
+    let view = View {
+        eye: &Transform::IDENTITY,
+        lens: &lens,
+        pixels: 720.0,
+    };
+    model.scale = 0.5;
+
+    for axis in 0..3 {
+        let mut vertices = [[0., 0., 0.], [0., 0., 0.], [0., 1., 0.]];
+        vertices[0][axis] = -6.;
+        vertices[1][axis] = 6.;
+        body.primitives[0].positions = vertices.to_vec();
+        let asset = character::testing::prepared_from(&mut stores, body.clone());
+        model.height = (asset.height() * model.scale).max(0.01);
+        for depth in [400.0, 800.0, 6000.0] {
+            let mut mask = Mask::default();
+            let point = Vec3::new(0., 0., -depth);
+            let pose = view.place(&model, Transform::from_translation(point), &mut mask);
+            let pixels_per_unit = view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
+            let width = 12.0 * pose.scale[axis] * pixels_per_unit;
+            let natural = 12.0 * model.scale * pixels_per_unit;
+            assert!(
+                (width - natural.max(3.0)).abs() < 0.001,
+                "depth {depth}, span {width}, natural {natural}"
+            );
+            assert_eq!(pose.translation, point);
+            assert_eq!(pose.scale, Vec3::splat(pose.scale.y));
+            assert!(mask.reach > depth);
+        }
+    }
 }
