@@ -189,3 +189,95 @@ fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
         }
     }
 }
+
+fn thin_body(size: Vec3) -> Distant {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 3, session::player(1));
+    session::spawns(&mut online, vec![session::pet(2, 1)]);
+    let mut model = example(online.world().spawn(2).unwrap(), online.world());
+    let mut stores = World::new();
+    character::testing::stores(&mut stores);
+    let mut body = eq_client_assets::characters::CharacterAsset::testing();
+    // Three vertices suffice to give the base piece these box dimensions.
+    body.primitives[0].positions = vec![
+        (-0.5 * size).to_array(),
+        (0.5 * size).to_array(),
+        [0.0, 0.0, 0.0],
+    ];
+    let asset = character::testing::prepared_from(&mut stores, body);
+    model.scale = 0.5;
+    model.span = (asset.body_span() * model.scale).max(0.01);
+    model
+}
+
+#[test]
+fn each_side_of_a_distant_body_keeps_its_natural_size_or_three_mask_pixels() {
+    let lens = lens();
+    let view = View {
+        eye: &Transform::IDENTITY,
+        lens: &lens,
+        pixels: 720.0,
+    };
+    for axis in 0..3 {
+        let mut size = Vec3::new(0.25, 0.5, 0.75);
+        size[axis] = 24.0;
+        let model = thin_body(size);
+        // The model turns inside the root. The scale acts on those turned sides.
+        let sides = (Quat::from_rotation_y(eq_client_core::model_yaw()) * size).abs();
+        for depth in [700.0, 1500.0, 2400.0, 6000.0] {
+            let mut mask = Mask::default();
+            let original =
+                Transform::from_xyz(23.0, -7.0, -depth).with_rotation(Quat::from_rotation_y(0.7));
+            let placed = view.place(&model, original, &mut mask);
+            let unit = view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
+            let pixels = sides * placed.scale * unit;
+            let expected = (sides * model.scale * unit).max(Vec3::splat(3.0));
+            assert!(
+                pixels.abs_diff_eq(expected, 0.001),
+                "axis {axis}, depth {depth}: {pixels} vs {expected}"
+            );
+            assert_eq!(placed.translation, original.translation);
+            assert_eq!(placed.rotation, original.rotation);
+            assert!(mask.reach >= depth + pixels.max_element() / unit);
+        }
+    }
+}
+
+#[test]
+fn a_thin_box_spans_mask_samples_even_end_on_and_between_pixel_centres() {
+    let model = thin_body(Vec3::new(24.0, 0.25, 0.5));
+    let lens = lens();
+    let view = View {
+        eye: &Transform::IDENTITY,
+        lens: &lens,
+        pixels: 720.0,
+    };
+    // The long model axis faces along root Z. Check the cross section
+    // through its centre, both end on and broadside, as it crosses a pixel.
+    for depth in [700.0, 1500.0, 2400.0] {
+        let unit = view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
+        for (yaw, side, width) in [(0.0, 0, 0.5), (std::f32::consts::FRAC_PI_2, 2, 24.0)] {
+            for phase in [0.0, 0.125, 0.25, 0.5, 0.875] {
+                let point = Vec3::new(phase / unit, -phase / unit, -depth);
+                let pose =
+                    Transform::from_translation(point).with_rotation(Quat::from_rotation_y(yaw));
+                let placed = view.place(&model, pose, &mut Mask::default());
+                let sampled = |centre: f32, span: f32| {
+                    let first = (centre - span * 0.5 - 0.5).ceil() + 0.5;
+                    first + 1.0 < centre + span * 0.5
+                };
+                assert!(
+                    sampled(
+                        placed.translation.x * unit,
+                        width * placed.scale[side] * unit
+                    ),
+                    "width at depth {depth}, yaw {yaw}, phase {phase}"
+                );
+                assert!(
+                    sampled(placed.translation.y * unit, 0.25 * placed.scale.y * unit),
+                    "height at depth {depth}, yaw {yaw}, phase {phase}"
+                );
+            }
+        }
+    }
+}
