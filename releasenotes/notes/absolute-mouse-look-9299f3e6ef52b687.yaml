@@ -1,3 +1,3 @@
 ---
 fixes:
-  - On Windows, dragging with the right mouse button over a remote desktop could spin the view or point it straight down. This also affected the character preview.
+  - Fixed a spin or sudden tilt when dragging the view over a Windows remote desktop. In the world and at character select, moving the mouse just before pressing the look button no longer turns the view.

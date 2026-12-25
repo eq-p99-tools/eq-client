@@ -8,9 +8,10 @@ use crate::{
     Collision, Player, PlayerBody, ProjectionStyle, chat, inventory, items, online, options,
     sounds, windows,
 };
+#[cfg(test)]
 use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use eq_client_core::movement::CollisionWorld;
 use eq_client_world::daylight::{StagedSky, staged_clip};
 pub(crate) use look_keys::look_keys;
@@ -101,10 +102,8 @@ pub(crate) fn fly_camera(
     time: Res<Time>,
     look: Res<MouseLook>,
     options: Res<options::OptionsState>,
-    (mut motion, scripted): (
-        MessageReader<MouseMotion>,
-        Option<Res<crate::script::WorldInput>>,
-    ),
+    aim: Res<MouseAim>,
+    scripted: Option<Res<crate::script::WorldInput>>,
     mut cameras: Query<(&mut FreeCamera, &mut Transform)>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
@@ -113,9 +112,8 @@ pub(crate) fn fly_camera(
     // attached camera.
     let scripts = scripted.as_ref().is_some_and(|input| input.active);
     let drag = if look.held && (scripts || keys.has_keyboard()) {
-        world_motion(&mut motion, scripted.as_deref())
+        world_motion(&aim, scripted.as_deref())
     } else {
-        motion.clear();
         Vec2::ZERO
     };
     let (mut movement, mut turning) = (Vec3::ZERO, 0.0);
@@ -154,6 +152,8 @@ pub(crate) fn screen_width(window: Option<&Window>) -> f32 {
 
 #[derive(Resource, Default, Clone, Copy)]
 pub(crate) struct MouseAim {
+    /// Native motion since capture, shared by every camera axis for this frame.
+    pub(crate) drag: Vec2,
     /// Horizontal input owned by an attached online look this frame.
     pub(crate) horizontal: Option<f32>,
     /// A captured press starts this frame's look from the existing view.
@@ -178,7 +178,7 @@ pub(crate) fn look(
     mut aim: ResMut<MouseAim>,
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut ownership: Local<LookOwnership>,
-    mut events: MessageReader<MouseButtonInput>,
+    mut events: MessageReader<WindowEvent>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     ui: windows::pointer::PointerUi,
     online: Res<online::OnlineState>,
@@ -217,7 +217,7 @@ pub(crate) fn look(
     // A captured left press is hidden from UI and world clicks. Once taken
     // from the buttons, its release does not show either.
     let mut mask_left = false;
-    for event in events.read().filter(|event| Some(event.window) == primary) {
+    let drag = crate::mouse::look_motion(events.read(), primary, look.held, |event| {
         match (event.button, event.state.is_pressed()) {
             (MouseButton::Right, down) => {
                 // A press let go of since, as the window went behind another
@@ -236,7 +236,9 @@ pub(crate) fn look(
             (MouseButton::Left, false) => look.left = false,
             _ => {}
         }
-    }
+        look.held
+    });
+    aim.drag = drag;
     if mask_left {
         buttons.reset(MouseButton::Left);
     }
@@ -277,10 +279,7 @@ pub(super) fn turn(
     ),
     options: Res<options::OptionsState>,
     mut aim: ResMut<MouseAim>,
-    (mut motion, scripted): (
-        MessageReader<MouseMotion>,
-        Option<Res<crate::script::WorldInput>>,
-    ),
+    scripted: Option<Res<crate::script::WorldInput>>,
     mut cameras: Query<&mut OrbitCamera, Without<FreeCamera>>,
     (windows, time): (Query<&Window, With<PrimaryWindow>>, Option<Res<Time>>),
 ) {
@@ -288,10 +287,9 @@ pub(super) fn turn(
     aim.heading = None;
     let acquired = std::mem::take(&mut aim.acquired);
     if !look.held {
-        motion.clear();
         return;
     }
-    let horizontal = world_motion(&mut motion, scripted.as_deref()).x;
+    let horizontal = world_motion(&aim, scripted.as_deref()).x;
     if let Ok(mut camera) = cameras.single_mut() {
         let yaw = -horizontal
             * options
@@ -334,16 +332,10 @@ pub(super) fn turn(
 
 /// Semantic script input and native motion share the camera conversion, but
 /// never mix an idle background device stream into an owned script gesture.
-fn world_motion(
-    motion: &mut MessageReader<MouseMotion>,
-    scripted: Option<&crate::script::WorldInput>,
-) -> Vec2 {
-    if let Some(input) = scripted.filter(|input| input.active) {
-        motion.clear();
-        input.delta
-    } else {
-        motion.read().map(|event| event.delta).sum()
-    }
+fn world_motion(aim: &MouseAim, scripted: Option<&crate::script::WorldInput>) -> Vec2 {
+    scripted
+        .filter(|input| input.active)
+        .map_or(aim.drag, |input| input.delta)
 }
 
 pub(super) fn spawn_camera(
@@ -396,7 +388,7 @@ pub(super) fn orbit_camera(
     items: Res<items::ItemState>,
     inventory: Res<inventory::InventoryState>,
     (look, mut looked_round): (Res<MouseLook>, Local<bool>),
-    mut motion: MessageReader<MouseMotion>,
+    aim: Res<MouseAim>,
     scripted: Option<Res<crate::script::WorldInput>>,
     (wheel, options, settings, staged): (
         Res<windows::pointer::Wheel>,
@@ -428,9 +420,8 @@ pub(super) fn orbit_camera(
     // The drag is the look's ([`look`]): once begun over the world it goes
     // on over the windows until the button is let go.
     let drag = if look.held {
-        world_motion(&mut motion, scripted.as_deref())
+        world_motion(&aim, scripted.as_deref())
     } else {
-        motion.clear();
         Vec2::ZERO
     };
     // A turn over a window scrolls the window, never the camera too; with
