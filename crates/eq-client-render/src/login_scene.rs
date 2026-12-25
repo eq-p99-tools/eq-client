@@ -4,9 +4,8 @@
 //! The login screen opens on the client's emblem. The scene is read after it
 //! has drawn, off the frame, from the player's own installation, and shows
 //! once its character is dressed. It goes when the login screens do, and
-//! no login waits for it. The installed picture shows where the player
-//! turned the scene off, the installation lacks a file for it, or the
-//! computer can't keep up with it.
+//! no login waits for it. The painted lake stays when the player turns the
+//! scene off. The installed picture shows if the scene or art fails.
 use crate::{
     background::Background,
     character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
@@ -674,6 +673,29 @@ pub(crate) fn watch(
     let wanted = login::up(&front, &online) && !comparison(&settings.0);
     if live.wanted != wanted {
         live.wanted = wanted;
+    }
+}
+
+/// Character select can return to login during input, after the scene has
+/// already run for this frame but before the login screen draws.
+#[derive(SystemParam)]
+pub(crate) struct ReturnToLogin<'w> {
+    live: ResMut<'w, LoginScene>,
+    wanting: Wanting<'w>,
+    unavailable: Option<Res<'w, CoverUnavailable>>,
+}
+
+impl ReturnToLogin<'_> {
+    /// Choose the same first picture now. The normal scene update owns
+    /// the clock and the background read, starting on the next frame.
+    pub(crate) fn open(&mut self) {
+        if matches!(self.live.phase, Phase::Away)
+            && !self.live.given_up
+            && self.unavailable.is_none()
+            && !comparison(&self.wanting.settings.0)
+        {
+            self.live.phase = self.wanting.opening(0);
+        }
     }
 }
 

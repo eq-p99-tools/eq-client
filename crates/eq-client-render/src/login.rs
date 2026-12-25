@@ -670,9 +670,8 @@ pub(super) fn watch(mut front: ResMut<FrontEnd>, online: Res<OnlineState>, mut l
 /// server's session ended when the world was chosen and the password is
 /// never kept.
 pub(super) fn quit(
-    mut front: ResMut<FrontEnd>,
-    mut online: ResMut<OnlineState>,
-    mut link: Link,
+    (mut front, mut online, mut link): (ResMut<FrontEnd>, ResMut<OnlineState>, Link),
+    mut backdrop: crate::login_scene::ReturnToLogin,
     keys: crate::keys::Keys,
     editor: Option<Res<crate::character_create::Editor>>,
     buttons: crate::clicks::Clicks<super::character_select::Action>,
@@ -690,6 +689,7 @@ pub(super) fn quit(
     }
     if front.has_login() {
         front.back_to_login(&mut online, &mut link);
+        backdrop.open();
     } else {
         exit.write(AppExit::Success);
     }
@@ -1162,6 +1162,9 @@ mod tests {
         crate::keys::testing::install(&mut app);
         app.insert_resource(front)
             .insert_resource(online)
+            .init_resource::<crate::ViewerSettings>()
+            .init_resource::<crate::select_preview::History>()
+            .init_resource::<crate::login_scene::LoginScene>()
             .insert_resource(crate::online::Updates(Mutex::new(updates)))
             .insert_resource(Outbox::new(commands))
             .init_resource::<ButtonInput<KeyCode>>()
