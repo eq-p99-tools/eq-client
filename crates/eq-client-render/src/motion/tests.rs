@@ -2415,10 +2415,12 @@ fn accepted(app: &mut App, ago: Duration) {
 }
 
 fn mouse_drag(app: &mut App, x: f32, y: f32) {
-    app.world_mut()
-        .write_message(bevy::input::mouse::MouseMotion {
+    crate::camera::testing::native(
+        app.world_mut(),
+        bevy::input::mouse::MouseMotion {
             delta: Vec2::new(x, y),
-        });
+        },
+    );
 }
 
 fn assert_attached_heading(app: &App, camera: Entity, player: Entity, heading: f32) {
@@ -2427,6 +2429,18 @@ fn assert_attached_heading(app: &App, camera: Entity, player: Entity, heading: f
     let view_forward = world.get::<Transform>(camera).unwrap().forward();
     assert!(actor_forward.abs_diff_eq(turned_to(heading) * Vec3::Z, 0.001));
     assert!(actor_forward.abs_diff_eq(view_forward.with_y(0.0).normalize(), 0.001));
+}
+
+#[test]
+fn motion_before_acquiring_an_aligned_world_look_cannot_turn_the_character() {
+    let (mut app, receiver, camera, player) = mouse_look_app();
+    mouse_drag(&mut app, 89.0, 31.0);
+    crate::camera::testing::button(&mut app, MouseButton::Right, true);
+    for _ in 0..3 {
+        app.update();
+        assert!(receiver.try_recv().is_err());
+        assert_attached_heading(&app, camera, player, 0.0);
+    }
 }
 
 #[test]

@@ -7225,8 +7225,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
+source = "git+https://github.com/eq-p99-tools/winit?rev=18aa4b791e175f1b96d743aee9d0fd292f9e9aa1#18aa4b791e175f1b96d743aee9d0fd292f9e9aa1"
 dependencies = [
  "android-activity",
  "atomic-waker",

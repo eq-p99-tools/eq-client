@@ -200,11 +200,12 @@ fn drive(
         }
     }
     if turn != 0. {
-        f.app
-            .world_mut()
-            .write_message(bevy::input::mouse::MouseMotion {
+        crate::camera::testing::native(
+            f.app.world_mut(),
+            bevy::input::mouse::MouseMotion {
                 delta: Vec2::new(turn, 0.),
-            });
+            },
+        );
     }
     for command in frame(f, session) {
         let events = answer(f, session, command, out);

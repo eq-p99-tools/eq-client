@@ -76,6 +76,31 @@ impl MouseLook {
     }
 }
 
+/// The combined stream keeps button edges in order with motion. Let the owner decide
+/// which presses capture the look, using the roles already assigned by handedness.
+/// A frame ending with the look released contributes nothing, even for a short drag.
+pub(crate) fn look_motion<'a>(
+    events: impl Iterator<Item = &'a WindowEvent>,
+    primary: Option<Entity>,
+    mut held: bool,
+    mut button: impl FnMut(&MouseButtonInput) -> bool,
+) -> Vec2 {
+    let mut delta = Vec2::ZERO;
+    for event in events {
+        match event {
+            WindowEvent::MouseButtonInput(edge) if Some(edge.window) == primary => {
+                held = button(edge);
+                if held && edge.button == MouseButton::Right && edge.state.is_pressed() {
+                    delta = Vec2::ZERO;
+                }
+            }
+            WindowEvent::MouseMotion(motion) if held => delta += motion.delta,
+            _ => {}
+        }
+    }
+    if held { delta } else { Vec2::ZERO }
+}
+
 /// Translate once, before Bevy derives per-frame button state and UI input
 /// from these same native events. Scripted semantic clicks already use roles.
 pub(super) fn handedness(

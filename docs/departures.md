@@ -14,6 +14,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | Name | Kind | What differs |
 | --- | --- | --- |
 | `physical-login-addresses` | Stricter | The list for P99 includes loopback and active physical Ethernet and Wi-Fi addresses only. If no card address is available, the connection address remains the fallback. |
+| `absolute-mouse-look` | Cosmetic | On Windows, moving the pointer over a remote desktop turns the view by the distance moved. The original client can spin instead. The first absolute position after returning to the window sets a starting point. For every mouse, the world and character preview count only motion since the press that began the current look. Releasing the button still discards that frame's motion. |
 | `camera-through-no-hit` | Permissive | The camera passes through placed models the player walks through; the original's camera stops at them |
 | `skill-reply-limit` | Permissive | A beg or pick pocket the server never answers holds spells and items for 10 seconds at most; the original holds them until the answer |
 | `group-join-limit` | Permissive | An accepted group invitation the server never answers holds others back for 10 seconds at most; no limit was found in the original, which seems to refuse them until the server reports a change in the group |

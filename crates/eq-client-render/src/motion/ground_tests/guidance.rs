@@ -197,9 +197,12 @@ fn guidance_yields_presentation_to_unlocked_native_rmb_without_hiding_the_press(
         scene.step(false);
     }
     camera::testing::button(&mut scene.app, MouseButton::Right, true);
-    scene.app.world_mut().write_message(MouseMotion {
-        delta: Vec2::new(50., 0.),
-    });
+    crate::camera::testing::native(
+        scene.app.world_mut(),
+        MouseMotion {
+            delta: Vec2::new(50., 0.),
+        },
+    );
     scene.step(false);
     assert!(scene.app.world().resource::<camera::MouseLook>().held);
     assert!(
@@ -282,9 +285,12 @@ fn melee_and_orbit_facing_use_the_shared_ramp_while_locked_rmb_stays_independent
             );
         }
         camera::testing::button(&mut scene.app, MouseButton::Right, true);
-        scene.app.world_mut().write_message(MouseMotion {
-            delta: Vec2::new(73., 0.),
-        });
+        crate::camera::testing::native(
+            scene.app.world_mut(),
+            MouseMotion {
+                delta: Vec2::new(73., 0.),
+            },
+        );
         let mut prior = actor(&mut scene);
         let mut independent_yaw: Option<f32> = None;
         for _ in 0..60 {
