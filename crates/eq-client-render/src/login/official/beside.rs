@@ -379,12 +379,15 @@ fn other_words<'a>(
         }
         return;
     };
+    // Give text measurement the final wrap width. With only a stretched
+    // column, layout can reserve one line for a notice that draws several.
+    let width = px((cache.x - 2.0 * CORNER).max(0.0));
     window
         .spawn(Node {
             position_type: PositionType::Absolute,
             left: px(CORNER),
             bottom: px(CORNER),
-            width: px((cache.x - 2.0 * CORNER).max(0.0)),
+            width,
             flex_direction: FlexDirection::Column,
             ..default()
         })
@@ -394,7 +397,9 @@ fn other_words<'a>(
                 column.spawn((
                     theme::text(words, skinned::font(label.font), ink),
                     Node {
+                        width,
                         min_height: px(LINE),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                 ));
