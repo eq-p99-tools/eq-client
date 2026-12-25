@@ -28,6 +28,7 @@ mod library;
 pub use instances::CollisionInstance;
 use instances::Surface;
 pub use ladder::smooth as smooth_ladder;
+pub use library::catching_collision_search;
 mod leap;
 pub use leap::Leap;
 mod lift;

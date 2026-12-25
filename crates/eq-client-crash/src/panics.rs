@@ -12,6 +12,17 @@ use crate::report::{self, Kind, Log, Report};
 
 static REPORTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// A panic reaches the log, and with it the log file, a crash report once
+/// the settings folder is known, and the standard error stream.
+pub fn install_panic_hook(_catching_search: fn() -> bool) {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        tracing::error!(target: "eq_client", "The client panicked: {panic}");
+        report_panic(panic);
+        report(panic);
+    }));
+}
+
 /// Writes a report of `panic`, for the client's panic hook. Logs where the
 /// report went. Does nothing before [`crate::configure`].
 pub fn report_panic(panic: &PanicHookInfo<'_>) {

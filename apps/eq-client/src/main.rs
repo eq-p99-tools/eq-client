@@ -747,17 +747,6 @@ fn gap_report(paths: &[PathBuf], arguments: &Arguments) {
     }
 }
 
-/// A panic reaches the log, and with it the log file, a crash report once
-/// the settings folder is known, and the standard error stream.
-fn report_panics() {
-    let report = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic| {
-        tracing::error!("The client panicked: {panic}");
-        eq_client_crash::report_panic(panic);
-        report(panic);
-    }));
-}
-
 // Startup runs before the viewer installs its tracing subscriber.
 fn texture_warning(error: &std::io::Error) {
     eprintln!("warning: could not read graphics pack, using installed textures: {error}");
@@ -860,7 +849,7 @@ fn main() {
     // Before anything prints or opens a file.
     #[cfg(windows)]
     console::close_own();
-    report_panics();
+    eq_client_crash::install_panic_hook(eq_client_core::movement::catching_collision_search);
     let (mut arguments, typed_installation) = parse_arguments();
     if let Some(paths) = &arguments.gap_report {
         gap_report(paths, &arguments);
