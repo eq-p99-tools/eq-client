@@ -60,7 +60,8 @@ With **Live Login Scene** off, the form opens immediately in the middle of
 the painted lake, with a small **Marginal Advantage** logo at the top left.
 The client skips loading the live scene. If the scene is on but fails to load
 or runs too slowly, the form appears over the same lake. The client skips
-the scene on later visits to the login screen until you restart.
+the scene on later visits to the login screen until you restart. The lake stays
+behind the server list and disappears at character selection.
 
 If the painting can't be displayed, the client uses the installed login
 picture. If that picture is blank or missing, the client
