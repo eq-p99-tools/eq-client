@@ -991,6 +991,16 @@ impl CharacterAsset {
         asset
     }
 
+    /// The test triangle with given bone-local points, in both the skin
+    /// posed by the GPU and the primitive in its initial pose.
+    #[must_use]
+    pub fn testing_triangle(points: [[f32; 3]; 3]) -> Self {
+        let mut asset = Self::testing();
+        asset.skins[0].positions = points.to_vec();
+        asset.primitives[0].positions = asset.pose("", 0.0).remove(0).positions;
+        asset
+    }
+
     /// The test model with additional named clips using its animated child
     /// bone. This exercises renderer selection and joint updates without
     /// depending on installed game assets.

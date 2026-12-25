@@ -283,3 +283,77 @@ fn a_thin_box_spans_mask_samples_even_end_on_and_between_pixel_centres() {
         }
     }
 }
+
+#[test]
+fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
+    use bevy::{ecs::system::RunSystemOnce, mesh::skinning::SkinnedMesh};
+
+    let mut world = World::new();
+    character::testing::stores(&mut world);
+    world.init_resource::<Time>();
+    world.init_resource::<crate::spellbook::SpellNames>();
+    world.insert_resource(OnlineState::new(true));
+    let body = eq_client_assets::characters::CharacterAsset::testing_triangle([
+        [-6., -0.125, -0.25],
+        [6., -0.125, 0.25],
+        [0., 0.125, 0.],
+    ]);
+    let asset = character::testing::prepared_from(&mut world, body.clone());
+    let root = character::testing::drawn(&mut world, &asset);
+    let base = asset.body_sides();
+    assert!(base.abs_diff_eq(Vec3::new(0.5, 0.25, 12.), 0.001));
+    world.entity_mut(root).insert(character::BodySides(base));
+    // The standing clip turns the triangle through a quarter turn in one second.
+    for _ in 0..10 {
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(100));
+        world.run_system_once(character::animate).unwrap();
+    }
+    let skin = world.query::<&SkinnedMesh>().single(&world).unwrap();
+    let joints: Vec<_> = skin
+        .joints
+        .iter()
+        .map(|&joint| world.get::<Transform>(joint).unwrap().to_matrix())
+        .collect();
+    let turn = Quat::from_rotation_y(eq_client_core::model_yaw());
+    let drawn = Vec3::AXES.map(|axis| {
+        let (low, high) = body.extent(&joints, turn.inverse() * axis).unwrap();
+        high - low
+    });
+    let drawn = Vec3::from_array(drawn);
+    assert!(
+        drawn.abs_diff_eq(Vec3::new(12., 0.25, 0.5), 0.001),
+        "{drawn}"
+    );
+    let mut model = thin_body(Vec3::new(12., 0.25, 0.5));
+    model.scale = 1.0;
+    model.sides = world.get::<character::BodySides>(root).unwrap().0;
+    let mut lens = lens();
+    lens.far = 630.0;
+    let view = View {
+        eye: &Transform::IDENTITY,
+        lens: &lens,
+        pixels: 720.0,
+    };
+    let unit = |depth: f32| view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
+    let mut previous = drawn.x * unit(lens.far);
+    for depth in [640., 700., 1000., 1500., 2400., 6000.] {
+        assert!(needs_copy(depth, &lens, true));
+        let placed = view.place(
+            &model,
+            Transform::from_xyz(0., 0., -depth),
+            &mut Mask::default(),
+        );
+        let pixels = drawn * placed.scale * unit(depth);
+        assert!(
+            pixels.x <= previous + 0.001,
+            "{depth}: {pixels} after {previous}"
+        );
+        assert!(
+            pixels.abs_diff_eq((drawn * unit(depth)).max(Vec3::splat(3.)), 0.001),
+            "{depth}: {pixels}"
+        );
+        previous = pixels.x;
+    }
+}

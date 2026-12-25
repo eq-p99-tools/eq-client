@@ -213,6 +213,11 @@ type Placed<'w, 's> = (
 #[derive(Component)]
 pub struct Model(pub PreparedCharacter);
 
+/// Requests measurements of the base pieces along their root's axes,
+/// in model units before the root's own scale.
+#[derive(Component)]
+pub struct BodySides(pub Vec3);
+
 /// Attaches the model to the movement root while keeping feet at terrain
 /// height: `feet_offset` under the root in the root's units, the model drawn
 /// at `scale` times its authored size. The root is the player's movement
