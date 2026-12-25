@@ -234,6 +234,7 @@ pub(crate) fn arrive(
     tracing::info!(
         target: "eq_client_render::motion::placement",
         admission = server.admission_id, source = ?server.source,
+        received_x = server.position.x, received_y = server.position.y,
         received_z = server.position.z, feet_z = feet.y, underworld = ?limit,
         below = ?floor.below, above = ?floor.above,
         rise_to = ?floor.target(), reason = floor.reason, "Zone entry ground"

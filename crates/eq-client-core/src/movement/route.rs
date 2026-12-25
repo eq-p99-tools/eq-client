@@ -1929,14 +1929,26 @@ impl Route {
             // A way that ends short of its goal ends right there.
             None => self.partial || self.done_within.is_some(),
         };
-        if self.waypoints.front() != Some(&toward)
-            || !(off || first.is_some_and(on_foot))
-            || !turns
-            || flat(toward - feet) <= AT
-        {
+        let distance = flat(toward - feet);
+        if !turns || distance <= AT {
             return None;
         }
-        let mut left = reach.map_or(0.0, |reach| reach - flat(toward - feet));
+        // Steering can pass the final waypoint while still outside the
+        // requested range. The supported tail from follow_waypoints then
+        // ends at the goal, just like a last leg still in the queue.
+        if self.waypoints.is_empty() && first.is_none() {
+            if self.search.is_some()
+                || self.partial
+                || self.swum.is_some()
+                || distance > reach.unwrap_or(STRIDE_PROBE)
+                || !self.fits(world, feet, (toward - feet).with_y(0.0))
+            {
+                return None;
+            }
+        } else if self.waypoints.front() != Some(&toward) || !(off || first.is_some_and(on_foot)) {
+            return None;
+        }
+        let mut left = reach.map_or(0.0, |reach| reach - distance);
         let (mut at, mut passed, mut end) = (toward, Vec::new(), None);
         for (&next, passage) in self.waypoints.iter().zip(&self.crossings).skip(1) {
             if left <= 0.0 || !on_foot(passage) {
