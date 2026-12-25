@@ -61,6 +61,7 @@ pub(crate) fn form(
     keys: crate::keys::Keys,
     mut typed: MessageReader<KeyboardInput>,
     logical: Res<ButtonInput<Key>>,
+    mut clipboard: Option<ResMut<bevy::clipboard::Clipboard>>,
     buttons: crate::clicks::Clicks<Action>,
     (roots, backdrop): (Query<Entity, With<Root>>, super::Backdrop),
     tools: Tools,
@@ -88,9 +89,10 @@ pub(crate) fn form(
                 front.end(None, &mut link);
             }
         } else {
-            let connected = match take(&mut front, &pressed, &typing, &keys.input, &logical, || {
-                None
-            }) {
+            // Desktop clipboard reads complete immediately. Never apply a late
+            // reply to a different box or keep a password for another frame.
+            let read = || clipboard.as_mut()?.fetch_text().poll_result()?.ok();
+            let connected = match take(&mut front, &pressed, &typing, &keys.input, &logical, read) {
                 Asked::Nothing => Connected::No,
                 Asked::Connect => front.connect(&mut online, &mut link),
                 Asked::QuickConnect => front.quick_connect(&mut online, &mut link),
@@ -155,7 +157,7 @@ fn take(
     typing: &[&KeyboardInput],
     input: &ButtonInput<KeyCode>,
     logical: &ButtonInput<Key>,
-    _paste: impl FnMut() -> Option<String>,
+    paste: impl FnMut() -> Option<String>,
 ) -> Asked {
     let mut asked = if front.request.take() == Some(Request::Connect) {
         Asked::Connect
@@ -175,11 +177,13 @@ fn take(
             Action::NextServer | Action::Cancel | Action::Quit => (),
         }
     }
-    if input.just_pressed(KeyCode::Tab) {
-        front.field = match front.field {
-            Field::Account => Field::Password,
-            Field::Password | Field::None => Field::Account,
-        };
+    // A key-only Tab can also come through the input resource without a text event.
+    if input.just_pressed(KeyCode::Tab)
+        && !typing
+            .iter()
+            .any(|key| key.key_code == KeyCode::Tab && key.state.is_pressed())
+    {
+        next_box(front);
     }
     if input.just_pressed(KeyCode::Escape) {
         front.field = Field::None;
@@ -197,10 +201,33 @@ fn take(
     {
         asked = Asked::Connect;
     }
-    // Keep releases in the batch until each press has its own modifiers.
+    if !input.just_pressed(KeyCode::Escape) {
+        edit(front, typing, logical, paste);
+    }
+    asked
+}
+
+fn next_box(front: &mut FrontEnd) {
+    front.field = match front.field {
+        Field::Account => Field::Password,
+        Field::Password | Field::None => Field::Account,
+    };
+}
+
+fn edit(
+    front: &mut FrontEnd,
+    typing: &[&KeyboardInput],
+    logical: &ButtonInput<Key>,
+    mut paste: impl FnMut() -> Option<String>,
+) {
+    // A paste before Tab belongs to the old box even within a single frame.
     let modifiers = crate::keys::modifiers::snapshots(typing, logical);
     for (key, held) in typing.iter().zip(modifiers) {
-        if !key.state.is_pressed() || crate::keys::modifiers::chorded(held) {
+        if !key.state.is_pressed() {
+            continue;
+        }
+        if key.key_code == KeyCode::Tab && !key.repeat {
+            next_box(front);
             continue;
         }
         let field = match front.field {
@@ -208,27 +235,32 @@ fn take(
             Field::Password => &mut *front.password,
             Field::None => continue,
         };
-        if key.logical_key == Key::Backspace {
-            field.pop();
-            continue;
-        }
-        // A box types what the key types, as the window reports it; the
-        // space bar is a named key, not a character.
-        let Some(text) = key.text.as_deref() else {
-            continue;
-        };
-        // Room for the longest at the first character, so that the box never
-        // moves a password and leaves a copy behind.
-        if field.is_empty() {
-            field.reserve(LONGEST * 4);
-        }
-        for character in text.chars().filter(|c| !c.is_control()) {
-            if field.chars().count() < LONGEST {
-                field.push(character);
+        if crate::keys::modifiers::chorded(held) {
+            // Clipboard entry is a client convenience (labelled departure `login-paste`).
+            let [ctrl, _, alt, command] = held;
+            if !key.repeat
+                && !alt
+                && ((ctrl && !command) || (cfg!(target_os = "macos") && command && !ctrl))
+                && matches!(&key.logical_key, Key::Character(v) if v.eq_ignore_ascii_case("v"))
+                && let Some(text) = paste().map(zeroize::Zeroizing::new)
+            {
+                append(field, text.split(['\r', '\n']).next().unwrap_or_default());
             }
+        } else if key.logical_key == Key::Backspace {
+            field.pop();
+        } else if let Some(text) = key.text.as_deref() {
+            append(field, text);
         }
     }
-    asked
+}
+
+fn append(field: &mut String, text: &str) {
+    // Reserve once so growing the field never leaves a password copy behind.
+    if field.is_empty() {
+        field.reserve(LONGEST * 4);
+    }
+    let remaining = LONGEST.saturating_sub(field.chars().count());
+    field.extend(text.chars().filter(|c| !c.is_control()).take(remaining));
 }
 
 /// Draws the window: the login servers, the boxes, the buttons and the

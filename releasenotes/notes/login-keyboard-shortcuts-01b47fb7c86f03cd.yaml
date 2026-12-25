@@ -1,4 +1,8 @@
 ---
+features:
+  - >
+    Press **Ctrl+V** (**Command+V** on macOS) to paste your account name
+    or password on the login screen.
 fixes:
   - >
     Using a shortcut such as **Ctrl+B** on the login screen no longer adds
