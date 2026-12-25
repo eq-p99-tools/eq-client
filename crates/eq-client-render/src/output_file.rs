@@ -454,7 +454,7 @@ pub(super) fn answers(
         return;
     };
     let time_zone = jiff::tz::TimeZone::system();
-    let text = match dump {
+    let (default, text, success) = match dump {
         Dump::Inventory => {
             let inventory = world.inventory();
             let place = |id: u32, fallback: &str| {
@@ -463,7 +463,11 @@ pub(super) fn answers(
                     .unwrap_or(fallback)
                     .to_owned()
             };
-            inventory_text(&|slot| held_in(inventory, slot), &place)
+            (
+                format!("{}-Inventory.txt", player.name),
+                inventory_text(&|slot| held_in(inventory, slot), &place),
+                None,
+            )
         }
         Dump::Spellbook => {
             let slots = world.spell_book().map_or(&[][..], |book| book.slots());
@@ -471,7 +475,11 @@ pub(super) fn answers(
                 let definition = spells.as_deref()?.spell(id)?;
                 Some((definition.class_levels, definition.name.clone()?))
             };
-            spellbook_text(slots, player.class, &spell)
+            (
+                format!("{}-Spellbook.txt", player.name),
+                spellbook_text(slots, player.class, &spell),
+                None,
+            )
         }
         Dump::GuildBank => {
             return say(&mut chat, GUILD_BANK_ELSEWHERE, GUILD_BANK_ELSEWHERE_WORDS);
@@ -496,14 +504,7 @@ pub(super) fn answers(
                 |messages| messages.said_or(GUILD_WRITTEN, std::slice::from_ref(&name), &fallback),
             );
             let text = guild_file(world, messages, guild_notes.as_deref(), &time_zone);
-            return write(
-                &mut chat,
-                settings.0.eq_directory.as_deref(),
-                typed,
-                &name,
-                &text,
-                Some(line),
-            );
+            (name, text, Some(line))
         }
         Dump::Raid => {
             let text = world.raid().map_or_else(String::new, |raid| {
@@ -514,19 +515,8 @@ pub(super) fn answers(
                 })
             });
             let default = format!("RaidRoster-{}.txt", stamp(&time_zone));
-            return write(
-                &mut chat,
-                settings.0.eq_directory.as_deref(),
-                typed.as_deref(),
-                &default,
-                &text,
-                None,
-            );
+            (default, text, None)
         }
-    };
-    let default = match dump {
-        Dump::Inventory => format!("{}-Inventory.txt", player.name),
-        _ => format!("{}-Spellbook.txt", player.name),
     };
     write(
         &mut chat,
@@ -534,7 +524,7 @@ pub(super) fn answers(
         typed.as_deref(),
         &default,
         &text,
-        None,
+        success,
     );
 }
 

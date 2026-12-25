@@ -47,6 +47,20 @@ fn reports_stay_in_the_game_folder_or_an_existing_subfolder() {
             text_mode("dump\n").as_bytes()
         );
     }
+    let mut chat = ChatState::default();
+    write(
+        &mut chat,
+        Some(&game),
+        Some(r"reports\guild.txt"),
+        "unused",
+        "guild",
+        Some(Said::own("written")),
+    );
+    assert_eq!(chat.history.line(1).unwrap().message.text, "written");
+    assert_eq!(
+        std::fs::read_to_string(game.join("reports/guild.txt")).unwrap(),
+        "guild"
+    );
     let outside = root.0.join("outside.txt");
     root.export("../outside.txt");
     assert!(!outside.exists());
