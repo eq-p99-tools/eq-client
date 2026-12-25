@@ -923,6 +923,7 @@ impl Backdrop<'_> {
     fn idle(&self, front: &FrontEnd) -> bool {
         !front.running()
             && front.status.is_empty()
+            && !self.scene.as_ref().is_some_and(|scene| scene.form_due())
             && self
                 .settings
                 .as_ref()

@@ -48,20 +48,21 @@ from the login server's list, then a character and Enter World. Up/Down and Ente
 also navigate the lists. No preconfigured character name is required.
 
 The **Marginal Advantage** painting stays on the idle login screen for at least
-one second before fading into the live scene. If the scene takes longer to load,
-the painting stays until it is ready. You can start typing during loading.
-Automatic logins and scripts continue during loading and the fade.
+one second before fading into the live scene. You can start typing during
+loading. After five seconds the login form appears beside the painting, even
+if the scene is still loading. Automatic logins and scripts continue throughout.
 
 We made the landscape with an image generator and drew the logo ourselves.
 The lettering uses Cinzel (SIL Open Font License 1.1). Only the finished
 picture ships with the client.
 
-When **Live Login Scene** is off or the scene can't run, the login form appears
-in the middle of the installed login picture. If the picture is blank or missing,
-the client tries the full picture from `default`, `default_old`, then `velious`,
-skipping the chosen skin. If none is usable, the controls sit on a plain
-background. Scripts and screenshots that do not request the live scene keep the
-chosen skin's original picture, even when it is blank.
+With **Live Login Scene** off, the login form opens directly on the installed
+login picture. The same picture appears if the scene can't run. If the picture
+is blank or missing, the client tries the full picture from `default`,
+`default_old`, then `velious`, skipping the chosen skin. If none is usable,
+the controls sit on a plain background. Scripts and screenshots that do not
+request the live scene keep the chosen skin's original picture, even when it is
+blank.
 
 While the live scene plays behind the login screen, the skin's login controls stand
 at the window's right, where the scene darkens gently, with no frame round them. The

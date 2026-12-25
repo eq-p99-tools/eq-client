@@ -34,7 +34,7 @@ impl LoginScene {
     pub(crate) fn opening_for_tests() -> Self {
         Self {
             wanted: true,
-            phase: Phase::Opening(0),
+            phase: Phase::Opening(0, None),
             ..default()
         }
     }
@@ -682,7 +682,7 @@ fn it_goes_with_the_login_screens_and_comes_back_with_them() {
     app.insert_resource(FrontEnd::default());
     app.world_mut().resource_mut::<LoginScene>().wanted = true;
     frame(&mut app, 0.01);
-    assert!(matches!(live(&app).phase, Phase::Opening(_)));
+    assert!(matches!(live(&app).phase, Phase::Opening(..)));
 }
 
 #[test]
