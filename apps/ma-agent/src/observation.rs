@@ -30,7 +30,7 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
         let (spawn_id, revision) = actor(target)?;
         json!({"spawn_id": spawn_id, "revision": revision, "hp_percent": health(target)?})
     };
-    Ok(json!({
+    let mut observed = json!({
         "revision": status["revision"].as_u64().ok_or(INVALID)?,
         "connection_revision": agent["connection_revision"].as_u64().ok_or(INVALID)?,
         "world": world,
@@ -41,7 +41,43 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
         },
         "target": target,
         "nearby": nearby
-    }))
+    });
+    // A client without roster support has no opinion about membership.
+    if let Some(value) = agent.get("group") {
+        observed["group"] = group(value)?;
+    }
+    Ok(observed)
+}
+
+fn group(value: &Value) -> Checked<Value> {
+    if value.is_null() {
+        return Ok(Value::Null);
+    }
+    let members = value["members"]
+        .as_array()
+        .filter(|names| names.len() <= 5)
+        .ok_or(INVALID)?;
+    let members = members
+        .iter()
+        .map(group_name)
+        .collect::<Checked<Vec<_>>>()?;
+    let truncated = value["truncated"].as_bool().ok_or(INVALID)?;
+    let leader = value.get("leader").ok_or(INVALID)?;
+    let leader = match leader["kind"].as_str() {
+        Some("self") => json!({"kind": "self"}),
+        Some("other") => json!({"kind": "other", "name": group_name(&leader["name"])?}),
+        None if leader.is_null() => Value::Null,
+        _ => return Err(INVALID),
+    };
+    Ok(json!({"members": members, "truncated": truncated, "leader": leader}))
+}
+
+fn group_name(value: &Value) -> Checked<&str> {
+    let name = text(value)?;
+    if name.is_empty() {
+        return Err(INVALID);
+    }
+    Ok(name)
 }
 
 fn world_of(status: &Value) -> Checked<Value> {

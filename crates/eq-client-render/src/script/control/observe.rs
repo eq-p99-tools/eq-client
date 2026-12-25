@@ -53,8 +53,37 @@ pub(super) fn snapshot(online: &OnlineState) -> Value {
             "hp_percent": world.observed_player_health()
         },
         "target": target(world),
+        "group": group(world),
         "nearby": nearby
     })
+}
+
+/// Roster news can precede both the leader's name and nearby spawns.
+/// Keep the player's own name out of the observation even when leading.
+fn group(world: &ClientWorld) -> Option<Value> {
+    const OTHER_MEMBERS: usize = 5;
+    let roster = world.group()?;
+    let leader = roster
+        .leader
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            if world.leads_group() {
+                json!({"kind": "self"})
+            } else {
+                json!({"kind": "other", "name": name})
+            }
+        });
+    let members = roster
+        .members
+        .iter()
+        .take(OTHER_MEMBERS)
+        .collect::<Vec<_>>();
+    Some(json!({
+        "members": members,
+        "truncated": roster.members.len() > OTHER_MEMBERS,
+        "leader": leader
+    }))
 }
 
 fn position(point: WorldPosition) -> Value {

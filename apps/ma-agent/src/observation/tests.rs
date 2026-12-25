@@ -63,6 +63,9 @@ fn group_observations_distinguish_unsupported_solo_and_unknown_leadership() {
         }
         assert_eq!(observation(&doc).unwrap()["group"], group);
     }
+    let full = json!({"members":["A","B","C","D","E"], "leader":null, "truncated":true});
+    doc["agent"]["group"] = full.clone();
+    assert_eq!(observation(&doc).unwrap()["group"], full);
 }
 
 #[test]
