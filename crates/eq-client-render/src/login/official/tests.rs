@@ -913,6 +913,89 @@ fn turn_off_scene(app: &mut App) {
     app.insert_resource(crate::options::OptionsState::new(&options));
 }
 
+/// Scene runs before input. Character select can quit after that check but
+/// before the official login screen draws, all in the same update.
+fn quit_to_login(install: &Path, off: bool, comparison: bool) -> App {
+    use crate::clicks::testing::{press, release};
+    let (mut app, heard) = login_host(install, vec![server("Example", "remembered")]);
+    if off {
+        turn_off_scene(&mut app);
+    }
+    if comparison {
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .screenshot = Some("login.png".into());
+    }
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (
+            watch.before(crate::login_scene::watch),
+            super::super::quit.after(form::form).before(login_screen),
+        ),
+    );
+    app.update();
+    app.world_mut()
+        .resource_mut::<FrontEnd>()
+        .type_scripted()
+        .unwrap();
+    app.world_mut().resource_mut::<FrontEnd>().request = Some(Request::Connect);
+    app.update();
+    assert!(app.world().resource::<FrontEnd>().running());
+    app.world_mut().resource_mut::<OnlineState>().selection =
+        Some(crate::character_select::Selection::new(7, Vec::new()));
+    let button = app
+        .world_mut()
+        .spawn((
+            crate::controls_base::Interaction::None,
+            crate::character_select::Action::Quit,
+        ))
+        .id();
+    press(&mut app, Some(button));
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    assert_no_login_art(&mut app);
+    assert!(app.world().resource::<FrontEnd>().running());
+    release(&mut app, Some(button));
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert!(app.world().resource::<OnlineState>().selection.is_none());
+    assert_eq!(heard.lock().unwrap().connects.len(), 1);
+    app
+}
+
+#[test]
+fn character_select_quit_draws_the_painting_on_the_release_frame() {
+    let install = pictured("quit-to-painting");
+    let mut app = quit_to_login(&install, false, false);
+    for _ in 0..2 {
+        assert_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        assert_eq!(count::<LoginRoot>(&mut app), 0);
+        assert!(app.world().resource::<LoginScene>().opening());
+        app.update();
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn character_select_quit_respects_the_lake_and_comparison_on_the_release_frame() {
+    let install = pictured("quit-to-still");
+    for comparison in [true, false] {
+        let mut app = quit_to_login(&install, true, comparison);
+        assert_eq!(count::<LoginRoot>(&mut app), 1);
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+        if comparison {
+            assert_no_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        } else {
+            assert_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+            assert!(app.world().resource::<LoginScene>().lake());
+        }
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
 #[test]
 fn live_scene_off_shows_the_lake_and_working_form_on_the_first_frame_and_every_return() {
     let install = pictured("login-off");
