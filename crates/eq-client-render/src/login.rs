@@ -141,6 +141,12 @@ pub trait Worker: Send + Sync {
     /// it was asked to, or ended without a reason.
     fn reason(&self) -> Option<String>;
 
+    /// The session stage and a diagnostic safe for the client log.
+    /// Omit account, character and server details, even on a failed login.
+    fn end_diagnostic(&self) -> Option<String> {
+        None
+    }
+
     /// Whether the session closed its updates itself as it ended, whether
     /// or not its last word fit in the queue; false for one that vanished,
     /// such as on a panic.
@@ -634,6 +640,13 @@ pub(super) fn watch(mut front: ResMut<FrontEnd>, online: Res<OnlineState>, mut l
     if !world.ended() {
         return;
     }
+    // Automatic login can end before the viewer opens the log. The current
+    // worker keeps the cause until this first terminal update reaches us.
+    if let Some(diagnostic) = running.worker.end_diagnostic() {
+        error!("Session ended: {diagnostic}");
+    } else {
+        info!("Session ended without a worker diagnostic");
+    }
     let reason = running.worker.reason().unwrap_or_else(|| {
         if running.past_login {
             "The connection to the server ended".to_owned()
@@ -957,6 +970,7 @@ pub(crate) mod testing {
     pub(crate) struct Thread {
         pub(crate) stopped: Arc<AtomicBool>,
         pub(crate) reason: Arc<Mutex<Option<String>>>,
+        pub(crate) diagnostic: Arc<Mutex<Option<String>>>,
         pub(crate) closed: Arc<AtomicBool>,
         pub(crate) wakes: Arc<AtomicUsize>,
     }
@@ -972,6 +986,10 @@ pub(crate) mod testing {
 
         fn reason(&self) -> Option<String> {
             self.reason.lock().unwrap().clone()
+        }
+
+        fn end_diagnostic(&self) -> Option<String> {
+            self.diagnostic.lock().unwrap().clone()
         }
 
         fn closed(&self) -> bool {

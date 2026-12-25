@@ -216,7 +216,10 @@ fn full_event_queue_does_not_block_worker_shutdown() {
     let owner = SessionWorker {
         cancel: CancellationToken::default(),
         worker: Some(worker),
-        reason: Arc::new(Mutex::new(Some("The zone server stopped answering".into()))),
+        reason: Arc::new(Mutex::new(Some(Failure {
+            message: "The zone server stopped answering".into(),
+            diagnostic: "Connected: session failed".into(),
+        }))),
         closed,
         receive_clock: freshness::ReceiveBridge::default(),
         wake: eq_network::client::Wake::new(),
@@ -227,6 +230,10 @@ fn full_event_queue_does_not_block_worker_shutdown() {
     assert_eq!(
         eq_client_render::Worker::reason(&owner).as_deref(),
         Some("The zone server stopped answering")
+    );
+    assert_eq!(
+        eq_client_render::Worker::end_diagnostic(&owner).as_deref(),
+        Some("Connected: session failed")
     );
     drop(owner);
     // The end waited behind what the window had yet to take.
@@ -255,7 +262,10 @@ fn failed_player_admission_maps_to_an_actionable_terminal_reason() {
     ));
     assert!(status_update(ConnectionState::Disconnected).is_none());
     assert_eq!(
-        player_words(&RunError::PlayerAdmission(PlayerAdmissionError)),
+        player_words(
+            &RunError::PlayerAdmission(PlayerAdmissionError),
+            Link::Entering
+        ),
         "The zone connected, but your character data could not be read. \
              Log in again to retry entering the character."
     );
@@ -266,13 +276,17 @@ fn a_rejected_login_and_any_other_ending_read_in_the_librarys_words() {
     use eq_network::client::LoginError;
 
     assert_eq!(
-        player_words(&RunError::Login(LoginError::InvalidCredentials)),
+        player_words(
+            &RunError::Login(LoginError::InvalidCredentials),
+            Link::LoggingIn
+        ),
         "Login account or password was rejected"
     );
     assert_eq!(
-        player_words(&RunError::Failed(anyhow::anyhow!(
-            "the connection was lost"
-        ))),
+        player_words(
+            &RunError::Failed(anyhow::anyhow!("the connection was lost")),
+            Link::Connected
+        ),
         "The session ended: the connection was lost"
     );
 }
@@ -296,9 +310,129 @@ fn a_transport_ending_shows_plain_words_and_keeps_the_diagnostic() {
         ),
     ] {
         let error = RunError::Terminated(termination);
-        assert_eq!(player_words(&error), "Disconnected from the server");
+        assert_eq!(
+            player_words(&error, Link::Connected),
+            "Disconnected from the server"
+        );
         assert_eq!(format!("{error:#}"), diagnostic);
+        assert_eq!(super::diagnostic(&error), diagnostic);
     }
+}
+
+#[test]
+fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
+    use eq_network::client::ConnectionStage;
+
+    let cause =
+        anyhow::Error::new(eq_network::old_transport::ServerClosed).context("private detail");
+    let error = RunError::Failed(cause);
+    assert_eq!(diagnostic(&error), "server closed session");
+    assert!(status_update(ConnectionState::Disconnected).is_none());
+    for (stage, expected) in [
+        (
+            ConnectionStage::ConnectingLogin,
+            "Server closed during login. Try again shortly.",
+        ),
+        (
+            ConnectionStage::ConnectingZone,
+            "Server closed on entry. You may still be in game. Try again soon.",
+        ),
+        (ConnectionStage::Ready, "Disconnected from the server"),
+    ] {
+        let WorldUpdate::Connection(link) = progress_update(stage) else {
+            panic!("missing stage");
+        };
+        let failure = Failure::new(&error, link);
+        assert_eq!(failure.message, expected);
+        assert_eq!(
+            failure.diagnostic,
+            format!("{link:?}: server closed session")
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_session_logs_its_cause_once_at_info_and_returns_no_message() {
+    use tracing::{
+        Event, Metadata, Subscriber,
+        field::Field,
+        span::{Attributes, Id, Record},
+    };
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<(tracing::Level, String)>>>);
+    impl Subscriber for Log {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            event.record(&mut |field: &Field, value: &dyn std::fmt::Debug| {
+                if field.name() == "message" {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((*event.metadata().level(), format!("{value:?}")));
+                }
+            });
+        }
+    }
+    let log = Log::default();
+    tracing::subscriber::with_default(log.clone(), || {
+        let error = RunError::Failed(anyhow::anyhow!("world handshake timed out"));
+        let active = Failure::report(&error, Link::Entering, false).unwrap();
+        assert_eq!(
+            active.message,
+            "The session ended: world handshake timed out"
+        );
+        assert_eq!(log.0.lock().unwrap().len(), 0);
+        assert!(Failure::report(&error, Link::Entering, true).is_none());
+    });
+    assert_eq!(
+        *log.0.lock().unwrap(),
+        [(
+            tracing::Level::INFO,
+            "Session ended: Entering: world handshake timed out".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn the_session_log_keeps_a_timed_out_handshake_and_its_stage() {
+    let error = RunError::Failed(anyhow::anyhow!("world handshake timed out"));
+    let failure = Failure::new(&error, Link::Entering);
+    assert_eq!(failure.diagnostic, "Entering: world handshake timed out");
+}
+
+#[test]
+fn session_diagnostics_keep_the_causes_of_io_and_delivery_errors() {
+    let cause = std::io::Error::new(std::io::ErrorKind::TimedOut, "reply deadline passed");
+    let error = RunError::Failed(anyhow::Error::new(cause).context("world handshake timed out"));
+    assert_eq!(
+        Failure::new(&error, Link::LoggingIn).diagnostic,
+        "LoggingIn: world handshake timed out: reply deadline passed"
+    );
+    let error = RunError::Handler(anyhow::anyhow!("receiver closed").context("forward update"));
+    assert_eq!(
+        Failure::new(&error, Link::Connected).diagnostic,
+        "Connected: deliver client event: forward update: receiver closed"
+    );
+}
+
+#[test]
+fn only_a_received_close_can_suggest_the_character_is_still_in_the_world() {
+    let error = RunError::Failed(anyhow::anyhow!("server closed session"));
+    assert_eq!(diagnostic(&error), "server closed session");
+    assert_eq!(
+        player_words(&error, Link::Entering),
+        "The session ended: server closed session"
+    );
 }
 
 #[test]

@@ -135,13 +135,37 @@ pub struct SessionOptions {
     pub auto_eat: AutoEat,
 }
 
+/// Keep the player's message separate from the private session diagnostic.
+struct Failure {
+    message: String,
+    diagnostic: String,
+}
+
+impl Failure {
+    fn report(error: &RunError, phase: Link, cancelled: bool) -> Option<Self> {
+        if cancelled {
+            // The login screen won't receive a cancelled worker's failure.
+            tracing::info!("Session ended: {phase:?}: {}", diagnostic(error));
+            return None;
+        }
+        Some(Self::new(error, phase))
+    }
+
+    fn new(error: &RunError, phase: Link) -> Self {
+        Self {
+            message: player_words(error, phase),
+            diagnostic: format!("{phase:?}: {}", diagnostic(error)),
+        }
+    }
+}
+
 /// Owns a session's thread: dropping it cancels the session and waits for
 /// the thread to end.
 pub struct SessionWorker {
     cancel: CancellationToken,
     worker: Option<JoinHandle<()>>,
-    /// Why the session ended, once it has, in the player's words.
-    reason: Arc<Mutex<Option<String>>>,
+    /// Published before the terminal update, even if the viewer is still starting.
+    reason: Arc<Mutex<Option<Failure>>>,
     /// Whether the thread closed its updates itself as it ended.
     closed: Arc<AtomicBool>,
     /// Latest exact observation, bound to this worker rather than its FIFO.
@@ -206,6 +230,7 @@ impl SessionWorker {
             let mut spell_bridge = SpellBridge::new(spell_provider);
             let mut options = RunOptions::default();
             options.reconnect = false;
+            let mut phase = Link::LoggingIn;
             let result = {
                 // A Titanium login sends what the installation's files hold.
                 let sight = crate::logins::speaks_titanium(protocol).then(|| {
@@ -344,6 +369,9 @@ impl SessionWorker {
                         }
                     };
                     if let Some(update) = update {
+                        if let WorldUpdate::Connection(link) = &update {
+                            phase = *link;
+                        }
                         sender.send(&worker_cancel, update)?;
                     }
                     Ok(())
@@ -354,13 +382,17 @@ impl SessionWorker {
             crate::gaps::end();
             eq_client_crash::network_in_zone(false);
             if let Err(error) = result {
-                tracing::error!("Session ended: {error:#}");
-                // A session asked to stop ends without a reason to show.
-                if !worker_cancel.is_cancelled() {
-                    *eq_client_core::locks::lock(&ended) = Some(player_words(&error));
+                if let Some(failure) = Failure::report(&error, phase, worker_cancel.is_cancelled())
+                {
+                    *eq_client_core::locks::lock(&ended) = Some(failure);
                 }
                 end_updates(sender, &closing);
             } else {
+                tracing::info!(
+                    ?phase,
+                    cancelled = worker_cancel.is_cancelled(),
+                    "Session stopped"
+                );
                 closing.store(true, Ordering::Release);
             }
         });
@@ -459,7 +491,15 @@ impl eq_client_render::Worker for SessionWorker {
     }
 
     fn reason(&self) -> Option<String> {
-        eq_client_core::locks::lock(&self.reason).clone()
+        eq_client_core::locks::lock(&self.reason)
+            .as_ref()
+            .map(|end| end.message.clone())
+    }
+
+    fn end_diagnostic(&self) -> Option<String> {
+        eq_client_core::locks::lock(&self.reason)
+            .as_ref()
+            .map(|end| end.diagnostic.clone())
     }
 
     fn closed(&self) -> bool {
@@ -483,9 +523,37 @@ impl eq_client_render::Worker for SessionWorker {
     }
 }
 
-/// Player-facing reason for returning to login. The worker logs the full
-/// error separately.
-fn player_words(error: &RunError) -> String {
+/// Only the transport can distinguish a received close from a local stop.
+fn legacy_close(error: &RunError) -> bool {
+    matches!(error, RunError::Failed(cause) if cause.is::<eq_network::old_transport::ServerClosed>())
+}
+
+/// Keep the library's cause chain in the private log, including I/O context.
+fn diagnostic(error: &RunError) -> String {
+    if legacy_close(error) {
+        return "server closed session".into();
+    }
+    match error {
+        RunError::Login(_) => "login rejected".into(),
+        RunError::PlayerAdmission(_) => "character data unreadable".into(),
+        RunError::Terminated(termination) => termination.to_string(),
+        RunError::Handler(cause) => format!("deliver client event: {cause:#}"),
+        RunError::Failed(cause) => format!("{cause:#}"),
+        _ => "unknown session error".into(),
+    }
+}
+
+/// A close says nothing about the cause. A character left in the world
+/// is one possibility only once the player has asked to enter.
+fn player_words(error: &RunError, phase: Link) -> String {
+    if legacy_close(error) {
+        return match phase {
+            Link::LoggingIn => "Server closed during login. Try again shortly.",
+            Link::Entering => "Server closed on entry. You may still be in game. Try again soon.",
+            _ => "Disconnected from the server",
+        }
+        .into();
+    }
     match error {
         RunError::Login(refusal) => refusal.to_string(),
         RunError::PlayerAdmission(admission) => {

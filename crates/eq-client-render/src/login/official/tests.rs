@@ -128,7 +128,7 @@ fn installation(name: &str, files: &[&str]) -> PathBuf {
 const WHOLE: [&str; 3] = ["EQLSUI_Pieces.xml", LOGIN.0, WORLDS.0];
 
 /// An app on this installation, offering these login servers.
-fn launch(install: &Path, servers: Vec<LoginServer>) -> (App, Arc<Mutex<Heard>>) {
+fn login_host(install: &Path, servers: Vec<LoginServer>) -> (App, Arc<Mutex<Heard>>) {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let fake = Fake {
         servers,
@@ -144,19 +144,24 @@ fn launch(install: &Path, servers: Vec<LoginServer>) -> (App, Arc<Mutex<Heard>>)
         .insert_resource(crate::online::Updates(std::sync::Mutex::new(None)))
         .init_resource::<Time<Real>>()
         .add_message::<KeyboardInput>()
-        .add_message::<AppExit>()
-        .add_systems(
-            Update,
-            (
-                claim,
-                read,
-                (form::form, worlds::worlds),
-                login_screen,
-                worlds_screen,
-                watch,
-            )
-                .chain(),
-        );
+        .add_message::<AppExit>();
+    (app, heard)
+}
+
+fn launch(install: &Path, servers: Vec<LoginServer>) -> (App, Arc<Mutex<Heard>>) {
+    let (mut app, heard) = login_host(install, servers);
+    app.add_systems(
+        Update,
+        (
+            claim,
+            read,
+            (form::form, worlds::worlds),
+            login_screen,
+            worlds_screen,
+            watch,
+        )
+            .chain(),
+    );
     app.update();
     (app, heard)
 }
@@ -852,4 +857,98 @@ fn cache_zone_textures_moves_with_the_footer_even_when_the_picker_does_not() {
     assert_eq!((small.left, small.top), (px(20), px(330)));
     assert!(shown(&mut app).iter().any(|word| word == "Other account"));
     std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn a_close_during_login_or_entry_shows_the_worker_reason_without_reconnecting() {
+    use eq_client_core::{WorldUpdate, world::Link};
+
+    for (label, phase, reason) in [
+        (
+            "early",
+            Link::LoggingIn,
+            "Server closed during login. Try again shortly.",
+        ),
+        (
+            "entry",
+            Link::Entering,
+            "Server closed on entry. You may still be in game. Try again soon.",
+        ),
+    ] {
+        for (skin, files) in [("full", &WHOLE[..]), ("partial", &WHOLE[..2])] {
+            let install = installation(&format!("{skin}-{label}"), files);
+            let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+            app.init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<StandardMaterial>>()
+                .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+                .add_systems(
+                    Update,
+                    (
+                        crate::online::receive,
+                        watch,
+                        claim,
+                        super::super::depart,
+                        read,
+                        (form::form, worlds::worlds),
+                        login_screen,
+                        worlds_screen,
+                    )
+                        .chain(),
+                );
+            app.update();
+            app.world_mut().resource_mut::<FrontEnd>().request = Some(Request::Connect);
+            app.update();
+            {
+                let heard = heard.lock().unwrap();
+                let (updates, _, worker) = heard.sessions.last().unwrap();
+                *worker.reason.lock().unwrap() = Some(reason.into());
+                *worker.diagnostic.lock().unwrap() =
+                    Some(format!("{phase:?}: server closed session"));
+                worker
+                    .closed
+                    .store(true, std::sync::atomic::Ordering::Release);
+                for link in [Link::LoggingIn, phase, Link::Ended, Link::Ended] {
+                    updates.send(WorldUpdate::Connection(link)).unwrap();
+                }
+            }
+            // Automatic login can finish before the viewer opens its log.
+            // Install the subscriber only after all updates have arrived.
+            app.edit_schedule(Update, |schedule| {
+                schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+            });
+            let log = install.join("late.log");
+            let capture = bevy::log::tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(std::fs::File::create(&log).unwrap())
+                .finish();
+            let guard = bevy::log::tracing::subscriber::set_default(capture);
+            for _ in 0..2 {
+                app.update();
+                assert!(!app.world().resource::<FrontEnd>().running());
+                assert_eq!(count::<LoginRoot>(&mut app), usize::from(skin == "full"));
+                assert_eq!(
+                    count::<form::Root>(&mut app),
+                    usize::from(skin == "partial")
+                );
+                assert_eq!(
+                    shown(&mut app)
+                        .iter()
+                        .filter(|t| t.as_str() == reason)
+                        .count(),
+                    1
+                );
+                assert_eq!(heard.lock().unwrap().connects.len(), 1);
+            }
+            drop(guard);
+            let logged = std::fs::read_to_string(log).unwrap();
+            assert_eq!(
+                logged
+                    .matches(&format!("{phase:?}: server closed session"))
+                    .count(),
+                1
+            );
+            assert!(!logged.contains(reason));
+            std::fs::remove_dir_all(install).unwrap();
+        }
+    }
 }
