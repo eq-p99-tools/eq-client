@@ -91,7 +91,9 @@ impl Preset {
             ("world", self.world.clone()),
         ]
         .into_iter()
-        .filter_map(|(key, value)| Some((key, value?)))
+        // A world's name is the login server's text: a line break in it would
+        // add lines of its own, a `host` among them.
+        .filter_map(|(key, value)| Some((key, value?.replace(char::is_control, " "))))
     }
 }
 
@@ -559,6 +561,19 @@ mod tests {
         ));
         assert!(!text.contains("password"));
         assert_eq!(Presets::read(&text), presets);
+    }
+
+    #[test]
+    fn a_worlds_name_never_adds_lines_to_the_file() {
+        let mut presets = Presets::seeded(&Endpoint::default());
+        presets.list[0].world = Some("Example\nhost = 192.0.2.1\r\n[Other]\ntype = p99".into());
+        let read = Presets::read(&presets.text());
+        assert_eq!(read.list.len(), 4);
+        assert_eq!(read.list[0].host, presets.list[0].host);
+        assert_eq!(
+            read.list[0].world.as_deref(),
+            Some("Example host = 192.0.2.1  [Other] type = p99")
+        );
     }
 
     #[test]
