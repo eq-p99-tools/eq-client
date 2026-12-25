@@ -20,6 +20,8 @@ pub(super) struct Control {
     revision: u64,
     processed: u64,
     seen: Option<Value>,
+    // A comparison survives dispatch. It cannot authorize another action.
+    watched: Option<Value>,
     pending: Option<Value>,
     owned: Option<u64>,
 }
@@ -32,6 +34,7 @@ impl Control {
             revision: 0,
             processed: 0,
             seen: None,
+            watched: None,
             pending: None,
             owned: None,
         };
@@ -94,6 +97,7 @@ impl Control {
         match name {
             "observe" => {
                 self.seen = None;
+                self.watched = None;
                 let view = observation(&self.status()?)?;
                 self.seen = Some(view.clone());
                 Ok(view)
@@ -101,6 +105,7 @@ impl Control {
             "operation" if self.pending.is_some() => self.receipt(tick),
             "operation" => self.operation(args["wait_ms"].as_u64().unwrap_or(0), tick),
             _ if self.pending.is_some() => Err("check_pending_receipt".into()),
+            "wait_group" => self.wait_group(args["wait_ms"].as_u64().unwrap_or(0), tick),
             "stop" => {
                 let status = self.status()?;
                 let id = self.owned.ok_or("not_active_owner")?;
@@ -124,7 +129,7 @@ impl Control {
                 let current = observation(&status)?;
                 let seen = self.seen.as_ref().ok_or("observe_first")?;
                 let action = checked_action(name, args, seen, &current)?;
-                self.seen = None;
+                self.watched = self.seen.take();
                 self.publish(
                     &status,
                     json!({
@@ -136,6 +141,33 @@ impl Control {
             }
             _ => Err("invalid_arguments".into()),
         }
+    }
+
+    fn wait_group(&mut self, millis: u64, tick: &mut Tick<'_>) -> Reply {
+        let baseline = self
+            .seen
+            .take()
+            .or_else(|| self.watched.take())
+            .ok_or("observe_first")?;
+        require_group(&baseline)?;
+        let change = self.wait(tick, Duration::from_millis(millis), |doc| {
+            let view = observation(doc)?;
+            same_world(&baseline, &view)?;
+            require_group(&view)?;
+            Ok(view["group"] != baseline["group"]
+                || view["group_invitation"] != baseline["group_invitation"])
+        })?;
+        let Some(doc) = change else {
+            self.watched = Some(baseline);
+            return Ok(json!({"changed":false}));
+        };
+        let view = observation(&doc)?;
+        let result = json!({
+            "changed": true, "revision": view["revision"],
+            "group": view["group"], "group_invitation": view["group_invitation"]
+        });
+        self.watched = Some(view);
+        Ok(result)
     }
 
     fn publish(&mut self, status: &Value, mut request: Value, tick: &mut Tick<'_>) -> Reply {
@@ -247,17 +279,29 @@ fn same_actor(left: &Value, right: &Value) -> bool {
     left["spawn_id"] == right["spawn_id"] && left["revision"] == right["revision"]
 }
 
+fn require_group(view: &Value) -> Result<(), &'static str> {
+    if view.get("group").is_none() || view.get("group_invitation").is_none() {
+        return Err("group_unavailable");
+    }
+    Ok(())
+}
+
+fn same_world(seen: &Value, current: &Value) -> Result<(), &'static str> {
+    if seen["world"] != current["world"]
+        || seen["connection_revision"] != current["connection_revision"]
+    {
+        return Err("world_changed");
+    }
+    Ok(())
+}
+
 fn checked_action(
     name: &str,
     args: &Value,
     seen: &Value,
     current: &Value,
 ) -> Result<Value, &'static str> {
-    if seen["world"] != current["world"]
-        || seen["connection_revision"] != current["connection_revision"]
-    {
-        return Err("world_changed");
-    }
+    same_world(seen, current)?;
     let mut action = args.clone();
     action["kind"] = json!(name);
     if name == "group_accept" {
