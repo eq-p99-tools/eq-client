@@ -463,6 +463,91 @@ mod tests {
         input.clear();
     }
 
+    fn key(app: &mut App, code: KeyCode, logical_key: Key, down: bool, text: Option<&str>) {
+        use bevy::input::ButtonState;
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<Window>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key,
+            state: if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+            text: text.map(Into::into),
+            repeat: false,
+            window,
+        });
+    }
+
+    #[test]
+    fn a_shortcut_pressed_and_released_in_one_frame_does_not_type_in_the_account() {
+        let (mut app, _) = app(vec![server("Example", "")]);
+        app.add_plugins(bevy::input::InputPlugin);
+        app.update();
+        assert_eq!(app.world().resource::<FrontEnd>().field, Field::Account);
+        for (code, modifier) in [
+            (KeyCode::ControlLeft, Key::Control),
+            (KeyCode::AltLeft, Key::Alt),
+            (KeyCode::SuperLeft, Key::Super),
+        ] {
+            key(&mut app, code, modifier.clone(), true, None);
+            key(
+                &mut app,
+                KeyCode::KeyB,
+                Key::Character("b".into()),
+                true,
+                Some("b"),
+            );
+            key(
+                &mut app,
+                KeyCode::KeyB,
+                Key::Character("b".into()),
+                false,
+                None,
+            );
+            key(&mut app, code, modifier, false, None);
+            key(
+                &mut app,
+                KeyCode::KeyA,
+                Key::Character("a".into()),
+                true,
+                Some("a"),
+            );
+            key(
+                &mut app,
+                KeyCode::KeyA,
+                Key::Character("a".into()),
+                false,
+                None,
+            );
+        }
+        app.update();
+        assert_eq!(app.world().resource::<FrontEnd>().account, "aaa");
+    }
+
+    #[test]
+    fn the_password_ignores_held_control_but_accepts_alt_gr_shift_and_space() {
+        let (mut app, _) = app(vec![server("Example", "remembered")]);
+        app.add_plugins(bevy::input::InputPlugin);
+        app.update();
+        assert_eq!(app.world().resource::<FrontEnd>().field, Field::Password);
+        key(&mut app, KeyCode::ControlLeft, Key::Control, true, None);
+        app.update();
+        type_text(&mut app, "b");
+        key(&mut app, KeyCode::AltRight, Key::Alt, true, None);
+        type_text(&mut app, "@");
+        key(&mut app, KeyCode::AltRight, Key::Alt, false, None);
+        key(&mut app, KeyCode::ControlLeft, Key::Control, false, None);
+        key(&mut app, KeyCode::ShiftLeft, Key::Shift, true, None);
+        type_text(&mut app, "A ");
+        assert_eq!(app.world().resource::<FrontEnd>().password.as_str(), "@A ");
+    }
+
     #[test]
     fn the_login_screen_types_the_password_hidden_and_hands_it_over_once() {
         let (mut app, heard) = app(vec![server("Example", "remembered")]);
