@@ -1,0 +1,2 @@
+features:
+  - "The client now opens on its own **Marginal Advantage** title card instead of the skin's login picture. The card fades away as the live login scene appears. If the scene is turned off or can't run on your computer, the login form stands on the title card instead."

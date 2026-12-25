@@ -381,6 +381,32 @@ impl CharacterAsset {
         self.span().map_or(1.0, |(min, max)| (max - min).max(1.0))
     }
 
+    /// The base-pose mesh's longest side, across, up or along, in native EQ
+    /// world units; at least one, as [`Self::height`]. A bat or a snake lies
+    /// low and long in its base pose, so its height says little of its size.
+    pub fn longest(&self) -> f32 {
+        let (min, max) = self
+            .primitives
+            .iter()
+            .zip(&self.pieces)
+            .filter(|(_, piece)| piece.base())
+            .flat_map(|(p, _)| &p.positions)
+            .fold(
+                ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
+                |(mut min, mut max), p| {
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(p[axis]);
+                        max[axis] = max[axis].max(p[axis]);
+                    }
+                    (min, max)
+                },
+            );
+        (0..3)
+            .map(|axis| max[axis] - min[axis])
+            .filter(|side| side.is_finite())
+            .fold(1.0, f32::max)
+    }
+
     /// The lowest and highest points of the base-pose mesh, such as the
     /// soles and the top of the head, in native EQ world units; None for a
     /// model without base pieces.

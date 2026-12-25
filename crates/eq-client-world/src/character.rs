@@ -267,6 +267,12 @@ impl PreparedCharacter {
         self.asset.height()
     }
 
+    /// The model's longest side in its base pose.
+    #[must_use]
+    pub fn longest(&self) -> f32 {
+        self.asset.longest()
+    }
+
     /// How far its body lies from its soles along the way it faces, in
     /// model units, negative where it lies behind them, read once from the
     /// death clip's last frame; None for a model without that clip.

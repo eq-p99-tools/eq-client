@@ -904,11 +904,22 @@ pub(crate) fn cover<'a>(commands: &'a mut Commands, root: impl Bundle) -> Entity
     ))
 }
 
+/// Whether the login screens stand over the live scene or the title card,
+/// rather than on black with the skin's still picture.
+pub(crate) fn over(
+    scene: Option<&crate::login_scene::LoginScene>,
+    card: Option<&crate::title_card::TitleCard>,
+) -> bool {
+    scene.is_some_and(crate::login_scene::LoginScene::shown)
+        || card.is_some_and(crate::title_card::TitleCard::drawn)
+}
+
 /// What the client's own login windows stand on.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Backdrop<'w> {
     look: Option<Res<'w, official::LoginLook>>,
     scene: Option<Res<'w, crate::login_scene::LoginScene>>,
+    card: Option<Res<'w, crate::title_card::TitleCard>>,
 }
 
 impl Backdrop<'_> {
@@ -917,9 +928,9 @@ impl Backdrop<'_> {
         self.look.as_ref().is_some_and(|look| look.official())
     }
 
-    /// Whether the live scene stands behind them.
+    /// Whether the live scene, or the title card, stands behind them.
     fn scene(&self) -> bool {
-        self.scene.as_ref().is_some_and(|scene| scene.shown())
+        over(self.scene.as_deref(), self.card.as_deref())
     }
 }
 

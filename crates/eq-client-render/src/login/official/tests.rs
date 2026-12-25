@@ -142,6 +142,8 @@ fn login_host(install: &Path, servers: Vec<LoginServer>) -> (App, Arc<Mutex<Hear
     app.insert_resource(FrontEnd::new(Box::new(fake)))
         .insert_resource(OnlineState::new(true))
         .insert_resource(crate::online::Updates(std::sync::Mutex::new(None)))
+        // As in a picture run, unless a test raises it.
+        .insert_resource(crate::title_card::TitleCard::gone())
         .init_resource::<Time<Real>>()
         .add_message::<KeyboardInput>()
         .add_message::<AppExit>();
@@ -722,6 +724,31 @@ fn the_clients_own_login_window_stands_at_the_right_over_the_scene() {
     show_scene(&mut app, true);
     assert_eq!(side(&mut app), JustifyContent::FlexEnd);
     assert_eq!(behind::<form::Root>(&mut app), Color::NONE);
+}
+
+#[test]
+fn the_login_form_stands_at_the_right_over_the_title_card_where_no_scene_comes() {
+    let install = installation("card", &[]);
+    let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
+    std::fs::remove_dir_all(&install).unwrap();
+    app.insert_resource(crate::title_card::TitleCard::default());
+    show_scene(&mut app, false);
+    let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
+    let side = roots.single(app.world()).unwrap().justify_content;
+    assert_eq!(side, JustifyContent::FlexEnd);
+    assert_eq!(behind::<form::Root>(&mut app), Color::NONE);
+}
+
+#[test]
+fn the_skins_login_screen_stands_beside_the_title_card_not_on_its_picture() {
+    let install = pictured("card-skin");
+    let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
+    std::fs::remove_dir_all(&install).unwrap();
+    show_scene(&mut app, false);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+    app.insert_resource(crate::title_card::TitleCard::default());
+    show_scene(&mut app, false);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
 }
 
 /// Both layouts use a single, shared press target for the box and its words.

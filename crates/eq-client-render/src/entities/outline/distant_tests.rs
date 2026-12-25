@@ -94,6 +94,7 @@ fn example(spawn: &Spawn, world: &ClientWorld) -> Distant {
         zone_scale: world.classic_model_scale_flag(),
         scale: 1.0,
         height: 6.0,
+        longest: 6.0,
     }
 }
 
@@ -146,4 +147,52 @@ fn only_the_silhouette_lens_reaches_a_distant_body_and_its_edge_is_sampled() {
         &eye,
         point
     ));
+}
+
+/// The size in mask pixels of a model `side` units long in the view's pose
+/// at `point`, as `place` grows it.
+fn pixels(view: &View, model: &Distant, point: Vec3, side: f32) -> f32 {
+    let mut mask = Mask::default();
+    let pose = view.place(model, Transform::from_translation(point), &mut mask);
+    side * pose.scale.y * view.pixels / (2.0 * view.depth(point) * (view.lens.fov / 2.0).tan())
+}
+
+#[test]
+fn far_low_long_bodies_grow_by_their_longest_side_not_to_eight_pixels_high() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 3, session::player(1));
+    session::spawns(&mut online, vec![session::pet(2, 1)]);
+    let mut model = example(online.world().spawn(2).unwrap(), online.world());
+    let lens = lens();
+    let eye = Transform::IDENTITY;
+    let view = View {
+        eye: &eye,
+        lens: &lens,
+        pixels: 720.0,
+    };
+    let far = Vec3::new(0.0, 0.0, -2_000.0);
+    // A bat's base pose (12-25): 3.03 high, 22.91 long; flying, up to 15 high.
+    // It stands two pixels high in its base pose, so its long side spans 15:
+    // more than eight, and a quarter of the 60 it spanned grown 8 px high.
+    (model.height, model.longest) = (3.03, 22.91);
+    let high = pixels(&view, &model, far, model.height);
+    assert!((high - 2.0).abs() < 0.001, "{high}");
+    let long = pixels(&view, &model, far, model.longest);
+    assert!((8.0..16.0).contains(&long), "{long}");
+    // Its wings in flight, 15 high, draw about 10 px where they drew 40.
+    let flying = pixels(&view, &model, far, 15.08);
+    assert!(flying < 11.0, "{flying}");
+    // A snake (1.35 high, 15.39 long) stands two pixels high, so its edge is
+    // still sampled, and is no longer 90 px long.
+    (model.height, model.longest) = (1.35, 15.39);
+    assert!((pixels(&view, &model, far, model.height) - 2.0).abs() < 0.001);
+    assert!(pixels(&view, &model, far, model.longest) < 24.0);
+    // An upright body still stands eight pixels high, as before.
+    (model.height, model.longest) = (6.68, 6.68);
+    assert!((pixels(&view, &model, far, model.height) - 8.0).abs() < 0.001);
+    // A near body is never shrunk.
+    let near = Vec3::new(0.0, 0.0, -40.0);
+    let mut mask = Mask::default();
+    let pose = view.place(&model, Transform::from_translation(near), &mut mask);
+    assert_eq!(pose.scale, Vec3::splat(model.scale));
 }

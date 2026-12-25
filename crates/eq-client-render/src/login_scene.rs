@@ -216,6 +216,11 @@ struct Loaded {
 }
 
 impl LoginScene {
+    /// Whether one of the login screens is up that the scene stands behind.
+    pub(crate) const fn wanted(&self) -> bool {
+        self.wanted
+    }
+
     /// Whether the scene is on screen, so the login screens draw over it
     /// rather than on black.
     pub(crate) const fn shown(&self) -> bool {

@@ -1139,3 +1139,20 @@ fn luclin_characters_keep_installed_base_and_outfit_textures() {
         2
     );
 }
+
+#[test]
+fn a_low_long_base_pose_gives_its_longest_side_not_its_height() {
+    // A bat's base pose, measured 12-25: 11.4 across, 3.0 high, 22.9 long.
+    let mut asset = CharacterAsset::testing_pieces(&[Piece::Body(0), Piece::Head(1)]);
+    asset.primitives[0].positions = vec![[-5.7, -1.0, -11.4], [5.7, 2.0, 11.5]];
+    // A piece that isn't drawn in the base pose doesn't count.
+    asset.primitives[1].positions = vec![[0.0, 0.0, -90.0], [0.0, 0.0, 90.0]];
+    assert!((asset.height() - 3.0).abs() < 1e-5, "{}", asset.height());
+    assert!((asset.longest() - 22.9).abs() < 1e-4, "{}", asset.longest());
+    // A speck still counts as one unit, as its height does.
+    asset.primitives[0].positions = vec![[0.0, 0.0, 0.0], [0.2, 0.1, 0.3]];
+    assert_eq!(asset.longest(), 1.0);
+    // Without base pieces, one unit.
+    let none = CharacterAsset::testing_pieces(&[Piece::Head(1)]);
+    assert_eq!(none.longest(), 1.0);
+}

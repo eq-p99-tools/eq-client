@@ -25,6 +25,7 @@ use crate::{
     online::OnlineState,
     skinned::{self, at},
     theme,
+    title_card::TitleCard,
     windows::pointer::TakesWheel,
 };
 use bevy::prelude::*;
@@ -285,6 +286,7 @@ pub(crate) fn login_screen(
         Res<LoginLook>,
         Res<LoginScene>,
     ),
+    card: Option<Res<TitleCard>>,
     (windows, scale): (
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<UiScale>>,
@@ -306,7 +308,8 @@ pub(crate) fn login_screen(
         .map(|window| (window.width() / factor, window.height() / factor));
     let height = window.map(|(_, height)| height);
     let shown = screens.map(|screens| {
-        let beside = window.filter(|_| scene.shown()).and_then(|window| {
+        let over = super::over(Some(&scene), card.as_deref());
+        let beside = window.filter(|_| over).and_then(|window| {
             Beside::in_window(
                 window,
                 &screens.form?.1,
@@ -495,12 +498,13 @@ pub(crate) fn worlds_screen(
         Res<LoginLook>,
         Res<LoginScene>,
     ),
-    strings: Option<Res<worlds::LoginStrings>>,
+    (card, strings): (Option<Res<TitleCard>>, Option<Res<worlds::LoginStrings>>),
     mut art: crate::sheets::Art,
     roots: Query<Entity, With<WorldsRoot>>,
     rows: Query<&ScrollPosition, With<worlds::Rows>>,
     (mut previous, mut built): (Local<Option<String>>, Local<Option<u64>>),
 ) {
+    let over = super::over(Some(&scene), card.as_deref());
     let list = online.world().servers();
     let shown = look
         .current
@@ -511,7 +515,7 @@ pub(crate) fn worlds_screen(
         format!(
             "{:p}:{}:{}",
             Arc::as_ptr(screens),
-            scene.shown(),
+            over,
             worlds::appearance(Some(list), &front)
         )
     });
@@ -539,12 +543,8 @@ pub(crate) fn worlds_screen(
     };
     let strings = strings.as_deref().map(|strings| &strings.0);
     // Over the live scene, the list's picture is clear outside its frame.
-    let framed = screens.list.as_ref().filter(|_| scene.shown());
-    let behind = if scene.shown() {
-        Color::NONE
-    } else {
-        Color::BLACK
-    };
+    let framed = screens.list.as_ref().filter(|_| over);
+    let behind = if over { Color::NONE } else { Color::BLACK };
     stage(
         &mut commands,
         (WorldsRoot, behind),

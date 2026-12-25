@@ -1,0 +1,2 @@
+fixes:
+  - "Outlines of far-away tracked creatures now get smaller with distance. Small or low creatures, such as bats, snakes and rats, no longer all show at the same large size."

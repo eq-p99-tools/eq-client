@@ -116,6 +116,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<login::FrontEnd>()
         .init_resource::<login::LoginLook>()
         .init_resource::<crate::login_scene::LoginScene>()
+        .init_resource::<crate::title_card::TitleCard>()
         .init_resource::<eq_client_world::daylight::StagedSky>();
     // A feature that registers itself keeps its own state beside its systems.
     for state in FEATURE_STATE {
@@ -295,7 +296,7 @@ pub(super) fn schedule(app: &mut App) {
                 hud::spell_visibility,
                 // Before the character list's own scene, which may replace it.
                 crate::login_scene::watch,
-                crate::login_scene::run,
+                (crate::login_scene::run, crate::title_card::show).chain(),
                 select_preview::show,
                 select_preview::turn,
             )
@@ -873,7 +874,7 @@ pub(super) fn install_overlays(app: &mut App) {
         Update,
         (crate::socials::page::present, chat::paint_drag).in_set(Slot::Ahead),
     );
-    app.add_systems(Startup, tooltip::spawn);
+    app.add_systems(Startup, (tooltip::spawn, crate::title_card::spawn));
     // Text spans need their shaped-run hit test before the click tracker,
     // just as controls need Bevy's focus and the script's pointer first.
     app.add_systems(

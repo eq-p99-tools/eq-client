@@ -214,6 +214,7 @@ mod task_offer;
 mod task_words;
 mod text_entry;
 mod theme;
+mod title_card;
 mod tooltip;
 mod tracking;
 mod trade;

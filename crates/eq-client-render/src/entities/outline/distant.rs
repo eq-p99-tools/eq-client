@@ -25,6 +25,8 @@ pub(crate) struct Distant {
     zone_scale: Option<u32>,
     scale: f32,
     height: f32,
+    /// The base pose's longest side, scaled as `height` is.
+    longest: f32,
 }
 
 impl Distant {
@@ -44,6 +46,13 @@ pub(super) fn projection(view: &Projection, reach: f32) -> Projection {
     copy
 }
 
+/// The fewest mask pixels a far body's longest side spans.
+const LONGEST_PIXELS: f32 = 8.0;
+
+/// The fewest mask pixels a far body stands high, so a low one still covers
+/// the samples its edge is found from.
+const HEIGHT_PIXELS: f32 = 2.0;
+
 struct View<'a> {
     eye: &'a Transform,
     lens: &'a PerspectiveProjection,
@@ -55,14 +64,22 @@ impl View<'_> {
         (point - self.eye.translation).dot(*self.eye.forward())
     }
 
-    // An edge filter cannot find a silhouette that falls between samples.
-    // Keep a distant body's height at least eight mask pixels at its bearing.
+    // An edge filter cannot find a silhouette that falls between samples, so
+    // a far body grows until its longest side spans LONGEST_PIXELS of the
+    // mask and its height HEIGHT_PIXELS, at its bearing, and no further. The
+    // base pose's height alone is no guide: a bat or a snake lies flat in it,
+    // and grown to eight pixels high every far bat drew about 50 wide (12-25).
     fn place(&self, model: &Distant, pose: Transform, mask: &mut Mask) -> Transform {
         let depth = self.depth(pose.translation);
         let span = 2.0 * depth * (self.lens.fov * 0.5).tan();
-        let height = model.height.max(8.0 * span / self.pixels);
-        mask.reach = mask.reach.max(depth + 2.0 * height);
-        pose.with_scale(Vec3::splat(model.scale * height / model.height))
+        let unit = span / self.pixels;
+        let grow = (LONGEST_PIXELS * unit / model.longest)
+            .max(HEIGHT_PIXELS * unit / model.height)
+            .max(1.0);
+        mask.reach = mask
+            .reach
+            .max(depth + 2.0 * model.longest.max(model.height) * grow);
+        pose.with_scale(Vec3::splat(model.scale * grow))
     }
 }
 
@@ -129,6 +146,7 @@ fn create(
             zone_scale: world.classic_model_scale_flag(),
             scale,
             height: (asset.height() * scale).max(0.01),
+            longest: (asset.longest() * scale).max(0.01),
         },
     ))
 }

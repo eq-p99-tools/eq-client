@@ -449,6 +449,14 @@ type UiRoot = (
     Option<&'static Veiled>,
 );
 
+/// The UI roots the veil may hide. The title card fades on its own as the
+/// login scene comes.
+type Veilable = (
+    With<Node>,
+    Without<ChildOf>,
+    Without<crate::title_card::CardRoot>,
+);
+
 /// A UI root hidden while a character shows at select, with the visibility
 /// it had.
 #[derive(Component)]
@@ -461,7 +469,7 @@ pub(super) fn veil(
     mut commands: Commands,
     preview: Res<Preview>,
     login: Option<Res<crate::login_scene::LoginScene>>,
-    mut roots: Query<UiRoot, (With<Node>, Without<ChildOf>)>,
+    mut roots: Query<UiRoot, Veilable>,
 ) {
     let showing = preview.showing() || login.is_some_and(|login| login.shown());
     for (entity, mut visibility, layer, veiled) in &mut roots {
