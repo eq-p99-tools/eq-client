@@ -291,7 +291,10 @@ fn line_offer(zone: &str) -> WorldEvent {
 }
 
 fn refused_at_the_line(source: &str, split: bool) {
-    let mut app = at_the_zone_line(source);
+    check_refused(at_the_zone_line(source), split);
+}
+
+fn check_refused(mut app: App, split: bool) {
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [line_offer("gfaydark")],
@@ -321,6 +324,28 @@ fn refused_at_the_line(source: &str, split: bool) {
             .iter()
             .all(|event| !event.message.contains("Looking for another way"))
     );
+}
+
+fn waiting_for_a_named_zone() -> App {
+    let mut app = journey("cross_zone(\"gfaydark\", 60000)\n", [8.0, 12.0]);
+    until(&mut app, |app| {
+        app.world()
+            .resource::<Script>()
+            .crossing
+            .as_ref()
+            .is_some_and(|crossing| crossing.waiting)
+    });
+    app
+}
+
+#[test]
+fn waiting_for_a_named_zone_reports_a_refusal_in_the_same_frame_as_the_offer() {
+    check_refused(waiting_for_a_named_zone(), false);
+}
+
+#[test]
+fn waiting_for_a_named_zone_reports_a_refusal_after_the_offer() {
+    check_refused(waiting_for_a_named_zone(), true);
 }
 
 #[test]
