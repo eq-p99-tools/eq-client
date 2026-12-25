@@ -62,6 +62,8 @@ pub struct HostMachine {
     /// This client's settings directory, where its own stamp is kept.
     settings: Option<PathBuf>,
     display: DisplaySnapshot,
+    #[cfg(windows)]
+    cards: Option<super::cards::Reader>,
 }
 
 impl HostMachine {
@@ -72,12 +74,15 @@ impl HostMachine {
         install: PathBuf,
         settings: Option<PathBuf>,
         display: DisplaySnapshot,
+        #[cfg(windows)] cards: Option<super::cards::Reader>,
     ) -> Self {
         Self {
             client,
             install,
             settings,
             display,
+            #[cfg(windows)]
+            cards,
         }
     }
 }
@@ -85,6 +90,12 @@ impl HostMachine {
 impl Machine for HostMachine {
     /// The login list is independent of the weekly report date.
     fn login_ipv4(&self) -> Vec<std::net::Ipv4Addr> {
+        #[cfg(windows)]
+        return self
+            .cards
+            .as_ref()
+            .map_or_else(Vec::new, super::cards::Reader::login_ipv4);
+        #[cfg(not(windows))]
         super::cards::login_ipv4()
     }
 
@@ -231,6 +242,8 @@ mod tests {
                 install.clone(),
                 settings,
                 DisplaySnapshot::default(),
+                #[cfg(windows)]
+                None,
             )
         };
         assert_eq!(machine(Some(ours.clone())).last_reported(), 0);

@@ -37,6 +37,11 @@ installation of its own relaunches the client with that directory.
 
 ## Login, world and character selection
 
+On Titanium servers, the client waits up to three minutes without a reply
+at character selection. Missing a single connection check used to be enough
+to disconnect you from a quiet server. The time limits for the login steps
+are unchanged.
+
 Normal launch opens the login screen. Choose a preset, enter account and
 password, and press Connect or Enter. Tab moves between fields. Choose a world
 from the login server's list, then a character and Enter World. Up/Down and Enter
@@ -196,7 +201,10 @@ physical Ethernet and Wi-Fi cards. The client does not add VPN or virtual
 adapters to the list. If it cannot read a physical address, for example
 when a virtual switch holds the LAN address, it sends loopback and the
 connection's own IPv4 address as before. That address can belong to a
-virtual adapter. This is separate from the weekly report.
+virtual adapter. On Windows the client starts reading the cards in the
+background at login. If the list is still missing two seconds after the
+world asks, the same fallback applies for that session. This is separate
+from the weekly report.
 
 ## Machine information
 

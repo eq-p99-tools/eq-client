@@ -13,7 +13,8 @@ struct Counts {
 const CEILINGS: Counts = Counts {
     apps: 270,
     sleeps: 16,
-    ignored: 122,
+    // Includes the opt-in Windows card count, which needs real hardware.
+    ignored: 123,
     deep: 0,
 };
 

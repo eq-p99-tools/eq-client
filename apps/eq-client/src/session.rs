@@ -588,6 +588,13 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
             options.install.clone(),
             options.settings.clone(),
             options.display.clone(),
+            #[cfg(windows)]
+            login
+                .protocol
+                .rules()
+                .system_info
+                .value
+                .then(cards::Reader::start),
         )));
     }
     let username = env::var("USERNAME").or_else(|_| env::var("USER"));

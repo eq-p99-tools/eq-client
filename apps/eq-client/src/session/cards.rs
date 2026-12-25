@@ -40,12 +40,18 @@ pub(super) fn computer_name() -> String {
     super::identity_field(name.ok(), "EQCLIENT")
 }
 
-/// A labelled departure `physical-login-addresses`. Include only active
-/// physical Ethernet and Wi-Fi cards, even if a software adapter has an IP.
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::Reader;
+
+#[cfg(not(windows))]
 pub(super) fn login_ipv4() -> Vec<Ipv4Addr> {
     with_loopback(card_addresses())
 }
 
+/// A labelled departure `physical-login-addresses`. Include only active
+/// physical Ethernet and Wi-Fi cards, even if a software adapter has an IP.
 fn with_loopback(cards: Option<Vec<Ipv4Addr>>) -> Vec<Ipv4Addr> {
     let mut addresses = cards.unwrap_or_default();
     addresses.retain(|ip| !ip.is_unspecified() && !ip.is_loopback());
@@ -84,34 +90,6 @@ impl Adapter {
             && self.status == 1
             && matches!(self.kind, 6 | 71)
     }
-}
-
-#[cfg(windows)]
-fn card_addresses() -> Option<Vec<Ipv4Addr>> {
-    #[derive(serde::Deserialize)]
-    struct Address {
-        #[serde(rename = "IPAddress")]
-        address: String,
-    }
-    let connection = wmi::WMIConnection::with_namespace_path(r"ROOT\StandardCimv2").ok()?;
-    let adapters: Vec<Adapter> = connection
-        .raw_query(
-            "SELECT InterfaceIndex, HardwareInterface, Virtual, InterfaceType, \
-                    InterfaceOperationalStatus FROM MSFT_NetAdapter",
-        )
-        .ok()?;
-    let mut result = Vec::new();
-    for adapter in adapters.into_iter().filter(|a| a.eligible()) {
-        let query = format!(
-            "SELECT IPAddress FROM MSFT_NetIPAddress WHERE AddressFamily = 2 AND InterfaceIndex = {}",
-            adapter.index
-        );
-        let rows: Vec<Address> = connection.raw_query(query).ok()?;
-        for row in rows {
-            result.push(row.address.parse().ok()?);
-        }
-    }
-    Some(result)
 }
 
 #[cfg(any(target_os = "linux", test))]
