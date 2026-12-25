@@ -995,6 +995,31 @@ impl Script {
         self.pressed = None;
     }
 
+    fn cursor_refusal(
+        &mut self,
+        online: &crate::online::OnlineState,
+        inventory: Option<&crate::inventory::InventoryState>,
+    ) -> Option<String> {
+        if let Some(admission) = self.cursor_start.take() {
+            if online.world().session_id() != Some(admission) {
+                return Some("Admission changed during cursor setup".to_owned());
+            }
+            if let Some(storage) = &self.cursor_storage {
+                return storage
+                    .initial(online)
+                    .err()
+                    .map(|code| format!("Cursor setup changed: {code}"));
+            }
+        } else if !self.direct.as_ref().is_some_and(|guard| guard.empty_cursor) {
+            return None;
+        }
+        // A direct target click needs empty hands through release. Ordinary
+        // scripts can deliberately pick up items after their initial check.
+        control::cursor_setup(online, inventory)
+            .blocked
+            .map(|code| format!("Cursor setup changed: {code}"))
+    }
+
     fn checked_scope(
         &self,
         online: &crate::online::OnlineState,
@@ -1655,26 +1680,8 @@ pub(super) fn guard_scope(
     );
     let scope_error = scope.err();
     let reason = scope_error.clone().or_else(|| {
-        if script
-            .direct
-            .as_ref()
-            .is_some_and(|guard| guard.empty_cursor)
-            && let Some(code) = control::cursor_setup(&online, inventory.as_deref()).blocked
-        {
-            return Some(format!("Cursor setup changed: {code}"));
-        }
-        if let Some(admission) = script.cursor_start.take() {
-            if online.world().session_id() != Some(admission) {
-                return Some("Admission changed during cursor setup".to_owned());
-            }
-            if let Some(storage) = &script.cursor_storage {
-                if let Err(code) = storage.initial(&online) {
-                    return Some(format!("Cursor setup changed: {code}"));
-                }
-            } else if let Some(code) = control::cursor_setup(&online, inventory.as_deref()).blocked
-            {
-                return Some(format!("Cursor setup changed: {code}"));
-            }
+        if let Some(reason) = script.cursor_refusal(&online, inventory.as_deref()) {
+            return Some(reason);
         }
         let transferring = script
             .crossing

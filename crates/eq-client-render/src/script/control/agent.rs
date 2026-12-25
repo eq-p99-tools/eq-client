@@ -109,9 +109,7 @@ impl Guard {
         if let Some((id, revision)) = self.target {
             let world = online.world();
             if world.target_intent().and_then(|target| target.spawn_id) != Some(id)
-                || !world
-                    .spawn(id)
-                    .is_some_and(|actor| actor.revision == revision)
+                || world.spawn(id).map(|actor| actor.revision) != Some(revision)
             {
                 return Some("Agent target changed");
             }
