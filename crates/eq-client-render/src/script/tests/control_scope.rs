@@ -602,6 +602,79 @@ fn observe_agent(app: &mut App) -> Instant {
 }
 
 #[test]
+fn the_players_movement_key_retires_a_direct_move_and_preserves_the_key() {
+    let (mut app, window) = background_app();
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = true;
+    enter(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        7,
+        "samplezone",
+    );
+    app.init_resource::<crate::navigation::NavigationKeys>();
+    app.add_systems(
+        Update,
+        (
+            crate::navigation::update,
+            crate::script::interrupt_walk,
+            observe,
+        )
+            .chain(),
+    );
+    crate::keys::testing::bind(
+        &mut app,
+        crate::keys::Act::Forward,
+        crate::keys::Chord::key(KeyCode::KeyW),
+    );
+    observe_agent(&mut app);
+    assert_eq!(request(&mut app, 1, forward()).code, "start_queued");
+    frame(&mut app, 10);
+    assert_eq!(
+        app.world().resource::<Script>().acts(),
+        [crate::keys::Act::Forward]
+    );
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+    app.world_mut()
+        .write_message(bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::KeyW,
+            logical_key: bevy::input::keyboard::Key::Character("w".into()),
+            state: bevy::input::ButtonState::Pressed,
+            text: Some("w".into()),
+            repeat: false,
+            window,
+        });
+    frame(&mut app, 20);
+    assert!(!app.world().contains_resource::<Script>());
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+    let status = app.world().resource::<RunStatus>();
+    assert_eq!(status.phase(), Phase::Failed);
+    assert!(status.events().iter().any(|event| {
+        event
+            .message
+            .contains("native input reclaimed the background window")
+    }));
+    frame(&mut app, 30);
+    let snapshot: Value =
+        serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+    let run = &snapshot["recent_runs"][0];
+    assert_eq!(snapshot["run"], *run);
+    assert_eq!(run["id"], 1);
+    assert_eq!(run["origin"], "agent");
+    assert_eq!(run["phase"], "failed");
+}
+
+#[test]
 fn direct_movement_uses_the_normal_input_owner_and_scoped_stop() {
     let mut app = admitted();
     assert_eq!(request(&mut app, 1, forward()).code, "agent_disabled");
