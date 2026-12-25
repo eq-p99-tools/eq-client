@@ -63,6 +63,7 @@ pub(super) fn update(
     buttons: crate::clicks::Clicks<Action>,
     roots: Query<Entity, With<Root>>,
     mut previous: Local<String>,
+    mut ready_list: Local<Option<(u64, u64, u64)>>,
     (mut shown, skinned, front, screen): (
         ResMut<super::windows::Shown>,
         Res<crate::skinned::Skinned>,
@@ -131,6 +132,7 @@ pub(super) fn update(
     }
     let mut ask_delete = false;
     let mut entered = None;
+    let connection_revision = online.connection_revision;
     let (choosing, world) = online.choosing();
     // The character's saved filters, for the generation the world speaks.
     let saved = |name: &str| {
@@ -153,6 +155,18 @@ pub(super) fn update(
         && !selection.submitted
         && !blocked
     {
+        // Time the input gate once per list, separately from preview placement.
+        // Layout and presentation of this frame may still be ahead.
+        let list = (connection_revision, selection.connection_id, selection.id);
+        if *ready_list != Some(list) {
+            *ready_list = Some(list);
+            info!(
+                skinned = skinned.has(WindowId::CharacterSelect),
+                preview_showing = preview.showing(),
+                has_choice = selection.chosen().is_some(),
+                "Character selection input available"
+            );
+        }
         for action in buttons.iter() {
             if editor.active() {
                 break;
