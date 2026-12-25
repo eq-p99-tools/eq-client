@@ -1,0 +1,2 @@
+features:
+  - "When the server names your next zone in advance, the client starts preparing its terrain while it connects."

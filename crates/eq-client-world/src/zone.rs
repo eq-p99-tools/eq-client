@@ -14,6 +14,11 @@ use eq_client_core::render_position;
 use eq_client_movement::PlayerBody;
 pub use warmup::{ReadAhead, Warmup};
 
+// Hints and entries share the same bounded cache. Entry still looks up
+// every index by the exact final faces, including object placements.
+static INDICES: std::sync::LazyLock<eq_client_core::movement::TerrainCache> =
+    std::sync::LazyLock::new(eq_client_core::movement::TerrainCache::default);
+
 /// The zone to show and the player to stand in it.
 pub struct Entry {
     /// The zone's assets.
@@ -377,10 +382,6 @@ impl Entry {
     /// thread installs as it shows the entry.
     #[must_use]
     pub fn prepare(self, preparing: Preparing, mut staged: Staged) -> PreparedEntry {
-        // Only the background entry loader retains indices between visits.
-        // Match final faces, including placements, after layout selection.
-        static INDICES: std::sync::LazyLock<eq_client_core::movement::TerrainCache> =
-            std::sync::LazyLock::new(eq_client_core::movement::TerrainCache::default);
         let Preparing {
             navmesh,
             titanium_swimming,

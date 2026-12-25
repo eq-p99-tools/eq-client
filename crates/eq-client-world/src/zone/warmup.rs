@@ -31,6 +31,8 @@ struct Request {
     // Admission claims the ticket without locking a slot busy reading files.
     // The slot, not this flag, synchronizes access to the finished zone.
     claimed: AtomicBool,
+    // Dropping a background task cannot interrupt a synchronous read.
+    abandoned: AtomicBool,
 }
 
 struct Ready {
@@ -60,7 +62,7 @@ impl Warmup {
         {
             return waiting.clone();
         }
-        self.work.clear();
+        self.clear();
         let read = ReadAhead(Arc::new(Request {
             directory: directory.to_owned(),
             zone: zone.to_owned(),
@@ -68,6 +70,7 @@ impl Warmup {
             packs: packs.to_owned(),
             slot: Mutex::default(),
             claimed: AtomicBool::new(false),
+            abandoned: AtomicBool::new(false),
         }));
         self.waiting = Some(read.clone());
         read
@@ -107,8 +110,10 @@ impl Warmup {
 
     /// Abandon a hint when its session ends.
     pub fn clear(&mut self) {
+        if let Some(read) = self.waiting.take() {
+            read.0.abandoned.store(true, Ordering::Relaxed);
+        }
         self.work.clear();
-        self.waiting = None;
     }
 }
 
@@ -140,11 +145,15 @@ impl Request {
         self.directory == directory && self.zone == zone && self.packs == packs
     }
 
+    fn waiting(&self) -> bool {
+        !self.claimed.load(Ordering::Relaxed) && !self.abandoned.load(Ordering::Relaxed)
+    }
+
     fn read(&self, usage: Use, cache: Option<&gpu_assets::ZoneCache>) -> Option<ZoneAsset> {
         let mut slot = eq_client_core::locks::lock(&self.slot);
         // If the admission already took the ticket before a queued hint
         // got the slot, let the ordinary loader do the only read.
-        if usage == Use::Hint && self.claimed.load(Ordering::Relaxed) {
+        if usage == Use::Hint && !self.waiting() {
             return None;
         }
         // Do not delay a cold admission with speculative work.
@@ -200,6 +209,11 @@ impl Request {
             },
             usage,
             bytes,
+            |faces| {
+                // Retain only the immutable index. The admitted scene owns
+                // error reporting and all movement and weather state.
+                let _ = super::INDICES.world(faces);
+            },
         )
     }
 
@@ -209,11 +223,34 @@ impl Request {
         ready: Ready,
         usage: Use,
         bytes: usize,
+        mut index: impl FnMut(&[[[f32; 3]; 3]]),
     ) -> Option<ZoneAsset> {
         // A claimed ticket is no longer parked in Warmup. Pass the result
         // directly to the joining worker even if it exceeds the idle budget.
         if bytes > IMAGE_BUDGET && !self.claimed.load(Ordering::Relaxed) {
             return Some(ready.zone);
+        }
+        // A preview already builds its own scene. On a transfer, use the
+        // remaining handshake time for the same indices. Check between
+        // builds so a joining entry waits only for work already under way.
+        if usage == Use::Hint && self.waiting() {
+            let solids = super::collision_triangles(&ready.zone);
+            if !ready.zone.collision.is_empty()
+                && solids.len() > ready.zone.collision.len()
+                && self.waiting()
+            {
+                index(&ready.zone.collision);
+            }
+            if !solids.is_empty() && self.waiting() {
+                index(&solids);
+            }
+            drop(solids);
+            if self.waiting() {
+                let cover = crate::weather::Cover::triangles(&ready.zone);
+                if !cover.is_empty() && self.waiting() {
+                    index(&cover);
+                }
+            }
         }
         // Prepared texture data is shared. Each scene builds its own
         // animation timers, materials, meshes and collision state.
@@ -238,6 +275,104 @@ fn reuse(slot: &mut Option<Ready>, key: [u8; 32], usage: &Use) -> Option<ZoneAss
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn floor(y: f32) -> [[f32; 3]; 3] {
+        [[-4., y, -4.], [0., y, 4.], [4., y, -4.]]
+    }
+
+    fn destination() -> Ready {
+        use eq_client_assets::{MaterialMode, ZoneModel, ZoneObject, ZonePrimitive};
+        Ready {
+            publish: true,
+            key: [9; 32],
+            zone: ZoneAsset {
+                collision: vec![floor(0.)],
+                models: vec![ZoneModel {
+                    name: "PLATFORM".into(),
+                    primitives: vec![ZonePrimitive {
+                        positions: floor(4.).to_vec(),
+                        normals: vec![[0., 1., 0.]; 3],
+                        texture_coordinates: vec![[0., 0.]; 3],
+                        indices: vec![0, 1, 2],
+                        texture: None,
+                        material_mode: MaterialMode::Opaque,
+                        light: Vec::new(),
+                    }],
+                    materials: vec![],
+                    collision: vec![floor(1.)],
+                    no_hit_collision: vec![],
+                    vertex_count: None,
+                    radius: None,
+                }],
+                objects: vec![ZoneObject {
+                    model: 0,
+                    translation: [0., 2., 0.],
+                    rotation: [0., 0., 0., 1.],
+                    scale: [1.; 3],
+                    light: None,
+                }],
+                ..default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_hint_indexes_bare_terrain_placed_solids_and_weather_before_admission() {
+        let mut work = Warmup::default();
+        let read = work.preview(Path::new("game"), "nexus", ZoneLayout::Classic, &[]);
+        let mut slot = eq_client_core::locks::lock(&read.0.slot);
+        let mut faces = Vec::new();
+        let _ = read
+            .0
+            .finish(&mut slot, destination(), Use::Hint, IMAGE_BUDGET, |input| {
+                faces.push(input.to_vec());
+            });
+        assert_eq!(
+            faces,
+            [vec![floor(0.)], vec![floor(0.), floor(3.)], vec![floor(6.)]]
+        );
+        assert!(slot.as_ref().unwrap().publish);
+        let _ticket = work.take().unwrap();
+        assert!(reuse(&mut slot, [8; 32], &Use::Admission).is_none());
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn a_preview_or_an_abandoned_hint_does_no_extra_indexing() {
+        let mut work = Warmup::default();
+        let read = work.preview(Path::new("game"), "nexus", ZoneLayout::Classic, &[]);
+        let mut slot = eq_client_core::locks::lock(&read.0.slot);
+        let preview = read
+            .0
+            .finish(&mut slot, destination(), Use::Preview, 0, |_| {
+                panic!("preview builds its own scene")
+            });
+        assert!(preview.is_some());
+        work.clear();
+        let _ = read.0.finish(&mut slot, destination(), Use::Hint, 0, |_| {
+            panic!("obsolete")
+        });
+    }
+
+    #[test]
+    fn taking_a_hint_during_indexing_leaves_the_rest_to_the_matching_entry() {
+        let mut work = Warmup::default();
+        let read = work.preview(Path::new("game"), "nexus", ZoneLayout::Classic, &[]);
+        let mut slot = eq_client_core::locks::lock(&read.0.slot);
+        let mut ticket = None;
+        let _ = read
+            .0
+            .finish(&mut slot, destination(), Use::Hint, 0, |input| {
+                assert_eq!(input, [floor(0.)]);
+                ticket = Some(work.take().unwrap());
+            });
+        assert!(ticket.is_some());
+        let zone = reuse(&mut slot, [9; 32], &Use::Admission).unwrap();
+        assert_eq!(
+            crate::scene_collision::collision_triangles(&zone),
+            [floor(0.), floor(3.)]
+        );
+    }
 
     #[test]
     fn matching_preview_survives_a_layout_hint_but_not_a_different_destination() {
@@ -320,7 +455,9 @@ mod tests {
         assert!(work.take().is_none());
         assert!(
             read.0
-                .finish(&mut slot, ready(), Use::Hint, IMAGE_BUDGET + 1)
+                .finish(&mut slot, ready(), Use::Hint, IMAGE_BUDGET + 1, |_| panic!(
+                    "already claimed"
+                ))
                 .is_none()
         );
         drop(slot);
@@ -343,7 +480,11 @@ mod tests {
                 key: [1; 32],
                 zone: ZoneAsset::default(),
             };
-            let _ = read.0.finish(&mut slot, ready, usage, IMAGE_BUDGET + 1);
+            let _ = read
+                .0
+                .finish(&mut slot, ready, usage, IMAGE_BUDGET + 1, |_| {
+                    panic!("over budget")
+                });
             assert!(slot.is_none());
         }
         let ready = Ready {
@@ -351,7 +492,9 @@ mod tests {
             key: [1; 32],
             zone: ZoneAsset::default(),
         };
-        let _ = read.0.finish(&mut slot, ready, Use::Hint, IMAGE_BUDGET);
+        let _ = read
+            .0
+            .finish(&mut slot, ready, Use::Hint, IMAGE_BUDGET, |_| {});
         assert!(slot.is_some());
     }
 }
