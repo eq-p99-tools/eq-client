@@ -409,7 +409,6 @@ fn game_button(app: &mut App) -> (Entity, Entity) {
     (hud, button)
 }
 
-#[test]
 fn assert_still_lake_blocks_game_button(app: &mut App, hud: Entity, button: Entity) {
     assert!(live(app).lake());
     assert_eq!(title_alpha(app), Some((1.0, 1.0)));
