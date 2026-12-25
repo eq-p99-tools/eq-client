@@ -822,13 +822,29 @@ fn direct_group_accept_cannot_join_a_replacement_invitation_from_the_same_player
             assert_eq!(receipt.code, "invitation_changed");
         } else {
             assert_eq!(receipt.code, "start_queued");
+            let ClientCommand::Group(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a group command");
+            };
+            assert_eq!(stamp.session_id, 7);
             assert!(
-                matches!(received.try_recv(),Ok(ClientCommand::Group(Stamped{
-                stamp, command: GroupCommand::Follow{inviter,invitation_id}
-            })) if stamp.session_id==7 && inviter=="Rin" && invitation_id==InvitationId::new(4))
+                matches!(command, GroupCommand::Follow { inviter, invitation_id }
+                if inviter == "Rin" && invitation_id == InvitationId::new(4))
+            );
+            session::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [WorldEvent::Group(GroupUpdate::Following {
+                    inviter: "Rin".into(),
+                })],
             );
         }
         frame(&mut app, 10);
+        if !replaced {
+            assert_eq!(
+                app.world().resource::<RunStatus>().phase(),
+                Phase::Completed
+            );
+        }
         assert!(received.try_recv().is_err());
         assert!(
             app.world()
@@ -897,11 +913,12 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
         );
         if change == "none" {
             assert_eq!(receipt.code, "start_queued");
-            assert!(
-                matches!(received.try_recv(),Ok(ClientCommand::Group(Stamped{
-                stamp,command:GroupCommand::Invite{name}
-            })) if stamp.session_id==7 && name=="Rin")
-            );
+            let ClientCommand::Group(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a group command");
+            };
+            assert_eq!(stamp.session_id, 7);
+            assert!(matches!(command, GroupCommand::Invite { name } if name == "Rin"));
         } else {
             assert_eq!(
                 receipt.code,

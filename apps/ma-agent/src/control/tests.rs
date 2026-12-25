@@ -253,6 +253,24 @@ fn move_consumes_one_observation_and_stop_needs_a_terminal_update() {
 }
 
 #[test]
+fn malformed_invitations_cannot_be_observed_or_answered() {
+    let mut bridge = Bridge::new();
+    for bad in [
+        json!({"id":0,"inviter":"Rin"}),
+        json!({"id":4}),
+        json!({"id":4,"inviter":""}),
+        json!({"id":4,"inviter":"x".repeat(129)}),
+        json!({"id":4,"inviter":"Rin\nIvy"}),
+    ] {
+        bridge.client.status["agent"]["group_invitation"] = bad;
+        bridge.client.publish();
+        bridge.refused("observe", &json!({}), "invalid_status");
+        bridge.refused("group_accept", &json!({"invitation_id":4}), "observe_first");
+    }
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
 fn accepting_an_invitation_requires_the_observed_inviter_and_same_generation() {
     let mut bridge = Bridge::new();
     let args = json!({"invitation_id":4});

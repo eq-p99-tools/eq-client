@@ -54,6 +54,8 @@ pub(super) fn snapshot(online: &OnlineState) -> Value {
         },
         "target": target(world),
         "group": group(world),
+        "group_invitation": world.group_invitation().zip(world.group_invitation_id())
+            .map(|(inviter,id)| json!({"id": id.get(), "inviter": inviter})),
         "nearby": nearby
     })
 }
