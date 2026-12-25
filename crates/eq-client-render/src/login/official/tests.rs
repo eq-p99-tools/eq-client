@@ -772,6 +772,116 @@ fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
     std::fs::remove_dir_all(&install).unwrap();
 }
 
+fn with_live_scene(app: &mut App) {
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .add_systems(
+            Update,
+            (
+                crate::login_scene::watch,
+                crate::login_scene::run,
+                claim,
+                read,
+                form::form,
+                login_screen,
+            )
+                .chain(),
+        );
+}
+
+fn advance_login(app: &mut App, millis: u64) {
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(millis));
+    app.update();
+}
+
+#[test]
+fn a_pending_read_opens_the_working_form_after_five_seconds_and_still_fades_in() {
+    let install = pictured("pending-login");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    let finish = LoginScene::pending_for_tests(&mut app);
+    // Startup and preparing the first frame don't count.
+    advance_login(&mut app, 8000);
+    advance_login(&mut app, 7000);
+    advance_login(&mut app, 4999);
+    assert_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    advance_login(&mut app, 1);
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    for delay in [10, 30000] {
+        advance_login(&mut app, delay);
+        assert_login_art(&mut app);
+        assert_eq!(count::<OpeningCover>(&mut app), 1);
+        assert!(matches!(
+            app.world_mut().query::<&OpeningCover>().single(app.world()),
+            Ok(OpeningCover::Beside)
+        ));
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    }
+    type_text(&mut app, "abc");
+    press(&mut app, &form::Action::Connect);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "remembered".into(), "abc".into())]
+    );
+    press(&mut app, &form::Action::Cancel);
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    finish(&mut app);
+    assert_login_art(&mut app);
+    advance_login(&mut app, 40);
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    let (_, sky) = pictures
+        .iter(app.world())
+        .find(|(name, _)| name.as_str() == "Login loading background")
+        .unwrap();
+    assert!(sky.color.alpha() > 0.0 && sky.color.alpha() < 1.0);
+    for _ in 0..12 {
+        advance_login(&mut app, 50);
+    }
+    assert_no_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    app.insert_resource(super::super::testing::past_login());
+    app.update();
+    app.insert_resource(FrontEnd::new(Box::new(Fake {
+        servers: vec![server("Example", "remembered")],
+        heard,
+    })));
+    app.update();
+    assert_login_art(&mut app);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn live_scene_off_shows_the_installed_picture_on_the_first_frame_and_every_return() {
+    let install = pictured("login-off");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    let mut options = eq_client_core::options::Options::default();
+    options
+        .qol
+        .set(eq_client_core::qol::Fix::LiveLoginScene, false);
+    app.insert_resource(crate::options::OptionsState::new(&options));
+    with_live_scene(&mut app);
+    for _ in 0..2 {
+        app.update();
+        assert_no_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        assert!(app.world().resource::<LoginScene>().settled());
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+        app.insert_resource(super::super::testing::past_login());
+        app.update();
+        app.insert_resource(FrontEnd::new(Box::new(Fake {
+            servers: vec![server("Example", "remembered")],
+            heard: heard.clone(),
+        })));
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
 #[test]
 fn either_unreadable_cover_layer_returns_to_the_installed_login_and_its_controls() {
     let install = pictured("unreadable-cover");
@@ -785,21 +895,7 @@ fn either_unreadable_cover_layer_returns_to_the_installed_login_and_its_controls
                 look.loading.logo = b"broken logo";
             }
         }
-        app.init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
-            .add_systems(
-                Update,
-                (
-                    crate::login_scene::watch,
-                    crate::login_scene::run,
-                    claim,
-                    read,
-                    form::form,
-                    login_screen,
-                )
-                    .chain(),
-            );
+        with_live_scene(&mut app);
         for _ in 0..3 {
             app.update();
         }

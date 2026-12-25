@@ -22,6 +22,15 @@ const LOOKS: StagedZone = StagedZone {
 };
 
 impl LoginScene {
+    /// Hold a real read until the login test supplies a completed scene.
+    pub(crate) fn pending_for_tests(app: &mut App) -> impl FnOnce(&mut App) + use<> {
+        let sender = reading(app);
+        move |app| {
+            sender.send(Ok(loaded(app))).ok().unwrap();
+            until(app, "shown", Self::shown);
+        }
+    }
+
     pub(crate) fn opening_for_tests() -> Self {
         Self {
             wanted: true,
