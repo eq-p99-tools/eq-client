@@ -4180,6 +4180,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ma-agent"
+version = "0.1.1"
+dependencies = [
+ "clap",
+ "eq-client-script",
+ "same-file",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mach2"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

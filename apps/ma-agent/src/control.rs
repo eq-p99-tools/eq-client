@@ -1,0 +1,287 @@
+//! One private client, one outstanding receipt and only the runs we started.
+use std::{path::Path, time::Duration};
+
+use eq_client_script::control::protocol::VERSION;
+use serde_json::{Value, json};
+
+use crate::{exchange::Exchange, observation::observation};
+
+const TIMEOUT: Duration = Duration::from_secs(2);
+const MISMATCH: &str = "receipt_mismatch";
+type Reply = Result<Value, String>;
+pub(super) struct Tick<'a> {
+    pub now: &'a dyn Fn() -> Duration,
+    pub pause: &'a mut dyn FnMut(Duration) -> bool,
+}
+
+pub(super) struct Control {
+    files: Exchange,
+    instance: Option<String>,
+    revision: u64,
+    processed: u64,
+    seen: Option<Value>,
+    pending: Option<Value>,
+    owned: Option<u64>,
+}
+
+impl Control {
+    pub(super) fn attach(root: &Path) -> Result<Self, &'static str> {
+        let mut control = Self {
+            files: Exchange::attach(root)?,
+            instance: None,
+            revision: 0,
+            processed: 0,
+            seen: None,
+            pending: None,
+            owned: None,
+        };
+        control.status()?;
+        Ok(control)
+    }
+
+    fn status(&mut self) -> Result<Value, &'static str> {
+        let doc = self.files.status()?;
+        let instance = doc["instance"]
+            .as_str()
+            .filter(|id| {
+                (1..=64).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+            .ok_or("invalid_status")?;
+        if self.instance.as_deref().is_some_and(|old| old != instance) {
+            return Err("instance_changed");
+        }
+        if doc["version"].as_u64() != Some(VERSION) || doc["client_state"] != "open" {
+            return Err("client_unavailable");
+        }
+        let counter = |key: &str, min| {
+            doc[key]
+                .as_u64()
+                .filter(|&n| n >= min)
+                .ok_or("status_regressed")
+        };
+        let revision = counter("revision", self.revision)?;
+        self.processed = counter("last_processed_id", self.processed)?;
+        self.revision = revision;
+        self.instance.get_or_insert_with(|| instance.to_owned());
+        Ok(doc)
+    }
+
+    fn wait(
+        &mut self,
+        tick: &mut Tick<'_>,
+        limit: Duration,
+        ready: impl Fn(&Value) -> Result<bool, &'static str>,
+    ) -> Result<Option<Value>, &'static str> {
+        let deadline = (tick.now)() + limit;
+        loop {
+            let status = self.status()?;
+            if ready(&status)? {
+                return Ok(Some(status));
+            }
+            let pause = deadline
+                .saturating_sub((tick.now)())
+                .min(Duration::from_millis(25));
+            if pause.is_zero() || !(tick.pause)(pause) {
+                return Ok(None);
+            }
+        }
+    }
+
+    pub(super) fn call(&mut self, name: &str, args: &Value, tick: &mut Tick<'_>) -> Reply {
+        match name {
+            "observe" => {
+                self.seen = None;
+                let view = observation(&self.status()?)?;
+                self.seen = Some(view.clone());
+                Ok(view)
+            }
+            "operation" if self.pending.is_some() => self.receipt(tick),
+            "operation" => self.operation(args["wait_ms"].as_u64().unwrap_or(0), tick),
+            _ if self.pending.is_some() => Err("check_pending_receipt".into()),
+            "stop" => {
+                let status = self.status()?;
+                let id = self.owned.ok_or("not_active_owner")?;
+                let run = &status["run"];
+                if args["run_id"] != id || !owned_run(run, id) || terminal(run) != Ok(false) {
+                    return Err("not_active_owner".into());
+                }
+                self.publish(&status, json!({"op":"stop","run_id":id}), tick)
+            }
+            "move" | "face" | "target" | "approach" => {
+                if self.seen.is_none() {
+                    return Err("observe_first".into());
+                }
+                self.status()?;
+                let previous = self.revision;
+                let status = self
+                    .wait(tick, TIMEOUT, |doc| {
+                        Ok(doc["revision"].as_u64() > Some(previous))
+                    })?
+                    .ok_or("stale_status")?;
+                let current = observation(&status)?;
+                let seen = self.seen.as_ref().ok_or("observe_first")?;
+                let action = checked_action(name, args, seen, &current)?;
+                self.seen = None;
+                self.publish(
+                    &status,
+                    json!({
+                        "op":"act","action":action,"expected_world":current["world"],
+                        "observed_revision":current["revision"]
+                    }),
+                    tick,
+                )
+            }
+            _ => Err("invalid_arguments".into()),
+        }
+    }
+
+    fn publish(&mut self, status: &Value, mut request: Value, tick: &mut Tick<'_>) -> Reply {
+        let id = self
+            .processed
+            .checked_add(1)
+            .ok_or("request_ids_exhausted")?;
+        if status["control_health"] != "ready" {
+            return Err("control_unavailable".into());
+        }
+        request["version"] = json!(VERSION);
+        request["instance"] = json!(self.instance);
+        request["id"] = json!(id);
+        self.files.publish(&request, self.processed)?;
+        self.pending = Some(request);
+        self.receipt(tick)
+    }
+
+    fn receipt(&mut self, tick: &mut Tick<'_>) -> Reply {
+        let id = self
+            .pending
+            .as_ref()
+            .and_then(|r| r["id"].as_u64())
+            .ok_or(MISMATCH)?;
+        let status = self
+            .wait(tick, TIMEOUT, |doc| {
+                Ok(doc["last_processed_id"].as_u64() >= Some(id))
+            })?
+            .ok_or("receipt_unconfirmed")?;
+        let reply = &status["last_request"];
+        let request = self.pending.as_ref().ok_or(MISMATCH)?;
+        // A racing writer can pick the same number. Never adopt its receipt.
+        if self.processed != id
+            || reply["id"] != id
+            || self.files.inbox()?.as_ref() != Some(request)
+        {
+            return Err(MISMATCH.into());
+        }
+        if reply["outcome"] == "rejected" {
+            let code = reply["code"]
+                .as_str()
+                .filter(|text| {
+                    (1..=64).contains(&text.len())
+                        && text
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                })
+                .ok_or("invalid_status")?;
+            self.pending = None;
+            return Err(code.to_owned());
+        }
+        let run = reply["run_id"]
+            .as_u64()
+            .filter(|&n| n > 0)
+            .ok_or(MISMATCH)?;
+        if request["op"] == "act" {
+            if reply["outcome"] != "accepted"
+                || reply["code"] != "start_queued"
+                || find(&status, run)?["expected_world"] != request["expected_world"]
+            {
+                return Err(MISMATCH.into());
+            }
+            self.owned = Some(run);
+        } else if reply["outcome"] != "stop_requested" || self.owned != Some(run) {
+            return Err(MISMATCH.into());
+        }
+        self.pending = None;
+        Ok(json!({"request_id":id,"run_id":run,"receipt":reply["outcome"]}))
+    }
+
+    fn operation(&mut self, wait_ms: u64, tick: &mut Tick<'_>) -> Reply {
+        let id = self.owned.ok_or("no_owned_run")?;
+        let status = match self.wait(tick, Duration::from_millis(wait_ms), |doc| {
+            terminal(find(doc, id)?)
+        })? {
+            Some(status) => status,
+            None => self.status()?,
+        };
+        let run = find(&status, id)?;
+        Ok(
+            json!({"run_id":id,"phase":run["phase"],"terminal":terminal(run)?,
+            "scope_refused":run["scope_refused"] == true}),
+        )
+    }
+}
+
+fn owned_run(run: &Value, id: u64) -> bool {
+    run["id"] == id && run["origin"] == "agent"
+}
+
+fn find(status: &Value, id: u64) -> Result<&Value, &'static str> {
+    std::iter::once(&status["run"])
+        .chain(status["recent_runs"].as_array().into_iter().flatten())
+        .find(|run| owned_run(run, id))
+        .ok_or("run_unavailable")
+}
+
+fn terminal(run: &Value) -> Result<bool, &'static str> {
+    match run["phase"].as_str() {
+        Some("completed" | "failed" | "stopped") => Ok(true),
+        Some("running" | "queued" | "waiting_for_input" | "pausing" | "paused" | "following") => {
+            Ok(false)
+        }
+        _ => Err("invalid_status"),
+    }
+}
+
+fn same_actor(left: &Value, right: &Value) -> bool {
+    left["spawn_id"] == right["spawn_id"] && left["revision"] == right["revision"]
+}
+
+fn checked_action(
+    name: &str,
+    args: &Value,
+    seen: &Value,
+    current: &Value,
+) -> Result<Value, &'static str> {
+    if seen["world"] != current["world"]
+        || seen["connection_revision"] != current["connection_revision"]
+    {
+        return Err("world_changed");
+    }
+    let mut action = args.clone();
+    action["kind"] = json!(name);
+    if name == "target" {
+        for view in [seen, current] {
+            if !view["nearby"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|actor| same_actor(actor, args)))
+            {
+                return Err("actor_changed");
+            }
+        }
+    } else if name == "approach" {
+        let target = &current["target"];
+        if seen["target"].is_null() || target.is_null() {
+            return Err("target_required");
+        }
+        if !same_actor(&seen["target"], target) {
+            return Err("target_changed");
+        }
+        action["spawn_id"] = target["spawn_id"].clone();
+        action["revision"] = target["revision"].clone();
+    }
+    Ok(action)
+}
+
+#[cfg(test)]
+mod tests;

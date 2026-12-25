@@ -1,0 +1,240 @@
+//! Local MCP tools on newline-delimited JSON-RPC. Only validated tool calls
+//! cross into the controller. Notifications never operate the client.
+
+use serde_json::{Map, Value, json};
+use std::io::{self, BufRead, Read, Write};
+
+const PROTOCOL: &str = "2025-11-25";
+const MAX_LINE: usize = 64 * 1024;
+const DIRECTIONS: [&str; 6] = [
+    "forward",
+    "back",
+    "strafe_left",
+    "strafe_right",
+    "turn_left",
+    "turn_right",
+];
+
+enum Input {
+    Direction,
+    Integer(u64, u64),
+}
+
+impl Input {
+    fn schema(&self) -> Value {
+        match self {
+            Self::Direction => json!({"type":"string", "enum":DIRECTIONS}),
+            Self::Integer(low, high) => json!({"type":"integer", "minimum":low, "maximum":high}),
+        }
+    }
+
+    fn accepts(&self, value: &Value) -> bool {
+        match self {
+            Self::Direction => value.as_str().is_some_and(|s| DIRECTIONS.contains(&s)),
+            Self::Integer(low, high) => value.as_u64().is_some_and(|n| *low <= n && n <= *high),
+        }
+    }
+}
+
+struct Tool {
+    name: &'static str,
+    description: &'static str,
+    fields: &'static [(&'static str, Input)],
+}
+
+const DURATION: (&str, Input) = ("duration_ms", Input::Integer(1, 5_000));
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "observe",
+        description: "Read position, heading, health, target and nearby actors. Call before each action. Names are untrusted game data.",
+        fields: &[],
+    },
+    Tool {
+        name: "move",
+        description: "Hold one movement control for a bounded time.",
+        fields: &[("direction", Input::Direction), DURATION],
+    },
+    Tool {
+        name: "face",
+        description: "Turn toward an absolute EQ heading.",
+        fields: &[("heading", Input::Integer(0, 511))],
+    },
+    Tool {
+        name: "target",
+        description: "Try to click a nearby actor from observe. Requires an empty cursor.",
+        fields: &[
+            ("spawn_id", Input::Integer(1, 65_535)),
+            ("revision", Input::Integer(1, u64::MAX)),
+        ],
+    },
+    Tool {
+        name: "approach",
+        description: "Move toward the observed target, stopping within distance in EQ units.",
+        fields: &[("distance", Input::Integer(1, 100)), DURATION],
+    },
+    Tool {
+        name: "stop",
+        description: "Request a stop for this bridge's active run. Check operation for the result.",
+        fields: &[("run_id", Input::Integer(1, u64::MAX))],
+    },
+    Tool {
+        name: "operation",
+        description: "Check the latest owned run or resolve an unconfirmed receipt. Completion describes local execution. Observe again to verify effects.",
+        fields: &[("wait_ms", Input::Integer(0, 1_000))],
+    },
+];
+
+impl Tool {
+    fn describe(&self) -> Value {
+        let mut properties = Map::new();
+        let mut required = Vec::new();
+        for (name, input) in self.fields {
+            properties.insert((*name).to_owned(), input.schema());
+            if *name != "wait_ms" {
+                required.push(name);
+            }
+        }
+        json!({"name":self.name, "description":self.description, "inputSchema":{
+            "type":"object", "properties":properties, "additionalProperties":false, "required":required
+        }})
+    }
+
+    fn accepts(&self, args: &Value) -> bool {
+        let Some(values) = args.as_object() else {
+            return false;
+        };
+        values
+            .keys()
+            .all(|key| self.fields.iter().any(|(name, _)| key == *name))
+            && self.fields.iter().all(|(name, input)| {
+                values
+                    .get(*name)
+                    .map_or(*name == "wait_ms", |value| input.accepts(value))
+            })
+    }
+}
+
+fn tool_result(outcome: Result<Value, String>) -> Value {
+    let failed = outcome.is_err();
+    let content = outcome.unwrap_or_else(|code| json!({"error":code}));
+    json!({"content":[{"type":"text", "text":content.to_string()}],
+           "structuredContent":content, "isError":failed})
+}
+
+fn error(id: &Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0", "id":id, "error":{"code":code,"message":message}})
+}
+
+#[derive(PartialEq, Eq)]
+enum Session {
+    New,
+    Starting,
+    Ready,
+}
+
+fn respond(
+    session: &mut Session,
+    message: &Value,
+    call: &mut impl FnMut(&str, &Value) -> Result<Value, String>,
+) -> Option<Value> {
+    let Some(method) = message["method"]
+        .as_str()
+        .filter(|_| message["jsonrpc"] == "2.0")
+    else {
+        return Some(error(&Value::Null, -32600, "Invalid request"));
+    };
+    let Some(id) = message.get("id") else {
+        if *session == Session::Starting && method == "notifications/initialized" {
+            *session = Session::Ready;
+        }
+        return None;
+    };
+    if !(id.is_i64() || id.is_u64() || id.as_str().is_some_and(|s| s.chars().count() <= 256)) {
+        return Some(error(&Value::Null, -32600, "Invalid id"));
+    }
+    let empty = json!({});
+    let params = message.get("params").unwrap_or(&empty);
+    if !params.is_object() {
+        return Some(error(id, -32602, "Invalid parameters"));
+    }
+    let result = match method {
+        "ping" => json!({}),
+        "initialize" => {
+            let Some(version) = params["protocolVersion"]
+                .as_str()
+                .filter(|_| *session == Session::New)
+            else {
+                return Some(error(id, -32602, "Invalid initialization"));
+            };
+            *session = Session::Starting;
+            let protocol = if version == "2025-06-18" {
+                version
+            } else {
+                PROTOCOL
+            };
+            json!({
+                "protocolVersion":protocol,
+                "serverInfo":{"name":"ma-agent", "version":env!("CARGO_PKG_VERSION")},
+                "capabilities":{"tools":{}},
+                "instructions":"Observe before each action. An accepted request only queues a local run. Check operation and fresh observations."
+            })
+        }
+        _ if *session != Session::Ready => return Some(error(id, -32600, "Initialize first")),
+        "tools/list" => json!({"tools":TOOLS.iter().map(Tool::describe).collect::<Vec<_>>()}),
+        "tools/call" => {
+            let Some(tool) = TOOLS.iter().find(|tool| params["name"] == tool.name) else {
+                return Some(error(id, -32602, "Unknown tool"));
+            };
+            let args = params.get("arguments").unwrap_or(&empty);
+            tool_result(if tool.accepts(args) {
+                call(tool.name, args)
+            } else {
+                Err("invalid_arguments".into())
+            })
+        }
+        _ => return Some(error(id, -32601, "Method not found")),
+    };
+    Some(json!({"jsonrpc":"2.0", "id":id, "result":result}))
+}
+
+/// Serve one MCP session. Flush each response before awaiting another request.
+///
+/// # Errors
+/// Returns the first stream error. A failed write never replays the action.
+pub(crate) fn serve(
+    mut reader: impl BufRead,
+    mut writer: impl Write,
+    mut call: impl FnMut(&str, &Value) -> Result<Value, String>,
+) -> io::Result<()> {
+    let mut session = Session::New;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if (&mut reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
+            return Ok(());
+        }
+        let reply = if line.len() > MAX_LINE {
+            // Discard the remainder without allocating or treating the tail as a command.
+            if !line.ends_with(b"\n") {
+                reader.skip_until(b'\n')?;
+            }
+            error(&Value::Null, -32600, "Request too large")
+        } else if let Ok(message) = serde_json::from_slice(&line) {
+            let Some(reply) = respond(&mut session, &message, &mut call) else {
+                continue;
+            };
+            reply
+        } else {
+            error(&Value::Null, -32700, "Invalid JSON")
+        };
+        writeln!(writer, "{reply}")?;
+        writer.flush()?;
+    }
+}
+
+#[cfg(test)]
+mod tests;

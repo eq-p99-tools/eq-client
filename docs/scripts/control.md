@@ -31,7 +31,7 @@ local-only commands and limits as the workbench.
 
 For one action at a time, set `EQ_AGENT_CONTROL=1` and start a local EQEmu
 or TAKP test session with `--local-test --script-control NEW_DIRECTORY`.
-Log in normally. The [MCP bridge](../../contrib/agent/README.md) lets an
+Log in normally. The [Rust MCP bridge](../../apps/ma-agent/README.md) lets an
 agent observe, move, face, target, approach, check progress and stop its run.
 It runs locally over stdio. Use a trusted host and protect this directory
 as you would any script inbox. Direct control is off by default.

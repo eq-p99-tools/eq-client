@@ -76,6 +76,7 @@ only the application receives the stamp, with no new library dependency.
 | `eq-client-render` | All of the above, and Bevy |
 | `apps/eq-client` | All of the above, and `eq-network` |
 | `apps/eq-visual-check` | None of ours: it launches the built client |
+| [`apps/ma-agent`](../apps/ma-agent/README.md) | `eq-client-script` for the local file protocol and request validation |
 
 A crate never depends on one below it in this table, and the five crates without an engine (`eq-client-axes`, `eq-client-crash`, `eq-client-core`, `eq-client-assets`, `eq-client-movement`) stay that way. `eq-client-state` names no window, skin or scene part, and `eq-client-world` no window, skin or HUD; the renderer re-exports their modules under their old names (`crate::generations`, `crate::zone_navmesh`), so code moved there keeps its paths. `eq-client-script` must
 not gain a window, render or UI dependency: a script names windows by key

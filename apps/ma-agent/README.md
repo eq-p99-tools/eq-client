@@ -1,19 +1,29 @@
 # Direct control of one MA test client
 
-Use Python 3.10 or newer. The bridge uses only the standard library and the
-[local control directory](../../docs/scripts/control.md). It has no network
-listener. Use one private directory per launch and one writer per directory.
+Build the standalone Rust bridge from the same checkout as the client.
+It uses the [local control directory](../../docs/scripts/control.md)
+and opens no network listener. Use one private directory per launch and
+one writer per directory.
+
+```console
+cargo +1.99.0 build --locked --release -p ma-agent
+```
+
+The executable is `target/release/ma-agent` (`ma-agent.exe` on Windows).
+It can run from a separate directory. No Python installation is required.
 
 1. Start MA for your private test server with `EQ_AGENT_CONTROL=1` in its
    environment. Add `--local-test --script-control NEW_DIRECTORY --script-background`
    to your normal launch arguments. Let MA create the directory. Log in
    normally and enter the world.
-2. Configure your agent host to start a local MCP server over stdio. Use your
-   Python executable as the command and the following arguments, replacing
-   both paths with absolute paths on the same PC.
+2. Configure your agent host to start a local MCP server over stdio. Substitute
+   absolute paths to the executable and control directory on the same PC.
 
    ```json
-   ["-B", "/path/to/eq-client/contrib/agent/ma_agent.py", "--control", "/path/to/NEW_DIRECTORY"]
+   {
+     "command": "/path/to/ma-agent",
+     "args": ["--control", "/path/to/NEW_DIRECTORY"]
+   }
    ```
 
 3. Ask the agent to call `observe`, `move` with
@@ -50,4 +60,4 @@ ignore it. Protect the directory, which also permits ordinary script control.
 Use a trusted MCP host since actor names and game state reach that host.
 
 To run the offline tests from the repository root, use
-`python -B -m unittest discover -s contrib/agent`.
+`cargo +1.99.0 test --locked -p ma-agent`.

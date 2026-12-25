@@ -1,0 +1,144 @@
+use super::observation;
+use serde_json::{Value, json};
+
+fn status() -> Value {
+    let position = json!({"x": 1, "y": -1.25, "z": 0, "extra": "private"});
+    json!({
+        "instance": "private",
+        "runbook": {"notes": "private"},
+        "revision": 9,
+        "admission_id": 23,
+        "world": {"zone": "example", "admission_id": 23, "extra": "private"},
+        "agent": {
+            "version": 1,
+            "connection_revision": 2,
+            "player": {
+                "heading": 31.25, "position": position, "hp_percent": null, "name": "private"
+            },
+            "target": {"spawn_id": 3, "revision": 41, "hp_percent": 50, "extra": "private"},
+            "nearby": [{
+                "spawn_id": 3, "revision": 41, "name": "Example", "kind": "npc",
+                "distance": 12, "position": position, "extra": "private", "hp_percent": 50
+            }],
+            "raw": "private"
+        }
+    })
+}
+
+#[test]
+fn observation_includes_only_the_public_fields_at_each_level() {
+    let position = json!({"x": 1, "y": -1.25, "z": 0});
+    assert_eq!(
+        observation(&status()).unwrap(),
+        json!({
+            "revision": 9,
+            "connection_revision": 2,
+            "world": {"zone": "example", "admission_id": 23},
+            "player": {"position": position, "heading": 31.25, "hp_percent": null},
+            "target": {"spawn_id": 3, "revision": 41, "hp_percent": 50},
+            "nearby": [{
+                "spawn_id": 3, "revision": 41, "name": "Example", "kind": "npc",
+                "distance": 12, "position": position
+            }]
+        })
+    );
+}
+
+#[test]
+fn absent_world_or_unsupported_agent_has_no_observation() {
+    for (path, value) in [
+        ("/world", Value::Null),
+        ("/agent", Value::Null),
+        ("/agent/version", json!(2)),
+        ("/agent/version", json!(true)),
+        ("/agent/version", json!(1.0)),
+    ] {
+        let mut doc = status();
+        *doc.pointer_mut(path).unwrap() = value;
+        assert_eq!(observation(&doc), Err("agent_unavailable"), "{path}");
+    }
+    let mut doc = status();
+    doc["world"]["zone"] = json!("");
+    doc["agent"] = Value::Null;
+    assert_eq!(observation(&doc), Err("invalid_status"));
+}
+
+#[test]
+fn a_missing_target_and_unknown_health_stay_unknown() {
+    let mut doc = status();
+    doc["agent"]["target"] = Value::Null;
+    doc["agent"]["nearby"] = json!([]);
+    doc["agent"]["player"]
+        .as_object_mut()
+        .unwrap()
+        .remove("hp_percent");
+    let view = observation(&doc).unwrap();
+    assert_eq!(view["nearby"], json!([]));
+    assert_eq!(view.get("target"), Some(&Value::Null));
+    assert_eq!(view["player"].get("hp_percent"), Some(&Value::Null));
+}
+
+#[test]
+fn length_counts_characters_and_twelve_candidates_keep_their_order_and_exact_ids() {
+    let mut doc = status();
+    doc["revision"] = json!(0);
+    doc["agent"]["connection_revision"] = json!(0);
+    doc["world"]["zone"] = json!("é".repeat(128));
+    doc["agent"]["player"]["hp_percent"] = json!(0);
+    doc["agent"]["target"]["hp_percent"] = json!(100);
+    let mut candidate = doc["agent"]["nearby"][0].clone();
+    candidate["name"] = json!("\u{301}Écho's \"mark\" \\");
+    candidate["revision"] = json!(u64::MAX);
+    let mut actors = vec![candidate; 12];
+    for (index, actor) in actors.iter_mut().enumerate() {
+        actor["spawn_id"] = json!(usize::from(u16::MAX) - index);
+    }
+    doc["agent"]["nearby"] = json!(actors);
+    let view = observation(&doc).unwrap();
+    assert_eq!(view["connection_revision"], 0);
+    assert_eq!(view["player"]["hp_percent"], 0);
+    assert_eq!(view["target"]["hp_percent"], 100);
+    assert_eq!(view["nearby"].as_array().unwrap().len(), 12);
+    for (index, actor) in actors.iter().enumerate() {
+        let row = &view["nearby"][index];
+        assert_eq!(row["spawn_id"], actor["spawn_id"]);
+        assert_eq!(row["revision"], u64::MAX);
+        assert_eq!(row["name"], actor["name"]);
+    }
+    actors.push(actors[0].clone());
+    doc["agent"]["nearby"] = json!(actors);
+    assert_eq!(observation(&doc), Err("invalid_status"));
+}
+
+#[test]
+fn a_malformed_nested_field_refuses_the_entire_observation() {
+    for (path, value) in [
+        ("/revision", json!(-1)),
+        ("/admission_id", json!(24)),
+        ("/admission_id", json!(23.0)),
+        ("/world/admission_id", json!(0)),
+        ("/world/zone", json!("")),
+        ("/world/zone", json!("é".repeat(129))),
+        ("/world/zone", json!("bad\nzone")),
+        ("/agent/connection_revision", json!(true)),
+        ("/agent/player", json!([])),
+        ("/agent/player/position/z", json!(1e40)),
+        ("/agent/player/heading", json!(false)),
+        ("/agent/player/hp_percent", json!(1.0)),
+        ("/agent/target", json!([])),
+        ("/agent/target/hp_percent", json!(101)),
+        ("/agent/target/revision", json!(0)),
+        ("/agent/target/spawn_id", json!(65536)),
+        ("/agent/nearby", json!({})),
+        ("/agent/nearby/0/name", json!("a\u{200b}b")),
+        ("/agent/nearby/0/kind", json!("x".repeat(129))),
+        ("/agent/nearby/0/distance", json!(-1e40)),
+        ("/agent/nearby/0/position/x", json!("1")),
+        ("/agent/nearby/0/spawn_id", json!(0)),
+        ("/agent/nearby/0/revision", json!(true)),
+    ] {
+        let mut doc = status();
+        *doc.pointer_mut(path).unwrap() = value;
+        assert_eq!(observation(&doc), Err("invalid_status"), "{path}");
+    }
+}
