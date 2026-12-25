@@ -27,11 +27,20 @@ pub fn file_name(character: &str, server: &str) -> String {
 
 /// A log line: the local time in brackets, as `[Thu Oct 02 02:41:05 2026]`,
 /// then the words, ended with a carriage return and a line feed, as the
-/// official client ends every line of its logs. The words go as they are,
-/// non-ASCII text in the UTF-8 the server sent it in.
+/// official client ends every line of its logs. Embedded line breaks are
+/// escaped so a parser sees one record per message. Other UTF-8 is unchanged.
 #[must_use]
 pub fn line(time: jiff::civil::DateTime, words: &str) -> String {
-    format!("[{}] {words}\r\n", time.strftime("%a %b %d %H:%M:%S %Y"))
+    let mut record = format!("[{}] ", time.strftime("%a %b %d %H:%M:%S %Y"));
+    for c in words.chars() {
+        match c {
+            '\r' => record.push_str(r"\r"),
+            '\n' => record.push_str(r"\n"),
+            _ => record.push(c),
+        }
+    }
+    record.push_str("\r\n");
+    record
 }
 
 /// What a chat line says in a log: the installed client's string for it,
