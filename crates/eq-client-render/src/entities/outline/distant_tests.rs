@@ -93,7 +93,7 @@ fn example(spawn: &Spawn, world: &ClientWorld) -> Distant {
         session: world.session_id(),
         zone_scale: world.classic_model_scale_flag(),
         scale: 1.0,
-        span: 6.0,
+        sides: Vec3::splat(6.0),
     }
 }
 
@@ -132,7 +132,7 @@ fn only_the_silhouette_lens_reaches_a_distant_body_and_its_edge_is_sampled() {
     let point = Vec3::new(120.0, 3.0, -2_000.0);
     let pose = view.place(&model, Transform::from_translation(point), &mut mask);
     assert_eq!(pose.translation, point);
-    let height = model.span * pose.scale.y * view.pixels
+    let height = model.sides.y * pose.scale.y * view.pixels
         / (2.0 * view.depth(point) * (lens.fov / 2.0).tan());
     assert!((height - 3.0).abs() < 0.001);
     assert!(crate::camera::past_far(&scene, &eye, point));
@@ -171,20 +171,22 @@ fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
         vertices[1][axis] = 6.;
         body.primitives[0].positions = vertices.to_vec();
         let asset = character::testing::prepared_from(&mut stores, body.clone());
-        model.span = (asset.body_span() * model.scale).max(0.01);
+        model.sides = asset.body_sides();
         for depth in [400.0, 800.0, 6000.0] {
             let mut mask = Mask::default();
             let point = Vec3::new(0., 0., -depth);
             let pose = view.place(&model, Transform::from_translation(point), &mut mask);
             let pixels_per_unit = view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
-            let width = 12.0 * pose.scale[axis] * pixels_per_unit;
+            let direction = Quat::from_rotation_y(eq_client_core::model_yaw()) * Vec3::AXES[axis];
+            let width = 12.0 * (direction * pose.scale).length() * pixels_per_unit;
             let natural = 12.0 * model.scale * pixels_per_unit;
             assert!(
                 (width - natural.max(3.0)).abs() < 0.001,
                 "depth {depth}, span {width}, natural {natural}"
             );
             assert_eq!(pose.translation, point);
-            assert_eq!(pose.scale, Vec3::splat(pose.scale.y));
+            assert!(pose.scale.is_finite());
+            assert!(pose.scale.cmpge(Vec3::splat(model.scale)).all());
             assert!(mask.reach > depth);
         }
     }
@@ -206,7 +208,7 @@ fn thin_body(size: Vec3) -> Distant {
     ];
     let asset = character::testing::prepared_from(&mut stores, body);
     model.scale = 0.5;
-    model.span = (asset.body_span() * model.scale).max(0.01);
+    model.sides = asset.body_sides();
     model
 }
 

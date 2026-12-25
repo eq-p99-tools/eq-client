@@ -261,10 +261,10 @@ impl PreparedCharacter {
     pub fn collision_definition(&self) -> Option<eq_client_assets::body::DefinitionRadius> {
         self.asset.collision_definition()
     }
-    /// The longest side of the base body's box, in model units. A stable
-    /// pose keeps a distant outline from changing scale with each wingbeat.
+    /// The sides of the base body's box, in model units along its root's axes.
+    /// A stable pose keeps a distant outline from changing scale with each wingbeat.
     #[must_use]
-    pub fn body_span(&self) -> f32 {
+    pub fn body_sides(&self) -> Vec3 {
         let mut low = Vec3::splat(f32::INFINITY);
         let mut high = Vec3::splat(f32::NEG_INFINITY);
         for (primitive, piece) in self.asset.primitives.iter().zip(&self.asset.pieces) {
@@ -276,11 +276,12 @@ impl PreparedCharacter {
                 }
             }
         }
-        let span = (high - low).max_element();
-        if span.is_finite() && span > 0.0 {
-            span
+        let sides = high - low;
+        if sides.is_finite() && sides.max_element() > 0.0 {
+            // The quarter turn in hang exchanges the two horizontal axes.
+            (Quat::from_rotation_y(eq_client_core::model_yaw()) * sides).abs()
         } else {
-            1.0
+            Vec3::ONE
         }
     }
 

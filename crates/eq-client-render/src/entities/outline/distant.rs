@@ -24,7 +24,7 @@ pub(crate) struct Distant {
     session: Option<u64>,
     zone_scale: Option<u32>,
     scale: f32,
-    span: f32,
+    sides: Vec3,
 }
 
 impl Distant {
@@ -56,13 +56,16 @@ impl View<'_> {
     }
 
     // An edge filter cannot find a silhouette that falls between samples.
-    // Only enlarge bodies whose longest side spans fewer than three mask pixels.
+    // Even a long body can vanish end on. Give each side of the mask copy
+    // its own three-pixel minimum, keeping the root at the spawn's position.
     fn place(&self, model: &Distant, pose: Transform, mask: &mut Mask) -> Transform {
         let depth = self.depth(pose.translation);
         let view_height = 2.0 * depth * (self.lens.fov * 0.5).tan();
-        let span = model.span.max(3.0 * view_height / self.pixels);
-        mask.reach = mask.reach.max(depth + 2.0 * span);
-        pose.with_scale(Vec3::splat(model.scale * (span / model.span)))
+        // A flat base piece may have no thickness on one axis.
+        let natural = (model.sides * model.scale).max(Vec3::splat(0.01));
+        let sides = natural.max(Vec3::splat(3.0 * view_height / self.pixels));
+        mask.reach = mask.reach.max(depth + 2.0 * sides.max_element());
+        pose.with_scale(model.scale * (sides / natural))
     }
 }
 
@@ -128,7 +131,7 @@ fn create(
             session: world.session_id(),
             zone_scale: world.classic_model_scale_flag(),
             scale,
-            span: (asset.body_span() * scale).max(0.01),
+            sides: asset.body_sides(),
         },
     ))
 }
