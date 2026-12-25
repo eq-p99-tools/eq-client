@@ -11,11 +11,28 @@ use parry3d::{
     query::{self, Contact, DefaultQueryDispatcher, ShapeCastHit, ShapeCastOptions, Unsupported},
     shape::{CompositeShape, CompositeShapeRef, Shape},
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    cell::Cell,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
+thread_local! {
+    // The hook runs before catch_unwind and on the thread that panicked.
+    static SEARCH: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread is running a collision query that catches a panic.
+#[must_use]
+pub fn catching_collision_search() -> bool {
+    cfg!(panic = "unwind") && SEARCH.try_with(Cell::get).unwrap_or(false)
+}
 
 /// Nothing outlives a search that stopped, so nothing is left half done.
 fn asked<T>(search: impl FnOnce() -> Result<T, Unsupported>) -> Result<T, Unsupported> {
-    catch_unwind(AssertUnwindSafe(search)).unwrap_or(Err(Unsupported))
+    let previous = SEARCH.replace(true);
+    let answer = catch_unwind(AssertUnwindSafe(search));
+    SEARCH.set(previous);
+    answer.unwrap_or(Err(Unsupported))
 }
 
 /// Where a shape that moves first meets one at rest.
@@ -72,6 +89,32 @@ pub(super) fn overlap(
 mod tests {
     use super::*;
     use parry3d::shape::{Ball, Triangle};
+
+    #[test]
+    fn only_the_thread_inside_a_guarded_search_expects_to_recover() {
+        assert!(!catching_collision_search());
+        let mut inside = false;
+        let failed: Result<(), Unsupported> = asked(|| {
+            inside = catching_collision_search();
+            panic!("stopped search")
+        });
+        assert!(failed.is_err());
+        assert!(!catching_collision_search());
+        assert!(inside);
+
+        let (nested, other, resumed) = asked(|| {
+            let nested = asked(|| Ok(catching_collision_search()))?;
+            let other = std::thread::spawn(catching_collision_search)
+                .join()
+                .unwrap();
+            Ok((nested, other, catching_collision_search()))
+        })
+        .unwrap();
+        assert!(nested);
+        assert!(!other);
+        assert!(resumed);
+        assert!(!catching_collision_search());
+    }
 
     /// The numbers of a floor check on a walk down a 45 degree slope that
     /// closed the client.

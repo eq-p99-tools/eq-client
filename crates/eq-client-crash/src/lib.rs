@@ -43,7 +43,7 @@ use std::{
     time::Instant,
 };
 
-pub use panics::report_panic;
+pub use panics::{install_panic_hook, report_panic};
 pub use recent::layer as recent_log_layer;
 pub use runs::{Run, is_build, note_log_file, report_unclean_ends};
 pub use watchdog::{

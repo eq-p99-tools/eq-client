@@ -1,0 +1,3 @@
+---
+fixes:
+  - "If a collision check fails and the game keeps running, you no longer get a crash report or repeated warnings in the log."

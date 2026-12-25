@@ -7,6 +7,11 @@ without a word, it writes a report on this PC. Nothing is uploaded anywhere.
 Each report is meant to become one bead (or issue) as it stands. Players find the
 steps in [Playing on Windows](playing.md#report-a-problem).
 
+A failed collision check that the client catches writes one warning per code
+location per run. The client keeps running, so there is no crash report for
+that check. A panic outside the guarded search still gets a report, even at
+the same location.
+
 ## Where reports go
 
 Each report is a folder of its own in the settings folder's `crash-reports`
@@ -31,7 +36,7 @@ instead.
 
 | Kind | When | Notes |
 | --- | --- | --- |
-| `panic` | Any thread panics. | One report per code location per run, at most five a run, so a repeating panic can't fill the disk. |
+| `panic` | A thread panics outside a guarded collision search. | One report per code location per run, at most five a run, so a repeating panic can't fill the disk. |
 | `window-stall` | The window draws no frame for 15 seconds. | The minidump shows where the frame is stuck: the main thread, or a frame system on a worker thread. A minimized window keeps drawing, so minimizing never counts. If frames come back, the report says how long the stall lasted. |
 | `network-stall` | In a zone, the network thread goes 3 minutes without handling an event. | A zone session reports at least every 30 seconds however quiet the zone is. At the login, server and character screens the thread may wait on the player, so it is not watched there. |
 | `unclean-end` | The next launch finds that a run never ended. | Covers crashes in native code (such as a graphics driver), stack overflows, and a killed process or lost power, none of which run any client code. The report carries the end of that run's log file. A run killed during a stall it already reported adds a line to that stall's report instead. |
