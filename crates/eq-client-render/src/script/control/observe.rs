@@ -105,6 +105,7 @@ mod tests {
                     "hp_percent": null
                 },
                 "target": null,
+                "group": null,
                 "nearby": []
             })
         );
@@ -210,5 +211,69 @@ mod tests {
         let replaced = snapshot(&online);
         assert_ne!(replaced["nearby"][0]["revision"], revision);
         assert!(replaced["target"].is_null());
+    }
+
+    #[test]
+    fn a_group_observation_uses_the_roster_even_without_nearby_spawns() {
+        use eq_client_core::group::GroupUpdate;
+        let mut online = OnlineState::new(true);
+        session::admit(&mut online, 1, session::player(7));
+        let mut update = |event| {
+            session::news(&mut online, [WorldEvent::Group(event)]);
+            let result = snapshot(&online);
+            assert_eq!(result["nearby"], json!([]));
+            result["group"].clone()
+        };
+        assert!(
+            update(GroupUpdate::Inviting {
+                player: "Rin".into()
+            })
+            .is_null()
+        );
+        let roster = update(GroupUpdate::Members {
+            leader: String::new(),
+            members: vec!["Example".into(), "Rin".into(), "rin".into(), "Ivy".into()],
+        });
+        assert_eq!(
+            roster,
+            json!({"members":["Rin","Ivy"], "truncated":false, "leader":null})
+        );
+        let own = update(GroupUpdate::Leader {
+            name: "EXAMPLE".into(),
+        });
+        assert_eq!(own["leader"], json!({"kind":"self"}));
+        let changed = update(GroupUpdate::Leader { name: "Ivy".into() });
+        assert_eq!(changed["leader"], json!({"kind":"other", "name":"Ivy"}));
+        let left = update(GroupUpdate::Left {
+            member: "Ivy".into(),
+        });
+        assert_eq!(
+            left,
+            json!({"members":["Rin"], "truncated":false, "leader":null})
+        );
+        assert!(update(GroupUpdate::Disbanded).is_null());
+    }
+
+    #[test]
+    fn extra_group_names_do_not_silently_turn_into_a_complete_roster() {
+        use eq_client_core::group::GroupUpdate;
+        let mut online = OnlineState::new(true);
+        session::admit(&mut online, 1, session::player(7));
+        session::news(
+            &mut online,
+            [WorldEvent::Group(GroupUpdate::Members {
+                leader: "Six".into(),
+                members: ["One", "Two", "Three", "Four", "Five", "Six"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            })],
+        );
+        assert_eq!(
+            snapshot(&online)["group"],
+            json!({
+                "members":["One","Two","Three","Four","Five"], "truncated":true,
+                "leader":{"kind":"other", "name":"Six"}
+            })
+        );
     }
 }
