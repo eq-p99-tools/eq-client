@@ -560,8 +560,12 @@ mod tests {
     }
 
     fn scratch() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let base = std::env::temp_dir();
-        for i in 0.. {
+        loop {
+            let i = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = base.join(format!("eq-log-{}-{i}", std::process::id()));
             match std::fs::create_dir(&path) {
                 Ok(()) => return path,
@@ -569,7 +573,6 @@ mod tests {
                 Err(error) => panic!("{error}"),
             }
         }
-        unreachable!()
     }
 
     fn logging_app(directory: &std::path::Path) -> App {
