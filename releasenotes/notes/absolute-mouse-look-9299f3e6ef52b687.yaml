@@ -1,0 +1,3 @@
+---
+fixes:
+  - On Windows, dragging with the right mouse button over a remote desktop could spin the view or point it straight down. This also affected the character preview.

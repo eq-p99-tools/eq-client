@@ -511,6 +511,8 @@ fn assemble(
             .kept_in(settings_directory.as_deref())
             .forcing(&forced_qol),
     );
+    // The pinned winit reports absolute Windows mouse input as pixel deltas
+    // for both the world and character select (labelled departure `absolute-mouse-look`).
     app.add_plugins(platform(
         DefaultPlugins
             .set(WindowPlugin {
