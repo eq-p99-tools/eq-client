@@ -628,6 +628,14 @@ pub(crate) fn watch(
     }
 }
 
+/// What is already on screen when deciding whether to reveal the scene.
+#[derive(SystemParam)]
+pub(crate) struct Readiness<'w, 's> {
+    dressed: Query<'w, 's, &'static AnimatedCharacter>,
+    programs: Option<Res<'w, Programs>>,
+    cover: Query<'w, 's, (), With<OpeningCover>>,
+}
+
 /// Reads the scene once the login screen has drawn, puts it in place, brings
 /// in each next creature, and strikes it all when the login screens go.
 pub(crate) fn run(
@@ -637,12 +645,13 @@ pub(crate) fn run(
     (mut wanting, clock): (Wanting, Res<Time<Real>>),
     mut scene: Scene,
     ground: Option<Res<crate::Collision>>,
-    (dressed, programs, cover): (
-        Query<&AnimatedCharacter>,
-        Option<Res<Programs>>,
-        Query<(), With<OpeningCover>>,
-    ),
+    readiness: Readiness,
 ) {
+    let Readiness {
+        dressed,
+        programs,
+        cover,
+    } = readiness;
     let live = &mut *live;
     if !live.wanted {
         if !matches!(live.phase, Phase::Away) && live.strike(Phase::Away) {
