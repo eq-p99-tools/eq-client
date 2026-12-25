@@ -28,6 +28,11 @@ zeroize.workspace = true
 # client, and to point the streams it held elsewhere.
 stdio-override.workspace = true
 winsafe.workspace = true
+# Read hardware flags without unsafe system calls in the client.
+wmi.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix.workspace = true
 
 [build-dependencies]
 flate2.workspace = true

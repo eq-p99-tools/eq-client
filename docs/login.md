@@ -183,6 +183,21 @@ game's normal logout flow where offered. Before reconnecting a character from
 another client, allow the server's logout timeout if it has not released the
 previous session.
 
+## Computer name and addresses
+
+At P99 world login, the client sends its computer name and local IPv4
+addresses. On Linux it uses the system name before the first dot, keeping
+letters A–Z, digits and internal hyphens, up to 15 characters. A missing
+or empty name or `localhost` becomes `EQCLIENT`. Windows keeps its existing
+computer name handling.
+
+On Windows and Linux the list includes loopback and addresses on active
+physical Ethernet and Wi-Fi cards. The client does not add VPN or virtual
+adapters to the list. If it cannot read a physical address, for example
+when a virtual switch holds the LAN address, it sends loopback and the
+connection's own IPv4 address as before. That address can belong to a
+virtual adapter. This is separate from the weekly report.
+
 ## Machine information
 
 Before world entry, P99 sessions send a weekly machine report. It includes

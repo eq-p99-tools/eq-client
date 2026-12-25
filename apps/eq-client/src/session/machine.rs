@@ -77,6 +77,11 @@ impl HostMachine {
 }
 
 impl Machine for HostMachine {
+    /// The login list is independent of the weekly report date.
+    fn login_ipv4(&self) -> Vec<std::net::Ipv4Addr> {
+        super::cards::login_ipv4()
+    }
+
     /// This client's own stamp where it has one, else the installed
     /// client's (`eqclient.ini`, then `defaults.ini`), else none.
     fn last_reported(&self) -> u64 {

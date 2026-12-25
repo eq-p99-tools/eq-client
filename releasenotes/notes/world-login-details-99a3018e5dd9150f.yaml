@@ -1,0 +1,3 @@
+fixes:
+  - "At P99 login, Windows and Linux now report addresses from active network cards. If none are available, the client still uses the connection's address."
+  - "On Linux, P99 login now uses your computer's short name even when the shell leaves it unset."
