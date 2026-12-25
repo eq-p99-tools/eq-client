@@ -33,22 +33,22 @@ struct Pictures {
 }
 
 impl Pictures {
-    fn read(images: &mut crate::sheets::Art, files: &Files) -> Self {
-        let read = |bytes: &[u8]| {
-            let pixels = image::load_from_memory(bytes)
-                .expect("bundled login picture")
-                .into_rgba8();
+    fn read(images: &mut crate::sheets::Art, files: &Files) -> image::ImageResult<Self> {
+        let read = |bytes: &[u8]| -> image::ImageResult<Image> {
+            let pixels = image::load_from_memory(bytes)?.into_rgba8();
             let mut image = crate::sheets::image(pixels);
             image.sampler = bevy::image::ImageSampler::linear();
-            image
+            Ok(image)
         };
-        let background = read(files.background);
+        // Don't register either layer unless both can be drawn.
+        let background = read(files.background)?;
+        let logo = read(files.logo)?;
         let size = background.size_f32();
-        Self {
+        Ok(Self {
             background: images.add(background),
-            logo: images.add(read(files.logo)),
+            logo: images.add(logo),
             aspect: size.x / size.y,
-        }
+        })
     }
 }
 
@@ -128,8 +128,19 @@ impl Drawn {
             place,
             window: window.unwrap_or(SIZE),
         };
-        let drawn = previous
-            .get_or_insert_with(|| Self::spawn(commands, &Pictures::read(art, files), layout));
+        let drawn = if let Some(drawn) = previous {
+            drawn
+        } else {
+            let pictures = match Pictures::read(art, files) {
+                Ok(pictures) => pictures,
+                Err(error) => {
+                    warn!("Could not read the loading artwork: {error}");
+                    commands.insert_resource(crate::login_scene::CoverUnavailable);
+                    return;
+                }
+            };
+            previous.insert(Self::spawn(commands, &pictures, layout))
+        };
         if drawn.layout != layout {
             for (id, node) in drawn.layers.into_iter().zip(layout.nodes(drawn.aspect)) {
                 commands.entity(id).insert(node);

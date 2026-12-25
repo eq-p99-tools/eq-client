@@ -96,6 +96,10 @@ pub(crate) enum OpeningCover {
     Beside,
 }
 
+/// The bundled pictures failed to decode. Their bytes cannot change this run.
+#[derive(Resource)]
+pub(crate) struct CoverUnavailable;
+
 /// Whether the live scene is what stands behind the login screens, and what
 /// it is made of.
 #[derive(Resource, Default)]
@@ -292,6 +296,18 @@ impl LoginScene {
         }
         let since = *self.covered_since.get_or_insert(now);
         now.saturating_sub(since) >= MINIMUM_COVER
+    }
+
+    /// Only a matching job can still deliver a scene. Bevy's task propagates
+    /// a worker panic or cancellation when polled. Abandon that job along
+    /// with any other failed read, without catching errors raising the scene.
+    fn poll_load(&mut self) -> Option<Result<Loaded, String>> {
+        let job = Some(self.job);
+        if !self.loading.pending(job) {
+            return Some(Err("the scene read was dropped".to_owned()));
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.loading.poll(job)))
+            .unwrap_or_else(|_| Some(Err("the scene read stopped unexpectedly".to_owned())))
     }
 
     /// Drops the scene and whatever was being read for it. Gives whether a
@@ -641,6 +657,7 @@ pub(crate) struct Readiness<'w, 's> {
     dressed: Query<'w, 's, &'static AnimatedCharacter>,
     programs: Option<Res<'w, Programs>>,
     cover: Query<'w, 's, &'static OpeningCover>,
+    unavailable: Option<Res<'w, CoverUnavailable>>,
 }
 
 /// Reads the scene once the login screen has drawn, puts it in place, brings
@@ -658,6 +675,7 @@ pub(crate) fn run(
         dressed,
         programs,
         cover,
+        unavailable,
     } = readiness;
     let live = &mut *live;
     if !live.wanted {
@@ -669,6 +687,12 @@ pub(crate) fn run(
     if live.given_up {
         return;
     }
+    if unavailable.is_some() {
+        if live.give_up("the loading artwork is unavailable") {
+            leave(&mut commands, &front, &mut online, &mut scene);
+        }
+        return;
+    }
     let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
     let can_fade = live.covered_long_enough(centred, clock.elapsed());
     match &mut live.phase {
@@ -676,24 +700,21 @@ pub(crate) fn run(
         Phase::Opening(frames) if *frames < FIRST_FRAMES => *frames += 1,
         Phase::Opening(_) => start(live, &mut wanting, &scene),
         Phase::Picture => (),
-        Phase::Loading => {
-            let job = live.job;
-            match live.loading.poll(Some(job)) {
-                None => (),
-                Some(Ok(loaded)) => {
-                    info!(
-                        zone = loaded.zone,
-                        creature = CREATURES[loaded.cast.creature].name,
-                        "Login scene"
-                    );
-                    let stage = raise(&mut commands, loaded, &mut online, &mut scene);
-                    live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
-                }
-                Some(Err(why)) => {
-                    live.give_up(&why);
-                }
+        Phase::Loading => match live.poll_load() {
+            None => (),
+            Some(Ok(loaded)) => {
+                info!(
+                    zone = loaded.zone,
+                    creature = CREATURES[loaded.cast.creature].name,
+                    "Login scene"
+                );
+                let stage = raise(&mut commands, loaded, &mut online, &mut scene);
+                live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
             }
-        }
+            Some(Err(why)) => {
+                live.give_up(&why);
+            }
+        },
         Phase::Dressing(dressing, stage) => {
             let dressed = dressed
                 .get(stage.hunter)

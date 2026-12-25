@@ -141,6 +141,24 @@ enum Still {
     Missing,
 }
 
+impl Screens {
+    /// The original tiles for comparison runs, otherwise a working picture
+    /// if the installation has one. None while drawing over the live scene.
+    fn still(&self, backdrop: &super::Backdrop, live: bool) -> Option<&Still> {
+        if live {
+            None
+        } else if backdrop
+            .settings
+            .as_ref()
+            .is_some_and(|run| crate::login_scene::comparison(&run.0))
+        {
+            Some(&Still::Skin)
+        } else {
+            Some(&self.picture)
+        }
+    }
+}
+
 /// The login screens of the skin the windows follow, if it has them. Each
 /// skin's are read once a run; a skin whose set cannot be read, or that
 /// lacks either screen, is remembered as having none, and the client's own
@@ -431,15 +449,6 @@ pub(crate) fn login_screen(
         (Standing::Beside(_), None) => (PICKER, PREBUILD),
         (Standing::Middle { picker, tools }, _) => (picker, tools),
     };
-    let comparison = backdrop
-        .settings
-        .as_ref()
-        .is_some_and(|run| crate::login_scene::comparison(&run.0));
-    let picture = if comparison {
-        &Still::Skin
-    } else {
-        &screens.picture
-    };
     draw_middle(
         &mut commands,
         &mut art,
@@ -447,7 +456,7 @@ pub(crate) fn login_screen(
         context,
         &tools,
         (place, start),
-        (!live).then_some(picture),
+        screens.still(&backdrop, live),
     );
 }
 
