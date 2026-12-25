@@ -1,0 +1,3 @@
+fixes:
+  - "On TAKP and Quarm, you can keep moving items after you loot, buy or trade them."
+  - "The weekly report to P99 now gives your game window's size in physical pixels. If you minimize the game, it uses the last size before you minimized it."

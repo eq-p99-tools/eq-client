@@ -10,9 +10,8 @@ pub struct Display {
     /// The desktop's mode on the monitor the window is on: width, height
     /// and refresh rate in whole hertz.
     pub desktop: (u32, u32, u32),
-    /// The game screen's size: the window's own mode when it holds the
-    /// monitor exclusively, else the desktop's.
-    pub screen: (u32, u32),
+    /// The last nonzero physical size of the game window in pixels.
+    pub window: (u32, u32),
     /// The monitor's place among the monitors, from 0, left to right.
     pub monitor: usize,
     /// The monitor's name as the windowing system gives it, if any.
@@ -34,8 +33,12 @@ impl DisplaySnapshot {
     }
 
     /// Keeps `display` as the latest, where it changed.
-    pub fn set(&self, display: Display) {
+    pub fn set(&self, mut display: Display) {
         let mut kept = crate::locks::lock(&self.0);
+        // A minimized window can briefly report a zero dimension.
+        if display.window.0 == 0 || display.window.1 == 0 {
+            display.window = kept.window;
+        }
         if *kept != display {
             *kept = display;
         }
@@ -54,13 +57,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn minimizing_keeps_the_last_real_window_size_until_a_resize() {
+        let window = DisplaySnapshot::default();
+        let reader = window.clone();
+        for size in [(800, 600), (0, 0), (0, 700), (500, 0), (1024, 768)] {
+            window.set(Display {
+                window: size,
+                desktop: (1920, 1080, 60),
+                ..Display::default()
+            });
+            assert_eq!(
+                reader.get().window,
+                if size == (1024, 768) {
+                    size
+                } else {
+                    (800, 600)
+                }
+            );
+        }
+    }
+
+    #[test]
     fn a_snapshot_is_shared_between_its_writer_and_readers() {
         let window = DisplaySnapshot::default();
         let session = window.clone();
         assert_eq!(session.get(), Display::default());
         let display = Display {
             desktop: (1920, 1080, 60),
-            screen: (1920, 1080),
+            window: (1920, 1080),
             monitor: 0,
             monitor_name: None,
             adapter: "Test Adapter".into(),

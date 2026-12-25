@@ -6,7 +6,7 @@
 use bevy::{
     prelude::*,
     render::renderer::RenderAdapterInfo,
-    window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowMode, WindowPosition},
+    window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition},
 };
 use eq_client_core::machine::Display;
 
@@ -20,17 +20,12 @@ struct Screen {
     primary: bool,
 }
 
-/// The display as the window sees it: the monitor holding the window's
-/// top-left corner, else the primary one, else the first; the game screen
-/// is the window's own size only while it holds the monitor exclusively.
-fn display(
-    mut monitors: Vec<Screen>,
-    window: Option<(WindowPosition, &WindowMode, UVec2)>,
-    adapter: Option<&str>,
-) -> Display {
+/// Choose the monitor holding the top-left corner, then the primary
+/// monitor or the first. Window dimensions always come from the window.
+fn display(mut monitors: Vec<Screen>, window: Option<&Window>, adapter: Option<&str>) -> Display {
     // Left to right, then top to bottom, as the monitors are numbered.
     monitors.sort_by_key(|screen| (screen.position.x, screen.position.y));
-    let corner = window.and_then(|(position, _, _)| match position {
+    let corner = window.and_then(|window| match window.position {
         WindowPosition::At(corner) => Some(corner),
         _ => None,
     });
@@ -52,13 +47,12 @@ fn display(
             .map_or(0, |millihertz| millihertz.saturating_add(500) / 1000);
         (screen.size.x, screen.size.y, hertz)
     });
-    let screen = match window {
-        Some((_, WindowMode::Fullscreen(..), size)) => (size.x, size.y),
-        _ => (desktop.0, desktop.1),
-    };
     Display {
         desktop,
-        screen,
+        window: window.map_or((0, 0), |window| {
+            let size = window.physical_size();
+            (size.x, size.y)
+        }),
         monitor,
         monitor_name: chosen.and_then(|screen| screen.name.clone()),
         adapter: adapter.unwrap_or_default().to_owned(),
@@ -83,10 +77,7 @@ pub(crate) fn update(
             primary,
         })
         .collect();
-    let window = window
-        .single()
-        .ok()
-        .map(|window| (window.position, &window.mode, window.physical_size()));
+    let window = window.single().ok();
     let adapter = adapter.as_ref().map(|info| info.name.as_str());
     settings.0.display.set(display(screens, window, adapter));
 }
@@ -94,6 +85,7 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::window::{MonitorSelection, VideoModeSelection, WindowMode, WindowResolution};
 
     fn screen(x: i32, width: u32, primary: bool) -> Screen {
         Screen {
@@ -108,49 +100,41 @@ mod tests {
     #[test]
     fn the_desktop_is_the_monitor_the_window_is_on() {
         let monitors = vec![screen(1920, 2560, false), screen(0, 1920, true)];
-        let windowed = WindowMode::Windowed;
-        let on_second = display(
-            monitors.clone(),
-            Some((
-                WindowPosition::At(IVec2::new(2000, 50)),
-                &windowed,
-                UVec2::new(800, 600),
-            )),
-            Some("Test Adapter"),
-        );
+        let mut window = Window {
+            position: WindowPosition::At(IVec2::new(2000, 50)),
+            resolution: WindowResolution::new(800, 600).with_scale_factor_override(1.5),
+            ..default()
+        };
+        let on_second = display(monitors.clone(), Some(&window), Some("Test Adapter"));
         assert_eq!(on_second.desktop, (2560, 1080, 60));
-        assert_eq!(on_second.screen, (2560, 1080));
+        assert_eq!(on_second.window, (800, 600));
         assert_eq!(on_second.monitor, 1);
         assert_eq!(on_second.monitor_name.as_deref(), Some("monitor at 1920"));
         assert_eq!(on_second.adapter, "Test Adapter");
         // A window whose place is not known yet is on the primary monitor.
-        let unplaced = display(
-            monitors,
-            Some((WindowPosition::Automatic, &windowed, UVec2::new(800, 600))),
-            None,
-        );
+        window.position = WindowPosition::Automatic;
+        let unplaced = display(monitors, Some(&window), None);
         assert_eq!((unplaced.monitor, unplaced.desktop.0), (0, 1920));
         assert_eq!(unplaced.adapter, "");
     }
 
     #[test]
-    fn the_game_screen_is_the_windows_own_only_when_it_holds_the_monitor() {
+    fn the_physical_window_size_is_used_in_both_fullscreen_modes() {
         let monitors = vec![screen(0, 1920, true)];
-        let exclusive = WindowMode::Fullscreen(
-            bevy::window::MonitorSelection::Current,
-            bevy::window::VideoModeSelection::Current,
-        );
-        let at = WindowPosition::At(IVec2::ZERO);
-        let size = UVec2::new(1280, 720);
-        assert_eq!(
-            display(monitors.clone(), Some((at, &exclusive, size)), None).screen,
-            (1280, 720)
-        );
-        let borderless = WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current);
-        assert_eq!(
-            display(monitors, Some((at, &borderless, size)), None).screen,
-            (1920, 1080)
-        );
+        for mode in [
+            WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current),
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        ] {
+            let window = Window {
+                mode,
+                position: WindowPosition::At(IVec2::ZERO),
+                resolution: WindowResolution::new(1280, 720),
+                ..default()
+            };
+            let report = display(monitors.clone(), Some(&window), None);
+            assert_eq!(report.window, (1280, 720));
+            assert_eq!(report.desktop, (1920, 1080, 60));
+        }
         assert_eq!(display(Vec::new(), None, None), Display::default());
     }
 }
