@@ -1100,7 +1100,11 @@ fn open_list_on_lake(app: &mut App, layers: [AssetId<Image>; 2], skin: bool) {
     app.world_mut().resource_mut::<FrontEnd>().request = Some(Request::Connect);
     app.update();
     list(app);
-    assert!(shown(app).iter().any(|word| word == "Busy"));
+    assert!(
+        shown(app)
+            .iter()
+            .any(|word| word == "Busy" || word.starts_with("Busy  |  "))
+    );
     assert_eq!(lake_layers(app), layers);
     if skin {
         assert_eq!(behind::<WorldsRoot>(app), Color::NONE);
