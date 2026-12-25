@@ -915,7 +915,12 @@ fn turn_off_scene(app: &mut App) {
 
 /// Scene runs before input. Character select can quit after that check but
 /// before the official login screen draws, all in the same update.
-fn quit_to_login(install: &Path, off: bool, comparison: bool) -> App {
+fn quit_to_login(
+    install: &Path,
+    off: bool,
+    comparison: bool,
+    before_connect: impl FnOnce(&mut App),
+) -> App {
     use crate::clicks::testing::{press, release};
     let (mut app, heard) = login_host(install, vec![server("Example", "remembered")]);
     if off {
@@ -936,6 +941,7 @@ fn quit_to_login(install: &Path, off: bool, comparison: bool) -> App {
         ),
     );
     app.update();
+    before_connect(&mut app);
     app.world_mut()
         .resource_mut::<FrontEnd>()
         .type_scripted()
@@ -966,7 +972,7 @@ fn quit_to_login(install: &Path, off: bool, comparison: bool) -> App {
 #[test]
 fn character_select_quit_draws_the_painting_on_the_release_frame() {
     let install = pictured("quit-to-painting");
-    let mut app = quit_to_login(&install, false, false);
+    let mut app = quit_to_login(&install, false, false, |_| {});
     for _ in 0..2 {
         assert_login_art(&mut app);
         assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
@@ -981,7 +987,7 @@ fn character_select_quit_draws_the_painting_on_the_release_frame() {
 fn character_select_quit_respects_the_lake_and_comparison_on_the_release_frame() {
     let install = pictured("quit-to-still");
     for comparison in [true, false] {
-        let mut app = quit_to_login(&install, true, comparison);
+        let mut app = quit_to_login(&install, true, comparison, |_| {});
         assert_eq!(count::<LoginRoot>(&mut app), 1);
         assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
         if comparison {
@@ -993,6 +999,56 @@ fn character_select_quit_respects_the_lake_and_comparison_on_the_release_frame()
             assert!(app.world().resource::<LoginScene>().lake());
         }
     }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn character_select_quit_after_a_failed_scene_restores_the_lake_unless_the_art_failed() {
+    let install = pictured("quit-failed-scene");
+    for broken in [false, true] {
+        let mut app = quit_to_login(&install, false, false, |app| {
+            LoginScene::fail_read_for_tests(app);
+            if broken {
+                // The next visit must decode the painting again.
+                app.world_mut().resource_mut::<LoginLook>().loading.logo = b"broken";
+            }
+        });
+        if broken {
+            app.update();
+            assert!(
+                app.world()
+                    .contains_resource::<crate::login_scene::CoverUnavailable>()
+            );
+            assert_no_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        } else {
+            assert_login_art(&mut app);
+            assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+            assert!(app.world().resource::<LoginScene>().lake());
+        }
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn a_failed_scene_immediately_centres_the_working_form_over_the_lake() {
+    let install = pictured("failed-scene");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    app.update();
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    LoginScene::fail_read_for_tests(&mut app);
+    assert_login_art(&mut app);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+    assert!(app.world().resource::<LoginScene>().lake());
+    type_text(&mut app, "abc");
+    press(&mut app, &form::Action::Connect);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "remembered".into(), "abc".into())]
+    );
     std::fs::remove_dir_all(&install).unwrap();
 }
 
