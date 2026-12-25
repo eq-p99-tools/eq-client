@@ -219,15 +219,20 @@ fn live(app: &App) -> &LoginScene {
     app.world().resource::<LoginScene>()
 }
 
-/// The title is a visible part of the cover, not the scene's own state.
+/// Both layers share the fade. A cover left over on a later screen counts too.
 fn title_alpha(app: &mut App) -> Option<f32> {
-    let mut titles = app.world_mut().query::<(&Text, &TextColor)>();
-    let mut found = titles
-        .iter(app.world())
-        .filter(|(text, _)| text.0 == "Marginal Advantage");
-    let alpha = found.next().map(|(_, colour)| colour.0.alpha());
-    assert!(found.next().is_none());
-    alpha
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    let mut alpha = |name: &str| {
+        let mut found = pictures
+            .iter(app.world())
+            .filter(|(id, _)| id.as_str() == name);
+        let alpha = found.next().map(|(_, image)| image.color.alpha());
+        assert!(found.next().is_none());
+        alpha
+    };
+    let logo = alpha("Marginal Advantage logo");
+    assert_eq!(alpha("Login loading background"), logo);
+    logo
 }
 
 #[test]
@@ -239,8 +244,13 @@ fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
             heard: default(),
         }))
     };
-    app.insert_resource(front())
-        .add_systems(Update, login::login_screen.after(run).before(play));
+    app.insert_resource(front()).add_systems(
+        Update,
+        (login::read_look, login::login_screen)
+            .chain()
+            .after(run)
+            .before(play),
+    );
     frame(&mut app, 0.01);
     assert_eq!(title_alpha(&mut app), Some(1.0));
     let send = reading(&mut app);

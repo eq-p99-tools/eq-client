@@ -589,6 +589,18 @@ fn show_scene(app: &mut App, shown: bool) {
     app.update();
 }
 
+fn assert_login_art(app: &mut App) {
+    let mut nodes = app.world_mut().query::<(&Name, &ImageNode, Has<Button>)>();
+    for layer in ["Login loading background", "Marginal Advantage logo"] {
+        let drawn = nodes
+            .iter(app.world())
+            .filter(|(name, _, _)| name.as_str() == layer)
+            .map(|(_, image, button)| (image.color.alpha(), button))
+            .collect::<Vec<_>>();
+        assert_eq!(drawn, [(1.0, false)], "{layer}");
+    }
+}
+
 #[test]
 fn the_live_login_opens_on_the_client_title_without_a_centred_picture_or_form() {
     let install = pictured("opening");
@@ -597,11 +609,7 @@ fn the_live_login_opens_on_the_client_title_without_a_centred_picture_or_form() 
         .add_systems(Update, (claim, read, form::form, login_screen).chain());
     app.update();
     std::fs::remove_dir_all(&install).unwrap();
-    assert!(
-        shown(&mut app)
-            .iter()
-            .any(|word| word == "Marginal Advantage")
-    );
+    assert_login_art(&mut app);
     assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
     assert_eq!(count::<LoginRoot>(&mut app), 0);
     assert_eq!(count::<form::Root>(&mut app), 0);
@@ -624,7 +632,7 @@ fn blank_tiles(install: &Path, pixel: image::Rgba<u8>) {
 fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
     let install = pictured("whole-backup");
     for (skin, colour) in [
-        ("default_old", [42, 132, 191, 255]),
+        ("default_old", [42_u8, 132, 191, 255]),
         ("velious", [198, 51, 68, 255]),
     ] {
         let folder = install.join("uifiles").join(skin);
@@ -637,7 +645,7 @@ fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
     }
     blank_tiles(&install, image::Rgba([255, 255, 255, 0]));
     for (skin, colour) in [
-        ("default_old", [42, 132, 191, 255]),
+        ("default_old", [42_u8, 132, 191, 255]),
         ("velious", [198, 51, 68, 255]),
     ] {
         let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
@@ -674,11 +682,7 @@ fn without_a_usable_login_picture_the_title_stays_behind_working_controls() {
     for blank in [[0, 0, 0, 255], [255, 255, 255, 0]] {
         blank_tiles(&install, image::Rgba(blank));
         let (mut app, heard) = launch(&install, vec![server("Example", "remembered")]);
-        assert!(
-            shown(&mut app)
-                .iter()
-                .any(|word| word == "Marginal Advantage")
-        );
+        assert_login_art(&mut app);
         assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
         assert_ne!(behind::<LoginRoot>(&mut app), Color::BLACK);
         type_text(&mut app, "abc");
