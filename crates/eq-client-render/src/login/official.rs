@@ -20,7 +20,7 @@
 use super::{Availability, CACHE_HEIGHT, Field, FrontEnd, Screen as Showing, Tools, form, worlds};
 use crate::controls_base::Button;
 use crate::{
-    login_scene::LoginScene,
+    login_scene::{LoginScene, OpeningCover},
     navmesh_prebuild::{self, NavmeshPrebuild},
     online::OnlineState,
     skinned::{self, at},
@@ -128,7 +128,7 @@ pub(crate) struct Screens {
     /// None where none was found.
     logo: Option<(Handle<Image>, Area)>,
     /// Whether to draw the skin's pieces, a complete replacement, or the
-    /// client's own art when the scene is unavailable.
+    /// plain theme when the scene is unavailable.
     picture: Still,
     /// The list of worlds' picture, clear outside its frame; None where it
     /// has no closed frame.
@@ -152,27 +152,6 @@ pub(crate) struct LoginLook {
 }
 
 impl LoginLook {
-    /// Keep the art behind a login that is already running and behind
-    /// scripts. Only the idle opening fades over the whole screen.
-    fn cover(&self, scene: &LoginScene, idle: bool) -> Option<loading::Place> {
-        if scene.opening() || scene.fading() {
-            Some(if idle {
-                loading::Place::Centre
-            } else {
-                loading::Place::Beside
-            })
-        } else if !scene.shown()
-            && self
-                .current
-                .as_ref()
-                .is_none_or(|screens| matches!(screens.picture, Still::Missing))
-        {
-            Some(loading::Place::Beside)
-        } else {
-            None
-        }
-    }
-
     /// Whether the skin's screens show, rather than the client's own
     /// windows.
     pub(crate) const fn official(&self) -> bool {
@@ -370,11 +349,13 @@ pub(crate) fn login_screen(
     let opening = backdrop.opening(&front);
     let screens = look.current.as_ref().filter(|_| login && !opening);
     let live = scene.shown() || scene.opening();
-    let place = if login {
-        look.cover(scene, backdrop.idle(&front))
-    } else {
-        None
-    };
+    let place = (login && (scene.opening() || scene.fading())).then(|| {
+        if backdrop.idle(&front) {
+            OpeningCover::Centre
+        } else {
+            OpeningCover::Beside
+        }
+    });
     // The window's size as the UI lays out, which places the form and the
     // picker.
     let factor = scale.as_ref().map_or(1.0, |scale| scale.0);
@@ -441,6 +422,15 @@ pub(crate) fn login_screen(
         (Standing::Beside(_), None) => (PICKER, PREBUILD),
         (Standing::Middle { picker, tools }, _) => (picker, tools),
     };
+    let comparison = backdrop
+        .settings
+        .as_ref()
+        .is_some_and(|run| crate::login_scene::comparison(&run.0));
+    let picture = if comparison {
+        &Still::Skin
+    } else {
+        &screens.picture
+    };
     draw_middle(
         &mut commands,
         &mut art,
@@ -448,7 +438,7 @@ pub(crate) fn login_screen(
         context,
         &tools,
         (place, start),
-        live,
+        (!live).then_some(picture),
     );
 }
 
@@ -459,25 +449,23 @@ fn draw_middle(
     context: Context,
     tools: &Tools,
     (place, start): (Area, Area),
-    scene_visible: bool,
+    picture: Option<&Still>,
 ) {
     let front = context.front;
-    let behind = if scene_visible {
-        theme::SCRIM
-    } else if matches!(screens.picture, Still::Missing) {
-        Color::NONE
-    } else {
-        Color::BLACK
+    let behind = match picture {
+        None => theme::SCRIM,
+        Some(Still::Missing) => theme::COVER,
+        Some(Still::Skin | Still::Backup(_)) => Color::BLACK,
     };
     let frame = stage(
         commands,
         (LoginRoot, behind),
         &screens.login,
         |stage, inside| {
-            if !scene_visible && let Still::Backup(image) = &screens.picture {
+            if let Some(Still::Backup(image)) = picture {
                 whole_picture(stage, image.clone(), inside);
             }
-            let own = !scene_visible && matches!(screens.picture, Still::Skin);
+            let own = matches!(picture, Some(Still::Skin));
             let drawn = screens
                 .login
                 .pieces

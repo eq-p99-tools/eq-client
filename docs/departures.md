@@ -41,7 +41,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `floor-in-steps` | Cosmetic | Where a zone is lit by its own baked light, stepping from dark ground to bright changes the least light around the player in steps; the original eases it over a second or two |
 | `fog-dark-at-night` | Cosmetic | In a hall or a pool of slime whose fog the dark dims to nothing, the fog is black; the original's step that turns black into light grey may apply there |
 | `group-leader-mark` | Cosmetic | An asterisk marks the group leader's name in **Group**, or in **Player** when you lead |
-| `login-picture` | Cosmetic | If the installed login picture is blank or missing, the client looks for a complete picture in another installed skin and uses its own loading art if none is usable |
+| `login-picture` | Cosmetic | If the installed login picture is blank or missing, the client looks for a complete picture in another installed skin and uses a plain background if none is usable. Scripts and screenshots without the live scene keep the chosen picture |
 | `last-character-by-world` | Cosmetic | Character selection starts on the character last played with that login profile on that world; the original keeps one place in the list for all servers and accounts |
 | `lost-report-kept` | Cosmetic | A bug report lost with its connection keeps its words, and no line says it was sent |
 | `model-keys-each-zone` | Cosmetic | The choice of newer player models is read again at each zone, not only at start-up |

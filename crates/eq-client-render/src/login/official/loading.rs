@@ -1,5 +1,6 @@
 //! Our login cover. Each layer fades on its own. Both let input through.
 use super::{LoginScene, SIZE};
+use crate::login_scene::OpeningCover as Place;
 use bevy::prelude::*;
 
 /// The logo's design box without its shadow, the most it takes of the
@@ -34,14 +35,6 @@ impl Pictures {
             aspect: size.x / size.y,
         }
     }
-}
-
-/// The logo sits in the middle while loading. As a permanent background,
-/// it leaves the right half of the installed picture for the controls.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Place {
-    Centre,
-    Beside,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,16 +73,13 @@ impl Layout {
 
     fn set_layer(self, commands: &mut Commands, root: Entity) {
         let screen = crate::windows::Layer::Screen.base();
-        let mut root = commands.entity(root);
-        match self.place {
-            Place::Centre => {
-                root.insert((GlobalZIndex(screen), crate::login_scene::OpeningCover));
-            }
-            Place::Beside => {
-                root.insert(GlobalZIndex(screen - 2))
-                    .remove::<crate::login_scene::OpeningCover>();
-            }
-        }
+        let layer = match self.place {
+            Place::Centre => screen,
+            Place::Beside => screen - 2,
+        };
+        commands
+            .entity(root)
+            .insert((GlobalZIndex(layer), self.place));
     }
 }
 

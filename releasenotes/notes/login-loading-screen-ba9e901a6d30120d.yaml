@@ -1,2 +1,2 @@
 fixes:
-  - "The **Marginal Advantage** loading screen fades into the live login scene. If the scene can't run and your skin's picture is blank, the client uses another installed login picture or keeps its own artwork behind the controls."
+  - "The **Marginal Advantage** loading screen fades into the live login scene. If the scene can't run and your skin's picture is blank, the client looks for a complete login picture in another installed skin."

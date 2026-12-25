@@ -59,8 +59,9 @@ picture ships with the client.
 When **Live Login Scene** is off or the scene can't run, the login form appears
 in the middle of the installed login picture. If the picture is blank or missing,
 the client tries the full picture from `default`, `default_old`, then `velious`,
-skipping the chosen skin. With no usable picture it keeps the **Marginal Advantage**
-art behind the controls.
+skipping the chosen skin. If none is usable, the controls sit on a plain
+background. Scripts and screenshots that do not request the live scene keep the
+chosen skin's original picture, even when it is blank.
 
 While the live scene plays behind the login screen, the skin's login controls stand
 at the window's right, where the scene darkens gently, with no frame round them. The

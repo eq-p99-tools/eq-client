@@ -59,6 +59,8 @@ const FIRST_FRAMES: u8 = 10;
 const MINIMUM_COVER: Duration = Duration::from_secs(1);
 /// The time for the loading art to clear after the scene can draw.
 pub(crate) const FADE_SECONDS: f32 = 0.5;
+/// Leave several frames even for the shorter logo fade after a long first draw.
+const MAX_FADE_STEP: f32 = 0.05;
 /// The most frames the cover waits for the character's gear.
 const DRESSING_FRAMES: u16 = 60;
 /// How many frames in a row no graphics program may be missing before the scene
@@ -86,10 +88,13 @@ const ONE_HAND_SWING: u16 = 5;
 const BARE_HAND_SWING: u16 = 8;
 const STRUCK: u16 = 12;
 
-/// A centred painting on the idle login screen. The background beside an
-/// active login or a script never holds up the scene.
-#[derive(Component)]
-pub(crate) struct OpeningCover;
+/// Both placements stay visible over the live scene during the fade.
+/// Only the centred painting on an idle login screen holds up the scene.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpeningCover {
+    Centre,
+    Beside,
+}
 
 /// Whether the live scene is what stands behind the login screens, and what
 /// it is made of.
@@ -612,17 +617,19 @@ impl Wanting<'_> {
     }
 }
 
-/// Notes whether one of the login screens is up that the scene can stand
-/// behind. A picture taken or a script run keeps the still picture, which is
-/// the same each time, unless the run asks for the scene.
+/// Comparison runs keep the original skin pieces, even on a skin with a
+/// blank picture, unless they explicitly ask for the live scene.
+pub(crate) const fn comparison(run: &crate::ViewerConfig) -> bool {
+    run.login_scene.is_none() && (run.screenshot.is_some() || run.script.is_some())
+}
+
+/// Notes whether one of the login screens is up that the scene can stand behind.
 pub(crate) fn watch(
     mut live: ResMut<LoginScene>,
     (front, online): (Res<FrontEnd>, Res<OnlineState>),
     settings: Res<ViewerSettings>,
 ) {
-    let run = &settings.0;
-    let wanted = login::up(&front, &online)
-        && (run.login_scene.is_some() || (run.screenshot.is_none() && run.script.is_none()));
+    let wanted = login::up(&front, &online) && !comparison(&settings.0);
     if live.wanted != wanted {
         live.wanted = wanted;
     }
@@ -633,7 +640,7 @@ pub(crate) fn watch(
 pub(crate) struct Readiness<'w, 's> {
     dressed: Query<'w, 's, &'static AnimatedCharacter>,
     programs: Option<Res<'w, Programs>>,
-    cover: Query<'w, 's, (), With<OpeningCover>>,
+    cover: Query<'w, 's, &'static OpeningCover>,
 }
 
 /// Reads the scene once the login screen has drawn, puts it in place, brings
@@ -662,7 +669,8 @@ pub(crate) fn run(
     if live.given_up {
         return;
     }
-    let can_fade = live.covered_long_enough(!cover.is_empty(), clock.elapsed());
+    let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
+    let can_fade = live.covered_long_enough(centred, clock.elapsed());
     match &mut live.phase {
         Phase::Away => live.phase = Phase::Opening(0),
         Phase::Opening(frames) if *frames < FIRST_FRAMES => *frames += 1,
@@ -709,7 +717,7 @@ pub(crate) fn run(
             }
         }
         Phase::Shown(_) => {
-            live.fade = (live.fade - clock.delta_secs()).max(0.0);
+            live.fade = (live.fade - clock.delta_secs().min(MAX_FADE_STEP)).max(0.0);
             if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref())
                 && !next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene)
                 && live.move_on()

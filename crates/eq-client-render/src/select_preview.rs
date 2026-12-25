@@ -447,6 +447,7 @@ type UiRoot = (
     &'static mut Visibility,
     Option<&'static GlobalZIndex>,
     Option<&'static Veiled>,
+    Has<crate::login_scene::OpeningCover>,
 );
 
 /// A UI root hidden while a character shows at select, with the visibility
@@ -464,8 +465,10 @@ pub(super) fn veil(
     mut roots: Query<UiRoot, (With<Node>, Without<ChildOf>)>,
 ) {
     let showing = preview.showing() || login.is_some_and(|login| login.shown());
-    for (entity, mut visibility, layer, veiled) in &mut roots {
-        let under = layer.is_none_or(|layer| layer.0 < super::windows::Layer::Screen.base() - 1);
+    for (entity, mut visibility, layer, veiled, cover) in &mut roots {
+        // Beside an active login, the fading painting sits below the controls.
+        let under =
+            !cover && layer.is_none_or(|layer| layer.0 < super::windows::Layer::Screen.base() - 1);
         match veiled {
             Some(Veiled(was)) if !showing => {
                 if *visibility == Visibility::Hidden {
