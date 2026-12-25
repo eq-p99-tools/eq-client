@@ -6,7 +6,9 @@ use crate::{
     entities::{Drawn, DrawnSpawn, Resolve},
     online::OnlineState,
 };
-use bevy::{camera::visibility::RenderLayers, prelude::*};
+use bevy::{
+    camera::visibility::RenderLayers, light::NotShadowCaster, picking::Pickable, prelude::*,
+};
 use eq_client_core::{
     SpawnKind, render_position,
     world::{ClientWorld, Spawn},
@@ -24,6 +26,7 @@ pub(crate) struct Distant {
     session: Option<u64>,
     zone_scale: Option<u32>,
     scale: f32,
+    mark: Mark,
 }
 
 impl Distant {
@@ -31,6 +34,99 @@ impl Distant {
         self.session == world.session_id()
             && self.zone_scale == world.classic_model_scale_flag()
             && self.source == DrawnSpawn::of(spawn)
+    }
+
+    fn draw(
+        &self,
+        commands: &mut Commands,
+        view: &View,
+        bounds: &character::BodyBounds,
+        pose: Transform,
+        mask: &mut Mask,
+    ) -> Transform {
+        let body = view.place(self.scale, bounds.sides, pose, mask);
+        self.mark.place(commands, view, body, bounds.centre, mask);
+        body
+    }
+}
+
+#[derive(Resource, Clone)]
+struct MarkArt {
+    square: Mesh3d,
+    ink: MeshMaterial3d<StandardMaterial>,
+}
+
+impl FromWorld for MarkArt {
+    fn from_world(world: &mut World) -> Self {
+        let square = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Rectangle::new(1., 1.));
+        let ink = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color: super::TRACKED_INK,
+                unlit: true,
+                ..default()
+            });
+        Self {
+            square: Mesh3d(square),
+            ink: MeshMaterial3d(ink),
+        }
+    }
+}
+
+// A wing or a slanting strip can miss every pixel centre even when its
+// bounding box is several pixels wide. Fill a small square in the same
+// mask before finding the edge. Both entities go away with the copy.
+struct Mark {
+    pivot: Entity,
+    face: Entity,
+}
+
+impl Mark {
+    fn spawn(commands: &mut Commands, root: Entity) -> Self {
+        let pivot = commands
+            .spawn((ChildOf(root), Transform::IDENTITY, Visibility::Hidden))
+            .id();
+        let face = commands
+            .spawn((
+                ChildOf(pivot),
+                RenderLayers::layer(MASK_LAYER),
+                NotShadowCaster,
+                Pickable::IGNORE,
+            ))
+            .id();
+        commands.queue(move |world: &mut World| {
+            let art = world.get_resource_or_init::<MarkArt>().clone();
+            world.entity_mut(face).insert((art.square, art.ink));
+        });
+        Self { pivot, face }
+    }
+
+    fn place(
+        &self,
+        commands: &mut Commands,
+        view: &View,
+        body: Transform,
+        centre: Option<Vec3>,
+        mask: &mut Mask,
+    ) {
+        let Some(centre) = centre else {
+            commands.entity(self.pivot).insert(Visibility::Hidden);
+            return;
+        };
+        // Undo the body's nonuniform scale *before* turning to the eye.
+        // Otherwise a change in heading shears this square into a strip.
+        let pivot = Transform::from_translation(centre).with_scale(body.scale.recip());
+        let depth = view.depth(body.transform_point(centre));
+        let side = 3. * 2. * depth.max(view.lens.near) * (view.lens.fov * 0.5).tan() / view.pixels;
+        let face = Transform::from_rotation(body.rotation.inverse() * view.eye.rotation)
+            .with_scale(Vec3::splat(side));
+        commands
+            .entity(self.pivot)
+            .insert((pivot, Visibility::Inherited));
+        commands.entity(self.face).insert(face);
+        mask.reach = mask.reach.max(depth + side);
     }
 }
 
@@ -91,7 +187,7 @@ fn create(
     world: &ClientWorld,
     settings: &crate::ViewerSettings,
     spawn: &Spawn,
-) -> Option<(Entity, Distant, character::BodySides)> {
+) -> Option<(Entity, Distant, character::BodyBounds)> {
     let s = &spawn.state;
     let client = settings.0.installed_client;
     let chosen = nearby.luclin?;
@@ -106,12 +202,13 @@ fn create(
     let asset = model.asset?;
     let drawn = Drawn::of(client, world, (model.race, s.gender, s.size));
     let scale = drawn.scale.max(0.01);
+    let feet = drawn.feet() / scale;
     let root = commands.spawn(Visibility::Inherited).id();
     character::spawn_on_layers(
         commands,
         root,
         &asset,
-        drawn.feet() / scale,
+        feet,
         &RenderLayers::layer(MASK_LAYER),
     );
     commands.entity(root).remove::<crate::names::Overhead>();
@@ -130,8 +227,9 @@ fn create(
             session: world.session_id(),
             zone_scale: world.classic_model_scale_flag(),
             scale,
+            mark: Mark::spawn(commands, root),
         },
-        character::BodySides(asset.body_sides()),
+        asset.body_bounds(feet),
     ))
 }
 
@@ -141,7 +239,7 @@ type Copies<'w, 's> = Query<
     (
         Entity,
         &'static Distant,
-        &'static character::BodySides,
+        &'static character::BodyBounds,
         &'static mut Transform,
     ),
     Without<OrbitCamera>,
@@ -222,7 +320,7 @@ pub(super) fn update(
             {
                 // Animation can turn a long body onto a different axis. Use the
                 // very pose the mask draws, including when a sample is held.
-                transform.set_if_neq(view.place(model.scale, sides.0, pose, &mut mask));
+                transform.set_if_neq(model.draw(&mut commands, &view, sides, pose, &mut mask));
             } else if !created
                 && let Some((entity, model, sides)) = create(
                     &mut commands,
@@ -232,11 +330,8 @@ pub(super) fn update(
                     spawn,
                 )
             {
-                commands.entity(entity).insert((
-                    view.place(model.scale, sides.0, pose, &mut mask),
-                    model,
-                    sides,
-                ));
+                let placed = model.draw(&mut commands, &view, &sides, pose, &mut mask);
+                commands.entity(entity).insert((placed, model, sides));
                 created = true;
             } else {
                 continue;

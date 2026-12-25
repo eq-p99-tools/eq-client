@@ -432,17 +432,17 @@ impl CharacterAsset {
             })
     }
 
-    /// The three spans of the base pieces in this pose, in the joints'
-    /// frame. Measure them together so each vertex need only be placed once.
+    /// The lower and upper corners of the base pieces in this pose, in the
+    /// joints' frame. Place each vertex once for both size and centre.
     #[must_use]
-    pub fn body_spans(&self, joints: &[Mat4]) -> Option<Vec3> {
+    pub fn body_bounds(&self, joints: &[Mat4]) -> Option<(Vec3, Vec3)> {
         let joints = self.skin_joints(joints);
         let mut points = self.base_points(&joints);
         let first = points.next()?;
         let (low, high) = points.fold((first, first), |(low, high), point| {
             (low.min(point), high.max(point))
         });
-        Some(high - low)
+        Some((low, high))
     }
 
     /// The lowest point of the base pieces placed by these joints, in the

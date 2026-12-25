@@ -213,19 +213,34 @@ type Placed<'w, 's> = (
 #[derive(Component)]
 pub struct Model(pub PreparedCharacter);
 
-/// Requests measurements of the base pieces along their root's axes,
-/// in model units before the root's own scale.
-#[derive(Component)]
-pub struct BodySides(pub Vec3);
+/// Measurements for an upright mask copy, before the root's own scale.
+#[derive(Component, Clone, Copy)]
+pub struct BodyBounds {
+    /// Spans along the root's axes.
+    pub sides: Vec3,
+    /// Middle of the drawn pose relative to its root, when measurable.
+    pub centre: Option<Vec3>,
+}
 
-impl BodySides {
-    fn measure(asset: &CharacterAsset, joints: &[Mat4]) -> Vec3 {
-        let sides = asset.body_spans(joints).unwrap_or_default();
+impl BodyBounds {
+    /// The model hangs at unit scale inside the mask root.
+    #[must_use]
+    pub fn measure(asset: &CharacterAsset, joints: &[Mat4], lift: f32) -> Self {
+        let (low, high) = asset.body_bounds(joints).unwrap_or_default();
+        let sides = high - low;
         if sides.is_finite() && sides.max_element() > 0.0 {
             // The quarter turn in hang exchanges the two horizontal axes.
-            (Quat::from_rotation_y(eq_client_core::model_yaw()) * sides).abs()
+            let turn = Quat::from_rotation_y(eq_client_core::model_yaw());
+            let centre = turn * (low + 0.5 * sides) + Vec3::Y * lift;
+            Self {
+                sides: (turn * sides).abs(),
+                centre: centre.is_finite().then_some(centre),
+            }
         } else {
-            Vec3::ONE
+            Self {
+                sides: Vec3::ONE,
+                centre: None,
+            }
         }
     }
 }
@@ -278,10 +293,14 @@ impl PreparedCharacter {
     pub fn collision_definition(&self) -> Option<eq_client_assets::body::DefinitionRadius> {
         self.asset.collision_definition()
     }
-    /// The sides at creation, before the first animation sample.
+    /// Bounds at creation, before the first animation sample.
     #[must_use]
-    pub fn body_sides(&self) -> Vec3 {
-        BodySides::measure(&self.asset, &self.asset.joints("", 0.0, true))
+    pub fn body_bounds(&self, feet_offset: f32) -> BodyBounds {
+        BodyBounds::measure(
+            &self.asset,
+            &self.asset.joints("", 0.0, true),
+            -feet_offset - self.soles,
+        )
     }
 
     /// The model's authored height.
@@ -902,7 +921,7 @@ type Animated<'w, 's> = Query<
         Has<crate::scene::Player>,
         Option<&'static Corpse>,
         Option<&'static Acting>,
-        Option<&'static mut BodySides>,
+        Option<&'static mut BodyBounds>,
     ),
 >;
 
@@ -1314,7 +1333,7 @@ pub fn animate(
         let pose = character.arms.over(&character.asset, pose);
         let posed = character.asset.joints_of(&pose);
         if let Some(mut sides) = sides {
-            sides.0 = BodySides::measure(&character.asset, &posed);
+            *sides = BodyBounds::measure(&character.asset, &posed, character.lift);
         }
         if measuring {
             log_soles(

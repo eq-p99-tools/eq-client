@@ -93,6 +93,10 @@ fn example(spawn: &Spawn, world: &ClientWorld) -> Distant {
         session: world.session_id(),
         zone_scale: world.classic_model_scale_flag(),
         scale: 1.0,
+        mark: Mark {
+            pivot: Entity::PLACEHOLDER,
+            face: Entity::PLACEHOLDER,
+        },
     }
 }
 
@@ -175,7 +179,7 @@ fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
         vertices[1][axis] = 6.;
         let body = eq_client_assets::characters::CharacterAsset::testing_triangle(vertices);
         let asset = character::testing::prepared_from(&mut stores, body);
-        let sides = asset.body_sides();
+        let sides = asset.body_bounds(0.).sides;
         for depth in [400.0, 800.0, 6000.0] {
             let mut mask = Mask::default();
             let point = Vec3::new(0., 0., -depth);
@@ -211,7 +215,7 @@ fn thin_body(size: Vec3) -> Vec3 {
         [0.0, 0.0, 0.0],
     ]);
     let asset = character::testing::prepared_from(&mut stores, body);
-    asset.body_sides()
+    asset.body_bounds(0.).sides
 }
 
 #[test]
@@ -303,9 +307,9 @@ fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
     ]);
     let asset = character::testing::prepared_from(&mut world, body.clone());
     let root = character::testing::drawn(&mut world, &asset);
-    let base = asset.body_sides();
-    assert!(base.abs_diff_eq(Vec3::new(0.5, 0.25, 12.), 0.001));
-    world.entity_mut(root).insert(character::BodySides(base));
+    let base = asset.body_bounds(0.);
+    assert!(base.sides.abs_diff_eq(Vec3::new(0.5, 0.25, 12.), 0.001));
+    world.entity_mut(root).insert(base);
     // The standing clip turns the triangle through a quarter turn in one second.
     for _ in 0..10 {
         world
@@ -329,7 +333,7 @@ fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
         drawn.abs_diff_eq(Vec3::new(12., 0.25, 0.5), 0.001),
         "{drawn}"
     );
-    let sides = world.get::<character::BodySides>(root).unwrap().0;
+    let sides = world.get::<character::BodyBounds>(root).unwrap().sides;
     let mut lens = lens();
     lens.far = 630.0;
     let view = View {
@@ -362,17 +366,58 @@ fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
 
 // Count only pixel centres strictly inside the projected triangle. A sample
 // exactly on an edge may belong to its neighbour under the raster fill rule.
-fn covers_sample([a, b, c]: [Vec2; 3]) -> bool {
-    let crosses = |p: Vec2| {
-        let edges = [(a, b), (b, c), (c, a)].map(|(u, v)| (v - u).perp_dot(p - u));
+fn covers_sample([first, second, third]: [Vec2; 3]) -> bool {
+    let crosses = |point: Vec2| {
+        let edges = [(first, second), (second, third), (third, first)]
+            .map(|(start, end)| (end - start).perp_dot(point - start));
         edges.iter().all(|&d| d > 0.) || edges.iter().all(|&d| d < 0.)
     };
     (-8_i16..=8)
         .any(|x| (-8_i16..=8).any(|y| crosses(Vec2::new(f32::from(x) + 0.5, f32::from(y) + 0.5))))
 }
 
+fn marked(world: &mut World) -> (Entity, Distant) {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 3, session::player(1));
+    session::spawns(&mut online, vec![session::pet(2, 1)]);
+    let mut model = example(online.world().spawn(2).unwrap(), online.world());
+    let root = world
+        .spawn((Transform::IDENTITY, Visibility::Inherited))
+        .id();
+    model.mark = Mark::spawn(&mut world.commands(), root);
+    world.flush();
+    (root, model)
+}
+
+fn mark_triangles(world: &World, mark: &Mark, body: Transform) -> Vec<[Vec3; 3]> {
+    assert_eq!(
+        world.get::<Visibility>(mark.pivot),
+        Some(&Visibility::Inherited)
+    );
+    let pivot = world.get::<Transform>(mark.pivot).unwrap();
+    let face = world.get::<Transform>(mark.face).unwrap();
+    let matrix = body.to_matrix() * pivot.to_matrix() * face.to_matrix();
+    let handle = &world.get::<Mesh3d>(mark.face).unwrap().0;
+    let mesh = world.resource::<Assets<Mesh>>().get(handle).unwrap();
+    let points = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+    indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|triangle| triangle.map(|i| matrix.transform_point3(Vec3::from_array(points[i]))))
+        .collect()
+}
+
 #[test]
 fn a_thin_moving_sheet_covers_mask_samples_throughout_its_animation() {
+    let mut world = World::new();
+    character::testing::stores(&mut world);
+    let (_, model) = marked(&mut world);
     let lens = lens();
     let view = View {
         eye: &Transform::IDENTITY,
@@ -394,18 +439,137 @@ fn a_thin_moving_sheet_covers_mask_samples_throughout_its_animation() {
         let time = f32::from(frame) / 30.;
         let sample = body.pose("P01", time);
         let vertices = [0, 1, 2].map(|i| turn * Vec3::from_array(sample[0].positions[i]) - Vec3::Y);
-        let sides = (turn * body.body_spans(&body.joints("P01", time, true)).unwrap()).abs();
+        let bounds = character::BodyBounds::measure(&body, &body.joints("P01", time, true), -1.);
+        let [a, b, c] = vertices;
+        let centre = (a.min(b).min(c) + a.max(b).max(c)) * 0.5;
+        assert!(bounds.centre.unwrap().abs_diff_eq(centre, 0.001));
         for depth in [700., 1000., 1500., 2000., 2400.] {
             for phase in [0., 0.125, 0.25, 0.5, 0.875] {
                 let offset = phase * depth / focal;
                 let pose = Transform::from_xyz(offset, -offset, -depth);
-                let placed = view.place(1., sides, pose, &mut Mask::default());
+                let placed = model.draw(
+                    &mut world.commands(),
+                    &view,
+                    &bounds,
+                    pose,
+                    &mut Mask::default(),
+                );
+                world.flush();
+                let mark = mark_triangles(&world, &model.mark, placed);
+                let covered = mark.iter().any(|face| covers_sample(face.map(project)));
                 let triangle = |root: Transform| vertices.map(|p| project(root.transform_point(p)));
                 thin += usize::from(!covers_sample(triangle(pose)));
-                missed += usize::from(!covers_sample(triangle(placed)));
+                missed += usize::from(!covered && !covers_sample(triangle(placed)));
             }
         }
     }
     assert!(thin > 0, "the fixture must exercise a body between samples");
     assert_eq!(missed, 0, "frames and pixel offsets with an empty mask");
+}
+
+#[test]
+fn the_opaque_mark_faces_the_eye_at_the_pose_centre_only_on_the_mask_layer() {
+    let mut world = World::new();
+    character::testing::stores(&mut world);
+    let (root, model) = marked(&mut world);
+    let mark = &model.mark;
+    assert_eq!(
+        world.get::<ChildOf>(mark.face).unwrap().parent(),
+        mark.pivot
+    );
+    assert_eq!(world.get::<ChildOf>(mark.pivot).unwrap().parent(), root);
+    assert_eq!(
+        world.get::<RenderLayers>(mark.face),
+        Some(&RenderLayers::layer(MASK_LAYER))
+    );
+    assert!(world.get::<NotShadowCaster>(mark.face).is_some());
+    let pick = world.get::<Pickable>(mark.face).unwrap();
+    assert!(!pick.should_block_lower && !pick.is_hoverable);
+    let handle = &world
+        .get::<MeshMaterial3d<StandardMaterial>>(mark.face)
+        .unwrap()
+        .0;
+    let ink = world
+        .resource::<Assets<StandardMaterial>>()
+        .get(handle)
+        .unwrap();
+    assert_eq!(ink.alpha_mode, AlphaMode::Opaque);
+    assert_eq!(ink.base_color, crate::map::TRACKED_INK);
+    assert!(ink.unlit);
+
+    let lens = lens();
+    let eye = Transform::from_xyz(12., 2., -15.).looking_at(Vec3::ZERO, Vec3::Y);
+    let view = View {
+        eye: &eye,
+        lens: &lens,
+        pixels: 720.,
+    };
+    let centre = Vec3::new(-0.1, 0.25, 5.);
+    let bounds = character::BodyBounds {
+        sides: Vec3::new(0.25, 0.5, 25.),
+        centre: Some(centre),
+    };
+    for depth in [640., 1000., 2400.] {
+        let pose = Transform::from_translation(eye.translation + eye.forward() * depth)
+            .with_rotation(Quat::from_rotation_y(0.7));
+        let mut mask = Mask::default();
+        let placed = model.draw(&mut world.commands(), &view, &bounds, pose, &mut mask);
+        world.flush();
+        let middle = placed.transform_point(centre);
+        assert!(mask.reach > view.depth(middle));
+        let unit = view.pixels / (2. * view.depth(middle) * (lens.fov * 0.5).tan());
+        let triangles = mark_triangles(&world, mark, placed);
+        assert_eq!(triangles.len(), 2);
+        for point in triangles.into_iter().flatten() {
+            let delta = eye.rotation.inverse() * (point - middle) * unit;
+            assert!(
+                delta.abs().abs_diff_eq(Vec3::new(1.5, 1.5, 0.), 0.001),
+                "{delta}"
+            );
+        }
+    }
+    world.despawn(root);
+    assert!(world.get_entity(mark.face).is_err());
+    assert!(world.get_entity(mark.pivot).is_err());
+}
+
+#[test]
+fn distant_marks_share_their_art_and_hide_without_a_measured_pose() {
+    let mut world = World::new();
+    character::testing::stores(&mut world);
+    let (_, first) = marked(&mut world);
+    let (_, second) = marked(&mut world);
+    let mesh = |model: &Distant| world.get::<Mesh3d>(model.mark.face).unwrap().0.id();
+    let ink = |model: &Distant| {
+        world
+            .get::<MeshMaterial3d<StandardMaterial>>(model.mark.face)
+            .unwrap()
+            .0
+            .id()
+    };
+    assert_eq!(mesh(&first), mesh(&second));
+    assert_eq!(ink(&first), ink(&second));
+    let lens = lens();
+    let view = View {
+        eye: &Transform::IDENTITY,
+        lens: &lens,
+        pixels: 720.,
+    };
+    let pose = Transform::from_xyz(0., 0., -1500.);
+    for centre in [Some(Vec3::ZERO), None, Some(Vec3::Y)] {
+        let bounds = character::BodyBounds {
+            sides: Vec3::ONE,
+            centre,
+        };
+        first.draw(
+            &mut world.commands(),
+            &view,
+            &bounds,
+            pose,
+            &mut Mask::default(),
+        );
+        world.flush();
+        let visible = *world.get::<Visibility>(first.mark.pivot).unwrap() != Visibility::Hidden;
+        assert_eq!(visible, centre.is_some());
+    }
 }
