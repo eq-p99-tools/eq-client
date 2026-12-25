@@ -34,6 +34,25 @@ impl LoginStrings {
     }
 }
 
+/// Both lists keep their own picture for comparisons. Only the plain
+/// list moves to the side, and only while the live scene is showing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Background {
+    Skin,
+    Lake,
+    Live,
+}
+
+impl Background {
+    pub(super) fn of(scene: Option<&crate::login_scene::LoginScene>) -> Self {
+        match scene {
+            Some(scene) if scene.lake() => Self::Lake,
+            Some(scene) if scene.shown() => Self::Live,
+            _ => Self::Skin,
+        }
+    }
+}
+
 /// The window's root.
 #[derive(Component)]
 pub(crate) struct Root;
@@ -125,9 +144,9 @@ pub(crate) fn worlds(
         }
     }
     let list = online.world().servers();
+    let background = Background::of(backdrop.scene.as_deref());
     let signature = format!(
-        "{visible}:{official}:{}:{}",
-        backdrop.scene(),
+        "{visible}:{official}:{background:?}:{}",
         appearance(list, &front)
     );
     if *previous == signature {
@@ -150,12 +169,7 @@ pub(crate) fn worlds(
         && let Some(list) = list
     {
         let strings = strings.as_deref().map(|strings| &strings.0);
-        spawn(
-            &mut commands,
-            list,
-            (&front, offset, backdrop.scene()),
-            strings,
-        );
+        spawn(&mut commands, list, (&front, offset, background), strings);
         *built = Some(list.selection_id);
     }
 }
@@ -374,11 +388,15 @@ pub(super) fn guidance(
 fn spawn(
     commands: &mut Commands,
     list: &eq_client_core::world::ServerList,
-    (front, offset, scene): (&FrontEnd, f32, bool),
+    (front, offset, background): (&FrontEnd, f32, Background),
     strings: Option<&eq_client_assets::strings::StringTable>,
 ) {
     let asked = list.asked.is_some();
-    super::cover_or_scene(commands, Root, scene).with_children(|root| {
+    let mut cover = super::cover_or_scene(commands, Root, background == Background::Live);
+    if background == Background::Lake {
+        cover.insert(BackgroundColor(Color::NONE));
+    }
+    cover.with_children(|root| {
         root.spawn(super::panel()).with_children(|panel| {
             theme::label(panel, "SERVERS", Size::Display);
             if let Some(server) = front.chosen() {
