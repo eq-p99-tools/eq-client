@@ -135,13 +135,22 @@ pub struct SessionOptions {
     pub auto_eat: AutoEat,
 }
 
-/// Keep the player's message separate from the name-free log entry.
+/// Keep the player's message separate from the private session diagnostic.
 struct Failure {
     message: String,
     diagnostic: String,
 }
 
 impl Failure {
+    fn report(error: &RunError, phase: Link, cancelled: bool) -> Option<Self> {
+        if cancelled {
+            // The login screen won't receive a cancelled worker's failure.
+            tracing::info!("Session ended: {phase:?}: {}", diagnostic(error));
+            return None;
+        }
+        Some(Self::new(error, phase))
+    }
+
     fn new(error: &RunError, phase: Link) -> Self {
         Self {
             message: player_words(error, phase),
@@ -373,9 +382,9 @@ impl SessionWorker {
             crate::gaps::end();
             eq_client_crash::network_in_zone(false);
             if let Err(error) = result {
-                // A session asked to stop ends without a reason to show.
-                if !worker_cancel.is_cancelled() {
-                    *eq_client_core::locks::lock(&ended) = Some(Failure::new(&error, phase));
+                if let Some(failure) = Failure::report(&error, phase, worker_cancel.is_cancelled())
+                {
+                    *eq_client_core::locks::lock(&ended) = Some(failure);
                 }
                 end_updates(sender, &closing);
             } else {
@@ -519,7 +528,7 @@ fn legacy_close(error: &RunError) -> bool {
     matches!(error, RunError::Failed(cause) if cause.is::<eq_network::old_transport::ServerClosed>())
 }
 
-/// Keep names, endpoints and library context out of the session log.
+/// Keep the library's cause chain in the private log, including I/O context.
 fn diagnostic(error: &RunError) -> String {
     if legacy_close(error) {
         return "server closed session".into();
@@ -528,11 +537,8 @@ fn diagnostic(error: &RunError) -> String {
         RunError::Login(_) => "login rejected".into(),
         RunError::PlayerAdmission(_) => "character data unreadable".into(),
         RunError::Terminated(termination) => termination.to_string(),
-        RunError::Handler(_) => "event delivery failed".into(),
-        RunError::Failed(cause) => cause.downcast_ref::<std::io::Error>().map_or_else(
-            || "session failed".into(),
-            |error| format!("I/O error: {}", error.kind()),
-        ),
+        RunError::Handler(cause) => format!("deliver client event: {cause:#}"),
+        RunError::Failed(cause) => format!("{cause:#}"),
         _ => "unknown session error".into(),
     }
 }

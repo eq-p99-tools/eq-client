@@ -352,6 +352,58 @@ fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
 }
 
 #[test]
+fn a_cancelled_session_logs_its_cause_once_at_info_and_returns_no_message() {
+    use tracing::{
+        Event, Metadata, Subscriber,
+        field::Field,
+        span::{Attributes, Id, Record},
+    };
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<(tracing::Level, String)>>>);
+    impl Subscriber for Log {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            event.record(&mut |field: &Field, value: &dyn std::fmt::Debug| {
+                if field.name() == "message" {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((*event.metadata().level(), format!("{value:?}")));
+                }
+            });
+        }
+    }
+    let log = Log::default();
+    tracing::subscriber::with_default(log.clone(), || {
+        let error = RunError::Failed(anyhow::anyhow!("world handshake timed out"));
+        let active = Failure::report(&error, Link::Entering, false).unwrap();
+        assert_eq!(
+            active.message,
+            "The session ended: world handshake timed out"
+        );
+        assert_eq!(log.0.lock().unwrap().len(), 0);
+        assert!(Failure::report(&error, Link::Entering, true).is_none());
+    });
+    assert_eq!(
+        *log.0.lock().unwrap(),
+        [(
+            tracing::Level::INFO,
+            "Session ended: Entering: world handshake timed out".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn the_session_log_keeps_a_timed_out_handshake_and_its_stage() {
     let error = RunError::Failed(anyhow::anyhow!("world handshake timed out"));
     let failure = Failure::new(&error, Link::Entering);
@@ -376,7 +428,7 @@ fn session_diagnostics_keep_the_causes_of_io_and_delivery_errors() {
 #[test]
 fn only_a_received_close_can_suggest_the_character_is_still_in_the_world() {
     let error = RunError::Failed(anyhow::anyhow!("server closed session"));
-    assert_eq!(diagnostic(&error), "session failed");
+    assert_eq!(diagnostic(&error), "server closed session");
     assert_eq!(
         player_words(&error, Link::Entering),
         "The session ended: server closed session"
