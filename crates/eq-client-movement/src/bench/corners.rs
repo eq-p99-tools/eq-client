@@ -81,6 +81,10 @@ struct Walk {
 /// Walks the room at `speed`, each sample answered `answers` frames after it
 /// went.
 fn walk(speed: f32, answers: usize, efficient: bool) -> Walk {
+    walk_to(speed, answers, efficient, GOAL, 1.5)
+}
+
+fn walk_to(speed: f32, answers: usize, efficient: bool, goal: Vec3, range: f32) -> Walk {
     let (world, mesh) = winding();
     let mut bench = Bench::new(world.clone(), START + Vec3::Y * 3.0, 0.0);
     bench.controls.granted.speed = Some(speed);
@@ -89,7 +93,7 @@ fn walk(speed: f32, answers: usize, efficient: bool) -> Walk {
     bench.qol.set(Fix::EfficientPathing, efficient);
     let snaps = snaps_to_route(&bench.qol, &bench.online.world);
     assert_eq!(snaps, efficient);
-    let mut route = Route::new(START, GOAL, 1.5, bench.body.height)
+    let mut route = Route::new(START, goal, range, bench.body.height)
         .with_navigator(Box::new(MeshNavigator::new(Arc::clone(mesh))));
     let mut now = Duration::ZERO;
     let mut unanswered = Vec::new();
@@ -103,7 +107,7 @@ fn walk(speed: f32, answers: usize, efficient: bool) -> Walk {
     for frame in 0..4_000 {
         let feet = bench.origin() - Vec3::Y * 3.0;
         // As the script's own walk steers by the route.
-        match route.next(world, feet, GOAL, 4096, now) {
+        match route.next(world, feet, goal, 4096, now) {
             RouteStep::Arrived => {
                 walk.seconds = now.as_secs_f32();
                 return walk;
@@ -197,6 +201,22 @@ fn an_efficient_walk_turns_at_once_and_never_stops() {
         if answers <= 1 {
             let least = walk.length / speed;
             assert!(walk.seconds < least + 0.3, "{speed} {answers}: {walk:?}");
+        }
+    }
+}
+
+#[test]
+fn a_short_walk_ends_inside_its_range_on_the_first_stride() {
+    // Outside the requested range of one, but the last waypoint is
+    // already near enough to pass. A full stride would go well beyond it.
+    for side in [-1.0, 1.0] {
+        let goal = START + Vec3::new(side, 0.0, 0.7 * side);
+        for (speed, answers) in [(32.0, 0), (18.7, 6)] {
+            let walk = walk_to(speed, answers, true, goal, 1.0);
+            let mut moved = walk.places.iter().filter(|at| at.distance(START) > 0.01);
+            let first = moved.next().expect("a step toward the goal");
+            assert!(first.distance(goal) < 0.01, "{speed} {answers}: {walk:?}");
+            assert_eq!(moved.next(), None, "{walk:?}");
         }
     }
 }
