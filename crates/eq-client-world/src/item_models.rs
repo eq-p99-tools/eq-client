@@ -415,6 +415,7 @@ pub fn bounds<'a>(points: impl Iterator<Item = &'a [f32; 3]>) -> Option<(Vec3, V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_state::profile_files::Scratch;
 
     #[test]
     fn leaving_releases_cached_shapes_but_not_active_owners() {
@@ -615,29 +616,6 @@ mod tests {
             assert!(source.load(&root.0, key, 1, &["..".into()]).is_none());
             assert!(source.models.is_none());
             assert!(!source.actor_attempted);
-        }
-    }
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            for n in 0_u64.. {
-                let root =
-                    std::env::temp_dir().join(format!("equipment-{}-{n}", std::process::id()));
-                match std::fs::create_dir(&root) {
-                    Ok(()) => return Self(root),
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => panic!("{e}"),
-                }
-            }
-            unreachable!()
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
