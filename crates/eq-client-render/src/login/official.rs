@@ -149,6 +149,7 @@ enum Still {
 pub(crate) struct LoginLook {
     read: HashMap<String, Option<Arc<Screens>>>,
     current: Option<Arc<Screens>>,
+    loading: loading::Files,
 }
 
 impl LoginLook {
@@ -363,7 +364,15 @@ pub(crate) fn login_screen(
         .single()
         .ok()
         .map(|window| (window.width() / factor, window.height() / factor));
-    loading::Drawn::present(&mut cover, &mut commands, &mut art, place, window, scene);
+    loading::Drawn::present(
+        &mut cover,
+        &mut commands,
+        &mut art,
+        &look.loading,
+        place,
+        window,
+        scene,
+    );
     let height = window.map(|(_, height)| height);
     let shown = screens.map(|screens| {
         let beside = window.filter(|_| live).and_then(|window| {

@@ -773,6 +773,51 @@ fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
 }
 
 #[test]
+fn either_unreadable_cover_layer_returns_to_the_installed_login_and_its_controls() {
+    let install = pictured("unreadable-cover");
+    for background in [true, false] {
+        let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+        {
+            let mut look = app.world_mut().resource_mut::<LoginLook>();
+            if background {
+                look.loading.background = b"broken landscape";
+            } else {
+                look.loading.logo = b"broken logo";
+            }
+        }
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .add_systems(
+                Update,
+                (
+                    crate::login_scene::watch,
+                    crate::login_scene::run,
+                    claim,
+                    read,
+                    form::form,
+                    login_screen,
+                )
+                    .chain(),
+            );
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<LoginScene>().settled());
+        assert_no_login_art(&mut app);
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        assert_eq!(count::<LoginRoot>(&mut app), 1);
+        type_text(&mut app, "abc");
+        press(&mut app, &form::Action::Connect);
+        assert_eq!(
+            heard.lock().unwrap().connects,
+            [(0, "remembered".into(), "abc".into())]
+        );
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
 fn comparison_runs_without_a_scene_keep_the_original_tiles_even_when_blank() {
     let install = pictured("comparison");
     blank_tiles(&install, image::Rgba([255, 255, 255, 0]));

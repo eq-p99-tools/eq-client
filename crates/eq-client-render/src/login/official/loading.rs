@@ -10,6 +10,21 @@ pub(crate) const CLEAR: Color = Color::srgb_u8(6, 20, 28);
 const MARGIN: f32 = 40.0;
 const LOGO_SECONDS: f32 = 0.25;
 
+/// Compressed bytes in the executable. The cover reads them only on opening.
+pub(super) struct Files {
+    pub(super) background: &'static [u8],
+    pub(super) logo: &'static [u8],
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            background: include_bytes!("loading/background.jpg"),
+            logo: include_bytes!("loading/logo.png"),
+        }
+    }
+}
+
 /// The two image nodes own the only lasting handles to the decoded art.
 struct Pictures {
     background: Handle<Image>,
@@ -18,7 +33,7 @@ struct Pictures {
 }
 
 impl Pictures {
-    fn read(images: &mut crate::sheets::Art) -> Self {
+    fn read(images: &mut crate::sheets::Art, files: &Files) -> Self {
         let read = |bytes: &[u8]| {
             let pixels = image::load_from_memory(bytes)
                 .expect("bundled login picture")
@@ -27,11 +42,11 @@ impl Pictures {
             image.sampler = bevy::image::ImageSampler::linear();
             image
         };
-        let background = read(include_bytes!("loading/background.jpg"));
+        let background = read(files.background);
         let size = background.size_f32();
         Self {
             background: images.add(background),
-            logo: images.add(read(include_bytes!("loading/logo.png"))),
+            logo: images.add(read(files.logo)),
             aspect: size.x / size.y,
         }
     }
@@ -98,6 +113,7 @@ impl Drawn {
         previous: &mut Option<Self>,
         commands: &mut Commands,
         art: &mut crate::sheets::Art,
+        files: &Files,
         place: Option<Place>,
         window: Option<(f32, f32)>,
         scene: &LoginScene,
@@ -112,8 +128,8 @@ impl Drawn {
             place,
             window: window.unwrap_or(SIZE),
         };
-        let drawn =
-            previous.get_or_insert_with(|| Self::spawn(commands, &Pictures::read(art), layout));
+        let drawn = previous
+            .get_or_insert_with(|| Self::spawn(commands, &Pictures::read(art, files), layout));
         if drawn.layout != layout {
             for (id, node) in drawn.layers.into_iter().zip(layout.nodes(drawn.aspect)) {
                 commands.entity(id).insert(node);

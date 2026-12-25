@@ -752,6 +752,45 @@ fn a_computer_that_keeps_up_is_held_to_the_scenes_rate() {
 }
 
 #[test]
+fn a_lost_or_superseded_scene_job_releases_the_cover_but_a_slow_one_can_finish() {
+    for superseded in [true, false] {
+        let mut app = covered_login();
+        let sender = reading(&mut app);
+        frame(&mut app, 30.0);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+        assert!(!live(&app).settled());
+        {
+            let mut scene = app.world_mut().resource_mut::<LoginScene>();
+            if superseded {
+                scene.job += 1;
+            } else {
+                scene.loading.clear();
+            }
+        }
+        drop(sender);
+        frame(&mut app, 0.01);
+        assert!(live(&app).given_up && live(&app).settled());
+        assert_eq!(title_alpha(&mut app), None);
+    }
+}
+
+#[test]
+fn a_panicking_scene_job_releases_the_cover_instead_of_unwinding_the_window() {
+    let mut app = covered_login();
+    {
+        let mut scene = app.world_mut().resource_mut::<LoginScene>();
+        scene.phase = Phase::Loading;
+        scene.job = 1;
+        scene
+            .loading
+            .start(1, || panic!("failed optional scene read"));
+    }
+    until(&mut app, "the still login", LoginScene::settled);
+    assert!(live(&app).given_up && !live(&app).shown());
+    assert_eq!(title_alpha(&mut app), None);
+}
+
+#[test]
 fn a_scene_that_cant_be_read_leaves_the_picture() {
     let mut app = login();
     let send = reading(&mut app);
