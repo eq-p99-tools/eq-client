@@ -115,7 +115,11 @@ impl Guard {
     fn group_refusal(&self, online: &OnlineState) -> Option<&'static str> {
         let world = online.world();
         if let Some(expected) = self.accepting {
-            if world.group_invitation_id().map(|id| id.get()) != Some(expected) {
+            if world
+                .group_invitation_id()
+                .map(eq_client_core::group::InvitationId::get)
+                != Some(expected)
+            {
                 return Some("invitation_changed");
             }
         } else if self.inviting {
