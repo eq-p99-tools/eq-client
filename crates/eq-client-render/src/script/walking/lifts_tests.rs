@@ -496,7 +496,7 @@ fn waiting_for_pads_and_lifts_costs_the_test_walker_no_simulated_time() {
         trip.frame();
     }
     assert_eq!(trip.now(), before);
-    assert!(trip.uses.is_empty());
+    assert_eq!(trip.uses, [] as [u8; 0]);
     release(
         trip.app
             .world_mut()
