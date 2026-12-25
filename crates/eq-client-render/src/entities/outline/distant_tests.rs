@@ -359,3 +359,53 @@ fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
         previous = pixels.x;
     }
 }
+
+// Count only pixel centres strictly inside the projected triangle. A sample
+// exactly on an edge may belong to its neighbour under the raster fill rule.
+fn covers_sample([a, b, c]: [Vec2; 3]) -> bool {
+    let crosses = |p: Vec2| {
+        let edges = [(a, b), (b, c), (c, a)].map(|(u, v)| (v - u).perp_dot(p - u));
+        edges.iter().all(|&d| d > 0.) || edges.iter().all(|&d| d < 0.)
+    };
+    (-8_i16..=8)
+        .any(|x| (-8_i16..=8).any(|y| crosses(Vec2::new(f32::from(x) + 0.5, f32::from(y) + 0.5))))
+}
+
+#[test]
+fn a_thin_moving_sheet_covers_mask_samples_throughout_its_animation() {
+    let lens = lens();
+    let view = View {
+        eye: &Transform::IDENTITY,
+        lens: &lens,
+        pixels: 720.,
+    };
+    let body = eq_client_assets::characters::CharacterAsset::testing_triangle([
+        [-6., -0.125, -0.25],
+        [6., 0.125, 0.25],
+        [0., 0.001, 0.],
+    ]);
+    let turn = Quat::from_rotation_y(eq_client_core::model_yaw());
+    let focal = view.pixels / (2. * (lens.fov * 0.5).tan());
+    let project = |p: Vec3| p.truncate() * (focal / -p.z);
+    let mut missed = 0;
+    let mut thin = 0;
+    for frame in 0_u16..60 {
+        // A full two-second standing cycle. Hang the raised joint at the origin.
+        let time = f32::from(frame) / 30.;
+        let sample = body.pose("P01", time);
+        let vertices = [0, 1, 2].map(|i| turn * Vec3::from_array(sample[0].positions[i]) - Vec3::Y);
+        let sides = (turn * body.body_spans(&body.joints("P01", time, true)).unwrap()).abs();
+        for depth in [700., 1000., 1500., 2000., 2400.] {
+            for phase in [0., 0.125, 0.25, 0.5, 0.875] {
+                let offset = phase * depth / focal;
+                let pose = Transform::from_xyz(offset, -offset, -depth);
+                let placed = view.place(1., sides, pose, &mut Mask::default());
+                let triangle = |root: Transform| vertices.map(|p| project(root.transform_point(p)));
+                thin += usize::from(!covers_sample(triangle(pose)));
+                missed += usize::from(!covers_sample(triangle(placed)));
+            }
+        }
+    }
+    assert!(thin > 0, "the fixture must exercise a body between samples");
+    assert_eq!(missed, 0, "frames and pixel offsets with an empty mask");
+}
