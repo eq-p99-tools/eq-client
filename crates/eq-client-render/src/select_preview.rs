@@ -464,7 +464,7 @@ pub(super) fn veil(
     login: Option<Res<crate::login_scene::LoginScene>>,
     mut roots: Query<UiRoot, (With<Node>, Without<ChildOf>)>,
 ) {
-    let showing = preview.showing() || login.is_some_and(|login| login.shown());
+    let showing = preview.showing() || login.is_some_and(|login| login.opening() || login.shown());
     for (entity, mut visibility, layer, veiled, cover) in &mut roots {
         // Beside an active login, the fading painting sits below the controls.
         let under =
