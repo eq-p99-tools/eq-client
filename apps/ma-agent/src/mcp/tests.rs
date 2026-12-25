@@ -108,7 +108,9 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "target",
             "approach",
             "stop",
-            "operation"
+            "operation",
+            "group_invite",
+            "group_accept"
         ]
     );
     for tool in tools {
@@ -144,6 +146,8 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
     assert_eq!(properties(4)["duration_ms"], properties(1)["duration_ms"]);
     assert_eq!(properties(5)["run_id"]["maximum"], u64::MAX);
     assert_eq!(properties(6)["wait_ms"]["maximum"], 1000);
+    assert_eq!(properties(7), properties(3));
+    assert_eq!(properties(8)["invitation_id"]["minimum"], 1);
 }
 
 #[test]
@@ -171,6 +175,8 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
         tool("face", &json!({"heading":511})),
         tool("target", &json!({"spawn_id":65535, "revision":u64::MAX})),
         tool("approach", &json!({"duration_ms":1, "distance":100})),
+        tool("group_invite", &json!({"spawn_id":8, "revision":15})),
+        tool("group_accept", &json!({"invitation_id":41})),
         tool("stop", &json!({"run_id":u64::MAX})),
         tool("operation", &json!({})),
         tool("operation", &json!({"wait_ms":0})),
@@ -212,6 +218,12 @@ fn invalid_arguments_never_reach_the_controller() {
     let mut input = vec![hello(PROTOCOL), ready()];
     input.extend([
         tool("observe", &Value::Null),
+        tool("group_invite", &json!({"spawn_id":8})),
+        tool("group_accept", &json!({"invitation_id":0})),
+        tool(
+            "group_accept",
+            &json!({"invitation_id":41,"inviter":"Name"}),
+        ),
         tool("observe", &json!([])),
         tool("observe", &json!({"path":"elsewhere"})),
         tool("move", &json!({"direction":"forward"})),

@@ -295,8 +295,27 @@ mod tests {
     }
 
     #[test]
+    fn group_actions_can_only_run_the_ordinary_invite_command() {
+        for input in [
+            json!({"kind":"group_invite","spawn_id":8,"revision":15}),
+            json!({"kind":"group_accept","invitation_id":41}),
+        ] {
+            check(input, Step::Slash("/invite".into()));
+        }
+        for bad in [
+            json!({"kind":"group_invite","spawn_id":8,"revision":0}),
+            json!({"kind":"group_accept","invitation_id":0}),
+            json!({"kind":"group_accept","invitation_id":1,"name":"someone"}),
+        ] {
+            assert!(decode(&request(bad)).is_err());
+        }
+    }
+
+    #[test]
     fn direct_commands_only_accept_complete_bounded_arguments() {
         for action in [
+            json!({"kind":"group_invite","spawn_id":8,"revision":15}),
+            json!({"kind":"group_accept","invitation_id":41}),
             json!({"kind":"move","direction":"forward","duration_ms":2}),
             json!({"kind":"face","heading":511}),
             json!({"kind":"target","spawn_id":1,"revision":1}),

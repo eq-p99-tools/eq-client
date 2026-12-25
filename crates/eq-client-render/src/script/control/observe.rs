@@ -135,6 +135,7 @@ mod tests {
                 },
                 "target": null,
                 "group": null,
+                "group_invitation": null,
                 "nearby": []
             })
         );
