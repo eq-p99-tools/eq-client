@@ -261,6 +261,29 @@ impl PreparedCharacter {
     pub fn collision_definition(&self) -> Option<eq_client_assets::body::DefinitionRadius> {
         self.asset.collision_definition()
     }
+    /// The longest side of the base body's box, in model units. A stable
+    /// pose keeps a distant outline from changing scale with each wingbeat.
+    #[must_use]
+    pub fn body_span(&self) -> f32 {
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        for (primitive, piece) in self.asset.primitives.iter().zip(&self.asset.pieces) {
+            if piece.base() {
+                for &point in &primitive.positions {
+                    let vertex = Vec3::from_array(point);
+                    low = low.min(vertex);
+                    high = high.max(vertex);
+                }
+            }
+        }
+        let span = (high - low).max_element();
+        if span.is_finite() && span > 0.0 {
+            span
+        } else {
+            1.0
+        }
+    }
+
     /// The model's authored height.
     #[must_use]
     pub fn height(&self) -> f32 {
