@@ -512,7 +512,7 @@ fn the_opaque_mark_faces_the_eye_at_the_pose_centre_only_on_the_mask_layer() {
     for depth in [640., 1000., 2400.] {
         let pose = Transform::from_translation(eye.translation + eye.forward() * depth)
             .with_rotation(Quat::from_rotation_y(0.7));
-        let mut coverage = coverage::default();
+        let mut coverage = Mask::default();
         let placed = model.draw(&mut world.commands(), &view, &bounds, pose, &mut coverage);
         world.flush();
         let middle = placed.transform_point(centre);
