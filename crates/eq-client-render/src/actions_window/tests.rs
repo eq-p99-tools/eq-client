@@ -335,78 +335,6 @@ fn an_actions_invite_click_uses_the_ordinary_command_and_ineligible_clicks_send_
     );
 }
 
-fn label_layout(app: &mut App, scale: f32) {
-    use bevy::{
-        app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
-        asset::AssetPlugin,
-        camera::{ComputedCameraValues, RenderTargetInfo},
-        image::ImagePlugin,
-        text::TextPlugin,
-        ui::{
-            ui_layout_system,
-            ui_surface::UiSurface,
-            update::{propagate_ui_target_cameras, update_clipping_system},
-            widget::{measure_text_system, text_system},
-        },
-    };
-    app.add_plugins((
-        TaskPoolPlugin::default(),
-        AssetPlugin::default(),
-        ImagePlugin::default(),
-        TextPlugin,
-        bevy::camera::visibility::VisibilityPlugin,
-    ))
-    .init_resource::<Assets<Mesh>>()
-    .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
-    .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
-        PostUpdate,
-    ))
-    .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
-        PostUpdate,
-    ))
-    .init_resource::<UiSurface>()
-    .init_resource::<bevy::text::RemSize>()
-    .insert_resource(UiScale(scale))
-    .add_systems(
-        PostUpdate,
-        (
-            propagate_ui_target_cameras,
-            measure_text_system,
-            ui_layout_system,
-            text_system,
-            update_clipping_system,
-        )
-            .chain()
-            .after(bevy::text::load_font_assets_into_font_collection)
-            .after(bevy::text::detect_text_needs_rerender),
-    )
-    .configure_sets(
-        PostUpdate,
-        PropagateSet::<ComputedUiTargetCamera>::default()
-            .after(propagate_ui_target_cameras)
-            .before(measure_text_system),
-    )
-    .configure_sets(
-        PostUpdate,
-        PropagateSet::<ComputedUiRenderTargetInfo>::default()
-            .after(propagate_ui_target_cameras)
-            .before(measure_text_system),
-    );
-    app.world_mut().spawn((
-        Camera2d,
-        Camera {
-            computed: ComputedCameraValues {
-                target_info: Some(RenderTargetInfo {
-                    physical_size: UVec2::new(1000, 900),
-                    scale_factor: 1.0,
-                }),
-                ..default()
-            },
-            ..default()
-        },
-    ));
-}
-
 fn label_online() -> OnlineState {
     let mut player = testing::player(1);
     player.class = Some(9);
@@ -532,7 +460,7 @@ fn label_scene(scale: f32) -> App {
             Update,
             (crate::abilities::present, crate::socials::page::present).chain(),
         );
-    label_layout(&mut app, scale);
+    crate::testing::label_layout(&mut app, scale, UVec2::new(1000, 900));
     // Three cuts of one sheet. The frame is the opposite colour of the
     // caption area, and the third cut has no visible face.
     let sheet = image::RgbaImage::from_fn(36, 12, |x, y| {
@@ -860,7 +788,7 @@ fn group_script_scene(online: OnlineState) -> (App, std::sync::mpsc::Receiver<Cl
     };
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
     let mut app = crate::testing::app();
-    label_layout(&mut app, 1.0);
+    crate::testing::label_layout(&mut app, 1.0, UVec2::new(1000, 900));
     app.insert_resource(online)
         .insert_resource(Outbox::new(Some(tx)))
         .init_resource::<Moves>()

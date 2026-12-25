@@ -455,16 +455,16 @@ type UiRoot = (
 #[derive(Component)]
 pub(super) struct Veiled(Visibility);
 
-/// Hides the game's own windows, which sit under the screens' layer, while
-/// a character shows at select or the login screens' live scene does, as the
-/// screen's cover hid them before; they come back as they were once it doesn't.
+/// Hide game windows behind the painting, live scene or character preview.
+/// Restore their earlier visibility when the player leaves those screens.
 pub(super) fn veil(
     mut commands: Commands,
     preview: Res<Preview>,
     login: Option<Res<crate::login_scene::LoginScene>>,
     mut roots: Query<UiRoot, (With<Node>, Without<ChildOf>)>,
 ) {
-    let showing = preview.showing() || login.is_some_and(|login| login.opening() || login.shown());
+    let showing = preview.showing()
+        || login.is_some_and(|login| login.opening() || login.lake() || login.shown());
     for (entity, mut visibility, layer, veiled, cover) in &mut roots {
         // Beside an active login, the fading painting sits below the controls.
         let under =

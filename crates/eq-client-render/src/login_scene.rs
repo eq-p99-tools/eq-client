@@ -4,9 +4,8 @@
 //! The login screen opens on the client's emblem. The scene is read after it
 //! has drawn, off the frame, from the player's own installation, and shows
 //! once its character is dressed. It goes when the login screens do, and
-//! no login waits for it. The installed picture shows where the player
-//! turned the scene off, the installation lacks a file for it, or the
-//! computer can't keep up with it.
+//! no login waits for it. The painted lake stays when the player turns the
+//! scene off or it fails. The installed picture backs up the painting.
 use crate::{
     background::Background,
     character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
@@ -90,12 +89,13 @@ const ONE_HAND_SWING: u16 = 5;
 const BARE_HAND_SWING: u16 = 8;
 const STRUCK: u16 = 12;
 
-/// Both placements stay visible over the live scene during the fade.
 /// Only the centred painting on an idle login screen holds up the scene.
+/// The lake stays behind the form when the player turns the scene off.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpeningCover {
     Centre,
     Beside,
+    Lake,
 }
 
 /// The bundled pictures failed to decode. Their bytes cannot change this run.
@@ -158,7 +158,9 @@ enum Phase {
     Away,
     /// Frames drawn and the character whose option allowed the scene.
     Opening(u8, Option<Box<Hunter>>),
-    /// The picture stays for as long as these login screens do.
+    /// The player turned the live scene off, or it could not run.
+    Lake,
+    /// The installed login picture if the art or installation is unavailable.
     Picture,
     Loading,
     /// In place behind the loading art until its character is dressed and all of
@@ -261,6 +263,10 @@ impl LoginScene {
         )
     }
 
+    pub(crate) const fn lake(&self) -> bool {
+        matches!(self.phase, Phase::Lake)
+    }
+
     /// Time since the scene could first draw, for the two fades.
     pub(crate) fn fade_elapsed(&self) -> f32 {
         if self.shown() {
@@ -277,7 +283,7 @@ impl LoginScene {
     /// Whether what stands behind the login screens will stay: the scene, or
     /// the picture for good.
     pub(crate) const fn settled(&self) -> bool {
-        self.shown() || self.given_up || matches!(self.phase, Phase::Picture)
+        self.shown() || self.given_up || matches!(self.phase, Phase::Lake | Phase::Picture)
     }
 
     /// The frames a second the scene is held to, once it is known to keep up.
@@ -339,6 +345,16 @@ impl LoginScene {
         placed
     }
 
+    /// A failed scene stays off for this run, including a return from
+    /// character select before the next scene update.
+    fn open(&mut self, wanting: &mut Wanting) {
+        self.phase = if self.given_up {
+            Phase::Lake
+        } else {
+            wanting.opening(0)
+        };
+    }
+
     /// Leaves a place no other creature can come to for another, with the
     /// picture between them; for the picture alone after a few.
     fn move_on(&mut self, wanting: &mut Wanting) -> bool {
@@ -350,11 +366,11 @@ impl LoginScene {
         self.strike(wanting.opening(FIRST_FRAMES))
     }
 
-    /// Leaves the picture for the rest of the run.
+    /// Keep the painting and show the form as soon as the scene fails.
     fn give_up(&mut self, why: &str) -> bool {
-        info!("The login screen keeps its still picture: {why}");
+        info!("The login screen keeps the lake: {why}");
         self.given_up = true;
-        self.strike(Phase::Picture)
+        self.strike(Phase::Lake)
     }
 }
 
@@ -647,7 +663,7 @@ impl Wanting<'_> {
         if options.qol.on(Fix::LiveLoginScene) {
             Phase::Opening(frames, played.map(|played| Box::new(Hunter::from(played))))
         } else {
-            Phase::Picture
+            Phase::Lake
         }
     }
 }
@@ -667,6 +683,28 @@ pub(crate) fn watch(
     let wanted = login::up(&front, &online) && !comparison(&settings.0);
     if live.wanted != wanted {
         live.wanted = wanted;
+    }
+}
+
+/// Character select can return to login during input, after the scene has
+/// already run for this frame but before the login screen draws.
+#[derive(SystemParam)]
+pub(crate) struct ReturnToLogin<'w> {
+    live: ResMut<'w, LoginScene>,
+    wanting: Wanting<'w>,
+    unavailable: Option<Res<'w, CoverUnavailable>>,
+}
+
+impl ReturnToLogin<'_> {
+    /// Choose the same first picture now. The normal scene update owns
+    /// the clock and the background read, starting on the next frame.
+    pub(crate) fn open(&mut self) {
+        if matches!(self.live.phase, Phase::Away)
+            && self.unavailable.is_none()
+            && !comparison(&self.wanting.settings.0)
+        {
+            self.live.open(&mut self.wanting);
+        }
     }
 }
 
@@ -703,11 +741,10 @@ pub(crate) fn run(
         }
         return;
     }
-    if live.given_up {
-        return;
-    }
+    // Artwork can fail to decode on a later visit, even after the live
+    // scene has already given up. Keep the installed backup in that case.
     if unavailable.is_some() {
-        if live.give_up("the loading artwork is unavailable") {
+        if !matches!(live.phase, Phase::Picture) && live.strike(Phase::Picture) {
             leave(&mut commands, &front, &mut online, &mut scene);
         }
         return;
@@ -715,13 +752,13 @@ pub(crate) fn run(
     let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
     let can_fade = live.covered_long_enough(centred, clock.elapsed());
     match &mut live.phase {
-        Phase::Away => live.phase = wanting.opening(0),
+        Phase::Away => live.open(&mut wanting),
         Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,
         Phase::Opening(_, hunter) => {
             let hunter = hunter.take().map(|hunter| *hunter);
             start(live, &wanting.settings, &scene, hunter);
         }
-        Phase::Picture => (),
+        Phase::Lake | Phase::Picture => (),
         Phase::Loading => match live.poll_load() {
             None => (),
             Some(Ok(loaded)) => {

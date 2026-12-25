@@ -32,6 +32,12 @@ impl LoginScene {
         }
     }
 
+    pub(crate) fn fail_read_for_tests(app: &mut App) {
+        let send = reading(app);
+        send.send(Err("no zone".to_owned())).ok().unwrap();
+        until(app, "failed login scene", |live| live.given_up);
+    }
+
     pub(crate) fn opening_for_tests() -> Self {
         Self {
             wanted: true,
@@ -403,8 +409,42 @@ fn game_button(app: &mut App) -> (Entity, Entity) {
     (hud, button)
 }
 
+fn assert_still_lake_blocks_game_button(app: &mut App, hud: Entity, button: Entity) {
+    assert!(live(app).lake());
+    assert_eq!(title_alpha(app), Some((1.0, 1.0)));
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    frame(app, 0.01);
+    assert_eq!(
+        app.world().get::<Interaction>(button),
+        Some(&Interaction::None)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    frame(app, 0.01);
+    assert_eq!(
+        app.world().get::<Interaction>(button),
+        Some(&Interaction::None)
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+}
+
 #[test]
-fn the_opening_painting_keeps_the_pointer_off_game_windows_until_the_scene_fails() {
+fn turning_off_the_live_scene_still_keeps_game_windows_out_of_reach() {
+    let mut app = covered_login();
+    turn(&mut app, false);
+    let (hud, button) = game_button(&mut app);
+    frame(&mut app, 0.01);
+    assert_still_lake_blocks_game_button(&mut app, hud, button);
+}
+
+#[test]
+fn the_opening_painting_keeps_the_pointer_off_game_windows_even_after_the_scene_fails() {
     let mut app = covered_login();
     let (hud, button) = game_button(&mut app);
     let closed = app
@@ -431,7 +471,11 @@ fn the_opening_painting_keeps_the_pointer_off_game_windows_until_the_scene_fails
         .resource_mut::<ButtonInput<MouseButton>>()
         .reset_all();
     read.send(Err("no zone".to_owned())).ok().unwrap();
-    until(&mut app, "installed picture", LoginScene::settled);
+    until(&mut app, "still lake", LoginScene::settled);
+    assert_still_lake_blocks_game_button(&mut app, hud, button);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
     assert_eq!(title_alpha(&mut app), None);
     assert_eq!(
         app.world().get::<Visibility>(hud),
@@ -852,6 +896,8 @@ fn a_computer_that_cant_keep_up_gets_the_picture_for_the_rest_of_the_run() {
         (count::<Acting>(&mut app), count::<SceneEntity>(&mut app)),
         (0, 0)
     );
+    assert!(live(&app).lake() && live(&app).given_up);
+    let job = live(&app).job;
     // Not even after the login screens went and came back.
     for wanted in [false, true] {
         app.world_mut().resource_mut::<LoginScene>().wanted = wanted;
@@ -860,7 +906,8 @@ fn a_computer_that_cant_keep_up_gets_the_picture_for_the_rest_of_the_run() {
         }
     }
     assert!(!matches!(live(&app).phase, Phase::Loading));
-    assert!(live(&app).settled());
+    assert!(live(&app).settled() && live(&app).lake());
+    assert_eq!(live(&app).job, job);
 }
 
 #[test]
@@ -875,7 +922,7 @@ fn a_computer_that_keeps_up_is_held_to_the_scenes_rate() {
 }
 
 #[test]
-fn a_lost_or_superseded_scene_job_releases_the_cover_but_a_slow_one_can_finish() {
+fn a_lost_or_superseded_scene_job_keeps_the_lake_but_a_slow_one_can_finish() {
     for superseded in [true, false] {
         let mut app = covered_login();
         let sender = reading(&mut app);
@@ -893,12 +940,13 @@ fn a_lost_or_superseded_scene_job_releases_the_cover_but_a_slow_one_can_finish()
         drop(sender);
         frame(&mut app, 0.01);
         assert!(live(&app).given_up && live(&app).settled());
-        assert_eq!(title_alpha(&mut app), None);
+        assert!(live(&app).lake());
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     }
 }
 
 #[test]
-fn a_panicking_scene_job_releases_the_cover_instead_of_unwinding_the_window() {
+fn a_panicking_scene_job_keeps_the_lake_instead_of_unwinding_the_window() {
     let mut app = covered_login();
     {
         let mut scene = app.world_mut().resource_mut::<LoginScene>();
@@ -910,7 +958,51 @@ fn a_panicking_scene_job_releases_the_cover_instead_of_unwinding_the_window() {
     }
     until(&mut app, "the still login", LoginScene::settled);
     assert!(live(&app).given_up && !live(&app).shown());
-    assert_eq!(title_alpha(&mut app), None);
+    assert!(live(&app).lake());
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+}
+
+#[test]
+fn a_failed_scene_keeps_the_same_art_until_login_ends_and_returns_without_a_new_job() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    let first = cover_images(&mut app);
+    let stop = Arc::clone(&live(&app).stop);
+    LoginScene::fail_read_for_tests(&mut app);
+    let job = live(&app).job;
+    assert!(stop.load(Ordering::Relaxed));
+    assert!(!live(&app).loading.pending(Some(job)));
+    assert!(live(&app).lake() && !live(&app).fading());
+    assert_eq!(cover_images(&mut app), first);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    for _ in 0..4 {
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), None);
+    }
+    let images = app.world().resource::<Assets<Image>>();
+    assert!(first.into_iter().all(|id| !images.contains(id)));
+    app.insert_resource(login_front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    for _ in 0..=FIRST_FRAMES + 2 {
+        frame(&mut app, 0.01);
+        assert!(live(&app).lake() && live(&app).settled());
+        assert_eq!(live(&app).job, job);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+    assert_ne!(cover_images(&mut app), first);
+}
+
+#[test]
+fn a_run_without_an_installation_keeps_the_original_picture_path() {
+    let mut app = login();
+    app.world_mut()
+        .resource_mut::<ViewerSettings>()
+        .0
+        .eq_directory = None;
+    until(&mut app, "unsupported configuration", LoginScene::settled);
+    assert!(matches!(live(&app).phase, Phase::Picture));
+    assert_eq!((live(&app).job, live(&app).given_up), (0, false));
 }
 
 #[test]
@@ -920,6 +1012,7 @@ fn a_scene_that_cant_be_read_leaves_the_picture() {
     send.send(Err("no zone".to_owned())).ok().unwrap();
     until(&mut app, "settled", LoginScene::settled);
     assert!(live(&app).given_up && !live(&app).shown());
+    assert!(live(&app).lake());
 }
 
 /// Turns the scene on or off for whoever has no choice of their own.
@@ -1079,6 +1172,7 @@ fn a_place_no_creature_can_come_to_is_left_for_another_a_few_times() {
         let live = app.world().resource::<LoginScene>();
         assert!(!live.shown());
         assert_eq!((live.given_up, live.settled()), (gives_up, gives_up));
+        assert_eq!(live.lake(), gives_up);
         // Another place is read.
         frame(&mut app, 0.01);
         let live = app.world().resource::<LoginScene>();
