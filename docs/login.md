@@ -37,6 +37,11 @@ installation of its own relaunches the client with that directory.
 
 ## Login, world and character selection
 
+On Titanium servers, the client waits up to three minutes without a reply
+at character selection. Missing a single connection check used to be enough
+to disconnect you from a quiet server. The time limits for the login steps
+are unchanged.
+
 Normal launch opens the login screen. Choose a preset, enter account and
 password, and press Connect or Enter. Tab moves between fields. Choose a world
 from the login server's list, then a character and Enter World. Up/Down and Enter
@@ -182,6 +187,24 @@ The window's close action cancels and joins the session worker. Camp provides th
 game's normal logout flow where offered. Before reconnecting a character from
 another client, allow the server's logout timeout if it has not released the
 previous session.
+
+## Computer name and addresses
+
+At P99 world login, the client sends its computer name and local IPv4
+addresses. On Linux it uses the system name before the first dot, keeping
+letters A–Z, digits and internal hyphens, up to 15 characters. A missing
+or empty name or `localhost` becomes `EQCLIENT`. Windows keeps its existing
+computer name handling.
+
+On Windows and Linux the list includes loopback and addresses on active
+physical Ethernet and Wi-Fi cards. The client does not add VPN or virtual
+adapters to the list. If it cannot read a physical address, for example
+when a virtual switch holds the LAN address, it sends loopback and the
+connection's own IPv4 address as before. That address can belong to a
+virtual adapter. On Windows the client starts reading the cards in the
+background at login. If the list is still missing two seconds after the
+world asks, the same fallback applies for that session. This is separate
+from the weekly report.
 
 ## Machine information
 

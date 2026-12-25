@@ -1,0 +1,4 @@
+fixes:
+  - "On Titanium servers, missing one network check no longer disconnects you while you choose a character."
+  - "At P99 login, Windows and Linux now report addresses from active network cards. If none are available, the client still uses the connection's address."
+  - "On Linux, P99 login now uses your computer's short name even when the shell leaves it unset."

@@ -1,5 +1,6 @@
 //! The sessions the graphical client runs, each on its own thread: what one
 //! logs in with, and the thread's ownership.
+mod cards;
 mod effect_trace;
 mod freshness;
 mod machine;
@@ -575,6 +576,7 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
             eq_client_assets::program::installed_language_levels(&options.install)
                 .and_then(eq_client_core::training::LanguageLevels::checked);
     }
+    // The SDK asks separately for local addresses at P99 world login.
     // A Titanium client entering a watched world tells it what machine the
     // player entered it on, once a week: this machine's own account, made
     // when it is due and dated by the last one this client or the installed
@@ -586,14 +588,20 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
             options.install.clone(),
             options.settings.clone(),
             options.display.clone(),
+            #[cfg(windows)]
+            login
+                .protocol
+                .rules()
+                .system_info
+                .value
+                .then(cards::Reader::start),
         )));
     }
-    let hostname = env::var("COMPUTERNAME").or_else(|_| env::var("HOSTNAME"));
     let username = env::var("USERNAME").or_else(|_| env::var("USER"));
     Client::new(
         config,
         ClientIdentity::new(
-            identity_field(hostname.ok(), "EQCLIENT"),
+            cards::computer_name(),
             identity_field(username.ok(), "PLAYER"),
         ),
     )

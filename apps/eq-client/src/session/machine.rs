@@ -15,6 +15,12 @@ use eq_client_core::{
 };
 use std::path::PathBuf;
 
+#[cfg(any(
+    test,
+    all(target_os = "linux", any(target_arch = "x86", target_arch = "x86_64"))
+))]
+mod brand;
+
 #[cfg(windows)]
 mod platform {
     /// The adapter's name, which on Windows is the driver's own string, as
@@ -56,6 +62,8 @@ pub struct HostMachine {
     /// This client's settings directory, where its own stamp is kept.
     settings: Option<PathBuf>,
     display: DisplaySnapshot,
+    #[cfg(windows)]
+    cards: Option<super::cards::Reader>,
 }
 
 impl HostMachine {
@@ -66,17 +74,31 @@ impl HostMachine {
         install: PathBuf,
         settings: Option<PathBuf>,
         display: DisplaySnapshot,
+        #[cfg(windows)] cards: Option<super::cards::Reader>,
     ) -> Self {
         Self {
             client,
             install,
             settings,
             display,
+            #[cfg(windows)]
+            cards,
         }
     }
 }
 
 impl Machine for HostMachine {
+    /// The login list is independent of the weekly report date.
+    fn login_ipv4(&self) -> Vec<std::net::Ipv4Addr> {
+        #[cfg(windows)]
+        return self
+            .cards
+            .as_ref()
+            .map_or_else(Vec::new, super::cards::Reader::login_ipv4);
+        #[cfg(not(windows))]
+        super::cards::login_ipv4()
+    }
+
     /// This client's own stamp where it has one, else the installed
     /// client's (`eqclient.ini`, then `defaults.ini`), else none.
     fn last_reported(&self) -> u64 {
@@ -124,13 +146,18 @@ fn processor_and_memory() -> (String, u32) {
         return (String::new(), 0);
     };
     system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
+    let memory = ceil_megabytes(system.total_memory());
+    #[cfg(all(target_os = "linux", any(target_arch = "x86", target_arch = "x86_64")))]
+    if let Some(name) = brand::read() {
+        return (name, memory);
+    }
     system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
     let brand = system
         .cpus()
         .first()
         .map(|cpu| cpu.brand().to_owned())
         .unwrap_or_default();
-    (brand, ceil_megabytes(system.total_memory()))
+    (brand, memory)
 }
 
 /// Round physical memory up once, including any partial megabyte.
@@ -146,8 +173,6 @@ mod tests {
         Display {
             desktop: (1920, 1080, 60),
             window: (1280, 720),
-            monitor: 1,
-            monitor_name: None,
             adapter: "Test Adapter".into(),
         }
     }
@@ -217,6 +242,8 @@ mod tests {
                 install.clone(),
                 settings,
                 DisplaySnapshot::default(),
+                #[cfg(windows)]
+                None,
             )
         };
         assert_eq!(machine(Some(ours.clone())).last_reported(), 0);

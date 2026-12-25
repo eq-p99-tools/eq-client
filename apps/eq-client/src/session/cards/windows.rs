@@ -1,0 +1,142 @@
+//! WMI can wait indefinitely. Start one read for this session before
+//! world login and keep only the first outcome, including a timeout.
+use super::{Adapter, with_loopback};
+use std::{
+    net::Ipv4Addr,
+    sync::{Mutex, mpsc},
+    time::Duration,
+};
+
+type Cards = Vec<Vec<Ipv4Addr>>;
+const WAIT: Duration = Duration::from_secs(2);
+
+enum State {
+    Waiting(mpsc::Receiver<Option<Cards>>),
+    Finished(Option<Cards>),
+}
+
+pub(in crate::session) struct Reader(Mutex<State>);
+
+impl std::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Reader")
+    }
+}
+
+impl Reader {
+    pub(in crate::session) fn start() -> Self {
+        Self::spawn(card_addresses)
+    }
+
+    fn spawn(read: impl FnOnce() -> Option<Cards> + Send + 'static) -> Self {
+        let (send, receive) = mpsc::channel();
+        // A failed spawn drops the sender, just like a failed read.
+        let _ = std::thread::Builder::new()
+            .name("network cards".into())
+            .spawn(move || {
+                let _ = send.send(read());
+            });
+        Self(Mutex::new(State::Waiting(receive)))
+    }
+
+    fn read(&self) -> Option<Cards> {
+        let mut state = eq_client_core::locks::lock(&self.0);
+        match &*state {
+            State::Finished(cards) => cards.clone(),
+            State::Waiting(receive) => {
+                let cards = receive.recv_timeout(WAIT).ok().flatten();
+                *state = State::Finished(cards.clone());
+                cards
+            }
+        }
+    }
+
+    pub(in crate::session) fn login_ipv4(&self) -> Vec<Ipv4Addr> {
+        with_loopback(
+            self.read()
+                .map(|cards| cards.into_iter().flatten().collect()),
+        )
+    }
+}
+
+fn card_addresses() -> Option<Cards> {
+    // A stalled provider must not accumulate a new blocked thread at each login.
+    static READING: Mutex<()> = Mutex::new(());
+    #[derive(serde::Deserialize)]
+    struct Address {
+        #[serde(rename = "IPAddress")]
+        address: String,
+    }
+    let _reading = READING.try_lock().ok()?;
+    let connection = wmi::WMIConnection::with_namespace_path(r"ROOT\StandardCimv2").ok()?;
+    let adapters: Vec<Adapter> = connection
+        .raw_query(
+            "SELECT InterfaceIndex, HardwareInterface, Virtual, InterfaceType, \
+                    InterfaceOperationalStatus FROM MSFT_NetAdapter",
+        )
+        .ok()?;
+    let mut result = Vec::new();
+    let eligible = adapters.into_iter().filter(|a| a.eligible());
+    for adapter in eligible {
+        let query = format!(
+            "SELECT IPAddress FROM MSFT_NetIPAddress WHERE AddressFamily = 2 AND InterfaceIndex = {}",
+            adapter.index
+        );
+        let rows: Vec<Address> = connection.raw_query(query).ok()?;
+        let addresses = rows.into_iter().map(|row| row.address.parse().ok());
+        result.push(addresses.collect::<Option<Vec<_>>>()?);
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stalled_card_reader_does_not_hold_login_or_change_a_later_answer() {
+        let (release, blocked) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let reader = Reader::spawn(move || {
+            // The longer guard also frees a broken implementation.
+            let _ = blocked.recv_timeout(WAIT * 3);
+            done.send(()).unwrap();
+            Some(vec![vec![Ipv4Addr::new(192, 0, 2, 1)]])
+        });
+        assert_eq!(reader.login_ipv4(), Vec::<Ipv4Addr>::new());
+        release.send(()).unwrap();
+        finished.recv_timeout(WAIT).unwrap();
+        assert_eq!(reader.login_ipv4(), Vec::<Ipv4Addr>::new());
+    }
+
+    #[test]
+    fn a_completed_read_preserves_card_order_and_a_failed_read_uses_the_fallback() {
+        let first = Ipv4Addr::new(192, 0, 2, 1);
+        let second = Ipv4Addr::new(198, 51, 100, 2);
+        let reader = Reader::spawn(move || Some(vec![vec![first], vec![], vec![second]]));
+        for _ in 0..2 {
+            assert_eq!(reader.login_ipv4(), [first, second, Ipv4Addr::LOCALHOST]);
+        }
+        assert!(!format!("{reader:?}").contains(&first.to_string()));
+        assert_eq!(Reader::spawn(|| None).login_ipv4(), Vec::<Ipv4Addr>::new());
+    }
+
+    #[test]
+    #[ignore = "requires a Windows PC with network cards and WMI"]
+    fn count_windows_cards_and_addresses() {
+        let start = std::time::Instant::now();
+        let cards = Reader::start()
+            .read()
+            .expect("card read failed or timed out");
+        let count = cards
+            .iter()
+            .flatten()
+            .filter(|ip| !ip.is_unspecified() && !ip.is_loopback())
+            .count();
+        println!(
+            "cards={} addresses={count} ms={}",
+            cards.len(),
+            start.elapsed().as_millis()
+        );
+    }
+}

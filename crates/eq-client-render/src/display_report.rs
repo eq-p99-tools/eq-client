@@ -1,6 +1,6 @@
 //! Keeps the display snapshot the sessions' machine report reads
 //! ([`eq_client_core::machine`]): the desktop mode of the monitor the
-//! window is on, the game screen's size, that monitor's place and name, and
+//! window is on, the game screen's size, and
 //! the renderer's adapter name. It runs on the window's side, so the
 //! session never asks the windowing or graphics libraries anything itself.
 use bevy::{
@@ -16,7 +16,6 @@ struct Screen {
     position: IVec2,
     size: UVec2,
     refresh_millihertz: Option<u32>,
-    name: Option<String>,
     primary: bool,
 }
 
@@ -53,8 +52,6 @@ fn display(mut monitors: Vec<Screen>, window: Option<&Window>, adapter: Option<&
             let size = window.physical_size();
             (size.x, size.y)
         }),
-        monitor,
-        monitor_name: chosen.and_then(|screen| screen.name.clone()),
         adapter: adapter.unwrap_or_default().to_owned(),
     }
 }
@@ -73,7 +70,6 @@ pub(crate) fn update(
             position: monitor.physical_position,
             size: monitor.physical_size(),
             refresh_millihertz: monitor.refresh_rate_millihertz,
-            name: monitor.name.clone(),
             primary,
         })
         .collect();
@@ -92,7 +88,6 @@ mod tests {
             position: IVec2::new(x, 0),
             size: UVec2::new(width, 1080),
             refresh_millihertz: Some(59_940),
-            name: Some(format!("monitor at {x}")),
             primary,
         }
     }
@@ -108,13 +103,11 @@ mod tests {
         let on_second = display(monitors.clone(), Some(&window), Some("Test Adapter"));
         assert_eq!(on_second.desktop, (2560, 1080, 60));
         assert_eq!(on_second.window, (800, 600));
-        assert_eq!(on_second.monitor, 1);
-        assert_eq!(on_second.monitor_name.as_deref(), Some("monitor at 1920"));
         assert_eq!(on_second.adapter, "Test Adapter");
         // A window whose place is not known yet is on the primary monitor.
         window.position = WindowPosition::Automatic;
         let unplaced = display(monitors, Some(&window), None);
-        assert_eq!((unplaced.monitor, unplaced.desktop.0), (0, 1920));
+        assert_eq!(unplaced.desktop, (1920, 1080, 60));
         assert_eq!(unplaced.adapter, "");
     }
 
