@@ -1,2 +1,2 @@
 features:
-  - "Turn off **Live Login Scene** to open the login form immediately over the painted lake. The **Marginal Advantage** logo moves to the top left."
+  - "The login form opens over a painted lake when **Live Login Scene** is off, fails to load or runs too slowly. The **Marginal Advantage** logo moves to the top left."

@@ -5,7 +5,7 @@
 //! has drawn, off the frame, from the player's own installation, and shows
 //! once its character is dressed. It goes when the login screens do, and
 //! no login waits for it. The painted lake stays when the player turns the
-//! scene off. The installed picture shows if the scene or art fails.
+//! scene off or it fails. The installed picture backs up the painting.
 use crate::{
     background::Background,
     character::{self, Acting, AnimatedCharacter, Corpse, PreparedCharacter},
@@ -158,9 +158,9 @@ enum Phase {
     Away,
     /// Frames drawn and the character whose option allowed the scene.
     Opening(u8, Option<Box<Hunter>>),
-    /// The player chose the painted lake instead of a live scene.
+    /// The player turned the live scene off, or it could not run.
     Lake,
-    /// The installed login picture when a scene or the art is unavailable.
+    /// The installed login picture if the art or installation is unavailable.
     Picture,
     Loading,
     /// In place behind the loading art until its character is dressed and all of
@@ -345,6 +345,16 @@ impl LoginScene {
         placed
     }
 
+    /// A failed scene stays off for this run, including a return from
+    /// character select before the next scene update.
+    fn open(&mut self, wanting: &mut Wanting) {
+        self.phase = if self.given_up {
+            Phase::Lake
+        } else {
+            wanting.opening(0)
+        };
+    }
+
     /// Leaves a place no other creature can come to for another, with the
     /// picture between them; for the picture alone after a few.
     fn move_on(&mut self, wanting: &mut Wanting) -> bool {
@@ -356,11 +366,11 @@ impl LoginScene {
         self.strike(wanting.opening(FIRST_FRAMES))
     }
 
-    /// Leaves the picture for the rest of the run.
+    /// Keep the painting and show the form as soon as the scene fails.
     fn give_up(&mut self, why: &str) -> bool {
-        info!("The login screen keeps its still picture: {why}");
+        info!("The login screen keeps the lake: {why}");
         self.given_up = true;
-        self.strike(Phase::Picture)
+        self.strike(Phase::Lake)
     }
 }
 
@@ -690,11 +700,10 @@ impl ReturnToLogin<'_> {
     /// the clock and the background read, starting on the next frame.
     pub(crate) fn open(&mut self) {
         if matches!(self.live.phase, Phase::Away)
-            && !self.live.given_up
             && self.unavailable.is_none()
             && !comparison(&self.wanting.settings.0)
         {
-            self.live.phase = self.wanting.opening(0);
+            self.live.open(&mut self.wanting);
         }
     }
 }
@@ -732,11 +741,10 @@ pub(crate) fn run(
         }
         return;
     }
-    if live.given_up {
-        return;
-    }
+    // Artwork can fail to decode on a later visit, even after the live
+    // scene has already given up. Keep the installed backup in that case.
     if unavailable.is_some() {
-        if live.give_up("the loading artwork is unavailable") {
+        if !matches!(live.phase, Phase::Picture) && live.strike(Phase::Picture) {
             leave(&mut commands, &front, &mut online, &mut scene);
         }
         return;
@@ -744,7 +752,7 @@ pub(crate) fn run(
     let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
     let can_fade = live.covered_long_enough(centred, clock.elapsed());
     match &mut live.phase {
-        Phase::Away => live.phase = wanting.opening(0),
+        Phase::Away => live.open(&mut wanting),
         Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,
         Phase::Opening(_, hunter) => {
             let hunter = hunter.take().map(|hunter| *hunter);

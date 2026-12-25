@@ -469,7 +469,7 @@ impl Fix {
                 "Draw water and lava with flowing motion, sky reflections, sun glints, depth tint and shoreline foam, and haze the view under the surface. Turn it off to keep the original client's flat water."
             }
             Self::LiveLoginScene => {
-                "Behind the login screen, show your last played character chasing down a creature. Turn it off to open the login form over the painted lake. If this computer is too slow for the scene, the installed login picture appears instead."
+                "Behind the login screen, show your last played character chasing down a creature. Turn it off to open the login form over the painted lake. The lake also appears if the scene fails or runs too slowly."
             }
             Self::RevampedZones => {
                 "When your game folder has two versions of a zone, such as Lavastorm, you get the one that matches the server's own list of zone exits. Turn this on to get the newer version where that list doesn't settle it. Takes effect the next time you enter a zone."

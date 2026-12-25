@@ -58,10 +58,12 @@ picture ships with the client.
 
 With **Live Login Scene** off, the form opens immediately in the middle of
 the painted lake, with a small **Marginal Advantage** logo at the top left.
-The client skips loading the live scene.
+The client skips loading the live scene. If the scene is on but fails to load
+or runs too slowly, the form appears over the same lake. The client skips
+the scene on later visits to the login screen until you restart.
 
-If the live scene fails or the painting can't be displayed, the client uses
-the installed login picture. If that picture is blank or missing, the client
+If the painting can't be displayed, the client uses the installed login
+picture. If that picture is blank or missing, the client
 tries the full picture from `default`,
 `default_old`, then `velious`, skipping the chosen skin. If none is usable,
 the controls sit on a plain background. Scripts and screenshots that do not
