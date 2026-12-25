@@ -640,6 +640,13 @@ pub(super) fn watch(mut front: ResMut<FrontEnd>, online: Res<OnlineState>, mut l
     if !world.ended() {
         return;
     }
+    // Automatic login can end before the viewer opens the log. The current
+    // worker keeps the cause until this first terminal update reaches us.
+    if let Some(diagnostic) = running.worker.end_diagnostic() {
+        error!("Session ended: {diagnostic}");
+    } else {
+        info!("Session ended without a worker diagnostic");
+    }
     let reason = running.worker.reason().unwrap_or_else(|| {
         if running.past_login {
             "The connection to the server ended".to_owned()

@@ -216,7 +216,10 @@ fn full_event_queue_does_not_block_worker_shutdown() {
     let owner = SessionWorker {
         cancel: CancellationToken::default(),
         worker: Some(worker),
-        reason: Arc::new(Mutex::new(Some("The zone server stopped answering".into()))),
+        reason: Arc::new(Mutex::new(Some(Failure {
+            message: "The zone server stopped answering".into(),
+            diagnostic: "Connected: session failed".into(),
+        }))),
         closed,
         receive_clock: freshness::ReceiveBridge::default(),
         wake: eq_network::client::Wake::new(),
@@ -227,6 +230,10 @@ fn full_event_queue_does_not_block_worker_shutdown() {
     assert_eq!(
         eq_client_render::Worker::reason(&owner).as_deref(),
         Some("The zone server stopped answering")
+    );
+    assert_eq!(
+        eq_client_render::Worker::end_diagnostic(&owner).as_deref(),
+        Some("Connected: session failed")
     );
     drop(owner);
     // The end waited behind what the window had yet to take.
@@ -335,7 +342,12 @@ fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
         let WorldUpdate::Connection(link) = progress_update(stage) else {
             panic!("missing stage");
         };
-        assert_eq!(player_words(&error, link), expected);
+        let failure = Failure::new(&error, link);
+        assert_eq!(failure.message, expected);
+        assert_eq!(
+            failure.diagnostic,
+            format!("{link:?}: server closed session")
+        );
     }
 }
 

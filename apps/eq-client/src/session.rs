@@ -135,13 +135,28 @@ pub struct SessionOptions {
     pub auto_eat: AutoEat,
 }
 
+/// Keep the player's message separate from the name-free log entry.
+struct Failure {
+    message: String,
+    diagnostic: String,
+}
+
+impl Failure {
+    fn new(error: &RunError, phase: Link) -> Self {
+        Self {
+            message: player_words(error, phase),
+            diagnostic: format!("{phase:?}: {}", diagnostic(error)),
+        }
+    }
+}
+
 /// Owns a session's thread: dropping it cancels the session and waits for
 /// the thread to end.
 pub struct SessionWorker {
     cancel: CancellationToken,
     worker: Option<JoinHandle<()>>,
-    /// Why the session ended, once it has, in the player's words.
-    reason: Arc<Mutex<Option<String>>>,
+    /// Published before the terminal update, even if the viewer is still starting.
+    reason: Arc<Mutex<Option<Failure>>>,
     /// Whether the thread closed its updates itself as it ended.
     closed: Arc<AtomicBool>,
     /// Latest exact observation, bound to this worker rather than its FIFO.
@@ -358,10 +373,9 @@ impl SessionWorker {
             crate::gaps::end();
             eq_client_crash::network_in_zone(false);
             if let Err(error) = result {
-                tracing::error!(?phase, reason = %diagnostic(&error), "Session ended");
                 // A session asked to stop ends without a reason to show.
                 if !worker_cancel.is_cancelled() {
-                    *eq_client_core::locks::lock(&ended) = Some(player_words(&error, phase));
+                    *eq_client_core::locks::lock(&ended) = Some(Failure::new(&error, phase));
                 }
                 end_updates(sender, &closing);
             } else {
@@ -468,7 +482,15 @@ impl eq_client_render::Worker for SessionWorker {
     }
 
     fn reason(&self) -> Option<String> {
-        eq_client_core::locks::lock(&self.reason).clone()
+        eq_client_core::locks::lock(&self.reason)
+            .as_ref()
+            .map(|end| end.message.clone())
+    }
+
+    fn end_diagnostic(&self) -> Option<String> {
+        eq_client_core::locks::lock(&self.reason)
+            .as_ref()
+            .map(|end| end.diagnostic.clone())
     }
 
     fn closed(&self) -> bool {
