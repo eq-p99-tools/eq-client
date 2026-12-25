@@ -697,7 +697,7 @@ mod tests {
             );
             assert_eq!(reads, usize::from(field == Field::Account));
         }
-        assert!(front.account.is_empty());
+        assert_eq!(front.account, "");
         assert!(front.password.is_empty());
     }
 
