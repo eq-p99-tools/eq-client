@@ -22,6 +22,14 @@ const LOOKS: StagedZone = StagedZone {
 };
 
 impl LoginScene {
+    pub(crate) fn opening_for_tests() -> Self {
+        Self {
+            wanted: true,
+            phase: Phase::Opening(0),
+            ..default()
+        }
+    }
+
     /// A scene on screen, or none, for the login screens' own tests.
     pub(crate) fn for_tests(shown: bool) -> Self {
         if !shown {
@@ -209,6 +217,62 @@ fn frame(app: &mut App, seconds: f32) {
 
 fn live(app: &App) -> &LoginScene {
     app.world().resource::<LoginScene>()
+}
+
+/// The title is a visible part of the cover, not the scene's own state.
+fn title_alpha(app: &mut App) -> Option<f32> {
+    let mut titles = app.world_mut().query::<(&Text, &TextColor)>();
+    let mut found = titles
+        .iter(app.world())
+        .filter(|(text, _)| text.0 == "Marginal Advantage");
+    let alpha = found.next().map(|(_, colour)| colour.0.alpha());
+    assert!(found.next().is_none());
+    alpha
+}
+
+#[test]
+fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
+    let mut app = login();
+    let front = || {
+        FrontEnd::new(Box::new(logins::Fake {
+            servers: vec![logins::server("Example", "remembered")],
+            heard: default(),
+        }))
+    };
+    app.insert_resource(front())
+        .add_systems(Update, login::login_screen.after(run).before(play));
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some(1.0));
+    let send = reading(&mut app);
+    frame(&mut app, 3.0);
+    assert_eq!(title_alpha(&mut app), Some(1.0));
+    send.send(Ok(loaded(&mut app))).ok().unwrap();
+    until(&mut app, "in place", |live| {
+        matches!(live.phase, Phase::Dressing(..))
+    });
+    assert_eq!(title_alpha(&mut app), Some(1.0));
+    until(&mut app, "shown", LoginScene::shown);
+    assert_eq!(title_alpha(&mut app), Some(1.0));
+    frame(&mut app, 0.15);
+    let fading = title_alpha(&mut app).unwrap();
+    assert!(fading > 0.0 && fading < 1.0, "{fading}");
+    frame(&mut app, 0.05);
+    assert!(title_alpha(&mut app).unwrap() < fading);
+    frame(&mut app, 1.0);
+    assert_eq!(title_alpha(&mut app), None);
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
+    app.insert_resource(front());
+    app.world_mut().resource_mut::<LoginScene>().wanted = true;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some(1.0));
+    // Character select takes over even if the next read hasn't finished.
+    app.insert_resource(logins::past_login());
+    app.world_mut().resource_mut::<LoginScene>().wanted = false;
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), None);
 }
 
 /// Frames until `done`, giving the read's thread time.

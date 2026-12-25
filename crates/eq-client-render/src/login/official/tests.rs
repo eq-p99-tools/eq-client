@@ -589,6 +589,108 @@ fn show_scene(app: &mut App, shown: bool) {
     app.update();
 }
 
+#[test]
+fn the_live_login_opens_on_the_client_title_without_a_centred_picture_or_form() {
+    let install = pictured("opening");
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    app.insert_resource(LoginScene::opening_for_tests())
+        .add_systems(Update, (claim, read, form::form, login_screen).chain());
+    app.update();
+    std::fs::remove_dir_all(&install).unwrap();
+    assert!(
+        shown(&mut app)
+            .iter()
+            .any(|word| word == "Marginal Advantage")
+    );
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    assert_eq!(count::<form::Root>(&mut app), 0);
+    type_text(&mut app, "abc");
+    show_scene(&mut app, true);
+    assert!(shown(&mut app).iter().any(|word| word == "***_"));
+    assert_eq!(behind::<LoginRoot>(&mut app), Color::NONE);
+    assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+}
+
+fn blank_tiles(install: &Path, pixel: image::Rgba<u8>) {
+    for number in 0..6 {
+        image::RgbaImage::from_pixel(256, 256, pixel)
+            .save(install.join(format!("uifiles/default/tile{number}.tga")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
+    let install = pictured("whole-backup");
+    for (skin, colour) in [
+        ("default_old", [42, 132, 191, 255]),
+        ("velious", [198, 51, 68, 255]),
+    ] {
+        let folder = install.join("uifiles").join(skin);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut picture = panel::testing::picture();
+        picture.put_pixel(20, 20, image::Rgba(colour));
+        for (number, (_, tile)) in panel::testing::tiles(&picture).into_iter().enumerate() {
+            tile.save(folder.join(format!("tile{number}.tga"))).unwrap();
+        }
+    }
+    blank_tiles(&install, image::Rgba([255, 255, 255, 0]));
+    for (skin, colour) in [
+        ("default_old", [42, 132, 191, 255]),
+        ("velious", [198, 51, 68, 255]),
+    ] {
+        let (mut app, _) = launch(&install, vec![server("Example", "remembered")]);
+        assert_eq!(pictures(&mut app, 640.0, 480.0), 1, "{skin}");
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        let mut nodes = app.world_mut().query::<(&Node, &ImageNode)>();
+        let (_, picture) = nodes
+            .iter(app.world())
+            .find(|(node, _)| node.width == px(640))
+            .unwrap();
+        let image = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&picture.image)
+            .unwrap();
+        let pixels = image.data.as_deref().unwrap();
+        let at = 4 * (20 * 640 + 20);
+        assert_eq!(&pixels[at..at + 4], &colour);
+        let at = 4 * (100 * 640 + 500);
+        assert_eq!(&pixels[at..at + 4], &panel::testing::GOLD.0);
+        assert!(
+            shown(&mut app)
+                .iter()
+                .any(|word| word == "Skin LOGIN_Connect")
+        );
+        std::fs::remove_dir_all(install.join("uifiles").join(skin)).unwrap();
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+#[test]
+fn without_a_usable_login_picture_the_title_stays_behind_working_controls() {
+    let install = pictured("last-resort");
+    for blank in [[0, 0, 0, 255], [255, 255, 255, 0]] {
+        blank_tiles(&install, image::Rgba(blank));
+        let (mut app, heard) = launch(&install, vec![server("Example", "remembered")]);
+        assert!(
+            shown(&mut app)
+                .iter()
+                .any(|word| word == "Marginal Advantage")
+        );
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
+        assert_ne!(behind::<LoginRoot>(&mut app), Color::BLACK);
+        type_text(&mut app, "abc");
+        press(&mut app, &form::Action::Connect);
+        assert_eq!(
+            heard.lock().unwrap().connects,
+            [(0, "remembered".to_owned(), "abc".to_owned())]
+        );
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
 /// The colour behind the screen with this root.
 fn behind<T: Component>(app: &mut App) -> Color {
     app.world_mut()
