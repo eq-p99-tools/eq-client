@@ -255,7 +255,10 @@ fn failed_player_admission_maps_to_an_actionable_terminal_reason() {
     ));
     assert!(status_update(ConnectionState::Disconnected).is_none());
     assert_eq!(
-        player_words(&RunError::PlayerAdmission(PlayerAdmissionError)),
+        player_words(
+            &RunError::PlayerAdmission(PlayerAdmissionError),
+            Link::Entering
+        ),
         "The zone connected, but your character data could not be read. \
              Log in again to retry entering the character."
     );
@@ -266,13 +269,17 @@ fn a_rejected_login_and_any_other_ending_read_in_the_librarys_words() {
     use eq_network::client::LoginError;
 
     assert_eq!(
-        player_words(&RunError::Login(LoginError::InvalidCredentials)),
+        player_words(
+            &RunError::Login(LoginError::InvalidCredentials),
+            Link::LoggingIn
+        ),
         "Login account or password was rejected"
     );
     assert_eq!(
-        player_words(&RunError::Failed(anyhow::anyhow!(
-            "the connection was lost"
-        ))),
+        player_words(
+            &RunError::Failed(anyhow::anyhow!("the connection was lost")),
+            Link::Connected
+        ),
         "The session ended: the connection was lost"
     );
 }
@@ -296,9 +303,47 @@ fn a_transport_ending_shows_plain_words_and_keeps_the_diagnostic() {
         ),
     ] {
         let error = RunError::Terminated(termination);
-        assert_eq!(player_words(&error), "Disconnected from the server");
+        assert_eq!(
+            player_words(&error, Link::Connected),
+            "Disconnected from the server"
+        );
         assert_eq!(format!("{error:#}"), diagnostic);
     }
+}
+
+#[test]
+fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
+    use eq_network::client::ConnectionStage;
+
+    let cause =
+        anyhow::Error::new(eq_network::old_transport::ServerClosed).context("private detail");
+    let error = RunError::Failed(cause);
+    assert!(status_update(ConnectionState::Disconnected).is_none());
+    for (stage, expected) in [
+        (
+            ConnectionStage::ConnectingLogin,
+            "Server closed during login. Try again shortly.",
+        ),
+        (
+            ConnectionStage::ConnectingZone,
+            "Server closed on entry. You may still be in game. Try again soon.",
+        ),
+        (ConnectionStage::Ready, "Disconnected from the server"),
+    ] {
+        let WorldUpdate::Connection(link) = progress_update(stage) else {
+            panic!("missing stage");
+        };
+        assert_eq!(player_words(&error, link), expected);
+    }
+}
+
+#[test]
+fn only_a_received_close_can_suggest_the_character_is_still_in_the_world() {
+    let error = RunError::Failed(anyhow::anyhow!("server closed session"));
+    assert_eq!(
+        player_words(&error, Link::Entering),
+        "The session ended: server closed session"
+    );
 }
 
 #[test]

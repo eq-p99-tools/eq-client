@@ -206,6 +206,7 @@ impl SessionWorker {
             let mut spell_bridge = SpellBridge::new(spell_provider);
             let mut options = RunOptions::default();
             options.reconnect = false;
+            let mut phase = Link::LoggingIn;
             let result = {
                 // A Titanium login sends what the installation's files hold.
                 let sight = crate::logins::speaks_titanium(protocol).then(|| {
@@ -344,6 +345,9 @@ impl SessionWorker {
                         }
                     };
                     if let Some(update) = update {
+                        if let WorldUpdate::Connection(link) = &update {
+                            phase = *link;
+                        }
                         sender.send(&worker_cancel, update)?;
                     }
                     Ok(())
@@ -357,7 +361,7 @@ impl SessionWorker {
                 tracing::error!("Session ended: {error:#}");
                 // A session asked to stop ends without a reason to show.
                 if !worker_cancel.is_cancelled() {
-                    *eq_client_core::locks::lock(&ended) = Some(player_words(&error));
+                    *eq_client_core::locks::lock(&ended) = Some(player_words(&error, phase));
                 }
                 end_updates(sender, &closing);
             } else {
@@ -485,7 +489,7 @@ impl eq_client_render::Worker for SessionWorker {
 
 /// Player-facing reason for returning to login. The worker logs the full
 /// error separately.
-fn player_words(error: &RunError) -> String {
+fn player_words(error: &RunError, _phase: Link) -> String {
     match error {
         RunError::Login(refusal) => refusal.to_string(),
         RunError::PlayerAdmission(admission) => {
