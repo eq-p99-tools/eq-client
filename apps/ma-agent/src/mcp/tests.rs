@@ -110,7 +110,8 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "stop",
             "operation",
             "group_invite",
-            "group_accept"
+            "group_accept",
+            "wait_group"
         ]
     );
     for tool in tools {
@@ -148,6 +149,7 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
     assert_eq!(properties(6)["wait_ms"]["maximum"], 1000);
     assert_eq!(properties(7), properties(3));
     assert_eq!(properties(8)["invitation_id"]["minimum"], 1);
+    assert_eq!(properties(9), properties(6));
 }
 
 #[test]
@@ -177,6 +179,8 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
         tool("approach", &json!({"duration_ms":1, "distance":100})),
         tool("group_invite", &json!({"spawn_id":8, "revision":15})),
         tool("group_accept", &json!({"invitation_id":41})),
+        tool("wait_group", &json!({})),
+        tool("wait_group", &json!({"wait_ms":1000})),
         tool("stop", &json!({"run_id":u64::MAX})),
         tool("operation", &json!({})),
         tool("operation", &json!({"wait_ms":0})),
@@ -253,6 +257,9 @@ fn invalid_arguments_never_reach_the_controller() {
         tool("stop", &json!({"run_id":0})),
         tool("operation", &json!({"wait_ms":1001})),
         tool("operation", &json!({"wait_ms":null})),
+        tool("wait_group", &json!({"wait_ms":1001})),
+        tool("wait_group", &json!({"wait_ms":-1})),
+        tool("wait_group", &json!({"inviter":"Rin"})),
     ]);
     let replies = no_calls(&input);
     assert_eq!(replies.len(), input.len() - 1);
