@@ -1078,6 +1078,125 @@ fn live_scene_off_shows_the_lake_and_working_form_on_the_first_frame_and_every_r
     std::fs::remove_dir_all(&install).unwrap();
 }
 
+fn lake_layers(app: &mut App) -> [AssetId<Image>; 2] {
+    assert_login_art(app);
+    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
+    ["Login loading background", "Marginal Advantage logo"].map(|layer| {
+        pictures
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == layer)
+            .unwrap()
+            .1
+            .image
+            .id()
+    })
+}
+
+fn open_list_on_lake(app: &mut App, layers: [AssetId<Image>; 2], skin: bool) {
+    app.world_mut()
+        .resource_mut::<FrontEnd>()
+        .type_scripted()
+        .unwrap();
+    app.world_mut().resource_mut::<FrontEnd>().request = Some(Request::Connect);
+    app.update();
+    list(app);
+    assert!(
+        shown(app)
+            .iter()
+            .any(|word| word == "Busy" || word.starts_with("Busy  |  "))
+    );
+    assert_eq!(lake_layers(app), layers);
+    if skin {
+        assert_eq!(behind::<WorldsRoot>(app), Color::NONE);
+        assert_eq!(pictures(app, 640.0, 480.0), 1);
+        assert_eq!(pictures(app, 256.0, 256.0), 0);
+    } else {
+        assert_eq!(behind::<worlds::Root>(app), Color::NONE);
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<&Node, With<worlds::Root>>();
+        assert_eq!(
+            roots.single(app.world()).unwrap().justify_content,
+            JustifyContent::Center
+        );
+    }
+}
+
+fn lake_through_server_list(install: PathBuf, skin: bool, failure: bool) {
+    let (mut app, _heard) = login_host(&install, vec![server("Example", "remembered")]);
+    if !failure {
+        turn_off_scene(&mut app);
+    }
+    with_live_scene(&mut app);
+    app.add_systems(
+        PreUpdate,
+        crate::escape_route::route.after(crate::clicks::track),
+    );
+    app.add_systems(
+        Update,
+        (
+            watch.before(crate::login_scene::watch),
+            worlds::worlds.after(form::form).before(login_screen),
+            worlds_screen.after(login_screen),
+        ),
+    );
+    app.update();
+    if failure {
+        LoginScene::fail_read_for_tests(&mut app);
+    }
+    let layers = lake_layers(&mut app);
+    open_list_on_lake(&mut app, layers, skin);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+    app.update();
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert_eq!(
+        count::<WorldsRoot>(&mut app) + count::<worlds::Root>(&mut app),
+        0
+    );
+    assert_eq!(
+        count::<LoginRoot>(&mut app) + count::<form::Root>(&mut app),
+        1
+    );
+    assert_eq!(lake_layers(&mut app), layers);
+
+    open_list_on_lake(&mut app, layers, skin);
+    app.world_mut().resource_mut::<OnlineState>().selection =
+        Some(crate::character_select::Selection::new(7, Vec::new()));
+    app.update();
+    assert_no_login_art(&mut app);
+    assert_eq!(
+        count::<WorldsRoot>(&mut app) + count::<worlds::Root>(&mut app),
+        0
+    );
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
+fn the_skin_world_list_keeps_the_lake_with_the_scene_off() {
+    lake_through_server_list(pictured("lake-list-off"), true, false);
+}
+
+#[test]
+fn the_skin_world_list_keeps_the_lake_after_a_scene_failure() {
+    lake_through_server_list(pictured("lake-list-failed"), true, true);
+}
+
+#[test]
+fn the_plain_world_list_keeps_the_lake_with_the_scene_off() {
+    lake_through_server_list(installation("lake-plain-off", &[]), false, false);
+}
+
+#[test]
+fn the_plain_world_list_keeps_the_lake_after_a_scene_failure() {
+    lake_through_server_list(installation("lake-plain-failed", &[]), false, true);
+}
+
 #[test]
 fn lake_login_centres_the_authored_controls_and_keeps_a_small_corner_logo() {
     let install = pictured("login-lake");

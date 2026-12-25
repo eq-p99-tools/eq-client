@@ -403,15 +403,19 @@ pub(crate) fn login_screen(
     let opening = backdrop.opening(&front);
     let screens = look.current.as_ref().filter(|_| login && !opening);
     let over = scene.shown() || scene.opening() || scene.lake();
-    let place = (login && (scene.opening() || scene.fading() || scene.lake())).then(|| {
-        if scene.lake() {
-            OpeningCover::Lake
-        } else if backdrop.idle(&front) {
+    // The still lake belongs to both screens. Keep the same image handles
+    // when the form gives way to the world list and on Escape back to login.
+    let place = if scene.lake() && up(&front, &online) {
+        Some(OpeningCover::Lake)
+    } else if login && (scene.opening() || scene.fading()) {
+        Some(if backdrop.idle(&front) {
             OpeningCover::Centre
         } else {
             OpeningCover::Beside
-        }
-    });
+        })
+    } else {
+        None
+    };
     // The window's size as the UI lays out, which places the form and the
     // picker.
     let factor = scale.as_ref().map_or(1.0, |scale| scale.0);
@@ -651,11 +655,11 @@ pub(crate) fn worlds_screen(
         .as_ref()
         .filter(|_| front.screen(&online) == Showing::Servers && look.drawn(&front, &online))
         .zip(list);
+    let background = worlds::Background::of(Some(&scene));
     let signature = shown.map(|(screens, list)| {
         format!(
-            "{:p}:{}:{}",
+            "{:p}:{background:?}:{}",
             Arc::as_ptr(screens),
-            scene.shown(),
             worlds::appearance(Some(list), &front)
         )
     });
@@ -682,13 +686,10 @@ pub(crate) fn worlds_screen(
         over: false,
     };
     let strings = strings.as_deref().map(|strings| &strings.0);
-    // Over the live scene, the list's picture is clear outside its frame.
-    let framed = screens.list.as_ref().filter(|_| scene.shown());
-    let behind = if scene.shown() {
-        Color::NONE
-    } else {
-        Color::BLACK
-    };
+    // On the lake and the live scene only the frame surrounds the list.
+    let over = background != worlds::Background::Skin;
+    let framed = screens.list.as_ref().filter(|_| over);
+    let behind = if over { Color::NONE } else { Color::BLACK };
     stage(
         &mut commands,
         (WorldsRoot, behind),
