@@ -1658,11 +1658,24 @@ fn anchors(node: roxmltree::Node<'_, '_>) -> Anchors {
 fn area(node: roxmltree::Node<'_, '_>) -> Option<Area> {
     let location = child(node, "Location");
     let size = child(node, "Size")?;
+    // Some Velious windows end a size with stray letters (for example,
+    // 447dc). Only recover whole pixel counts on a screen, never a
+    // partial coordinate, control ID or other numeric field.
+    let dimension = |name| {
+        let value = text_of(size, name)?;
+        value.parse().ok().or_else(|| {
+            if !node.has_tag_name("Screen") {
+                return None;
+            }
+            let pixels = value.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+            pixels.parse::<u32>().ok().map(to_f32)
+        })
+    };
     Some(Area {
         x: location.and_then(|at| number(at, "X")).unwrap_or(0.0),
         y: location.and_then(|at| number(at, "Y")).unwrap_or(0.0),
-        width: number(size, "CX")?,
-        height: number(size, "CY")?,
+        width: dimension("CX")?,
+        height: dimension("CY")?,
     })
 }
 

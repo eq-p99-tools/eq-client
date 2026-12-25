@@ -1,0 +1,2 @@
+fixes:
+  - The **Velious** skin could leave character select blank. If a skin gives the window an unreadable size, you can still choose a character and click **Enter World** on the plain list.
