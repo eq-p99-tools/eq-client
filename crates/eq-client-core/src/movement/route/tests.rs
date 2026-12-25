@@ -1852,6 +1852,9 @@ fn a_walk_keeps_a_corner_when_turning_early_would_clip_a_post() {
     let corner = Vec3::Z * -2.0;
     let next = corner + Vec3::X * 6.0;
     let goal = Vec3::X * 12.0;
+    // Even with no more corners, the stride must fit the walker's body.
+    let mut tail = planned(next, &[]);
+    tail.walks_as(Some(body), Vec::new());
     for short in [0.6, 1.4] {
         let mut route = planned(goal, &[(corner, None), (next, None), (goal, None)]);
         route.walks_as(Some(body), Vec::new());
@@ -1865,6 +1868,10 @@ fn a_walk_keeps_a_corner_when_turning_early_would_clip_a_post() {
         let turn = walk(feet, corner);
         assert!(flat(turn - corner) < 0.01);
         assert!(flat(walk(turn, next) - next) < 0.01);
+        assert_eq!(
+            tail.stride_end(&world, feet, next, Some(8.0)),
+            (short < 1.0).then_some(next)
+        );
         if short < 1.0 {
             assert!(flat(walk(feet, next) - next) < 0.01);
             assert_eq!(step(&mut route, feet, 200), RouteStep::Toward(next));
@@ -1956,12 +1963,34 @@ fn a_short_stride_can_finish_a_walk_after_its_last_waypoint_is_passed() {
     // is close enough for steering to have moved on from it.
     assert_eq!(route.waypoints_reached(), 1);
     assert!(route.can_advance_facing(&world, feet, goal, std::f32::consts::PI));
+    assert_eq!(route.stride_end(&world, feet, goal, Some(1.0)), None);
+    assert_eq!(route.stride_end(&world, feet, goal, None), Some(goal));
     let end = route.stride_end(&world, feet, goal, Some(3.5));
     assert_eq!(end, Some(goal));
     assert_eq!(
         route.next(&world, end.unwrap(), goal, 4096, Duration::from_millis(100)),
         RouteStep::Arrived
     );
+}
+
+#[test]
+fn a_short_stride_needs_a_finished_walk_on_foot() {
+    let world = open_field();
+    let feet = Vec3::ZERO;
+    let goal = Vec3::Z * 1.25;
+    let end = |route: &Route| route.stride_end(&world, feet, goal, Some(3.5));
+    assert_eq!(end(&Route::new(feet, goal, 1.0, 6.0)), None);
+    let mut route = planned(goal, &[]);
+    assert_eq!(
+        route.next(&world, feet, goal, 4096, Duration::ZERO),
+        RouteStep::Toward(goal)
+    );
+    assert_eq!(end(&route), Some(goal));
+    route.swum = Some(feet);
+    assert_eq!(end(&route), None);
+    route.swum = None;
+    route.partial = true;
+    assert_eq!(end(&route), None);
 }
 
 #[test]

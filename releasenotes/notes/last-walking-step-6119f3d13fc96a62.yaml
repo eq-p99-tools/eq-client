@@ -1,0 +1,2 @@
+fixes:
+  - "A scripted walk could keep stepping back and forth across its goal when the stopping range was shorter than a stride. It now shortens the last step."
