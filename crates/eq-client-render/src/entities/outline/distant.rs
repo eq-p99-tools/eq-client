@@ -24,7 +24,6 @@ pub(crate) struct Distant {
     session: Option<u64>,
     zone_scale: Option<u32>,
     scale: f32,
-    sides: Vec3,
 }
 
 impl Distant {
@@ -58,14 +57,14 @@ impl View<'_> {
     // An edge filter cannot find a silhouette that falls between samples.
     // Even a long body can vanish end on. Give each side of the mask copy
     // its own three-pixel minimum, keeping the root at the spawn's position.
-    fn place(&self, model: &Distant, pose: Transform, mask: &mut Mask) -> Transform {
+    fn place(&self, scale: f32, body: Vec3, pose: Transform, mask: &mut Mask) -> Transform {
         let depth = self.depth(pose.translation);
         let view_height = 2.0 * depth * (self.lens.fov * 0.5).tan();
         // A flat base piece may have no thickness on one axis.
-        let natural = (model.sides * model.scale).max(Vec3::splat(0.01));
+        let natural = (body * scale).max(Vec3::splat(0.01));
         let sides = natural.max(Vec3::splat(3.0 * view_height / self.pixels));
         mask.reach = mask.reach.max(depth + 2.0 * sides.max_element());
-        pose.with_scale(model.scale * (sides / natural))
+        pose.with_scale(scale * (sides / natural))
     }
 }
 
@@ -92,7 +91,7 @@ fn create(
     world: &ClientWorld,
     settings: &crate::ViewerSettings,
     spawn: &Spawn,
-) -> Option<(Entity, Distant)> {
+) -> Option<(Entity, Distant, character::BodySides)> {
     let s = &spawn.state;
     let client = settings.0.installed_client;
     let chosen = nearby.luclin?;
@@ -131,13 +130,22 @@ fn create(
             session: world.session_id(),
             zone_scale: world.classic_model_scale_flag(),
             scale,
-            sides: asset.body_sides(),
         },
+        character::BodySides(asset.body_sides()),
     ))
 }
 
-type Copies<'w, 's> =
-    Query<'w, 's, (Entity, &'static Distant, &'static mut Transform), Without<OrbitCamera>>;
+type Copies<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Distant,
+        &'static character::BodySides,
+        &'static mut Transform,
+    ),
+    Without<OrbitCamera>,
+>;
 
 pub(super) fn update(
     mut commands: Commands,
@@ -161,8 +169,8 @@ pub(super) fn update(
     mask.reach = 0.0;
     mask.replaced.clear();
     let mut old = std::collections::BTreeMap::new();
-    for (entity, model, pose) in &mut copies {
-        old.insert(model.id, (entity, model, pose));
+    for (entity, model, sides, pose) in &mut copies {
+        old.insert(model.id, (entity, model, sides, pose));
     }
     let world = online.world();
     if super::enabled(&online, &options, &watches, loading.as_deref())
@@ -209,12 +217,14 @@ pub(super) fn update(
             ));
             if old
                 .get(&id)
-                .is_some_and(|(_, model, _)| model.current(world, spawn))
-                && let Some((_, model, mut transform)) = old.remove(&id)
+                .is_some_and(|(_, model, ..)| model.current(world, spawn))
+                && let Some((_, model, sides, mut transform)) = old.remove(&id)
             {
-                transform.set_if_neq(view.place(model, pose, &mut mask));
+                // Animation can turn a long body onto a different axis. Use the
+                // very pose the mask draws, including when a sample is held.
+                transform.set_if_neq(view.place(model.scale, sides.0, pose, &mut mask));
             } else if !created
-                && let Some((entity, model)) = create(
+                && let Some((entity, model, sides)) = create(
                     &mut commands,
                     (&mut nearby, &names.stages()),
                     world,
@@ -222,9 +232,11 @@ pub(super) fn update(
                     spawn,
                 )
             {
-                commands
-                    .entity(entity)
-                    .insert((view.place(&model, pose, &mut mask), model));
+                commands.entity(entity).insert((
+                    view.place(model.scale, sides.0, pose, &mut mask),
+                    model,
+                    sides,
+                ));
                 created = true;
             } else {
                 continue;
@@ -232,7 +244,7 @@ pub(super) fn update(
             mask.replaced.extend(root);
         }
     }
-    for (entity, _, _) in old.into_values() {
+    for (entity, ..) in old.into_values() {
         commands.entity(entity).despawn();
     }
 }

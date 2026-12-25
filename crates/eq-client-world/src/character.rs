@@ -218,6 +218,18 @@ pub struct Model(pub PreparedCharacter);
 #[derive(Component)]
 pub struct BodySides(pub Vec3);
 
+impl BodySides {
+    fn measure(asset: &CharacterAsset, joints: &[Mat4]) -> Vec3 {
+        let sides = asset.body_spans(joints).unwrap_or_default();
+        if sides.is_finite() && sides.max_element() > 0.0 {
+            // The quarter turn in hang exchanges the two horizontal axes.
+            (Quat::from_rotation_y(eq_client_core::model_yaw()) * sides).abs()
+        } else {
+            Vec3::ONE
+        }
+    }
+}
+
 /// Attaches the model to the movement root while keeping feet at terrain
 /// height: `feet_offset` under the root in the root's units, the model drawn
 /// at `scale` times its authored size. The root is the player's movement
@@ -266,28 +278,10 @@ impl PreparedCharacter {
     pub fn collision_definition(&self) -> Option<eq_client_assets::body::DefinitionRadius> {
         self.asset.collision_definition()
     }
-    /// The sides of the base body's box, in model units along its root's axes.
-    /// A stable pose keeps a distant outline from changing scale with each wingbeat.
+    /// The sides at creation, before the first animation sample.
     #[must_use]
     pub fn body_sides(&self) -> Vec3 {
-        let mut low = Vec3::splat(f32::INFINITY);
-        let mut high = Vec3::splat(f32::NEG_INFINITY);
-        for (primitive, piece) in self.asset.primitives.iter().zip(&self.asset.pieces) {
-            if piece.base() {
-                for &point in &primitive.positions {
-                    let vertex = Vec3::from_array(point);
-                    low = low.min(vertex);
-                    high = high.max(vertex);
-                }
-            }
-        }
-        let sides = high - low;
-        if sides.is_finite() && sides.max_element() > 0.0 {
-            // The quarter turn in hang exchanges the two horizontal axes.
-            (Quat::from_rotation_y(eq_client_core::model_yaw()) * sides).abs()
-        } else {
-            Vec3::ONE
-        }
+        BodySides::measure(&self.asset, &self.asset.joints("", 0.0, true))
     }
 
     /// The model's authored height.
@@ -908,6 +902,7 @@ type Animated<'w, 's> = Query<
         Has<crate::scene::Player>,
         Option<&'static Corpse>,
         Option<&'static Acting>,
+        Option<&'static mut BodySides>,
     ),
 >;
 
@@ -951,7 +946,9 @@ pub fn animate(
         .as_deref()
         .map(|options| &options.options.presentation);
     let eye = camera.single().ok().map(|camera| camera.translation);
-    for (transform, mut character, overhead, remote, player, corpse, acting) in &mut characters {
+    for (transform, mut character, overhead, remote, player, corpse, acting, sides) in
+        &mut characters
+    {
         let own = player && acting.is_none();
         let id = remote.map(|entity| entity.id).or_else(|| {
             own.then(|| world.player().map(|player| player.spawn_id))
@@ -1316,6 +1313,9 @@ pub fn animate(
         };
         let pose = character.arms.over(&character.asset, pose);
         let posed = character.asset.joints_of(&pose);
+        if let Some(mut sides) = sides {
+            sides.0 = BodySides::measure(&character.asset, &posed);
+        }
         if measuring {
             log_soles(
                 character,
@@ -1327,11 +1327,9 @@ pub fn animate(
         let attachments = character.asset.attachments(&posed);
         // The name rides just over the head as the pose moves it (inferred,
         // a recording item); a corpse's stays where its lying body puts it.
-        if let (Some(mut overhead), Some(top), None) = (
-            overhead,
-            character.asset.top(&posed, &character.shown),
-            lying,
-        ) {
+        if let (Some(mut overhead), None) = (overhead, lying)
+            && let Some(top) = character.asset.top(&posed, &character.shown)
+        {
             overhead.set_if_neq(character.overhead(top));
         }
         // Held items follow their hand or shield point, and stay hidden on a

@@ -93,7 +93,6 @@ fn example(spawn: &Spawn, world: &ClientWorld) -> Distant {
         session: world.session_id(),
         zone_scale: world.classic_model_scale_flag(),
         scale: 1.0,
-        sides: Vec3::splat(6.0),
     }
 }
 
@@ -130,10 +129,16 @@ fn only_the_silhouette_lens_reaches_a_distant_body_and_its_edge_is_sampled() {
     let scene = Projection::Perspective(lens.clone());
     let mut mask = Mask::default();
     let point = Vec3::new(120.0, 3.0, -2_000.0);
-    let pose = view.place(&model, Transform::from_translation(point), &mut mask);
+    let sides = Vec3::splat(6.0);
+    let pose = view.place(
+        model.scale,
+        sides,
+        Transform::from_translation(point),
+        &mut mask,
+    );
     assert_eq!(pose.translation, point);
-    let height = model.sides.y * pose.scale.y * view.pixels
-        / (2.0 * view.depth(point) * (lens.fov / 2.0).tan());
+    let height =
+        sides.y * pose.scale.y * view.pixels / (2.0 * view.depth(point) * (lens.fov / 2.0).tan());
     assert!((height - 3.0).abs() < 0.001);
     assert!(crate::camera::past_far(&scene, &eye, point));
     assert!(!crate::camera::past_far(
@@ -156,7 +161,6 @@ fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
     let mut model = example(online.world().spawn(2).unwrap(), online.world());
     let mut stores = World::new();
     character::testing::stores(&mut stores);
-    let mut body = eq_client_assets::characters::CharacterAsset::testing();
     let lens = lens();
     let view = View {
         eye: &Transform::IDENTITY,
@@ -169,13 +173,18 @@ fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
         let mut vertices = [[0., 0., 0.], [0., 0., 0.], [0., 1., 0.]];
         vertices[0][axis] = -6.;
         vertices[1][axis] = 6.;
-        body.primitives[0].positions = vertices.to_vec();
-        let asset = character::testing::prepared_from(&mut stores, body.clone());
-        model.sides = asset.body_sides();
+        let body = eq_client_assets::characters::CharacterAsset::testing_triangle(vertices);
+        let asset = character::testing::prepared_from(&mut stores, body);
+        let sides = asset.body_sides();
         for depth in [400.0, 800.0, 6000.0] {
             let mut mask = Mask::default();
             let point = Vec3::new(0., 0., -depth);
-            let pose = view.place(&model, Transform::from_translation(point), &mut mask);
+            let pose = view.place(
+                model.scale,
+                sides,
+                Transform::from_translation(point),
+                &mut mask,
+            );
             let pixels_per_unit = view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
             let direction = Quat::from_rotation_y(eq_client_core::model_yaw()) * Vec3::AXES[axis];
             let width = 12.0 * (direction * pose.scale).length() * pixels_per_unit;
@@ -192,24 +201,17 @@ fn flat_and_upright_distant_bodies_shrink_with_distance_down_to_three_pixels() {
     }
 }
 
-fn thin_body(size: Vec3) -> Distant {
-    let mut online = OnlineState::new(true);
-    session::admit(&mut online, 3, session::player(1));
-    session::spawns(&mut online, vec![session::pet(2, 1)]);
-    let mut model = example(online.world().spawn(2).unwrap(), online.world());
+fn thin_body(size: Vec3) -> Vec3 {
     let mut stores = World::new();
     character::testing::stores(&mut stores);
-    let mut body = eq_client_assets::characters::CharacterAsset::testing();
     // Three vertices suffice to give the base piece these box dimensions.
-    body.primitives[0].positions = vec![
+    let body = eq_client_assets::characters::CharacterAsset::testing_triangle([
         (-0.5 * size).to_array(),
         (0.5 * size).to_array(),
         [0.0, 0.0, 0.0],
-    ];
+    ]);
     let asset = character::testing::prepared_from(&mut stores, body);
-    model.scale = 0.5;
-    model.sides = asset.body_sides();
-    model
+    asset.body_sides()
 }
 
 #[test]
@@ -223,17 +225,18 @@ fn each_side_of_a_distant_body_keeps_its_natural_size_or_three_mask_pixels() {
     for axis in 0..3 {
         let mut size = Vec3::new(0.25, 0.5, 0.75);
         size[axis] = 24.0;
-        let model = thin_body(size);
+        let body = thin_body(size);
+        let scale = 0.5;
         // The model turns inside the root. The scale acts on those turned sides.
         let sides = (Quat::from_rotation_y(eq_client_core::model_yaw()) * size).abs();
         for depth in [700.0, 1500.0, 2400.0, 6000.0] {
             let mut mask = Mask::default();
             let original =
                 Transform::from_xyz(23.0, -7.0, -depth).with_rotation(Quat::from_rotation_y(0.7));
-            let placed = view.place(&model, original, &mut mask);
+            let placed = view.place(scale, body, original, &mut mask);
             let unit = view.pixels / (2.0 * depth * (lens.fov * 0.5).tan());
             let pixels = sides * placed.scale * unit;
-            let expected = (sides * model.scale * unit).max(Vec3::splat(3.0));
+            let expected = (sides * scale * unit).max(Vec3::splat(3.0));
             assert!(
                 pixels.abs_diff_eq(expected, 0.001),
                 "axis {axis}, depth {depth}: {pixels} vs {expected}"
@@ -247,7 +250,7 @@ fn each_side_of_a_distant_body_keeps_its_natural_size_or_three_mask_pixels() {
 
 #[test]
 fn a_thin_box_spans_mask_samples_even_end_on_and_between_pixel_centres() {
-    let model = thin_body(Vec3::new(24.0, 0.25, 0.5));
+    let body = thin_body(Vec3::new(24.0, 0.25, 0.5));
     let lens = lens();
     let view = View {
         eye: &Transform::IDENTITY,
@@ -263,7 +266,7 @@ fn a_thin_box_spans_mask_samples_even_end_on_and_between_pixel_centres() {
                 let point = Vec3::new(phase / unit, -phase / unit, -depth);
                 let pose =
                     Transform::from_translation(point).with_rotation(Quat::from_rotation_y(yaw));
-                let placed = view.place(&model, pose, &mut Mask::default());
+                let placed = view.place(0.5, body, pose, &mut Mask::default());
                 let sampled = |centre: f32, span: f32| {
                     let first = (centre - span * 0.5 - 0.5).ceil() + 0.5;
                     first + 1.0 < centre + span * 0.5
@@ -326,9 +329,7 @@ fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
         drawn.abs_diff_eq(Vec3::new(12., 0.25, 0.5), 0.001),
         "{drawn}"
     );
-    let mut model = thin_body(Vec3::new(12., 0.25, 0.5));
-    model.scale = 1.0;
-    model.sides = world.get::<character::BodySides>(root).unwrap().0;
+    let sides = world.get::<character::BodySides>(root).unwrap().0;
     let mut lens = lens();
     lens.far = 630.0;
     let view = View {
@@ -341,7 +342,8 @@ fn a_turned_pose_keeps_its_long_side_shrinking_past_the_draw_range() {
     for depth in [640., 700., 1000., 1500., 2400., 6000.] {
         assert!(needs_copy(depth, &lens, true));
         let placed = view.place(
-            &model,
+            1.0,
+            sides,
             Transform::from_xyz(0., 0., -depth),
             &mut Mask::default(),
         );
