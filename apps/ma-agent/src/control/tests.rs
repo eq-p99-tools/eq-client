@@ -656,6 +656,7 @@ fn a_failed_target_reports_the_clients_pick_reason_from_its_own_run() {
     bridge.call("target", &actor()).unwrap();
     let why =
         "that spawn is covered or off screen from here: it isn't drawn, or is behind the camera";
+    assert!(bridge.operation().get("reason").is_none());
     let mut run = bridge.client.status["run"].take();
     run["message"] = json!(why);
     run["phase"] = json!("failed");

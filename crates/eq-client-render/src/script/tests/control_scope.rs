@@ -672,6 +672,7 @@ fn the_players_movement_key_retires_a_direct_move_and_preserves_the_key() {
     assert_eq!(run["id"], 1);
     assert_eq!(run["origin"], "agent");
     assert_eq!(run["phase"], "failed");
+    assert_eq!(run["message"], eq_client_script::execution::PLAYER_TAKEOVER);
 }
 
 #[test]

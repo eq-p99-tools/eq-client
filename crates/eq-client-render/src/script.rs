@@ -2164,11 +2164,7 @@ fn run<'w, 's>(
     } else {
         if script.holding() {
             script.cancel_press(&mut buttons, &mut commands);
-            script.stop(
-                &mut keys,
-                &mut mouse,
-                "native input reclaimed the background window",
-            );
+            script.stop(&mut keys, &mut mouse, execution::PLAYER_TAKEOVER);
             script.retire(&mut commands);
             return;
         }

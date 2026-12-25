@@ -169,6 +169,9 @@ pub struct RunStatus {
     pub breakpoints: Arc<std::collections::BTreeSet<usize>>,
 }
 
+/// The client ended a held script action because the player took control.
+pub const PLAYER_TAKEOVER: &str = "native input reclaimed the background window";
+
 impl RunStatus {
     /// A run paused at `line` of `source`, for the editor's tests.
     #[cfg(any(test, feature = "testing"))]

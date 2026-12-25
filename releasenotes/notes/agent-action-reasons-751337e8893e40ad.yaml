@@ -1,0 +1,5 @@
+---
+fixes:
+  - >
+    On a local test server, `operation` now tells an agent why a target click
+    failed or when you took control back during a move.
