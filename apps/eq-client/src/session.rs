@@ -358,13 +358,18 @@ impl SessionWorker {
             crate::gaps::end();
             eq_client_crash::network_in_zone(false);
             if let Err(error) = result {
-                tracing::error!("Session ended: {error:#}");
+                tracing::error!(?phase, reason = %diagnostic(&error), "Session ended");
                 // A session asked to stop ends without a reason to show.
                 if !worker_cancel.is_cancelled() {
                     *eq_client_core::locks::lock(&ended) = Some(player_words(&error, phase));
                 }
                 end_updates(sender, &closing);
             } else {
+                tracing::info!(
+                    ?phase,
+                    cancelled = worker_cancel.is_cancelled(),
+                    "Session stopped"
+                );
                 closing.store(true, Ordering::Release);
             }
         });
@@ -487,9 +492,40 @@ impl eq_client_render::Worker for SessionWorker {
     }
 }
 
-/// Player-facing reason for returning to login. The worker logs the full
-/// error separately.
-fn player_words(error: &RunError, _phase: Link) -> String {
+/// Only the transport can distinguish a received close from a local stop.
+fn legacy_close(error: &RunError) -> bool {
+    matches!(error, RunError::Failed(cause) if cause.is::<eq_network::old_transport::ServerClosed>())
+}
+
+/// Keep names, endpoints and library context out of the session log.
+fn diagnostic(error: &RunError) -> String {
+    if legacy_close(error) {
+        return "server closed session".into();
+    }
+    match error {
+        RunError::Login(_) => "login rejected".into(),
+        RunError::PlayerAdmission(_) => "character data unreadable".into(),
+        RunError::Terminated(termination) => termination.to_string(),
+        RunError::Handler(_) => "event delivery failed".into(),
+        RunError::Failed(cause) => cause.downcast_ref::<std::io::Error>().map_or_else(
+            || "session failed".into(),
+            |error| format!("I/O error: {}", error.kind()),
+        ),
+        _ => "unknown session error".into(),
+    }
+}
+
+/// A close says nothing about the cause. A character left in the world
+/// is one possibility only once the player has asked to enter.
+fn player_words(error: &RunError, phase: Link) -> String {
+    if legacy_close(error) {
+        return match phase {
+            Link::LoggingIn => "Server closed during login. Try again shortly.",
+            Link::Entering => "Server closed on entry. You may still be in game. Try again soon.",
+            _ => "Disconnected from the server",
+        }
+        .into();
+    }
     match error {
         RunError::Login(refusal) => refusal.to_string(),
         RunError::PlayerAdmission(admission) => {

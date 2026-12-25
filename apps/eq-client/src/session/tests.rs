@@ -308,6 +308,7 @@ fn a_transport_ending_shows_plain_words_and_keeps_the_diagnostic() {
             "Disconnected from the server"
         );
         assert_eq!(format!("{error:#}"), diagnostic);
+        assert_eq!(super::diagnostic(&error), diagnostic);
     }
 }
 
@@ -318,6 +319,7 @@ fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
     let cause =
         anyhow::Error::new(eq_network::old_transport::ServerClosed).context("private detail");
     let error = RunError::Failed(cause);
+    assert_eq!(diagnostic(&error), "server closed session");
     assert!(status_update(ConnectionState::Disconnected).is_none());
     for (stage, expected) in [
         (
@@ -340,6 +342,7 @@ fn the_received_close_describes_the_last_phase_without_guessing_at_login() {
 #[test]
 fn only_a_received_close_can_suggest_the_character_is_still_in_the_world() {
     let error = RunError::Failed(anyhow::anyhow!("server closed session"));
+    assert_eq!(diagnostic(&error), "session failed");
     assert_eq!(
         player_words(&error, Link::Entering),
         "The session ended: server closed session"

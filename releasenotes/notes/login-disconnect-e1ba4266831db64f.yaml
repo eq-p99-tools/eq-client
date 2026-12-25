@@ -1,0 +1,6 @@
+---
+fixes:
+  - >
+    The login screen now tells you when TAKP or Quarm disconnects you
+    during login or while entering a zone. If you just left the game,
+    wait a little before trying again.

@@ -188,6 +188,12 @@ game's normal logout flow where offered. Before reconnecting a character from
 another client, allow the server's logout timeout if it has not released the
 previous session.
 
+If TAKP or Quarm closes the connection, the login screen distinguishes
+a disconnect during login from one while entering a zone. After a quick
+reconnect, the previous character may still be in the world. The server
+does not say why it closed the connection. Wait a little before trying
+again. The client does not retry automatically.
+
 ## Computer name and addresses
 
 At P99 world login, the client sends its computer name and local IPv4
