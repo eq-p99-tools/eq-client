@@ -620,6 +620,100 @@ fn the_live_login_opens_on_the_client_title_without_a_centred_picture_or_form() 
     assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
 }
 
+#[test]
+fn a_scripted_request_and_cancel_work_during_the_login_cover() {
+    let install = pictured("scripted-cover");
+    let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
+    app.insert_resource(LoginScene::opening_for_tests())
+        .add_systems(Update, (claim, read, form::form, login_screen).chain());
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script = Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+    app.update();
+    std::fs::remove_dir_all(&install).unwrap();
+    assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+    // The script's login step fills the ordinary request and the ordinary
+    // form consumes it, before the scene is shown or even read.
+    {
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        front.type_scripted().unwrap();
+        front.request = Some(Request::Connect);
+    }
+    app.update();
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, "scripted".into(), "secret".into())]
+    );
+    assert!(app.world().resource::<FrontEnd>().running());
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script = None;
+    app.update();
+    assert_eq!(control(&mut app, &form::Action::Cancel), (false, false));
+    press(&mut app, &form::Action::Cancel);
+    assert!(!app.world().resource::<FrontEnd>().running());
+    assert_eq!(heard.lock().unwrap().connects.len(), 1);
+}
+
+#[test]
+fn the_loading_pictures_fit_the_window_and_do_not_intercept_input() {
+    let install = pictured("loading-fit");
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    app.insert_resource(LoginScene::opening_for_tests())
+        .add_systems(Update, (claim, read, form::form, login_screen).chain());
+    for (wide, high) in [
+        (800.0, 600.0),
+        (1280.0, 720.0),
+        (3840.0, 1080.0),
+        (4400.0, 1080.0),
+        (3840.0, 2160.0),
+    ] {
+        let mut windows = app.world_mut().query::<&mut Window>();
+        windows
+            .single_mut(app.world_mut())
+            .unwrap()
+            .resolution
+            .set(wide, high);
+        app.update();
+        assert_login_art(&mut app);
+        let mut nodes = app.world_mut().query::<(
+            &Name,
+            &Node,
+            &bevy::ui::FocusPolicy,
+            &bevy::picking::Pickable,
+        )>();
+        let scale = (0.9 * wide / 1240.0).min(0.72 * high / 760.0);
+        for (name, w, h) in [
+            ("Login loading background", high * (32.0 / 9.0), high),
+            ("Marginal Advantage logo", 1320.0 * scale, 840.0 * scale),
+        ] {
+            let (_, node, focus, pick) = nodes
+                .iter(app.world())
+                .find(|(id, ..)| id.as_str() == name)
+                .unwrap();
+            assert_eq!(*focus, bevy::ui::FocusPolicy::Pass);
+            assert!(!pick.is_hoverable && !pick.should_block_lower);
+            for (val, expected) in [
+                (node.left, (wide - w) * 0.5),
+                (node.top, (high - h) * 0.5),
+                (node.width, w),
+                (node.height, h),
+            ] {
+                let Val::Px(actual) = val else {
+                    panic!("expected pixel placement")
+                };
+                assert!(
+                    (actual - expected).abs() < 0.01,
+                    "{name} at {wide}x{high}: {actual}, expected {expected}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
 fn blank_tiles(install: &Path, pixel: image::Rgba<u8>) {
     for number in 0..6 {
         image::RgbaImage::from_pixel(256, 256, pixel)

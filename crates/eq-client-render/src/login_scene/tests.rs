@@ -219,8 +219,8 @@ fn live(app: &App) -> &LoginScene {
     app.world().resource::<LoginScene>()
 }
 
-/// Both layers share the fade. A cover left over on a later screen counts too.
-fn title_alpha(app: &mut App) -> Option<f32> {
+/// Both layers start fading together. A cover left over on a later screen counts too.
+fn title_alpha(app: &mut App) -> Option<(f32, f32)> {
     let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
     let mut alpha = |name: &str| {
         let mut found = pictures
@@ -231,8 +231,9 @@ fn title_alpha(app: &mut App) -> Option<f32> {
         alpha
     };
     let logo = alpha("Marginal Advantage logo");
-    assert_eq!(alpha("Login loading background"), logo);
-    logo
+    let background = alpha("Login loading background");
+    assert_eq!(logo.is_some(), background.is_some());
+    logo.zip(background)
 }
 
 #[test]
@@ -252,23 +253,29 @@ fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
             .before(play),
     );
     frame(&mut app, 0.01);
-    assert_eq!(title_alpha(&mut app), Some(1.0));
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     let send = reading(&mut app);
     frame(&mut app, 3.0);
-    assert_eq!(title_alpha(&mut app), Some(1.0));
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     send.send(Ok(loaded(&mut app))).ok().unwrap();
     until(&mut app, "in place", |live| {
         matches!(live.phase, Phase::Dressing(..))
     });
-    assert_eq!(title_alpha(&mut app), Some(1.0));
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     until(&mut app, "shown", LoginScene::shown);
-    assert_eq!(title_alpha(&mut app), Some(1.0));
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     frame(&mut app, 0.15);
-    let fading = title_alpha(&mut app).unwrap();
-    assert!(fading > 0.0 && fading < 1.0, "{fading}");
-    frame(&mut app, 0.05);
-    assert!(title_alpha(&mut app).unwrap() < fading);
-    frame(&mut app, 1.0);
+    let (letters, sky) = title_alpha(&mut app).unwrap();
+    assert!(
+        0.0 < letters && letters < sky && sky < 1.0,
+        "{letters}, {sky}"
+    );
+    frame(&mut app, 0.11);
+    let (letters, midway) = title_alpha(&mut app).unwrap();
+    assert!(letters <= f32::EPSILON && 0.0 < midway && midway < sky);
+    frame(&mut app, 0.43);
+    assert!(title_alpha(&mut app).unwrap().1 > 0.0);
+    frame(&mut app, 0.02);
     assert_eq!(title_alpha(&mut app), None);
     app.insert_resource(logins::past_login());
     app.world_mut().resource_mut::<LoginScene>().wanted = false;
@@ -277,7 +284,7 @@ fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
     app.insert_resource(front());
     app.world_mut().resource_mut::<LoginScene>().wanted = true;
     frame(&mut app, 0.01);
-    assert_eq!(title_alpha(&mut app), Some(1.0));
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     // Character select takes over even if the next read hasn't finished.
     app.insert_resource(logins::past_login());
     app.world_mut().resource_mut::<LoginScene>().wanted = false;
