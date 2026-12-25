@@ -312,6 +312,71 @@ fn the_scripted_login_does_not_wait_for_a_second_of_art() {
     assert!(title_alpha(&mut app).unwrap().1 < 1.0);
 }
 
+#[test]
+fn a_long_frame_cannot_skip_the_logo_or_landscape_fade() {
+    let mut app = covered_login();
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.1);
+    assert!(live(&app).shown());
+    frame(&mut app, 2.0);
+    let (logo, background) = title_alpha(&mut app).unwrap();
+    assert!(0.0 < logo && logo < background && background < 1.0);
+    frame(&mut app, 1.0);
+    let (next_logo, next_background) = title_alpha(&mut app).unwrap();
+    assert!(0.0 < next_logo && next_logo < logo);
+    assert!(0.0 < next_background && next_background < background);
+}
+
+#[test]
+fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
+    let mut app = covered_login();
+    let mut fake = logins::Fake {
+        servers: vec![logins::server("Example", "remembered")],
+        heard: default(),
+    };
+    let crate::Connection::Session(session) =
+        crate::Logins::connect(&mut fake, 0, "actor", "test").unwrap()
+    else {
+        unreachable!()
+    };
+    let (front, _updates, _commands) = FrontEnd::launched(Box::new(fake), Some(session));
+    assert!(front.running());
+    app.insert_resource(front)
+        .init_resource::<crate::select_preview::Preview>()
+        .add_systems(
+            Update,
+            crate::select_preview::veil
+                .after(login::login_screen)
+                .before(play),
+        );
+    let hud = app.world_mut().spawn(Node::default()).id();
+    frame(&mut app, 0.01);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 0.01);
+    assert!(live(&app).shown());
+    frame(&mut app, 0.02);
+    assert!(title_alpha(&mut app).unwrap().1 < 1.0);
+    assert_eq!(
+        app.world().get::<Visibility>(hud),
+        Some(&Visibility::Hidden)
+    );
+    let mut pictures = app.world_mut().query::<(&Name, &ChildOf)>();
+    for layer in ["Login loading background", "Marginal Advantage logo"] {
+        let (_, parent) = pictures
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == layer)
+            .unwrap();
+        assert_ne!(
+            *app.world().get::<Visibility>(parent.parent()).unwrap(),
+            Visibility::Hidden,
+            "{layer}"
+        );
+    }
+}
+
 fn cover_images(app: &mut App) -> [AssetId<Image>; 2] {
     let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
     ["Login loading background", "Marginal Advantage logo"].map(|layer| {
@@ -336,7 +401,9 @@ fn the_cover_releases_both_images_after_the_fade_or_on_leaving_and_reads_once_pe
     frame(&mut app, 0.01);
     frame(&mut app, 0.1);
     assert_eq!(cover_images(&mut app), first);
-    frame(&mut app, 0.5);
+    for _ in 0..10 {
+        frame(&mut app, 0.05);
+    }
     let released = |app: &mut App, ids: [AssetId<Image>; 2]| {
         // Let Bevy collect images whose last strong handle has gone.
         for _ in 0..3 {
@@ -379,16 +446,22 @@ fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     until(&mut app, "shown", LoginScene::shown);
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
-    frame(&mut app, 0.15);
+    for step in [0.05, 0.05, 0.05] {
+        frame(&mut app, step);
+    }
     let (letters, sky) = title_alpha(&mut app).unwrap();
     assert!(
         0.0 < letters && letters < sky && sky < 1.0,
         "{letters}, {sky}"
     );
-    frame(&mut app, 0.11);
+    for step in [0.04, 0.04, 0.03] {
+        frame(&mut app, step);
+    }
     let (letters, midway) = title_alpha(&mut app).unwrap();
     assert!(letters <= f32::EPSILON && 0.0 < midway && midway < sky);
-    frame(&mut app, 0.23);
+    for step in [0.05, 0.05, 0.05, 0.04, 0.04] {
+        frame(&mut app, step);
+    }
     assert!(title_alpha(&mut app).unwrap().1 > 0.0);
     frame(&mut app, 0.02);
     assert_eq!(title_alpha(&mut app), None);

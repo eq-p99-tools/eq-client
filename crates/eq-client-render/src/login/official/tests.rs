@@ -490,6 +490,8 @@ fn without_both_of_the_skins_screens_the_clients_own_windows_show() {
         assert!(!app.world().resource::<LoginLook>().official(), "{name}");
         assert_eq!(count::<LoginRoot>(&mut app), 0, "{name}");
         assert_eq!(count::<form::Root>(&mut app), 1, "{name}");
+        assert_no_login_art(&mut app);
+        assert_eq!(behind::<form::Root>(&mut app), theme::COVER);
     }
 }
 
@@ -771,14 +773,65 @@ fn a_blank_login_picture_uses_one_whole_backup_in_installation_order() {
 }
 
 #[test]
-fn without_a_usable_login_picture_the_title_stays_behind_working_controls() {
+fn comparison_runs_without_a_scene_keep_the_original_tiles_even_when_blank() {
+    let install = pictured("comparison");
+    blank_tiles(&install, image::Rgba([255, 255, 255, 0]));
+    let folder = install.join("uifiles/default_old");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (number, (_, tile)) in panel::testing::tiles(&panel::testing::picture())
+        .into_iter()
+        .enumerate()
+    {
+        tile.save(folder.join(format!("tile{number}.tga"))).unwrap();
+    }
+    for script in [true, false] {
+        let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+        {
+            let mut settings = app.world_mut().resource_mut::<crate::ViewerSettings>();
+            if script {
+                settings.0.script =
+                    Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+            } else {
+                settings.0.screenshot = Some("comparison.png".into());
+            }
+        }
+        app.add_systems(
+            Update,
+            (
+                crate::login_scene::watch,
+                claim,
+                read,
+                form::form,
+                login_screen,
+            )
+                .chain(),
+        );
+        app.update();
+        assert_eq!(pictures(&mut app, 256.0, 256.0), 2);
+        assert_eq!(pictures(&mut app, 640.0, 480.0), 0);
+        assert_eq!(behind::<LoginRoot>(&mut app), Color::BLACK);
+        assert_no_login_art(&mut app);
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+}
+
+fn assert_no_login_art(app: &mut App) {
+    let mut names = app.world_mut().query_filtered::<&Name, With<ImageNode>>();
+    assert!(!names.iter(app.world()).any(|name| matches!(
+        name.as_str(),
+        "Login loading background" | "Marginal Advantage logo"
+    )));
+}
+
+#[test]
+fn without_a_usable_login_picture_working_controls_stand_on_the_plain_theme() {
     let install = pictured("last-resort");
     for blank in [[0, 0, 0, 255], [255, 255, 255, 0]] {
         blank_tiles(&install, image::Rgba(blank));
         let (mut app, heard) = launch(&install, vec![server("Example", "remembered")]);
-        assert_login_art(&mut app);
+        assert_no_login_art(&mut app);
         assert_eq!(pictures(&mut app, 256.0, 256.0), 0);
-        assert_ne!(behind::<LoginRoot>(&mut app), Color::BLACK);
+        assert_eq!(behind::<LoginRoot>(&mut app), theme::COVER);
         type_text(&mut app, "abc");
         press(&mut app, &form::Action::Connect);
         assert_eq!(
