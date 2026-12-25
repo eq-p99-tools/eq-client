@@ -1,6 +1,84 @@
 use super::*;
 use std::collections::BTreeMap;
 
+struct ExportFolder(PathBuf);
+
+impl ExportFolder {
+    fn new(tag: &str) -> Self {
+        let parent = std::env::temp_dir();
+        for n in 0_u64.. {
+            let dir = parent.join(format!("eq-dump-{tag}-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => panic!("{e}"),
+            }
+        }
+        unreachable!()
+    }
+
+    fn export(&self, name: &str) {
+        write(Some(&self.0.join("game")), Some(name), "unused", "dump\n");
+    }
+}
+
+impl Drop for ExportFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn reports_stay_in_the_game_folder_or_an_existing_subfolder() {
+    let root = ExportFolder::new("paths");
+    let game = root.0.join("game");
+    std::fs::create_dir_all(game.join("reports")).unwrap();
+    for name in ["mine.txt", "reports/list.txt", "reports/../again.txt"] {
+        root.export(name);
+        assert_eq!(
+            std::fs::read(game.join(name)).unwrap(),
+            text_mode("dump\n").as_bytes()
+        );
+    }
+    let outside = root.0.join("outside.txt");
+    root.export("../outside.txt");
+    assert!(!outside.exists());
+    root.export(outside.to_str().unwrap());
+    assert!(!outside.exists());
+}
+
+#[test]
+fn replacing_a_report_leaves_other_names_for_the_old_file_untouched() {
+    let root = ExportFolder::new("alias");
+    let game = root.0.join("game");
+    std::fs::create_dir(&game).unwrap();
+    let outside = root.0.join("old.txt");
+    std::fs::write(&outside, "old").unwrap();
+    let report = game.join("report.txt");
+    std::fs::hard_link(&outside, &report).unwrap();
+    root.export("report.txt");
+    assert_eq!(std::fs::read_to_string(outside).unwrap(), "old");
+    assert_eq!(
+        std::fs::read(report).unwrap(),
+        text_mode("dump\n").as_bytes()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_cannot_redirect_a_report_outside_the_game_folder() {
+    let root = ExportFolder::new("links");
+    let game = root.0.join("game");
+    std::fs::create_dir(&game).unwrap();
+    let outside = root.0.join("outside.txt");
+    std::os::unix::fs::symlink(&root.0, game.join("reports")).unwrap();
+    std::os::unix::fs::symlink(&outside, game.join("link.txt")).unwrap();
+    root.export("reports/outside.txt");
+    assert!(!outside.exists());
+    root.export("link.txt");
+    assert!(!outside.exists());
+}
+
 fn words(_: u32, words: &str) -> String {
     words.to_owned()
 }
