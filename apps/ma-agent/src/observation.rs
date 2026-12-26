@@ -53,6 +53,9 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
             json!({"id":id(&invitation["id"])?, "inviter":group_name(&invitation["inviter"])?})
         };
     }
+    if let Some(state) = agent.get("combat") {
+        observed["combat"] = combat(state)?;
+    }
     Ok(observed)
 }
 
@@ -282,4 +285,58 @@ fn choices(list: &Value) -> Checked<Value> {
         entries.push(json!({"slot":slot,"name":name}));
     }
     Ok(json!({"id":list["id"].as_u64().ok_or(INVALID)?,"choices":entries}))
+}
+
+fn combat(state: &Value) -> Checked<Value> {
+    let mut view = json!({});
+    for key in [
+        "can_attack",
+        "attack_on",
+        "off_pending",
+        "can_cast",
+        "can_interrupt",
+        "cast_held",
+    ] {
+        view[key] = json!(state[key].as_bool().ok_or(INVALID)?);
+    }
+    let gems = state["gems"]
+        .as_array()
+        .filter(|gems| gems.len() <= 8)
+        .ok_or(INVALID)?;
+    let mut slots = [false; 8];
+    let mut list = Vec::new();
+    for item in gems {
+        let gem = id(&item["gem"])?;
+        let index = usize::try_from(gem - 1).map_err(|_| INVALID)?;
+        let busy = slots.get_mut(index).ok_or(INVALID)?;
+        if *busy {
+            return Err(INVALID);
+        }
+        *busy = true;
+        let spell = u32::try_from(id(&item["spell_id"])?).map_err(|_| INVALID)?;
+        let wait = &item["wait_ms"];
+        if !(wait.is_null() || wait.is_u64()) {
+            return Err(INVALID);
+        }
+        list.push(json!({"gem":gem,"spell_id":spell,"wait_ms":wait}));
+    }
+    view["gems"] = Value::Array(list);
+    for key in ["pending_spell", "interruption_revision"] {
+        let value = &state[key];
+        view[key] = if value.is_null() {
+            Value::Null
+        } else {
+            json!(id(value)?)
+        };
+    }
+    for (field, counter) in [("active", "cast_revision"), ("last_landing", "count")] {
+        let event = &state[field];
+        view[field] = if event.is_null() {
+            Value::Null
+        } else {
+            let spell = u16::try_from(id(&event["spell_id"])?).map_err(|_| INVALID)?;
+            json!({"spell_id":spell,(counter):id(&event[counter])?})
+        };
+    }
+    Ok(view)
 }

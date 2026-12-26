@@ -885,3 +885,82 @@ fn ordinary_speech_requires_a_view_and_reports_only_queue_evidence() {
     assert!(!op.to_string().contains("Hail"));
     bridge.refused("say", &words, "observe_first");
 }
+
+fn caster() -> Bridge {
+    let mut bridge = Bridge::new();
+    bridge.client.status["agent"]["combat"] = json!({
+        "can_attack":true,"can_cast":true,"can_interrupt":true,"cast_held":false,
+        "attack_on":false,"off_pending":false,"pending_spell":null,
+        "active":null,"last_landing":{"spell_id":14,"count":33,"raw":"PRIVATE"},
+        "gems":[{"gem":8,"spell_id":14,"wait_ms":null,"text":"PRIVATE"}],
+        "interruption_revision":null,"log":"PRIVATE",
+    });
+    bridge.client.publish();
+    bridge
+}
+
+#[test]
+fn attack_cast_and_interrupt_only_submit_the_observed_request_once() {
+    for (kind, args) in [
+        ("attack_on", json!({"spawn_id":3,"revision":41})),
+        ("attack_off", json!({})),
+        (
+            "cast",
+            json!({"gem":8,"spell_id":14,"spawn_id":3,"revision":41}),
+        ),
+        ("interrupt", json!({"spell_id":14,"cast_revision":5})),
+    ] {
+        let mut b = caster();
+        if kind == "interrupt" {
+            b.client.status["agent"]["combat"]["active"] = args.clone();
+            b.client.publish();
+        }
+        b.refused(kind, &args, "observe_first");
+        let view = b.observe();
+        assert!(view["combat"]["gems"][0]["wait_ms"].is_null());
+        assert_eq!(view["combat"]["last_landing"]["count"], 33);
+        assert_eq!(b.call(kind, &args).unwrap()["receipt"], "accepted");
+        let request = b.client.request();
+        let mut action = args.clone();
+        action["kind"] = json!(kind);
+        assert_eq!(request["action"], action);
+        assert_eq!(request["expected_world"], view["world"]);
+        assert_eq!(request["observed_revision"], 10);
+        b.refused(kind, &args, "observe_first");
+    }
+}
+
+#[test]
+fn combat_rejects_replacements_waiting_and_missing_capabilities_before_writing() {
+    for (key, replacement, reason) in [
+        ("/target/revision", json!(42), "target_changed"),
+        ("/combat/can_cast", json!(false), "capability_unavailable"),
+        ("/combat/gems/0/spell_id", json!(15), "gem_changed"),
+        ("/combat/gems/0/wait_ms", json!(1), "gem_recovering"),
+        ("/combat/cast_held", json!(true), "cast_busy"),
+    ] {
+        let mut b = caster();
+        b.observe();
+        let result = b.poll(
+            "cast",
+            &json!({"gem":8,"spell_id":14,"spawn_id":3,"revision":41}),
+            |client| {
+                *client.status["agent"].pointer_mut(key).unwrap() = replacement.clone();
+                true
+            },
+        );
+        assert_eq!(result.unwrap_err(), reason);
+        assert!(!b.client.inbox().exists());
+    }
+    let mut b = caster();
+    let args = json!({"spell_id":14,"cast_revision":5});
+    b.client.status["agent"]["combat"]["active"] = args.clone();
+    b.client.publish();
+    b.observe();
+    let result = b.poll("interrupt", &args, |client| {
+        client.status["agent"]["combat"]["active"]["cast_revision"] = json!(6);
+        true
+    });
+    assert_eq!(result.unwrap_err(), "cast_changed");
+    assert!(!b.client.inbox().exists());
+}

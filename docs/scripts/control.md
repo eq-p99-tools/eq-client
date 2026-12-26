@@ -81,6 +81,16 @@ An `approach` takes the current target's same two fields, an integer
 `distance` from 1 to 100 and a `duration_ms` limit. Both durations must be
 between 1 and 5000 milliseconds.
 
+The optional `agent.combat` view reports local attack intent and the
+current cast, occupied gems, timer estimates and last known landing.
+An `attack_on` action requires the observed target's `spawn_id` and
+`revision`. An `attack_off` takes no arguments. A `cast` requires those
+target fields plus the occupied `gem` (1 to 8) and `spell_id`. For
+`interrupt`, copy `spell_id` and `cast_revision` from `combat.active`.
+The client checks the same selection or cast again when taking the
+action. A local attack toggle, a timer expiring and the end of a cast
+do not establish a hit or a successful spell effect.
+
 The MCP bridge waits for a fresh observation and checks it against the
 one you saw before sending an action. Only a controller writing requests
 itself needs to supply a revision from the last two seconds. A connection

@@ -115,7 +115,11 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "session_state",
             "enter_world",
             "camp",
-            "say"
+            "say",
+            "attack_on",
+            "attack_off",
+            "cast",
+            "interrupt"
         ]
     );
     for tool in tools {
@@ -188,6 +192,13 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
         tool("session_state", &json!({})),
         tool("camp", &json!({})),
         tool("say", &json!({"text":"Hail!"})),
+        tool("attack_on", &json!({"spawn_id":3,"revision":7})),
+        tool("attack_off", &json!({})),
+        tool(
+            "cast",
+            &json!({"gem":8,"spell_id":14,"spawn_id":3,"revision":7}),
+        ),
+        tool("interrupt", &json!({"spell_id":14,"cast_revision":7})),
         tool("enter_world", &json!({"slot":0})),
         tool("stop", &json!({"run_id":u64::MAX})),
         tool("operation", &json!({})),
@@ -271,6 +282,13 @@ fn invalid_arguments_never_reach_the_controller() {
         tool("say", &json!({"text":"#help"})),
         tool("say", &json!({"text":"/quit"})),
         tool("say", &json!({"text":"say\nquit"})),
+        tool("attack_on", &json!({"spawn_id":3})),
+        tool("attack_off", &json!({"force":true})),
+        tool(
+            "cast",
+            &json!({"gem":9,"spell_id":14,"spawn_id":3,"revision":7}),
+        ),
+        tool("interrupt", &json!({"spell_id":14})),
         tool("enter_world", &json!({"slot":256})),
         tool("enter_world", &json!({"slot":1,"password":"x"})),
         tool("wait_group", &json!({"wait_ms":-1})),
