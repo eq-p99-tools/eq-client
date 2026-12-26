@@ -68,7 +68,9 @@ the command enters the queue. Asking for the current state returns
 Read `combat.attack_on` for local intent. If a selected actor dies or
 despawns, the client turns attack off and queues a stop. When the queue
 is full, only this automatic stop waits for space. Check `off_pending`
-before making another request. These fields cannot confirm a server
+before making another request. While a move is running, the host refuses
+manual attack requests. An automatic stop still goes through while
+a move awaits its worker reply. These fields cannot confirm a server
 toggle or a hit. Spell timers and cast results are unavailable here.
 
 For `camp`, the initial receipt only means the requests entered the queue. The final file keeps the run result
