@@ -132,6 +132,7 @@ mod local_settings;
 mod login;
 mod login_scene;
 mod logs;
+mod loose_marks;
 mod map;
 mod marquee;
 mod motd;

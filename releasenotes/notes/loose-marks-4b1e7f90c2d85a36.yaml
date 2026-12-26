@@ -1,0 +1,2 @@
+fixes:
+  - "Accent marks that stand on no letter are left out of the text on screen."

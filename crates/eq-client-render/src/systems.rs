@@ -203,6 +203,7 @@ pub(super) fn features(app: &mut App) {
     crate::zone_ways::install(app);
     crate::file_window::install(app);
     crate::face_pick::install(app);
+    crate::loose_marks::install(app);
     crate::music_player::install(app);
     app.add_systems(
         Update,
