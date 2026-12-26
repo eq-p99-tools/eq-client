@@ -503,3 +503,23 @@ fn zone_load_is_explicit_and_does_not_survive_the_connection() {
     assert_eq!(last["session"]["capabilities"], json!([]));
     assert!(rig.sent.try_recv().is_err());
 }
+
+#[test]
+fn movement_needs_opt_in_and_cannot_fall_back_to_an_unprepared_zone() {
+    let args = [
+        "client",
+        "--local-test",
+        "--script-control",
+        "private",
+        "--allow-movement",
+    ];
+    assert!(Args::try_parse_from(args).is_err());
+    let mut rig = Rig::new();
+    let start = rig.ready();
+    assert_eq!(start["session"]["movement"]["state"], "disabled");
+    let mut request = camp(&start, 1);
+    request["action"] = json!({"kind":"move","direction":"forward","duration_ms":300});
+    let result = rig.request(&request);
+    assert_eq!(result["last_request"]["outcome"], "rejected");
+    assert!(rig.sent.try_recv().is_err());
+}
