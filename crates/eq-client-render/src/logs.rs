@@ -701,6 +701,183 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn a_receive_burst_keeps_every_log_record_and_its_fields_beyond_the_display_limit() {
+        use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+        use eq_client_core::{
+            WorldUpdate,
+            chat::{ChatTab, NPC_SAY},
+        };
+        let (directory, file, mut app) = both_logs();
+        let (send, recv) = std::sync::mpsc::channel();
+        app.insert_resource(crate::online::Updates(std::sync::Mutex::new(Some(recv))))
+            .insert_resource(crate::hud::messages::Messages::parse(
+                "EQST0002\n0 2\n1032 [%2] / %1\n5555 %1\n",
+            ))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<SkinnedMeshInverseBindposes>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, crate::online::receive.before(write));
+        send.send(WorldUpdate::ServerMessage {
+            string_id: NPC_SAY,
+            arguments: vec!["Guard".into(), "First".into()],
+            message_type: None,
+        })
+        .unwrap();
+        for i in 1..=250 {
+            send.send(WorldUpdate::ServerMessage {
+                string_id: 5555,
+                arguments: vec![format!("record-{i:03}").into()],
+                message_type: (i == 2).then_some(286),
+            })
+            .unwrap();
+        }
+        app.update();
+        let history = &app.world().resource::<crate::chat::ChatState>().history;
+        assert_eq!(history.lines(ChatTab::System).len(), 200);
+        assert_eq!(history.revision(), 251);
+        app.update();
+        let plain = std::fs::read_to_string(&file).unwrap();
+        let rows = json_lines(&file.with_extension("jsonl"));
+        assert_eq!((plain.lines().count(), rows.len()), (251, 250));
+        assert!(plain.lines().next().unwrap().contains("First"));
+        for (i, line) in plain.lines().enumerate().skip(1) {
+            assert!(line.ends_with(&format!("record-{i:03}")), "{line}");
+        }
+        assert_eq!(rows[0]["event"], "npc_say");
+        assert_eq!(rows[0]["speech"]["text"], "First");
+        // Disabled loot must not fall back to system, even after eviction.
+        for (i, row) in (1..=250).filter(|i| *i != 2).zip(&rows[1..]) {
+            assert_eq!(row["message_id"], i + 1);
+            assert_eq!(row["string_id"], 5555);
+            assert_eq!(row["text"], format!("record-{i:03}"));
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn both_logs() -> (std::path::PathBuf, std::path::PathBuf, App) {
+        let directory = scratch();
+        let folder = directory.join("Logs");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            folder.join("eqlog.json"),
+            r#"{"enabled":true,"system":true,"npc":true}"#,
+        )
+        .unwrap();
+        let file = folder.join("eqlog_Examplar_ExampleWorld.txt");
+        let app = logging_app(&directory);
+        (directory, file, app)
+    }
+
+    fn push(app: &mut App, words: &str) {
+        app.world_mut()
+            .resource_mut::<crate::chat::ChatState>()
+            .history
+            .push(crate::chat::system_line(crate::chat::Said::official(words)));
+    }
+
+    #[test]
+    fn a_mixed_burst_keeps_arrival_order_and_omits_withdrawals_from_both_logs() {
+        use eq_client_core::chat::{ChannelName, ChatTab};
+        let (directory, file, mut app) = both_logs();
+        push(&mut app, "prefix");
+        app.update();
+        let mut expected = vec!["prefix".to_owned()];
+        for i in 0..324 {
+            if i == 7 || i == 320 {
+                push(&mut app, "withdrawn");
+                let history = &mut app
+                    .world_mut()
+                    .resource_mut::<crate::chat::ChatState>()
+                    .history;
+                let id = history.revision();
+                assert!(history.withdraw(id));
+            }
+            let words = format!("kept-{i:03}");
+            push(&mut app, &words);
+            expected.push(words);
+            if i % 7 == 0 {
+                let mut line = crate::chat::system_line(crate::chat::Said::official("other"));
+                line.channel = ChannelName::Group;
+                app.world_mut()
+                    .resource_mut::<crate::chat::ChatState>()
+                    .history
+                    .push(line);
+                expected.push("other".to_owned());
+            }
+        }
+        app.update();
+        app.update();
+        let history = &app.world().resource::<crate::chat::ChatState>().history;
+        assert_eq!(history.lines(ChatTab::System).len(), 200);
+        assert_eq!(history.lines(ChatTab::Group).len(), 47);
+        check_records(&file, &expected);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn check_records(file: &std::path::Path, expected: &[String]) {
+        let text = std::fs::read_to_string(file).unwrap();
+        let rows = json_lines(&file.with_extension("jsonl"));
+        assert_eq!(
+            (text.lines().count(), rows.len()),
+            (expected.len(), expected.len())
+        );
+        for ((line, row), words) in text.lines().zip(rows).zip(expected) {
+            assert!(line.ends_with(words), "{line}");
+            assert_eq!(row["text"], *words);
+        }
+    }
+
+    #[test]
+    fn both_logs_retry_all_blocked_batches_in_order_even_during_silence() {
+        use crate::real_clock::TestNow;
+        use std::time::{Duration, Instant};
+        let (directory, file, mut app) = both_logs();
+        let json = file.with_extension("jsonl");
+        let start = Instant::now();
+        app.insert_resource(TestNow(start));
+        for path in [&file, &json] {
+            std::fs::create_dir(path).unwrap();
+        }
+        for word in ["first", "second", "third"] {
+            push(&mut app, word);
+            app.update();
+        }
+        std::fs::remove_dir(&file).unwrap();
+        app.update();
+        assert!(!file.exists());
+        app.insert_resource(TestNow(start + Duration::from_secs(1)));
+        app.update();
+        assert!(file.is_file());
+        std::fs::remove_dir(&json).unwrap();
+        app.insert_resource(TestNow(start + Duration::from_secs(2)));
+        app.update();
+        app.update();
+        check_records(&file, &["first".into(), "second".into(), "third".into()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_new_line_after_two_failed_opens_follows_both_batches_once() {
+        let (directory, file, mut app) = both_logs();
+        let json = file.with_extension("jsonl");
+        for path in [&file, &json] {
+            std::fs::create_dir(path).unwrap();
+        }
+        for word in ["one", "two"] {
+            push(&mut app, word);
+            app.update();
+        }
+        for path in [&file, &json] {
+            std::fs::remove_dir(path).unwrap();
+        }
+        push(&mut app, "three");
+        app.update();
+        app.update();
+        check_records(&file, &["one".into(), "two".into(), "three".into()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     fn scratch() -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};
 
