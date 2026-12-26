@@ -1,2 +1,2 @@
 fixes:
-  - "On some Velious skins, **Return Home** and **Enter Tutorial** covered part of **Enter World** or **Delete**. Those buttons now stay out of the way."
+  - "The character list hides **Return Home** and **Enter Tutorial** when the server turns them off. It also hides either unused button if it would cover **Enter World** or another working button."

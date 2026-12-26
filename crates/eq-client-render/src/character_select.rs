@@ -12,7 +12,7 @@ pub(super) struct Root;
 
 /// The two unavailable choices the world can hide together.
 #[derive(Component, Clone, Copy)]
-struct TravelButton;
+pub(crate) struct TravelButton;
 
 // The skin draws buttons in absolute pixels within their parent. Compare
 // the resolved nodes so anchors and the frame's client area already count.
