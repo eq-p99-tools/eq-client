@@ -111,6 +111,8 @@ pub struct Size {
     /// How far the creature reaches from its middle, to the side it reaches
     /// farthest.
     pub across: f32,
+    /// How far the walking body extends behind its origin along its heading.
+    pub behind: f32,
 }
 
 impl Size {

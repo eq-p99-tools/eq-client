@@ -267,6 +267,7 @@ impl Cast {
             hunter,
             quarry: self.model.height() * self.scale,
             across: self.across * self.scale,
+            behind: 0.0,
         }
     }
 }

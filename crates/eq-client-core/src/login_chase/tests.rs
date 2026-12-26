@@ -5,6 +5,7 @@ const PEOPLE: Size = Size {
     hunter: 6.0,
     quarry: 5.0,
     across: 3.0,
+    behind: 0.0,
 };
 const FRAME: f32 = 1.0 / 30.0;
 
@@ -124,6 +125,40 @@ fn a_flat_plain_holds_chases_for_ten_minutes_near_where_they_started() {
     let ground = world(floor(300.0, |_, _| 0.0));
     let fell = run(&ground, Vec3::ZERO, 600.0, 0.01);
     assert!((12..40).contains(&fell), "{fell} fell");
+}
+
+#[test]
+fn the_hunter_stays_out_of_a_low_long_body_without_standing_off_a_wide_one() {
+    let short = Size {
+        hunter: 4.0,
+        quarry: 2.0,
+        across: 9.0,
+        ..PEOPLE
+    };
+    let long = Size {
+        behind: 6.0,
+        ..short
+    };
+    assert!(short.reach() < 4.0);
+    assert!(long.reach() > long.behind);
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let mut chase = chase(&ground, Vec3::ZERO, 4).unwrap();
+    chase.size = long;
+    let mut blows = 0;
+    for _ in 0..600 {
+        let frame = chase.step(FRAME, &ground);
+        if let Act::Strikes { count } = frame.hunter.act
+            && count > blows
+        {
+            blows = count;
+            let gap = frame.quarry.feet.distance(frame.hunter.feet);
+            assert!(gap > long.behind, "swing {count} at {gap}");
+        }
+        if frame.over {
+            break;
+        }
+    }
+    assert!((4..=6).contains(&blows));
 }
 
 #[test]

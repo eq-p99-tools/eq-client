@@ -69,6 +69,7 @@ impl LoginScene {
             hunter: 6.0,
             quarry: 6.0,
             across: 3.0,
+            behind: 0.0,
         };
         Self {
             phase: Phase::Shown(Box::new(Stage {
@@ -171,6 +172,7 @@ fn loaded(app: &mut App) -> Loaded {
                     hunter: 6.0,
                     quarry: 6.0,
                     across: 3.0,
+                    behind: 0.0,
                 },
                 Clear::default(),
             )
@@ -1331,6 +1333,7 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
                     hunter: 6.0,
                     quarry,
                     across,
+                    behind: 0.0,
                 };
                 let (mut came, mut all, mut ran_out) = (0, 0, false);
                 for seed in [0, 1, 2, 3, 37, 103] {
