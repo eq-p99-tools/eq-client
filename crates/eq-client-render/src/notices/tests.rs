@@ -1756,3 +1756,76 @@ fn missing_table_and_invalid_spans_keep_readable_text_without_bad_clicks() {
         "Épée"
     );
 }
+
+#[test]
+fn a_late_melee_hit_keeps_the_received_name_until_the_target_leaves() {
+    use crate::online::{OnlineState, testing};
+    use eq_client_core::{Death, GameDialect, WorldEvent, WorldUpdate, world::NoSpells};
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    let mut target = testing::pet(9, 0);
+    target.pet_owner = None;
+    target.name = "a_rat01".into();
+    testing::spawns(&mut online, vec![target.clone()]);
+    let Notice::Damage { damage, .. } = melee_notice(GameDialect::Titanium, 7, 9) else {
+        unreachable!()
+    };
+    let messages = melee_words();
+    let hit = |state: &mut OnlineState| {
+        let changes = state.world.apply(
+            &WorldUpdate::Game(WorldEvent::Damage(damage)),
+            std::time::Instant::now(),
+            &NoSpells,
+        );
+        assert_eq!(changes.damage, [damage]);
+        assert_eq!(changes.notices.len(), 1);
+        wording(&changes.notices[0], Some(&messages))
+    };
+    let row = |name| {
+        [(
+            Place::Chat,
+            Said::official(format!("LocalSubject localhit {name} amount33")),
+        )]
+    };
+    assert_eq!(hit(&mut online), row("a rat"));
+    testing::news(
+        &mut online,
+        [WorldEvent::Death(Death {
+            spawn_id: 9,
+            killer_id: 7,
+            corpse_id: 9,
+            bind_zone_id: 0,
+            corpse_name: None,
+        })],
+    );
+    assert_eq!(hit(&mut online), row("a rat"));
+    testing::news(&mut online, [WorldEvent::Despawn(9)]);
+    assert_eq!(hit(&mut online), [] as [(Place, Said); 0]);
+    target.name = "a_bat02".into();
+    testing::spawns(&mut online, vec![target]);
+    assert_eq!(hit(&mut online), row("a bat"));
+}
+
+#[test]
+fn an_absent_target_record_keeps_self_and_other_dialects_wording() {
+    use eq_client_core::GameDialect::{EqMac, Rof2, Titanium};
+    let messages = melee_words();
+    for (generation, id, expected) in [
+        (Titanium, 7, "LocalReflexive"),
+        (EqMac, 9, "someone"),
+        (Rof2, 9, "someone"),
+    ] {
+        let mut notice = melee_notice(generation, 7, id);
+        if let Notice::Damage { source, target, .. } = &mut notice {
+            *source = None;
+            *target = None;
+        }
+        assert_eq!(
+            wording(&notice, Some(&messages)),
+            [(
+                Place::Chat,
+                Said::official(format!("LocalSubject localhit {expected} amount33"))
+            )]
+        );
+    }
+}
