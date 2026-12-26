@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+pub mod population;
 mod view;
 use view::Guide;
 
