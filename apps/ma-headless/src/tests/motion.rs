@@ -41,7 +41,7 @@ fn equipped() -> (Rig, SpeedInputAcceptance) {
     else {
         unreachable!()
     };
-    capabilities.push(Capability::Moving);
+    capabilities.extend([Capability::Moving, Capability::Talking]);
     player.base_attributes = Some(BaseAttributes {
         strength: 90,
         ..BaseAttributes::default()
@@ -508,4 +508,17 @@ fn a_matching_stop_releases_the_keys_without_replacing_or_completing_the_run() {
     assert_eq!(stopped["session"]["movement"]["state"], "ready");
     request["id"] = json!(4);
     assert_eq!(rig.request(&request)["last_request"]["outcome"], "rejected");
+}
+
+#[test]
+fn a_move_keeps_its_run_when_speech_is_requested() {
+    let mut rig = begin("forward");
+    let mut other = camp(&rig.poll(), 2);
+    other["action"] = json!({"kind":"say","text":"Hello"});
+    let status = rig.request(&other);
+    assert_eq!(status["last_request"]["code"], "movement_pending");
+    assert_eq!(status["run"]["id"], 1);
+    assert_eq!(status["run"]["phase"], "running");
+    assert_eq!(status["session"]["capabilities"], json!([]));
+    assert!(rig.sent.try_recv().is_err());
 }
