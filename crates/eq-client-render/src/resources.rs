@@ -102,7 +102,8 @@ pub(crate) fn maximum_ink(world: &ClientWorld, names: &SpellNames, kind: u32) ->
     Some(added.ink())
 }
 
-/// Recomputes from current admission data; never carries a maximum across a disconnect.
+/// Recomputes from current admission data. During a transfer the outgoing
+/// profile still supplies the gauges, but movement has no usable estimate.
 pub(super) fn update(
     settings: Res<ViewerSettings>,
     online: Res<OnlineState>,
@@ -119,11 +120,13 @@ pub(super) fn update(
     });
     let maxima = maxima.filter(|_| {
         settings.0.estimate_titanium_resources
-            && world.connected()
+            && (world.connected() || world.pending_transfer().is_some())
             && !world.is_dead()
             && world.session_id().is_some()
     });
-    hud.resource_estimate = maxima.map(|maxima| (maxima.mana, maxima.endurance));
+    let estimate = maxima.map(|maxima| (maxima.mana, maxima.endurance));
+    hud.resource_estimate = estimate.filter(|_| world.connected());
+    hud.zoning_estimate = estimate.filter(|_| !world.connected());
     hud.resource_estimate_marked = maxima.is_some_and(|maxima| !maxima.known);
 }
 

@@ -123,7 +123,7 @@ pub(crate) fn show(
 ) {
     let now = real.now();
     let world = online.world();
-    let estimate = labels.0.resource_estimate;
+    let estimate = labels.0.display_estimate();
     let options = labels.4.as_deref().map(|options| &options.options);
     let reads = |kind| reading(world, estimate, kind, now);
     for (tint, mut image) in &mut hp_images {
@@ -352,7 +352,7 @@ fn label(
     let number = numbers.number(numbered(kind));
     let load = matches!(kind, 24 | 25).then(|| numbers.load()).flatten();
     let world = numbers.world;
-    let text = label_text(world, hud.resource_estimate, load, number, kind);
+    let text = label_text(world, hud.display_estimate(), load, number, kind);
     let marked = !text.is_empty() && doubtful(world, hud.resource_estimate_marked, kind);
     let mark = if marked { "~" } else { "" };
     let ink = match number {
