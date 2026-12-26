@@ -1,7 +1,7 @@
 //! The player's moves between and within zones as the world keeps them:
 //! the transfer the server offered, its last placement in the same zone,
 //! and the pad crossings the client made itself. [`Transfers`] owns them.
-use crate::{LocalPadCrossing, SameZoneRelocation, ZoneOffer};
+use crate::{LocalPadCrossing, SameZoneRelocation, ZoneOffer, ZoneRejection};
 
 /// What the world keeps of the admission's transfers and placements.
 #[derive(Default)]
@@ -9,6 +9,8 @@ pub(super) struct Transfers {
     /// The transfer the server offered, until the next admission or its
     /// refusal.
     offer: Option<ZoneOffer>,
+    offer_revision: u64,
+    refused_crossing: Option<(u16, ZoneRejection)>,
     /// The server's last placement in the same zone, counted.
     relocation: Option<(u64, SameZoneRelocation)>,
     /// The last pad the client crossed by itself.
@@ -30,12 +32,30 @@ impl Transfers {
 
     /// The server offered a transfer.
     pub(super) fn offered(&mut self, offer: &ZoneOffer) {
+        self.offer_revision = self.offer_revision.saturating_add(1);
+        self.refused_crossing = None;
         self.offer = Some(offer.clone());
     }
 
-    /// The offered transfer is done with: refused, or its session ended.
+    /// Both the offer and its answer can arrive between two steps of a walk.
+    pub(super) fn refused(&mut self, reason: ZoneRejection) {
+        if let Some(offer) = self.offer.take()
+            && !offer.solicited
+            && !offer.to_bind
+        {
+            self.refused_crossing = Some((offer.zone_id, reason));
+        }
+    }
+
+    pub(super) fn refused_crossing(&self) -> Option<(u64, u16, ZoneRejection)> {
+        self.refused_crossing
+            .map(|(zone, reason)| (self.offer_revision, zone, reason))
+    }
+
+    /// The session ended.
     pub(super) fn withdraw_offer(&mut self) {
         self.offer = None;
+        self.refused_crossing = None;
     }
 
     /// The server's last placement in the same zone, with its count.

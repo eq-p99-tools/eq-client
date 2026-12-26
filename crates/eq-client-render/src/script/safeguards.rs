@@ -1,5 +1,5 @@
 //! Admission-bound script operations and continuing observations.
-use super::{ExpectedWorld, parse::AbortGuard};
+use super::{ExpectedWorld, PlaceDestination, parse::AbortGuard};
 use crate::online::OnlineState;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -9,6 +9,9 @@ pub(super) struct Crossing {
     pub(super) source: ExpectedWorld,
     /// The zone that must admit the player; None takes any.
     destination: Option<String>,
+    /// A journey can accept any arrival, but only a refusal of this leg.
+    requested: Option<u16>,
+    prior_refusal: Option<u64>,
     player: String,
     connection: u64,
     pub(super) deadline: Duration,
@@ -31,7 +34,7 @@ impl Crossing {
         online: &OnlineState,
         destination: Option<&str>,
         deadline: Duration,
-        waiting: bool,
+        exit: Option<PlaceDestination>,
     ) -> Result<Self, &'static str> {
         let player = online
             .world()
@@ -43,14 +46,23 @@ impl Crossing {
         if destination.is_some_and(|zone| source.zone.eq_ignore_ascii_case(zone)) {
             return Err("cross_zone needs a destination different from the source zone");
         }
+        let requested = match exit {
+            Some(PlaceDestination::ExitZone(zone)) => Some(zone),
+            _ => destination.and_then(eq_client_core::zones::number),
+        };
         Ok(Self {
             source,
             destination: destination.map(str::to_owned),
+            requested,
+            prior_refusal: online
+                .world()
+                .refused_crossing()
+                .map(|(revision, ..)| revision),
             player: player.name.clone(),
             connection: online.connection_revision,
             deadline,
-            waiting,
-            walks: !waiting,
+            waiting: exit.is_none(),
+            walks: exit.is_some(),
             departed: false,
         })
     }
@@ -81,9 +93,9 @@ impl Crossing {
                 .is_some_and(|id| id != self.source.admission_id)
     }
 
-    pub(super) fn stage(&self, online: &OnlineState) -> Result<Stage, &'static str> {
+    pub(super) fn stage(&self, online: &OnlineState) -> Result<Stage, String> {
         if online.connection_revision != self.connection || online.world().ended() {
-            return Err("cross_zone lost its original connection");
+            return Err("cross_zone lost its original connection".into());
         }
         if online.world().characters().is_some()
             || online.world().session_id().is_none()
@@ -97,14 +109,22 @@ impl Crossing {
                 .player()
                 .is_some_and(|player| !player.name.eq_ignore_ascii_case(&self.player))
         {
-            return Err("cross_zone lost its original character");
+            return Err("cross_zone lost its original character".into());
         }
         match online.script_world() {
             None => Ok(Stage::Transfer),
-            Some(world) if world == self.source && self.departed => {
-                Err("cross_zone returned to the source admission")
+            Some(world) if world == self.source => {
+                if let Some((revision, zone, reason)) = online.world().refused_crossing()
+                    && Some(revision) != self.prior_refusal
+                    && Some(zone) == self.requested
+                {
+                    return Err(format!("The server refused the zone crossing. {reason}"));
+                }
+                if self.departed {
+                    return Err("cross_zone returned to the source admission".into());
+                }
+                Ok(Stage::Source)
             }
-            Some(world) if world == self.source => Ok(Stage::Source),
             Some(world)
                 if world.admission_id != self.source.admission_id
                     && self
@@ -114,7 +134,7 @@ impl Crossing {
             {
                 Ok(Stage::Destination(world))
             }
-            Some(_) => Err("cross_zone arrived in an unexpected admission or zone"),
+            Some(_) => Err("cross_zone arrived in an unexpected admission or zone".into()),
         }
     }
 }

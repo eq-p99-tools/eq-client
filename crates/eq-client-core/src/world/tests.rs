@@ -1092,6 +1092,36 @@ fn transfer_refused(session_id: u64) -> WorldEvent {
 }
 
 #[test]
+fn a_refused_crossing_belongs_to_the_latest_client_line_offer_only() {
+    let mut world = admitted();
+    let WorldEvent::ZoneTransfer(mut offer) = transfer_offered() else {
+        unreachable!()
+    };
+    offer.solicited = false;
+    game(&mut world, transfer_refused(1));
+    assert_eq!(world.refused_crossing(), None);
+    for revision in 1..=2 {
+        game(&mut world, WorldEvent::ZoneTransfer(offer.clone()));
+        assert_eq!(world.refused_crossing(), None);
+        assert!(game(&mut world, transfer_refused(99)).ignored());
+        assert_eq!(world.refused_crossing(), None);
+        game(&mut world, transfer_refused(1));
+        assert_eq!(
+            world.refused_crossing(),
+            Some((revision, 2, ZoneRejection::Cancelled))
+        );
+    }
+    game(&mut world, transfer_offered());
+    assert_eq!(world.refused_crossing(), None);
+    game(&mut world, transfer_refused(1));
+    assert_eq!(world.refused_crossing(), None);
+    offer.to_bind = true;
+    game(&mut world, WorldEvent::ZoneTransfer(offer));
+    game(&mut world, transfer_refused(1));
+    assert_eq!(world.refused_crossing(), None);
+}
+
+#[test]
 fn a_transfer_holds_the_player_and_a_refusal_lets_them_go() {
     let mut world = admitted();
     game(

@@ -1031,7 +1031,7 @@ impl Script {
             return Err(reason.to_owned());
         }
         if let Some(crossing) = &self.crossing {
-            return crossing.stage(online).map(Some).map_err(str::to_owned);
+            return crossing.stage(online).map(Some);
         }
         // A walk into a zone line is meant to leave that world, and a run that
         // ends with one has no more use for it.

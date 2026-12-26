@@ -254,3 +254,132 @@ fn a_crossing_whose_line_only_moves_within_the_zone_is_left_out() {
         assert!(end.contains(said), "{end}");
     }
 }
+
+fn at_the_zone_line(source: &str) -> App {
+    let mut app = journey(source, [8.0, 12.0]);
+    until(&mut app, |app| crossing(app).is_some());
+    stand_at(&mut app, 10.0, 0.0);
+    until(&mut app, |app| {
+        app.world().resource::<Script>().exit_since.is_some()
+    });
+    app
+}
+
+fn refuse_transfer(session_id: u64) -> WorldEvent {
+    WorldEvent::ZoningAnswer(Admitted {
+        session_id,
+        event: ZoningAnswer::TransferRejected {
+            reason: eq_client_core::ZoneRejection::Server(-6),
+        },
+    })
+}
+
+fn run_frame(app: &mut App) {
+    let ms = app.world().resource::<Time<Real>>().elapsed().as_millis();
+    frame_at(app, u64::try_from(ms).unwrap() + 1);
+}
+
+fn line_offer(zone: &str) -> WorldEvent {
+    WorldEvent::ZoneTransfer(eq_client_core::ZoneOffer {
+        zone_id: number(zone),
+        instance_id: 0,
+        position: eq_client_core::WorldPosition::default(),
+        reason: 0,
+        to_bind: false,
+        solicited: false,
+    })
+}
+
+fn refused_at_the_line(source: &str, split: bool) {
+    check_refused(at_the_zone_line(source), split);
+}
+
+fn check_refused(mut app: App, split: bool) {
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [line_offer("gfaydark")],
+    );
+    if split {
+        run_frame(&mut app);
+    }
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    assert!(online.world().pending_transfer().is_some());
+    testing::news(&mut online, [refuse_transfer(99)]);
+    assert!(online.world().pending_transfer().is_some());
+    testing::news(&mut online, [refuse_transfer(1)]);
+    assert!(online.world().pending_transfer().is_none());
+    assert!(online.world().connected());
+    run_frame(&mut app);
+    let status = app
+        .world()
+        .get_resource::<Script>()
+        .map_or_else(|| app.world().resource::<RunStatus>(), Script::status);
+    let events = status.events();
+    assert_eq!(status.phase(), Phase::Failed, "{events:?}");
+    let last = &events.back().unwrap().message;
+    assert!(last.contains("server refused"), "{last}");
+    assert!(last.contains("unavailable expansion"), "{last}");
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.message.contains("Looking for another way"))
+    );
+}
+
+fn waiting_for_a_named_zone() -> App {
+    let mut app = journey("cross_zone(\"gfaydark\", 60000)\n", [8.0, 12.0]);
+    until(&mut app, |app| {
+        app.world()
+            .resource::<Script>()
+            .crossing
+            .as_ref()
+            .is_some_and(|crossing| crossing.waiting)
+    });
+    app
+}
+
+#[test]
+fn waiting_for_a_named_zone_reports_a_refusal_in_the_same_frame_as_the_offer() {
+    check_refused(waiting_for_a_named_zone(), false);
+}
+
+#[test]
+fn waiting_for_a_named_zone_reports_a_refusal_after_the_offer() {
+    check_refused(waiting_for_a_named_zone(), true);
+}
+
+#[test]
+fn a_refused_crossing_stops_with_the_servers_answer() {
+    for split in [true, false] {
+        refused_at_the_line("cross_zone(\"gfaydark\", 3, 2, 600000)\n", split);
+    }
+}
+
+#[test]
+fn a_trip_stops_on_a_refusal_instead_of_looking_for_another_route() {
+    for split in [false, true] {
+        refused_at_the_line("travel_to(\"butcher\", 600000)\n", split);
+    }
+}
+
+#[test]
+fn an_old_refusal_or_one_for_another_line_does_not_stop_a_new_crossing() {
+    let mut app = journey("cross_zone(\"gfaydark\", 3, 2, 600000)\n", [8.0, 12.0]);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [line_offer("gfaydark"), refuse_transfer(1)],
+    );
+    until(&mut app, |app| crossing(app).is_some());
+    run_frame(&mut app);
+    assert!(crossing(&app).is_some());
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [line_offer("butcher"), refuse_transfer(1)],
+    );
+    run_frame(&mut app);
+    assert!(crossing(&app).is_some());
+    assert_eq!(
+        app.world().resource::<Script>().status().phase(),
+        Phase::Running
+    );
+}

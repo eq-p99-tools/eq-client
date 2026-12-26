@@ -600,6 +600,13 @@ impl ClientWorld {
         self.transfers.offer()
     }
 
+    /// If the latest transfer was a refused zone line crossing, its offer
+    /// number in this admission, destination zone and server answer.
+    #[must_use]
+    pub fn refused_crossing(&self) -> Option<(u64, u16, crate::ZoneRejection)> {
+        self.transfers.refused_crossing()
+    }
+
     /// The admitted player.
     #[must_use]
     pub const fn player(&self) -> Option<&PlayerState> {
