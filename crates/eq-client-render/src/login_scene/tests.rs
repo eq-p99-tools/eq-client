@@ -701,6 +701,24 @@ fn until(app: &mut App, what: &str, done: impl Fn(&LoginScene) -> bool) {
     panic!("never {what}");
 }
 
+#[test]
+fn a_failed_login_read_finishes_while_other_scenes_are_still_waiting() {
+    let mut app = login();
+    let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+    let mut held = Vec::new();
+    // Keep one unanswered read per worker, just as concurrent slow login
+    // tests do. An unrelated answer must still reach the login screen.
+    for _ in 0..pool.thread_num() {
+        let sender = reading(&mut app);
+        let mut scene = app.world_mut().resource_mut::<LoginScene>();
+        held.push((sender, std::mem::take(&mut scene.loading), scene.job));
+    }
+    LoginScene::fail_read_for_tests(&mut app);
+    for (_, reading, job) in &held {
+        assert!(reading.pending(Some(*job)));
+    }
+}
+
 /// The scene on screen.
 fn shown() -> App {
     let mut app = login();
