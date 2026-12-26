@@ -88,6 +88,59 @@ fn the_body_falls_clear_of_the_hunter_without_moving_its_root() {
     }
 }
 
+#[test]
+fn a_swinging_leg_cannot_tug_the_falling_body_back_and_forth() {
+    let asset = CharacterAsset::testing_animations(&["D05"]);
+    let joints = |t| asset.joints("D05", t, false);
+    // A limb swings through the line to the hunter, then back out again.
+    let axis = joints(0.5)[1].transform_vector3(Vec3::NEG_X).normalize();
+    let reach = |t| asset.extent(&joints(t), axis).unwrap().1;
+    let peak = reach(0.5);
+    let ends = reach(0.0).max(reach(1.0));
+    assert!(peak > ends + 0.1, "{peak} {ends}");
+    let gap = (peak + ends) * 0.5;
+    let mut fight = Fight::new(asset);
+    let fell = std::time::Instant::now();
+    let mut actor = fight.app.world_mut().entity_mut(fight.root);
+    actor.insert((
+        Transform::IDENTITY,
+        Corpse {
+            fell: Some(fell),
+            ..default()
+        },
+    ));
+    let turn = Quat::from_rotation_y(eq_client_core::model_yaw());
+    actor.get_mut::<Acting>().unwrap().fall_limit = Some(turn * axis * gap);
+
+    let mut previous = 0.0;
+    for frame in 0_u16..=24 {
+        let now = fell + Duration::from_millis(u64::from(frame) * 50);
+        fight
+            .app
+            .insert_resource(eq_client_state::real_clock::TestNow(now));
+        fight.frames(1, false);
+        let character = fight.character();
+        let world = fight.app.world();
+        let drawn: Vec<_> = character
+            .joints
+            .iter()
+            .map(|&bone| world.get::<Transform>(bone).unwrap().to_matrix())
+            .collect();
+        let shift = -drawn[0].w_axis.truncate().dot(axis);
+        let farthest = character.asset.extent(&drawn, axis).unwrap().1;
+        assert!(
+            farthest <= gap + 0.001,
+            "frame {frame}: {farthest} past {gap}"
+        );
+        assert!(
+            shift + 0.001 >= previous,
+            "frame {frame}: {previous} back to {shift}"
+        );
+        previous = shift;
+    }
+    assert!((previous - (peak - gap)).abs() < 0.001);
+}
+
 const ARM: usize = 1;
 const LEG: usize = 2;
 
