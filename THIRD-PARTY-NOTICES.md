@@ -14,8 +14,8 @@ Their corresponding source is available from the published upstream revision.
 ## libeq_eqg EQG reader
 
 The asset loader includes the `libeq_eqg` crate by David Henry, from
-[djhenry/libeq](https://github.com/djhenry/libeq/tree/686b74a1a82e8f4f207958ebbe8c06579046ce04/crates/libeq_eqg)
-at commit `686b74a1a82e8f4f207958ebbe8c06579046ce04`, under the MIT License that
+[eq-p99-tools/libeq](https://github.com/eq-p99-tools/libeq/tree/f27d6de1caee5d3a53d35259f084d153f3257e03/crates/libeq_eqg)
+at commit `f27d6de1caee5d3a53d35259f084d153f3257e03`, under the MIT License that
 repository carries:
 
 ```text

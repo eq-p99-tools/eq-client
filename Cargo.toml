@@ -65,8 +65,8 @@ eq-client-state = { path = "crates/eq-client-state" }
 eq-client-world = { path = "crates/eq-client-world" }
 anyhow = "1"
 blake3 = "1"
-eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "0707b9ce1911dc31cee5cb1da22ef8eb620abaa5" }
-eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "0707b9ce1911dc31cee5cb1da22ef8eb620abaa5" }
+eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "6ab392cf36e09696d8b12d21e99be3eb3ab326a2" }
+eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "6ab392cf36e09696d8b12d21e99be3eb3ab326a2" }
 flate2 = "1"
 fs2 = "0.4.3"
 glam = "0.33"
@@ -74,9 +74,9 @@ texpresso = "2.0.2"
 parry3d = "0.30.2"
 rerecast = { version = "=1.0.0", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "dds", "ico", "jpeg", "png", "tga"] }
-libeq = { git = "https://github.com/eq-p99-tools/libeq", rev = "631c566cbf8a7711ad0c0bf55d78b081b9a54893" }
-# David Henry's MIT EQG reader, from his libeq fork; the crate alone, at a merged commit.
-libeq_eqg = { git = "https://github.com/djhenry/libeq", rev = "686b74a1a82e8f4f207958ebbe8c06579046ce04" }
+libeq = { git = "https://github.com/eq-p99-tools/libeq", rev = "f27d6de1caee5d3a53d35259f084d153f3257e03" }
+# Keep David Henry's MIT EQG reader at the same revision as the other asset readers.
+libeq_eqg = { git = "https://github.com/eq-p99-tools/libeq", rev = "f27d6de1caee5d3a53d35259f084d153f3257e03" }
 roxmltree = "0.21.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 rodio = { version = "0.22", default-features = false, features = ["hound", "playback"] }
