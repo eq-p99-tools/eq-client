@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    If you switch networks on Windows, your next P99 world login now
+    checks the current connection instead of reusing the old addresses.
