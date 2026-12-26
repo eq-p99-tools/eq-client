@@ -814,21 +814,7 @@ pub(crate) fn run(
             start(live, &wanting.settings, &scene, hunter);
         }
         Phase::Lake | Phase::Picture => (),
-        Phase::Loading => match live.poll_load() {
-            None => (),
-            Some(Ok(loaded)) => {
-                info!(
-                    zone = loaded.zone,
-                    creature = CREATURES[loaded.cast.creature].name,
-                    "Login scene"
-                );
-                let stage = raise(&mut commands, loaded, &mut online, &mut scene);
-                live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
-            }
-            Some(Err(why)) => {
-                live.give_up(&why);
-            }
-        },
+        Phase::Loading => finish_read(live, &mut commands, &mut online, &mut scene),
         Phase::Dressing(dressing, stage) => {
             let dressed = readiness
                 .dressed
@@ -869,6 +855,30 @@ pub(crate) fn run(
             {
                 leave(&mut commands, &front, &mut online, &mut scene);
             }
+        }
+    }
+}
+
+/// Install a finished read under the painting, or settle on the lake on failure.
+fn finish_read(
+    live: &mut LoginScene,
+    commands: &mut Commands,
+    online: &mut OnlineState,
+    scene: &mut Scene,
+) {
+    match live.poll_load() {
+        None => (),
+        Some(Ok(loaded)) => {
+            info!(
+                zone = loaded.zone,
+                creature = CREATURES[loaded.cast.creature].name,
+                "Login scene"
+            );
+            let stage = raise(commands, loaded, online, scene);
+            live.phase = Phase::Dressing(Dressing::default(), Box::new(stage));
+        }
+        Some(Err(why)) => {
+            live.give_up(&why);
         }
     }
 }
