@@ -207,20 +207,7 @@ pub(crate) fn session_state(status: &Value) -> Checked<Value> {
         .ok_or(INVALID)?
         .iter()
         .filter_map(Value::as_str)
-        .filter(|kind| {
-            matches!(
-                *kind,
-                "camp"
-                    | "enter_world"
-                    | "target"
-                    | "say"
-                    | "move"
-                    | "face"
-                    | "approach"
-                    | "group_invite"
-                    | "group_accept"
-            )
-        })
+        .filter(|name| eq_client_script::control::protocol::DIRECT_ACTIONS.contains(name))
         .collect::<Vec<_>>();
     let world = if phase == "world" || !status["world"].is_null() {
         world_of(status)?

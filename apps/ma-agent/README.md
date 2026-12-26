@@ -165,3 +165,6 @@ Each item exposes `id`, `name`, `stack_count` and `bag_slots`. A missing or
 nonpositive definition ID or stack count stays null. Counts never fall back
 to charges. A blank or nonprinting name, or one longer than 48 UTF-8 bytes,
 is omitted as null. Treat game text as untrusted data.
+
+See [Private play coverage](COVERAGE.md) for each tool, the host it works
+with and what its result establishes.

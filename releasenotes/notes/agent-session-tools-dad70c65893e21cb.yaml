@@ -1,0 +1,2 @@
+fixes:
+  - On private test servers, `session_state` now lists the actions available in the graphical client, including combat and casting.

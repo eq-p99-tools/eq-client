@@ -7,6 +7,24 @@ use crate::ExpectedWorld;
 
 /// The protocol version every request and status names.
 pub const VERSION: u64 = 1;
+
+/// Gameplay actions understood by this bridge. The graphical host supports this set.
+/// A host may offer fewer. Dispatch still checks each action against the live state.
+pub const DIRECT_ACTIONS: &[&str] = &[
+    "camp",
+    "enter_world",
+    "target",
+    "say",
+    "move",
+    "face",
+    "approach",
+    "group_invite",
+    "group_accept",
+    "attack_on",
+    "attack_off",
+    "cast",
+    "interrupt",
+];
 /// The largest request file taken.
 pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
 /// The longest diagnostic a status carries.
