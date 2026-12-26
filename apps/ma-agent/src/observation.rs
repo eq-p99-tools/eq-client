@@ -164,3 +164,122 @@ fn text(value: &Value) -> Checked<&str> {
 
 #[cfg(test)]
 mod tests;
+
+/// Build a public lifecycle view without exposing the login form or diagnostics.
+pub(crate) fn session_state(status: &Value) -> Checked<Value> {
+    let session = &status["session"];
+    if session["version"] != 1 {
+        return Err(UNAVAILABLE);
+    }
+    let host = session["host"]
+        .as_str()
+        .filter(|host| matches!(*host, "graphical" | "headless"))
+        .ok_or(INVALID)?;
+    let phase = session["phase"]
+        .as_str()
+        .filter(|phase| {
+            matches!(
+                *phase,
+                "login"
+                    | "servers"
+                    | "characters"
+                    | "entering"
+                    | "world"
+                    | "camping"
+                    | "disconnected"
+                    | "unavailable"
+            )
+        })
+        .ok_or(INVALID)?;
+    let connection = session["connection_revision"].as_u64().ok_or(INVALID)?;
+    let capabilities = session["capabilities"]
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|kind| {
+            matches!(
+                *kind,
+                "camp"
+                    | "enter_world"
+                    | "target"
+                    | "say"
+                    | "move"
+                    | "face"
+                    | "approach"
+                    | "group_invite"
+                    | "group_accept"
+            )
+        })
+        .collect::<Vec<_>>();
+    let world = if phase == "world" || !status["world"].is_null() {
+        world_of(status)?
+    } else {
+        Value::Null
+    };
+    if !status["agent"].is_null() && status["agent"]["connection_revision"] != connection {
+        return Err(INVALID);
+    }
+    let selection = if session["selection"].is_null() {
+        Value::Null
+    } else {
+        if host != "graphical"
+            || phase != "characters"
+            || !world.is_null()
+            || !status["admission_id"].is_null()
+        {
+            return Err(INVALID);
+        }
+        choices(&session["selection"])?
+    };
+    let camp = &session["camp"];
+    let evidence = if camp.is_null() {
+        Value::Null
+    } else {
+        let destination = camp["destination"]
+            .as_str()
+            .filter(|v| matches!(*v, "character_select" | "desktop"))
+            .ok_or(INVALID)?;
+        let evidence = camp["evidence"]
+            .as_str()
+            .filter(|v| {
+                matches!(
+                    *v,
+                    "logout_reply" | "local_deadline_without_reply" | "server_closed_without_reply"
+                )
+            })
+            .ok_or(INVALID)?;
+        json!({"admission_id":id(&camp["admission_id"])?,"destination":destination,"evidence":evidence})
+    };
+    Ok(
+        json!({"host":host,"phase":phase,"connection_revision":connection,"revision":id(&status["revision"])?,
+        "world":world,"selection":selection,"camp":evidence,"capabilities":capabilities}),
+    )
+}
+
+fn choices(list: &Value) -> Checked<Value> {
+    let mut entries: Vec<Value> = Vec::new();
+    for entry in list["choices"]
+        .as_array()
+        .filter(|choices| choices.len() <= 16)
+        .ok_or(INVALID)?
+    {
+        let slot = entry["slot"]
+            .as_u64()
+            .filter(|n| *n <= 255)
+            .ok_or(INVALID)?;
+        let name = group_name(&entry["name"])?;
+        if name.len() > 63
+            || entries.iter().any(|e| {
+                e["slot"] == slot
+                    || e["name"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+        {
+            return Err(INVALID);
+        }
+        entries.push(json!({"slot":slot,"name":name}));
+    }
+    Ok(json!({"id":list["id"].as_u64().ok_or(INVALID)?,"choices":entries}))
+}

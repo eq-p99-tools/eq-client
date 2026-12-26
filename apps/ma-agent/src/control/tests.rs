@@ -61,7 +61,7 @@ impl Client {
         }
         self.status["last_processed_id"] = json!(id);
         let (run, outcome, code) = match request["op"].as_str().unwrap() {
-            "act" => {
+            "act" | "enter_world" => {
                 let run = id + 20;
                 self.status["run"] = json!({
                     "id": run, "origin": "agent", "phase": "running",
@@ -712,4 +712,155 @@ fn a_target_does_not_forward_malformed_or_unbounded_diagnostics() {
         bridge.client.publish();
         assert!(bridge.operation().get("reason").is_none());
     }
+}
+
+fn selection_bridge() -> Bridge {
+    let mut bridge = Bridge::new();
+    let status = &mut bridge.client.status;
+    for field in ["agent", "world", "admission_id"] {
+        status[field] = Value::Null;
+    }
+    status["session"] = json!({
+        "version":1,"host":"graphical","phase":"characters","connection_revision":2,
+        "capabilities":["enter_world","camp"],"camp":null,
+        "selection":{"id":42,"choices":[{"slot":3,"name":"Test","extra":"PRIVATE"}]},
+        "diagnostics":"PRIVATE"
+    });
+    bridge.client.publish();
+    bridge
+}
+
+#[test]
+fn entering_requires_a_listed_slot_and_fresh_unchanged_selection() {
+    let args = json!({"slot":3});
+    let mut bridge = selection_bridge();
+    bridge.refused("enter_world", &args, "session_state_first");
+    let state = bridge.call("session_state", &json!({})).unwrap();
+    assert_eq!(state["selection"]["choices"][0]["name"], "Test");
+    bridge.refused("move", &json!({}), "observe_first");
+    bridge.refused("enter_world", &json!({"slot":1}), "selection_changed");
+    assert!(!bridge.client.inbox().exists());
+    bridge.call("session_state", &json!({})).unwrap();
+    let receipt = bridge.call("enter_world", &args).unwrap();
+    assert_eq!(receipt["receipt"], "accepted");
+    assert_eq!(
+        bridge.client.request(),
+        json!({
+            "version":1,"instance":"test","id":9,"op":"enter_world",
+            "observed_revision":11,"selection_id":42,"slot":3
+        })
+    );
+    assert_eq!(bridge.operation()["phase"], "running");
+    bridge.refused("enter_world", &args, "session_state_first");
+
+    for path in [
+        "/connection_revision",
+        "/selection/id",
+        "/selection/choices/0/name",
+    ] {
+        let mut bridge = selection_bridge();
+        bridge.call("session_state", &json!({})).unwrap();
+        let result = bridge.poll("enter_world", &args, |client| {
+            *client.status["session"].pointer_mut(path).unwrap() = if path.ends_with("name") {
+                json!("Other")
+            } else {
+                json!(55)
+            };
+            true
+        });
+        assert_eq!(result.unwrap_err(), "selection_changed");
+        assert!(!bridge.client.inbox().exists());
+    }
+}
+
+#[test]
+fn both_hosts_camp_only_from_an_observed_admission_and_report_separate_evidence() {
+    for host in ["graphical", "headless"] {
+        let mut bridge = Bridge::new();
+        bridge.refused("session_state", &json!({}), "agent_unavailable");
+        bridge.client.status["session"] = json!({"version":1,"phase":"world","host":host,
+            "capabilities":["camp"],"connection_revision":2,"selection":null,"camp":null});
+        bridge.client.publish();
+        bridge.call("session_state", &json!({})).unwrap();
+        bridge.call("camp", &json!({})).unwrap();
+        assert_eq!(
+            bridge.client.request(),
+            json!({"version":1,"instance":"test","id":9,"op":"act",
+            "observed_revision":10,"action":{"kind":"camp"},"expected_world":{"admission_id":23,"zone":"example"}})
+        );
+        bridge.client.status["session"]["phase"] = json!("camping");
+        bridge.client.publish();
+        bridge.call("session_state", &json!({})).unwrap();
+        bridge.refused("camp", &json!({}), "character_unavailable");
+        for evidence in [
+            "local_deadline_without_reply",
+            "server_closed_without_reply",
+            "logout_reply",
+        ] {
+            let status = &mut bridge.client.status;
+            status["session"]["phase"] = json!("disconnected");
+            status["session"]["camp"] = json!({"evidence":evidence,"destination":"character_select","admission_id":23,"debug":"PRIVATE"});
+            status["world"] = Value::Null;
+            status["admission_id"] = Value::Null;
+            bridge.client.publish();
+            let view = bridge.call("session_state", &json!({})).unwrap();
+            assert_eq!(view["camp"]["evidence"], evidence);
+            assert_eq!(view["camp"]["admission_id"], 23);
+        }
+    }
+}
+
+#[test]
+fn a_bound_headless_camp_can_report_its_final_receipt_after_exit_but_never_act() {
+    let mut bridge = Bridge::new();
+    bridge.client.status["session"] = json!({"version":1,"host":"headless","phase":"world","connection_revision":2,"capabilities":["camp"]});
+    bridge.client.publish();
+    bridge.call("session_state", &json!({})).unwrap();
+    let result=bridge.poll("camp",&json!({}),|client|{
+        if client.inbox().exists(){
+            client.respond();
+            client.status["client_state"] = json!("closed");
+            client.status["control_health"] = json!("closed");
+            client.status["session"]["phase"]=json!("disconnected");
+            client.status["session"]["camp"]=json!({"destination":"character_select","admission_id":23,"evidence":"logout_reply"});
+            client.status["run"]["phase"]=json!("completed");
+            client.status["world"]=Value::Null;
+            client.status["admission_id"]=Value::Null;
+        }
+        true
+    });
+    assert_eq!(result.unwrap()["receipt"], "accepted");
+    assert_eq!(bridge.operation()["phase"], "completed");
+    assert_eq!(
+        bridge.call("session_state", &json!({})).unwrap()["camp"]["evidence"],
+        "logout_reply"
+    );
+    bridge.refused("camp", &json!({}), "client_unavailable");
+    bridge.refused("observe", &json!({}), "client_unavailable");
+    assert_eq!(bridge.client.request()["id"], 9);
+    assert!(Control::attach(bridge.client.root.path()).is_err());
+    bridge.client.status["instance"] = json!("replacement");
+    bridge.client.publish();
+    bridge.refused("session_state", &json!({}), "instance_changed");
+}
+
+#[test]
+fn unsupported_or_ambiguous_entry_cannot_create_an_inbox() {
+    let mut bridge = selection_bridge();
+    bridge.client.status["session"]["capabilities"] = json!([]);
+    bridge.client.publish();
+    bridge.call("session_state", &json!({})).unwrap();
+    bridge.refused("enter_world", &json!({"slot":3}), "unsupported_action");
+    for suspect in [
+        json!({"slot":3,"name":"Another"}),
+        json!({"slot":4,"name":"TEST"}),
+        json!({"slot":4,"name":"line\nbreak"}),
+    ] {
+        bridge.client.status["session"]["selection"]["choices"] =
+            json!([{"slot":3,"name":"Test"},suspect]);
+        bridge.client.publish();
+        bridge.refused("session_state", &json!({}), "invalid_status");
+        bridge.refused("enter_world", &json!({"slot":3}), "session_state_first");
+    }
+    assert!(!bridge.client.inbox().exists());
 }

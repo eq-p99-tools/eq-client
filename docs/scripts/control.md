@@ -33,9 +33,29 @@ For one action at a time, set `EQ_AGENT_CONTROL=1` and start a local EQEmu
 or TAKP test session with `--local-test --script-control NEW_DIRECTORY`.
 Log in normally. The [Rust MCP bridge](../../apps/ma-agent/README.md) lets an
 agent observe, move, face, target, approach, invite a player, accept a group
-invitation, check progress and stop its run.
+invitation, select a character, camp, check progress and stop its run.
 It runs locally over stdio. Use a trusted host and protect this directory
 as you would any script inbox. Direct control is off by default.
+
+The optional `session` object in `status.json` has version 1, a `host`,
+a `phase`, a `connection_revision` and a `capabilities` list. A graphical
+client can report `login`, `servers`, `characters`, `entering`, `world`,
+`camping`, `disconnected` or `unavailable`. Login details stay private.
+At character select, copy the current `selection.id` and a listed
+`selection.choices[].slot`. The client checks the same list again before
+asking to enter. There is no name or script field.
+
+```json
+{
+  "version": 1, "instance": "1234-5678", "id": 1, "op": "enter_world",
+  "selection_id": 12, "slot": 3, "observed_revision": 18
+}
+```
+
+To camp, send `{"kind":"camp"}` as the action in an ordinary world-scoped
+request. The last `session.camp` records an admission ID, destination and
+evidence. Only `logout_reply` confirms a server reply. Check the ID before
+using that history and read the current phase separately.
 
 To implement another controller, read `status.json` after entering the world.
 When available, `agent` contains a version, connection revision, player
