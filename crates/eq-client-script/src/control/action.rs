@@ -246,6 +246,30 @@ mod tests {
     }
 
     #[test]
+    fn entry_accepts_only_a_list_revision_and_server_slot() {
+        let valid = json!({"version":1,"instance":"test","id":8,"op":"enter_world",
+            "observed_revision":14,"selection_id":2,"slot":0});
+        let Operation::EnterWorld(entry) = decode(&valid).unwrap().operation else {
+            panic!("missing entry")
+        };
+        assert_eq!(
+            entry.program("Name".into()).into_steps().unwrap(),
+            [Step::Select("Name".into())]
+        );
+        for (field, value) in [
+            ("observed_revision", json!(0)),
+            ("selection_id", Value::Null),
+            ("slot", json!(256)),
+            ("source", json!("quit()")),
+            ("expected_world", json!({"zone":"test","admission_id":7})),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(decode(&invalid).is_err());
+        }
+    }
+
+    #[test]
     fn camp_requires_the_observed_world_and_cannot_choose_an_exit_destination() {
         assert!(check(json!({"kind":"camp"}), Step::Slash("/camp".into())).is_camp());
         for key in ["expected_world", "observed_revision"] {

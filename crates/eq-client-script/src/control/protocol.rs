@@ -34,6 +34,8 @@ pub enum Operation {
     Start(String),
     /// Run one typed action in the expected world.
     Act(Action),
+    /// Choose one advertised slot on the observed character screen.
+    EnterWorld(EnterWorld),
     /// Stop the run this request started.
     Stop(u64),
     /// Only publish status.
@@ -46,6 +48,41 @@ pub enum Operation {
     RunbookExport(u64),
 }
 
+/// One choice from a live, pre-admission character list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnterWorld {
+    /// Status revision that advertised the list.
+    pub observed_revision: u64,
+    /// Server selection number within that connection.
+    pub selection_id: u64,
+    /// Server slot, not a display index.
+    pub slot: u8,
+}
+
+impl EnterWorld {
+    fn parse(value: &Value) -> Result<Self, &'static str> {
+        Ok(Self {
+            observed_revision: value["observed_revision"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("Enter world requires a positive observed_revision")?,
+            selection_id: value["selection_id"]
+                .as_u64()
+                .ok_or("Enter world requires selection_id")?,
+            slot: value["slot"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or("Enter world requires a slot")?,
+        })
+    }
+
+    /// Build one step with the name resolved locally from the observed slot.
+    #[must_use]
+    pub fn program(self, listed_name: String) -> crate::Program {
+        crate::Program::single(crate::Step::Select(listed_name))
+    }
+}
+
 impl Operation {
     fn fields(&self) -> &'static [&'static str] {
         match self {
@@ -56,6 +93,7 @@ impl Operation {
                 "expected_world",
                 "require_empty_cursor",
             ],
+            Self::EnterWorld(_) => &["observed_revision", "selection_id", "slot"],
             Self::Stop(_) => &["run_id"],
             Self::Status => &[],
             Self::RunbookStart(_) => &["runbook"],
@@ -112,6 +150,7 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
                 .as_ref()
                 .ok_or("Act requires expected_world")?,
         )?),
+        Some("enter_world") => Operation::EnterWorld(EnterWorld::parse(&value)?),
         Some("stop") => Operation::Stop(
             object
                 .get("run_id")
@@ -139,7 +178,7 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
         ),
         _ => {
             return Err(
-                "Operation must be start, act, stop, status, runbook_start, runbook_result or runbook_export",
+                "Operation must be start, act, enter_world, stop, status, runbook_start, runbook_result or runbook_export",
             );
         }
     };
