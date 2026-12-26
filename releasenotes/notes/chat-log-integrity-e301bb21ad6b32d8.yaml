@@ -1,0 +1,3 @@
+fixes:
+  - "The text and JSON chat logs now keep messages that scroll out of a busy chat window. If another tool locks a log, the client retries up to 64 KiB of messages in order even when chat goes quiet."
+  - "Line breaks inside a message no longer start extra records in the text chat log."

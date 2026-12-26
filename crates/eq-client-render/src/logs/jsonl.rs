@@ -82,6 +82,10 @@ impl Log {
         self.pending.insert(id, fields);
     }
 
+    pub(super) fn retry(&mut self, now: std::time::Instant) {
+        self.output.retry(now);
+    }
+
     pub(super) fn batch(&mut self) -> Batch<'_> {
         Batch {
             pending: std::mem::take(&mut self.pending),
@@ -155,9 +159,9 @@ impl Batch<'_> {
         self.text.push('\n');
     }
 
-    pub(super) fn append(self, directory: &Path, name: &str) {
+    pub(super) fn append(self, directory: &Path, name: &str, at: std::time::Instant) {
         let name = Path::new(name).with_extension("jsonl");
-        self.log.output.append(directory, name, &self.text);
+        self.log.output.append(directory, name, &self.text, at);
     }
 }
 
