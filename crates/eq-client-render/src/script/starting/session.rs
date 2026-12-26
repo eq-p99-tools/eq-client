@@ -94,6 +94,13 @@ pub(super) fn started(frame: Frame<'_, '_, '_>, step: &Step) -> bool {
             }
             return false;
         }
+        // Never inject Enter for a direct choice. The input owner checks
+        // this same list again after this frame's network receive.
+        Step::Select(_) if script.direct.is_some() => {
+            if let Some(guard) = &mut script.direct {
+                guard.request_entry();
+            }
+        }
         Step::Select(name) => {
             if online.deletion.blocked() {
                 script.stop(
