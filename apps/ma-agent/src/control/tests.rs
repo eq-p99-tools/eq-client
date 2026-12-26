@@ -713,3 +713,22 @@ fn a_target_does_not_forward_malformed_or_unbounded_diagnostics() {
         assert!(bridge.operation().get("reason").is_none());
     }
 }
+
+#[test]
+fn a_player_click_between_observation_and_dispatch_prevents_a_new_run() {
+    for (revision, active) in [(1, false), (0, true)] {
+        let mut bridge = Bridge::new();
+        bridge.client.status["agent"]["player_input_revision"] = json!(0);
+        bridge.client.status["agent"]["player_active"] = json!(false);
+        bridge.client.publish();
+        bridge.observe();
+        let result = bridge.poll("move", &movement(), |client| {
+            client.status["agent"]["player_input_revision"] = json!(revision);
+            client.status["agent"]["player_active"] = json!(active);
+            client.respond();
+            true
+        });
+        assert_eq!(result.unwrap_err(), "player_takeover");
+        assert!(!bridge.client.inbox().exists());
+    }
+}
