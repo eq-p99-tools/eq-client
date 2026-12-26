@@ -341,6 +341,7 @@ impl LoginScene {
         matches!(self.phase, Phase::Dressing(..)) || (self.shown() && self.reveal.elapsed < 4.0)
     }
 
+    /// Whether the centred art has completed its minimum display time.
     pub(crate) fn held(&self, now: Duration) -> bool {
         self.visible_since
             .is_some_and(|start| now.saturating_sub(start) >= MINIMUM_COVER)
@@ -349,7 +350,7 @@ impl LoginScene {
     /// The first cover frame starts the timeout. Keep counting while
     /// the lake is behind the list, even if the scene is still loading.
     fn covered(&mut self, readiness: &Readiness, clock: &Time<Real>) -> Option<Duration> {
-        let Ok((_, painting)) = readiness.cover.single() else {
+        let Ok((place, painting)) = readiness.cover.single() else {
             self.covered_since = None;
             self.visible_since = None;
             return None;
@@ -357,12 +358,19 @@ impl LoginScene {
         let now = clock.elapsed();
         // The render thread can finish after this update sampled its
         // clock. Never charge that earlier time to the painting.
-        if readiness.programs.is_none()
-            || painting.ready(clock.last_update().unwrap_or_else(|| clock.startup()))
+        let elapsed = now.saturating_sub(*self.covered_since.get_or_insert(now));
+        if *place == OpeningCover::Centre
+            && self.visible_since.is_none()
+            && (readiness.programs.is_none()
+                || painting.ready(clock.last_update().unwrap_or_else(|| clock.startup())))
         {
-            self.visible_since.get_or_insert(now);
+            info!(
+                ?elapsed,
+                "Login painting ready, starting the centred second"
+            );
+            self.visible_since = Some(now);
         }
-        Some(now.saturating_sub(*self.covered_since.get_or_insert(now)))
+        Some(elapsed)
     }
 
     /// Only a matching job can still deliver a scene. Bevy's task propagates

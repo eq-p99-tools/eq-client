@@ -260,6 +260,13 @@ impl Drawn {
             }
             return;
         };
+        // Once the live scene is fading in, finish that transition over
+        // whichever screen is current. Starting a slide now would put an
+        // opaque copy of the painting over the partially revealed scene.
+        let place = previous
+            .as_ref()
+            .filter(|_| scene.fade_elapsed() > 0.0)
+            .map_or(place, |old| old.layout.place);
         // Only a transition from the opening to the still lake moves the
         // logo. A visit that begins on the lake starts in the corner.
         let moving = previous.as_ref().and_then(|old| {
