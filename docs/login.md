@@ -54,10 +54,14 @@ Spaces count, and the password stays masked. Press **Enter** to connect.
 Shortcuts such as **Ctrl+B** no longer type letters into either box.
 **Shift** and **AltGr** still work for typing.
 
-The **Marginal Advantage** painting stays on the idle login screen for at least
-one second before fading into the live scene. You can start typing during
-loading. After five seconds the login form appears beside the painting, even
-if the scene is still loading. Automatic logins and scripts continue throughout.
+The **Marginal Advantage** painting stays on the login screen for at least
+one second, even if the scene fails to load at once. Starting or cancelling a
+login leaves the painting and its timer alone. A small gold spinner turns
+while the scene loads. When the scene
+is ready, the painting and logo fade together over a second. If loading takes
+15 seconds, the login form opens over the still lake. The lake stays for this
+visit, even if the scene finishes loading a moment later. You can type during
+loading. Automatic logins and scripts continue throughout.
 
 We made the landscape with an image generator and drew the logo ourselves.
 The lettering uses Cinzel (SIL Open Font License 1.1). Only the finished

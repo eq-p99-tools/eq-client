@@ -1,5 +1,5 @@
-//! Our login painting. Both layers let input through. Each fades on its
-//! own when the live scene opens, or stays put when the scene is off.
+//! Our login painting. Both layers let input through. They fade
+//! together when the live scene opens, or stays put when the scene is off.
 use super::{LoginScene, SIZE};
 use crate::login_scene::OpeningCover as Place;
 use bevy::prelude::*;
@@ -9,12 +9,15 @@ use bevy::prelude::*;
 const DESIGN: (f32, f32, f32) = (1240.0, 760.0, 0.54);
 pub(crate) const CLEAR: Color = Color::srgb_u8(6, 20, 28);
 const MARGIN: f32 = 40.0;
-const LOGO_SECONDS: f32 = 0.25;
+const LOGO_SECONDS: f32 = crate::login_scene::FADE_SECONDS;
+
+type Read = std::thread::JoinHandle<image::ImageResult<[Image; 2]>>;
 
 /// Compressed bytes in the executable. The cover reads them only on opening.
 pub(super) struct Files {
     pub(super) background: &'static [u8],
     pub(super) logo: &'static [u8],
+    early: std::sync::Mutex<Option<Read>>,
 }
 
 impl Default for Files {
@@ -22,11 +25,26 @@ impl Default for Files {
         Self {
             background: include_bytes!("loading/background.jpg"),
             logo: include_bytes!("loading/logo.png"),
+            early: default(),
         }
     }
 }
 
-/// The two image nodes own the only lasting handles to the decoded art.
+impl Files {
+    pub(super) fn prepare() -> Self {
+        let mut files = Self::default();
+        let (sky, title) = (files.background, files.logo);
+        let read = std::thread::Builder::new()
+            .name("login painting".into())
+            .spawn(move || Pictures::decode(sky, title));
+        if let Ok(job) = read {
+            files.early = std::sync::Mutex::new(Some(job));
+        }
+        files
+    }
+}
+
+/// Dropping the cover releases both decoded images.
 struct Pictures {
     background: Handle<Image>,
     logo: Handle<Image>,
@@ -34,7 +52,7 @@ struct Pictures {
 }
 
 impl Pictures {
-    fn read(images: &mut crate::sheets::Art, files: &Files) -> image::ImageResult<Self> {
+    fn decode(sky: &[u8], title: &[u8]) -> image::ImageResult<[Image; 2]> {
         let read = |bytes: &[u8]| -> image::ImageResult<Image> {
             let pixels = image::load_from_memory(bytes)?.into_rgba8();
             let mut image = crate::sheets::image(pixels);
@@ -42,8 +60,20 @@ impl Pictures {
             Ok(image)
         };
         // Don't register either layer unless both can be drawn.
-        let background = read(files.background)?;
-        let logo = read(files.logo)?;
+        Ok([read(sky)?, read(title)?])
+    }
+
+    fn read(images: &mut crate::sheets::Art, files: &Files) -> image::ImageResult<Self> {
+        let started = std::time::Instant::now();
+        let job = files
+            .early
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let [background, logo] = job
+            .and_then(|job| job.join().ok())
+            .unwrap_or_else(|| Self::decode(files.background, files.logo))?;
+        info!(wait=?started.elapsed(),"Login painting decoded");
         let size = background.size_f32();
         Ok(Self {
             background: images.add(background),
@@ -57,8 +87,8 @@ impl Pictures {
 struct Layout {
     place: Place,
     window: (f32, f32),
-    /// Opening position and seconds left to ease the logo into the corner.
-    moving: Option<(Place, f32)>,
+    /// Seconds left to ease the logo into the corner.
+    moving: Option<f32>,
 }
 
 impl Layout {
@@ -77,19 +107,17 @@ impl Layout {
                 let scale = (space.max(0.0) / full.0).min(height * 0.18 / full.1);
                 Vec4::new(inset, inset, full.0 * scale, full.1 * scale)
             } else {
-                let room = if place == Place::Centre {
-                    width
-                } else {
-                    width * 0.5
-                };
-                let scale = (0.9 * room / wide).min(limit * height / tall);
+                let scale = (0.9 * width / wide).min(limit * height / tall);
                 let (w, h) = (full.0 * scale, full.1 * scale);
-                Vec4::new((room - w) * 0.5, (height - h) * 0.5, w, h)
+                Vec4::new((width - w) * 0.5, (height - h) * 0.5, w, h)
             }
         };
         let mut logo = bounds(self.place);
-        if let Some((start, left)) = self.moving {
-            logo = logo.lerp(bounds(start), opacity(LOGO_SECONDS - left, LOGO_SECONDS));
+        if let Some(left) = self.moving {
+            logo = logo.lerp(
+                bounds(Place::Centre),
+                opacity(LOGO_SECONDS - left, LOGO_SECONDS),
+            );
         }
         [
             super::at((width - background) * 0.5, 0.0, background, height),
@@ -109,7 +137,7 @@ impl Layout {
         let screen = crate::windows::Layer::Screen.base();
         let layer = match self.place {
             Place::Centre => screen,
-            Place::Beside | Place::Lake => screen - 2,
+            Place::Lake => screen - 2,
         };
         commands
             .entity(root)
@@ -117,10 +145,96 @@ impl Layout {
     }
 }
 
+/// A small gold comet below the lettering. It never participates in picking.
+struct Activity {
+    root: Entity,
+    dots: [(Entity, Color); 12],
+    angle: f32,
+}
+
+impl Activity {
+    fn spawn(commands: &mut Commands, parent: Entity) -> Self {
+        let root = commands
+            .spawn((
+                Name::new("Login activity"),
+                GlobalZIndex(crate::windows::Layer::Screen.base() + 2),
+                ChildOf(parent),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(50),
+                    top: percent(87),
+                    width: px(36),
+                    height: px(36),
+                    margin: UiRect::all(px(-18)),
+                    ..default()
+                },
+                UiTransform::default(),
+                bevy::ui::FocusPolicy::Pass,
+                bevy::picking::Pickable::IGNORE,
+            ))
+            .id();
+        let dots = std::array::from_fn(|index| {
+            let step = f32::from(u16::try_from(index).unwrap_or_default());
+            let intensity = (step + 1.0) / 12.0;
+            let angle = step * std::f32::consts::TAU / 12.0;
+            let size = 2.5 + 3.5 * intensity;
+            let centre = 18.0 - size / 2.0;
+            let tint = Color::srgba(
+                1.0,
+                0.60 + 0.32 * intensity,
+                0.10 + 0.54 * intensity,
+                0.14 + 0.86 * intensity,
+            );
+            let node = Node {
+                border_radius: BorderRadius::all(percent(50)),
+                ..super::at(
+                    centre + 14.0 * angle.cos(),
+                    centre + 14.0 * angle.sin(),
+                    size,
+                    size,
+                )
+            };
+            let dot = commands
+                .spawn((
+                    ChildOf(root),
+                    node,
+                    BackgroundColor(tint),
+                    bevy::ui::FocusPolicy::Pass,
+                    bevy::picking::Pickable::IGNORE,
+                ))
+                .id();
+            (dot, tint)
+        });
+        Self {
+            root,
+            dots,
+            angle: 0.0,
+        }
+    }
+
+    fn advance(&mut self, commands: &mut Commands, delta: f32, alpha: f32) {
+        self.angle =
+            (self.angle + delta.min(0.1) * std::f32::consts::TAU / 1.2) % std::f32::consts::TAU;
+        commands
+            .entity(self.root)
+            .insert(UiTransform::from_rotation(Rot2::radians(self.angle)));
+        if alpha < 1.0 {
+            for (id, tint) in self.dots {
+                commands
+                    .entity(id)
+                    .insert(BackgroundColor(tint.with_alpha(tint.alpha() * alpha)));
+            }
+        }
+    }
+}
+
 /// The cover lasts across form redraws and leaves as soon as login ends.
 pub(crate) struct Drawn {
     root: Entity,
     layers: [Entity; 2],
+    activity: Option<Activity>,
+    overlay: Option<Entity>,
+    background: Handle<Image>,
     margins: [Entity; 2],
     layout: Layout,
     aspect: f32,
@@ -143,19 +257,18 @@ impl Drawn {
             }
             return;
         };
-        // A failed read can return almost immediately. Show the controls
-        // at once, but let the existing logo settle behind them. An opening
-        // directly onto the still lake starts in the corner as usual.
+        // Only a transition from the opening to the still lake moves the
+        // logo. A visit that begins on the lake starts in the corner.
         let moving = previous.as_ref().and_then(|old| {
             if place != Place::Lake || !scene.lake() {
                 return None;
             }
             if old.layout.place != place {
-                return Some((old.layout.place, LOGO_SECONDS));
+                return Some(LOGO_SECONDS);
             }
-            let (start, left) = old.layout.moving?;
+            let left = old.layout.moving?;
             let left = left - delta.min(crate::login_scene::MAX_FADE_STEP);
-            (left > 0.0).then_some((start, left))
+            (left > 0.0).then_some(left)
         });
         let layout = Layout {
             place,
@@ -185,6 +298,7 @@ impl Drawn {
             layout.set_layer(commands, drawn.root);
             drawn.layout = layout;
         }
+        drawn.transition(commands, delta, scene);
         let elapsed = scene.fade_elapsed();
         if (elapsed - drawn.elapsed).abs() > f32::EPSILON {
             let background = opacity(elapsed, crate::login_scene::FADE_SECONDS);
@@ -203,6 +317,53 @@ impl Drawn {
                     .insert(BackgroundColor(CLEAR.with_alpha(background)));
             }
             drawn.elapsed = elapsed;
+        }
+    }
+
+    fn transition(&mut self, commands: &mut Commands, delta: f32, scene: &LoginScene) {
+        let place = self.layout.place;
+        let fallback = self
+            .layout
+            .moving
+            .map(|left| opacity(LOGO_SECONDS - left, LOGO_SECONDS));
+        if place == Place::Centre || fallback.is_some() {
+            let alpha = fallback
+                .unwrap_or_else(|| opacity(scene.fade_elapsed(), crate::login_scene::FADE_SECONDS));
+            self.activity
+                .get_or_insert_with(|| Activity::spawn(commands, self.root))
+                .advance(commands, delta, alpha);
+        } else if let Some(activity) = self.activity.take() {
+            commands.entity(activity.root).despawn();
+        }
+        // On fallback the lake itself stays still. Fade a copy above the
+        // controls while the same lettering eases to its resting place.
+        let title = self.layers[1];
+        if let Some(alpha) = fallback {
+            let screen = crate::windows::Layer::Screen.base();
+            let overlay = *self.overlay.get_or_insert_with(|| {
+                commands.entity(title).insert(GlobalZIndex(screen + 2));
+                commands
+                    .spawn((
+                        ChildOf(self.root),
+                        GlobalZIndex(screen + 1),
+                        bevy::ui::FocusPolicy::Pass,
+                        bevy::picking::Pickable::IGNORE,
+                    ))
+                    .id()
+            });
+            let mut tint = Color::WHITE;
+            tint.set_alpha(alpha);
+            let [sky, _] = self.layout.nodes(self.aspect);
+            commands.entity(overlay).insert((
+                sky,
+                ImageNode {
+                    color: tint,
+                    ..ImageNode::new(self.background.clone()).with_mode(NodeImageMode::Stretch)
+                },
+            ));
+        } else if let Some(overlay) = self.overlay.take() {
+            commands.entity(overlay).despawn();
+            commands.entity(title).remove::<GlobalZIndex>();
         }
     }
 
@@ -252,6 +413,9 @@ impl Drawn {
         Self {
             root,
             layers,
+            activity: None,
+            overlay: None,
+            background: pictures.background.clone(),
             margins,
             layout,
             aspect: pictures.aspect,

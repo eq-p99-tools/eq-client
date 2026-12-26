@@ -32,10 +32,23 @@ impl LoginScene {
         }
     }
 
+    pub(crate) fn late_for_tests(app: &mut App) -> impl FnOnce(&mut App) + use<> {
+        let sender = reading(app);
+        let stop = Arc::clone(&live(app).stop);
+        move |app| {
+            let _ = sender.send(Ok(loaded(app)));
+            let scene = live(app);
+            assert!(!scene.loading.pending(Some(scene.job)));
+            assert!(stop.load(Ordering::Relaxed));
+        }
+    }
+
     pub(crate) fn fail_read_for_tests(app: &mut App) {
         let send = reading(app);
         send.send(Err("no zone".to_owned())).ok().unwrap();
-        until(app, "failed login scene", |live| live.given_up);
+        until(app, "failed login scene", |live| {
+            live.given_up && live.lake()
+        });
     }
 
     pub(crate) fn opening_for_tests() -> Self {
@@ -222,6 +235,17 @@ fn reading(app: &mut App) -> std::sync::mpsc::Sender<Result<Loaded, String>> {
     send
 }
 
+// The headless fixture runs no wardrobe. Supply its completed look explicitly.
+fn dress_fixture(app: &mut App) {
+    let world = app.world_mut();
+    for (mut actor, look) in world
+        .query::<(&mut AnimatedCharacter, &Look)>()
+        .iter_mut(world)
+    {
+        actor.dressed = Some((look.appearance, true));
+    }
+}
+
 fn frame(app: &mut App, seconds: f32) {
     let step = Duration::from_secs_f32(seconds);
     app.world_mut().resource_mut::<Time>().advance_by(step);
@@ -273,15 +297,22 @@ fn login_front() -> FrontEnd {
 
 /// Finish the load without running a background job or advancing either clock.
 fn ready_on_the_next_frame(app: &mut App) {
-    let Phase::Shown(stage) = LoginScene::for_tests(true).phase else {
-        unreachable!()
-    };
+    let mut data = Some(loaded(app));
+    let stage = app
+        .world_mut()
+        .run_system_once(
+            move |mut commands: Commands, mut online: ResMut<OnlineState>, mut scene: Scene| {
+                raise(&mut commands, data.take().unwrap(), &mut online, &mut scene)
+            },
+        )
+        .unwrap();
+    dress_fixture(app);
     app.world_mut().resource_mut::<LoginScene>().phase = Phase::Dressing(
         Dressing {
-            frames: DRESSING_FRAMES,
+            frames: 6,
             built: BUILT_FRAMES - 1,
         },
-        stage,
+        Box::new(stage),
     );
 }
 
@@ -304,7 +335,7 @@ fn the_idle_cover_gets_a_full_second_after_its_first_frame_before_the_fade() {
         assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
         frame(&mut app, 0.1);
         let (logo, background) = title_alpha(&mut app).unwrap();
-        assert!(0.0 < logo && logo < background && background < 1.0);
+        assert!(0.0 < logo && (logo - background).abs() < f32::EPSILON && background < 1.0);
         app.insert_resource(logins::past_login());
         app.world_mut().resource_mut::<LoginScene>().wanted = false;
         frame(&mut app, 0.01);
@@ -315,7 +346,7 @@ fn the_idle_cover_gets_a_full_second_after_its_first_frame_before_the_fade() {
 }
 
 #[test]
-fn the_scripted_login_does_not_wait_for_a_second_of_art() {
+fn a_script_with_a_live_scene_gets_the_same_second_of_art() {
     let mut app = covered_login();
     app.world_mut().resource_mut::<ViewerSettings>().0.script =
         Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
@@ -323,6 +354,8 @@ fn the_scripted_login_does_not_wait_for_a_second_of_art() {
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     ready_on_the_next_frame(&mut app);
     frame(&mut app, 0.01);
+    assert!(!live(&app).shown());
+    frame(&mut app, 1.0);
     assert!(live(&app).shown());
     frame(&mut app, 0.01);
     assert!(title_alpha(&mut app).unwrap().1 < 1.0);
@@ -338,7 +371,7 @@ fn a_long_frame_cannot_skip_the_logo_or_landscape_fade() {
     assert!(live(&app).shown());
     frame(&mut app, 2.0);
     let (logo, background) = title_alpha(&mut app).unwrap();
-    assert!(0.0 < logo && logo < background && background < 1.0);
+    assert!(0.0 < logo && (logo - background).abs() < f32::EPSILON && background < 1.0);
     frame(&mut app, 1.0);
     let (next_logo, next_background) = title_alpha(&mut app).unwrap();
     assert!(0.0 < next_logo && next_logo < logo);
@@ -497,7 +530,7 @@ fn the_opening_painting_keeps_the_pointer_off_game_windows_even_after_the_scene_
 }
 
 #[test]
-fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
+fn an_online_start_keeps_the_minimum_cover_and_only_the_hud_is_veiled() {
     let mut app = covered_login();
     let mut fake = logins::Fake {
         servers: vec![logins::server("Example", "remembered")],
@@ -523,6 +556,8 @@ fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     ready_on_the_next_frame(&mut app);
     frame(&mut app, 0.01);
+    assert!(!live(&app).shown());
+    frame(&mut app, 1.0);
     assert!(live(&app).shown());
     frame(&mut app, 0.02);
     assert!(title_alpha(&mut app).unwrap().1 < 1.0);
@@ -568,7 +603,7 @@ fn the_cover_releases_both_images_after_the_fade_or_on_leaving_and_reads_once_pe
     frame(&mut app, 0.01);
     frame(&mut app, 0.1);
     assert_eq!(cover_images(&mut app), first);
-    for _ in 0..10 {
+    for _ in 0..21 {
         frame(&mut app, 0.05);
     }
     let released = |app: &mut App, ids: [AssetId<Image>; 2]| {
@@ -618,19 +653,24 @@ fn the_login_cover_fades_only_after_the_scene_can_show_and_resets_on_return() {
     }
     let (letters, sky) = title_alpha(&mut app).unwrap();
     assert!(
-        0.0 < letters && letters < sky && sky < 1.0,
+        0.0 < letters && (letters - sky).abs() < f32::EPSILON && sky < 1.0,
         "{letters}, {sky}"
     );
     for step in [0.04, 0.04, 0.03] {
         frame(&mut app, step);
     }
     let (letters, midway) = title_alpha(&mut app).unwrap();
-    assert!(letters <= f32::EPSILON && 0.0 < midway && midway < sky);
+    assert!((letters - midway).abs() < f32::EPSILON && 0.0 < midway && midway < sky);
     for step in [0.05, 0.05, 0.05, 0.04, 0.04] {
         frame(&mut app, step);
     }
     assert!(title_alpha(&mut app).unwrap().1 > 0.0);
     frame(&mut app, 0.02);
+    let (logo, sky) = title_alpha(&mut app).unwrap();
+    assert!((0.45..0.55).contains(&sky) && (logo - sky).abs() < f32::EPSILON);
+    for _ in 0..10 {
+        frame(&mut app, 0.05);
+    }
     assert_eq!(title_alpha(&mut app), None);
     app.insert_resource(logins::past_login());
     app.world_mut().resource_mut::<LoginScene>().wanted = false;
@@ -654,6 +694,7 @@ fn until(app: &mut App, what: &str, done: impl Fn(&LoginScene) -> bool) {
         if done(live(app)) {
             return;
         }
+        dress_fixture(app);
         frame(app, 0.01);
         std::thread::yield_now();
     }
@@ -710,8 +751,9 @@ fn the_picture_stays_until_every_graphics_program_is_built() {
     until(&mut app, "in place", |live| {
         matches!(live.phase, Phase::Dressing(..))
     });
+    dress_fixture(&mut app);
     // The gear alone doesn't do.
-    for _ in 0..2 * DRESSING_FRAMES {
+    for _ in 0..120 {
         frame(&mut app, 0.01);
         assert!(!live(&app).shown() && !live(&app).settled());
     }
@@ -730,10 +772,93 @@ fn the_picture_stays_until_every_graphics_program_is_built() {
 }
 
 #[test]
-fn a_program_that_never_comes_holds_the_scene_ten_seconds_at_most() {
-    let mut dressing = Dressing::default();
-    let shows = (1..1000).find(|_| dressing.frame(true, 1));
-    assert_eq!(shows, Some(BUILDING_FRAMES));
+fn a_frame_budget_never_lets_an_incomplete_scene_show() {
+    for (dressed, missing) in [(true, 1), (false, 0)] {
+        let mut dressing = Dressing::default();
+        for _ in 0..1200 {
+            assert!(!dressing.frame(dressed, missing));
+        }
+        for _ in 1..BUILT_FRAMES {
+            assert!(!dressing.frame(true, 0));
+        }
+        assert!(dressing.frame(true, 0));
+    }
+}
+
+#[test]
+fn the_form_can_request_one_more_program_before_the_painting_fades() {
+    let mut app = covered_login();
+    let programs = Programs::default();
+    app.insert_resource(programs.clone());
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.1);
+    assert!(live(&app).shown());
+    // On Vulkan we saw a new pipeline two frames after the form was created.
+    for pending in [0, 1, 1, 0, 0, 1] {
+        programs.set(pending);
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+    programs.set(0);
+    for _ in 1..BUILT_FRAMES {
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+    frame(&mut app, 0.01);
+    assert!(title_alpha(&mut app).unwrap().0 < 1.0);
+}
+
+#[test]
+fn a_stalled_first_draw_also_leaves_the_lake_at_the_deadline() {
+    let mut app = covered_login();
+    let programs = Programs::default();
+    app.insert_resource(programs.clone());
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.0);
+    programs.set(1);
+    frame(&mut app, 13.99);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    frame(&mut app, 0.02);
+    assert!(live(&app).lake());
+    programs.set(0);
+    for _ in 0..35 {
+        frame(&mut app, 0.05);
+        assert!(live(&app).lake());
+    }
+    assert_eq!(count::<Acting>(&mut app), 0);
+}
+
+#[test]
+fn the_gold_spinner_moves_only_while_the_title_is_up() {
+    let mut app = covered_login();
+    let spinner = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<(
+                &Name,
+                &UiTransform,
+                &bevy::ui::FocusPolicy,
+                &bevy::picking::Pickable,
+            )>()
+            .iter(world)
+            .find(|(name, ..)| name.as_str() == "Login activity")
+            .map(|(_, transform, focus, pick)| {
+                assert!(matches!(focus, bevy::ui::FocusPolicy::Pass));
+                assert!(!pick.is_hoverable && !pick.should_block_lower);
+                transform.rotation
+            })
+    };
+    frame(&mut app, 0.01);
+    let start = spinner(&mut app).unwrap();
+    frame(&mut app, 0.04);
+    assert_ne!(spinner(&mut app), Some(start));
+    app.insert_resource(logins::past_login());
+    frame(&mut app, 0.01);
+    assert!(spinner(&mut app).is_none());
 }
 
 #[test]
@@ -939,6 +1064,11 @@ fn a_lost_or_superseded_scene_job_keeps_the_lake_but_a_slow_one_can_finish() {
         }
         drop(sender);
         frame(&mut app, 0.01);
+        assert!(live(&app).given_up);
+        assert!(live(&app).opening() && !live(&app).settled());
+        frame(&mut app, 0.999);
+        assert!(live(&app).opening());
+        frame(&mut app, 0.002);
         assert!(live(&app).given_up && live(&app).settled());
         assert!(live(&app).lake());
         assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));

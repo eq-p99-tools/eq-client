@@ -107,11 +107,7 @@ pub(crate) fn form(
         .scene
         .as_ref()
         .is_some_and(|scene| scene.opening() || scene.lake());
-    let beside = backdrop.scene()
-        || backdrop
-            .scene
-            .as_ref()
-            .is_some_and(|scene| scene.form_due());
+    let beside = backdrop.scene();
     let signature = format!(
         "{draw}:{official}:{painted}:{beside}:{}:{}",
         appearance(&front),
