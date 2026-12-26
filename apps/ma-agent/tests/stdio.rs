@@ -59,7 +59,7 @@ fn the_stdio_binary_reads_an_existing_client_and_prints_only_replies() {
     assert_eq!(replies[4]["result"]["structuredContent"]["phase"], "world");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ma-agent");
     assert_eq!(replies[1]["result"], json!({}));
-    assert_eq!(replies[2]["result"]["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(replies[2]["result"]["tools"].as_array().unwrap().len(), 18);
     assert_eq!(
         replies[3]["result"]["structuredContent"]["world"],
         status["world"]

@@ -125,6 +125,37 @@ const TOOLS: &[Tool] = &[
         description: "Say one plain line to nearby characters. Observe first. Use 1-120 printable ASCII characters, no slash or server commands. Local completion does not prove delivery.",
         fields: &[("text", Input::Speech)],
     },
+    Tool {
+        name: "attack_on",
+        description: "Request auto attack on the selected actor from observe. The attack latch is local intent only.",
+        fields: &[
+            ("spawn_id", Input::Integer(1, 65535)),
+            ("revision", Input::Integer(1, u64::MAX)),
+        ],
+    },
+    Tool {
+        name: "attack_off",
+        description: "Request auto attack off in the observed world.",
+        fields: &[],
+    },
+    Tool {
+        name: "cast",
+        description: "Press one observed gem with the same actor selected. The normal spell rules choose its effective aim. A press never guarantees a landing.",
+        fields: &[
+            ("spawn_id", Input::Integer(1, 65535)),
+            ("revision", Input::Integer(1, u64::MAX)),
+            ("gem", Input::Integer(1, 8)),
+            ("spell_id", Input::Integer(1, 4_294_967_295)),
+        ],
+    },
+    Tool {
+        name: "interrupt",
+        description: "Request stop for the active spell from observe. Copy both spell_id and cast_revision.",
+        fields: &[
+            ("spell_id", Input::Integer(1, 65535)),
+            ("cast_revision", Input::Integer(1, u64::MAX)),
+        ],
+    },
 ];
 
 impl Tool {
