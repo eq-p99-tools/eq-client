@@ -795,3 +795,56 @@ fn failed_final_control_write_turns_an_otherwise_clean_exit_into_failure() {
     assert_eq!(value["client_state"], "open");
     clean(&root);
 }
+
+// Bevy's worker pools are process-wide. Occupy one worker in a separate
+// test process so unrelated tests never lose their compute threads.
+#[test]
+fn closing_control_files_does_not_wait_for_a_free_compute_worker() {
+    use bevy::tasks::{AsyncComputeTaskPool, TaskPoolBuilder};
+    use std::sync::mpsc;
+
+    const CHILD: &str = "MA_TEST_CONTROL_EXIT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "script::control::tests::closing_control_files_does_not_wait_for_a_free_compute_worker",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(child.status.success(), "{stderr}");
+        assert!(stderr.contains("control file closed with compute busy"));
+        return;
+    }
+
+    let pool = AsyncComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(1).build());
+    assert_eq!(pool.thread_num(), 1);
+    let root = temporary();
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script_control = Some(root.clone());
+    let receipt = install(&mut app).unwrap();
+    assert!(receipt.is_some());
+    let (started, ready) = mpsc::channel();
+    let (release, hold) = mpsc::channel();
+    pool.spawn(async move {
+        started.send(()).unwrap();
+        hold.recv_timeout(SETTLES).unwrap();
+    })
+    .detach();
+    ready.recv_timeout(SETTLES).unwrap();
+    drop(app);
+    let code = crate::exit_status(&AppExit::Success, receipt);
+    let status = fs::read(root.join("status.json"));
+    release.send(()).unwrap();
+    assert_eq!(code, 0);
+    let value: Value = serde_json::from_slice(&status.unwrap()).unwrap();
+    assert_eq!(value["client_state"], "closed");
+    clean(&root);
+    eprintln!("control file closed with compute busy");
+}
