@@ -82,6 +82,19 @@ const TOOLS: &[Tool] = &[
         description: "Check the latest owned run or resolve an unconfirmed receipt. Completion describes local execution. Observe again to verify effects.",
         fields: &[("wait_ms", Input::Integer(0, 1_000))],
     },
+    Tool {
+        name: "group_invite",
+        description: "Invite the selected player. Copy spawn_id and revision from observe's target. Check the roster afterward.",
+        fields: &[
+            ("spawn_id", Input::Integer(1, 65_535)),
+            ("revision", Input::Integer(1, u64::MAX)),
+        ],
+    },
+    Tool {
+        name: "group_accept",
+        description: "Join the observed group invitation. Copy group_invitation.id into invitation_id. Check the roster afterward.",
+        fields: &[("invitation_id", Input::Integer(1, u64::MAX))],
+    },
 ];
 
 impl Tool {

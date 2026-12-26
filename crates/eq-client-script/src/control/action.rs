@@ -16,6 +16,8 @@ pub struct Action {
 enum Command {
     Move(MoveCommand, Duration),
     Face(u16),
+    GroupInvite(Spawn),
+    GroupAccept(u64),
     Target {
         admission: u64,
         spawn: Spawn,
@@ -86,6 +88,14 @@ impl Action {
         // count also rules out extras, including fields of another command.
         let (command, count) = match action["kind"].as_str() {
             Some("move") => (Command::Move(direction(action)?, duration(action)?), 3),
+            Some("group_invite") => (Command::GroupInvite(Spawn::parse(action)?), 3),
+            Some("group_accept") => {
+                let id = action["invitation_id"]
+                    .as_u64()
+                    .filter(|&id| id != 0)
+                    .ok_or("group_accept requires a positive invitation_id")?;
+                (Command::GroupAccept(id), 2)
+            }
             Some("face") => {
                 let heading = action["heading"]
                     .as_u64()
@@ -116,7 +126,7 @@ impl Action {
                     5,
                 )
             }
-            _ => return Err("Action kind must be move, face, target or approach"),
+            _ => return Err("Unknown direct action kind"),
         };
         if fields.len() != count {
             return Err("Action contains an unexpected field");
@@ -139,11 +149,28 @@ impl Action {
         matches!(self.command, Command::Target { .. })
     }
 
-    /// The exact selected spawn the executor must still be approaching.
+    /// The exact selected spawn the executor must still be approaching or inviting.
     #[must_use]
-    pub const fn approach_target(&self) -> Option<(u16, u64)> {
+    pub const fn required_target(&self) -> Option<(u16, u64)> {
         match self.command {
-            Command::Approach { spawn, .. } => Some((spawn.id, spawn.revision)),
+            Command::Approach { spawn, .. } | Command::GroupInvite(spawn) => {
+                Some((spawn.id, spawn.revision))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the ordinary invite command must address the selected player.
+    #[must_use]
+    pub const fn invites_target(&self) -> bool {
+        matches!(self.command, Command::GroupInvite(_))
+    }
+
+    /// The exact local invitation generation an acceptance must still answer.
+    #[must_use]
+    pub const fn accepted_invitation(&self) -> Option<u64> {
+        match self.command {
+            Command::GroupAccept(id) => Some(id),
             _ => None,
         }
     }
@@ -153,6 +180,9 @@ impl Action {
     pub fn program(&self) -> Program {
         Program::single(match self.command {
             Command::Move(direction, duration) => Step::Move(direction, duration),
+            // As at the keyboard, /invite with a pending invitation accepts
+            // it. The executor checks which meaning was requested before input.
+            Command::GroupInvite(_) | Command::GroupAccept(_) => Step::Slash("/invite".into()),
             Command::Face(heading) => Step::FaceHeading(f32::from(heading)),
             Command::Target { admission, spawn } => Step::Click(ClickTarget::Spawn {
                 admission,
@@ -222,7 +252,7 @@ mod tests {
                     Step::Move(direction, Duration::from_millis(ms)),
                 );
                 assert!(!action.requires_empty_cursor());
-                assert_eq!(action.approach_target(), None);
+                assert_eq!(action.required_target(), None);
             }
         }
         for heading in [0_u16, 511] {
@@ -245,7 +275,7 @@ mod tests {
             }),
         );
         assert!(click.requires_empty_cursor());
-        assert_eq!(click.approach_target(), None);
+        assert_eq!(click.required_target(), None);
         let mut scoped = request(target);
         scoped["require_empty_cursor"] = json!(false);
         assert!(decode(&scoped).is_err());
@@ -257,7 +287,7 @@ mod tests {
                 Step::Approach(f32::from(distance), Duration::from_millis(ms)),
             );
             assert!(!approach.requires_empty_cursor());
-            assert_eq!(approach.approach_target(), Some((1, 36)));
+            assert_eq!(approach.required_target(), Some((1, 36)));
         }
     }
 
@@ -295,8 +325,27 @@ mod tests {
     }
 
     #[test]
+    fn group_actions_can_only_run_the_ordinary_invite_command() {
+        for input in [
+            json!({"kind":"group_invite","spawn_id":8,"revision":15}),
+            json!({"kind":"group_accept","invitation_id":41}),
+        ] {
+            check(input, Step::Slash("/invite".into()));
+        }
+        for bad in [
+            json!({"kind":"group_invite","spawn_id":8,"revision":0}),
+            json!({"kind":"group_accept","invitation_id":0}),
+            json!({"kind":"group_accept","invitation_id":1,"name":"someone"}),
+        ] {
+            assert!(decode(&request(bad)).is_err());
+        }
+    }
+
+    #[test]
     fn direct_commands_only_accept_complete_bounded_arguments() {
         for action in [
+            json!({"kind":"group_invite","spawn_id":8,"revision":15}),
+            json!({"kind":"group_accept","invitation_id":41}),
             json!({"kind":"move","direction":"forward","duration_ms":2}),
             json!({"kind":"face","heading":511}),
             json!({"kind":"target","spawn_id":1,"revision":1}),

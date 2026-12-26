@@ -32,7 +32,8 @@ local-only commands and limits as the workbench.
 For one action at a time, set `EQ_AGENT_CONTROL=1` and start a local EQEmu
 or TAKP test session with `--local-test --script-control NEW_DIRECTORY`.
 Log in normally. The [Rust MCP bridge](../../apps/ma-agent/README.md) lets an
-agent observe, move, face, target, approach, check progress and stop its run.
+agent observe, move, face, target, approach, invite a player, accept a group
+invitation, check progress and stop its run.
 It runs locally over stdio. Use a trusted host and protect this directory
 as you would any script inbox. Direct control is off by default.
 
@@ -82,6 +83,18 @@ to learn who leads it. Check again after zoning or a leader change.
 
 Roster names do not identify targetable spawns. Use `nearby` for that.
 To verify what the Group window actually shows, inspect the window separately.
+
+### Group invitations
+
+After selecting a player, observe again and copy the current target into
+`{"kind":"group_invite","spawn_id":42,"revision":11}`. A pending invitation
+prevents this action. The receiving client's `group_invitation` changes from
+null to a value such as `{"inviter":"Rin","id":4}`. After checking the inviter,
+send `{"kind":"group_accept","invitation_id":4}` on that client.
+
+Both actions use the ordinary `/invite` command. A change of target during
+an invite or a replacement invitation during acceptance stops the action.
+Check `group` on both clients to confirm membership after the command.
 
 ## Submit a request
 

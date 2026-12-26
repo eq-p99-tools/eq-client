@@ -1,0 +1,5 @@
+---
+features:
+  - >
+    On a local test server, an agent can invite the selected player with
+    `group_invite` and answer a specific invitation with `group_accept`.

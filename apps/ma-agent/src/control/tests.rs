@@ -253,6 +253,84 @@ fn move_consumes_one_observation_and_stop_needs_a_terminal_update() {
 }
 
 #[test]
+fn malformed_invitations_cannot_be_observed_or_answered() {
+    let mut bridge = Bridge::new();
+    for bad in [
+        json!({"id":0,"inviter":"Rin"}),
+        json!({"id":4}),
+        json!({"id":4,"inviter":""}),
+        json!({"id":4,"inviter":"x".repeat(129)}),
+        json!({"id":4,"inviter":"Rin\nIvy"}),
+    ] {
+        bridge.client.status["agent"]["group_invitation"] = bad;
+        bridge.client.publish();
+        bridge.refused("observe", &json!({}), "invalid_status");
+        bridge.refused("group_accept", &json!({"invitation_id":4}), "observe_first");
+    }
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn accepting_an_invitation_requires_the_observed_inviter_and_same_generation() {
+    let mut bridge = Bridge::new();
+    let args = json!({"invitation_id":4});
+    bridge.client.status["agent"]["group_invitation"] =
+        json!({"id":4,"inviter":"Rin","extra":"PRIVATE"});
+    bridge.client.publish();
+    assert_eq!(
+        bridge.observe()["group_invitation"],
+        json!({"id":4,"inviter":"Rin"})
+    );
+    for changed in [
+        Value::Null,
+        json!({"id":5,"inviter":"Rin"}),
+        json!({"id":4,"inviter":"Ivy"}),
+    ] {
+        bridge.client.status["agent"]["group_invitation"] = changed;
+        bridge.refused("group_accept", &args, "invitation_changed");
+    }
+    assert!(!bridge.client.inbox().exists());
+    bridge.client.status["agent"]["group_invitation"] = json!({"id":4,"inviter":"Rin"});
+    bridge.refused(
+        "group_accept",
+        &json!({"invitation_id":3}),
+        "invitation_changed",
+    );
+    bridge.call("group_accept", &args).unwrap();
+    assert_eq!(
+        bridge.client.request()["action"],
+        json!({"kind":"group_accept","invitation_id":4})
+    );
+}
+
+#[test]
+fn an_invite_cannot_turn_into_an_accept_or_address_a_replacement() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.refused("group_invite", &actor(), "invitation_changed");
+    bridge.client.status["agent"]["group_invitation"] = Value::Null;
+    bridge.client.publish();
+    bridge.observe();
+    bridge.client.status["agent"]["group_invitation"] = json!({"id":5,"inviter":"Rin"});
+    bridge.refused("group_invite", &actor(), "invitation_changed");
+    bridge.client.status["agent"]["group_invitation"] = Value::Null;
+    bridge.client.status["agent"]["target"]["revision"] = json!(42);
+    bridge.refused("group_invite", &actor(), "target_changed");
+    bridge.client.status["agent"]["target"]["revision"] = json!(41);
+    bridge.refused(
+        "group_invite",
+        &json!({"spawn_id":4,"revision":41}),
+        "target_changed",
+    );
+    assert!(!bridge.client.inbox().exists());
+    bridge.call("group_invite", &actor()).unwrap();
+    assert_eq!(
+        bridge.client.request()["action"],
+        json!({"kind":"group_invite","spawn_id":3,"revision":41})
+    );
+}
+
+#[test]
 fn target_and_approach_pin_both_actor_identifiers() {
     let mut bridge = Bridge::new();
     bridge.observe();

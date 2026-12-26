@@ -74,12 +74,18 @@ impl Observations {
         }) {
             return Err("observation_expired");
         }
-        Ok(Guard {
+        let guard = Guard {
             connection: self.connection,
             started: now,
-            target: action.approach_target(),
+            target: action.required_target(),
+            inviting: action.invites_target(),
+            accepting: action.accepted_invitation(),
             empty_cursor: action.requires_empty_cursor(),
-        })
+        };
+        if let Some(reason) = guard.group_refusal(online) {
+            return Err(reason);
+        }
+        Ok(guard)
     }
 }
 
@@ -88,10 +94,53 @@ pub(in crate::script) struct Guard {
     connection: u64,
     started: Instant,
     target: Option<(u16, u64)>,
+    inviting: bool,
+    accepting: Option<u64>,
     pub(in crate::script) empty_cursor: bool,
 }
 
 impl Guard {
+    // Once the typed command has run, clearing the invitation can be the
+    // response to that command. Keep checking the connection and deadline.
+    pub(in crate::script) fn group_submitted(&mut self) {
+        if self.inviting {
+            self.target = None;
+            self.inviting = false;
+        }
+        self.accepting = None;
+    }
+
+    // The same typed command invites a target or accepts an invitation.
+    // Check both at receipt and again before it reaches the command owner.
+    fn group_refusal(&self, online: &OnlineState) -> Option<&'static str> {
+        let world = online.world();
+        if let Some(expected) = self.accepting {
+            if world
+                .group_invitation_id()
+                .map(eq_client_core::group::InvitationId::get)
+                != Some(expected)
+            {
+                return Some("invitation_changed");
+            }
+        } else if self.inviting {
+            if world.group_invitation().is_some() {
+                return Some("invitation_changed");
+            }
+            let selected = world.target_intent().and_then(|target| target.spawn_id);
+            if !self.target.is_some_and(|(id, revision)| {
+                selected == Some(id)
+                    && !world.is_player(id)
+                    && world.spawn(id).is_some_and(|actor| {
+                        actor.revision == revision
+                            && actor.state.kind == eq_client_core::SpawnKind::Player
+                    })
+            }) {
+                return Some("target_changed");
+            }
+        }
+        None
+    }
+
     pub(in crate::script) fn refusal(
         &self,
         online: &OnlineState,
@@ -105,6 +154,9 @@ impl Guard {
         }
         if now.saturating_duration_since(self.started) >= LIMIT {
             return Some("Agent action expired");
+        }
+        if self.inviting || self.accepting.is_some() {
+            return self.group_refusal(online);
         }
         if let Some((id, revision)) = self.target {
             let world = online.world();

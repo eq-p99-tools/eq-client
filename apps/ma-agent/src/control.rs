@@ -110,7 +110,7 @@ impl Control {
                 }
                 self.publish(&status, json!({"op":"stop","run_id":id}), tick)
             }
-            "move" | "face" | "target" | "approach" => {
+            "move" | "face" | "target" | "approach" | "group_invite" | "group_accept" => {
                 if self.seen.is_none() {
                     return Err("observe_first".into());
                 }
@@ -260,7 +260,24 @@ fn checked_action(
     }
     let mut action = args.clone();
     action["kind"] = json!(name);
-    if name == "target" {
+    if name == "group_accept" {
+        let offer = &seen["group_invitation"];
+        if offer.is_null()
+            || offer["id"] != args["invitation_id"]
+            || *offer != current["group_invitation"]
+        {
+            return Err("invitation_changed");
+        }
+    } else if name == "group_invite" {
+        for view in [seen, current] {
+            if view.get("group_invitation") != Some(&Value::Null) {
+                return Err("invitation_changed");
+            }
+            if !same_actor(&view["target"], args) {
+                return Err("target_changed");
+            }
+        }
+    } else if name == "target" {
         for view in [seen, current] {
             if !view["nearby"]
                 .as_array()

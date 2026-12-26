@@ -774,6 +774,174 @@ fn direct_targeting_never_stores_an_item_or_clicks_through_an_unknown_cursor() {
 }
 
 #[test]
+fn direct_group_accept_cannot_join_a_replacement_invitation_from_the_same_player() {
+    use eq_client_core::{
+        ClientCommand,
+        group::{GroupCommand, GroupUpdate, InvitationId, InvitationKind},
+    };
+    let offer = |id| {
+        WorldEvent::Group(GroupUpdate::Invited {
+            inviter: "Rin".into(),
+            player: "Example".into(),
+            kind: InvitationKind::Existing,
+            id: InvitationId::new(id),
+        })
+    };
+    for replaced in [false, true] {
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(4);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [offer(4)],
+        );
+        observe_agent(&mut app);
+        let view: Value =
+            serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+        assert_eq!(
+            view["agent"]["group_invitation"],
+            json!({"inviter":"Rin","id":4})
+        );
+        if replaced {
+            session::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [
+                    WorldEvent::Group(GroupUpdate::Declining {
+                        inviter: "Rin".into(),
+                    }),
+                    offer(5),
+                ],
+            );
+        }
+        let receipt = request(
+            &mut app,
+            1,
+            direct(json!({"kind":"group_accept","invitation_id":4})),
+        );
+        if replaced {
+            assert_eq!(receipt.code, "invitation_changed");
+        } else {
+            assert_eq!(receipt.code, "start_queued");
+            let ClientCommand::Group(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a group command");
+            };
+            assert_eq!(stamp.session_id, 7);
+            assert!(
+                matches!(command, GroupCommand::Follow { inviter, invitation_id }
+                if inviter == "Rin" && invitation_id == InvitationId::new(4))
+            );
+            session::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [WorldEvent::Group(GroupUpdate::Following {
+                    inviter: "Rin".into(),
+                })],
+            );
+        }
+        frame(&mut app, 10);
+        if !replaced {
+            assert_eq!(
+                app.world().resource::<RunStatus>().phase(),
+                Phase::Completed
+            );
+        }
+        assert!(received.try_recv().is_err());
+        assert!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .group()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
+    use eq_client_core::{
+        ClientCommand,
+        group::{GroupCommand, GroupUpdate, InvitationId, InvitationKind},
+        stamp::Admitted,
+        targets::{TargetAnswer, TargetState},
+    };
+    for change in ["none", "offer", "replacement", "npc"] {
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(4);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        let mut actor = session::pet(42, 99);
+        actor.pet_owner = None;
+        actor.name = "Rin".into();
+        if change != "npc" {
+            actor.kind = eq_client_core::SpawnKind::Player;
+        }
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        session::spawn_entry(&mut online, 42, actor.clone());
+        session::news(
+            &mut online,
+            [WorldEvent::TargetAnswer(Admitted {
+                session_id: 7,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: TargetState {
+                        revision: 901,
+                        spawn_id: Some(42),
+                        available: true,
+                    },
+                },
+            })],
+        );
+        let revision = online.world().spawn(42).unwrap().revision;
+        observe_agent(&mut app);
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        match change {
+            "offer" => session::news(
+                &mut online,
+                [WorldEvent::Group(GroupUpdate::Invited {
+                    inviter: "Ivy".into(),
+                    player: "Example".into(),
+                    kind: InvitationKind::Initial,
+                    id: InvitationId::new(5),
+                })],
+            ),
+            "replacement" => session::spawns(&mut online, vec![actor]),
+            _ => {}
+        }
+        let receipt = request(
+            &mut app,
+            1,
+            direct(json!({"kind":"group_invite","spawn_id":42,"revision":revision})),
+        );
+        if change == "none" {
+            assert_eq!(receipt.code, "start_queued");
+            let ClientCommand::Group(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a group command");
+            };
+            assert_eq!(stamp.session_id, 7);
+            assert!(matches!(command, GroupCommand::Invite { name } if name == "Rin"));
+        } else {
+            assert_eq!(
+                receipt.code,
+                if change == "offer" {
+                    "invitation_changed"
+                } else {
+                    "target_changed"
+                }
+            );
+        }
+        frame(&mut app, 10);
+        assert!(received.try_recv().is_err());
+        assert!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .group()
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn direct_movement_is_withdrawn_at_death_and_cannot_restart() {
     let mut app = admitted();
     observe_agent(&mut app);

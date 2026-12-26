@@ -46,6 +46,13 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
     if let Some(value) = agent.get("group") {
         observed["group"] = group(value)?;
     }
+    if let Some(invitation) = agent.get("group_invitation") {
+        observed["group_invitation"] = if invitation.is_null() {
+            Value::Null
+        } else {
+            json!({"id":id(&invitation["id"])?, "inviter":group_name(&invitation["inviter"])?})
+        };
+    }
     Ok(observed)
 }
 

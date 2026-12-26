@@ -44,7 +44,12 @@ for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file
 | `approach` | For the current target, integer `distance` from 1 to 100 EQ units and `duration_ms` from 1 to 5000. |
 | `stop` | The active `run_id` accepted through this bridge. Check the terminal state afterward. |
 | `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. After a receipt timeout, first resolve the outstanding request. |
+| `group_invite` | Invite the selected player using the `spawn_id` and `revision` from the observed target. |
+| `group_accept` | Accept a specific invitation by passing the observed `group_invitation.id` as `invitation_id`. |
 
+Before inviting, select the player and observe again. On the other client,
+check `group_invitation.inviter` before accepting. A replacement invitation
+needs a new observation even when it comes from the same player.
 Use `group` to check a roster change even when another member is out of sight.
 An invitation alone does not establish membership. See the
 [observation fields](../../docs/scripts/control.md#group-observations)

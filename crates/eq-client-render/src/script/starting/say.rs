@@ -84,6 +84,8 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
                 // A typed chat word (`say`, `ooc` and the rest) meets the
                 // session's pace, so a refusal after it fails this step.
                 script.chatted = Some((real.now(), script.progress.line()));
+            } else if let Some(guard) = &mut script.direct {
+                guard.group_submitted();
             }
         }
         Step::Social(command) => {
