@@ -627,6 +627,11 @@ pub(crate) fn fit_words(
             continue;
         };
         let bounds = (area.size, area.inverse_scale_factor());
+        // A closed bar has no room. Keep the last fit for unchanged
+        // words so they can draw before the reopened layout reaches us.
+        if !text.is_changed() && fit.bounds.is_some() && area.size.min_element() <= 0.0 {
+            continue;
+        }
         if !text.is_changed()
             && !font.is_changed()
             && (fit.bounds == Some(bounds) || text.is_empty())
