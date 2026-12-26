@@ -154,6 +154,26 @@ impl Control {
         }
     }
 
+    /// A watcher must see a heartbeat after attaching and between decisions.
+    pub(super) fn next_view(&mut self, tick: &mut Tick<'_>) -> Reply {
+        self.seen = None;
+        let revision = self.revision;
+        let status = self
+            .wait(tick, TIMEOUT, |doc| {
+                Ok(doc["revision"].as_u64() > Some(revision))
+            })?
+            .ok_or("stale_status")?;
+        if status["control_health"] != "ready"
+            || self.pending.is_some()
+            || (!status["run"].is_null() && !terminal(&status["run"])?)
+        {
+            return Err("control_busy".into());
+        }
+        let view = observation(&status)?;
+        self.seen = Some(view.clone());
+        Ok(view)
+    }
+
     fn wait_group(&mut self, millis: u64, tick: &mut Tick<'_>) -> Reply {
         let baseline = self
             .seen

@@ -732,3 +732,100 @@ fn a_player_click_between_observation_and_dispatch_prevents_a_new_run() {
         assert!(!bridge.client.inbox().exists());
     }
 }
+
+#[test]
+fn watched_scout_turns_once_then_yields_to_the_player_between_poll_ticks() {
+    use ma_agent::policy::Profile;
+    use std::time::Duration;
+
+    let mut bridge = Bridge::new();
+    let client = &mut bridge.client;
+    client.status["agent"]["player_input_revision"] = json!(0);
+    client.status["agent"]["player_active"] = json!(false);
+    client.status["agent"]["player"]["hp_percent"] = json!(90);
+    client.status["agent"]["player"]["heading"] = json!(0);
+    client.publish();
+    let now = std::cell::Cell::new(Duration::ZERO);
+    let mut changes = 0;
+    let result = crate::play::run(
+        &mut bridge.control,
+        Profile::Scout,
+        1,
+        &mut super::Tick {
+            now: &|| now.get(),
+            pause: &mut |step| {
+                now.set(now.get() + step);
+                changes += 1;
+                assert!(changes < 12, "driver must yield");
+                if step == Duration::from_millis(150) {
+                    client.status["agent"]["player_input_revision"] = json!(1);
+                }
+                if client.status["run"]["phase"] == "running" {
+                    client.status["run"]["phase"] = json!("completed");
+                }
+                client.respond();
+                client.status["revision"] = json!(9 + changes);
+                client.publish();
+                true
+            },
+        },
+    );
+    assert_eq!(result.unwrap_err(), "player_takeover");
+    assert_eq!(client.request()["id"], 9);
+    assert_eq!(
+        client.request()["action"],
+        json!({"kind":"face","heading":384})
+    );
+    assert_eq!(client.status["run"]["phase"], "completed");
+}
+
+#[test]
+fn a_watcher_cannot_start_blind_or_take_over_another_run() {
+    use ma_agent::policy::Profile;
+    use std::time::Duration;
+    for (case, error) in [
+        ("old", "takeover_unavailable"),
+        ("pressed", "player_takeover"),
+        ("incomplete", "invalid_status"),
+        ("changed", "world_changed"),
+        ("busy", "control_busy"),
+        ("stale", "stale_status"),
+    ] {
+        let mut bridge = Bridge::new();
+        let client = &mut bridge.client;
+        if case != "old" {
+            client.status["agent"]["player_input_revision"] = json!(42);
+            if case != "incomplete" {
+                client.status["agent"]["player_active"] = json!(case == "pressed");
+            }
+        }
+        client.publish();
+        let mut polls = 0;
+        let result = crate::play::run(
+            &mut bridge.control,
+            Profile::Homebody,
+            2,
+            &mut super::Tick {
+                now: &|| Duration::ZERO,
+                pause: &mut |_| {
+                    polls += 1;
+                    assert_eq!(polls, 1, "{case}");
+                    if case == "stale" {
+                        return false;
+                    }
+                    if case == "changed" {
+                        client.status["agent"]["connection_revision"] = json!(3);
+                    }
+                    if case == "busy" {
+                        client.status["run"] = json!({"id":2,"phase":"running"});
+                    }
+                    client.status["revision"] = json!(10);
+                    client.publish();
+                    true
+                },
+            },
+        );
+        assert_eq!(result.unwrap_err(), error, "{case}");
+        assert!(!client.inbox().exists());
+    }
+}
