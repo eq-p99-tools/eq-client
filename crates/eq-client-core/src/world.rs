@@ -926,7 +926,7 @@ impl ClientWorld {
                 if let Ok(id) = u16::try_from(death.spawn_id) {
                     self.clear_inspected_spawn(id);
                 }
-                return self.died(death, now);
+                return self.died(death, now, spells);
             }
             WorldEvent::ZoningAnswer(answer) => self.zoning_answer(answer, news, now),
             WorldEvent::DeathThreshold(threshold) => self.dying.threshold(*threshold),
@@ -1644,7 +1644,7 @@ impl ClientWorld {
 
     /// A death: a spawn becomes a corpse, and the player's own death holds
     /// them until the server offers to return them home.
-    fn died(&mut self, death: &Death, now: Instant) -> Changes {
+    fn died(&mut self, death: &Death, now: Instant, spells: &dyn SpellCatalog) -> Changes {
         let target_died = self.target.selected.map(u32::from) == Some(death.spawn_id);
         if target_died {
             // The received death, not its chat line or later corpse rename,
@@ -1679,6 +1679,18 @@ impl ClientWorld {
                 }),
             }
         };
+        // Titanium formats the death record's own hit while the victim
+        // still has its living name. A preceding damage record is independent.
+        let hit = slain.as_ref().and_then(|_| {
+            self.damage_notice(
+                &death.display_damage()?,
+                now,
+                spells,
+                spell_impact::ImpactRange::Death,
+            )
+            .ok()
+            .flatten()
+        });
         if let Ok(id) = u16::try_from(death.spawn_id) {
             self.zone.corpse(
                 id,
@@ -1706,7 +1718,7 @@ impl ClientWorld {
                 self.reset(Reset::Died)
             }
         };
-        changes.notices.splice(0..0, slain);
+        changes.notices.splice(0..0, hit.into_iter().chain(slain));
         changes.kills.extend(killed);
         changes.attack_ended |= target_died;
         changes
