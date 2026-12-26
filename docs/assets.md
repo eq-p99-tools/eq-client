@@ -147,6 +147,10 @@ An explicitly online screenshot still logs into the server; keep that separate
 from an offline render check. `--script` and `--screenshot` conflict; scripts have
 their own screenshot action.
 
+As soon as the window has a view format, the renderer starts preparing the
+copy that keeps the captured frame on screen. This runs in the background
+and takes no picture. It does not change when a script asks for a capture.
+
 To inspect weather, launch an outdoor scene with `--demo-weather --zone ecommons`.
 Use a preview profile with See the World Clearly off. The demo supplies its own
 outdoor sky and sends light rain, heavy rain, snow and clear at four-second

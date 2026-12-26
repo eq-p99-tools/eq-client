@@ -1,0 +1,2 @@
+fixes:
+  - "Taking the first screenshot could briefly turn the window black. The client now prepares the screen copy as the window opens."
