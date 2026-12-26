@@ -396,7 +396,10 @@ fn retry(app: &mut App, source: &str) {
     let program = Program::parse(source, std::path::Path::new(".")).unwrap();
     app.insert_resource(Script::from_program(program).offline_preview(true));
     until(app, |app| {
-        let script = app.world().resource::<Script>();
+        let Some(script) = app.world().get_resource::<Script>() else {
+            // A stopped script leaves its final RunStatus for the observer.
+            return true;
+        };
         script.status().phase() == Phase::Failed
             || script
                 .crossing
