@@ -2808,6 +2808,7 @@ dependencies = [
  "rustysynth",
  "serde_json",
  "texpresso",
+ "unicode-segmentation",
  "url",
  "webbrowser",
  "wgpu",
