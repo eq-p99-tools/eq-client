@@ -60,6 +60,34 @@ impl Fight {
     }
 }
 
+/// This model falls three units back, with a body one unit either side.
+#[test]
+fn the_body_falls_clear_of_the_hunter_without_moving_its_root() {
+    for (limit, back) in [(None, 4.0), (Some(14.0), 4.0), (Some(3.0), 1.5)] {
+        let mut fight = Fight::new(CharacterAsset::testing());
+        let root = Transform::from_xyz(12.0, 1.0, 3.0)
+            .with_scale(Vec3::splat(2.0))
+            .with_rotation(Quat::from_rotation_y(0.9));
+        let toward = root.rotation * Vec3::NEG_Z;
+        let mut actor = fight.app.world_mut().entity_mut(fight.root);
+        actor.insert((root, Corpse::default()));
+        actor.get_mut::<Acting>().unwrap().fall_limit = limit.map(|gap| toward * gap);
+        fight.frames(20, false);
+        let world = fight.app.world();
+        assert_eq!(*world.get::<Transform>(fight.root).unwrap(), root);
+        let character = fight.character();
+        assert_eq!(character.clip, DEATH);
+        let drawn = character
+            .joints
+            .iter()
+            .map(|&bone| world.get::<Transform>(bone).unwrap().to_matrix())
+            .collect::<Vec<_>>();
+        let (low, high) = character.asset.extent(&drawn, Vec3::X).unwrap();
+        assert!((low + back).abs() < 0.001, "{limit:?}: {low}..{high}");
+        assert!((high - low - 2.0).abs() < 0.001);
+    }
+}
+
 const ARM: usize = 1;
 const LEG: usize = 2;
 

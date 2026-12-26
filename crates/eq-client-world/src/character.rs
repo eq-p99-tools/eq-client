@@ -150,6 +150,9 @@ impl Corpse {
 pub struct Acting {
     /// The swing or blow it last played or is to play, by its count.
     pub motion: Option<Motion>,
+    /// From the falling actor to the nearest point it may reach toward
+    /// the hunter, in world space. None lets the body fall freely.
+    pub fall_limit: Option<Vec3>,
 }
 
 /// The death clip, whose last frame is the body lying on the ground.
