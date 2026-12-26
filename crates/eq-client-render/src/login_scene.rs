@@ -53,25 +53,17 @@ use std::{
 mod tests;
 
 /// How many frames the login screen draws before the scene is read.
-const FIRST_FRAMES: u8 = 10;
+const FIRST_FRAMES: u8 = 2;
 /// The idle opening shows the painting at full brightness for at least a second.
 const MINIMUM_COVER: Duration = Duration::from_secs(1);
-/// A slow read may continue behind the controls, never hide them indefinitely.
-const FORM_AFTER: Duration = Duration::from_secs(5);
-/// The time for the loading art to clear after the scene can draw.
-pub(crate) const FADE_SECONDS: f32 = 0.5;
-/// Leave several frames even for the shorter logo fade after a long first draw.
+/// A slow first picture gives way to the still lake for this visit.
+const FALLBACK_AFTER: Duration = Duration::from_secs(15);
+/// Fade the whole title together, taking at least twenty frames even under load.
+pub(crate) const FADE_SECONDS: f32 = 1.0;
 pub(crate) const MAX_FADE_STEP: f32 = 0.05;
-/// The most frames the cover waits for the character's gear.
-const DRESSING_FRAMES: u16 = 60;
-/// How many frames in a row no graphics program may be missing before the scene
-/// shows: its sky and fog ask for the ground's anew, a few frames in.
+/// The sky and fog can request fresh pipelines a few frames after the ground.
 const BUILT_FRAMES: u8 = 6;
-/// The most frames the cover waits for the graphics programs, about ten
-/// seconds. One no surface here needs may never come.
-const BUILDING_FRAMES: u16 = 600;
-/// How many spots are tried before the picture stays, for a load, and for a
-/// next creature.
+/// How many spots to try before keeping the painting.
 const TRIES: usize = 4;
 
 /// The frames a second the scene is held to once it has shown it can keep
@@ -111,8 +103,8 @@ pub(crate) struct LoginScene {
     phase: Phase,
     /// First real clock sample after the centred cover had a frame to draw.
     covered_since: Option<Duration>,
-    /// Once the opening has shown the form, keep it up through the fade.
-    form_due: bool,
+    /// Short diagnostic window after the reveal, never sampled during play.
+    reveal: Reveal,
     /// Seconds of the opening fade left once the live scene is visible.
     fade: f32,
     /// The scene could not be shown or kept up with, so this run doesn't
@@ -181,13 +173,41 @@ impl Dressing {
     /// Counts a frame. Gives whether the scene can show now.
     fn frame(&mut self, dressed: bool, unbuilt: usize) -> bool {
         self.frames = self.frames.saturating_add(1);
-        self.built = if unbuilt == 0 {
+        self.built = if dressed && unbuilt == 0 {
             self.built.saturating_add(1)
         } else {
             0
         };
-        let dressed = dressed || self.frames >= DRESSING_FRAMES;
-        dressed && (self.built >= BUILT_FRAMES || self.frames >= BUILDING_FRAMES)
+        self.built >= BUILT_FRAMES
+    }
+}
+
+#[derive(Default)]
+struct Reveal {
+    elapsed: f32,
+    frames: u32,
+    previous: crate::programs::Missing,
+}
+
+impl Reveal {
+    fn advance(&mut self, delta: f32, fade: &mut f32, missing: crate::programs::Missing) {
+        self.elapsed += delta;
+        if *fade > 0.0 {
+            self.frames += 1;
+            *fade = (*fade - delta.min(MAX_FADE_STEP)).max(0.0);
+            if *fade == 0.0 {
+                info!(
+                    frames = self.frames,
+                    seconds = self.elapsed,
+                    ?missing,
+                    "Login fade complete"
+                );
+            }
+        }
+        if missing != self.previous || self.elapsed >= 4.0 {
+            info!(seconds = self.elapsed, ?missing, "Login scene after reveal");
+            self.previous = missing;
+        }
     }
 }
 
@@ -267,7 +287,7 @@ impl LoginScene {
         matches!(self.phase, Phase::Lake)
     }
 
-    /// Time since the scene could first draw, for the two fades.
+    /// Time since the scene could first draw, for the fade.
     pub(crate) fn fade_elapsed(&self) -> f32 {
         if self.shown() {
             FADE_SECONDS - self.fade
@@ -298,24 +318,17 @@ impl LoginScene {
         }
     }
 
-    /// Whether to leave room for the form while the scene finishes loading.
-    pub(crate) const fn form_due(&self) -> bool {
-        self.form_due
+    pub(crate) fn monitoring(&self) -> bool {
+        matches!(self.phase, Phase::Dressing(..)) || (self.shown() && self.reveal.elapsed < 4.0)
     }
 
-    /// The cover is drawn later in the frame. Finding it here means the
-    /// previous frame had it. Never charge startup or image decoding to it.
-    fn covered_long_enough(&mut self, centred: bool, now: Duration) -> bool {
+    /// The previous frame had the painting. Don't charge startup or decoding to it.
+    fn covered(&mut self, centred: bool, now: Duration) -> Option<Duration> {
         if !centred {
             self.covered_since = None;
-            return true;
+            return None;
         }
-        let since = *self.covered_since.get_or_insert(now);
-        let elapsed = now.saturating_sub(since);
-        if self.opening() && elapsed >= FORM_AFTER {
-            self.form_due = true;
-        }
-        elapsed >= MINIMUM_COVER
+        Some(now.saturating_sub(*self.covered_since.get_or_insert(now)))
     }
 
     /// Only a matching job can still deliver a scene. Bevy's task propagates
@@ -336,7 +349,7 @@ impl LoginScene {
         let placed = self.stage().is_some();
         self.phase = phase;
         self.covered_since = None;
-        self.form_due = false;
+        self.reveal = Reveal::default();
         self.fade = 0.0;
         self.loading.clear();
         self.stop.store(true, Ordering::Relaxed);
@@ -750,7 +763,22 @@ pub(crate) fn run(
         return;
     }
     let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
-    let can_fade = live.covered_long_enough(centred, clock.elapsed());
+    let covered = live.covered(centred, clock.elapsed());
+    let missing = programs
+        .as_deref()
+        .map(Programs::missing)
+        .unwrap_or_default();
+    if live.opening() && covered.is_some_and(|elapsed| elapsed >= FALLBACK_AFTER) {
+        info!(
+            ?missing,
+            "Login opening timed out, keeping the lake for this visit"
+        );
+        if live.strike(Phase::Lake) {
+            leave(&mut commands, &front, &mut online, &mut scene);
+        }
+        return;
+    }
+    let can_fade = covered.is_none_or(|elapsed| elapsed >= MINIMUM_COVER);
     match &mut live.phase {
         Phase::Away => live.open(&mut wanting),
         Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,
@@ -778,11 +806,14 @@ pub(crate) fn run(
             let dressed = dressed
                 .get(stage.hunter)
                 .is_ok_and(|hunter| hunter.dressed.is_some());
-            let unbuilt = programs.map_or(0, |programs| programs.waiting());
+            let unbuilt = missing.total();
             if dressing.frame(dressed, unbuilt) && can_fade {
                 info!(
                     frames = dressing.frames,
-                    unbuilt, "The login scene is ready to show"
+                    unbuilt,
+                    ?missing,
+                    ?covered,
+                    "The login scene is ready to show"
                 );
                 let Phase::Dressing(_, stage) = std::mem::take(&mut live.phase) else {
                     unreachable!("the phase was just matched")
@@ -797,7 +828,10 @@ pub(crate) fn run(
             }
         }
         Phase::Shown(_) => {
-            live.fade = (live.fade - clock.delta_secs().min(MAX_FADE_STEP)).max(0.0);
+            if live.reveal.elapsed < 4.0 || live.fade > 0.0 {
+                live.reveal
+                    .advance(clock.delta_secs(), &mut live.fade, missing);
+            }
             if let Some(ground) = ground.as_ref().and_then(|ground| ground.0.as_ref())
                 && !next_creature(&mut commands, live, (&wanting.settings, ground), &mut scene)
                 && live.move_on(&mut wanting)

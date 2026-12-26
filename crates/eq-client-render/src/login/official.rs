@@ -171,6 +171,13 @@ pub(crate) struct LoginLook {
 }
 
 impl LoginLook {
+    pub(crate) fn preparing() -> Self {
+        Self {
+            loading: loading::Files::prepare(),
+            ..default()
+        }
+    }
+
     /// Whether the skin's screens show, rather than the client's own
     /// windows.
     pub(crate) const fn official(&self) -> bool {

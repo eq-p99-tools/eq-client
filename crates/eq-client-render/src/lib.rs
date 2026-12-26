@@ -480,6 +480,9 @@ fn assemble(
     if front.has_login() {
         // The first frame may clear before the login pictures reach the GPU.
         app.insert_resource(ClearColor(login::LOADING_CLEAR));
+        if !login_scene::comparison(&config) {
+            app.insert_resource(login::LoginLook::preparing());
+        }
     }
     app.insert_resource(front);
     app.insert_resource(login::LoginStrings::load(config.eq_directory.as_deref()));
