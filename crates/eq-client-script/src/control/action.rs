@@ -246,6 +246,40 @@ mod tests {
     }
 
     #[test]
+    fn say_is_one_local_chat_step_and_never_a_command() {
+        for text in [
+            "",
+            " ",
+            "#help",
+            " /camp",
+            " #zone",
+            "hi\n/quit",
+            "a\0b",
+            "a\tb",
+            "a\u{12}b",
+            "こんにちは",
+            &"x".repeat(121),
+        ] {
+            assert!(
+                decode(&request(json!({"kind":"say","text":text}))).is_err(),
+                "{text:?}"
+            );
+        }
+        assert!(
+            decode(&request(
+                json!({"kind":"say","text":"hello","channel":"guild"})
+            ))
+            .is_err()
+        );
+        for text in ["Hail, friend!", &"x".repeat(120)] {
+            check(
+                json!({"kind":"say","text":text}),
+                Step::Chat(eq_client_core::OutboundChat::Say(text.into())),
+            );
+        }
+    }
+
+    #[test]
     fn entry_accepts_only_a_list_revision_and_server_slot() {
         let valid = json!({"version":1,"instance":"test","id":8,"op":"enter_world",
             "observed_revision":14,"selection_id":2,"slot":0});
