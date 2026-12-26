@@ -853,6 +853,50 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_character_is_forgotten_only_for_the_login_and_world_that_listed() {
+        let root = folder();
+        let now = Instant::now();
+        let mut history = History::default();
+        let keys = [
+            key("scope", "Other", "Two"),
+            key("other", "World", "Two"),
+            key("scope", "World", "Two"),
+        ];
+        for (x, entry) in [1.0, 2.0, 3.0].into_iter().zip(&keys) {
+            let location = Location {
+                look: Some(dressed()),
+                ..point("qeynos", x)
+            };
+            history.observe(Some(&root), Some((entry.clone(), location)), now);
+        }
+        let front = crate::login::testing::scoped("scope");
+        let mut online = OnlineState::new(true);
+        let latest = || History::default().latest(Some(&root));
+        let expected: Vec<_> = keys.iter().rev().cloned().collect();
+        online.selection = Some(Selection::new(1, vec![listed(0, "One")]));
+        history.start_list(Some(&root), &front, &mut online);
+        assert_eq!(latest(), expected);
+        testing::news(
+            &mut online,
+            [eq_client_core::WorldEvent::WorldName {
+                short_name: "World".into(),
+            }],
+        );
+        online.selection = Some(Selection::new(2, vec![listed(0, "Two")]));
+        history.start_list(Some(&root), &front, &mut online);
+        assert_eq!(latest(), expected);
+        for (id, list) in [(3, vec![listed(0, "One")]), (4, vec![])] {
+            history.played(Some(&root), &keys[2], now);
+            online.selection = Some(Selection::new(id, list));
+            history.start_list(Some(&root), &front, &mut online);
+            assert_eq!(latest(), expected[1..]);
+            let look = History::default().last_played(Some(&root)).unwrap();
+            assert_eq!(look.position, point("qeynos", 2.0).position);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_list_starts_on_the_character_last_played_once_its_world_is_named() {
         let root = folder();
         let mut history = History::default();
