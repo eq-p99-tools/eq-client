@@ -97,6 +97,7 @@ impl Plan {
     }
 }
 
+mod controls;
 mod store;
 use std::{
     collections::BTreeMap,
