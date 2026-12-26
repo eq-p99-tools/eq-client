@@ -251,15 +251,39 @@ impl Trip {
             .translation = origin;
     }
 
-    /// One frame: the script decides, a use is answered, and the walker
-    /// goes where it heads or rides the lift.
-    fn frame(&mut self) {
-        let stood = self.aboard().then(|| self.rise());
-        self.tick += 1;
+    /// The lookup runs on a real worker. Let it finish before advancing
+    /// simulated time or moving either the walker or the doors.
+    fn advance(&mut self, tick: u64) -> bool {
+        if self
+            .app
+            .world()
+            .resource::<Script>()
+            .carried
+            .as_ref()
+            .is_some_and(Carried::searching)
+        {
+            std::thread::yield_now();
+            return false;
+        }
+        self.tick = tick;
         let now = self.now();
         self.app
             .insert_resource(eq_client_state::real_clock::TestNow(now));
         frame_at(&mut self.app, self.tick * FRAME);
+        true
+    }
+
+    fn frame(&mut self) {
+        self.frame_at_tick(self.tick + 1);
+    }
+
+    /// One frame: the script decides, a use is answered, and the walker
+    /// goes where it heads or rides the lift.
+    fn frame_at_tick(&mut self, tick: u64) {
+        let stood = self.aboard().then(|| self.rise());
+        if !self.advance(tick) {
+            return;
+        }
         while let Ok(command) = self.sent.try_recv() {
             let ClientCommand::Door(ask) = command else {
                 panic!("{command:?}")
@@ -383,8 +407,7 @@ fn a_walk_that_starts_on_the_wheel_of_a_lift_steps_down_from_it() {
     trip.tick += 80;
     // It would leave again while the way is found, which takes no game time.
     while trip.app.world().resource::<Script>().following.is_none() {
-        trip.tick -= 1;
-        trip.frame();
+        trip.frame_at_tick(trip.tick);
         std::thread::yield_now();
     }
     trip.finish();
@@ -409,12 +432,7 @@ fn a_walk_goes_to_a_place_on_a_lift_that_is_away() {
         script.is_some_and(|script| script.status().phase() == Phase::Running)
     };
     while running(&trip) {
-        trip.tick += 1;
-        let now = trip.now();
-        trip.app
-            .insert_resource(eq_client_state::real_clock::TestNow(now));
-        frame_at(&mut trip.app, trip.tick * FRAME);
-        std::thread::yield_now();
+        trip.advance(trip.tick + 1);
     }
     assert_eq!(trip.feet, GROUND);
 }
@@ -452,4 +470,42 @@ fn a_walk_lets_a_lift_already_on_its_way_come() {
     }
     trip.finish();
     assert!(trip.feet.distance(TOP) < 6.0, "{}", trip.feet);
+}
+
+#[test]
+fn waiting_for_pads_and_lifts_costs_the_test_walker_no_simulated_time() {
+    // Start the real search and delay its answer for another walk in the
+    // same scene, even if the worker finished immediately.
+    let mut first = Trip::new(false, GROUND, TOP);
+    while first.app.world().resource::<Script>().carried.is_none() {
+        first.frame();
+    }
+    let mut search = first
+        .app
+        .world_mut()
+        .resource_mut::<Script>()
+        .carried
+        .take()
+        .unwrap();
+    let release = search.delay_result();
+    let mut trip = Trip::new(false, GROUND, TOP);
+    trip.app.world_mut().resource_mut::<Script>().carried = Some(search);
+    let before = trip.now();
+    // More attempts than would exhaust the five-minute planning deadline.
+    for _ in 0..(300_000 / FRAME + 10) {
+        trip.frame();
+    }
+    assert_eq!(trip.now(), before);
+    assert_eq!(trip.uses, [] as [u8; 0]);
+    release(
+        trip.app
+            .world_mut()
+            .resource_mut::<Script>()
+            .carried
+            .as_mut()
+            .unwrap(),
+    );
+    trip.finish();
+    assert!(trip.feet.distance(TOP) < 6.0, "{}", trip.feet);
+    assert_eq!(trip.uses, [LOW]);
 }

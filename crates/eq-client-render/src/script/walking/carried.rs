@@ -224,3 +224,23 @@ fn lands(lines: &PadLines, line: ZoneLine, origin: Vec3) -> Option<Vec3> {
         .landing(&line_destination(line), entry)
         .map(|landing| Vec3::from_array(eq_client_core::render_position(landing)))
 }
+
+#[cfg(test)]
+impl Carried {
+    pub(super) fn searching(&self) -> bool {
+        matches!(&self.found, Found::Finding { task, .. } if !task.is_finished())
+    }
+
+    /// Hold the result of a real search until the test releases it. It may have
+    /// finished on the very frame that started it.
+    pub(super) fn delay_result(&mut self) -> impl FnOnce(&mut Self) + use<> {
+        let saved = std::mem::replace(
+            &mut self.found,
+            Found::Finding {
+                cancelled: Arc::new(AtomicBool::new(false)),
+                task: AsyncComputeTaskPool::get().spawn(std::future::pending()),
+            },
+        );
+        move |search| search.found = saved
+    }
+}
