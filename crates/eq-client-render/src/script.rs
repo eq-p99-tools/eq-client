@@ -1043,15 +1043,23 @@ impl Script {
         if over {
             return Ok(None);
         }
-        self.progress
-            .expected_world
+        if let Some(expected) = &self.progress.expected_world
+            && let Some(reason) = scope::refusal(expected, online)
+        {
+            if matches!(self.current, Some((Step::WaitZone(_), _)))
+                || online.world().pending_transfer().is_some()
+            {
+                return Err(format!(
+                    "This run was limited to {}. wait_zone only waits for a zone to load. \
+                     To continue in another zone, start cross_zone before the transfer begins. {reason}",
+                    expected.zone
+                ));
+            }
+            return Err(reason);
+        }
+        self.world_gesture
             .as_ref()
-            .and_then(|expected| scope::refusal(expected, online))
-            .or_else(|| {
-                self.world_gesture
-                    .as_ref()
-                    .and_then(|gesture| gesture.refusal(online))
-            })
+            .and_then(|gesture| gesture.refusal(online))
             .map_or(Ok(None), Err)
     }
 

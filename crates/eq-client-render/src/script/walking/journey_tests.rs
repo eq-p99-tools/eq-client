@@ -165,6 +165,111 @@ fn a_journey_that_ends_in_its_zone_goes_on_to_the_next_statement() {
     assert!(script.journey.is_none());
 }
 
+fn second_transfer(
+    step: &str,
+) -> (
+    App,
+    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+) {
+    use eq_client_core::{ClientCommand, OutboundChat, chat::ChatCommand};
+    let mut app = journey(
+        &format!(
+            "travel_to(\"gfaydark\", 600000)\ngm(\"zone butcher\")\n{step}\ngm(\"show zone_status\")\nwait(5000)\n"
+        ),
+        [8.0, 12.0],
+    );
+    let (sender, commands) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    until(&mut app, |app| crossing(app).is_some());
+    enter(&mut app, 2, "gfaydark", "butcher");
+    until(&mut app, |app| {
+        let script = app.world().resource::<Script>();
+        script.journey.is_none()
+            && (script.crossing.is_some()
+                || matches!(script.current, Some((Step::WaitZone(_) | Step::Wait(_), _))))
+    });
+    let ClientCommand::Chat(chat) = commands.try_recv().unwrap() else {
+        panic!("expected a zone request");
+    };
+    assert_eq!(chat.stamp.session_id, 2);
+    assert_eq!(
+        chat.command,
+        ChatCommand::InAdmission {
+            message: OutboundChat::Say("#zone butcher".into()),
+            tongue: eq_client_core::Tongue::COMMON,
+        }
+    );
+    assert!(commands.try_recv().is_err());
+    (app, commands)
+}
+
+#[test]
+fn after_a_journey_wait_zone_explains_how_to_allow_a_second_crossing() {
+    for (step, offer) in [
+        ("wait_zone(\"butcher\")", true),
+        ("wait_zone(\"butcher\")", false),
+        ("wait(1000)", true),
+    ] {
+        let (mut app, commands) = second_transfer(step);
+        if offer {
+            testing::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [line_offer("butcher")],
+            );
+        } else {
+            enter(&mut app, 3, "butcher", "gfaydark");
+        }
+        run_frame(&mut app);
+        let status = app
+            .world()
+            .get_resource::<Script>()
+            .map_or_else(|| app.world().resource::<RunStatus>(), Script::status);
+        assert_eq!(status.phase(), Phase::Failed);
+        assert!(status.scope_refused);
+        assert_eq!(status.expected_world.as_ref().unwrap().admission_id, 2);
+        let message = &status.events().back().unwrap().message;
+        assert!(
+            message.contains("gfaydark")
+                && !message.contains("  ")
+                && message.contains("wait_zone")
+                && message.contains("cross_zone"),
+            "{message}"
+        );
+        assert!(commands.try_recv().is_err());
+    }
+}
+
+#[test]
+fn after_a_journey_cross_zone_waits_for_the_new_admission_before_the_next_command() {
+    use eq_client_core::{ClientCommand, OutboundChat, chat::ChatCommand};
+    let (mut app, commands) = second_transfer("cross_zone(\"butcher\", 60000)");
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [line_offer("butcher")],
+    );
+    run_frame(&mut app);
+    assert!(commands.try_recv().is_err());
+    enter(&mut app, 3, "butcher", "gfaydark");
+    until(&mut app, |app| {
+        matches!(
+            app.world().resource::<Script>().current,
+            Some((Step::Wait(_), _))
+        )
+    });
+    let ClientCommand::Chat(chat) = commands.try_recv().unwrap() else {
+        panic!("expected the next command");
+    };
+    assert_eq!(chat.stamp.session_id, 3);
+    assert_eq!(
+        chat.command,
+        ChatCommand::InAdmission {
+            message: OutboundChat::Say("#show zone_status".into()),
+            tongue: eq_client_core::Tongue::COMMON,
+        }
+    );
+    assert!(commands.try_recv().is_err());
+}
+
 #[test]
 fn a_journey_whose_crossing_cannot_be_walked_says_so_once_no_other_is_left() {
     // The line lies where there is no floor.
@@ -382,103 +487,4 @@ fn an_old_refusal_or_one_for_another_line_does_not_stop_a_new_crossing() {
         app.world().resource::<Script>().status().phase(),
         Phase::Running
     );
-}
-
-fn second_transfer(
-    step: &str,
-) -> (
-    App,
-    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
-) {
-    use eq_client_core::{ClientCommand, OutboundChat, chat::ChatCommand};
-    let mut app = journey(
-        &format!(
-            "travel_to(\"gfaydark\", 600000)\ngm(\"zone butcher\")\n{step}\ngm(\"show zone_status\")\nwait(5000)\n"
-        ),
-        [8.0, 12.0],
-    );
-    let (sender, commands) = std::sync::mpsc::sync_channel(4);
-    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
-    until(&mut app, |app| crossing(app).is_some());
-    enter(&mut app, 2, "gfaydark", "butcher");
-    until(&mut app, |app| {
-        let script = app.world().resource::<Script>();
-        script.journey.is_none()
-            && (script.crossing.is_some() || matches!(script.current, Some((Step::WaitZone(_), _))))
-    });
-    let ClientCommand::Chat(chat) = commands.try_recv().unwrap() else {
-        panic!("expected a zone request");
-    };
-    assert_eq!(chat.stamp.session_id, 2);
-    assert_eq!(
-        chat.command,
-        ChatCommand::InAdmission {
-            message: OutboundChat::Say("#zone butcher".into()),
-            tongue: eq_client_core::Tongue::COMMON,
-        }
-    );
-    assert!(commands.try_recv().is_err());
-    (app, commands)
-}
-
-#[test]
-fn after_a_journey_wait_zone_explains_how_to_allow_a_second_crossing() {
-    for offer in [true, false] {
-        let (mut app, commands) = second_transfer("wait_zone(\"butcher\")");
-        if offer {
-            testing::news(
-                &mut app.world_mut().resource_mut::<OnlineState>(),
-                [line_offer("butcher")],
-            );
-        } else {
-            enter(&mut app, 3, "butcher", "gfaydark");
-        }
-        run_frame(&mut app);
-        let status = app
-            .world()
-            .get_resource::<Script>()
-            .map_or_else(|| app.world().resource::<RunStatus>(), Script::status);
-        assert_eq!(status.phase(), Phase::Failed);
-        assert!(status.scope_refused);
-        assert_eq!(status.expected_world.as_ref().unwrap().admission_id, 2);
-        let message = &status.events().back().unwrap().message;
-        assert!(
-            message.contains("gfaydark")
-                && message.contains("wait_zone")
-                && message.contains("cross_zone"),
-            "{message}"
-        );
-        assert!(commands.try_recv().is_err());
-    }
-}
-
-#[test]
-fn after_a_journey_cross_zone_waits_for_the_new_admission_before_the_next_command() {
-    use eq_client_core::{ClientCommand, OutboundChat, chat::ChatCommand};
-    let (mut app, commands) = second_transfer("cross_zone(\"butcher\", 60000)");
-    testing::news(
-        &mut app.world_mut().resource_mut::<OnlineState>(),
-        [line_offer("butcher")],
-    );
-    run_frame(&mut app);
-    assert!(commands.try_recv().is_err());
-    enter(&mut app, 3, "butcher", "gfaydark");
-    until(&mut app, |app| {
-        matches!(
-            app.world().resource::<Script>().current,
-            Some((Step::Wait(_), _))
-        )
-    });
-    let ClientCommand::Chat(chat) = commands.try_recv().unwrap() else {
-        panic!("expected the next command");
-    };
-    assert_eq!(chat.stamp.session_id, 3);
-    assert_eq!(
-        chat.command,
-        ChatCommand::InAdmission {
-            message: OutboundChat::Say("#show zone_status".into()),
-            tongue: eq_client_core::Tongue::COMMON,
-        }
-    );
-    assert!(commands.try_recv().is_err());
 }

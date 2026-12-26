@@ -1061,11 +1061,12 @@ pub(super) fn aim(
             ),
             Some(why) => why,
         };
-        Err(refuse(if faces > 0 {
-            format!("{why}; no usable drawn-triangle point among {faces} additional face samples")
+        if faces > 0 {
+            info!("{why}; no usable drawn-triangle point among {faces} additional face samples");
+            Err(thing.covered().to_owned())
         } else {
-            why
-        }))
+            Err(refuse(why))
+        }
     });
     scripted.aim = Some(verdict);
 }
