@@ -1417,3 +1417,37 @@ fn a_missing_render_callback_cannot_extend_the_fifteen_second_deadline() {
     assert!(live(&app).lake());
     assert_eq!(count::<Acting>(&mut app), 0);
 }
+
+#[test]
+fn a_render_stall_after_the_first_painting_frame_cannot_spend_the_centred_second() {
+    let mut app = covered_login();
+    app.insert_resource(Programs::default());
+    frame(&mut app, 0.01);
+    let art = app
+        .world_mut()
+        .query::<&crate::programs::Painting>()
+        .single(app.world())
+        .unwrap()
+        .clone();
+    let start = app.world().resource::<Time<Real>>().startup();
+    art.complete(start);
+    frame(&mut app, 0.01);
+    let mut scene = app.world_mut().resource_mut::<LoginScene>();
+    scene.phase = Phase::Loading;
+    assert!(!scene.give_up("no zone"));
+    // The update thread keeps running but the painter has no second frame.
+    frame(&mut app, 3.0);
+    assert!(live(&app).opening());
+    let resume = start + Duration::from_secs(3);
+    art.complete(resume);
+    frame(&mut app, 0.01);
+    for i in 1..=18 {
+        art.complete(resume + Duration::from_millis(i * 50));
+        frame(&mut app, 0.05);
+    }
+    assert!(live(&app).opening());
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    art.complete(resume + Duration::from_millis(950));
+    frame(&mut app, 0.05);
+    assert!(live(&app).lake());
+}
