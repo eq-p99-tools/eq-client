@@ -2954,10 +2954,8 @@ fn a_script_corpse_aim_refuses_full_window_cover_and_rechecks_the_press() {
     let (mut app, commands, _) = corpse_aim_scene(false);
     let cover = corpse_cover(&mut app, Vec2::splat(2000.0));
     scripted_frame(&mut app, Thing::Spawn(42), None, false);
-    assert!(matches!(
-        app.world_mut().resource_mut::<ScenePointer>().aim.take(),
-        Some(Err(_))
-    ));
+    let aimed = app.world_mut().resource_mut::<ScenePointer>().aim.take();
+    assert_eq!(aimed, Some(Err("a window covers that spawn".to_owned())));
     assert!(commands.try_recv().is_err());
     app.world_mut()
         .get_mut::<InheritedVisibility>(cover)
