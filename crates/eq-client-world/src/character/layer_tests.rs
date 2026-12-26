@@ -98,7 +98,7 @@ fn a_swinging_leg_cannot_tug_the_falling_body_back_and_forth() {
     let peak = reach(0.5);
     let ends = reach(0.0).max(reach(1.0));
     assert!(peak > ends + 0.1, "{peak} {ends}");
-    let gap = (peak + ends) * 0.5;
+    let gap = peak.midpoint(ends);
     let mut fight = Fight::new(asset);
     let fell = std::time::Instant::now();
     let mut actor = fight.app.world_mut().entity_mut(fight.root);
