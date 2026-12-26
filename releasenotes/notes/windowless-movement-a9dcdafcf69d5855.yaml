@@ -1,0 +1,2 @@
+features:
+  - "On a private test server, the windowless client can now move, stop and turn to a heading on dry, static terrain. Movement is off by default, so enable it with `--eq-dir <installation> --allow-movement`."

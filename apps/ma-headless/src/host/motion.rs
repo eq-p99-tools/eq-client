@@ -43,14 +43,30 @@ pub(super) struct Permit {
 }
 
 enum Progress {
+    Aligned,
     Pending,
     Completed,
     Stopped,
     Blocked,
 }
 
+#[derive(Clone, Copy)]
+enum Input {
+    Key(Act),
+    Face(f32),
+}
+
+// Match the graphical FaceHeading step's deadline and half-unit tolerance.
+const FACE_LIMIT: Duration = Duration::from_secs(5);
+
+fn aligned(at: f32, goal: f32) -> bool {
+    eq_client_core::movement::frame::arc(at, goal).abs() <= 0.5
+}
+
 struct Run {
-    act: Act,
+    // The shared turn controller identifies a guidance source by pointer.
+    owner: std::sync::Arc<()>,
+    input: Input,
     start: WorldPosition,
     release: Instant,
     previous: Instant,
@@ -61,17 +77,30 @@ struct Run {
 }
 
 impl Run {
-    fn reply(&mut self, created: Instant, accepted: Option<WorldPosition>) {
-        if self.pending.remove(&created) {
-            if let Some(position) = accepted {
-                self.progressed |= match self.act {
-                    Act::TurnLeft | Act::TurnRight => {
-                        position.heading.to_bits() != self.start.heading.to_bits()
-                    }
-                    _ => (position.x - self.start.x).hypot(position.y - self.start.y) > 0.,
-                };
-            } else {
-                self.failed = Some("worker refused movement");
+    fn reply(&mut self, created: Instant, accepted: Option<WorldPosition>, now: Instant) {
+        if !self.pending.remove(&created) {
+            return;
+        }
+        let Some(position) = accepted else {
+            self.failed = Some("worker refused movement");
+            return;
+        };
+        match self.input {
+            Input::Face(goal) => {
+                // An intermediate turn is not arrival. Check the last reply
+                // as well as the current player heading before completion.
+                self.progressed =
+                    (self.progressed || now < self.release) && aligned(position.heading, goal);
+                if self.progressed {
+                    self.release = self.release.min(now);
+                }
+            }
+            Input::Key(Act::TurnLeft | Act::TurnRight) => {
+                self.progressed |= position.heading.to_bits() != self.start.heading.to_bits();
+            }
+            Input::Key(_) => {
+                self.progressed |=
+                    (position.x - self.start.x).hypot(position.y - self.start.y) > 0.;
             }
         }
     }
@@ -97,7 +126,7 @@ fn exact(world: &ClientWorld) -> Option<(u64, SpeedInputs)> {
 }
 
 impl Motion {
-    pub(super) fn receive(&mut self, world: &ClientWorld, changes: &Changes) {
+    pub(super) fn receive(&mut self, world: &ClientWorld, changes: &Changes, now: Instant) {
         self.placements.observe(world, changes);
         if changes.motion
             && let Some(grant) = world.motion()
@@ -111,12 +140,13 @@ impl Motion {
             run.reply(
                 moved.created,
                 moved.refused.is_none().then_some(moved.position),
+                now,
             );
         }
         for reply in &changes.replies {
             if let Reply::MotionRefused { created, reason } = reply {
                 self.controls.refuse_move(world, *created, reason);
-                run.reply(*created, None);
+                run.reply(*created, None, now);
             }
         }
         if changes.placed.is_some()
@@ -202,6 +232,21 @@ impl Motion {
         if now >= run.release + Duration::from_secs(2) {
             return Err("movement unconfirmed");
         }
+        if let Input::Face(goal) = run.input
+            && !run.stopping
+        {
+            let at = world.player().ok_or("player unavailable")?.position.heading;
+            if aligned(run.start.heading, goal) {
+                return Ok(if aligned(at, goal) {
+                    Progress::Aligned
+                } else {
+                    Progress::Blocked
+                });
+            }
+            if now >= run.release && !(run.progressed && aligned(at, goal)) {
+                return Err("heading not confirmed");
+            }
+        }
         self.frame(world, &floor, queue, now, &mut run)?;
         if now >= run.release + Duration::from_millis(250)
             && run.pending.is_empty()
@@ -263,11 +308,6 @@ impl Host {
         duration: Duration,
         now: Instant,
     ) -> Outcome {
-        if self.movement_permit() != Some(observed)
-            || now + duration + Duration::from_secs(2) >= self.until
-        {
-            return Err("movement_unavailable");
-        }
         let act = match direction {
             MoveCommand::Forward => Act::Forward,
             MoveCommand::Back => Act::Back,
@@ -277,9 +317,29 @@ impl Host {
             MoveCommand::TurnRight => Act::TurnRight,
             _ => return Err("unsupported_headless_action"),
         };
+        self.start_input(observed, Input::Key(act), duration, now)
+    }
+
+    pub(super) fn start_face(&mut self, observed: Permit, goal: f32, now: Instant) -> Outcome {
+        self.start_input(observed, Input::Face(goal), FACE_LIMIT, now)
+    }
+
+    fn start_input(
+        &mut self,
+        observed: Permit,
+        input: Input,
+        duration: Duration,
+        now: Instant,
+    ) -> Outcome {
+        if self.movement_permit() != Some(observed)
+            || now + duration + Duration::from_secs(2) >= self.until
+        {
+            return Err("movement_unavailable");
+        }
         let start = self.world.player().ok_or("movement_unavailable")?.position;
         self.motion.as_mut().ok_or("movement_unavailable")?.run = Some(Run {
-            act,
+            owner: std::sync::Arc::new(()),
+            input,
             start,
             release: now + duration,
             previous: now,
@@ -329,6 +389,10 @@ impl Host {
             motion.tick(&self.world, &self.zone, queue, now)
         };
         match result {
+            Ok(Progress::Aligned) => {
+                self.run["phase"] = json!("completed");
+                self.run["evidence"] = json!("observed_heading");
+            }
             Ok(Progress::Completed) => {
                 self.run["phase"] = json!("completed");
                 self.run["evidence"] = json!("local_worker_motion");

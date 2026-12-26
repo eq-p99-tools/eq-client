@@ -173,7 +173,7 @@ impl Host {
         let prior = self.scope();
         let changes = self.world.apply(&update, now, &NoSpells);
         if let Some(motion) = self.motion.as_mut() {
-            motion.receive(&self.world, &changes);
+            motion.receive(&self.world, &changes, now);
         }
         self.target_update(&update, now);
         if let Some(done) = self.world.camp_completion() {
@@ -359,10 +359,19 @@ impl Host {
             return Ok(());
         }
         if let Ok(steps) = action.program().into_steps()
-            && let [eq_client_script::Step::Move(direction, duration)] = steps.as_slice()
+            && let [step] = steps.as_slice()
         {
-            let permit = entry.movement.ok_or("movement_not_observed")?;
-            return self.start_move(permit, *direction, *duration, now);
+            use eq_client_script::Step;
+            let permit = || entry.movement.ok_or("movement_not_observed");
+            match step {
+                Step::Move(direction, duration) => {
+                    return self.start_move(permit()?, *direction, *duration, now);
+                }
+                Step::FaceHeading(goal) if self.motion.is_some() => {
+                    return self.start_face(permit()?, *goal, now);
+                }
+                _ => {}
+            }
         }
         let actors = entry.actors.clone();
         self.select(
@@ -439,7 +448,7 @@ impl Host {
             capabilities.push("say");
         }
         if ready {
-            capabilities.push("move");
+            capabilities.extend(["move", "face"]);
         }
         if !self.moving() && self.offers_target() {
             capabilities.push("target");
