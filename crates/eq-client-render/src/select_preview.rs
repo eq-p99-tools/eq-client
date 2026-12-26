@@ -164,6 +164,11 @@ impl Preview {
         self.wanted.is_some() && self.wanted == self.shown
     }
 
+    /// The highlighted character still has a scenery job in flight.
+    pub(crate) fn preparing(&self) -> bool {
+        self.wanted.is_some() && self.loading.pending(Some(self.job))
+    }
+
     /// A script gesture must still name the currently highlighted, loaded model.
     pub(crate) fn input_key(&self, online: &OnlineState) -> Option<Listed> {
         current_listed(online).filter(|listed| self.showing() && self.shown == Some(*listed))
@@ -680,35 +685,84 @@ mod tests {
         (app, heard)
     }
 
+    fn send_choices(heard: &SessionLog) {
+        use eq_client_core::{WorldEvent, WorldUpdate};
+        let choice = |slot, name: &str| CharacterChoice {
+            slot,
+            name: name.into(),
+            level: Some(1),
+            zone_id: Some(22),
+            look: Some(CharacterLook {
+                race: 1,
+                ..default()
+            }),
+        };
+        heard.lock().unwrap().sessions[0]
+            .0
+            .try_send(WorldUpdate::Game(WorldEvent::CharacterSelection {
+                connection_id: 2,
+                selection_id: 7,
+                characters: vec![choice(1, "First"), choice(4, "Second")],
+                creation: None,
+                deletion: None,
+            }))
+            .unwrap();
+    }
+
+    #[test]
+    fn the_list_covers_unfinished_scenery_with_a_backdrop_until_the_preview_is_shown() {
+        use crate::{
+            character_select::Root, controls_base::Button, skinned::Skinned, windows::WindowId,
+        };
+
+        for skinned in [false, true] {
+            let (mut app, heard) = selection_app(true);
+            if skinned {
+                app.insert_resource(Skinned::of(&[WindowId::CharacterSelect]));
+            }
+            send_choices(&heard);
+            app.update();
+            let preview = app.world().resource::<Preview>();
+            let listed = preview.wanted.unwrap();
+            assert!(preview.loading.pending(Some(preview.job)));
+            let mut root = app.world_mut().query_filtered::<(
+                &BackgroundColor,
+                Option<&BackgroundGradient>,
+                Has<Button>,
+            ), With<Root>>();
+            let (color, sky, blocks_camera) = root.single(app.world()).unwrap();
+            assert_eq!(color.0.alpha(), 1.0);
+            assert!(blocks_camera);
+            assert!(
+                sky.is_some_and(|gradient| !gradient.0.is_empty()),
+                "skinned={skinned}"
+            );
+
+            // An unavailable preview stops waiting and keeps its opaque cover.
+            app.world_mut().resource_mut::<Preview>().loading.clear();
+            app.update();
+            let (color, sky, blocks_camera) = root.single(app.world()).unwrap();
+            assert_eq!(color.0.alpha(), 1.0);
+            assert!(blocks_camera && sky.is_none());
+
+            app.insert_resource(Preview::for_tests(listed, 30.0));
+            app.update();
+            let (color, sky, blocks_camera) = root.single(app.world()).unwrap();
+            assert_eq!(color.0.alpha(), 0.0);
+            assert!(!blocks_camera && sky.is_none());
+        }
+    }
+
     #[test]
     fn character_selection_accepts_input_while_each_preview_is_still_pending() {
         use crate::{
             character_select::Action,
             windows::{Shown, WindowId},
         };
-        use eq_client_core::{ClientCommand, WorldEvent, WorldUpdate};
+        use eq_client_core::ClientCommand;
         for launched in [true, false] {
             let (mut app, heard) = selection_app(launched);
-            let choice = |slot, name: &str| CharacterChoice {
-                slot,
-                name: name.into(),
-                level: Some(1),
-                zone_id: Some(22),
-                look: Some(CharacterLook {
-                    race: 1,
-                    ..default()
-                }),
-            };
-            heard.lock().unwrap().sessions[0]
-                .0
-                .try_send(WorldUpdate::Game(WorldEvent::CharacterSelection {
-                    connection_id: 2,
-                    selection_id: 7,
-                    characters: vec![choice(1, "First"), choice(4, "Second")],
-                    creation: None,
-                    deletion: None,
-                }))
-                .unwrap();
+            send_choices(&heard);
             if !launched {
                 // On a running login screen the login field owned the keyboard
                 // last frame. The new list takes input in its very first update.
