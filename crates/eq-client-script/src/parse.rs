@@ -414,7 +414,7 @@ pub enum MoveCommand {
 }
 
 impl MoveCommand {
-    fn named(name: &str) -> Option<Self> {
+    pub(crate) fn named(name: &str) -> Option<Self> {
         Some(match name {
             "forward" => Self::Forward,
             "back" => Self::Back,

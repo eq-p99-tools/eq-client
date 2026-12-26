@@ -170,6 +170,7 @@ pub struct Script {
     session: RunSession,
     cursor_start: Option<u64>,
     cursor_storage: Option<cursor_storage::Storage>,
+    direct: Option<control::agent::Guard>,
     crossing: Option<safeguards::Crossing>,
     /// The walk through zones a `travel_to` step makes, one crossing at a time.
     journey: Option<journey::Journey>,
@@ -365,6 +366,7 @@ impl Script {
             session: RunSession::BeforeAdmission,
             cursor_start: None,
             cursor_storage: None,
+            direct: None,
             crossing: None,
             journey: None,
             guards: safeguards::Guards::default(),
@@ -993,10 +995,41 @@ impl Script {
         self.pressed = None;
     }
 
+    fn cursor_refusal(
+        &mut self,
+        online: &crate::online::OnlineState,
+        inventory: Option<&crate::inventory::InventoryState>,
+    ) -> Option<String> {
+        if let Some(admission) = self.cursor_start.take() {
+            if online.world().session_id() != Some(admission) {
+                return Some("Admission changed during cursor setup".to_owned());
+            }
+            if let Some(storage) = &self.cursor_storage {
+                return storage
+                    .initial(online)
+                    .err()
+                    .map(|code| format!("Cursor setup changed: {code}"));
+            }
+        } else if !self.direct.as_ref().is_some_and(|guard| guard.empty_cursor) {
+            return None;
+        }
+        // A direct target click needs empty hands through release. Ordinary
+        // scripts can deliberately pick up items after their initial check.
+        control::cursor_setup(online, inventory)
+            .blocked
+            .map(|code| format!("Cursor setup changed: {code}"))
+    }
+
     fn checked_scope(
         &self,
         online: &crate::online::OnlineState,
+        real: &crate::real_clock::RealClock,
     ) -> Result<Option<safeguards::Stage>, String> {
+        if let Some(guard) = &self.direct
+            && let Some(reason) = guard.refusal(online, real.now())
+        {
+            return Err(reason.to_owned());
+        }
         if let Some(crossing) = &self.crossing {
             return crossing.stage(online).map(Some).map_err(str::to_owned);
         }
@@ -1638,7 +1671,7 @@ pub(super) fn guard_scope(
     delivery: delivery::Check,
 ) {
     let Some(mut script) = script else { return };
-    let scope = script.checked_scope(&online);
+    let scope = script.checked_scope(&online, &real);
     let changing = matches!(
         scope,
         Ok(Some(
@@ -1647,18 +1680,8 @@ pub(super) fn guard_scope(
     );
     let scope_error = scope.err();
     let reason = scope_error.clone().or_else(|| {
-        if let Some(admission) = script.cursor_start.take() {
-            if online.world().session_id() != Some(admission) {
-                return Some("Admission changed during cursor setup".to_owned());
-            }
-            if let Some(storage) = &script.cursor_storage {
-                if let Err(code) = storage.initial(&online) {
-                    return Some(format!("Cursor setup changed: {code}"));
-                }
-            } else if let Some(code) = control::cursor_setup(&online, inventory.as_deref()).blocked
-            {
-                return Some(format!("Cursor setup changed: {code}"));
-            }
+        if let Some(reason) = script.cursor_refusal(&online, inventory.as_deref()) {
+            return Some(reason);
         }
         let transferring = script
             .crossing
@@ -2009,7 +2032,7 @@ fn run<'w, 's>(
     // Check the same world used by this dispatch, before restoring any held
     // input, releasing a click to its handler, or advancing a wait/loop. A
     // condition in script source cannot bind the action in a later frame.
-    let crossing_stage = match script.checked_scope(&online) {
+    let crossing_stage = match script.checked_scope(&online, &real) {
         Ok(stage) => stage,
         Err(reason) => {
             script.cancel_press(&mut buttons, &mut commands);

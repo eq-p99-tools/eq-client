@@ -532,7 +532,7 @@ const fn con_word(color: eq_client_core::combat::ConColor) -> Option<&'static st
 }
 
 /// What a spawn is, as its name's color and the target window tell it.
-const fn kind_word(kind: eq_client_core::SpawnKind) -> Option<&'static str> {
+pub(super) const fn kind_word(kind: eq_client_core::SpawnKind) -> Option<&'static str> {
     use eq_client_core::SpawnKind;
     Some(match kind {
         SpawnKind::Player => "player",

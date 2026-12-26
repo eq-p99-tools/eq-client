@@ -1,0 +1,462 @@
+//! A simulated client reads the real inbox and publishes a complete status
+//! on each poll. Returning false expires the wait without advancing time.
+
+use super::Control;
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf};
+use tempfile::{TempDir, tempdir};
+
+struct Client {
+    root: TempDir,
+    status: Value,
+}
+
+impl Client {
+    fn new() -> Self {
+        let point = json!({"x": 1, "y": -1.3, "z": 0});
+        Self {
+            root: tempdir().unwrap(),
+            status: json!({
+                "version": 1, "instance": "test", "revision": 9,
+                "client_state": "open", "control_health": "ready",
+                "world": {"zone": "example", "admission_id": 23}, "admission_id": 23,
+                "last_processed_id": 8, "last_request": null,
+                "run": null, "recent_runs": [], "runbook": {"notes": "PRIVATE"},
+                "agent": {
+                    "version": 1, "connection_revision": 2,
+                    "player": {"heading": 31.25, "position": point, "hp_percent": null},
+                    "nearby": [{"spawn_id": 3, "revision": 41, "kind": "npc", "name": "Example",
+                                "distance": 12, "position": point, "extra": "PRIVATE"}],
+                    "target": {"spawn_id": 3, "revision": 41, "hp_percent": 50},
+                    "raw": "PRIVATE"
+                }
+            }),
+        }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.root.path().join("status.json")
+    }
+
+    fn inbox(&self) -> PathBuf {
+        self.root.path().join("request.json")
+    }
+
+    fn publish(&self) {
+        fs::write(self.file(), serde_json::to_vec(&self.status).unwrap()).unwrap();
+    }
+
+    fn request(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.inbox()).unwrap()).unwrap()
+    }
+
+    fn respond(&mut self) {
+        if !self.inbox().exists() {
+            return;
+        }
+        let request = self.request();
+        let id = request["id"].as_u64().unwrap();
+        if id <= self.status["last_processed_id"].as_u64().unwrap() {
+            return;
+        }
+        self.status["last_processed_id"] = json!(id);
+        let (run, outcome, code) = match request["op"].as_str().unwrap() {
+            "act" => {
+                let run = id + 20;
+                self.status["run"] = json!({
+                    "id": run, "origin": "agent", "phase": "running",
+                    "expected_world": request["expected_world"], "message": "PRIVATE"
+                });
+                (run, "accepted", "start_queued")
+            }
+            "stop" => (
+                request["run_id"].as_u64().unwrap(),
+                "stop_requested",
+                "stop_requested",
+            ),
+            other => panic!("unexpected operation {other}"),
+        };
+        self.status["last_request"] = json!({
+            "id": id, "run_id": run, "outcome": outcome, "code": code, "message": "PRIVATE"
+        });
+    }
+}
+
+struct Bridge {
+    control: Control,
+    client: Client,
+}
+
+impl Bridge {
+    fn new() -> Self {
+        let client = Client::new();
+        client.publish();
+        Self {
+            control: Control::attach(client.root.path()).unwrap(),
+            client,
+        }
+    }
+
+    fn poll(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        mut next: impl FnMut(&mut Client) -> bool,
+    ) -> Result<Value, String> {
+        let client = &mut self.client;
+        let mut polls = 0;
+        let elapsed = std::cell::Cell::new(std::time::Duration::ZERO);
+        let result = self.control.call(
+            tool,
+            args,
+            &mut super::Tick {
+                now: &|| elapsed.get(),
+                pause: &mut |pause| {
+                    elapsed.set(elapsed.get() + pause);
+                    polls += 1;
+                    assert!(polls <= 8, "{tool} failed to finish polling");
+                    if !next(client) {
+                        return false;
+                    }
+                    client.status["revision"] =
+                        json!(client.status["revision"].as_u64().unwrap() + 1);
+                    client.publish();
+                    true
+                },
+            },
+        );
+        assert!(!format!("{result:?}").contains("PRIVATE"));
+        result
+    }
+
+    fn call(&mut self, tool: &str, args: &Value) -> Result<Value, String> {
+        self.poll(tool, args, |client| {
+            client.respond();
+            true
+        })
+    }
+
+    fn observe(&mut self) -> Value {
+        self.call("observe", &json!({})).unwrap()
+    }
+
+    fn operation(&mut self) -> Value {
+        self.call("operation", &json!({})).unwrap()
+    }
+
+    fn refused(&mut self, tool: &str, args: &Value, reason: &str) {
+        assert_eq!(self.call(tool, args).unwrap_err(), reason, "{tool}");
+    }
+}
+
+fn movement() -> Value {
+    json!({"direction": "forward", "duration_ms": 50})
+}
+
+#[test]
+fn the_bridge_refuses_a_replaced_lock_file_and_non_file_inbox() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    fs::create_dir(bridge.client.inbox()).unwrap();
+    let result = bridge.poll("move", &movement(), |_| true);
+    assert_eq!(result.unwrap_err(), "unsafe_path");
+    assert!(bridge.client.inbox().is_dir());
+    let lock = bridge.client.root.path().join("agent.lock");
+    fs::rename(&lock, lock.with_extension("old")).unwrap();
+    fs::write(lock, b"").unwrap();
+    bridge.refused("observe", &json!({}), "directory_changed");
+}
+
+#[test]
+fn a_bad_channel_or_exhausted_counter_cannot_write() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.client.status["control_health"] = json!("unavailable");
+    bridge.refused("move", &movement(), "control_unavailable");
+    bridge.client.status["control_health"] = json!("ready");
+    bridge.client.status["last_processed_id"] = json!(u64::MAX);
+    bridge.client.publish();
+    bridge.observe();
+    bridge.refused("face", &json!({"heading":1}), "request_ids_exhausted");
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn a_controller_cannot_adopt_a_run_for_a_different_world() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    let result = bridge.poll("move", &movement(), |client| {
+        client.respond();
+        if client.inbox().exists() {
+            client.status["run"]["expected_world"]["admission_id"] = json!(24);
+        }
+        true
+    });
+    assert_eq!(result.unwrap_err(), "receipt_mismatch");
+    assert!(bridge.control.owned.is_none());
+    bridge.refused("move", &movement(), "check_pending_receipt");
+}
+
+fn actor() -> Value {
+    json!({"spawn_id": 3, "revision": 41})
+}
+
+#[test]
+fn move_consumes_one_observation_and_stop_needs_a_terminal_update() {
+    let mut bridge = Bridge::new();
+    bridge.refused("move", &movement(), "observe_first");
+    assert!(!bridge.client.inbox().exists());
+    assert!(bridge.observe()["player"]["hp_percent"].is_null());
+    assert_eq!(
+        bridge.call("move", &movement()).unwrap(),
+        json!({"receipt": "accepted", "request_id": 9, "run_id": 29})
+    );
+    assert_eq!(
+        bridge.client.request(),
+        json!({
+            "version": 1, "instance": "test", "id": 9, "op": "act", "observed_revision": 10,
+            "expected_world": {"zone": "example", "admission_id": 23},
+            "action": {"kind": "move", "direction": "forward", "duration_ms": 50}
+        })
+    );
+    let running = bridge
+        .poll("operation", &json!({"wait_ms": 100}), |_| false)
+        .unwrap();
+    assert_eq!(running["terminal"], false);
+    bridge.refused("stop", &json!({"run_id": 9}), "not_active_owner");
+    assert_eq!(
+        bridge.call("stop", &json!({"run_id": 29})).unwrap(),
+        json!({"receipt": "stop_requested", "request_id": 10, "run_id": 29})
+    );
+    assert_eq!(
+        bridge.client.request(),
+        json!({"version": 1, "instance": "test", "id": 10, "op": "stop", "run_id": 29})
+    );
+    assert_eq!(bridge.operation()["terminal"], false);
+    bridge.client.status["run"]["phase"] = json!("stopped");
+    bridge.client.publish();
+    assert_eq!(
+        bridge.operation(),
+        json!({"run_id": 29, "phase": "stopped", "terminal": true, "scope_refused": false})
+    );
+    bridge.refused("stop", &json!({"run_id": 29}), "not_active_owner");
+    bridge.refused("face", &json!({"heading": 1}), "observe_first");
+    bridge.observe();
+    assert_eq!(
+        bridge.call("face", &json!({"heading": 511})).unwrap()["request_id"],
+        11
+    );
+    assert_eq!(
+        bridge.client.request()["action"],
+        json!({"kind": "face", "heading": 511})
+    );
+}
+
+#[test]
+fn target_and_approach_pin_both_actor_identifiers() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.refused(
+        "target",
+        &json!({"spawn_id": 4, "revision": 41}),
+        "actor_changed",
+    );
+    bridge.call("target", &actor()).unwrap();
+    assert_eq!(
+        bridge.client.request()["action"],
+        json!({"kind": "target", "spawn_id": 3, "revision": 41})
+    );
+    bridge.client.status["run"]["phase"] = json!("completed");
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["terminal"], true);
+    bridge.observe();
+    bridge
+        .call("approach", &json!({"distance": 7, "duration_ms": 1}))
+        .unwrap();
+    assert_eq!(
+        bridge.client.request()["action"],
+        json!({
+            "kind": "approach", "distance": 7, "duration_ms": 1, "spawn_id": 3, "revision": 41
+        })
+    );
+    bridge.client.status["run"]["phase"] = json!("following");
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["terminal"], false);
+}
+
+#[test]
+fn replacement_and_same_zone_readmission_invalidate_observed_actors() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.client.status["agent"]["nearby"][0]["revision"] = json!(42);
+    bridge.client.status["agent"]["target"]["revision"] = json!(42);
+    bridge.refused("target", &actor(), "actor_changed");
+    bridge.refused(
+        "target",
+        &json!({"spawn_id": 3, "revision": 42}),
+        "actor_changed",
+    );
+    bridge.refused(
+        "approach",
+        &json!({"distance": 1, "duration_ms": 500}),
+        "target_changed",
+    );
+    bridge.client.status["admission_id"] = json!(24);
+    bridge.client.status["world"]["admission_id"] = json!(24);
+    bridge.refused("move", &movement(), "world_changed");
+    bridge.client.status["instance"] = json!("replacement");
+    bridge.client.publish();
+    bridge.refused("observe", &json!({}), "instance_changed");
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn reconnect_cannot_reuse_an_admission_or_actor() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.client.status["agent"]["connection_revision"] = json!(3);
+    bridge.refused("target", &actor(), "world_changed");
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn missing_target_stale_status_and_lost_opt_in_prevent_writes() {
+    let mut bridge = Bridge::new();
+    bridge.client.status["agent"]["target"] = Value::Null;
+    bridge.client.publish();
+    bridge.observe();
+    bridge.refused(
+        "approach",
+        &json!({"distance": 1, "duration_ms": 500}),
+        "target_required",
+    );
+    assert_eq!(
+        bridge.poll("move", &movement(), |_| false).unwrap_err(),
+        "stale_status"
+    );
+    bridge.client.status["agent"] = Value::Null;
+    bridge.client.publish();
+    bridge.refused("observe", &json!({}), "agent_unavailable");
+    bridge.refused("move", &movement(), "observe_first");
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn a_late_receipt_blocks_all_writes_until_checked_without_retry() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    let timeout = bridge.poll("move", &movement(), |client| !client.inbox().exists());
+    assert_eq!(timeout.unwrap_err(), "receipt_unconfirmed");
+    let inbox = bridge.client.inbox();
+    let first = fs::read(&inbox).unwrap();
+    bridge.observe();
+    bridge.refused("move", &movement(), "check_pending_receipt");
+    bridge.refused("stop", &json!({"run_id": 29}), "check_pending_receipt");
+    assert_eq!(fs::read(&inbox).unwrap(), first);
+    assert_eq!(
+        bridge.operation(),
+        json!({"receipt": "accepted", "request_id": 9, "run_id": 29})
+    );
+    assert_eq!(bridge.operation()["phase"], "running");
+    assert_eq!(fs::read(&inbox).unwrap(), first);
+}
+
+#[test]
+fn rejection_grants_no_run_and_a_different_receipt_cannot_claim_the_next_request() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    let rejected = bridge.poll("target", &actor(), |client| {
+        client.respond();
+        if client.inbox().exists() {
+            client.status["last_request"] = json!({
+                "id": 9, "outcome": "rejected", "code": "cursor_item", "run_id": null
+            });
+        }
+        true
+    });
+    assert_eq!(rejected.unwrap_err(), "cursor_item");
+    bridge.refused("operation", &json!({}), "no_owned_run");
+    bridge.refused("stop", &json!({"run_id": 29}), "not_active_owner");
+    bridge.observe();
+    let wrong = bridge.poll("move", &movement(), |client| {
+        client.respond();
+        client.status["last_request"]["id"] = json!(9);
+        true
+    });
+    assert_eq!(wrong.unwrap_err(), "receipt_mismatch");
+    assert_eq!(bridge.client.request()["id"], 10);
+    assert!(bridge.control.owned.is_none());
+    bridge.refused("stop", &json!({"run_id": 30}), "check_pending_receipt");
+}
+
+#[test]
+fn a_competing_writer_cannot_reuse_the_request_id_to_grant_ownership() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    let receipt = bridge.poll("face", &json!({"heading": 0}), |client| {
+        client.respond();
+        if client.inbox().exists() {
+            let mut replacement = client.request();
+            replacement["action"]["heading"] = json!(1);
+            fs::write(client.inbox(), serde_json::to_vec(&replacement).unwrap()).unwrap();
+        }
+        true
+    });
+    assert_eq!(receipt.unwrap_err(), "receipt_mismatch");
+    assert!(bridge.control.owned.is_none());
+    bridge.refused("stop", &json!({"run_id": 29}), "check_pending_receipt");
+}
+
+#[test]
+fn the_writer_is_exclusive_and_can_only_stop_its_own_current_run() {
+    let mut bridge = Bridge::new();
+    let root = bridge.client.root.path();
+    assert!(matches!(Control::attach(root), Err("writer_busy")));
+    bridge.observe();
+    bridge.call("move", &movement()).unwrap();
+    let mut previous = bridge.client.status["run"].take();
+    previous["phase"] = json!("failed");
+    bridge.client.status["recent_runs"] = json!([previous]);
+    bridge.client.status["run"] = json!({"id": 30, "origin": "other", "phase": "running"});
+    bridge.client.publish();
+    for id in [30, 29] {
+        bridge.refused("stop", &json!({"run_id": id}), "not_active_owner");
+    }
+    assert_eq!(bridge.operation()["phase"], "failed");
+    assert_eq!(bridge.client.request()["id"], 9);
+    drop(bridge.control);
+    assert!(Control::attach(bridge.client.root.path()).is_ok());
+}
+
+#[test]
+fn lost_or_regressing_status_cannot_be_used_after_attachment() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    fs::remove_file(bridge.client.file()).unwrap();
+    bridge.refused("face", &json!({"heading": 0}), "control_unavailable");
+    for (revision, last) in [(8, 8), (10, 7)] {
+        bridge.client.status["revision"] = json!(revision);
+        bridge.client.status["last_processed_id"] = json!(last);
+        bridge.client.publish();
+        bridge.refused("observe", &json!({}), "status_regressed");
+    }
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn busy_inbox_survives_bad_or_closed_status() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    let prior = json!({"id": 15, "instance": "another"});
+    fs::write(bridge.client.inbox(), serde_json::to_vec(&prior).unwrap()).unwrap();
+    let busy = bridge.poll("face", &json!({"heading": 0}), |_| true);
+    assert_eq!(busy.unwrap_err(), "inbox_busy");
+    fs::write(bridge.client.file(), vec![b'x'; 200 * 1024 + 1]).unwrap();
+    bridge.refused("observe", &json!({}), "file_too_large");
+    fs::write(bridge.client.file(), b"not json").unwrap();
+    bridge.refused("observe", &json!({}), "invalid_file");
+    bridge.client.status["client_state"] = json!("closed");
+    bridge.client.publish();
+    bridge.refused("observe", &json!({}), "client_unavailable");
+    assert_eq!(bridge.client.request(), prior);
+}

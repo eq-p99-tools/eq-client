@@ -1,0 +1,6 @@
+---
+features:
+  - >
+    You can now use an agent to move, turn and select targets on your
+    private test server. Set `EQ_AGENT_CONTROL=1` with `--local-test`
+    and `--script-control` to turn it on.

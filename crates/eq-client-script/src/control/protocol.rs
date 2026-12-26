@@ -1,6 +1,7 @@
 //! Bounded local requests. Receipts describe the executor, never server acceptance.
 use serde_json::Value;
 
+pub use super::action::Action;
 use super::runbook::{Definition, ResultUpdate};
 use crate::ExpectedWorld;
 
@@ -31,6 +32,8 @@ pub struct Envelope {
 pub enum Operation {
     /// Run this source text.
     Start(String),
+    /// Run one typed action in the expected world.
+    Act(Action),
     /// Stop the run this request started.
     Stop(u64),
     /// Only publish status.
@@ -41,6 +44,25 @@ pub enum Operation {
     RunbookResult(ResultUpdate),
     /// Write the checklist this request started to its export file.
     RunbookExport(u64),
+}
+
+impl Operation {
+    fn fields(&self) -> &'static [&'static str] {
+        match self {
+            Self::Start(_) => &["source", "expected_world", "require_empty_cursor"],
+            Self::Act(_) => &[
+                "action",
+                "observed_revision",
+                "expected_world",
+                "require_empty_cursor",
+            ],
+            Self::Stop(_) => &["run_id"],
+            Self::Status => &[],
+            Self::RunbookStart(_) => &["runbook"],
+            Self::RunbookResult(_) => &["result"],
+            Self::RunbookExport(_) => &["runbook_id"],
+        }
+    }
 }
 
 /// Only these fixed fields may enter the local execution boundary.
@@ -72,6 +94,10 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
         .and_then(Value::as_u64)
         .filter(|id| *id != 0)
         .ok_or("Request id must be a positive unsigned integer")?;
+    let expected_world = object
+        .get("expected_world")
+        .map(expected_world)
+        .transpose()?;
     let operation = match object.get("op").and_then(Value::as_str) {
         Some("start") => Operation::Start(
             object
@@ -80,6 +106,12 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
                 .ok_or("Start requires inline source text")?
                 .to_owned(),
         ),
+        Some("act") => Operation::Act(Action::parse(
+            &value,
+            expected_world
+                .as_ref()
+                .ok_or("Act requires expected_world")?,
+        )?),
         Some("stop") => Operation::Stop(
             object
                 .get("run_id")
@@ -107,34 +139,18 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
         ),
         _ => {
             return Err(
-                "Operation must be start, stop, status, runbook_start, runbook_result or runbook_export",
+                "Operation must be start, act, stop, status, runbook_start, runbook_result or runbook_export",
             );
         }
     };
-    let extra = match &operation {
-        Operation::Start(_) => Some("source"),
-        Operation::Stop(_) => Some("run_id"),
-        Operation::Status => None,
-        Operation::RunbookStart(_) => Some("runbook"),
-        Operation::RunbookResult(_) => Some("result"),
-        Operation::RunbookExport(_) => Some("runbook_id"),
-    };
-    let expected_world = object
-        .get("expected_world")
-        .map(expected_world)
-        .transpose()?;
-    if expected_world.is_some() && !matches!(operation, Operation::Start(_)) {
-        return Err("Only start accepts expected_world");
-    }
-    let require_empty_cursor = cursor_requirement(object.get("require_empty_cursor"), &operation)?;
+    let extra = operation.fields();
     if object.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "version" | "instance" | "id" | "op" | "expected_world" | "require_empty_cursor"
-        ) && Some(key.as_str()) != extra
+        !matches!(key.as_str(), "version" | "instance" | "id" | "op")
+            && !extra.contains(&key.as_str())
     }) {
         return Err("Request contains an unexpected field");
     }
+    let require_empty_cursor = cursor_requirement(object.get("require_empty_cursor"), &operation)?;
     Ok(Envelope {
         instance: instance.to_owned(),
         id,
@@ -151,13 +167,13 @@ fn cursor_requirement(
     let Some(value) = value else {
         return Ok(None);
     };
-    if !matches!(operation, Operation::Start(_)) {
-        return Err("Only start accepts require_empty_cursor");
-    }
-    value
+    let required = value
         .as_bool()
-        .map(Some)
-        .ok_or("require_empty_cursor must be a boolean")
+        .ok_or("require_empty_cursor must be a boolean")?;
+    if !required && matches!(operation, Operation::Act(action) if action.requires_empty_cursor()) {
+        return Err("Target requires an empty cursor");
+    }
+    Ok(Some(required))
 }
 
 fn expected_world(value: &Value) -> Result<ExpectedWorld, &'static str> {

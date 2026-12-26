@@ -2,6 +2,7 @@
 //! request protocol, the fixed files it is exchanged through, and the
 //! checklist a harness reports. The receiver that drives the executor from
 //! them is the renderer's.
+mod action;
 pub mod files;
 pub mod protocol;
 pub mod runbook;

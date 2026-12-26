@@ -1,0 +1,337 @@
+//! One bounded instruction from a controller that has already observed a world.
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::{ClickTarget, ExpectedWorld, Program, Step, parse::MoveCommand};
+
+/// A validated direct request. The executor still owns input, scope and completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    observed_revision: u64,
+    command: Command,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Move(MoveCommand, Duration),
+    Face(u16),
+    Target {
+        admission: u64,
+        spawn: Spawn,
+    },
+    Approach {
+        spawn: Spawn,
+        distance: u16,
+        duration: Duration,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Spawn {
+    id: u16,
+    revision: u64,
+}
+
+impl Spawn {
+    fn parse(action: &Value) -> Result<Self, &'static str> {
+        let id = action["spawn_id"]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n != 0)
+            .ok_or("spawn_id must be an integer from 1 to 65535")?;
+        let revision = action["revision"]
+            .as_u64()
+            .filter(|&n| n != 0)
+            .ok_or("revision must be a positive spawn revision")?;
+        Ok(Self { id, revision })
+    }
+}
+
+fn direction(action: &Value) -> Result<MoveCommand, &'static str> {
+    action["direction"]
+        .as_str()
+        .and_then(MoveCommand::named)
+        .filter(|direction| {
+            matches!(
+                direction,
+                MoveCommand::Forward
+                    | MoveCommand::Back
+                    | MoveCommand::StrafeLeft
+                    | MoveCommand::StrafeRight
+                    | MoveCommand::TurnLeft
+                    | MoveCommand::TurnRight
+            )
+        })
+        .ok_or("Move requires a forward, back, strafe or turn direction")
+}
+
+fn duration(action: &Value) -> Result<Duration, &'static str> {
+    action["duration_ms"]
+        .as_u64()
+        .filter(|n| (1..=5_000).contains(n))
+        .map(Duration::from_millis)
+        .ok_or("duration_ms must be an integer from 1 to 5000")
+}
+
+impl Action {
+    pub(super) fn parse(request: &Value, world: &ExpectedWorld) -> Result<Self, &'static str> {
+        let observed_revision = request["observed_revision"]
+            .as_u64()
+            .filter(|&n| n != 0)
+            .ok_or("Act requires a positive observed_revision from status")?;
+        let action = &request["action"];
+        let fields = action.as_object().ok_or("Act requires an action object")?;
+        // Every field is mandatory. After looking up each by name, an exact
+        // count also rules out extras, including fields of another command.
+        let (command, count) = match action["kind"].as_str() {
+            Some("move") => (Command::Move(direction(action)?, duration(action)?), 3),
+            Some("face") => {
+                let heading = action["heading"]
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|&n| n < 512)
+                    .ok_or("heading must be an integer from 0 to 511")?;
+                (Command::Face(heading), 2)
+            }
+            Some("target") => (
+                Command::Target {
+                    admission: world.admission_id,
+                    spawn: Spawn::parse(action)?,
+                },
+                3,
+            ),
+            Some("approach") => {
+                let distance = action["distance"]
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|n| (1..=100).contains(n))
+                    .ok_or("distance must be an integer from 1 to 100")?;
+                (
+                    Command::Approach {
+                        spawn: Spawn::parse(action)?,
+                        distance,
+                        duration: duration(action)?,
+                    },
+                    5,
+                )
+            }
+            _ => return Err("Action kind must be move, face, target or approach"),
+        };
+        if fields.len() != count {
+            return Err("Action contains an unexpected field");
+        }
+        Ok(Self {
+            observed_revision,
+            command,
+        })
+    }
+
+    /// The status revision the controller used to choose this action.
+    #[must_use]
+    pub const fn observed_revision(&self) -> u64 {
+        self.observed_revision
+    }
+
+    /// Clicking a spawn with an item in hand could give it away.
+    #[must_use]
+    pub const fn requires_empty_cursor(&self) -> bool {
+        matches!(self.command, Command::Target { .. })
+    }
+
+    /// The exact selected spawn the executor must still be approaching.
+    #[must_use]
+    pub const fn approach_target(&self) -> Option<(u16, u64)> {
+        match self.command {
+            Command::Approach { spawn, .. } => Some((spawn.id, spawn.revision)),
+            _ => None,
+        }
+    }
+
+    /// Build the same single step a player can run in the workbench.
+    #[must_use]
+    pub fn program(&self) -> Program {
+        Program::single(match self.command {
+            Command::Move(direction, duration) => Step::Move(direction, duration),
+            Command::Face(heading) => Step::FaceHeading(f32::from(heading)),
+            Command::Target { admission, spawn } => Step::Click(ClickTarget::Spawn {
+                admission,
+                id: spawn.id,
+                revision: spawn.revision,
+            }),
+            Command::Approach {
+                distance, duration, ..
+            } => Step::Approach(f32::from(distance), duration),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::protocol::{Envelope, Operation, parse};
+    use serde_json::json;
+
+    fn request(action: Value) -> Value {
+        let mut request = json!({
+            "version": 1, "instance": "test", "id": 17, "op": "act",
+            "expected_world": {"admission_id": 47, "zone": "samplezone"},
+            "observed_revision": 91
+        });
+        request["action"] = action;
+        request
+    }
+
+    fn decode(value: &Value) -> Result<Envelope, &'static str> {
+        parse(&serde_json::to_vec(value).unwrap())
+    }
+
+    fn check(action: Value, step: Step) -> Action {
+        let request = request(action);
+        let envelope = decode(&request).unwrap();
+        assert_eq!(envelope, decode(&request).unwrap());
+        assert_eq!(envelope.expected_world.unwrap().zone, "samplezone");
+        let Operation::Act(action) = envelope.operation else {
+            panic!("expected a direct action");
+        };
+        assert_eq!(action.observed_revision(), 91);
+        let before = crate::program::COMPILES.get();
+        let program = action.program();
+        assert_eq!(crate::program::COMPILES.get(), before);
+        assert_eq!(program.source(), "");
+        assert_eq!(program.statement_count(), 1);
+        assert_eq!(program.action_count(), 1);
+        assert_eq!(program.instructions()[0].line(), 1);
+        assert_eq!(program.into_steps().unwrap(), [step]);
+        action
+    }
+
+    #[test]
+    fn each_direct_motion_is_one_ordinary_step_without_compiling_source() {
+        for (name, direction) in [
+            ("forward", MoveCommand::Forward),
+            ("back", MoveCommand::Back),
+            ("strafe_left", MoveCommand::StrafeLeft),
+            ("strafe_right", MoveCommand::StrafeRight),
+            ("turn_left", MoveCommand::TurnLeft),
+            ("turn_right", MoveCommand::TurnRight),
+        ] {
+            for ms in [1, 5000] {
+                let action = check(
+                    json!({"kind":"move","direction":name,"duration_ms":ms}),
+                    Step::Move(direction, Duration::from_millis(ms)),
+                );
+                assert!(!action.requires_empty_cursor());
+                assert_eq!(action.approach_target(), None);
+            }
+        }
+        for heading in [0_u16, 511] {
+            check(
+                json!({"kind":"face","heading":heading}),
+                Step::FaceHeading(f32::from(heading)),
+            );
+        }
+    }
+
+    #[test]
+    fn direct_target_and_approach_keep_the_observed_spawn_and_cursor_rules() {
+        let target = json!({"kind":"target","spawn_id":65535,"revision":u64::MAX});
+        let click = check(
+            target.clone(),
+            Step::Click(ClickTarget::Spawn {
+                admission: 47,
+                id: u16::MAX,
+                revision: u64::MAX,
+            }),
+        );
+        assert!(click.requires_empty_cursor());
+        assert_eq!(click.approach_target(), None);
+        let mut scoped = request(target);
+        scoped["require_empty_cursor"] = json!(false);
+        assert!(decode(&scoped).is_err());
+        scoped["require_empty_cursor"] = json!(true);
+        assert_eq!(decode(&scoped).unwrap().require_empty_cursor, Some(true));
+        for (distance, ms) in [(1_u16, 5000), (100, 1)] {
+            let approach = check(
+                json!({"kind":"approach","spawn_id":1,"revision":36,"distance":distance,"duration_ms":ms}),
+                Step::Approach(f32::from(distance), Duration::from_millis(ms)),
+            );
+            assert!(!approach.requires_empty_cursor());
+            assert_eq!(approach.approach_target(), Some((1, 36)));
+        }
+    }
+
+    #[test]
+    fn direct_actions_require_the_observation_and_disallow_other_operations_fields() {
+        let valid = request(json!({"kind":"face","heading":0}));
+        for key in ["action", "observed_revision", "expected_world"] {
+            let mut changed = valid.clone();
+            changed.as_object_mut().unwrap().remove(key);
+            assert!(decode(&changed).is_err(), "{changed}");
+        }
+        for (key, value) in [
+            ("observed_revision", json!(0)),
+            ("observed_revision", json!(0.25)),
+            (
+                "expected_world",
+                json!({"zone":"samplezone","admission_id":0}),
+            ),
+            ("source", json!("wait(1000)")),
+            ("run_id", json!(17)),
+            ("require_empty_cursor", json!("true")),
+            ("action", json!([])),
+        ] {
+            let mut changed = valid.clone();
+            changed[key] = value;
+            assert!(decode(&changed).is_err(), "{changed}");
+        }
+        let mut changed = valid.clone();
+        changed["observed_revision"] = json!(92);
+        assert_ne!(decode(&changed).unwrap(), decode(&valid).unwrap());
+        changed["require_empty_cursor"] = json!(false);
+        assert_eq!(decode(&changed).unwrap().require_empty_cursor, Some(false));
+        let start = json!({"version":1,"instance":"test","id":3,"op":"start","source":"wait(10)","observed_revision":1});
+        assert!(decode(&start).is_err());
+    }
+
+    #[test]
+    fn direct_commands_only_accept_complete_bounded_arguments() {
+        for action in [
+            json!({"kind":"move","direction":"forward","duration_ms":2}),
+            json!({"kind":"face","heading":511}),
+            json!({"kind":"target","spawn_id":1,"revision":1}),
+            json!({"kind":"approach","spawn_id":1,"revision":1,"duration_ms":2,"distance":42}),
+        ] {
+            assert!(decode(&request(action.clone())).is_ok());
+            for key in action.as_object().unwrap().keys() {
+                let mut missing = action.clone();
+                missing.as_object_mut().unwrap().remove(key);
+                assert!(decode(&request(missing)).is_err(), "{key}");
+                for value in [json!(true), json!(1.5), json!(-1), json!("1"), json!(null)] {
+                    let mut changed = action.clone();
+                    changed[key] = value;
+                    assert!(decode(&request(changed)).is_err(), "{key}");
+                }
+            }
+            let mut extra = action;
+            extra["keys"] = json!("other");
+            assert!(decode(&request(extra)).is_err());
+        }
+        for action in [
+            json!({"kind":"press","keys":"other"}),
+            json!({"kind":"move","direction":"camera_forward","duration_ms":1}),
+            json!({"kind":"move","direction":"camera_back","duration_ms":1}),
+            json!({"kind":"move","direction":"forward","duration_ms":0}),
+            json!({"kind":"move","direction":"forward","duration_ms":5001}),
+            json!({"kind":"face","heading":512}),
+            json!({"kind":"face","heading":65536}),
+            json!({"kind":"target","spawn_id":65536,"revision":1}),
+            json!({"kind":"target","spawn_id":1,"revision":0}),
+            json!({"kind":"approach","spawn_id":0,"revision":1,"duration_ms":1,"distance":1}),
+            json!({"kind":"approach","spawn_id":1,"revision":1,"duration_ms":1,"distance":0}),
+            json!({"kind":"approach","spawn_id":1,"revision":1,"duration_ms":1,"distance":101}),
+        ] {
+            assert!(decode(&request(action.clone())).is_err(), "{action}");
+        }
+    }
+}
