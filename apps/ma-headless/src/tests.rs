@@ -1,3 +1,4 @@
+mod target;
 use super::{Host, config::Args};
 use clap::Parser;
 use eq_client_core::{
