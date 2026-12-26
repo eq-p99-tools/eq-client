@@ -1229,7 +1229,7 @@ fn a_named_demo_asks_for_only_that_creature_then_the_normal_cast_can_return() {
     assert_eq!(named.collect::<Vec<_>>(), [spider]);
     assert!(!candidates("tox", 8, 1, None, None).any(|index| index == spider));
     let next = candidates("tox", 1, 1, Some(spider), None).collect::<Vec<_>>();
-    assert!(!next.is_empty());
+    assert_eq!(next.len(), CREATURES.len() - 1);
     assert!(!next.contains(&spider));
 }
 
