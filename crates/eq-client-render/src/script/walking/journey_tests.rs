@@ -414,6 +414,10 @@ fn expect_line_answer(source: &str) {
     let mut app = refused_walk(true);
     // A position update inside the same line is still the same visit.
     stand_at(&mut app, 9.0, 0.0);
+    check_line_answer(app, source);
+}
+
+fn check_line_answer(mut app: App, source: &str) {
     retry(&mut app, source);
     let status = app
         .world()
@@ -441,6 +445,38 @@ fn retrying_the_walk_without_leaving_the_line_explains_the_refusal() {
 #[test]
 fn retrying_the_trip_without_leaving_the_line_explains_the_refusal() {
     expect_line_answer("travel_to(\"butcher\", 600000)\n");
+}
+
+fn setback_at_refusal(source: &str) {
+    let mut app = at_the_zone_line(WALK_LINE);
+    stand_at(&mut app, 11.5, 0.0);
+    assert_refused(&mut app, false);
+    // A small server setback can still leave the player on the same line.
+    let position = eq_client_core::world_position([9.27, 3.75, 0.0], 256.0);
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::news(
+        &mut online,
+        [WorldEvent::SameZoneRelocated(
+            eq_client_core::SameZoneRelocation {
+                session_id: 1,
+                spawn_id: 7,
+                position,
+            },
+        )],
+    );
+    assert_eq!(online.world().player().unwrap().position, position);
+    stand_at(&mut app, 9.27, 0.0);
+    check_line_answer(app, source);
+}
+
+#[test]
+fn a_small_setback_inside_the_refused_line_still_explains_the_walk() {
+    setback_at_refusal(WALK_LINE);
+}
+
+#[test]
+fn a_small_setback_inside_the_refused_line_still_explains_the_trip() {
+    setback_at_refusal("travel_to(\"butcher\", 600000)\n");
 }
 
 #[test]
