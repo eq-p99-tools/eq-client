@@ -964,3 +964,33 @@ fn combat_rejects_replacements_waiting_and_missing_capabilities_before_writing()
     assert_eq!(result.unwrap_err(), "cast_changed");
     assert!(!b.client.inbox().exists());
 }
+
+#[test]
+fn each_graphical_action_survives_session_discovery_without_exposing_unknown_tools() {
+    let mut bridge = Bridge::new();
+    let known = vec![
+        "camp",
+        "enter_world",
+        "target",
+        "say",
+        "move",
+        "face",
+        "approach",
+        "group_invite",
+        "group_accept",
+        "attack_on",
+        "attack_off",
+        "cast",
+        "interrupt",
+    ];
+    let mut offered = known.clone();
+    offered.push("arbitrary_command");
+    bridge.client.status["session"] = json!({
+        "version":1,"host":"graphical","phase":"world","connection_revision":2,
+        "capabilities":offered,"selection":null,"camp":null
+    });
+    bridge.client.publish();
+    let view = bridge.call("session_state", &json!({})).unwrap();
+    assert_eq!(view["capabilities"], json!(known));
+    assert!(!bridge.client.inbox().exists());
+}

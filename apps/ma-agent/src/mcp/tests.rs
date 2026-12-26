@@ -397,3 +397,33 @@ fn read_only_pack_status_fits_both_representations_in_a_synthetic_observe_reply(
     let bytes = response.to_string().len();
     assert!(bytes < MAX_LINE, "{bytes}");
 }
+
+#[test]
+fn every_tool_has_a_host_row_and_each_action_has_a_tool() {
+    let guide = include_str!("../../COVERAGE.md");
+    let documented: Vec<_> = guide
+        .lines()
+        .filter_map(|row| {
+            row.strip_prefix("| `")
+                .and_then(|s| s.split_once("` |"))
+                .map(|(name, _)| name)
+        })
+        .collect();
+    assert_eq!(documented.len(), super::TOOLS.len());
+    for tool in super::TOOLS {
+        assert!(documented.contains(&tool.name), "{}", tool.name);
+        let query_or_stop = matches!(
+            tool.name,
+            "session_state" | "observe" | "operation" | "wait_group" | "stop"
+        );
+        assert_eq!(
+            eq_client_script::control::protocol::DIRECT_ACTIONS.contains(&tool.name),
+            !query_or_stop,
+            "{}",
+            tool.name
+        );
+    }
+    for name in eq_client_script::control::protocol::DIRECT_ACTIONS {
+        assert!(documented.contains(name), "{name}");
+    }
+}
