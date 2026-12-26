@@ -58,6 +58,21 @@ For `say`, read the [nearby speech limits](../ma-agent/README.md#speak-to-nearby
 The action uses common speech in the current zone. Local queueing is all the
 reported completion establishes.
 
+For `attack_on`, pass the `spawn_id` and `revision` from the selected target
+in `observe`. The same actor must still be selected at dispatch. Use
+`attack_off` with no arguments, even if the target has cleared. A clear
+alone leaves auto attack on. Both actions report `local_queue` only when
+the command enters the queue. Asking for the current state returns
+`attack_unchanged` and sends nothing.
+
+Read `combat.attack_on` for local intent. If a selected actor dies or
+despawns, the client turns attack off and queues a stop. When the queue
+is full, only this automatic stop waits for space. Check `off_pending`
+before making another request. While a move is running, the host refuses
+manual attack requests. An automatic stop still goes through while
+a move awaits its worker reply. These fields cannot confirm a server
+toggle or a hit. Spell timers and cast results are unavailable here.
+
 For `camp`, the initial receipt only means the requests entered the queue. The final file keeps the run result
 and `session.camp` evidence. Only a logout reply to the requested camp
 produces success. Refusal, loss of the worker, a local close or a minute
@@ -94,5 +109,5 @@ result before continuing.
 
 There is no route planning, swimming, airborne travel, zone crossing or
 handling of doors, lifts and boats. This host does not take arbitrary
-scripts, GUI requests or combat.
+scripts, GUI requests or spells.
 It has no interactive character selection or persistent world handoff.
