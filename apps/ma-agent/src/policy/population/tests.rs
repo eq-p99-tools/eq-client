@@ -293,3 +293,109 @@ fn failed_checkpoint_never_releases_a_proposal_or_retries() {
     assert_eq!(pop.status(1).unwrap().pending, None);
     assert!(pop.tick(at(DAY)).unwrap().is_none());
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct Replay {
+    starts: Vec<(u64, Ticket)>,
+    decisions: Vec<(u64, crate::policy::Decision)>,
+    proposals: usize,
+    reconciled: usize,
+}
+
+// Virtual time and fabricated observations. A ticket never launches a client.
+// Exercise the actual checkpoint, admission, policy and drain paths together.
+fn replay(count: u64) -> Replay {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = Replay {
+        starts: Vec::new(),
+        decisions: Vec::new(),
+        proposals: 0,
+        reconciled: 0,
+    };
+    let plans = (1..=count)
+        .map(|id| {
+            let mut p = plan(id);
+            (p.profile, p.interest) = match id % 3 {
+                0 => (Profile::Companion, Interest::Company),
+                1 => (Profile::Scout, Interest::Scenery),
+                _ => (Profile::Homebody, Interest::Quiet),
+            };
+            p.routine.drift = 12;
+            p
+        })
+        .collect();
+    let limits = Limits {
+        active: usize::try_from(count).unwrap(),
+        gap_seconds: 1,
+    };
+    let mut pop = Population::create(&dir.path().join("registry"), plans, limits).unwrap();
+    for second in 0..=count + 12 {
+        let Some(ticket) = pop.tick(at(second)).unwrap() else {
+            continue;
+        };
+        pop.confirm_start(ticket).unwrap();
+        log.starts.push((second, ticket));
+    }
+    assert_eq!(log.starts.len(), limits.active);
+    assert!(log.starts.windows(2).all(|w| w[0].0 < w[1].0));
+    let mut outstanding = None;
+    for revision in 1..=2 {
+        let now = at(count + 12 + revision * 15);
+        for &(_, ticket) in &log.starts {
+            let mut doc = view_at(revision);
+            if ticket.id % 3 == 0 {
+                doc["group"] = json!({"members":["Fixture"],"leader":null,"truncated":false});
+            }
+            if ticket.id % 5 == 0 && revision == 1 {
+                doc["player"]["hp_percent"] = json!(20);
+            }
+            let choice = pop.decide(ticket, &doc, now, now, true).unwrap();
+            if let Some(action) = &choice.action {
+                assert_eq!(action.call().0, "face");
+                log.proposals += 1;
+                // Deliberately leave the first proposal outstanding until drain.
+                let simulated = if outstanding.is_none() {
+                    outstanding = Some((ticket, revision));
+                    Outcome::Unconfirmed
+                } else if ticket.id % 7 == 0 {
+                    Outcome::Refused
+                } else {
+                    Outcome::Completed
+                };
+                pop.settle(ticket, revision, simulated, now).unwrap();
+            }
+            log.decisions.push((ticket.id, choice));
+        }
+    }
+    pop.stop_all().unwrap();
+    let now = at(count + 60);
+    let (pending, revision) = outstanding.unwrap();
+    assert!(pop.finish(pending).is_err());
+    pop.settle(pending, revision, Outcome::Stopped, now)
+        .unwrap();
+    for &(_, ticket) in &log.starts {
+        pop.finish(ticket).unwrap();
+        log.reconciled += 1;
+    }
+    assert!(
+        pop.plans()
+            .all(|p| pop.status(p.id).unwrap().ticket.is_none())
+    );
+    assert!(pop.tick(at(DAY)).unwrap().is_none());
+    log
+}
+
+#[test]
+fn simulated_rosters_replay_identically_and_drain() {
+    for count in [1, 6, 24, 100] {
+        let run = replay(count);
+        assert_eq!(run, replay(count));
+        assert_eq!(run.reconciled, run.starts.len());
+        println!(
+            "SIMULATED residents={count} decisions={} proposals={} reconciled={} identical=true",
+            run.decisions.len(),
+            run.proposals,
+            run.reconciled
+        );
+    }
+}
