@@ -54,7 +54,7 @@ If you type quickly or use a password manager, **Tab** changes boxes in the
 order you press it. The form submits only the text entered before **Enter**.
 
 Shortcuts such as **Ctrl+B** no longer type letters into either box.
-**Shift** and **AltGr** still work for typing.
+You can type with **Shift**, **AltGr** or, on macOS, **Option**.
 
 The **Marginal Advantage** painting stays centred for a second of rendered
 frames with both the lake and the logo, even if the scene fails to load

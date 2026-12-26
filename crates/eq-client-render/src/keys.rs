@@ -1105,7 +1105,8 @@ struct Escape {
 /// rather than take it (handler 0x5b9730, key path 0x4b23c4): an Alt chord,
 /// whatever text the window reports with it (Windows reports a Left Alt
 /// letter's character too); Ctrl and Alt held together, which is how
-/// Windows reports Alt Gr, unless they type a character; a Ctrl chord but for the edit's own keys
+/// Windows reports Alt Gr, unless they type a character. On macOS it is
+/// Option alone that types. The line also passes Ctrl chords except for the edit's own keys
 /// (Backspace, Delete, Enter, Home, End and the arrows) and Ctrl+V, which
 /// this client's line pastes with; and keys that type nothing, the F-keys
 /// and Page Up and Down. Anything else that types a character is the
@@ -1126,10 +1127,9 @@ pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bo
             | KeyCode::ArrowLeft
             | KeyCode::ArrowRight
     );
-    if alt && ctrl {
-        !types
-    } else if alt {
-        true
+    if alt {
+        // Let the same layout modifier type here as in the other fields.
+        !types || modifiers::shortcut([ctrl, false, alt, false], types)
     } else if ctrl {
         !edit_key && key != KeyCode::KeyV
     } else {
@@ -1484,12 +1484,9 @@ impl Keys<'_> {
             for chord in self.map.bound(act) {
                 let plain_text = !chord.ctrl
                     && !chord.alt
-                    && events.iter().any(|event| {
-                        event.key_code == chord.key
-                            && event.text.as_ref().is_some_and(|text| {
-                                text.chars().any(|character| !character.is_control())
-                            })
-                    });
+                    && events
+                        .iter()
+                        .any(|event| event.key_code == chord.key && modifiers::prints(event));
                 if (!self.has_keyboard() && plain_text) || !self.presses.matches(chord, &self.input)
                 {
                     continue;
