@@ -70,7 +70,9 @@ position saved on camp or zoning; an abrupt stop can lose the most recent second
 `last-played.txt` there names the records of the characters last played, one for
 each login profile and world, the latest first. The live scene behind the login
 screen uses the look and place of the latest, and character selection starts on
-the one for its login profile and world.
+the one for its login profile and world. When the world sends a list without
+that character, the client forgets that choice for this login profile and
+world. Other profiles and worlds keep their choices.
 Malformed, unsupported-version or out-of-bounds records use the curated preview.
 Delete this directory to clear the preview history. Old settings without it need
 no migration.
