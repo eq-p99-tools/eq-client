@@ -38,7 +38,7 @@ fn run(args: &config::Args) -> Result<(), &'static str> {
     let wake = Wake::new();
     let cancel = CancellationToken::default();
     let mut host = Host::new(Duration::from_secs(args.seconds), commands, wake.clone());
-    host.exchange(&writer, Instant::now())?;
+    host.exchange(&writer, Instant::now)?;
     let worker_cancel = cancel.clone();
     let client = client.with_wake(wake.clone());
     let worker = thread::spawn(move || worker(&client, &worker_cancel, &queue, &events));
@@ -90,7 +90,7 @@ fn drive(
                         if let Some(result) = host.tick(now) {
                             return result;
                         }
-                        host.exchange(writer, now)?;
+                        host.exchange(writer, Instant::now)?;
                         next = now + POLL;
                         break;
                     }

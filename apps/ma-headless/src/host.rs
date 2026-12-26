@@ -274,6 +274,9 @@ impl Host {
         let Operation::Act(action) = &request.operation else {
             return Err("unsupported_headless_operation");
         };
+        if now >= self.until {
+            return Err("session_expired");
+        }
         if self.pending.is_some() {
             return Err("target_pending");
         }
@@ -369,7 +372,8 @@ impl Host {
         .into_bytes()
     }
 
-    pub fn exchange(&mut self, writer: &Writer, now: Instant) -> Outcome {
+    pub fn exchange(&mut self, writer: &Writer, mut clock: impl FnMut() -> Instant) -> Outcome {
+        let now = clock();
         let mut actors = Vec::new();
         let status = self.status(false, now, &mut actors);
         let request = writer
@@ -379,7 +383,8 @@ impl Host {
         if let Some(bytes) = request
             && let Ok(request) = protocol::parse(&bytes)
         {
-            self.handle(&request, now);
+            // Check age at dispatch, including time spent on filesystem I/O.
+            self.handle(&request, clock());
         }
         if self.scope().is_some() && self.camping.is_none() {
             while self.seen.len() >= 41 {

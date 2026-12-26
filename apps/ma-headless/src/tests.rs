@@ -102,7 +102,7 @@ impl Rig {
     }
 
     fn poll(&mut self) -> Value {
-        self.host.exchange(&self.files, self.now).unwrap();
+        self.host.exchange(&self.files, || self.now).unwrap();
         self.read()
     }
 
@@ -357,4 +357,52 @@ fn a_closed_command_channel_does_not_leave_an_accepted_camp_run() {
     assert_eq!(result["run"], Value::Null);
     assert_eq!(result["session"]["phase"], "disconnected");
     assert!(rig.host.finished().is_err());
+}
+
+#[test]
+fn a_slow_file_exchange_cannot_keep_an_old_request_fresh() {
+    let mut rig = Rig::new();
+    let start = rig.ready();
+    let request = camp(&start, 1);
+    fs::write(
+        rig.root.path().join("control/request.json"),
+        request.to_string(),
+    )
+    .unwrap();
+    let now = rig.now;
+    let mut clock = [now, now + Duration::from_secs(3)].into_iter();
+    rig.host
+        .exchange(&rig.files, || clock.next().unwrap())
+        .unwrap();
+    rig.now += Duration::from_secs(3);
+    assert_eq!(rig.poll()["last_request"]["code"], "observation_expired");
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn worker_exit_exposes_only_the_evidence_for_the_departing_session() {
+    for confirmed in [false, true] {
+        let mut rig = Rig::new();
+        let start = rig.ready();
+        rig.request(&camp(&start, 1));
+        check_camp(&rig.sent);
+        let (sender, events) = mpsc::sync_channel(1);
+        if confirmed {
+            sender
+                .send(ClientEvent::World(WorldEvent::Camp(CampStatus::Camped)))
+                .unwrap();
+        }
+        drop(sender);
+        let outcome = super::drive(&mut rig.host, &rig.files, &events);
+        assert_eq!(outcome.is_ok(), confirmed);
+        rig.host.close(&rig.files).unwrap();
+        let final_status = rig.read();
+        assert_eq!(final_status["session"]["phase"], "disconnected");
+        assert_eq!(final_status["session"]["capabilities"], json!([]));
+        assert_eq!(
+            final_status["run"]["phase"],
+            if confirmed { "completed" } else { "failed" }
+        );
+        assert!(rig.sent.try_recv().is_err());
+    }
 }
