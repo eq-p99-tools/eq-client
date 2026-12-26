@@ -869,3 +869,109 @@ fn zone_unavailable_dialog_uses_the_refused_slot_localized_strings_and_native_de
         assert_eq!(selection.unavailable.len(), 0);
     }
 }
+
+fn character_skin_at_height(height: &str, skinned: bool) {
+    use std::fmt::Write;
+
+    let mut attempt = 0;
+    let directory = loop {
+        let path = std::env::temp_dir().join(format!(
+            "eq-char-height-{}-{height}-{attempt}",
+            std::process::id()
+        ));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(error) => panic!("Could not create {}: {error}", path.display()),
+        }
+    };
+    let skin = directory.join("uifiles/default");
+    std::fs::create_dir_all(&skin).unwrap();
+    for file in ["EQUI_Animations.xml", "EQUI_Templates.xml"] {
+        std::fs::write(skin.join(file), "<XML/>").unwrap();
+    }
+    let buttons = ["Char1_Button", "Enter_World_Button", "Quit_Button"];
+    let mut xml = String::from("<XML>");
+    for (i, id) in buttons.iter().enumerate() {
+        write!(
+            xml,
+            r#"<Button item="{id}"><ScreenID>{id}</ScreenID>
+            <Location><X>5</X><Y>{}</Y></Location>
+            <Size><CX>120</CX><CY>24</CY></Size></Button>"#,
+            i * 28
+        )
+        .unwrap();
+    }
+    write!(
+        xml,
+        r#"<Screen item="CharacterSelectWindow">
+        <Size><CX>334</CX><CY>{height}</CY></Size>
+        <Pieces>{}</Pieces></Screen></XML>"#,
+        buttons.join("</Pieces><Pieces>")
+    )
+    .unwrap();
+    std::fs::write(skin.join("EQUI_CharacterSelect.xml"), xml).unwrap();
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .eq_directory = Some(directory.clone());
+    let mut state = OnlineState::new(true);
+    state.selection = Some(Selection::new(7, vec![listed(0, "Example", None)]));
+    app.insert_resource(state)
+        .init_resource::<crate::navigation::NavigationKeys>()
+        .init_resource::<crate::loading::Screen>()
+        .add_systems(
+            Update,
+            (
+                update,
+                crate::item_slots::frames,
+                crate::skinned::apply,
+                present,
+                names,
+            )
+                .chain(),
+        );
+    app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = "default".into();
+    app.update();
+    app.update();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert_eq!(
+        app.world()
+            .resource::<crate::skinned::Skinned>()
+            .has(WindowId::CharacterSelect),
+        skinned
+    );
+    if skinned {
+        let mut frames = app.world_mut().query::<(&WindowId, &Node)>();
+        let (_, frame) = frames
+            .iter(app.world())
+            .find(|(id, _)| **id == WindowId::CharacterSelect)
+            .unwrap();
+        assert_eq!((frame.width, frame.height), (px(334), px(447)));
+    }
+    let mut actions = app
+        .world_mut()
+        .query_filtered::<(&Action, Has<crate::skinned::SkinButton>), With<Button>>();
+    let mut controls = [false; 3];
+    for (action, skin) in actions.iter(app.world()) {
+        assert_eq!(skin, skinned);
+        match action {
+            Action::Choose(0) => controls[0] = true,
+            Action::Enter => controls[1] = true,
+            Action::Quit => controls[2] = true,
+            _ => {}
+        }
+    }
+    assert_eq!(controls, [true; 3]);
+}
+
+#[test]
+fn character_select_uses_the_skin_when_the_height_has_trailing_letters() {
+    character_skin_at_height("447dc", true);
+}
+
+#[test]
+fn character_select_uses_plain_controls_when_the_skin_has_no_height() {
+    character_skin_at_height("broken", false);
+}

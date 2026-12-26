@@ -1354,3 +1354,23 @@ fn a_window_finds_a_picture_another_window_of_the_skin_defines() {
     assert_eq!(library.named_piece("A_ShopDone"), None);
     std::fs::remove_dir_all(&install).unwrap();
 }
+
+#[test]
+fn a_window_size_can_end_in_letters_without_changing_other_numbers() {
+    let library = Library::parse("<XML/>", "<XML/>").unwrap();
+    for (height, expected) in [
+        ("447dc", 447.0),
+        ("447", 447.0),
+        ("447.5", 447.5),
+        ("bad", 0.0),
+        ("dc447", 0.0),
+        ("44dc7", 0.0),
+    ] {
+        let screen=library.screen(&format!(r#"<XML><Screen item="Example"><Location><X>5dc</X><Y>4</Y></Location><Size><CX>334</CX><CY>{height}</CY></Size></Screen></XML>"#),"Example").unwrap();
+        assert_eq!(
+            (screen.area.x, screen.area.height),
+            (0.0, expected),
+            "{height}"
+        );
+    }
+}

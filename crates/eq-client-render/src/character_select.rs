@@ -655,6 +655,17 @@ fn button(parent: &mut ChildSpawnerCommands, action: Action, text: &str, selecte
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn usable(&self, screen: Option<&eq_client_assets::sidl::Screen>) -> bool {
+        // Keep the plain list and its buttons if the skin has no usable frame.
+        screen.is_some_and(|screen| {
+            let area = &screen.area;
+            area.width.is_finite()
+                && area.width > 0.0
+                && area.height.is_finite()
+                && area.height > 0.0
+        })
+    }
+
     fn button(&self, id: &str, _owner: WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, SkinButton, aligned, at};
         use crate::theme::{self, Size};
