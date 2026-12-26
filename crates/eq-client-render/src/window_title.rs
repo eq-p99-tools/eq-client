@@ -30,7 +30,7 @@ fn refresh(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     if let Ok(mut window) = windows.single_mut() {
-        let title = render(&template.0, Some(online.world()), hud.resource_estimate);
+        let title = render(&template.0, Some(online.world()), hud.display_estimate());
         if window.title != title {
             window.title = title;
         }
