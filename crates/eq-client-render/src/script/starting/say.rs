@@ -49,6 +49,19 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
             );
         }
         Step::Slash(command) => {
+            // Direct combat remains bound to this run until the ordinary
+            // attack, gem or stop owner checks it after network receive.
+            if let Some(battle) = script
+                .direct
+                .as_mut()
+                .and_then(|guard| guard.battle.as_mut())
+            {
+                match observed.1.stamp(online.world()) {
+                    Ok(stamp) => battle.stamp = Some(stamp),
+                    Err(reason) => script.stop(&mut *keys, &mut *mouse, reason.text()),
+                }
+                return;
+            }
             // A social, however it is spelled, keeps the named step's ownership.
             let spelled = crate::commands::spelled(command);
             if spelled
