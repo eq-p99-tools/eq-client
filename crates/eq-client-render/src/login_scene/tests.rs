@@ -780,6 +780,53 @@ fn a_frame_budget_never_lets_an_incomplete_scene_show() {
 }
 
 #[test]
+fn the_form_can_request_one_more_program_before_the_painting_fades() {
+    let mut app = covered_login();
+    let programs = Programs::default();
+    app.insert_resource(programs.clone());
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.1);
+    assert!(live(&app).shown());
+    // On Vulkan we saw a new pipeline two frames after the form was created.
+    for pending in [0, 1, 1, 0, 0, 1] {
+        programs.set(pending);
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+    programs.set(0);
+    for _ in 1..BUILT_FRAMES {
+        frame(&mut app, 0.01);
+        assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    }
+    frame(&mut app, 0.01);
+    assert!(title_alpha(&mut app).unwrap().0 < 1.0);
+}
+
+#[test]
+fn a_stalled_first_draw_also_leaves_the_lake_at_the_deadline() {
+    let mut app = covered_login();
+    let programs = Programs::default();
+    app.insert_resource(programs.clone());
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 1.0);
+    programs.set(1);
+    frame(&mut app, 13.99);
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    frame(&mut app, 0.02);
+    assert!(live(&app).lake());
+    programs.set(0);
+    for _ in 0..35 {
+        frame(&mut app, 0.05);
+        assert!(live(&app).lake());
+    }
+    assert_eq!(count::<Acting>(&mut app), 0);
+}
+
+#[test]
 fn the_gold_spinner_moves_only_while_the_title_is_up() {
     let mut app = covered_login();
     let spinner = |app: &mut App| {
