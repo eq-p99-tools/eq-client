@@ -299,6 +299,11 @@ fn assert_refused(app: &mut App, split: bool) {
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [line_offer("gfaydark")],
     );
+    // The worker reports Zoning after the offer, even for a denied request.
+    testing::apply(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        &eq_client_core::WorldUpdate::Connection(eq_client_core::world::Link::Zoning),
+    );
     if split {
         run_frame(app);
     }
@@ -309,6 +314,10 @@ fn assert_refused(app: &mut App, split: bool) {
     testing::news(&mut online, [refuse_transfer(1)]);
     assert!(online.world().pending_transfer().is_none());
     assert!(online.world().connected());
+    testing::apply(
+        &mut online,
+        &eq_client_core::WorldUpdate::Connection(eq_client_core::world::Link::Connected),
+    );
     run_frame(app);
     let status = app
         .world()
