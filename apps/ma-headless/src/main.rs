@@ -41,6 +41,9 @@ fn run(args: &config::Args) -> Result<(), &'static str> {
     if let Some(path) = &args.eq_dir {
         host.enable_zone(path.clone());
     }
+    if args.allow_movement {
+        host.enable_movement();
+    }
     host.exchange(&writer, Instant::now)?;
     let worker_cancel = cancel.clone();
     let client = client.with_wake(wake.clone());
