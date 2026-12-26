@@ -109,11 +109,16 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
         if let Some(reset) = changes.reset {
             self.offered_line = match reset {
                 Reset::Zoning { to_bind: false } => self.line_at_offer(),
+                // The Zoning link report follows the offer. Movement stops,
+                // but the player is still on the line awaiting its answer.
+                Reset::Lost {
+                    ended: false,
+                    transferring: true,
+                } => self.offered_line,
                 _ => None,
             };
         } else if let Some((line, revision)) = self.offered_line
             && (self.world.zone_line_zones_revision() != revision
-                || changes.same_zone_relocation
                 || changes.local_pad.is_some()
                 || changes.underworld_return.is_some()
                 || ((changes.placed.is_some() || changes.moved.is_some())
