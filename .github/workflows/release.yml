@@ -33,6 +33,7 @@ jobs:
     if: vars.ENABLE_MACOS == 'true'
     needs: validate
     uses: ./.github/workflows/macos-app.yml
+    secrets: inherit
     with:
       tag: ${{ needs.validate.outputs.tag }}
       source: ${{ needs.validate.outputs.source }}
