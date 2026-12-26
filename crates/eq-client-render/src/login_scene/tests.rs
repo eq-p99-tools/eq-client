@@ -69,6 +69,7 @@ impl LoginScene {
             hunter: 6.0,
             quarry: 6.0,
             across: 3.0,
+            behind: 0.0,
         };
         Self {
             phase: Phase::Shown(Box::new(Stage {
@@ -135,6 +136,7 @@ fn cast(app: &mut App, creature: usize) -> Cast {
                 model,
                 scale: 1.0,
                 across: 3.0,
+                behind: 0.0,
                 staged: Some(staged),
             }
         })
@@ -171,6 +173,7 @@ fn loaded(app: &mut App) -> Loaded {
                     hunter: 6.0,
                     quarry: 6.0,
                     across: 3.0,
+                    behind: 0.0,
                 },
                 Clear::default(),
             )
@@ -184,6 +187,7 @@ fn loaded(app: &mut App) -> Loaded {
                     model,
                     scale: 1.0,
                     across: 3.0,
+                    behind: 0.0,
                     staged: None,
                 },
                 zone: "field".to_owned(),
@@ -223,14 +227,16 @@ fn login() -> App {
 }
 
 /// A login screen whose scene is being read; the read ends when it is sent.
-fn reading(app: &mut App) -> std::sync::mpsc::Sender<Result<Loaded, String>> {
-    let (send, read) = std::sync::mpsc::channel();
+fn reading(app: &mut App) -> futures_channel::oneshot::Sender<Result<Loaded, String>> {
+    let (send, read) = futures_channel::oneshot::channel();
     let mut live = app.world_mut().resource_mut::<LoginScene>();
     live.phase = Phase::Loading;
     live.job += 1;
     let job = live.job;
-    live.loading.start(job, move || {
-        read.recv().unwrap_or_else(|_| Err("dropped".to_owned()))
+    // A slow scene can wait for many frames. Leave the worker free to
+    // answer other reads even when Bevy has only one thread in the pool.
+    live.loading.stage_future(job, async move {
+        read.await.unwrap_or_else(|_| Err("dropped".to_owned()))
     });
     send
 }
@@ -701,6 +707,26 @@ fn until(app: &mut App, what: &str, done: impl Fn(&LoginScene) -> bool) {
     panic!("never {what}");
 }
 
+#[test]
+fn a_failed_login_read_finishes_while_other_scenes_are_still_waiting() {
+    let mut app = login();
+    let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+    let mut held = Vec::new();
+    // Keep one unanswered read per worker, just as concurrent slow login
+    // tests do. An unrelated answer must still reach the login screen.
+    for _ in 0..pool.thread_num() {
+        let sender = reading(&mut app);
+        frame(&mut app, 0.01);
+        assert!(matches!(live(&app).phase, Phase::Loading));
+        let mut scene = app.world_mut().resource_mut::<LoginScene>();
+        held.push((sender, std::mem::take(&mut scene.loading), scene.job));
+    }
+    LoginScene::fail_read_for_tests(&mut app);
+    for (_, reading, job) in &held {
+        assert!(reading.pending(Some(*job)));
+    }
+}
+
 /// The scene on screen.
 fn shown() -> App {
     let mut app = login();
@@ -900,6 +926,16 @@ fn the_actors_run_strike_and_fall_before_a_camera_that_stays_put() {
     }
     assert!(struck);
     assert_eq!(count::<Corpse>(&mut app), 1, "the creature never fell");
+    let world = app.world_mut();
+    let mut actors = world.query::<(&Transform, &Acting, Has<Corpse>)>();
+    let mut pair = actors.iter(world);
+    let (hunter, acting, _) = pair.find(|(_, _, dead)| !dead).unwrap();
+    assert_eq!(acting.fall_limit, None);
+    let (body, acting, _) = actors.iter(world).find(|(_, _, dead)| *dead).unwrap();
+    let offset = (hunter.translation - body.translation).with_y(0.0);
+    let limit = acting.fall_limit.unwrap();
+    assert!(limit.length() < offset.length());
+    assert!(limit.normalize().dot(offset.normalize()) > 0.999);
 }
 
 #[test]
@@ -1210,6 +1246,20 @@ fn the_rate_is_judged_by_many_frames_against_the_players_own_cap() {
 }
 
 #[test]
+fn a_named_demo_asks_for_only_that_creature_then_the_normal_cast_can_return() {
+    let spider = CREATURES
+        .iter()
+        .position(|c| c.name == "giant spider")
+        .unwrap();
+    let named = candidates("tox", 8, 1, None, Some(spider));
+    assert_eq!(named.collect::<Vec<_>>(), [spider]);
+    assert!(!candidates("tox", 8, 1, None, None).any(|index| index == spider));
+    let next = candidates("tox", 1, 1, Some(spider), None).collect::<Vec<_>>();
+    assert_eq!(next.len(), CREATURES.len() - 1);
+    assert!(!next.contains(&spider));
+}
+
+#[test]
 fn a_model_without_a_run_or_a_fall_is_left_out() {
     assert!(can_act(&actor()));
     assert!(can_act(&CharacterAsset::testing_animations(&["L01"])));
@@ -1335,9 +1385,10 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
                     hunter: 6.0,
                     quarry,
                     across,
+                    behind: across,
                 };
                 let (mut came, mut all, mut ran_out) = (0, 0, false);
-                for seed in 0..4 {
+                for seed in [0, 1, 2, 3, 37, 103] {
                     let Some(mut chase) = Chase::new(&ground, spot, seed, size, clear) else {
                         continue;
                     };

@@ -1,6 +1,6 @@
 //! The stage: the piece of ground the chase stays on, and the camera that
-//! stands still before it. The ground is picked so that all of it lies in the
-//! part of the window the login form leaves clear, with nothing in the way.
+//! stands still before it. The camera frames the middle of the stage. The
+//! actors can cross the margins at either side.
 use super::{Clear, Spot};
 use crate::movement::CollisionWorld;
 use glam::{Vec2, Vec3};
@@ -18,7 +18,9 @@ const DEEP: f32 = 0.9;
 /// How tall and how far to a side a body may reach and still be drawn whole
 /// at the stage's edge.
 const TALL: f32 = 8.0;
-pub(super) const REACH: f32 = 3.0;
+const REACH: f32 = 3.0;
+/// The track can go farther sideways than the ground the camera frames.
+const WIDTH: f32 = 1.5;
 /// How much of a stage must be open and in view, for a window of an odd shape
 /// or a zone file that differs from the one the spot was picked in.
 const OPEN: f32 = 0.55;
@@ -114,7 +116,7 @@ impl Stage {
         stage.rim = (0..12_u8)
             .map(|step| {
                 let (up, along) = (f32::from(step) * TAU / 12.0).sin_cos();
-                let place = stage.place(Vec2::new(along, up), 0.0);
+                let place = stage.place(Vec2::new(along, up));
                 let floor = ground.ground(place, UNEVEN, UNEVEN).unwrap_or(middle.y);
                 place.with_y(floor)
             })
@@ -123,16 +125,15 @@ impl Stage {
         (stage.worth(ground) >= OPEN).then_some(stage)
     }
 
-    /// A place on it, from its middle to its edge at 1, at its middle's height.
-    /// The edge is nearer for a body reaching `beyond` a person's reach.
-    pub(super) fn place(&self, at: Vec2, beyond: f32) -> Vec3 {
-        let at = at * self.room(beyond);
+    /// A place in the frame, from its middle to its edge at 1.
+    pub(super) fn place(&self, at: Vec2) -> Vec3 {
+        let at = at * self.half;
         self.middle + self.across * at.x + self.deep * at.y
     }
 
-    /// How far such a body has room to go to each side of the middle.
-    fn room(&self, beyond: f32) -> Vec2 {
-        (self.half - beyond).max(Vec2::splat(4.0))
+    /// How far to either side a chase can aim, in half frames.
+    pub(super) fn target(&self, at: Vec2) -> Vec3 {
+        self.place(at.with_x(at.x * WIDTH))
     }
 
     /// Places the camera so that all of it is drawn in this part of the
@@ -203,7 +204,7 @@ impl Stage {
         for (rings, places) in [(0.0, 1_u8), (0.35, 6), (0.7, 10), (1.0, 14)] {
             for step in 0..places {
                 let (up, along) = (f32::from(step) * TAU / f32::from(places)).sin_cos();
-                let place = self.place(Vec2::new(along, up) * rings, 0.0);
+                let place = self.place(Vec2::new(along, up) * rings);
                 all += 1;
                 let floor = ground.ground(place, UNEVEN, UNEVEN);
                 open += u8::from(floor.is_some_and(|floor| {
@@ -228,12 +229,23 @@ impl Stage {
         f32::from(open) / f32::from(all) - spoiled
     }
 
-    /// Whether the ground at `feet` is on it, for a body reaching `beyond` a
-    /// person's reach.
-    pub(super) fn holds(&self, feet: Vec3, beyond: f32) -> bool {
+    /// Give every body the same ground. A wing or tail can leave the
+    /// picture, but the centre stays visible, at most a little into the
+    /// darkened side. Keep the near edge safe even for the widest creature.
+    pub(super) fn holds(&self, feet: Vec3) -> bool {
         let from = feet - self.middle;
-        let at = Vec2::new(from.dot(self.across), from.dot(self.deep)) / self.room(beyond);
-        at.length_squared() <= 1.0 && from.y.abs() <= UNEVEN
+        let at = Vec2::new(from.dot(self.across) / WIDTH, from.dot(self.deep)) / self.half;
+        if at.length_squared() > 1.0 || from.y.abs() > UNEVEN || self.looms(feet, 12.0) {
+            return false;
+        }
+        self.picture()
+            .at(feet + Vec3::Y * CHEST)
+            .is_some_and(|(centre, _)| {
+                centre.x >= self.clear.left
+                    && centre.x
+                        <= (self.clear.right + self.clear.half() * 0.25).min(-self.clear.left)
+                    && centre.y.abs() <= self.clear.up
+            })
     }
 
     /// Whether nothing solid hides a body standing at `feet` from the camera.

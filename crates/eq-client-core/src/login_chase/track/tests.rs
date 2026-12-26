@@ -30,7 +30,6 @@ fn round(ground: &CollisionWorld, trodden: &Track, on: Track) -> Option<(usize, 
     let bounds = Bounds {
         ground,
         stage: &stage,
-        beyond: 0.0,
         hunter: None,
     };
     let at = trodden.end();
@@ -95,8 +94,8 @@ fn a_winding_way_is_found_on_the_steepest_hill() {
 fn a_track_behind_a_fence_is_not_met_through_it_nor_from_off_the_stage() {
     // The fence's ends are just off the stage.
     for steep in [0.0, 0.8] {
-        let ground = fenced(steep, &[([-24.0, 0.0], [24.0, 0.0])]);
-        assert!(!stage(&ground).holds(Vec3::X * 22.0, 0.0));
+        let ground = fenced(steep, &[([-32.0, 0.0], [32.0, 0.0])]);
+        assert!(!stage(&ground).holds(Vec3::X * 30.0));
         let hunter = track(&ground, -10, 0, -4.0);
         for z in [0.3, 4.0] {
             assert!(round(&ground, &hunter, track(&ground, -15, 15, z)).is_none());

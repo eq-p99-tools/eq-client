@@ -27,11 +27,20 @@ pub fn file_name(character: &str, server: &str) -> String {
 
 /// A log line: the local time in brackets, as `[Thu Oct 02 02:41:05 2026]`,
 /// then the words, ended with a carriage return and a line feed, as the
-/// official client ends every line of its logs. The words go as they are,
-/// non-ASCII text in the UTF-8 the server sent it in.
+/// official client ends every line of its logs. Embedded line breaks are
+/// escaped so a parser sees one record per message. Other UTF-8 is unchanged.
 #[must_use]
 pub fn line(time: jiff::civil::DateTime, words: &str) -> String {
-    format!("[{}] {words}\r\n", time.strftime("%a %b %d %H:%M:%S %Y"))
+    let mut record = format!("[{}] ", time.strftime("%a %b %d %H:%M:%S %Y"));
+    for c in words.chars() {
+        match c {
+            '\r' => record.push_str(r"\r"),
+            '\n' => record.push_str(r"\n"),
+            _ => record.push(c),
+        }
+    }
+    record.push_str("\r\n");
+    record
 }
 
 /// What a chat line says in a log: the installed client's string for it,
@@ -254,6 +263,22 @@ mod tests {
             ),
         ] {
             assert_eq!(line(time, "words"), expected);
+        }
+    }
+
+    #[test]
+    fn embedded_breaks_stay_inside_one_log_record() {
+        let local = jiff::civil::date(2024, 7, 3).at(22, 4, 5, 0);
+        for (words, expected) in [
+            ("café\t\\n", "café\t\\n"),
+            ("a\rb", r"a\rb"),
+            ("a\nb", r"a\nb"),
+            ("\r\n[Another] line\n", r"\r\n[Another] line\n"),
+        ] {
+            assert_eq!(
+                line(local, words),
+                format!("[Wed Jul 03 22:04:05 2024] {expected}\r\n")
+            );
         }
     }
 

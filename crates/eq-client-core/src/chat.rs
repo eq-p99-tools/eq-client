@@ -221,6 +221,15 @@ pub fn channel_rgb(channel: ChannelName) -> [u8; 3] {
 pub struct ChatHistory {
     messages: BTreeMap<ChatTab, VecDeque<(u64, DateTime, ChatLine)>>,
     revision: u64,
+    log: Option<LogCursor>,
+}
+
+// Only a history with a log reader keeps overflow, and only until that
+// reader drains the frame. Ordinary history and UI queries stay bounded.
+#[derive(Default)]
+struct LogCursor {
+    seen: u64,
+    evicted: Vec<(u64, ChatLine)>,
 }
 
 /// A line the history keeps, as [`ChatHistory::arrivals`] gives it.
@@ -265,10 +274,48 @@ impl ChatHistory {
             .entry(ChatTab::for_channel(line.channel))
             .or_default();
         entries.push_back((self.revision, at, line));
-        if entries.len() > 200 {
-            entries.pop_front();
+        if entries.len() > 200
+            && let Some((id, _, old)) = entries.pop_front()
+            && let Some(log) = &mut self.log
+            && id > log.seen
+        {
+            log.evicted.push((id, old));
         }
     }
+
+    /// Attach the per-frame log reader before the first arrival.
+    pub fn start_log(&mut self) {
+        self.log.get_or_insert_with(LogCursor::default);
+    }
+
+    /// Whether the reader has arrivals or withdrawals to process.
+    #[must_use]
+    pub fn log_pending(&self) -> bool {
+        self.log
+            .as_ref()
+            .is_some_and(|log| log.seen != self.revision)
+    }
+
+    /// Visit each new line once in arrival order, including any that have
+    /// already scrolled out of a busy tab. Call even when discarding a batch.
+    pub fn drain_log(&mut self, mut visit: impl FnMut(u64, &ChatLine)) {
+        let Some(log) = &mut self.log else { return };
+        let mut lines: Vec<_> = self
+            .messages
+            .values()
+            .flatten()
+            .filter(|(id, ..)| *id > log.seen)
+            .map(|(id, _, line)| (*id, line))
+            .chain(log.evicted.iter().map(|(id, line)| (*id, line)))
+            .collect();
+        lines.sort_unstable_by_key(|&(id, _)| id);
+        for (id, line) in lines {
+            visit(id, line);
+        }
+        log.seen = self.revision;
+        log.evicted.clear();
+    }
+
     /// Monotonic receive sequence for redraw and unread tracking.
     pub const fn revision(&self) -> u64 {
         self.revision
@@ -284,6 +331,13 @@ impl ChatHistory {
                 self.revision += 1;
                 return true;
             }
+        }
+        if let Some(log) = &mut self.log
+            && let Some(index) = log.evicted.iter().position(|(arrival, _)| *arrival == id)
+        {
+            log.evicted.remove(index);
+            self.revision += 1;
+            return true;
         }
         false
     }
@@ -336,6 +390,29 @@ pub fn abbreviates(typed: &str, name: &str, shortest: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_sees_a_burst_but_never_a_withdrawn_or_previously_seen_line() {
+        let mut history = ChatHistory::default();
+        history.start_log();
+        for _ in 0..205 {
+            history.push(line(ChannelName::Guild));
+        }
+        assert!(history.line(1).is_none());
+        assert!(!history.withdraw(0));
+        assert!(history.withdraw(1));
+        assert!(history.withdraw(204));
+        let mut ids = Vec::new();
+        history.drain_log(|id, _| ids.push(id));
+        assert_eq!(ids, (2..=203).chain([205]).collect::<Vec<_>>());
+        assert!(!history.log_pending());
+        assert!(!history.withdraw(2));
+        history.push(line(ChannelName::Guild));
+        history.drain_log(|id, _| ids.push(id));
+        assert_eq!(ids.last(), Some(&208));
+        assert_eq!(ids.len(), 204);
+    }
+
     fn line(channel: ChannelName) -> ChatLine {
         ChatLine {
             channel,

@@ -1,0 +1,2 @@
+fixes:
+  - "The login screen now stops reading text at **Enter**, even when a password manager types the whole login at once."

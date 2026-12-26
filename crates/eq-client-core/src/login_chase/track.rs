@@ -106,8 +106,6 @@ fn straight(ground: &CollisionWorld, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> 
 pub(super) struct Bounds<'a> {
     pub(super) ground: &'a CollisionWorld,
     pub(super) stage: &'a Stage,
-    /// How far the creature reaches beyond a person.
-    pub(super) beyond: f32,
     /// Where the hunter is.
     pub(super) hunter: Option<Vec3>,
 }
@@ -116,7 +114,7 @@ impl Bounds<'_> {
     /// The floor one stride on, on the stage and in the camera's sight.
     fn walk(&self, from: Vec3, to: Vec3, steep: f32) -> Option<Vec3> {
         walk(self.ground, from, to, steep)
-            .filter(|to| self.stage.holds(*to, self.beyond) && self.stage.sees(self.ground, *to))
+            .filter(|to| self.stage.holds(*to) && self.stage.sees(self.ground, *to))
     }
 
     /// A straight walk in the camera's sight.
@@ -168,12 +166,10 @@ impl Bounds<'_> {
     }
 
     /// A place on the stage's floor.
-    fn floor(&self, at: Vec2) -> Option<Vec3> {
-        let place = self.stage.place(at, self.beyond);
+    fn floor(&self, place: Vec3) -> Option<Vec3> {
         let place = place.with_y(self.ground.ground(place, 16.0, 16.0)?);
         let dry = self.ground.liquid_at(place + Vec3::Y * 0.5).is_none();
-        (dry && self.stage.holds(place, self.beyond) && self.stage.sees(self.ground, place))
-            .then_some(place)
+        (dry && self.stage.holds(place) && self.stage.sees(self.ground, place)).then_some(place)
     }
 }
 
@@ -184,6 +180,8 @@ struct Entrance {
     /// Which of them is on the track, and where on the track that is.
     meets: usize,
     at: f32,
+    /// Points walked before reaching the visible gate.
+    outside: usize,
 }
 
 pub(super) struct Track {
@@ -207,7 +205,9 @@ impl Track {
     pub(super) fn new(bounds: &Bounds, seed: u64, room: f32) -> Option<Self> {
         let mut dice = Dice::new(seed);
         let starts = std::iter::once(Vec2::ZERO).chain((0..6).map(|_| dice.within() * 0.7));
-        let starts: Vec<_> = starts.filter_map(|at| bounds.floor(at)).collect();
+        let starts: Vec<_> = starts
+            .filter_map(|at| bounds.floor(bounds.stage.place(at)))
+            .collect();
         starts.into_iter().find_map(|start| {
             let mut track = Self::from(start, 0.0, dice);
             track.pick_goal(bounds, start);
@@ -308,7 +308,13 @@ impl Track {
         self.side = -self.side;
         self.goal = (0..5)
             .map(|_| self.dice.within() * 0.95)
-            .filter_map(|at| bounds.floor(at.with_x(self.side * at.x.abs().clamp(0.6, 0.95))))
+            .filter_map(|at| {
+                bounds.floor(
+                    bounds
+                        .stage
+                        .target(at.with_x(self.side * at.x.abs().clamp(0.6, 0.95))),
+                )
+            })
             .max_by(|a, b| away(a).total_cmp(&away(b)))
             .unwrap_or(from);
     }
@@ -340,7 +346,7 @@ impl Track {
             })
         });
         let ways = gates.filter_map(|(outward, gate)| {
-            let gate = bounds.floor(gate)?;
+            let gate = bounds.floor(bounds.stage.place(gate))?;
             let outward = bounds.stage.way(outward);
             let mut points = outside(bounds, gate, outward, reach)?;
             points.reverse();
@@ -365,7 +371,8 @@ impl Track {
         })?;
         // Its last point is where the ways meet.
         way.pop();
-        let meets = points.len() + index;
+        let outside = points.len();
+        let meets = outside + index;
         points.extend(
             on.points
                 .iter()
@@ -383,7 +390,12 @@ impl Track {
                 .take_while(|at| **at != points[meets])
                 .count(),
         );
-        on.entrance = Some(Entrance { points, meets, at });
+        on.entrance = Some(Entrance {
+            points,
+            meets,
+            at,
+            outside,
+        });
         *self = on;
         Some(at - length(meets))
     }
@@ -438,7 +450,7 @@ impl Track {
                 }
                 let way = bounds.straight(from, to);
                 if let Some(to) = way.and_then(|way| way.last().copied())
-                    && bounds.stage.holds(to, 0.0)
+                    && bounds.stage.holds(to)
                     // On a slope this may be a place they know, at its height.
                     && !known(&places, to)
                 {
@@ -494,6 +506,14 @@ impl Track {
     /// smooth.
     pub(super) fn feet(&self, at: f32) -> Vec3 {
         smooth(|along| point(&self.points, at + along))
+    }
+
+    /// Start the pursuit only when the creature has passed the gate.
+    /// The approach to it can be hidden by a hill or tree.
+    pub(super) fn on_stage(&self, at: f32) -> bool {
+        self.entrance
+            .as_ref()
+            .is_none_or(|entrance| at >= entrance.at - length(entrance.meets - entrance.outside))
     }
 
     /// Where the creature's are, which comes in by a way of its own.

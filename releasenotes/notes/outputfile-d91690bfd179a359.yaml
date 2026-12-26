@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Use a file name relative to your EverQuest folder with `/outputfile`.
+    Chat now explains when a report cannot be saved there.

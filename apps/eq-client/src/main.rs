@@ -211,6 +211,11 @@ struct Arguments {
     )]
     demo_login_scene: Option<u8>,
 
+    /// Start the login demo with this creature, for example "giant spider".
+    /// The scene still needs its model in the chosen zone.
+    #[arg(long, requires = "demo_login_scene", value_name = "NAME", value_parser = login_creature)]
+    demo_login_creature: Option<usize>,
+
     /// Classic character model code for the offline preview (for example HUM or HUF).
     #[arg(long, default_value = "HUM")]
     character_model: String,
@@ -978,6 +983,17 @@ fn crash_reports(settings_directory: Option<&Path>, test: Option<CrashTest>) {
     }
 }
 
+fn login_creature(value: &str) -> Result<usize, String> {
+    let creatures = eq_client_core::login_chase::CREATURES;
+    creatures
+        .iter()
+        .position(|entry| entry.name.eq_ignore_ascii_case(value))
+        .ok_or_else(|| {
+            let names = creatures.iter().map(|entry| entry.name).collect::<Vec<_>>();
+            format!("expected one of {}", names.join(", "))
+        })
+}
+
 /// The number of one of the live login scene's spots, or 0 for any.
 fn login_spot(value: &str) -> Result<u8, String> {
     let spots = eq_client_core::login_chase::SPOTS.len();
@@ -1202,6 +1218,7 @@ fn viewer_config(
         },
         screenshot: arguments.screenshot,
         login_scene: arguments.demo_login_scene,
+        login_creature: arguments.demo_login_creature,
         screenshot_after: arguments.screenshot_after,
         start_position: arguments
             .start_x

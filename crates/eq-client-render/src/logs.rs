@@ -7,7 +7,10 @@ use crate::chat::commands::{Handled, Line};
 use bevy::prelude::*;
 use eq_client_core::logs;
 use eq_client_state::{ask, asks::Asks};
-use std::io::Write as _;
+use std::{
+    io::Write as _,
+    time::{Duration, Instant},
+};
 
 mod diagnostic;
 mod jsonl;
@@ -16,16 +19,17 @@ pub(crate) use diagnostic::trace_lines;
 /// The file the chat goes to, and how far it has gone.
 #[derive(Resource)]
 pub(crate) struct ChatLog {
-    /// The newest chat line written or passed over.
-    seen: u64,
     plain: Output,
     json: Option<jsonl::Log>,
 }
 
 impl FromWorld for ChatLog {
     fn from_world(world: &mut World) -> Self {
+        world
+            .get_resource_or_init::<crate::chat::ChatState>()
+            .history
+            .start_log();
         Self {
-            seen: 0,
             plain: Output::default(),
             json: world
                 .get_resource::<crate::ViewerSettings>()
@@ -56,6 +60,7 @@ impl ChatLog {
 /// Turns logging on or off for a `/log`, saying so as the official client
 /// does, and writes each new chat line to the character's log.
 pub(crate) fn write(
+    real: crate::real_clock::RealClock,
     (settings, messages): (
         Res<crate::ViewerSettings>,
         Option<Res<crate::hud::messages::Messages>>,
@@ -86,102 +91,173 @@ pub(crate) fn write(
         // writes its *ON* line as it starts.
         writes = true;
     }
-    let newest = chat.history.revision();
-    if newest <= log.seen {
-        return;
+    let at = real.now();
+    if chat.history.log_pending() {
+        let destination = if writes {
+            settings.0.eq_directory.as_deref()
+        } else {
+            None
+        };
+        log.collect(
+            &mut chat.history,
+            destination,
+            &online,
+            messages.as_deref(),
+            at,
+        );
     }
-    let seen = std::mem::replace(&mut log.seen, newest);
-    let ChatLog { plain, json, .. } = &mut *log;
-    let mut structured = json.as_mut().map(jsonl::Log::batch);
-    // Lines before a character is in the world, or while logging is off,
-    // are passed over.
-    let (true, Some(directory), Some(player), Some(server)) = (
-        writes,
-        settings.0.eq_directory.as_deref(),
-        online.world().player(),
-        online.world().world_name(),
-    ) else {
-        return;
-    };
-    let now = jiff::Zoned::now();
-    let context = jsonl::Context {
-        world: online.world(),
-        connection: online.connection_revision,
-        server,
-        player: &player.name,
-        time: now.timestamp(),
-    };
-    let mut text = String::new();
-    // A line in this client's own words is never the official client's,
-    // so the log leaves it out (`logs::words`).
-    let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
-    for (id, line) in lines.into_iter().filter(|(id, _)| *id > seen) {
-        let placed = |heard| crate::languages::tongue_place(messages.as_deref(), heard);
-        if let Some(words) = logs::words(line, &player.name, &placed) {
-            text.push_str(&logs::line(
-                now.datetime(),
-                &read(words, messages.as_deref()),
-            ));
-        }
-        if let Some(batch) = &mut structured {
-            batch.add(&context, id, line);
-        }
+    log.plain.retry(at);
+    if let Some(json) = &mut log.json {
+        json.retry(at);
     }
-    let name = logs::file_name(&player.name, server);
-    if let Some(batch) = structured {
-        batch.append(directory, &name);
-    }
-    plain.append(directory, name.into(), &text);
 }
 
-/// A single unopened batch per log, never a live handle. On Windows,
-/// readers waiting for change notifications need the writer to close.
+impl ChatLog {
+    fn collect(
+        &mut self,
+        history: &mut eq_client_core::chat::ChatHistory,
+        directory: Option<&std::path::Path>,
+        online: &crate::online::OnlineState,
+        messages: Option<&crate::hud::messages::Messages>,
+        at: Instant,
+    ) {
+        let mut structured = self.json.as_mut().map(jsonl::Log::batch);
+        // Lines before admission or while logging is off are passed over,
+        // including their typed fields and any that have already scrolled out.
+        let (Some(directory), Some(player), Some(server)) = (
+            directory,
+            online.world().player(),
+            online.world().world_name(),
+        ) else {
+            history.drain_log(|_, _| {});
+            return;
+        };
+        let now = jiff::Zoned::now();
+        let context = jsonl::Context {
+            world: online.world(),
+            connection: online.connection_revision,
+            server,
+            player: &player.name,
+            time: now.timestamp(),
+        };
+        let mut text = String::new();
+        // A line in this client's own words is never the official client's,
+        // so the log leaves it out (`logs::words`).
+        history.drain_log(|id, line| {
+            let placed = |heard| crate::languages::tongue_place(messages, heard);
+            if let Some(words) = logs::words(line, &player.name, &placed) {
+                text.push_str(&logs::line(now.datetime(), &read(words, messages)));
+            }
+            if let Some(batch) = &mut structured {
+                batch.add(&context, id, line);
+            }
+        });
+        let name = logs::file_name(&player.name, server);
+        if let Some(batch) = structured {
+            batch.append(directory, &name, at);
+        }
+        self.plain.append(directory, name.into(), &text, at);
+    }
+}
+
+/// Retry unopened data only, always at the original path. Never keep a
+/// handle between batches: Windows readers need the writer to close.
 #[derive(Default)]
 struct Output {
-    pending: Option<(std::path::PathBuf, String)>,
+    pending: std::collections::BTreeMap<std::path::PathBuf, Pending>,
+}
+
+struct Pending {
+    batches: std::collections::VecDeque<String>,
+    bytes: usize,
+    retry_at: Instant,
+}
+
+impl Pending {
+    fn keep(&mut self, text: &str, path: &std::path::Path) {
+        if text.len() > Output::RETRY_BYTES {
+            warn!("Chat log batch too large to retry: {}", path.display());
+            return;
+        }
+        let room = Output::RETRY_BYTES - text.len();
+        if self.bytes > room {
+            warn!(
+                "Chat log retry buffer full, dropping oldest batches: {}",
+                path.display()
+            );
+            while self.bytes > room {
+                self.bytes -= self.batches.pop_front().expect("counted batch").len();
+            }
+        }
+        self.batches.push_back(text.to_owned());
+        self.bytes += text.len();
+    }
 }
 
 impl Output {
     const RETRY_BYTES: usize = 64 * 1024;
+    const INTERVAL: Duration = Duration::from_secs(1);
 
-    fn append(&mut self, directory: &std::path::Path, name: std::path::PathBuf, text: &str) {
+    fn append(
+        &mut self,
+        directory: &std::path::Path,
+        name: std::path::PathBuf,
+        text: &str,
+        now: Instant,
+    ) {
         if text.is_empty() {
             return;
         }
-        let folder = directory.join("Logs");
-        let path = folder.join(name);
-        let previous = self.pending.take();
-        let opened = std::fs::create_dir_all(&folder).and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-        });
-        let mut file = match opened {
-            Ok(file) => file,
-            Err(error) => {
+        let path = directory.join("Logs").join(name);
+        let waiting = self.pending.remove(&path);
+        if let Err(error) = Self::send(&path, waiting.as_ref(), text) {
+            let retry_at = now + Self::INTERVAL;
+            let mut held = waiting.unwrap_or_else(|| {
                 warn!("Could not open the chat log {}: {error}", path.display());
-                if text.len() <= Self::RETRY_BYTES {
-                    self.pending = Some((path, text.to_owned()));
-                } else {
-                    warn!("Chat log batch too large to retry");
+                Pending {
+                    batches: default(),
+                    bytes: 0,
+                    retry_at,
                 }
-                return;
+            });
+            held.keep(text, &path);
+            if held.bytes > 0 {
+                held.retry_at = retry_at;
+                self.pending.insert(path, held);
             }
-        };
-        // Only retry an open failure. A failed write may have written a
-        // prefix, so replaying it could duplicate lines.
+        }
+    }
+
+    fn retry(&mut self, now: Instant) {
+        self.pending.retain(|path, waiting| {
+            if now < waiting.retry_at {
+                return true;
+            }
+            waiting.retry_at = now + Self::INTERVAL;
+            Self::send(path, Some(waiting), "").is_err()
+        });
+    }
+
+    // Only an open failure can return Err. A write failure may leave
+    // a prefix in the file, so replaying it could duplicate records.
+    fn send(path: &std::path::Path, waiting: Option<&Pending>, text: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(path.parent().expect("log folder"))?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         let write = |file: &mut std::fs::File| {
-            if let Some((old, batch)) = previous
-                && old == path
-            {
-                file.write_all(batch.as_bytes())?;
+            if let Some(held) = waiting {
+                for batch in &held.batches {
+                    file.write_all(batch.as_bytes())?;
+                }
             }
             file.write_all(text.as_bytes())
         };
         if let Err(error) = write(&mut file) {
             warn!("Could not write the chat log {}: {error}", path.display());
         }
+        Ok(())
     }
 }
 
@@ -635,7 +711,7 @@ mod tests {
         let directory = scratch();
         let file = directory.join("Logs").join("events.txt");
         let mut output = Output::default();
-        let mut send = |line| output.append(&directory, "events.txt".into(), line);
+        let mut send = |line| output.append(&directory, "events.txt".into(), line, Instant::now());
         send("first\r\n");
         let exclusive = std::fs::OpenOptions::new()
             .read(true)
@@ -659,14 +735,14 @@ mod tests {
         let file = folder.join("a.txt");
         std::fs::create_dir_all(&file).unwrap();
         let mut output = Output::default();
-        output.append(&directory, "a.txt".into(), "waiting\n");
+        output.append(&directory, "a.txt".into(), "waiting\n", Instant::now());
         std::fs::remove_dir(&file).unwrap();
-        output.append(&directory, "a.txt".into(), "next\n");
+        output.append(&directory, "a.txt".into(), "next\n", Instant::now());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "waiting\nnext\n");
         let other = folder.join("b.txt");
         std::fs::create_dir(&other).unwrap();
-        output.append(&directory, "b.txt".into(), "private\n");
-        output.append(&directory, "a.txt".into(), "last\n");
+        output.append(&directory, "b.txt".into(), "private\n", Instant::now());
+        output.append(&directory, "a.txt".into(), "last\n", Instant::now());
         assert_eq!(
             std::fs::read_to_string(file).unwrap(),
             "waiting\nnext\nlast\n"
@@ -675,11 +751,12 @@ mod tests {
     }
 
     #[test]
-    fn a_long_lock_keeps_only_one_small_batch_and_never_splits_a_line() {
+    fn a_full_retry_buffer_keeps_the_newest_whole_batches_and_never_splits_a_line() {
         let directory = scratch();
         let path = directory.join("Logs").join("chat.txt");
         let mut output = Output::default();
-        let mut send = |text: &str| output.append(&directory, "chat.txt".into(), text);
+        let mut send =
+            |text: &str| output.append(&directory, "chat.txt".into(), text, Instant::now());
         let limit = format!("{}\n", "a".repeat(Output::RETRY_BYTES - 1));
         std::fs::create_dir_all(&path).unwrap();
         send("old\n");
@@ -698,6 +775,242 @@ mod tests {
         std::fs::remove_dir(&path).unwrap();
         send("back\n");
         assert_eq!(std::fs::read_to_string(path).unwrap(), "back\n");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_receive_burst_keeps_every_log_record_and_its_fields_beyond_the_display_limit() {
+        use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+        use eq_client_core::{
+            WorldUpdate,
+            chat::{ChatTab, NPC_SAY},
+        };
+        let (directory, file, mut app) = both_logs();
+        let (send, recv) = std::sync::mpsc::channel();
+        app.insert_resource(crate::online::Updates(std::sync::Mutex::new(Some(recv))))
+            .insert_resource(crate::hud::messages::Messages::parse(
+                "EQST0002\n0 2\n1032 [%2] / %1\n5555 %1\n",
+            ))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<SkinnedMeshInverseBindposes>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, crate::online::receive.before(write));
+        send.send(WorldUpdate::ServerMessage {
+            string_id: NPC_SAY,
+            arguments: vec!["Guard".into(), "First".into()],
+            message_type: None,
+        })
+        .unwrap();
+        for i in 1..=250 {
+            send.send(WorldUpdate::ServerMessage {
+                string_id: 5555,
+                arguments: vec![format!("record-{i:03}").into()],
+                message_type: (i == 2).then_some(286),
+            })
+            .unwrap();
+        }
+        app.update();
+        let history = &app.world().resource::<crate::chat::ChatState>().history;
+        assert_eq!(history.lines(ChatTab::System).len(), 200);
+        assert_eq!(history.revision(), 251);
+        app.update();
+        let plain = std::fs::read_to_string(&file).unwrap();
+        let rows = json_lines(&file.with_extension("jsonl"));
+        assert_eq!((plain.lines().count(), rows.len()), (251, 250));
+        assert!(plain.lines().next().unwrap().contains("First"));
+        for (i, line) in plain.lines().enumerate().skip(1) {
+            assert!(line.ends_with(&format!("record-{i:03}")), "{line}");
+        }
+        assert_eq!(rows[0]["event"], "npc_say");
+        assert_eq!(rows[0]["speech"]["text"], "First");
+        // Disabled loot must not fall back to system, even after eviction.
+        for (i, row) in (1..=250).filter(|i| *i != 2).zip(&rows[1..]) {
+            assert_eq!(row["message_id"], i + 1);
+            assert_eq!(row["string_id"], 5555);
+            assert_eq!(row["text"], format!("record-{i:03}"));
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn both_logs() -> (std::path::PathBuf, std::path::PathBuf, App) {
+        let directory = scratch();
+        let folder = directory.join("Logs");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            folder.join("eqlog.json"),
+            r#"{"enabled":true,"system":true,"npc":true}"#,
+        )
+        .unwrap();
+        let file = folder.join("eqlog_Examplar_ExampleWorld.txt");
+        let app = logging_app(&directory);
+        (directory, file, app)
+    }
+
+    fn push(app: &mut App, words: &str) {
+        app.world_mut()
+            .resource_mut::<crate::chat::ChatState>()
+            .history
+            .push(crate::chat::system_line(crate::chat::Said::official(words)));
+    }
+
+    #[test]
+    fn a_mixed_burst_keeps_arrival_order_and_omits_withdrawals_from_both_logs() {
+        use eq_client_core::chat::{ChannelName, ChatTab};
+        let (directory, file, mut app) = both_logs();
+        push(&mut app, "prefix");
+        app.update();
+        let mut expected = vec!["prefix".to_owned()];
+        for i in 0..324 {
+            if i == 7 || i == 320 {
+                push(&mut app, "withdrawn");
+                let history = &mut app
+                    .world_mut()
+                    .resource_mut::<crate::chat::ChatState>()
+                    .history;
+                let id = history.revision();
+                assert!(history.withdraw(id));
+            }
+            let words = format!("kept-{i:03}");
+            push(&mut app, &words);
+            expected.push(words);
+            if i % 7 == 0 {
+                let mut line = crate::chat::system_line(crate::chat::Said::official("other"));
+                line.channel = ChannelName::Group;
+                app.world_mut()
+                    .resource_mut::<crate::chat::ChatState>()
+                    .history
+                    .push(line);
+                expected.push("other".to_owned());
+            }
+        }
+        app.update();
+        app.update();
+        let history = &app.world().resource::<crate::chat::ChatState>().history;
+        assert_eq!(history.lines(ChatTab::System).len(), 200);
+        assert_eq!(history.lines(ChatTab::Group).len(), 47);
+        check_records(&file, &expected);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn check_records(file: &std::path::Path, expected: &[String]) {
+        let text = std::fs::read_to_string(file).unwrap();
+        let rows = json_lines(&file.with_extension("jsonl"));
+        assert_eq!(
+            (text.lines().count(), rows.len()),
+            (expected.len(), expected.len())
+        );
+        for ((line, row), words) in text.lines().zip(rows).zip(expected) {
+            assert!(line.ends_with(words), "{line}");
+            assert_eq!(row["text"], *words);
+        }
+    }
+
+    #[test]
+    fn both_logs_retry_all_blocked_batches_in_order_even_during_silence() {
+        use crate::real_clock::TestNow;
+        use std::time::{Duration, Instant};
+        let (directory, file, mut app) = both_logs();
+        let json = file.with_extension("jsonl");
+        let start = Instant::now();
+        app.insert_resource(TestNow(start));
+        for path in [&file, &json] {
+            std::fs::create_dir(path).unwrap();
+        }
+        for word in ["first", "second", "third"] {
+            push(&mut app, word);
+            app.update();
+        }
+        std::fs::remove_dir(&file).unwrap();
+        app.update();
+        assert!(!file.exists());
+        app.insert_resource(TestNow(start + Duration::from_secs(1)));
+        app.update();
+        assert!(file.is_file());
+        std::fs::remove_dir(&json).unwrap();
+        app.insert_resource(TestNow(start + Duration::from_secs(2)));
+        app.update();
+        app.update();
+        check_records(&file, &["first".into(), "second".into(), "third".into()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_new_line_after_two_failed_opens_follows_both_batches_once() {
+        let (directory, file, mut app) = both_logs();
+        let json = file.with_extension("jsonl");
+        for path in [&file, &json] {
+            std::fs::create_dir(path).unwrap();
+        }
+        for word in ["one", "two"] {
+            push(&mut app, word);
+            app.update();
+        }
+        for path in [&file, &json] {
+            std::fs::remove_dir(path).unwrap();
+        }
+        push(&mut app, "three");
+        app.update();
+        app.update();
+        check_records(&file, &["one".into(), "two".into(), "three".into()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn overflow_evicts_whole_batches_only_and_a_different_file_retries_separately() {
+        let directory = scratch();
+        let folder = directory.join("Logs");
+        let one = folder.join("one.txt");
+        let two = folder.join("two.txt");
+        for path in [&one, &two] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let mut output = Output::default();
+        let now = Instant::now();
+        let full = format!("{}\n", "x".repeat(Output::RETRY_BYTES - 5));
+        for text in ["old\n", "one\n", &full] {
+            output.append(&directory, "one.txt".into(), text, now);
+        }
+        output.append(
+            &directory,
+            "one.txt".into(),
+            &"x".repeat(Output::RETRY_BYTES + 1),
+            now,
+        );
+        output.append(&directory, "two.txt".into(), "other\n", now);
+        for path in [&one, &two] {
+            std::fs::remove_dir(path).unwrap();
+        }
+        output.append(&directory, "two.txt".into(), "new\n", now);
+        output.retry(now + Duration::from_secs(1));
+        assert_eq!(
+            std::fs::read_to_string(&one).unwrap(),
+            format!("one\n{full}")
+        );
+        assert_eq!(std::fs::read_to_string(two).unwrap(), "other\nnew\n");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_burst_while_logging_is_off_never_returns_after_reenabling_it() {
+        let (directory, file, mut app) = both_logs();
+        crate::chat::commands::testing::ask(&mut app, super::Toggle);
+        app.update();
+        for _ in 0..250 {
+            push(&mut app, "off");
+        }
+        app.update();
+        crate::chat::commands::testing::ask(&mut app, super::Toggle);
+        app.update();
+        push(&mut app, "kept");
+        app.update();
+        check_records(
+            &file,
+            &[
+                logs::LOGGING_OFF_TEXT.into(),
+                logs::LOGGING_ON_TEXT.into(),
+                "kept".into(),
+            ],
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 

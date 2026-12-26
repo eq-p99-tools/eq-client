@@ -103,6 +103,7 @@ cargo run -p eq-client --release --locked -- --eq-dir "/path/to/EverQuest" --off
 | `--demo-trade [KIND]` | Item windows: `loot`, `merchant` or `trade`; with no kind, all three at once |
 | `--demo-weather [KIND]` | Synthetic weather: `light-rain`, `heavy-rain` or `snow` held steady; with no kind, all three then clearing |
 | `--demo-login-scene [SPOT]` | The login screen with its live scene, at one of its spots by number or at any without one, for a run with `--screenshot` or `--script`, which otherwise keeps the still picture. Not an `--offline` run: it opens the login screen, but connects to nothing until you log in. A screenshot waits for the scene |
+| `--demo-login-creature NAME` | Choose the first creature in `--demo-login-scene`, for example `--demo-login-scene 6 --demo-login-creature "giant spider"`. If the zone lacks the model or its animations, the demo keeps the painting. Later chases choose normally |
 | `--terrain-only` | Hide placed objects to inspect terrain/materials |
 | `--character-model HUM` | Choose the offline character model code |
 

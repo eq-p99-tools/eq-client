@@ -144,12 +144,20 @@ JSON, unknown keys or non-boolean values disable it with a warning.
 | Items and progress | `loot`, `trade`, `skills`, `faction`, `rewards`, `rolls` | Off |
 | Remaining messages | `system`, `unknown` (unrecognized channels) | Off |
 
+The chat window keeps 200 messages per channel group. Both logs also
+include messages that scroll past that limit in one burst. Each message
+takes one line in the text log. Embedded carriage returns and line feeds
+appear as `\r` and `\n`. Each record ends with a carriage return and a
+line feed.
+
 The client closes each log after each batch of lines. Tools can watch for
 changes, trim a log or move it aside while you play. If a file is missing,
-the next batch creates it. If a file cannot be opened, the client keeps
-only the latest failed batch, up to 64 KiB per log, to try again with the
-next batch for that file. A larger failed batch is dropped in full. A write
-that fails partway through is never repeated.
+the next batch creates it. If a file cannot be opened, the client holds
+up to 64 KiB of complete batches in memory for that file. It retries in
+order on the next batch or after one second of quiet, while the client
+is running. To make room it drops the oldest whole batches first. A failed
+batch larger than 64 KiB is skipped without disturbing earlier ones.
+A write that fails partway through is never repeated.
 
 The character's `/log` switch controls both files. The JSON switches leave
 the normal text file alone. Each matching chat line appends one UTF-8 JSON
