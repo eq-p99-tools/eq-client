@@ -1,0 +1,2 @@
+fixes:
+  - "On macOS you can type characters such as `@` with **Option** in the login boxes, chat and other text fields."

@@ -6,18 +6,16 @@ use bevy::{
 
 pub(crate) const MODIFIERS: [Key; 4] = [Key::Control, Key::Shift, Key::Alt, Key::Super];
 
-/// Whether a key event arrives as a chord rather than as typing: a modifier
-/// other than Shift is held. Control and Alt held together are `AltGr`, which
-/// Windows reports that way for the third-level characters of many
-/// layouts (`@`, `{`, `€`), so that pair types.
+/// Whether a key event is a shortcut in a text field. On macOS, Option
+/// selects characters such as `@` and Control and Command are shortcuts.
+/// Elsewhere Control with Alt can type a character through `AltGr`.
 #[must_use]
 pub(crate) const fn chorded(held: [bool; 4]) -> bool {
     chorded_on(held, cfg!(target_os = "macos"))
 }
 
-const fn chorded_on(held: [bool; 4], _macos: bool) -> bool {
-    let alt_gr = held[0] && held[2] && !held[3];
-    (held[0] || held[2] || held[3]) && !alt_gr
+const fn chorded_on([ctrl, _, alt, command]: [bool; 4], macos: bool) -> bool {
+    command || if macos { ctrl } else { ctrl != alt }
 }
 
 /// Infer the modifier state before this batch from its final state, then
