@@ -1,0 +1,2 @@
+fixes:
+  - Froglok NPCs that use the playable Froglok models no longer appear as humans when those models are installed.

@@ -192,6 +192,10 @@ pub(crate) fn global_characters() -> impl Iterator<Item = String> {
     std::iter::once("global_chr".to_owned()).chain((2..=7).map(|i| format!("global{i}_chr")))
 }
 
+/// Titanium lists this separately in `Resources/GlobalLoad.txt`.
+/// Its WLD supplies both playable Froglok models, FRM and FRF.
+pub(crate) const PLAYER_FROGLOKS: &str = "globalpcfroglok_chr";
+
 /// The global archive that adds later movements to those of the players' and
 /// their like in the others: the relaxed stance and its idle move, and most
 /// emotes. The program has them beside the rest, because it takes each clip
