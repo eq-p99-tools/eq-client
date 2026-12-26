@@ -3,6 +3,7 @@ members = [
   "apps/eq-client",
   "apps/eq-visual-check",
   "apps/ma-agent",
+  "apps/ma-headless",
   "crates/eq-client-assets",
   "crates/eq-client-axes",
   "crates/eq-client-crash",

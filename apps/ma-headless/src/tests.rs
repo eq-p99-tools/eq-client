@@ -1,0 +1,359 @@
+use super::{Host, config::Args};
+use clap::Parser;
+use eq_client_core::{
+    CampStatus, ClientCommand, LeaveCommand, PlayerState, Posture, PostureCommand, WorldEvent,
+    WorldPosition,
+};
+use eq_client_script::control::files::{self, Writer};
+use eq_network::client::{ClientEvent, ConnectionStage, Wake};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+#[test]
+fn opt_in_needs_explicit_local_scope_and_an_operator_selected_character() {
+    assert!(Args::try_parse_from(["test", "--script-control", "missing"]).is_err());
+    let args =
+        Args::try_parse_from(["test", "--local-test", "--script-control", "private"]).unwrap();
+    for missing in [
+        "EQ_AGENT_CONTROL",
+        "EQ_PROTOCOL",
+        "EQ_LOGIN_HOST",
+        "EQ_LOGIN_PORT",
+        "EQ_SERVER",
+        "EQ_CHARACTER",
+        "EQ_ACCOUNT",
+        "EQ_PASSWORD",
+    ] {
+        assert!(
+            args.client(|key| if key == missing {
+                None
+            } else {
+                Some(
+                    match key {
+                        "EQ_PROTOCOL" => "eqemu",
+                        "EQ_LOGIN_HOST" => "127.0.0.1",
+                        _ => "1",
+                    }
+                    .to_owned(),
+                )
+            })
+            .is_err()
+        );
+    }
+    assert!(
+        args.client(|key| match key {
+            "EQ_AGENT_CONTROL" => Some("1".into()),
+            "EQ_PROTOCOL" => Some("other".into()),
+            _ => panic!("unexpected access to session details"),
+        })
+        .is_err()
+    );
+}
+
+fn entered(id: u64) -> ClientEvent {
+    ClientEvent::World(WorldEvent::Entered {
+        capabilities: vec![
+            eq_client_core::Capability::Camping,
+            eq_client_core::Capability::Posture,
+        ],
+        choices: vec![],
+        session_id: id,
+        zone: "qeytoqrg".into(),
+        player: Box::new(player(9)),
+        far_clip: None,
+        zone_id: 0,
+        server: eq_network_game::server_rules::Server::EqEmu,
+    })
+}
+
+struct Rig {
+    host: Host,
+    root: tempfile::TempDir,
+    files: Writer,
+    sent: Receiver<ClientCommand>,
+    now: Instant,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("control");
+        files::prepare(&path).unwrap();
+        assert!(files::prepare(&path).is_err());
+        let (tx, sent) = mpsc::sync_channel(8);
+        let host = Host::new(Duration::from_secs(20), tx, Wake::new());
+        Self {
+            host,
+            root,
+            files: Writer::new(&path),
+            sent,
+            now: Instant::now(),
+        }
+    }
+
+    fn read(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.root.path().join("control/status.json")).unwrap())
+            .unwrap()
+    }
+
+    fn poll(&mut self) -> Value {
+        self.host.exchange(&self.files, self.now).unwrap();
+        self.read()
+    }
+
+    fn request(&mut self, doc: &Value) -> Value {
+        fs::write(
+            self.root.path().join("control/request.json"),
+            doc.to_string(),
+        )
+        .unwrap();
+        self.poll();
+        self.poll()
+    }
+
+    fn ready(&mut self) -> Value {
+        self.host.receive(entered(7), self.now);
+        assert!(self.poll()["agent"].is_null());
+        self.host
+            .receive(ClientEvent::Progress(ConnectionStage::Ready), self.now);
+        self.poll()
+    }
+
+    fn event(&mut self, camp: CampStatus) {
+        self.host
+            .receive(ClientEvent::World(WorldEvent::Camp(camp)), self.now);
+    }
+}
+
+fn camp(status: &Value, id: u64) -> Value {
+    json!({"version":1, "op":"act","id":id, "instance":status["instance"],
+           "observed_revision":status["revision"], "expected_world":status["world"],
+           "action":{"kind":"camp"}})
+}
+
+fn check_camp(sent: &Receiver<ClientCommand>) {
+    let ClientCommand::Posture(sit) = sent.try_recv().unwrap() else {
+        panic!("missing sit");
+    };
+    assert_eq!(sit.stamp.session_id, 7);
+    assert!(matches!(
+        sit.command,
+        PostureCommand::Set {
+            spawn_id: 9,
+            posture: Posture::Sitting
+        }
+    ));
+    let ClientCommand::Leave(leave) = sent.try_recv().unwrap() else {
+        panic!("missing camp");
+    };
+    assert_eq!(leave.stamp, sit.stamp);
+    assert!(matches!(leave.command, LeaveCommand::Camp));
+    assert!(sent.try_recv().is_err());
+}
+
+#[test]
+fn admission_exposes_state_then_one_camp_awaits_the_actual_logout_reply() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.poll()["session"]["phase"], "login");
+    let start = rig.ready();
+    assert_eq!(start["world"], json!({"admission_id":7,"zone":"qeytoqrg"}));
+    assert_eq!(
+        start["agent"]["player"]["position"],
+        json!({"x":0.0,"y":0.0,"z":0.0})
+    );
+    assert_eq!(start["agent"]["player_active"], false);
+    assert_eq!(start["session"]["capabilities"], json!(["camp"]));
+    let request = camp(&start, 1);
+    let pending = rig.request(&request);
+    assert_eq!(pending["session"]["phase"], "camping");
+    assert_eq!(pending["last_request"]["outcome"], "accepted");
+    assert_eq!(pending["run"]["expected_world"], start["world"]);
+    check_camp(&rig.sent);
+    rig.event(CampStatus::Preparing);
+    rig.event(CampStatus::LoggingOut);
+    assert_eq!(rig.request(&request)["run"]["phase"], "running");
+    assert!(rig.sent.try_recv().is_err());
+    assert!(rig.host.finished().is_err());
+    rig.event(CampStatus::Camped);
+    assert!(rig.host.finished().is_ok());
+    rig.host.close(&rig.files).unwrap();
+    let closed = rig.read();
+    assert_eq!(closed["client_state"], "closed");
+    assert_eq!(closed["run"]["phase"], "completed");
+    assert_eq!(
+        closed["session"]["camp"],
+        json!({"admission_id":7, "destination":"desktop", "evidence":"logout_reply"})
+    );
+    assert!(closed["agent"].is_null());
+}
+
+fn player(spawn_id: u16) -> PlayerState {
+    PlayerState {
+        name: "Example".into(),
+        titanium_environment: None,
+        titanium_profile_type: None,
+        titanium_profile_expansions: None,
+        titanium_aa_game_master: None,
+        base_attributes: None,
+        deity: None,
+        class: Some(1),
+        spawn_id,
+        race: 1,
+        gender: 0,
+        level: 1,
+        position: WorldPosition::default(),
+        mana: 0,
+        endurance: Some(0),
+        skills: None,
+        practice_points: None,
+        languages: None,
+        intoxication: None,
+        disciplines: None,
+        spell_refresh_ms: None,
+        memorized_spells: [None; 8],
+        size: 0.0,
+        walk_speed: 0.0,
+        run_speed: 0.0,
+        hp_percent: Some(100),
+        appearance: eq_client_core::appearance::Appearance::default(),
+        listing: eq_client_core::listing::Listing::default(),
+        name_parts: eq_client_core::names::NameParts::default(),
+        posture: None,
+    }
+}
+
+#[test]
+fn stale_foreign_and_gui_requests_do_not_control_the_session() {
+    let mut rig = Rig::new();
+    let start = rig.ready();
+    let mut wrong = camp(&start, 1);
+    wrong["instance"] = json!("other");
+    assert_eq!(rig.request(&wrong)["last_processed_id"], 0);
+    let mut stale = camp(&start, 1);
+    stale["expected_world"]["admission_id"] = json!(6);
+    assert_eq!(rig.request(&stale)["last_request"]["code"], "world_changed");
+    let gui = json!({"version":1,"id":2,"instance":start["instance"],
+        "op":"start","source":"open inventory"});
+    assert_eq!(
+        rig.request(&gui)["last_request"]["code"],
+        "unsupported_headless_operation"
+    );
+    let mut unsupported = camp(&start, 3);
+    unsupported["action"] = json!({"kind":"face","heading":0});
+    assert_eq!(
+        rig.request(&unsupported)["last_request"]["code"],
+        "unsupported_headless_action"
+    );
+    rig.now += Duration::from_secs(3);
+    assert_eq!(
+        rig.request(&camp(&start, 4))["last_request"]["code"],
+        "observation_expired"
+    );
+    rig.host.receive(entered(8), rig.now);
+    assert!(rig.poll()["world"].is_null());
+    assert!(rig.host.tick(rig.now).unwrap().is_err());
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn a_local_close_refusal_or_missing_reply_cannot_confirm_logout() {
+    for (event, evidence) in [
+        (
+            CampStatus::ClosedWithoutReply,
+            json!("local_deadline_without_reply"),
+        ),
+        (
+            CampStatus::ServerClosedWithoutReply,
+            json!("server_closed_without_reply"),
+        ),
+        (CampStatus::Rejected("private text".into()), Value::Null),
+    ] {
+        let mut rig = Rig::new();
+        let start = rig.ready();
+        rig.request(&camp(&start, 1));
+        check_camp(&rig.sent);
+        rig.event(event);
+        assert!(rig.host.finished().is_err());
+        rig.host.close(&rig.files).unwrap();
+        let closed = rig.read();
+        assert_eq!(closed["session"]["camp"]["evidence"], evidence);
+        assert_eq!(closed["run"]["phase"], "failed");
+        assert!(!closed.to_string().contains("private text"));
+    }
+}
+
+#[test]
+fn finite_session_requests_one_normal_camp_then_fails_without_a_reply() {
+    let mut rig = Rig::new();
+    rig.ready();
+    assert!(rig.host.tick(rig.now + Duration::from_secs(19)).is_none());
+    assert!(rig.sent.try_recv().is_err());
+    assert!(rig.host.tick(rig.now + Duration::from_secs(20)).is_none());
+    check_camp(&rig.sent);
+    assert!(
+        rig.host
+            .tick(rig.now + Duration::from_secs(80))
+            .unwrap()
+            .is_err()
+    );
+    assert!(rig.sent.try_recv().is_err());
+    assert!(rig.poll()["session"]["camp"].is_null());
+}
+#[test]
+fn missing_camp_capability_does_not_even_queue_the_sit() {
+    let mut rig = Rig::new();
+    let mut event = entered(7);
+    if let ClientEvent::World(WorldEvent::Entered { capabilities, .. }) = &mut event {
+        capabilities.retain(|c| *c != eq_client_core::Capability::Camping);
+    }
+    rig.host.receive(event, rig.now);
+    rig.host
+        .receive(ClientEvent::Progress(ConnectionStage::Ready), rig.now);
+    let start = rig.poll();
+    assert_eq!(start["session"]["capabilities"], json!([]));
+    assert_eq!(
+        rig.request(&camp(&start, 1))["last_request"]["code"],
+        "command_unavailable"
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn complete_explicit_environment_can_construct_a_client_without_logging_in() {
+    let args =
+        Args::try_parse_from(["test", "--local-test", "--script-control", "private"]).unwrap();
+    let read = |name: &str| {
+        Some(
+            match name {
+                "EQ_PROTOCOL" => "eqemu",
+                "EQ_AGENT_CONTROL" => "1",
+                "EQ_LOGIN_HOST" => "127.0.0.1",
+                "EQ_LOGIN_PORT" => "5998",
+                "EQ_SERVER" => "Test",
+                "EQ_CHARACTER" => "Tester",
+                "EQ_ACCOUNT" => "example",
+                "EQ_PASSWORD" => "unused",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    };
+    assert!(args.client(read).is_ok());
+}
+
+#[test]
+fn a_closed_command_channel_does_not_leave_an_accepted_camp_run() {
+    let mut rig = Rig::new();
+    let start = rig.ready();
+    let (_, unused) = mpsc::sync_channel(1);
+    rig.sent = unused;
+    let result = rig.request(&camp(&start, 1));
+    assert_eq!(result["last_request"]["outcome"], "rejected");
+    assert_eq!(result["run"], Value::Null);
+    assert_eq!(result["session"]["phase"], "disconnected");
+    assert!(rig.host.finished().is_err());
+}
