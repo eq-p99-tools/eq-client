@@ -20,6 +20,7 @@ pub enum Split {
 }
 
 /// Everything visible to a replacement decision function at one step.
+#[derive(Clone)]
 pub struct Sample {
     /// Filtered observation with synthetic values.
     pub view: Value,
