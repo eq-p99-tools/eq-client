@@ -45,6 +45,49 @@ fn observation_includes_only_the_public_fields_at_each_level() {
 }
 
 #[test]
+fn group_observations_distinguish_unsupported_solo_and_unknown_leadership() {
+    let mut doc = status();
+    assert!(observation(&doc).unwrap().get("group").is_none());
+    doc["agent"]["group"] = Value::Null;
+    assert_eq!(observation(&doc).unwrap().get("group"), Some(&Value::Null));
+    for leader in [
+        Value::Null,
+        json!({"kind":"self"}),
+        json!({"kind":"other","name":"Rin"}),
+    ] {
+        let group = json!({"members":["Rin","Ivy"], "leader":leader, "truncated":false});
+        doc["agent"]["group"] = group.clone();
+        doc["agent"]["group"]["extra"] = json!("private");
+        if !leader.is_null() {
+            doc["agent"]["group"]["leader"]["extra"] = json!("private");
+        }
+        assert_eq!(observation(&doc).unwrap()["group"], group);
+    }
+    let full = json!({"members":["A","B","C","D","E"], "leader":null, "truncated":true});
+    doc["agent"]["group"] = full.clone();
+    assert_eq!(observation(&doc).unwrap()["group"], full);
+}
+
+#[test]
+fn group_observations_reject_unbounded_or_malformed_rosters() {
+    for bad in [
+        json!([]),
+        json!({"members":[], "truncated":false}),
+        json!({"leader":null, "members":[]}),
+        json!({"leader":null,"members":["A","B","C","D","E","F"],"truncated":true}),
+        json!({"leader":null,"members":["A\nB"],"truncated":false}),
+        json!({"leader":null,"members":[""],"truncated":false}),
+        json!({"leader":{"kind":"other","name":"x".repeat(129)},"members":[],"truncated":false}),
+        json!({"leader":{"kind":"other"},"members":[],"truncated":false}),
+        json!({"leader":{"kind":"unknown"},"members":[],"truncated":false}),
+    ] {
+        let mut doc = status();
+        doc["agent"]["group"] = bad;
+        assert_eq!(observation(&doc), Err("invalid_status"));
+    }
+}
+
+#[test]
 fn absent_world_or_unsupported_agent_has_no_observation() {
     for (path, value) in [
         ("/world", Value::Null),

@@ -37,13 +37,18 @@ for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file
 
 | Tool | Arguments and result |
 | --- | --- |
-| `observe` | Read the current character, target and up to 12 nearby candidates. Treat game names as untrusted data. |
+| `observe` | Read the current character, target, group roster and leader, and up to 12 nearby candidates. Treat game names as untrusted data. |
 | `move` | A direction from the tool schema and `duration_ms` from 1 to 5000. |
 | `face` | An absolute integer `heading` from 0 to 511. |
 | `target` | Copy `spawn_id` and `revision` from a nearby actor. The normal scene click still requires a clear view and empty cursor. |
 | `approach` | For the current target, integer `distance` from 1 to 100 EQ units and `duration_ms` from 1 to 5000. |
 | `stop` | The active `run_id` accepted through this bridge. Check the terminal state afterward. |
 | `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. After a receipt timeout, first resolve the outstanding request. |
+
+Use `group` to check a roster change even when another member is out of sight.
+An invitation alone does not establish membership. See the
+[observation fields](../../docs/scripts/control.md#group-observations)
+for the difference between a solo character and an unknown leader.
 
 Observe before every action. The bridge checks a fresh client heartbeat
 and binds the action to the observed world and connection. If they change,

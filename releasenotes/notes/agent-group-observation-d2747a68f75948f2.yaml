@@ -1,0 +1,5 @@
+---
+features:
+  - >
+    On a local test client, an agent can use `observe` to check who joined
+    your group and who leads it, even when members are out of sight.

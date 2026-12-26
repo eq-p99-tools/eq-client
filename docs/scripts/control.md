@@ -66,6 +66,23 @@ seven-second deadline including time spent waiting for input. A queued
 receipt only means MA accepted the request. Check the run result and
 observe the world again before deciding what to do next.
 
+### Group observations
+
+`observe` reads the client's current group roster. When no group is recorded,
+`group` is null. Older clients that omit this field cannot answer the question.
+
+```json
+{"group":{"members":["Rin","Ivy"],"leader":{"kind":"other","name":"Ivy"},"truncated":false}}
+```
+
+`members` lists up to five other characters in roster order. A true
+`truncated` means more names were present. A leader of `{"kind":"self"}`
+means you lead. A null leader means the client has a group but has yet
+to learn who leads it. Check again after zoning or a leader change.
+
+Roster names do not identify targetable spawns. Use `nearby` for that.
+To verify what the Group window actually shows, inspect the window separately.
+
 ## Submit a request
 
 Read `status.json` and copy its `instance` into a request. Write a temporary file
