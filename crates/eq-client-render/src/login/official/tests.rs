@@ -827,7 +827,7 @@ fn advance_login(app: &mut App, millis: u64) {
 }
 
 #[test]
-fn a_pending_read_opens_the_working_form_after_five_seconds_and_still_fades_in() {
+fn a_pending_read_opens_the_working_form_after_thirty_seconds_and_still_fades_in() {
     let install = pictured("pending-login");
     let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
     with_live_scene(&mut app);
@@ -835,7 +835,9 @@ fn a_pending_read_opens_the_working_form_after_five_seconds_and_still_fades_in()
     // Startup and preparing the first frame don't count.
     advance_login(&mut app, 8000);
     advance_login(&mut app, 7000);
-    advance_login(&mut app, 4999);
+    advance_login(&mut app, 9000);
+    assert_eq!(count::<LoginRoot>(&mut app), 0);
+    advance_login(&mut app, 20999);
     assert_login_art(&mut app);
     assert_eq!(count::<LoginRoot>(&mut app), 0);
     advance_login(&mut app, 1);
@@ -868,7 +870,7 @@ fn a_pending_read_opens_the_working_form_after_five_seconds_and_still_fades_in()
         .find(|(name, _)| name.as_str() == "Login loading background")
         .unwrap();
     assert!(sky.color.alpha() > 0.0 && sky.color.alpha() < 1.0);
-    for _ in 0..12 {
+    for _ in 0..22 {
         advance_login(&mut app, 50);
     }
     assert_no_login_art(&mut app);
@@ -894,7 +896,7 @@ fn the_plain_login_form_also_appears_beside_a_slow_opening() {
     advance_login(&mut app, 10);
     assert_eq!(count::<form::Root>(&mut app), 0);
     // Even the first few frames can take a long time on a busy computer.
-    advance_login(&mut app, 6000);
+    advance_login(&mut app, 30000);
     assert_login_art(&mut app);
     let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
     assert_eq!(
@@ -1830,7 +1832,7 @@ fn server_list_before_scene(install: PathBuf, skin: bool) {
         ),
     );
     let finish = LoginScene::pending_for_tests(&mut app);
-    for millis in [1, 1, 5000] {
+    for millis in [1, 1, 30000] {
         advance_login(&mut app, millis);
     }
     assert!(app.world().resource::<LoginScene>().form_due());
@@ -1839,7 +1841,7 @@ fn server_list_before_scene(install: PathBuf, skin: bool) {
     assert!(app.world().resource::<LoginScene>().opening());
     finish(&mut app);
     assert_eq!(lake_layers(&mut app), layers);
-    for _ in 0..12 {
+    for _ in 0..22 {
         advance_login(&mut app, 50);
     }
     assert_no_login_art(&mut app);
