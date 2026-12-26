@@ -56,12 +56,17 @@ order you press it. The form submits only the text entered before **Enter**.
 Shortcuts such as **Ctrl+B** no longer type letters into either box.
 **Shift** and **AltGr** still work for typing.
 
-The **Marginal Advantage** painting stays on the login screen for at least
-one second, even if the scene fails to load at once. Starting or cancelling a
-login leaves the painting and its timer alone. A small gold spinner turns
-while the scene loads. When the scene
-is ready, the painting and logo fade together over a second. If loading takes
-15 seconds, the login form opens over the still lake. The lake stays for this
+The **Marginal Advantage** painting stays centred for a second of rendered
+frames with both the lake and the logo, even if the scene fails to load
+at once. Each gap between finished frames counts for at most 50 ms so a
+long startup stall cannot use up that second. Starting or cancelling a login
+leaves the painting and its timer alone. If the server list arrives early,
+it opens behind the painting. After that second the logo slides into the
+corner to reveal the list. A small gold spinner turns while the title is up.
+When the scene is ready, the painting and logo fade together over a second.
+There is still a 15-second limit from the first frame with the cover,
+including time spent preparing the painting. At that limit the login form
+or server list opens over the still lake. The lake stays for this
 visit, even if the scene finishes loading a moment later. You can type during
 loading. Automatic logins and scripts continue throughout.
 

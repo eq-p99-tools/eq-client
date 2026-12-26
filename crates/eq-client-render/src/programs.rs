@@ -1,15 +1,84 @@
 //! Check the login scene against the render world that actually drew it.
 //! Pipeline compilation and uploads can finish on different frames.
+use bevy::platform::time::Instant;
 use bevy::{
     pbr::{PreparedMaterial, RenderMaterialInstances},
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
-        erased_render_asset::ErasedRenderAssets, mesh::RenderMesh, render_asset::RenderAssets,
-        render_resource::PipelineCache, sync_world::MainEntity, texture::GpuImage,
+        erased_render_asset::ErasedRenderAssets,
+        mesh::RenderMesh,
+        render_asset::RenderAssets,
+        render_phase::ViewSortedRenderPhases,
+        render_resource::PipelineCache,
+        renderer::RenderQueue,
+        sync_world::MainEntity,
+        texture::GpuImage,
+        view::{ExtractedView, ViewTarget},
     },
+    ui_render::{UiBatch, UiViewTarget, clear_batches, render_pass::TransparentUi},
 };
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// A stalled frame should not spend the whole opening while the window
+/// is still dark. Count at most 50 ms between completed painting frames.
+#[derive(Default)]
+struct PaintedFrames {
+    previous: Option<Instant>,
+    elapsed: Duration,
+}
+
+/// Each new painting owns its own receipt. A late GPU callback from an
+/// earlier visit can only reach that visit's clock, and holds no images.
+#[derive(Component, Clone)]
+pub(crate) struct Painting {
+    layers: [AssetId<Image>; 2],
+    frames: Arc<Mutex<PaintedFrames>>,
+}
+
+impl Painting {
+    pub(crate) fn new(layers: [AssetId<Image>; 2]) -> Self {
+        Self {
+            layers,
+            frames: default(),
+        }
+    }
+
+    pub(crate) fn complete(&self, at: Instant) {
+        let mut frames = self
+            .frames
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(previous) = frames.previous {
+            let Some(gap) = at.checked_duration_since(previous) else {
+                return;
+            };
+            frames.elapsed += gap.min(Duration::from_millis(50));
+        }
+        frames.previous = Some(at);
+    }
+
+    pub(crate) fn displayed(&self) -> Option<Duration> {
+        let frames = self
+            .frames
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        frames.previous.map(|_| frames.elapsed)
+    }
+
+    fn both<'a>(&self, batches: impl Iterator<Item = (&'a UiBatch, bool)>) -> bool {
+        let mut seen = [false; 2];
+        for (batch, compiled) in batches {
+            if compiled && !batch.range.is_empty() {
+                for (found, layer) in seen.iter_mut().zip(self.layers) {
+                    *found |= batch.image == layer;
+                }
+            }
+        }
+        seen == [true, true]
+    }
+}
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Missing {
@@ -55,6 +124,7 @@ impl Programs {
 
 #[derive(Resource, Default)]
 struct Picture {
+    painting: Option<Painting>,
     watching: bool,
     parts: Vec<(MainEntity, AssetId<Mesh>)>,
     textures: Vec<AssetId<Image>>,
@@ -74,9 +144,15 @@ type Parts<'w, 's> = Query<
 fn collect(
     scene: Extract<Option<Res<crate::login_scene::LoginScene>>>,
     parts: Extract<Parts>,
+    cover: Extract<Query<(&crate::login_scene::OpeningCover, &Painting)>>,
     materials: Extract<Res<Assets<StandardMaterial>>>,
     mut picture: ResMut<Picture>,
 ) {
+    picture.painting = cover.iter().find_map(|(place, art)| {
+        (*place == crate::login_scene::OpeningCover::Centre
+            && scene.as_ref().is_some_and(|scene| !scene.held()))
+        .then(|| art.clone())
+    });
     picture.watching = scene.as_ref().is_some_and(|scene| scene.monitoring());
     picture.parts.clear();
     picture.textures.clear();
@@ -139,14 +215,84 @@ fn count(
     programs.publish(missing);
 }
 
+/// After Bevy submits and presents, check both textured UI batches in
+/// the same view before Bevy clears them. GPU completion is the closest
+/// signal we have to display; the desktop compositor is outside the client.
+fn painting(
+    picture: Res<Picture>,
+    views: Query<(&ExtractedView, &UiViewTarget)>,
+    targets: Query<&ViewTarget>,
+    phases: Res<ViewSortedRenderPhases<TransparentUi>>,
+    batches: Query<&UiBatch>,
+    cache: Res<PipelineCache>,
+    queue: Res<RenderQueue>,
+) {
+    let Some(art) = &picture.painting else { return };
+    for (view, target) in &views {
+        if !targets.get(target.0).is_ok_and(ViewTarget::needs_present) {
+            continue;
+        }
+        let Some(phase) = phases.get(&view.retained_view_entity) else {
+            continue;
+        };
+        if art.both(phase.items.values().filter_map(|item| {
+            let batch = batches.get(item.entity.0).ok()?;
+            Some((batch, cache.get_render_pipeline(item.pipeline).is_some()))
+        })) {
+            let art = art.clone();
+            queue.on_submitted_work_done(move || art.complete(Instant::now()));
+            break;
+        }
+    }
+}
+
 pub(crate) fn install(app: &mut App) {
     let programs = Programs::default();
-    app.insert_resource(programs.clone());
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app
-            .insert_resource(programs)
+            .insert_resource(programs.clone())
             .init_resource::<Picture>()
             .add_systems(ExtractSchedule, collect)
-            .add_systems(Render, count.in_set(RenderSystems::Cleanup));
+            .add_systems(
+                Render,
+                (count, painting.before(clear_batches)).in_set(RenderSystems::Cleanup),
+            );
+        app.insert_resource(programs);
     }
+}
+
+#[test]
+fn a_painting_needs_both_drawable_batches_and_its_own_completed_frame() {
+    let mut images = Assets::<Image>::default();
+    let [sky, logo, other] = std::array::from_fn(|_| UiBatch {
+        image: images.add(Image::default()).id(),
+        range: 0..6,
+    });
+    let art = Painting::new([sky.image, logo.image]);
+    let blank = UiBatch {
+        image: logo.image,
+        range: 0..0,
+    };
+    for pair in [
+        [(&sky, true), (&sky, true)],
+        [(&other, true), (&logo, true)],
+        [(&sky, true), (&blank, true)],
+        [(&sky, true), (&logo, false)],
+        [(&sky, false), (&logo, true)],
+    ] {
+        assert!(!art.both(pair.into_iter()));
+    }
+    assert!(art.both([(&other, true), (&logo, true), (&sky, true)].into_iter()));
+    let now = Time::<Real>::default().startup();
+    let later = now + std::time::Duration::from_secs(2);
+    let next = Painting::new(art.layers);
+    assert_eq!(art.displayed(), None);
+    art.clone().complete(now);
+    assert_eq!(art.displayed(), Some(Duration::ZERO));
+    art.complete(later);
+    art.complete(now);
+    art.complete(later);
+    art.complete(later + Duration::from_millis(16));
+    assert_eq!(art.displayed(), Some(Duration::from_millis(66)));
+    assert_eq!(next.displayed(), None);
 }
