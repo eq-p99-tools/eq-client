@@ -253,6 +253,11 @@ impl Population {
         self.entries.get(&id).map(|entry| entry.status)
     }
 
+    /// Most recent reserved epoch day, including a finished visit.
+    pub fn last_reservation_day(&self, id: u64) -> Option<u64> {
+        self.entries.get(&id)?.last_day
+    }
+
     fn advance(&mut self, now: Duration) -> Result<()> {
         self.registry.check()?;
         if now < self.clock {
