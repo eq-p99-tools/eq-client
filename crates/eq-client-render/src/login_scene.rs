@@ -256,6 +256,8 @@ struct Cast {
     scale: f32,
     /// How far it reaches to any side of its middle, in model units.
     across: f32,
+    /// How far the walking model extends back along its heading.
+    behind: f32,
     /// None once the scene's own load carries its assets.
     staged: Option<Staged>,
 }
@@ -267,7 +269,7 @@ impl Cast {
             hunter,
             quarry: self.model.height() * self.scale,
             across: self.across * self.scale,
-            behind: 0.0,
+            behind: self.behind * self.scale,
         }
     }
 }
@@ -649,9 +651,11 @@ impl Source {
                     .inspect_err(|error| debug!(creature.name, "Not in the login scene: {error}"))
                     .ok()
                     .filter(can_act)?;
+                let (across, behind) = dimensions(&asset);
                 Some(Cast {
                     creature: index,
-                    across: across(&asset),
+                    across,
+                    behind,
                     model: character::prepare(asset, staged)?,
                     scale: self.scale(creature.race, creature.gender),
                     staged: None,
@@ -668,19 +672,30 @@ fn can_act(asset: &CharacterAsset) -> bool {
         && asset.clip_seconds("D05").is_some()
 }
 
-/// How far a model's body reaches to any side of its middle as it walks, in
-/// model units.
-fn across(asset: &CharacterAsset) -> f32 {
+/// Room for an entrance on either side, and room behind for the hunter.
+/// Measure both in model units once, when the creature is read.
+fn dimensions(asset: &CharacterAsset) -> (f32, f32) {
     let clip = if asset.clip_moves_body("L01") {
         "L01"
     } else {
         "L02"
     };
     let joints = asset.joints(clip, 0.0, true);
-    [Vec3::X, Vec3::Z]
+    let across = [Vec3::X, Vec3::Z]
         .into_iter()
         .filter_map(|axis| asset.extent(&joints, axis))
-        .fold(0.0, |most, (behind, ahead)| ahead.max(-behind).max(most))
+        .fold(0.0, |most, (behind, ahead)| ahead.max(-behind).max(most));
+    // The root faces +Z after the model turn. Sample a stride along that
+    // heading in model space so a wide stance or a long snout adds no gap.
+    let forward = Quat::from_rotation_y(-eq_client_core::model_yaw()) * Vec3::Z;
+    let quarter = asset.clip_seconds(clip).unwrap_or_default() / 4.0;
+    let behind = (0..4_u8)
+        .filter_map(|step| {
+            let pose = asset.joints(clip, f32::from(step) * quarter, true);
+            asset.extent(&pose, forward)
+        })
+        .fold(0.0_f32, |most, (back, _)| most.max(-back));
+    (across, behind)
 }
 
 /// A number no run repeats.

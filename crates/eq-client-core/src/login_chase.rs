@@ -126,9 +126,21 @@ impl Size {
         }
     }
 
-    /// How far apart the two stand as a blow lands.
+    /// Distance from the creature's origin back to its trailing edge.
+    fn rear(self) -> f32 {
+        if self.behind.is_finite() {
+            self.behind.clamp(0.0, 12.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// How far apart the two stand as a blow lands. Keep the usual spacing
+    /// unless it would put the hunter inside the back of a long creature.
     fn reach(self) -> f32 {
-        1.5 + 0.35 * (height(self.hunter) + height(self.quarry))
+        let hunter = height(self.hunter);
+        let usual = 1.5 + 0.35 * (hunter + height(self.quarry));
+        usual.max(self.rear() + 0.25 * hunter)
     }
 }
 
@@ -387,7 +399,7 @@ impl Chase {
         (0..=10_u8).all(|sample| {
             let at = (self.quarry.at + stride * f32::from(sample) / 10.0).min(self.track.end());
             let apart = self.track.feet(at).distance(self.track.feet(at - reach));
-            apart >= 0.65 * reach
+            apart >= (0.65 * reach).max(self.size.rear())
         })
     }
 

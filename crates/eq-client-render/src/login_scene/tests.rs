@@ -136,6 +136,7 @@ fn cast(app: &mut App, creature: usize) -> Cast {
                 model,
                 scale: 1.0,
                 across: 3.0,
+                behind: 0.0,
                 staged: Some(staged),
             }
         })
@@ -186,6 +187,7 @@ fn loaded(app: &mut App) -> Loaded {
                     model,
                     scale: 1.0,
                     across: 3.0,
+                    behind: 0.0,
                     staged: None,
                 },
                 zone: "field".to_owned(),
@@ -1333,7 +1335,7 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
                     hunter: 6.0,
                     quarry,
                     across,
-                    behind: 0.0,
+                    behind: across,
                 };
                 let (mut came, mut all, mut ran_out) = (0, 0, false);
                 for seed in [0, 1, 2, 3, 37, 103] {
