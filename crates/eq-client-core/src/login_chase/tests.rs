@@ -127,6 +127,67 @@ fn a_flat_plain_holds_chases_for_ten_minutes_near_where_they_started() {
 }
 
 #[test]
+fn the_creature_walks_and_the_hunter_runs_to_catch_it_then_fights_on_the_move() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let mut chase = chase(&ground, Vec3::ZERO, 7).unwrap();
+    let mut last = chase.step(0.0, &ground);
+    let mut caught_up = false;
+    let mut blows = Vec::new();
+    let mut walking = 0;
+    for turn in 1..900 {
+        let frame = chase.step(FRAME, &ground);
+        let hunter = frame.hunter.feet.distance(last.hunter.feet) / FRAME;
+        let creature = frame.quarry.feet.distance(last.quarry.feet) / FRAME;
+        assert!(
+            creature <= 10.5 && hunter <= 16.1,
+            "{turn}: {hunter} {creature}"
+        );
+        caught_up |= blows.is_empty() && hunter > 15.0;
+        if let Act::Strikes { count } = frame.hunter.act {
+            if last.hunter.act != frame.hunter.act {
+                assert_eq!(usize::try_from(count).unwrap(), blows.len() + 1);
+                blows.push(turn);
+            }
+            if (9.0..10.5).contains(&hunter) && (9.0..10.5).contains(&creature) {
+                walking += 1;
+            }
+        }
+        if frame.quarry.act == Act::Dead {
+            break;
+        }
+        last = frame;
+    }
+    assert!(caught_up);
+    assert!((4..=6).contains(&blows.len()), "{blows:?}");
+    assert!(
+        blows
+            .windows(2)
+            .all(|pair| (58..=62).contains(&(pair[1] - pair[0]))),
+        "{blows:?}"
+    );
+    assert!(walking > 60, "walking for {walking} frames during swings");
+}
+
+#[test]
+fn a_giant_spider_uses_the_same_wide_track_as_a_smaller_creature() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let spot = views(Vec3::ZERO).next().unwrap();
+    for wide in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
+        let clear = Clear::left_of(0.65, wide, std::f32::consts::FRAC_PI_4);
+        let start = |size| Chase::new(&ground, &spot, 3, size, clear).unwrap();
+        let (mut small, mut big) = (start(PEOPLE), start(SPIDER));
+        let mut span = (f32::INFINITY, f32::NEG_INFINITY);
+        for _ in 0..450 {
+            let frame = big.step(FRAME, &ground);
+            assert_eq!(frame, small.step(FRAME, &ground));
+            let x = frame.quarry.feet.x;
+            span = (span.0.min(x), span.1.max(x));
+        }
+        assert!(span.1 - span.0 > 18.0, "{wide}: {span:?}");
+    }
+}
+
+#[test]
 fn a_blow_lands_before_the_creature_is_struck_and_the_last_one_kills() {
     let ground = world(floor(300.0, |_, _| 0.0));
     for seed in 0..20 {
