@@ -530,7 +530,7 @@ fn the_opening_painting_keeps_the_pointer_off_game_windows_even_after_the_scene_
 }
 
 #[test]
-fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
+fn an_online_start_keeps_the_minimum_cover_and_only_the_hud_is_veiled() {
     let mut app = covered_login();
     let mut fake = logins::Fake {
         servers: vec![logins::server("Example", "remembered")],

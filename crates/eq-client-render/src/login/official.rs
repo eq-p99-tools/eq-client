@@ -418,11 +418,9 @@ pub(crate) fn login_screen(
     let place = if keep_lake && up(&front, &online) {
         Some(OpeningCover::Lake)
     } else if login && (scene.opening() || scene.fading()) {
-        Some(if backdrop.idle(&front) {
-            OpeningCover::Centre
-        } else {
-            OpeningCover::Beside
-        })
+        // Form input and status can change under the painting. Only the
+        // scene decides when to lift it and reveal the current form.
+        Some(OpeningCover::Centre)
     } else {
         None
     };

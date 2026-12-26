@@ -54,7 +54,7 @@ mod tests;
 
 /// How many frames the login screen draws before the scene is read.
 const FIRST_FRAMES: u8 = 2;
-/// The idle opening shows the painting at full brightness for at least a second.
+/// The opening shows the painting at full brightness for at least a second.
 const MINIMUM_COVER: Duration = Duration::from_secs(1);
 /// A slow first picture gives way to the still lake for this visit.
 const FALLBACK_AFTER: Duration = Duration::from_secs(15);
@@ -81,12 +81,11 @@ const ONE_HAND_SWING: u16 = 5;
 const BARE_HAND_SWING: u16 = 8;
 const STRUCK: u16 = 12;
 
-/// Only the centred painting on an idle login screen holds up the scene.
+/// The centred painting holds up the reveal while the login form keeps working.
 /// The lake stays behind the form when the player turns the scene off.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpeningCover {
     Centre,
-    Beside,
     Lake,
 }
 
@@ -155,6 +154,8 @@ enum Phase {
     /// The installed login picture if the art or installation is unavailable.
     Picture,
     Loading,
+    /// The read failed before the minimum time on the painting had elapsed.
+    FallingBack,
     /// In place behind the loading art until its character is dressed and all of
     /// it can be drawn.
     Dressing(Dressing, Box<Stage>),
@@ -292,7 +293,7 @@ impl LoginScene {
     pub(crate) const fn opening(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Opening(..) | Phase::Loading | Phase::Dressing(..)
+            Phase::Opening(..) | Phase::Loading | Phase::FallingBack | Phase::Dressing(..)
         )
     }
 
@@ -316,7 +317,9 @@ impl LoginScene {
     /// Whether what stands behind the login screens will stay: the scene, or
     /// the picture for good.
     pub(crate) const fn settled(&self) -> bool {
-        self.shown() || self.given_up || matches!(self.phase, Phase::Lake | Phase::Picture)
+        self.shown()
+            || (self.given_up && !self.opening())
+            || matches!(self.phase, Phase::Lake | Phase::Picture)
     }
 
     /// The frames a second the scene is held to, once it is known to keep up.
@@ -392,10 +395,15 @@ impl LoginScene {
         self.strike(wanting.opening(FIRST_FRAMES))
     }
 
-    /// Keep the painting and show the form as soon as the scene fails.
+    /// Keep the lake on this and subsequent visits after a scene failure.
     fn give_up(&mut self, why: &str) -> bool {
         info!("The login screen keeps the lake: {why}");
         self.given_up = true;
+        if matches!(self.phase, Phase::Loading) {
+            // Keep the original clock running even if the read failed at once.
+            self.phase = Phase::FallingBack;
+            return false;
+        }
         self.strike(Phase::Lake)
     }
 }
@@ -813,7 +821,10 @@ pub(crate) fn run(
             let hunter = hunter.take().map(|hunter| *hunter);
             start(live, &wanting.settings, &scene, hunter);
         }
-        Phase::Lake | Phase::Picture => (),
+        Phase::FallingBack if can_fade => {
+            live.strike(Phase::Lake);
+        }
+        Phase::FallingBack | Phase::Lake | Phase::Picture => (),
         Phase::Loading => finish_read(live, &mut commands, &mut online, &mut scene),
         Phase::Dressing(dressing, stage) => {
             let dressed = readiness

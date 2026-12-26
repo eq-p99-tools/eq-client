@@ -87,8 +87,8 @@ impl Pictures {
 struct Layout {
     place: Place,
     window: (f32, f32),
-    /// Opening position and seconds left to ease the logo into the corner.
-    moving: Option<(Place, f32)>,
+    /// Seconds left to ease the logo into the corner.
+    moving: Option<f32>,
 }
 
 impl Layout {
@@ -107,19 +107,17 @@ impl Layout {
                 let scale = (space.max(0.0) / full.0).min(height * 0.18 / full.1);
                 Vec4::new(inset, inset, full.0 * scale, full.1 * scale)
             } else {
-                let room = if place == Place::Centre {
-                    width
-                } else {
-                    width * 0.5
-                };
-                let scale = (0.9 * room / wide).min(limit * height / tall);
+                let scale = (0.9 * width / wide).min(limit * height / tall);
                 let (w, h) = (full.0 * scale, full.1 * scale);
-                Vec4::new((room - w) * 0.5, (height - h) * 0.5, w, h)
+                Vec4::new((width - w) * 0.5, (height - h) * 0.5, w, h)
             }
         };
         let mut logo = bounds(self.place);
-        if let Some((start, left)) = self.moving {
-            logo = logo.lerp(bounds(start), opacity(LOGO_SECONDS - left, LOGO_SECONDS));
+        if let Some(left) = self.moving {
+            logo = logo.lerp(
+                bounds(Place::Centre),
+                opacity(LOGO_SECONDS - left, LOGO_SECONDS),
+            );
         }
         [
             super::at((width - background) * 0.5, 0.0, background, height),
@@ -139,7 +137,7 @@ impl Layout {
         let screen = crate::windows::Layer::Screen.base();
         let layer = match self.place {
             Place::Centre => screen,
-            Place::Beside | Place::Lake => screen - 2,
+            Place::Lake => screen - 2,
         };
         commands
             .entity(root)
@@ -159,6 +157,7 @@ impl Activity {
         let root = commands
             .spawn((
                 Name::new("Login activity"),
+                GlobalZIndex(crate::windows::Layer::Screen.base() + 2),
                 ChildOf(parent),
                 Node {
                     position_type: PositionType::Absolute,
@@ -258,19 +257,18 @@ impl Drawn {
             }
             return;
         };
-        // A failed read can return almost immediately. Show the controls
-        // at once, but let the existing logo settle behind them. An opening
-        // directly onto the still lake starts in the corner as usual.
+        // Only a transition from the opening to the still lake moves the
+        // logo. A visit that begins on the lake starts in the corner.
         let moving = previous.as_ref().and_then(|old| {
             if place != Place::Lake || !scene.lake() {
                 return None;
             }
             if old.layout.place != place {
-                return Some((old.layout.place, LOGO_SECONDS));
+                return Some(LOGO_SECONDS);
             }
-            let (start, left) = old.layout.moving?;
+            let left = old.layout.moving?;
             let left = left - delta.min(crate::login_scene::MAX_FADE_STEP);
-            (left > 0.0).then_some((start, left))
+            (left > 0.0).then_some(left)
         });
         let layout = Layout {
             place,
@@ -324,9 +322,13 @@ impl Drawn {
 
     fn transition(&mut self, commands: &mut Commands, delta: f32, scene: &LoginScene) {
         let place = self.layout.place;
-        let elapsed = scene.fade_elapsed();
-        let alpha = opacity(elapsed, crate::login_scene::FADE_SECONDS);
-        if place == Place::Centre {
+        let fallback = self
+            .layout
+            .moving
+            .map(|left| opacity(LOGO_SECONDS - left, LOGO_SECONDS));
+        if place == Place::Centre || fallback.is_some() {
+            let alpha = fallback
+                .unwrap_or_else(|| opacity(scene.fade_elapsed(), crate::login_scene::FADE_SECONDS));
             self.activity
                 .get_or_insert_with(|| Activity::spawn(commands, self.root))
                 .advance(commands, delta, alpha);
@@ -336,7 +338,7 @@ impl Drawn {
         // On fallback the lake itself stays still. Fade a copy above the
         // controls while the same lettering eases to its resting place.
         let title = self.layers[1];
-        if let Some((Place::Centre, left)) = self.layout.moving {
+        if let Some(alpha) = fallback {
             let screen = crate::windows::Layer::Screen.base();
             let overlay = *self.overlay.get_or_insert_with(|| {
                 commands.entity(title).insert(GlobalZIndex(screen + 2));
@@ -350,7 +352,7 @@ impl Drawn {
                     .id()
             });
             let mut tint = Color::WHITE;
-            tint.set_alpha(opacity(LOGO_SECONDS - left, LOGO_SECONDS));
+            tint.set_alpha(alpha);
             let [sky, _] = self.layout.nodes(self.aspect);
             commands.entity(overlay).insert((
                 sky,
