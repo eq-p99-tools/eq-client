@@ -900,6 +900,16 @@ fn the_actors_run_strike_and_fall_before_a_camera_that_stays_put() {
     }
     assert!(struck);
     assert_eq!(count::<Corpse>(&mut app), 1, "the creature never fell");
+    let world = app.world_mut();
+    let mut actors = world.query::<(&Transform, &Acting, Has<Corpse>)>();
+    let mut pair = actors.iter(world);
+    let (hunter, acting, _) = pair.find(|(_, _, dead)| !dead).unwrap();
+    assert_eq!(acting.fall_limit, None);
+    let (body, acting, _) = actors.iter(world).find(|(_, _, dead)| *dead).unwrap();
+    let offset = (hunter.translation - body.translation).with_y(0.0);
+    let limit = acting.fall_limit.unwrap();
+    assert!(limit.length() < offset.length());
+    assert!(limit.normalize().dot(offset.normalize()) > 0.999);
 }
 
 #[test]

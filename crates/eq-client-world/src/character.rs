@@ -155,6 +155,25 @@ pub struct Acting {
     pub fall_limit: Option<Vec3>,
 }
 
+/// Some falls carry the whole body back past the hunter. Slide just that
+/// excess out of the pose, keeping all the bones together and the root on
+/// the track. The limit is in the direction of the hunter even on a bend.
+fn leave_room(asset: &CharacterAsset, joints: &mut [Mat4], root: &Transform, limit: Vec3) {
+    let turn = root.rotation * Quat::from_rotation_y(eq_client_core::model_yaw());
+    let local = (turn.inverse() * limit) / root.scale;
+    let Some(axis) = local.try_normalize() else {
+        return;
+    };
+    if let Some((_, nearest)) = asset.extent(joints, axis)
+        && nearest > local.length()
+    {
+        let excess = axis * (nearest - local.length());
+        for joint in joints {
+            joint.w_axis -= excess.extend(0.0);
+        }
+    }
+}
+
 /// The death clip, whose last frame is the body lying on the ground.
 const DEATH: (&str, bool) = ("D05", true);
 
@@ -1342,7 +1361,12 @@ pub fn animate(
             None => pose,
         };
         let pose = character.arms.over(&character.asset, pose);
-        let posed = character.asset.joints_of(&pose);
+        let mut posed = character.asset.joints_of(&pose);
+        if selected == DEATH
+            && let Some(limit) = acting.and_then(|actor| actor.fall_limit)
+        {
+            leave_room(&character.asset, &mut posed, transform, limit);
+        }
         if let Some(mut sides) = sides {
             *sides = BodyBounds::measure(&character.asset, &posed, character.lift);
         }

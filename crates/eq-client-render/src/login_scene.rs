@@ -1161,6 +1161,13 @@ pub(crate) fn play(
         if let Some(motion) = motion(actor, character) {
             acting.motion = Some(motion);
         }
+        if actor.act == Act::Dead {
+            let toward = (frame.hunter.feet - actor.feet).with_y(0.0);
+            acting.fall_limit = toward.try_normalize().map(|axis| {
+                let room = (stage.hunter_height * 0.25).min(toward.length() * 0.5);
+                toward - axis * room
+            });
+        }
         if actor.act == Act::Dead && !fallen {
             commands.entity(entity).insert(Corpse {
                 fell: Some(real.now()),
