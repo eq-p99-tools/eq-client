@@ -120,7 +120,7 @@ fn install_titanium_face(app: &mut App) {
     // Match production: TextPlugin has already created Assets<Font>, then the
     // Titanium installer replaces the default face before any UI update.
     crate::theme::install_font(app, InstalledClient::Titanium);
-    crate::theme::install_font_options(app);
+    crate::theme::install_font_options(app, crate::theme::system_fonts());
     let fonts = app.world().resource::<Assets<Font>>();
     let regular = fonts.get(bevy::asset::AssetId::default()).unwrap();
     assert!(

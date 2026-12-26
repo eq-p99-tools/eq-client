@@ -263,8 +263,8 @@ pub(crate) fn font_caption(font: &UiFont) -> &str {
     }
 }
 
-pub(crate) fn install_font_options(app: &mut App) {
-    let mut fonts = app.world_mut().resource_mut::<bevy::text::FontCx>();
+pub(crate) fn system_fonts() -> bevy::text::FontCx {
+    let mut fonts = bevy::text::FontCx::default();
     let system = std::env::var_os("SystemRoot")
         .or_else(|| std::env::var_os("windir"))
         .map(|directory| PathBuf::from(directory).join("Fonts"));
@@ -273,6 +273,10 @@ pub(crate) fn install_font_options(app: &mut App) {
     fonts
         .collection
         .load_fonts_from_paths(system.into_iter().chain(user));
+    fonts
+}
+
+pub(crate) fn install_font_options(app: &mut App, mut fonts: bevy::text::FontCx) {
     let mut families: Vec<_> = fonts
         .collection
         .family_names()
@@ -282,6 +286,7 @@ pub(crate) fn install_font_options(app: &mut App) {
     families.sort_unstable();
     families.dedup();
     families.insert(0, DEFAULT_FONT_CAPTION.to_owned());
+    app.insert_resource(fonts);
     app.insert_resource(FontChoice {
         families,
         pending: None,
