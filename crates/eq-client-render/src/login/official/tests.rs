@@ -2308,3 +2308,41 @@ fn an_early_server_list_uses_the_same_second_and_slide_as_the_login_form() {
     early_list(pictured("early-list"), true);
     early_list(installation("early-plain-list", &[]), false);
 }
+
+#[test]
+fn a_server_reply_during_the_live_fade_never_brings_the_painting_back() {
+    let install = pictured("list-mid-fade");
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (
+            watch.before(crate::login_scene::watch),
+            worlds::worlds.after(form::form).before(login_screen),
+            worlds_screen.after(login_screen),
+        ),
+    );
+    let finish = LoginScene::pending_for_tests(&mut app);
+    for millis in [1, 1, 1200] {
+        advance_login(&mut app, millis);
+    }
+    finish(&mut app);
+    for _ in 0..10 {
+        advance_login(&mut app, 40);
+    }
+    let before = activity_alpha(&mut app).unwrap();
+    assert!(before > 0.0 && before < 1.0);
+    start_under_painting(&mut app, LoginStart::Script);
+    list(&mut app);
+    assert_eq!(count::<WorldsRoot>(&mut app), 1);
+    assert!(activity_alpha(&mut app).is_some_and(|alpha| alpha < before));
+    assert!(matches!(
+        app.world_mut().query::<&OpeningCover>().single(app.world()),
+        Ok(OpeningCover::Centre)
+    ));
+    for _ in 0..18 {
+        advance_login(&mut app, 40);
+    }
+    assert_no_login_art(&mut app);
+    std::fs::remove_dir_all(install).unwrap();
+}

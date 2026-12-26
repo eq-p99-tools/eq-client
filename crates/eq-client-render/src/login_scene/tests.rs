@@ -1403,3 +1403,17 @@ fn a_failed_read_cannot_spend_the_minimum_while_the_renderer_prepares_the_painti
     frame(&mut app, 0.002);
     assert!(live(&app).lake());
 }
+
+#[test]
+fn a_missing_render_callback_cannot_extend_the_fifteen_second_deadline() {
+    let mut app = covered_login();
+    app.insert_resource(Programs::default());
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 14.999);
+    assert!(live(&app).opening());
+    frame(&mut app, 0.002);
+    assert!(live(&app).lake());
+    assert_eq!(count::<Acting>(&mut app), 0);
+}
