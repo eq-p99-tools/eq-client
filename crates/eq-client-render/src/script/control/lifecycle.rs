@@ -108,5 +108,5 @@ pub(super) fn snapshot(online: &OnlineState, screen: Option<Screen>, list: Optio
         })
     });
     json!({"version":1,"host":"graphical","phase":phase,"connection_revision":online.connection_revision,
-        "capabilities":["camp","enter_world"],"selection":list.map(List::json),"camp":camp})
+        "capabilities":["camp","enter_world","say"],"selection":list.map(List::json),"camp":camp})
 }

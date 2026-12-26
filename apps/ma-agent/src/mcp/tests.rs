@@ -114,7 +114,8 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "wait_group",
             "session_state",
             "enter_world",
-            "camp"
+            "camp",
+            "say"
         ]
     );
     for tool in tools {
@@ -186,6 +187,7 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
         tool("wait_group", &json!({"wait_ms":1000})),
         tool("session_state", &json!({})),
         tool("camp", &json!({})),
+        tool("say", &json!({"text":"Hail!"})),
         tool("enter_world", &json!({"slot":0})),
         tool("stop", &json!({"run_id":u64::MAX})),
         tool("operation", &json!({})),
@@ -266,6 +268,9 @@ fn invalid_arguments_never_reach_the_controller() {
         tool("wait_group", &json!({"wait_ms":1001})),
         tool("session_state", &json!({"account":"x"})),
         tool("camp", &json!({"force":true})),
+        tool("say", &json!({"text":"#help"})),
+        tool("say", &json!({"text":"/quit"})),
+        tool("say", &json!({"text":"say\nquit"})),
         tool("enter_world", &json!({"slot":256})),
         tool("enter_world", &json!({"slot":1,"password":"x"})),
         tool("wait_group", &json!({"wait_ms":-1})),
