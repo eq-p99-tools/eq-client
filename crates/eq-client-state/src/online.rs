@@ -6,11 +6,12 @@ pub mod movement_reports;
 pub mod testing;
 
 use bevy::prelude::*;
+use eq_client_assets::regions::ZoneLine;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::stamp::Stamp;
 use eq_client_core::{
     WorldEvent, WorldUpdate,
-    world::{Changes, ClientWorld, MelodyStep, PressedGem, SongBreakItem, SpellCatalog},
+    world::{Changes, ClientWorld, MelodyStep, PressedGem, Reset, SongBreakItem, SpellCatalog},
 };
 use eq_client_movement::Placements;
 pub use eq_client_movement::{PlacementSource, ServerPlacement};
@@ -36,6 +37,8 @@ pub struct OnlineState<Scene: Send + Sync + 'static> {
     /// Changes when a new worker replaces the current connection.
     pub connection_revision: u64,
     placements: Placements,
+    /// The line occupied when a matching transfer was offered, and its map revision.
+    offered_line: Option<(ZoneLine, u64)>,
     /// The admitted zone's scene, prepared off the frame thread.
     pub loading: crate::background::Background<Result<Scene, String>>,
     /// Hands the admitted zone's load the numbers of the zone lines the
@@ -101,6 +104,51 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
     /// Records a server placement or reset among the world's changes.
     pub fn observe_server_placement(&mut self, changes: &Changes) {
         self.placements.observe(&self.world, changes);
+        // Observe each update, even between scripts. Leaving and returning in
+        // the same frame is a new visit and can elicit a new answer.
+        if let Some(reset) = changes.reset {
+            self.offered_line = match reset {
+                Reset::Zoning { to_bind: false } => self.line_at_offer(),
+                _ => None,
+            };
+        } else if let Some((line, revision)) = self.offered_line
+            && (self.world.zone_line_zones_revision() != revision
+                || changes.same_zone_relocation
+                || changes.local_pad.is_some()
+                || changes.underworld_return.is_some()
+                || ((changes.placed.is_some() || changes.moved.is_some())
+                    && self.current_line() != Some(line)))
+        {
+            self.offered_line = None;
+        }
+    }
+
+    fn current_line(&self) -> Option<ZoneLine> {
+        let at = self.world.player()?.position;
+        self.regions
+            .zone_line_at(eq_client_core::render_position(at))
+    }
+
+    fn line_at_offer(&self) -> Option<(ZoneLine, u64)> {
+        let offer = self
+            .world
+            .pending_transfer()
+            .filter(|offer| !offer.solicited)?;
+        let line = self.current_line()?;
+        let zone = match line {
+            ZoneLine::Reference(id) => *self.world.zone_line_zones().get(&id)?,
+            ZoneLine::Absolute { zone_id, .. } => zone_id,
+        };
+        (zone == offer.zone_id).then_some((line, self.world.zone_line_zones_revision()))
+    }
+
+    /// The player still occupies the line observed at the refused offer.
+    /// The server identifies the destination, not the local line.
+    #[must_use]
+    pub fn refused_line(&self) -> Option<ZoneLine> {
+        self.world.refused_crossing()?;
+        let (line, _) = self.offered_line?;
+        self.current_line().filter(|current| *current == line)
     }
 
     /// Whether the admitted zone's scene is still loading in the background.
@@ -335,6 +383,7 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
     /// said, keeping the player's own choices, and no character choice is
     /// in progress.
     pub fn restart(&mut self) {
+        self.offered_line = None;
         self.movement_reports.reset();
         // A session that measures nothing (EQMac's) shows 0s, not the last one's.
         self.ping = eq_client_core::PingTimes::default();
@@ -540,6 +589,7 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
             checking_files: None,
             connection_revision: 0,
             placements: Placements::default(),
+            offered_line: None,
             loading: default(),
             zone_lines: None,
             held: Vec::new(),
