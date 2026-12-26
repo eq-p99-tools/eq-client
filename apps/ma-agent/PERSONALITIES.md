@@ -7,9 +7,9 @@ MCP process stays unchanged.
 
 | Profile name | Rest below / recover at | Decision interval | Preference |
 | --- | --- | --- | --- |
-| `scout` | 40% / 55% | 3–6 seconds | Often look around from a fixed position. |
-| `companion` | 55% / 70% | 5–8 seconds | Pause with a known group. |
-| `homebody` | 70% / 85% | 9–12 seconds | Spend most turns idle. |
+| `scout` | 40% / 55% | 3ΓÇô6 seconds | Often look around from a fixed position. |
+| `companion` | 55% / 70% | 5ΓÇô8 seconds | Pause with a known group. |
+| `homebody` | 70% / 85% | 9ΓÇô12 seconds | Spend most turns idle. |
 
 Rest is a wait. It sends no posture input and assumes no healing. Social time requires
 a nonempty, complete group list. No chat, invitations, player targeting or following.
@@ -72,7 +72,7 @@ in the view above.
 }
 ```
 
-The actor must have a unique nearby identity, be 12–30 units away and differ in
+The actor must have a unique nearby identity, be 12ΓÇô30 units away and differ in
 height by at most one unit. This proves neither visibility along the whole path
 nor safe footing. Revalidate the actor, world and route at dispatch. The proposal
 is one `approach` with distance 10 and duration 300 ms. It does not retry or
@@ -99,3 +99,67 @@ the control and explicitly run the command again to hand the character back.
 The watcher stops at a change of world, a lost connection, an uncertain outcome
 or an old client that cannot report manual input. Inspect the character and any
 outstanding action before restarting. Use a fresh private inbox per client.
+
+## Population coordinator
+
+Use `ma_agent::policy::population::Population` on a dedicated coordinator thread.
+It writes synchronous local checkpoints. Keep all disk access off the client
+input and rendering threads. The host must interrupt movement immediately on
+player input even while a checkpoint is outstanding.
+
+1. Configure synthetic `Plan` records with nonzero numeric IDs, seeds, profiles,
+   interests and a daily `Routine`. Use one trusted private directory per
+   population, local to one host. A single operator must map each ID to one
+   unique private test session. Never place login details in the registry.
+2. Call `Population::create` once with a new directory path, roster and `Limits`.
+   Reopen the same path with `Population::open`. A lock excludes another writer
+   to that registry. A second registry has independent IDs and no shared lock.
+3. Supply elapsed durations from a fixed epoch across restarts. Call `tick`
+   regularly. It returns at most one reserved ticket. Check all `status` entries
+   for required stops even if no one starts. The host launches or attaches a
+   private fixture and calls `confirm_start` only on actual success.
+4. Use `decide` and `settle` with the ticket and the individual runner contract
+   above. Keep a host-side link from the ticket and proposal revision to the
+   real operation. Revalidate authorization, freshness and session identity
+   after checkpointing. The scheduler only proposes stationary surveys.
+5. Call `pause(id)` on takeover. Only an explicit `resume(id)` lifts the pause.
+   `stop(ticket)` asks one session to drain. `stop_all()` also pauses every ID,
+   including offline ones. A pause does not resolve a submitted action. A stop
+   does not release capacity. Only call `finish(ticket)` after confirming the
+   session is gone and accounting for outstanding work.
+
+Each routine starts at `start` seconds from a fixed 86,400-second day boundary.
+The ID, seed and day add up to `drift` seconds. The window lasts `length` seconds
+and must fit within that day even with maximum drift. Scenery follows the profile,
+Company waits with an established party, and Quiet waits with six or more nearby
+actors. No party or crowd information is shared across residents.
+
+At most 100 plans are accepted. `Limits.active` caps all occupied reservations,
+including starts and interrupted sessions. `gap_seconds` enforces spacing without
+catch-up bursts. Each resident may start once per day. Each proposed action costs
+one unit from the routine's `actions` budget, including refused work. Once the last
+proposal resolves, the session drains. A missed opportunity expires.
+
+### Recovery and offline evidence
+
+The coordinator syncs a temporary file and atomically replaces `residents.json`
+before returning a start or action. Keep the directory and `residents.lock`
+intact. A failed write blocks further scheduling. Stop host activity on error,
+inspect the previous checkpoint and reopen the same registry. Every unfinished
+ticket recovers as `Interrupted`, regardless of whether a start reached its host.
+It cannot launch or act again. Reconcile any recorded pending revision against
+independent host evidence. If the result is unknown, leave it occupied. When a
+previously interrupted ticket closes, its daily start remains consumed.
+
+The checkpoint remembers synthetic plans, daily reservations, proposals spent,
+pending revisions and operator pauses. It contains no observations, names or
+world state. A later session starts a fresh policy. This assumes a trusted local
+filesystem and clock. It provides no protection against restored old checkpoints,
+different registries scheduling the same account, power loss or a compromised host.
+
+Run `cargo +1.99.0 test --locked -p ma-agent --lib simulated_rosters -- --nocapture`
+to replay 1, 6, 24 and 100 simulated residents twice with a fixed seed and compare
+every ticket and decision. The test supplies fixture observations and simulated
+results, leaves one proposal unresolved until drain, and verifies all tickets
+close. Other tests reopen deliberately interrupted checkpoints and inject failed
+writes. These are offline checks. They measure no client or server capacity.
