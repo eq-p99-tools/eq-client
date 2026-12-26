@@ -415,12 +415,7 @@ pub(crate) fn login_screen(
     // when the form gives way to the world list and on Escape back to login.
     let list = front.screen(&online) == Showing::Servers;
     let painting = scene.opening() || scene.fading();
-    let keep_lake = scene.lake()
-        || (list
-            && painting
-            && clock
-                .as_deref()
-                .is_some_and(|time| scene.held(time.elapsed())));
+    let keep_lake = scene.lake() || (list && painting && scene.held());
     let place = if keep_lake && up(&front, &online) {
         Some(OpeningCover::Lake)
     } else if (login || list) && painting {

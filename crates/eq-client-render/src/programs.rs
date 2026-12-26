@@ -18,30 +18,53 @@ use bevy::{
     },
     ui_render::{UiBatch, UiViewTarget, clear_batches, render_pass::TransparentUi},
 };
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// A stalled frame should not spend the whole opening while the window
+/// is still dark. Count at most 50 ms between completed painting frames.
+#[derive(Default)]
+struct PaintedFrames {
+    previous: Option<Instant>,
+    elapsed: Duration,
+}
 
 /// Each new painting owns its own receipt. A late GPU callback from an
 /// earlier visit can only reach that visit's clock, and holds no images.
 #[derive(Component, Clone)]
 pub(crate) struct Painting {
     layers: [AssetId<Image>; 2],
-    finished: Arc<OnceLock<Instant>>,
+    frames: Arc<Mutex<PaintedFrames>>,
 }
 
 impl Painting {
     pub(crate) fn new(layers: [AssetId<Image>; 2]) -> Self {
         Self {
             layers,
-            finished: default(),
+            frames: default(),
         }
     }
 
     pub(crate) fn complete(&self, at: Instant) {
-        let _ = self.finished.set(at);
+        let mut frames = self
+            .frames
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(previous) = frames.previous {
+            let Some(gap) = at.checked_duration_since(previous) else {
+                return;
+            };
+            frames.elapsed += gap.min(Duration::from_millis(50));
+        }
+        frames.previous = Some(at);
     }
 
-    pub(crate) fn ready(&self, now: Instant) -> bool {
-        self.finished.get().is_some_and(|done| *done <= now)
+    pub(crate) fn displayed(&self) -> Option<Duration> {
+        let frames = self
+            .frames
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        frames.previous.map(|_| frames.elapsed)
     }
 
     fn both<'a>(&self, batches: impl Iterator<Item = (&'a UiBatch, bool)>) -> bool {
@@ -126,8 +149,9 @@ fn collect(
     mut picture: ResMut<Picture>,
 ) {
     picture.painting = cover.iter().find_map(|(place, art)| {
-        (*place == crate::login_scene::OpeningCover::Centre && art.finished.get().is_none())
-            .then(|| art.clone())
+        (*place == crate::login_scene::OpeningCover::Centre
+            && scene.as_ref().is_some_and(|scene| !scene.held()))
+        .then(|| art.clone())
     });
     picture.watching = scene.as_ref().is_some_and(|scene| scene.monitoring());
     picture.parts.clear();
@@ -262,8 +286,13 @@ fn a_painting_needs_both_drawable_batches_and_its_own_completed_frame() {
     let now = Time::<Real>::default().startup();
     let later = now + std::time::Duration::from_secs(2);
     let next = Painting::new(art.layers);
-    art.clone().complete(later);
-    assert!(!art.ready(now));
-    assert!(art.ready(later));
-    assert!(!next.ready(later));
+    assert_eq!(art.displayed(), None);
+    art.clone().complete(now);
+    assert_eq!(art.displayed(), Some(Duration::ZERO));
+    art.complete(later);
+    art.complete(now);
+    art.complete(later);
+    art.complete(later + Duration::from_millis(16));
+    assert_eq!(art.displayed(), Some(Duration::from_millis(66)));
+    assert_eq!(next.displayed(), None);
 }

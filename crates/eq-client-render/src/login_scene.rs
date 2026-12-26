@@ -104,7 +104,7 @@ pub(crate) struct LoginScene {
     covered_since: Option<Duration>,
     /// A separate clock for the minimum. Upload and compilation time
     /// still count toward the fallback deadline.
-    visible_since: Option<Duration>,
+    displayed: Option<Duration>,
     /// Short diagnostic window after the reveal, never sampled during play.
     reveal: Reveal,
     /// Seconds of the opening fade left once the live scene is visible.
@@ -342,9 +342,8 @@ impl LoginScene {
     }
 
     /// Whether the centred art has completed its minimum display time.
-    pub(crate) fn held(&self, now: Duration) -> bool {
-        self.visible_since
-            .is_some_and(|start| now.saturating_sub(start) >= MINIMUM_COVER)
+    pub(crate) fn held(&self) -> bool {
+        self.displayed.is_some_and(|time| time >= MINIMUM_COVER)
     }
 
     /// The first cover frame starts the timeout. Keep counting while
@@ -352,23 +351,25 @@ impl LoginScene {
     fn covered(&mut self, readiness: &Readiness, clock: &Time<Real>) -> Option<Duration> {
         let Ok((place, painting)) = readiness.cover.single() else {
             self.covered_since = None;
-            self.visible_since = None;
+            self.displayed = None;
             return None;
         };
         let now = clock.elapsed();
-        // The render thread can finish after this update sampled its
-        // clock. Never charge that earlier time to the painting.
         let elapsed = now.saturating_sub(*self.covered_since.get_or_insert(now));
-        if *place == OpeningCover::Centre
-            && self.visible_since.is_none()
-            && (readiness.programs.is_none()
-                || painting.ready(clock.last_update().unwrap_or_else(|| clock.startup())))
-        {
-            info!(
-                ?elapsed,
-                "Login painting ready, starting the centred second"
-            );
-            self.visible_since = Some(now);
+        if *place == OpeningCover::Centre && !self.held() {
+            let displayed = if readiness.programs.is_some() {
+                painting.displayed()
+            } else {
+                // Headless hosts have no render callbacks.
+                Some(elapsed)
+            };
+            if self.displayed.is_none() && displayed.is_some() {
+                info!(
+                    ?elapsed,
+                    "Login painting ready, starting the centred second"
+                );
+            }
+            self.displayed = displayed;
         }
         Some(elapsed)
     }
@@ -391,7 +392,7 @@ impl LoginScene {
         let placed = self.stage().is_some();
         self.phase = phase;
         self.covered_since = None;
-        self.visible_since = None;
+        self.displayed = None;
         self.reveal = Reveal::default();
         self.fade = 0.0;
         self.loading.clear();
@@ -836,7 +837,7 @@ pub(crate) fn run(
         }
         return;
     }
-    let can_fade = covered.is_none() || live.held(clock.elapsed());
+    let can_fade = covered.is_none() || live.held();
     match &mut live.phase {
         Phase::Away => live.open(&mut wanting),
         Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,

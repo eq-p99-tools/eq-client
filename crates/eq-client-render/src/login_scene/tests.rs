@@ -791,9 +791,10 @@ fn the_form_can_request_one_more_program_before_the_painting_fades() {
     let programs = Programs::default();
     app.insert_resource(programs.clone());
     frame(&mut app, 0.01);
-    finish_painting(&mut app);
+    painting_frames(&mut app, 0);
     frame(&mut app, 0.01);
     ready_on_the_next_frame(&mut app);
+    painting_frames(&mut app, 1000);
     frame(&mut app, 1.1);
     assert!(live(&app).shown());
     // On Vulkan we saw a new pipeline two frames after the form was created.
@@ -817,9 +818,10 @@ fn a_stalled_first_draw_also_leaves_the_lake_at_the_deadline() {
     let programs = Programs::default();
     app.insert_resource(programs.clone());
     frame(&mut app, 0.01);
-    finish_painting(&mut app);
+    painting_frames(&mut app, 0);
     frame(&mut app, 0.01);
     ready_on_the_next_frame(&mut app);
+    painting_frames(&mut app, 1000);
     frame(&mut app, 1.0);
     programs.set(1);
     frame(&mut app, 13.99);
@@ -1370,13 +1372,16 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
     assert!(stuck.is_empty(), "{stuck:?}");
 }
 
-fn finish_painting(app: &mut App) {
-    let now = app.world().resource::<Time<Real>>().startup();
-    app.world_mut()
+fn painting_frames(app: &mut App, end_ms: u64) {
+    let start = app.world().resource::<Time<Real>>().startup();
+    let art = app
+        .world_mut()
         .query::<&crate::programs::Painting>()
         .single(app.world())
-        .unwrap()
-        .complete(now);
+        .unwrap();
+    for ms in (0..end_ms).step_by(50).chain([end_ms]) {
+        art.complete(start + Duration::from_millis(ms));
+    }
 }
 
 #[test]
@@ -1396,10 +1401,12 @@ fn a_failed_read_cannot_spend_the_minimum_while_the_renderer_prepares_the_painti
         "the renderer has not drawn the cover yet"
     );
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
-    finish_painting(&mut app);
+    painting_frames(&mut app, 0);
     frame(&mut app, 0.4);
+    painting_frames(&mut app, 999);
     frame(&mut app, 0.999);
     assert!(live(&app).opening());
+    painting_frames(&mut app, 1001);
     frame(&mut app, 0.002);
     assert!(live(&app).lake());
 }

@@ -54,9 +54,10 @@ Spaces count, and the password stays masked. Press **Enter** to connect.
 Shortcuts such as **Ctrl+B** no longer type letters into either box.
 **Shift** and **AltGr** still work for typing.
 
-The **Marginal Advantage** painting stays centred for a second after the
-graphics card finishes the first frame with both the lake and the logo,
-even if the scene fails to load at once. Starting or cancelling a login
+The **Marginal Advantage** painting stays centred for a second of rendered
+frames with both the lake and the logo, even if the scene fails to load
+at once. Each gap between finished frames counts for at most 50 ms so a
+long startup stall cannot use up that second. Starting or cancelling a login
 leaves the painting and its timer alone. If the server list arrives early,
 it opens behind the painting. After that second the logo slides into the
 corner to reveal the list. A small gold spinner turns while the title is up.
