@@ -14,6 +14,7 @@ pub struct Action {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
+    Camp,
     Move(MoveCommand, Duration),
     Face(u16),
     GroupInvite(Spawn),
@@ -87,6 +88,7 @@ impl Action {
         // Every field is mandatory. After looking up each by name, an exact
         // count also rules out extras, including fields of another command.
         let (command, count) = match action["kind"].as_str() {
+            Some("camp") => (Command::Camp, 1),
             Some("move") => (Command::Move(direction(action)?, duration(action)?), 3),
             Some("group_invite") => (Command::GroupInvite(Spawn::parse(action)?), 3),
             Some("group_accept") => {
@@ -143,6 +145,12 @@ impl Action {
         self.observed_revision
     }
 
+    /// Whether this requests a normal camp back to character selection.
+    #[must_use]
+    pub const fn is_camp(&self) -> bool {
+        matches!(self.command, Command::Camp)
+    }
+
     /// Clicking a spawn with an item in hand could give it away.
     #[must_use]
     pub const fn requires_empty_cursor(&self) -> bool {
@@ -179,6 +187,7 @@ impl Action {
     #[must_use]
     pub fn program(&self) -> Program {
         Program::single(match self.command {
+            Command::Camp => Step::Slash("/camp".into()),
             Command::Move(direction, duration) => Step::Move(direction, duration),
             // As at the keyboard, /invite with a pending invitation accepts
             // it. The executor checks which meaning was requested before input.
@@ -234,6 +243,17 @@ mod tests {
         assert_eq!(program.instructions()[0].line(), 1);
         assert_eq!(program.into_steps().unwrap(), [step]);
         action
+    }
+
+    #[test]
+    fn camp_requires_the_observed_world_and_cannot_choose_an_exit_destination() {
+        assert!(check(json!({"kind":"camp"}), Step::Slash("/camp".into())).is_camp());
+        for key in ["expected_world", "observed_revision"] {
+            let mut invalid = request(json!({"kind":"camp"}));
+            invalid[key] = Value::Null;
+            assert!(decode(&invalid).is_err());
+        }
+        assert!(decode(&request(json!({"kind":"camp","destination":"desktop"}))).is_err());
     }
 
     #[test]
