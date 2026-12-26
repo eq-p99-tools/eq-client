@@ -64,6 +64,12 @@ If the invitation clears first, wait again for the roster. A change returns
 The bridge samples current state and can miss changes between samples.
 Check `operation` for the local run and use `observe` again before acting.
 
+The observed `player_input_revision` advances when the player starts using
+the keyboard, a mouse button or the wheel. A brief press between observations
+still invalidates the old view. While `player_active` is true or after
+`player_takeover`, stop automatic decisions. Wait for an explicit handback
+and observe again before acting. Older clients may omit both fields.
+
 Observe before every action. The bridge checks a fresh client heartbeat
 and binds the action to the observed world and connection. If they change,
 observe again before deciding what to do. Reattach to a new launch explicitly.
