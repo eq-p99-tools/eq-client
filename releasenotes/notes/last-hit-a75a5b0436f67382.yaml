@@ -1,0 +1,2 @@
+fixes:
+  - On Titanium, the killing blow could be missing from chat. You now see the hit before the slain message.

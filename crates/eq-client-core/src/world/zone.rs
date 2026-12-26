@@ -2,7 +2,7 @@
 //! them, its doors and ground objects, and the corpse or merchant the player
 //! is dealing with. All of it is the zone's, so leaving the zone forgets it
 //! in one step.
-use super::{Ignored, Notice, Spawn, trade::Trade};
+use super::{Ignored, Notice, Spawn, spell_impact::ImpactRange, trade::Trade};
 use crate::{
     PostureState, SpawnKind, SpawnState, WorldPosition,
     combat::ConColor,
@@ -441,44 +441,57 @@ impl super::ClientWorld {
     ) {
         changes.damage.push(*damage);
         self.flinch(damage, spells);
+        match self.damage_notice(damage, now, spells, ImpactRange::Damage) {
+            Ok(Some(notice)) => {
+                if damage.kind == 251 && matches!(notice, Notice::EnvironmentalDamage { .. }) {
+                    self.drowning_records = self.drowning_records.wrapping_add(1);
+                }
+                changes.notices.push(notice);
+            }
+            Ok(None) => {}
+            Err(why) => changes.ignore(why),
+        }
+    }
+
+    /// Display only. A death can carry the same words without recording
+    /// damage again, counting a drowning tick or making the victim flinch.
+    pub(super) fn damage_notice(
+        &self,
+        damage: &crate::combat::Damage,
+        now: Instant,
+        spells: &dyn super::SpellCatalog,
+        range: ImpactRange,
+    ) -> Result<Option<Notice>, Ignored> {
         let describes_spell_impacts =
             crate::generations::dialect(self.generation()).describes_spell_impacts;
         if describes_spell_impacts && damage.kind == crate::combat::SPELL_DAMAGE_KIND {
-            if let Some(notice) = self.spell_impact(damage, now, spells) {
-                changes.notices.push(notice);
-            }
-            return;
+            return Ok(self.spell_impact(damage, now, spells, range));
         }
         if let Some(record) = self.environmental_record(damage) {
-            changes.notices.push(Notice::EnvironmentalDamage {
+            return Ok(Some(Notice::EnvironmentalDamage {
                 reported: None,
                 record: Some(record),
-            });
-            return;
+            }));
         }
-        match self.player.as_ref() {
-            Some(player)
-                if player.spawn_id == damage.source_id || player.spawn_id == damage.target_id =>
-            {
-                changes.notices.push(Notice::Damage {
-                    generation: self.generation(),
-                    damage: *damage,
-                    own_id: player.spawn_id,
-                    own_pet: false,
-                    reflexive: None,
-                    source: self.zone.name(damage.source_id),
-                    target: self.zone.name(damage.target_id),
-                });
-            }
-            Some(player) if describes_spell_impacts => {
-                if let Some(notice) = self.bystander_damage(damage, player.spawn_id, now) {
-                    changes.notices.push(notice);
-                } else {
-                    changes.ignore(Ignored::ByDesign);
-                }
-            }
-            _ => changes.ignore(Ignored::ByDesign),
+        let player = self.player.as_ref().ok_or(Ignored::ByDesign)?;
+        if player.spawn_id == damage.source_id || player.spawn_id == damage.target_id {
+            return Ok(Some(Notice::Damage {
+                generation: self.generation(),
+                damage: *damage,
+                own_id: player.spawn_id,
+                own_pet: false,
+                reflexive: None,
+                source: self.zone.name(damage.source_id),
+                target: self.zone.name(damage.target_id),
+            }));
         }
+        if describes_spell_impacts {
+            return self
+                .bystander_damage(damage, player.spawn_id, now, range)
+                .map(Some)
+                .ok_or(Ignored::ByDesign);
+        }
+        Err(Ignored::ByDesign)
     }
 
     fn bystander_damage(
@@ -486,10 +499,11 @@ impl super::ClientWorld {
         damage: &crate::combat::Damage,
         own_id: u16,
         now: Instant,
+        range: ImpactRange,
     ) -> Option<Notice> {
         let target = self.zone.spawns.get(&damage.target_id)?;
         let position = target.carried(self.generation(), now);
-        if !super::spell_impact::within_impact_range(self.player.as_ref()?.position, position) {
+        if !range.includes(self.player.as_ref()?.position, position) {
             return None;
         }
         let source = self.zone.spawns.get(&damage.source_id);
@@ -551,7 +565,7 @@ impl super::ClientWorld {
     /// does not. A record whose source is the player keeps the combat line,
     /// where the program prints the type line too: inferred unreached, as
     /// neither server sends the player such a record (6.491f).
-    fn environmental_record(&mut self, damage: &crate::combat::Damage) -> Option<(u32, u32)> {
+    fn environmental_record(&self, damage: &crate::combat::Damage) -> Option<(u32, u32)> {
         let player = self.player.as_ref()?.spawn_id;
         if !prints_hazard_lines(self.generation)
             || damage.target_id != player
@@ -559,15 +573,7 @@ impl super::ClientWorld {
         {
             return None;
         }
-        let line = crate::environment::record_line(
-            damage.kind,
-            damage.spell_id,
-            self.zone.doors.zone_id(),
-        )?;
-        if damage.kind == 251 {
-            self.drowning_records = self.drowning_records.wrapping_add(1);
-        }
-        Some(line)
+        crate::environment::record_line(damage.kind, damage.spell_id, self.zone.doors.zone_id())
     }
 
     /// The player's own report went: the Titanium program prints the

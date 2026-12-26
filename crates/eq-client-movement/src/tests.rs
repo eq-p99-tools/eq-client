@@ -615,6 +615,7 @@ fn every_movement_opt_in_keeps_unknown_disconnected_and_dead_gates() {
                     killer_id: 0,
                     corpse_id: 0,
                     bind_zone_id: 0,
+                    killing_blow: None,
                     corpse_name: None,
                 })]),
         }
@@ -6921,6 +6922,7 @@ fn disabled_disconnected_and_dead_states_cannot_produce_movement() {
         killer_id: 0,
         corpse_id: 0,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     })]);
     bench.controls.reset(Some(6.0));

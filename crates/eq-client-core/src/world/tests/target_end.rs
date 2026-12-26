@@ -7,6 +7,7 @@ fn death(id: u16) -> WorldEvent {
         killer_id: 9,
         corpse_id: u32::from(id),
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     })
 }

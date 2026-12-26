@@ -628,6 +628,7 @@ fn retained_resets_drain_same_admission_results_but_new_admissions_discard_them(
                     killer_id: 5,
                     corpse_id: 0,
                     bind_zone_id: 0,
+                    killing_blow: None,
                     corpse_name: None,
                 }),
             );

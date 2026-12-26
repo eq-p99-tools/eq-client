@@ -1642,6 +1642,7 @@ fn immediate_camp_still_refuses_dead_disconnected_or_unoffered_requests() {
             killer_id: 0,
             corpse_id: 0,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         })],
     );

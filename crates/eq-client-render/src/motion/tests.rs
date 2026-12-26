@@ -4095,6 +4095,7 @@ fn received_placement_and_death_clear_the_preserved_descent_and_cost() {
             killer_id: 7,
             corpse_id: 7,
             bind_zone_id: 9,
+            killing_blow: None,
             corpse_name: None,
         }),
     ] {

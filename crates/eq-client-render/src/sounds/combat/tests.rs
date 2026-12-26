@@ -68,6 +68,7 @@ fn death(spawn_id: u32) -> WorldEvent {
         killer_id: 7,
         corpse_id: spawn_id,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     })
 }

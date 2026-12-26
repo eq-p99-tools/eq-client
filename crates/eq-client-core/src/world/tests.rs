@@ -714,6 +714,7 @@ fn a_new_zone_entry_forgets_the_old_zone_and_death() {
             killer_id: 0,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -781,6 +782,7 @@ fn corpse_placement_stops_the_actor_before_or_after_the_death() {
             killer_id: 0,
             corpse_id: u32::from(id),
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         });
         let position = WorldEvent::BecameCorpse {
@@ -824,6 +826,7 @@ fn only_the_player_dying_holds_them_and_every_death_leaves_a_corpse() {
         killer_id: 9,
         corpse_id: 5,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: Some("a_rat`s_corpse5".into()),
     };
     assert_eq!(game(&mut world, WorldEvent::Death(rat.clone())).reset, None);
@@ -848,6 +851,7 @@ fn only_the_player_dying_holds_them_and_every_death_leaves_a_corpse() {
         killer_id: 5,
         corpse_id: 10,
         bind_zone_id: 2,
+        killing_blow: None,
         corpse_name: None,
     };
     assert_eq!(
@@ -884,6 +888,7 @@ fn death_bind_has_no_packet_or_corpse_details_and_clears_on_admission() {
             killer_id: 5,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         };
         let revision = world.spawn(5).unwrap().revision;
@@ -970,6 +975,7 @@ fn a_death_in_view_names_who_died_and_who_killed_them() {
             killer_id,
             corpse_id: spawn_id,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         })
     };
@@ -1047,6 +1053,7 @@ fn a_corpse_seen_dying_is_named_as_one_first_seen_dead() {
                 killer_id: 9,
                 corpse_id: u32::from(id),
                 bind_zone_id: 0,
+                killing_blow: None,
                 corpse_name,
             }),
         );
@@ -1065,6 +1072,7 @@ fn a_corpse_seen_dying_is_named_as_one_first_seen_dead() {
             killer_id: 9,
             corpse_id: 5,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -2449,6 +2457,7 @@ fn a_cast_completes_when_its_spell_lands_while_it_is_under_way() {
             killer_id: 9,
             corpse_id: 5,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -2793,6 +2802,7 @@ fn the_dead_show_no_hp_and_a_new_admission_forgets_the_report() {
             killer_id: 0,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -2882,6 +2892,7 @@ fn the_dead_bleed_out_no_more_and_an_admission_forgets_the_threshold() {
             killer_id: 0,
             corpse_id: 9,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -3280,6 +3291,7 @@ fn every_reset_forgets_the_target() {
             killer_id: 0,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -4311,6 +4323,7 @@ fn the_give_window_opens_on_the_npcs_answer_and_closes_on_the_servers_word() {
             killer_id: 0,
             corpse_id: 0,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -4421,6 +4434,7 @@ fn camping_progress_follows_the_session_and_only_death_leaves_it() {
             killer_id: 0,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -5289,6 +5303,7 @@ fn pet_buffs_and_command_identity_follow_ownership_and_incarnation() {
             killer_id: 0,
             corpse_id: 5,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -5794,6 +5809,7 @@ fn death_and_zone_transfer_clear_reading_and_ignore_late_text_while_suspended() 
             killer_id: 5,
             corpse_id: 0,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
         WorldEvent::ZoneTransfer(crate::ZoneOffer {
@@ -6970,6 +6986,7 @@ fn a_spawn_seen_dying_keeps_when_it_fell_and_one_arriving_dead_has_none() {
             killer_id: 9,
             corpse_id: spawn_id,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }))
     };
@@ -7776,6 +7793,7 @@ fn a_spawn_that_dies_moving_lies_where_it_was_carried_and_moves_no_more() {
             killer_id: 9,
             corpse_id: 5,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
         died,
@@ -9906,6 +9924,7 @@ fn target_of_target_resolves_the_current_actor_without_changing_selection() {
             killer_id: 0,
             corpse_id: 5,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
@@ -9993,6 +10012,7 @@ fn target_of_target_ends_when_the_selected_actor_leaves_or_dies() {
                     killer_id: 6,
                     corpse_id: 5,
                     bind_zone_id: 0,
+                    killing_blow: None,
                     corpse_name: None,
                 }),
             );

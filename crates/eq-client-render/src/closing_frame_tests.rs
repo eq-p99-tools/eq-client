@@ -376,6 +376,7 @@ fn every_way_the_world_ends_a_loot_or_a_shop_takes_its_window_away_in_that_frame
             killer_id: 0,
             corpse_id: PLAYER.into(),
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }))
     };
@@ -721,6 +722,7 @@ fn the_bank_closes_in_the_frame_that_takes_the_player_out_of_the_bankers_reach()
                 killer_id: 0,
                 corpse_id: PLAYER.into(),
                 bind_zone_id: 0,
+                killing_blow: None,
                 corpse_name: None,
             }),
         ),
