@@ -938,11 +938,11 @@ fn slow_opening(start: LoginStart, end: Outcome) {
     advance_login(&mut app, 1000);
     assert!(app.world().resource::<LoginScene>().lake());
     assert_eq!(count::<LoginRoot>(&mut app), 1);
-    if !matches!(end, Outcome::Pending) {
+    if matches!(end, Outcome::Pending) {
+        assert!(app.world().resource::<FrontEnd>().running());
+    } else {
         assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
         assert!(shown(&mut app).iter().any(|text| text.contains(account)));
-    } else {
-        assert!(app.world().resource::<FrontEnd>().running());
     }
     assert_eq!(heard.lock().unwrap().connects.len(), 1);
     std::fs::remove_dir_all(install).unwrap();
