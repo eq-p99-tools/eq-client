@@ -72,6 +72,39 @@ fn a_transfer_covers_the_old_zone_until_the_new_one_has_settled() {
 }
 
 #[test]
+fn the_cover_waits_for_nearby_scenery_then_lifts_on_the_next_update() {
+    let mut app = app(true);
+    testing::admit(&mut online(&mut app), 1, testing::player(7));
+    let scene = crate::programs::Arrival::default();
+    app.world_mut().spawn(scene.clone());
+    assert!(after(&mut app, 0.0));
+    assert!(after(&mut app, 0.016));
+    assert!(after(&mut app, 0.016));
+    assert!(after(&mut app, 0.4));
+    scene.complete();
+    assert!(!after(&mut app, 0.0));
+}
+
+#[test]
+fn a_late_render_cannot_uncover_the_next_zone_and_the_same_cap_still_applies() {
+    let mut app = app(true);
+    testing::admit(&mut online(&mut app), 1, testing::player(7));
+    let old = crate::programs::Arrival::default();
+    let player = app.world_mut().spawn(old.clone()).id();
+    assert!(after(&mut app, 0.0));
+    transfer(&mut app);
+    assert!(after(&mut app, 0.0));
+    app.world_mut().despawn(player);
+    testing::admit(&mut online(&mut app), 2, testing::player(7));
+    app.world_mut().spawn(crate::programs::Arrival::default());
+    assert!(after(&mut app, 0.0));
+    old.complete();
+    assert!(after(&mut app, 0.25));
+    assert!(after(&mut app, MOST - 0.5));
+    assert!(!after(&mut app, 0.25));
+}
+
+#[test]
 fn the_cover_waits_for_the_spawns_around_the_player_but_not_for_ever() {
     let mut app = app(true);
     app.init_resource::<crate::entities::NearbyEntities>();

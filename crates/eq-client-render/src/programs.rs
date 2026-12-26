@@ -1,5 +1,8 @@
 //! Check the login scene against the render world that actually drew it.
 //! Pipeline compilation and uploads can finish on different frames.
+mod arrival;
+pub(crate) use arrival::Arrival;
+
 use bevy::{
     pbr::{PreparedMaterial, RenderMaterialInstances},
     prelude::*,
