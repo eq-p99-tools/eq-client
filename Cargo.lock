@@ -2865,7 +2865,7 @@ dependencies = [
 [[package]]
 name = "eq-network"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=0707b9ce1911dc31cee5cb1da22ef8eb620abaa5#0707b9ce1911dc31cee5cb1da22ef8eb620abaa5"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=e1b49809d1fb07e1a924933f1062d8f17c64bf5f#e1b49809d1fb07e1a924933f1062d8f17c64bf5f"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2885,7 +2885,7 @@ dependencies = [
 [[package]]
 name = "eq-network-game"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=0707b9ce1911dc31cee5cb1da22ef8eb620abaa5#0707b9ce1911dc31cee5cb1da22ef8eb620abaa5"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=e1b49809d1fb07e1a924933f1062d8f17c64bf5f#e1b49809d1fb07e1a924933f1062d8f17c64bf5f"
 dependencies = [
  "anyhow",
  "hex",
@@ -2900,7 +2900,7 @@ dependencies = [
 [[package]]
 name = "eq-network-login"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=0707b9ce1911dc31cee5cb1da22ef8eb620abaa5#0707b9ce1911dc31cee5cb1da22ef8eb620abaa5"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=e1b49809d1fb07e1a924933f1062d8f17c64bf5f#e1b49809d1fb07e1a924933f1062d8f17c64bf5f"
 dependencies = [
  "cbc",
  "cipher",
@@ -2913,7 +2913,7 @@ dependencies = [
 [[package]]
 name = "eq-network-transport"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=0707b9ce1911dc31cee5cb1da22ef8eb620abaa5#0707b9ce1911dc31cee5cb1da22ef8eb620abaa5"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=e1b49809d1fb07e1a924933f1062d8f17c64bf5f#e1b49809d1fb07e1a924933f1062d8f17c64bf5f"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -4030,8 +4030,8 @@ checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
 
 [[package]]
 name = "libeq"
-version = "0.5.0"
-source = "git+https://github.com/eq-p99-tools/libeq?rev=631c566cbf8a7711ad0c0bf55d78b081b9a54893#631c566cbf8a7711ad0c0bf55d78b081b9a54893"
+version = "0.5.1"
+source = "git+https://github.com/eq-p99-tools/libeq?rev=ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b#ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b"
 dependencies = [
  "libeq_pfs",
  "libeq_wld",
@@ -4040,15 +4040,15 @@ dependencies = [
 [[package]]
 name = "libeq_eqg"
 version = "0.5.0"
-source = "git+https://github.com/djhenry/libeq?rev=686b74a1a82e8f4f207958ebbe8c06579046ce04#686b74a1a82e8f4f207958ebbe8c06579046ce04"
+source = "git+https://github.com/eq-p99-tools/libeq?rev=ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b#ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b"
 dependencies = [
  "thiserror 2.0.20",
 ]
 
 [[package]]
 name = "libeq_pfs"
-version = "0.5.0"
-source = "git+https://github.com/eq-p99-tools/libeq?rev=631c566cbf8a7711ad0c0bf55d78b081b9a54893#631c566cbf8a7711ad0c0bf55d78b081b9a54893"
+version = "0.5.1"
+source = "git+https://github.com/eq-p99-tools/libeq?rev=ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b#ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b"
 dependencies = [
  "flate2",
  "thiserror 2.0.20",
@@ -4056,8 +4056,8 @@ dependencies = [
 
 [[package]]
 name = "libeq_wld"
-version = "0.5.0"
-source = "git+https://github.com/eq-p99-tools/libeq?rev=631c566cbf8a7711ad0c0bf55d78b081b9a54893#631c566cbf8a7711ad0c0bf55d78b081b9a54893"
+version = "0.5.1"
+source = "git+https://github.com/eq-p99-tools/libeq?rev=ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b#ffa1b40ff893ecff9504e3476d7bdfd8281d8b2b"
 dependencies = [
  "encoding_rs",
  "itertools 0.14.0",

@@ -1,5 +1,5 @@
 //! Zones in the EQG format newer clients install, read through David Henry's
-//! MIT `libeq_eqg` reader (github.com/djhenry/libeq, commit 686b74a).
+//! MIT `libeq_eqg` reader in the same libeq revision as the classic asset readers.
 //!
 //! [`load_eqg_zone`] reads a zone's descriptor (`<zone>.zon`, `EQGZ`), its
 //! terrain and model meshes (`EQGT`, `EQGM`) and the placements of its models
