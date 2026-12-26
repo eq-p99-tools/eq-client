@@ -407,8 +407,9 @@ fn the_open_chat_line_passes_alt_ctrl_and_f_key_chords_on_but_keeps_what_it_type
     // Ctrl and Alt together are Alt Gr, which types when it makes a
     // character.
     assert!(passes(KeyCode::KeyK, false, true, false));
-    assert!(passes(KeyCode::KeyK, false, true, true));
-    assert!(!passes(KeyCode::KeyQ, true, true, true));
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(passes(KeyCode::KeyK, false, true, true), !mac);
+    assert_eq!(passes(KeyCode::KeyQ, true, true, true), mac);
     assert!(passes(KeyCode::KeyQ, true, true, false));
     assert!(passes(KeyCode::KeyB, true, false, false));
     assert!(!passes(KeyCode::Home, true, false, false));

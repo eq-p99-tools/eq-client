@@ -668,7 +668,7 @@ fn the_open_line_passes_ctrl_chords_and_f_keys_on_and_keeps_letters_and_paste() 
 }
 
 #[test]
-fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
+fn the_open_line_keeps_layout_characters_and_passes_shortcuts_on() {
     let (mut app, _receiver) = app(false, "before");
     crate::keys::testing::bind(
         &mut app,
@@ -703,8 +703,12 @@ fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
             key(KeyCode::KeyK, true, false),
         ],
     );
-    assert_eq!(seen(&app), (true, false, false, false));
-    assert_eq!(app.world().resource::<ChatState>().draft.text(), "before");
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(seen(&app), (!mac, false, false, false));
+    assert_eq!(
+        app.world().resource::<ChatState>().draft.text(),
+        if mac { "beforek" } else { "before" }
+    );
     frame(
         &mut app,
         [
@@ -713,9 +717,12 @@ fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
             key(KeyCode::KeyQ, true, false),
         ],
     );
-    // Alt Gr types its character and runs nothing.
-    assert_eq!(seen(&app), (false, false, false, false));
-    assert_eq!(app.world().resource::<ChatState>().draft.text(), "before@");
+    // Control with Option is a shortcut on Mac. Elsewhere AltGr types.
+    assert_eq!(seen(&app), (false, mac, false, false));
+    assert_eq!(
+        app.world().resource::<ChatState>().draft.text(),
+        if mac { "beforek" } else { "before@" }
+    );
 }
 
 #[test]

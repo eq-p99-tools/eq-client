@@ -12,6 +12,10 @@ pub(crate) const MODIFIERS: [Key; 4] = [Key::Control, Key::Shift, Key::Alt, Key:
 /// layouts (`@`, `{`, `€`), so that pair types.
 #[must_use]
 pub(crate) const fn chorded(held: [bool; 4]) -> bool {
+    chorded_on(held, cfg!(target_os = "macos"))
+}
+
+const fn chorded_on(held: [bool; 4], _macos: bool) -> bool {
     let alt_gr = held[0] && held[2] && !held[3];
     (held[0] || held[2] || held[3]) && !alt_gr
 }
@@ -45,7 +49,19 @@ pub(crate) fn snapshots<T: std::borrow::Borrow<KeyboardInput>>(
 
 #[cfg(test)]
 mod chord_tests {
-    use super::chorded;
+    fn chorded(held: [bool; 4]) -> bool {
+        super::chorded_on(held, false)
+    }
+
+    #[test]
+    fn option_types_on_mac_unless_control_or_command_is_held() {
+        for shift in [false, true] {
+            assert!(!super::chorded_on([false, shift, true, false], true));
+            assert!(super::chorded_on([true, shift, true, false], true));
+            assert!(super::chorded_on([false, shift, true, true], true));
+            assert!(super::chorded_on([true, shift, false, false], true));
+        }
+    }
 
     #[test]
     fn alt_gr_types_while_other_modifiers_chord() {

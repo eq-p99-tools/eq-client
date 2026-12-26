@@ -579,11 +579,16 @@ mod tests {
             );
         }
         app.update();
-        assert_eq!(app.world().resource::<FrontEnd>().account, "aaa");
+        let expected = if cfg!(target_os = "macos") {
+            "abaa"
+        } else {
+            "aaa"
+        };
+        assert_eq!(app.world().resource::<FrontEnd>().account, expected);
     }
 
     #[test]
-    fn the_password_ignores_held_control_but_accepts_alt_gr_shift_and_space() {
+    fn the_password_accepts_the_layout_modifier_shift_and_space_but_not_shortcuts() {
         let (mut app, _) = app(vec![server("Example", "remembered")]);
         app.add_plugins(bevy::input::InputPlugin);
         app.update();
@@ -595,9 +600,20 @@ mod tests {
         type_text(&mut app, "@");
         key(&mut app, KeyCode::AltRight, Key::Alt, false, None);
         key(&mut app, KeyCode::ControlLeft, Key::Control, false, None);
+        key(&mut app, KeyCode::AltLeft, Key::Alt, true, None);
+        type_text(&mut app, "#");
+        key(&mut app, KeyCode::AltLeft, Key::Alt, false, None);
         key(&mut app, KeyCode::ShiftLeft, Key::Shift, true, None);
         type_text(&mut app, "A ");
-        assert_eq!(app.world().resource::<FrontEnd>().password.as_str(), "@A ");
+        let expected = if cfg!(target_os = "macos") {
+            "#A "
+        } else {
+            "@A "
+        };
+        assert_eq!(
+            app.world().resource::<FrontEnd>().password.as_str(),
+            expected
+        );
     }
 
     fn event(code: KeyCode, logical_key: Key, down: bool) -> KeyboardInput {
