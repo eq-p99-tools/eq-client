@@ -1,0 +1,5 @@
+---
+features:
+  - >
+    On a private test client, an agent can inspect carried packs and see
+    when inventory changes are pending or predicted.

@@ -52,6 +52,7 @@ pub(super) fn snapshot(online: &OnlineState) -> Value {
             "heading": from.heading,
             "hp_percent": world.observed_player_health()
         },
+        "inventory": eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
         "target": target(world),
         "group": group(world),
         "group_invitation": world.group_invitation().zip(world.group_invitation_id())
@@ -137,6 +138,13 @@ mod tests {
                 },
                 "target": null,
                 "group": null,
+                "inventory":{
+                    "admission_id":1, "worker_revision":online.world().worker_inventory().revision(),
+                    "inventory_capability":true, "moves_pending":false,
+                    "received":false,"stale":false,"predicted":false,
+                    "correction_pending":false,"bandage_stock_pending":false,
+                    "ground_drop_projected":false,"cursor_coins":null,"contents":null
+                },
                 "group_invitation": null,
                 "nearby": []
             })
@@ -307,5 +315,67 @@ mod tests {
                 "leader":{"kind":"other", "name":"Six"}
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::{OnlineState, snapshot};
+    use crate::{inventory::move_testing, online::testing as session, outbox::Outbox};
+    use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
+
+    #[test]
+    fn pack_observation_separates_queued_moves_and_worker_predictions() {
+        let mut online = OnlineState::new(true);
+        session::admit(&mut online, 7, session::player(9));
+        let mut items = crate::preview::items();
+        items.retain(|item| item.slot != InventorySlot::CURSOR);
+        session::inventory(&mut online, InventoryUpdate::Snapshot(items.clone()));
+        let bag = InventorySlot(
+            eq_client_script::language::Place::numbered(1, None)
+                .unwrap()
+                .slot(),
+        );
+        let source = bag.child(0).unwrap();
+        let before = snapshot(&online);
+        let inventory = &before["inventory"];
+        let first = &inventory["contents"]["packs"][0];
+        assert_eq!(first["item"]["name"], "Preview backpack");
+        assert_eq!(first["cells"][0]["stack_count"], 20);
+        assert_eq!(first["cells"][1]["name"], "Preview bandages");
+        assert!(first["cells"][2].is_null());
+        assert_eq!(first["cells"].as_array().unwrap().len(), 8);
+        assert!(!inventory.to_string().contains("bank item"));
+        assert!(!inventory.to_string().contains("sword"));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let outbox = Outbox::new(Some(tx));
+        let request = move_testing::send(
+            &mut online,
+            (&outbox, &rx),
+            (source, InventorySlot::CURSOR),
+            None,
+        );
+        assert!(!online.world().inventory().items().contains_key(&source));
+        let queued = snapshot(&online);
+        let pending = &queued["inventory"];
+        assert_eq!(pending["moves_pending"], true);
+        assert_eq!(pending["predicted"], false);
+        assert_eq!(pending["contents"], inventory["contents"]);
+        move_testing::answer(&mut online, &request, None);
+        let submitted = snapshot(&online);
+        let worker = &submitted["inventory"];
+        assert_eq!(worker["moves_pending"], false);
+        assert_eq!(worker["predicted"], true);
+        assert_eq!(worker["contents"]["cursor_item"], true);
+        assert!(worker["contents"]["packs"][0]["cells"][0].is_null());
+        session::inventory(&mut online, InventoryUpdate::Snapshot(items));
+        let corrected = snapshot(&online);
+        assert_eq!(corrected["inventory"]["predicted"], false);
+        assert_eq!(corrected["inventory"]["contents"], inventory["contents"]);
+        assert_ne!(
+            corrected["inventory"]["worker_revision"],
+            inventory["worker_revision"]
+        );
+        assert!(rx.try_recv().is_err());
     }
 }
