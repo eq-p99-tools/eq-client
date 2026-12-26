@@ -16,6 +16,7 @@ const DIRECTIONS: [&str; 6] = [
 ];
 
 enum Input {
+    Speech,
     Direction,
     Integer(u64, u64),
 }
@@ -23,6 +24,7 @@ enum Input {
 impl Input {
     fn schema(&self) -> Value {
         match self {
+            Self::Speech => json!({"type":"string","minLength":1,"maxLength":120}),
             Self::Direction => json!({"type":"string", "enum":DIRECTIONS}),
             Self::Integer(low, high) => json!({"type":"integer", "minimum":low, "maximum":high}),
         }
@@ -30,6 +32,9 @@ impl Input {
 
     fn accepts(&self, value: &Value) -> bool {
         match self {
+            Self::Speech => value
+                .as_str()
+                .is_some_and(eq_client_script::control::protocol::Action::valid_say),
             Self::Direction => value.as_str().is_some_and(|s| DIRECTIONS.contains(&s)),
             Self::Integer(low, high) => value.as_u64().is_some_and(|n| *low <= n && n <= *high),
         }
@@ -114,6 +119,11 @@ const TOOLS: &[Tool] = &[
         name: "camp",
         description: "Request one ordinary camp back to character select. Check operation and session_state. Local completion does not confirm logout.",
         fields: &[],
+    },
+    Tool {
+        name: "say",
+        description: "Say one plain line to nearby characters. Observe first. Use 1-120 printable ASCII characters, no slash or server commands. Local completion does not prove delivery.",
+        fields: &[("text", Input::Speech)],
     },
 ];
 

@@ -12,9 +12,10 @@ pub struct Action {
     command: Command,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
     Camp,
+    Say(String),
     Move(MoveCommand, Duration),
     Face(u16),
     GroupInvite(Spawn),
@@ -89,6 +90,13 @@ impl Action {
         // count also rules out extras, including fields of another command.
         let (command, count) = match action["kind"].as_str() {
             Some("camp") => (Command::Camp, 1),
+            Some("say") => {
+                let text = action["text"]
+                    .as_str()
+                    .filter(|s| Self::valid_say(s))
+                    .ok_or("Expected a short plain say message")?;
+                (Command::Say(text.to_owned()), 2)
+            }
             Some("move") => (Command::Move(direction(action)?, duration(action)?), 3),
             Some("group_invite") => (Command::GroupInvite(Spawn::parse(action)?), 3),
             Some("group_accept") => {
@@ -137,6 +145,24 @@ impl Action {
             observed_revision,
             command,
         })
+    }
+
+    /// Only plain local speech, never a slash line, server command or item link.
+    #[must_use]
+    pub fn valid_say(text: &str) -> bool {
+        (1..=120).contains(&text.len())
+            && text.trim() == text
+            && !text.starts_with(['/', '#'])
+            && text.bytes().all(|b| (32..=126).contains(&b))
+    }
+
+    /// Plain words validated at the direct action boundary.
+    #[must_use]
+    pub fn speech(&self) -> Option<&str> {
+        match &self.command {
+            Command::Say(words) => Some(words),
+            _ => None,
+        }
     }
 
     /// The status revision the controller used to choose this action.
@@ -188,6 +214,7 @@ impl Action {
     pub fn program(&self) -> Program {
         Program::single(match self.command {
             Command::Camp => Step::Slash("/camp".into()),
+            Command::Say(ref text) => Step::Chat(eq_client_core::OutboundChat::Say(text.clone())),
             Command::Move(direction, duration) => Step::Move(direction, duration),
             // As at the keyboard, /invite with a pending invitation accepts
             // it. The executor checks which meaning was requested before input.

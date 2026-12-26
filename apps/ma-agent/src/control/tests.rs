@@ -864,3 +864,24 @@ fn unsupported_or_ambiguous_entry_cannot_create_an_inbox() {
     }
     assert!(!bridge.client.inbox().exists());
 }
+
+#[test]
+fn ordinary_speech_requires_a_view_and_reports_only_queue_evidence() {
+    let mut bridge = Bridge::new();
+    let words = json!({"text":"Hail, traveler!"});
+    bridge.refused("say", &words, "observe_first");
+    bridge.observe();
+    let sent = bridge.call("say", &words).unwrap();
+    assert_eq!(sent["receipt"], "accepted");
+    assert_eq!(
+        bridge.client.request()["action"],
+        json!({"kind":"say","text":"Hail, traveler!"})
+    );
+    bridge.client.status["run"]["phase"] = json!("completed");
+    bridge.client.status["run"]["evidence"] = json!("local_queue");
+    bridge.client.publish();
+    let op = bridge.operation();
+    assert_eq!(op["evidence"], "local_queue");
+    assert!(!op.to_string().contains("Hail"));
+    bridge.refused("say", &words, "observe_first");
+}
