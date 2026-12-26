@@ -1,3 +1,4 @@
+mod motion;
 mod target;
 use super::{Host, config::Args};
 use clap::Parser;

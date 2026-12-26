@@ -145,6 +145,84 @@ impl super::Host {
     }
 }
 
+pub(super) struct Ground<'a> {
+    pub client: InstalledClient,
+    pub collision: CollisionWorld,
+    pub regions: &'a ZoneRegions,
+    pub body: eq_client_movement::PlayerBody,
+    pub drawn: eq_client_movement::Drawn,
+}
+
+impl Zone {
+    pub(super) fn ground(&self, world: &ClientWorld) -> Option<Ground<'_>> {
+        let Self::Ready(scene) = self else {
+            return None;
+        };
+        let (client, native) = scene.body?;
+        let player = world.player()?;
+        let origin = Vec3::from_array(render_position(player.position));
+        if !scene.matches(world)
+            || !world.doors().entries().is_empty()
+            || world.carriers().reports().next().is_some()
+            || scene.regions.liquid_region_count() != 0
+            || scene.regions.kind_at(origin.to_array())
+                != Some(eq_client_assets::regions::RegionKind::DRY)
+            || scene.regions.zone_line_at(origin.to_array()).is_some()
+            || eq_client_movement::levitation::active(client, world, None)
+        {
+            return None;
+        }
+        let query = scene.query(world, origin)?;
+        let body = native.dimensions(world.classic_model_scale_flag())?;
+        scene.collision.ground(origin, 0., body.height)?;
+        Some(Ground {
+            client,
+            collision: query.world(&scene.collision),
+            regions: &scene.regions,
+            body,
+            drawn: eq_client_movement::Drawn {
+                translation: origin,
+                rotation: glam::Quat::from_rotation_y(eq_client_core::render_heading(
+                    player.position.heading,
+                )),
+                ..Default::default()
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+impl super::Host {
+    pub(crate) fn test_floor(&mut self) {
+        self.test_scene(ZoneRegions::test_region_above(-1.), vec![]);
+    }
+
+    pub(crate) fn test_scene(&mut self, regions: ZoneRegions, mut collision: Vec<[[f32; 3]; 3]>) {
+        let id = identity(&self.world).unwrap();
+        let body = NativeBody::read(
+            eq_client_assets::body::DefinitionRadius::for_testing(3.0),
+            "",
+            "HUM",
+            id,
+        )
+        .unwrap();
+        let offset = body.dimensions(Some(0)).unwrap().feet_offset;
+        let y = self.world.player().unwrap().position.z - offset;
+        collision.push([[-120., y, -120.], [0., y, 120.], [120., y, -120.]]);
+        let zone = eq_client_assets::ZoneAsset {
+            collision,
+            regions,
+            ..Default::default()
+        };
+        self.zone = Zone::Ready(Box::new(Scene {
+            scope: self.scope().unwrap(),
+            collision: build_collision(&zone).unwrap(),
+            regions: zone.regions,
+            body: Some((InstalledClient::default(), body)),
+        }));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
