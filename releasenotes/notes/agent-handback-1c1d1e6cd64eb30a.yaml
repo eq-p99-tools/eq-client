@@ -1,0 +1,2 @@
+fixes:
+  - A key press, click or scroll between agent actions now cancels the next action even if you release the control right away.
