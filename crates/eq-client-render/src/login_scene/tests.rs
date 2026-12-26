@@ -1367,3 +1367,22 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
     }
     assert!(stuck.is_empty(), "{stuck:?}");
 }
+
+#[test]
+fn a_failed_read_cannot_spend_the_minimum_while_the_renderer_prepares_the_painting() {
+    let mut app = covered_login();
+    let programs = Programs::default();
+    programs.set(3);
+    app.insert_resource(programs);
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    let mut scene = app.world_mut().resource_mut::<LoginScene>();
+    scene.phase = Phase::Loading;
+    assert!(!scene.give_up("no zone"));
+    frame(&mut app, 1.25);
+    assert!(
+        live(&app).opening(),
+        "the renderer has not drawn the cover yet"
+    );
+    assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+}

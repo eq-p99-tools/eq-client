@@ -2247,3 +2247,64 @@ fn character_selection_fits_the_bottom_button_without_changing_the_saved_scale()
     app.update();
     assert_eq!(app.world().resource::<UiScale>().0, 2.0);
 }
+
+fn early_list(install: PathBuf, skin: bool) {
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (
+            watch.before(crate::login_scene::watch),
+            worlds::worlds.after(form::form).before(login_screen),
+            worlds_screen.after(login_screen),
+        ),
+    );
+    let finish = LoginScene::late_for_tests(&mut app);
+    for millis in [1, 1, 200] {
+        advance_login(&mut app, millis);
+    }
+    let layers = lake_layers(&mut app);
+    let width = |app: &mut App| {
+        let mut nodes = app.world_mut().query::<(&Name, &Node)>();
+        let (_, logo) = nodes
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == "Marginal Advantage logo")
+            .unwrap();
+        let Val::Px(w) = logo.width else {
+            panic!("pixel logo")
+        };
+        w
+    };
+    let initial = width(&mut app);
+    open_list_on_lake(&mut app, layers, skin);
+    assert_centred(&mut app);
+    advance_login(&mut app, 799);
+    assert_centred(&mut app);
+    advance_login(&mut app, 1);
+    assert!((width(&mut app) - initial).abs() < 0.01);
+    for _ in 0..10 {
+        advance_login(&mut app, 40);
+    }
+    let midway = width(&mut app);
+    assert!(activity_alpha(&mut app).is_some_and(|alpha| alpha > 0.0 && alpha < 1.0));
+    for _ in 0..16 {
+        advance_login(&mut app, 40);
+    }
+    assert!(width(&mut app) < midway && midway < initial);
+    assert_eq!(activity_alpha(&mut app), None);
+    assert_eq!(lake_layers(&mut app), layers);
+    assert!(app.world().resource::<LoginScene>().opening());
+    advance_login(&mut app, 12959);
+    assert!(app.world().resource::<LoginScene>().opening());
+    advance_login(&mut app, 1);
+    assert!(app.world().resource::<LoginScene>().lake());
+    assert_eq!(lake_layers(&mut app), layers);
+    finish(&mut app);
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
+fn an_early_server_list_uses_the_same_second_and_slide_as_the_login_form() {
+    early_list(pictured("early-list"), true);
+    early_list(installation("early-plain-list", &[]), false);
+}
