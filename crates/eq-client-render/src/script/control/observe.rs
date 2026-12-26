@@ -52,6 +52,7 @@ pub(super) fn snapshot(online: &OnlineState) -> Value {
             "heading": from.heading,
             "hp_percent": world.observed_player_health()
         },
+        "inventory": eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
         "target": target(world),
         "group": group(world),
         "group_invitation": world.group_invitation().zip(world.group_invitation_id())
@@ -137,6 +138,13 @@ mod tests {
                 },
                 "target": null,
                 "group": null,
+                "inventory":{
+                    "admission_id":1, "worker_revision":online.world().worker_inventory().revision(),
+                    "inventory_capability":true, "moves_pending":false,
+                    "received":false,"stale":false,"predicted":false,
+                    "correction_pending":false,"bandage_stock_pending":false,
+                    "ground_drop_projected":false,"cursor_coins":null,"contents":null
+                },
                 "group_invitation": null,
                 "nearby": []
             })

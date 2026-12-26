@@ -46,6 +46,13 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
     if let Some(value) = agent.get("group") {
         observed["group"] = group(value)?;
     }
+    if let Some(inventory) = agent.get("inventory") {
+        let admission = id(&world["admission_id"])?;
+        observed["inventory"] =
+            eq_client_script::control::packs::Snapshot::read(inventory, admission)
+                .ok_or(INVALID)?
+                .json();
+    }
     if let Some(invitation) = agent.get("group_invitation") {
         observed["group_invitation"] = if invitation.is_null() {
             Value::Null
