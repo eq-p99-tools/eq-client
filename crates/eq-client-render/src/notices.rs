@@ -569,6 +569,15 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             ..
         } => messages
             .and_then(|messages| {
+                // A late swing can arrive after the defender has left.
+                // Titanium needs that spawn to word the line. The local
+                // player is known even without a separate spawn record.
+                if damage.target_id != *own_id
+                    && target.is_none()
+                    && crate::generations::dialect(*generation).damage_lines_read
+                {
+                    return None;
+                }
                 damage_text(
                     messages,
                     *generation,

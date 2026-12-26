@@ -263,7 +263,9 @@ enters.
 lines, so it hides them only where the server honours that row (stock EQEmu
 sends some lines, such as creatures' shouts, without checking). On Titanium
 the original also hides some kinds itself, and so does this client for the
-lines it prints. Within 75 units of a fight’s target (sum of the absolute
+lines it prints. If your melee hit arrives after the target has left the
+spawn list, Titanium skips that chat line. A corpse still on the list
+keeps its name. Within 75 units of a fight’s target (sum of the absolute
 X, Y and Z distances), **Others’ hits** and **Others’ misses** control
 third-person melee. A miss includes blocks, parries, ripostes, dodges,
 invulnerability and rune absorption. Your own pet uses **Pet attacks** and
