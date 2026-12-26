@@ -1,21 +1,20 @@
-//! WMI can wait indefinitely. Start one read for this session before
-//! world login and keep only the first outcome, including a timeout.
+//! WMI can wait indefinitely. Overlap the first read with session
+//! startup, then give each later world login a new bounded read.
 use super::{Adapter, with_loopback};
 use std::{
     net::Ipv4Addr,
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
 type Cards = Vec<Vec<Ipv4Addr>>;
+type ReadCards = Arc<dyn Fn() -> Option<Cards> + Send + Sync>;
 const WAIT: Duration = Duration::from_secs(2);
 
-enum State {
-    Waiting(mpsc::Receiver<Option<Cards>>),
-    Finished(Option<Cards>),
+pub(in crate::session) struct Reader {
+    first: Mutex<Option<mpsc::Receiver<Option<Cards>>>>,
+    read_cards: ReadCards,
 }
-
-pub(in crate::session) struct Reader(Mutex<State>);
 
 impl std::fmt::Debug for Reader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,7 +27,15 @@ impl Reader {
         Self::spawn(card_addresses)
     }
 
-    fn spawn(read: impl FnOnce() -> Option<Cards> + Send + 'static) -> Self {
+    fn spawn(read: impl Fn() -> Option<Cards> + Send + Sync + 'static) -> Self {
+        let read_cards: ReadCards = Arc::new(read);
+        Self {
+            first: Mutex::new(Some(Self::begin(read_cards.clone()))),
+            read_cards,
+        }
+    }
+
+    fn begin(read: ReadCards) -> mpsc::Receiver<Option<Cards>> {
         let (send, receive) = mpsc::channel();
         // A failed spawn drops the sender, just like a failed read.
         let _ = std::thread::Builder::new()
@@ -36,19 +43,18 @@ impl Reader {
             .spawn(move || {
                 let _ = send.send(read());
             });
-        Self(Mutex::new(State::Waiting(receive)))
+        receive
     }
 
     fn read(&self) -> Option<Cards> {
-        let mut state = eq_client_core::locks::lock(&self.0);
-        match &*state {
-            State::Finished(cards) => cards.clone(),
-            State::Waiting(receive) => {
-                let cards = receive.recv_timeout(WAIT).ok().flatten();
-                *state = State::Finished(cards.clone());
-                cards
-            }
-        }
+        // Drop this login's receiver on timeout so a late answer can never
+        // reach the next login. The provider guards against overlapping reads.
+        let first = eq_client_core::locks::lock(&self.first).take();
+        first
+            .unwrap_or_else(|| Self::begin(self.read_cards.clone()))
+            .recv_timeout(WAIT)
+            .ok()
+            .flatten()
     }
 
     pub(in crate::session) fn login_ipv4(&self) -> Vec<Ipv4Addr> {
@@ -130,7 +136,11 @@ mod tests {
     fn a_stalled_card_reader_does_not_hold_login_or_change_a_later_answer() {
         let (release, blocked) = mpsc::channel();
         let (done, finished) = mpsc::channel();
+        let blocked = Mutex::new(Some(blocked));
         let reader = Reader::spawn(move || {
+            // Only the first read stalls. The next read fails, so even
+            // after the late result arrives it must use the fallback.
+            let blocked = blocked.lock().unwrap().take()?;
             // The longer guard also frees a broken implementation.
             let _ = blocked.recv_timeout(WAIT * 3);
             done.send(()).unwrap();
