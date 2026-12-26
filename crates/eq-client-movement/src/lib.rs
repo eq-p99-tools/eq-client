@@ -35,6 +35,7 @@ pub mod pose;
 pub mod propose;
 pub mod send;
 pub mod shoreline;
+pub mod speed;
 pub mod stance;
 pub mod steer;
 pub mod stride;
@@ -43,6 +44,7 @@ pub mod surface;
 mod tests;
 pub mod translation;
 pub mod wet;
+pub mod zone;
 
 /// What a refused surface proposal puts back: the wet velocity, the
 /// airborne state and the hop and jump times.
