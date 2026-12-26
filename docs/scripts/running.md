@@ -65,7 +65,17 @@ The controls at the top right of the editor and of the Execution view, from left
 
 A breakpoint met on the way still pauses there and ends a Step over or Step out; Run to cursor still pauses at its line when the run gets there.
 
-If the connection ends after a run has entered the world, the run fails with `Session ended` and releases its synthetic input. A normal zone handoff does not end the run; use `wait_zone` before actions that require the destination zone.
+If the connection ends after a run has entered the world, the run fails with `Session ended` and releases its synthetic input. In a run without a world restriction, `wait_zone` waits through a normal handoff. After `travel_to` or `cross_zone` the run is limited to the arrival zone. Use `cross_zone` for a further transfer.
+
+For example, on a test server that accepts the zone command, put the crossing immediately after the request.
+
+```python
+travel_to("gfaydark", 600000)
+gm("zone butcher")
+cross_zone("butcher", 60000)
+```
+
+The crossing must start while the character is still in the source zone. If the transfer has already started, check the new zone and start a fresh run there. The script never repeats the command on its own.
 
 ## Focus and pointer ownership
 
