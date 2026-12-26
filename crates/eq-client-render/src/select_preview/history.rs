@@ -522,6 +522,10 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
+    use std::{
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     fn profile(world: &str, character: &str) -> profile_files::CharacterProfile {
         profile_files::CharacterProfile {
@@ -579,17 +583,31 @@ mod tests {
         }
     }
 
-    fn folder() -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "select-history-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+    fn folder() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        folder_in(&std::env::temp_dir(), &NEXT)
+    }
+
+    fn folder_in(parent: &Path, next: &AtomicU64) -> PathBuf {
+        let id = next.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!("select-history-{}-{id}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn an_occupied_history_folder_never_belongs_to_a_second_test() {
+        let root = folder();
+        // The second caller proposes the same name, as after process ID reuse.
+        let first = folder_in(&root, &AtomicU64::new(0));
+        std::fs::write(first.join(LAST_PLAYED), "first").unwrap();
+        let second = folder_in(&root, &AtomicU64::new(0));
+        let empty = std::fs::read_dir(&second).unwrap().next().is_none();
+        let saved = std::fs::read_to_string(first.join(LAST_PLAYED)).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_ne!(first, second);
+        assert!(empty);
+        assert_eq!(saved, "first");
     }
 
     #[test]
