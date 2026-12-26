@@ -472,7 +472,8 @@ impl Drop for Bridge {
         #[cfg(test)]
         let done = self.shutdown_done.take();
         let off_frame = |work: Box<dyn FnOnce() + Send>| {
-            bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new)
+            // Pipeline compilation can occupy every compute worker past the exit deadline.
+            bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new)
                 .spawn(async move {
                     work();
                     #[cfg(test)]

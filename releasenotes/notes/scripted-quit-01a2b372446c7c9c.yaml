@@ -1,0 +1,2 @@
+fixes:
+  - A scripted quit could report a failure while the client was still preparing shaders. The client can now save its final status while that work continues.
