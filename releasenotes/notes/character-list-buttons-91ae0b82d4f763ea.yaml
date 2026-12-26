@@ -1,0 +1,2 @@
+fixes:
+  - "On some Velious skins, **Return Home** and **Enter Tutorial** covered part of **Enter World** or **Delete**. Those buttons now stay out of the way."
