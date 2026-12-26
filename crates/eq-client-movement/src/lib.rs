@@ -35,6 +35,7 @@ pub mod pose;
 pub mod propose;
 pub mod send;
 pub mod shoreline;
+pub mod speed;
 pub mod stance;
 pub mod steer;
 pub mod stride;
