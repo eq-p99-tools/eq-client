@@ -710,6 +710,8 @@ fn a_failed_login_read_finishes_while_other_scenes_are_still_waiting() {
     // tests do. An unrelated answer must still reach the login screen.
     for _ in 0..pool.thread_num() {
         let sender = reading(&mut app);
+        frame(&mut app, 0.01);
+        assert!(matches!(live(&app).phase, Phase::Loading));
         let mut scene = app.world_mut().resource_mut::<LoginScene>();
         held.push((sender, std::mem::take(&mut scene.loading), scene.job));
     }
