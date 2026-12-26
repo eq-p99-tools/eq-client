@@ -589,10 +589,15 @@ mod tests {
     }
 
     fn folder_in(parent: &Path, next: &AtomicU64) -> PathBuf {
-        let id = next.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!("select-history-{}-{id}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        path
+        loop {
+            let id = next.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("select-history-{}-{id}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return path,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create {}: {error}", path.display()),
+            }
+        }
     }
 
     #[test]
