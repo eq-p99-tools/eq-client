@@ -24,6 +24,20 @@ minutes to enter, runs for 1 to 3600 seconds after admission (default 300),
 then requests a normal seated camp once. It stops on loss of its original
 admission. Use a new process and directory for another session.
 
+## Optional CPU zone data
+
+Add `--eq-dir <installation>` to read the admitted zone on a background thread.
+Without it the host reads no game assets. In `status.json`, `session.zone.state`
+advances from `waiting` to `loading`, then `ready` or `unavailable`. A ready zone
+contains static terrain and placed solids from the default layout. The optional
+`static_floor_z` samples up to 16 units below the received player origin.
+It does not move the character or establish a walkable route.
+
+`body` requires a matching installed model, current character form, posture
+and region. `movement_inputs` reports whether the shared speed calculation
+can resolve the current inputs without a spell catalog. Neither is a movement
+grant. This host does not load dynamic obstacles or navigation data.
+
 ## Control
 
 Attach one controller to the new directory. The same version 1
