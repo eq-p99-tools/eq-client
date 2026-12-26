@@ -23,8 +23,8 @@ checks at dispatch. Read tools and the request to stop your own run are separate
 | `group_invite` | yes | no | Check the membership change on both clients. |
 | `group_accept` | yes | no | Require a matching invitation and verify the roster. |
 | `wait_group` | yes | no | A cleared invitation can also mean expiry. |
-| `attack_on` | yes | no | Attack intent alone cannot establish a hit. |
-| `attack_off` | yes | no | Inspect the local latch and any pending stop. |
+| `attack_on` | yes | yes | Check the same selected actor and local attack intent. Neither confirms a hit. |
+| `attack_off` | yes | yes | Inspect the local latch and any pending stop, even after a target clear. |
 | `cast` | yes | no | Check the gem, selected actor and subsequent cast events. |
 | `interrupt` | yes | no | Match the observed cast revision, then check the interruption. |
 

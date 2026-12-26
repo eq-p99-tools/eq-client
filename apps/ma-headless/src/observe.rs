@@ -9,6 +9,16 @@ fn position(p: WorldPosition) -> Value {
     json!({"x":p.x, "y":p.y, "z":p.z})
 }
 
+/// The selected identity shared by the status, observation history and command check.
+pub(crate) fn target(world: &ClientWorld) -> Option<(u16, u64)> {
+    let id = world.target_intent()?.spawn_id?;
+    let actor = world.spawn(id)?;
+    if actor.state.invisible || world.hides_by_body(&actor.state) {
+        return None;
+    }
+    Some((id, actor.revision))
+}
+
 pub(crate) fn snapshot(
     world: &ClientWorld,
     connection: u64,
@@ -53,18 +63,13 @@ pub(crate) fn snapshot(
             )
         })
         .collect();
-    let target = world.target_intent().and_then(|target| {
-        let id = target.spawn_id?;
-        let actor = world.spawn(id)?;
-        if actor.state.invisible || world.hides_by_body(&actor.state) {
-            return None;
-        }
+    let target = target(world).map(|(id, revision)| {
         let hp = if world.is_player(id) {
             world.observed_player_health()
         } else {
             world.health(id)
         };
-        Some(json!({"spawn_id":id,"revision":actor.revision,"hp_percent":hp}))
+        json!({"spawn_id":id,"revision":revision,"hp_percent":hp})
     });
     json!({"version":1,"connection_revision":connection,
         "inventory":eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
