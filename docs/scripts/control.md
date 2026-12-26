@@ -61,8 +61,17 @@ An `approach` takes the current target's same two fields, an integer
 `distance` from 1 to 100 and a `duration_ms` limit. Both durations must be
 between 1 and 5000 milliseconds.
 
-An observation expires after two seconds or when its connection or world
-changes. Runs use the ordinary input and Stop rules. Each action has a
+The MCP bridge waits for a fresh observation and checks it against the
+one you saw before sending an action. Only a controller writing requests
+itself needs to supply a revision from the last two seconds. A connection
+or world change invalidates it immediately.
+
+For a failed `target`, `operation` includes the client's `reason` when
+available. If the player took back control during a held action, the
+phase is still `failed` and `player_takeover` is true. Treat the reason as
+diagnostic text. A requested stop is a separate outcome.
+
+Runs use the ordinary input and Stop rules. Each action has a
 seven-second deadline including time spent waiting for input. A queued
 receipt only means MA accepted the request. Check the run result and
 observe the world again before deciding what to do next.

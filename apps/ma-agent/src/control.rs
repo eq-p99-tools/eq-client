@@ -1,7 +1,10 @@
 //! One private client, one outstanding receipt and only the runs we started.
 use std::{path::Path, time::Duration};
 
-use eq_client_script::control::protocol::VERSION;
+use eq_client_script::{
+    control::protocol::{MAX_MESSAGE_BYTES, VERSION},
+    execution::PLAYER_TAKEOVER,
+};
 use serde_json::{Value, json};
 
 use crate::{exchange::Exchange, observation::observation};
@@ -14,6 +17,14 @@ pub(super) struct Tick<'a> {
     pub pause: &'a mut dyn FnMut(Duration) -> bool,
 }
 
+// Bind diagnostics to the action we actually submitted, even when the
+// receipt was late or the result has moved into the history.
+#[derive(Clone, Copy)]
+struct OwnedRun {
+    id: u64,
+    target: bool,
+}
+
 pub(super) struct Control {
     files: Exchange,
     instance: Option<String>,
@@ -23,7 +34,7 @@ pub(super) struct Control {
     // A comparison survives dispatch. It cannot authorize another action.
     watched: Option<Value>,
     pending: Option<Value>,
-    owned: Option<u64>,
+    owned: Option<OwnedRun>,
 }
 
 impl Control {
@@ -108,7 +119,7 @@ impl Control {
             "wait_group" => self.wait_group(args["wait_ms"].as_u64().unwrap_or(0), tick),
             "stop" => {
                 let status = self.status()?;
-                let id = self.owned.ok_or("not_active_owner")?;
+                let id = self.owned.ok_or("not_active_owner")?.id;
                 let run = &status["run"];
                 if args["run_id"] != id || !owned_run(run, id) || terminal(run) != Ok(false) {
                     return Err("not_active_owner".into());
@@ -230,8 +241,13 @@ impl Control {
             {
                 return Err(MISMATCH.into());
             }
-            self.owned = Some(run);
-        } else if reply["outcome"] != "stop_requested" || self.owned != Some(run) {
+            self.owned = Some(OwnedRun {
+                id: run,
+                target: request["action"]["kind"] == "target",
+            });
+        } else if reply["outcome"] != "stop_requested"
+            || self.owned.map(|owned| owned.id) != Some(run)
+        {
             return Err(MISMATCH.into());
         }
         self.pending = None;
@@ -239,7 +255,7 @@ impl Control {
     }
 
     fn operation(&mut self, wait_ms: u64, tick: &mut Tick<'_>) -> Reply {
-        let id = self.owned.ok_or("no_owned_run")?;
+        let OwnedRun { id, target } = self.owned.ok_or("no_owned_run")?;
         let status = match self.wait(tick, Duration::from_millis(wait_ms), |doc| {
             terminal(find(doc, id)?)
         })? {
@@ -247,10 +263,21 @@ impl Control {
             None => self.status()?,
         };
         let run = find(&status, id)?;
-        Ok(
-            json!({"run_id":id,"phase":run["phase"],"terminal":terminal(run)?,
-            "scope_refused":run["scope_refused"] == true}),
-        )
+        let mut answer = json!({"run_id":id,"phase":run["phase"],"terminal":terminal(run)?,
+            "scope_refused":run["scope_refused"] == true});
+        if run["phase"] == "failed"
+            && let Some(why) = run["message"].as_str()
+            && (1..=MAX_MESSAGE_BYTES).contains(&why.len())
+            && !why.chars().any(char::is_control)
+        {
+            if why == PLAYER_TAKEOVER {
+                answer["player_takeover"] = json!(true);
+                answer["reason"] = json!(why);
+            } else if target {
+                answer["reason"] = json!(why);
+            }
+        }
+        Ok(answer)
     }
 }
 

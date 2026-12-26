@@ -43,7 +43,7 @@ for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file
 | `target` | Copy `spawn_id` and `revision` from a nearby actor. The normal scene click still requires a clear view and empty cursor. |
 | `approach` | For the current target, integer `distance` from 1 to 100 EQ units and `duration_ms` from 1 to 5000. |
 | `stop` | The active `run_id` accepted through this bridge. Check the terminal state afterward. |
-| `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. After a receipt timeout, first resolve the outstanding request. |
+| `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. A failed target can include a `reason`. If the player interrupted a held action, `player_takeover` is true. After a receipt timeout, first resolve the outstanding request. |
 | `group_invite` | Invite the selected player using the `spawn_id` and `revision` from the observed target. |
 | `group_accept` | Accept a specific invitation by passing the observed `group_invitation.id` as `invitation_id`. |
 | `wait_group` | Check for a roster, leader or invitation change. Use `{"wait_ms":1000}` to wait up to one second or omit the argument for an immediate check. |
