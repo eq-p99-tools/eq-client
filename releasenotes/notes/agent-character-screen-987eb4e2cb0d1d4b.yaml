@@ -1,0 +1,6 @@
+---
+features:
+  - >
+    On a local test server, an agent can now check the current screen,
+    enter the world with a listed character and request a camp back to
+    character select. You still log in yourself.
