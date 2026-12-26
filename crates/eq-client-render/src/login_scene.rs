@@ -491,6 +491,7 @@ struct Source {
     client: eq_client_assets::ui::InstalledClient,
     /// This load's own, so nothing of them stays while the scene runs.
     archives: CharacterArchives,
+    first_creature: Option<usize>,
     stages: Stages,
     stop: Arc<AtomicBool>,
     clear: Clear,
@@ -635,33 +636,47 @@ impl Source {
         last: Option<usize>,
         staged: &mut Staged,
     ) -> Option<Cast> {
-        let first = creature(seed, last);
-        (0..CREATURES.len())
-            .map(|step| (first + step) % CREATURES.len())
-            .filter(|index| Some(*index) != last && shows(&CREATURES[*index], zone, hunter))
-            .find_map(|index| {
-                if self.stopped() {
-                    return None;
-                }
-                let creature = CREATURES[index];
-                let model = eq_client_core::races::model(creature.race, creature.gender)?;
-                let asset = self
-                    .scene()
-                    .character(zone, model)
-                    .inspect_err(|error| debug!(creature.name, "Not in the login scene: {error}"))
-                    .ok()
-                    .filter(can_act)?;
-                let (across, behind) = dimensions(&asset);
-                Some(Cast {
-                    creature: index,
-                    across,
-                    behind,
-                    model: character::prepare(asset, staged)?,
-                    scale: self.scale(creature.race, creature.gender),
-                    staged: None,
-                })
+        candidates(zone, hunter, seed, last, self.first_creature).find_map(|index| {
+            if self.stopped() {
+                return None;
+            }
+            let creature = CREATURES[index];
+            let model = eq_client_core::races::model(creature.race, creature.gender)?;
+            let asset = self
+                .scene()
+                .character(zone, model)
+                .inspect_err(|error| debug!(creature.name, "Not in the login scene: {error}"))
+                .ok()
+                .filter(can_act)?;
+            let (across, behind) = dimensions(&asset);
+            Some(Cast {
+                creature: index,
+                across,
+                behind,
+                model: character::prepare(asset, staged)?,
+                scale: self.scale(creature.race, creature.gender),
+                staged: None,
             })
+        })
     }
+}
+
+/// A named demo picks just that creature, even for a pairing the random
+/// scene avoids. Missing models or clips never substitute a different one.
+fn candidates(
+    zone: &str,
+    hunter: u32,
+    seed: u64,
+    last: Option<usize>,
+    named: Option<usize>,
+) -> impl Iterator<Item = usize> {
+    let first = creature(seed, last);
+    (0..CREATURES.len())
+        .map(move |step| (first + step) % CREATURES.len())
+        .filter(move |&index| match named {
+            Some(asked) => index == asked,
+            None => Some(index) != last && shows(&CREATURES[index], zone, hunter),
+        })
 }
 
 /// Whether a model has the clips the scene needs: a run or a walk, and a fall.
@@ -918,12 +933,18 @@ fn leave(commands: &mut Commands, front: &FrontEnd, online: &mut OnlineState, sc
     }
 }
 
-fn source(live: &LoginScene, settings: &ViewerSettings, stages: Stages) -> Option<Source> {
+fn source(
+    live: &LoginScene,
+    settings: &ViewerSettings,
+    stages: Stages,
+    first_creature: Option<usize>,
+) -> Option<Source> {
     Some(Source {
         directory: settings.0.eq_directory.clone()?,
         packs: settings.0.graphics_packs.clone(),
         client: settings.0.installed_client,
         archives: CharacterArchives::default(),
+        first_creature,
         stages,
         stop: Arc::clone(&live.stop),
         clear: live.clear,
@@ -932,7 +953,7 @@ fn source(live: &LoginScene, settings: &ViewerSettings, stages: Stages) -> Optio
 
 /// Starts the read after the login screen has drawn.
 fn start(live: &mut LoginScene, settings: &ViewerSettings, scene: &Scene, hunter: Option<Hunter>) {
-    let Some(source) = source(live, settings, scene.stages()) else {
+    let Some(source) = source(live, settings, scene.stages(), settings.0.login_creature) else {
         live.phase = Phase::Picture;
         return;
     };
@@ -1021,7 +1042,7 @@ fn next_creature(
         .stage()
         .is_some_and(|stage| stage.ready.is_none() && !stage.asked);
     let source = unasked
-        .then(|| source(live, settings, scene.stages()))
+        .then(|| source(live, settings, scene.stages(), None))
         .flatten();
     let Some(stage) = live.stage() else {
         return true;

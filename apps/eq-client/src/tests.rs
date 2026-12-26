@@ -767,6 +767,22 @@ fn a_run_uses_the_installation_it_starts_in() {
 }
 
 #[test]
+fn the_demo_can_name_its_first_creature_only_on_the_login_screen() {
+    let pick = "--demo-login-creature";
+    let demo = "--demo-login-scene";
+    assert!(Arguments::try_parse_from(["eq-client", pick, "lion"]).is_err());
+    assert!(Arguments::try_parse_from(["eq-client", demo, pick, "spider"]).is_err());
+    let args = Arguments::try_parse_from(["eq-client", demo, "6", pick, "Giant Spider"]).unwrap();
+    assert_eq!(mode(&args, None), Ok(Mode::Login));
+    let which = args.demo_login_creature.unwrap();
+    assert_eq!(
+        eq_client_core::login_chase::CREATURES[which].name,
+        "giant spider"
+    );
+    assert_eq!(args.demo_login_scene, Some(6));
+}
+
+#[test]
 fn the_login_scene_demo_opens_the_login_screen_without_a_server() {
     let demo = "--demo-login-scene";
     let script = Program::parse("wait(1)", Path::new(".")).unwrap();

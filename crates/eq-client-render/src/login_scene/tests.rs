@@ -1220,6 +1220,20 @@ fn the_rate_is_judged_by_many_frames_against_the_players_own_cap() {
 }
 
 #[test]
+fn a_named_demo_asks_for_only_that_creature_then_the_normal_cast_can_return() {
+    let spider = CREATURES
+        .iter()
+        .position(|c| c.name == "giant spider")
+        .unwrap();
+    let named = candidates("tox", 8, 1, None, Some(spider));
+    assert_eq!(named.collect::<Vec<_>>(), [spider]);
+    assert!(!candidates("tox", 8, 1, None, None).any(|index| index == spider));
+    let next = candidates("tox", 1, 1, Some(spider), None).collect::<Vec<_>>();
+    assert!(!next.is_empty());
+    assert!(!next.contains(&spider));
+}
+
+#[test]
 fn a_model_without_a_run_or_a_fall_is_left_out() {
     assert!(can_act(&actor()));
     assert!(can_act(&CharacterAsset::testing_animations(&["L01"])));
