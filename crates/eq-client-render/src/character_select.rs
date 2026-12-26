@@ -10,10 +10,6 @@ pub(crate) use eq_client_state::character_select::*;
 #[derive(Component)]
 pub(super) struct Root;
 
-/// The two unavailable choices the world can hide together.
-#[derive(Component, Clone, Copy)]
-pub(crate) struct TravelButton;
-
 // The skin draws buttons in absolute pixels within their parent. Compare
 // the resolved nodes so anchors and the frame's client area already count.
 fn button_rect(node: &Node) -> Option<Rect> {
@@ -338,12 +334,20 @@ pub(super) fn names(
     mut words: Query<(&SlotName, &mut Text, &mut TextColor)>,
     mut tips: Query<(&Action, &mut crate::tooltip::Tooltip)>,
     active: Query<(&ChildOf, &Node), With<Action>>,
-    mut travel: Query<(&ChildOf, &Node, &mut Visibility), With<TravelButton>>,
+    mut buttons: Query<
+        (&crate::skinned::SkinId, &ChildOf, &Node, &mut Visibility),
+        Without<Action>,
+    >,
 ) {
     // The original hides both buttons when the world disables them (0x4f1446).
     // labelled departure `character-list-buttons`: also keep each unused
     // button out of a working control's way, without shifting the skin.
-    for (parent, node, mut visibility) in &mut travel {
+    for (skin, parent, node, mut visibility) in &mut buttons {
+        if skin.window != WindowId::CharacterSelect
+            || !matches!(skin.id.as_str(), "Go_Home_Button" | "Tutorial_Button")
+        {
+            continue;
+        }
         let covered = button_rect(node).is_some_and(|area| {
             active.iter().any(|(other, control)| {
                 parent.parent() == other.parent()
@@ -714,7 +718,7 @@ impl crate::skinned::SkinWindow for Skin {
             "Enter_World_Button" => does("EntersWorld", || Action::Enter),
             "Delete_Button" => does("DeletesCharacter", || Action::Delete),
             "Quit_Button" => does("Quits", || Action::Quit),
-            "Go_Home_Button" | "Tutorial_Button" => Bound::nothing().and(TravelButton),
+
             _ => {
                 let Some(slot) = id
                     .strip_prefix("Char")
