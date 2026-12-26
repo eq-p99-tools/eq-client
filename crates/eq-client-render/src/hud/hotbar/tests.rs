@@ -176,7 +176,7 @@ fn text_buttons_fit_as_soon_as_their_room_and_words_are_known() {
         area.size = Vec2::new(width, 40.0) * scale;
         area.inverse_scale_factor = scale.recip();
     };
-    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::RangedAttack);
+    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Stand);
     app.update();
     assert_eq!(shown(&app), (Size::Heading, false));
     // Fira Mono advances 0.6 em. Six letters at 12 px need 43.2 px,
