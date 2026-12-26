@@ -164,6 +164,11 @@ impl Preview {
         self.wanted.is_some() && self.wanted == self.shown
     }
 
+    /// The highlighted character still has a scenery job in flight.
+    pub(crate) fn preparing(&self) -> bool {
+        self.wanted.is_some() && self.loading.pending(Some(self.job))
+    }
+
     /// A script gesture must still name the currently highlighted, loaded model.
     pub(crate) fn input_key(&self, online: &OnlineState) -> Option<Listed> {
         current_listed(online).filter(|listed| self.showing() && self.shown == Some(*listed))
