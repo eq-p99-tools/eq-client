@@ -551,6 +551,7 @@ fn assemble(
     }
     theme::install_font(&mut app, installed_client);
     theme::install_font_options(&mut app);
+    let fonts = began.elapsed();
     app.add_systems(
         Startup,
         (
@@ -598,11 +599,12 @@ fn assemble(
     }
     info!(
         ?data,
-        presentation = ?(presentation - data),
-        platform = ?(platform_ready - presentation),
-        schedule = ?(schedule_ready - platform_ready),
-        features = ?(features_ready - schedule_ready),
-        remaining = ?(began.elapsed() - features_ready),
+        presentation = ?presentation.saturating_sub(data),
+        platform = ?platform_ready.saturating_sub(presentation),
+        fonts = ?fonts.saturating_sub(platform_ready),
+        schedule = ?schedule_ready.saturating_sub(fonts),
+        features = ?features_ready.saturating_sub(schedule_ready),
+        remaining = ?began.elapsed().saturating_sub(features_ready),
         "Startup before the event loop"
     );
     Ok((app, final_status))

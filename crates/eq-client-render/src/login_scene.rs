@@ -595,7 +595,12 @@ impl Source {
             .as_ref()
             .and_then(|ground| Chase::new(ground, &spot, seed, size, self.clear))
             .ok_or("no room to run")?;
-        info!(?preview, creature = ?(actors-preview), preparation = ?(start.elapsed()-actors), "Login scene preparation");
+        info!(
+            ?preview,
+            creature = ?actors.saturating_sub(preview),
+            preparation = ?start.elapsed().saturating_sub(actors),
+            "Login scene preparation"
+        );
         Ok(Loaded {
             entry,
             look: hunter.look,
@@ -763,12 +768,6 @@ pub(crate) fn run(
     ground: Option<Res<crate::Collision>>,
     readiness: Readiness,
 ) {
-    let Readiness {
-        dressed,
-        programs,
-        cover,
-        unavailable,
-    } = readiness;
     let live = &mut *live;
     if !live.wanted {
         if !matches!(live.phase, Phase::Away) && live.strike(Phase::Away) {
@@ -778,15 +777,19 @@ pub(crate) fn run(
     }
     // Artwork can fail to decode on a later visit, even after the live
     // scene has already given up. Keep the installed backup in that case.
-    if unavailable.is_some() {
+    if readiness.unavailable.is_some() {
         if !matches!(live.phase, Phase::Picture) && live.strike(Phase::Picture) {
             leave(&mut commands, &front, &mut online, &mut scene);
         }
         return;
     }
-    let centred = cover.iter().any(|place| *place == OpeningCover::Centre);
+    let centred = readiness
+        .cover
+        .iter()
+        .any(|place| *place == OpeningCover::Centre);
     let covered = live.covered(centred, clock.elapsed());
-    let missing = programs
+    let missing = readiness
+        .programs
         .as_deref()
         .map(Programs::missing)
         .unwrap_or_default();
@@ -827,7 +830,8 @@ pub(crate) fn run(
             }
         },
         Phase::Dressing(dressing, stage) => {
-            let dressed = dressed
+            let dressed = readiness
+                .dressed
                 .get(stage.hunter)
                 .is_ok_and(|hunter| hunter.dressed.is_some());
             let unbuilt = missing.total();
@@ -843,7 +847,7 @@ pub(crate) fn run(
                     unreachable!("the phase was just matched")
                 };
                 live.phase = Phase::Shown(stage);
-                if centred && programs.is_some() {
+                if centred && readiness.programs.is_some() {
                     live.reveal.form = Some(Dressing::default());
                 }
                 live.fade = FADE_SECONDS;
