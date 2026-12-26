@@ -127,31 +127,64 @@ impl Control {
                 self.publish(&status, json!({"op":"stop","run_id":id}), tick)
             }
             "move" | "face" | "target" | "approach" | "group_invite" | "group_accept" => {
-                if self.seen.is_none() {
-                    return Err("observe_first".into());
-                }
-                self.status()?;
-                let previous = self.revision;
-                let status = self
-                    .wait(tick, TIMEOUT, |doc| {
-                        Ok(doc["revision"].as_u64() > Some(previous))
-                    })?
-                    .ok_or("stale_status")?;
-                let current = observation(&status)?;
-                let seen = self.seen.as_ref().ok_or("observe_first")?;
-                let action = checked_action(name, args, seen, &current)?;
-                self.watched = self.seen.take();
-                self.publish(
-                    &status,
-                    json!({
-                        "op":"act","action":action,"expected_world":current["world"],
-                        "observed_revision":current["revision"]
-                    }),
-                    tick,
-                )
+                self.action(name, args, tick, |_, _| Ok(()))
             }
             _ => Err("invalid_arguments".into()),
         }
+    }
+
+    fn action(
+        &mut self,
+        name: &str,
+        args: &Value,
+        tick: &mut Tick<'_>,
+        guard: impl FnOnce(&Value, &Value) -> Result<(), &'static str>,
+    ) -> Reply {
+        if self.seen.is_none() {
+            return Err("observe_first".into());
+        }
+        self.status()?;
+        let previous = self.revision;
+        let status = self
+            .wait(tick, TIMEOUT, |doc| {
+                Ok(doc["revision"].as_u64() > Some(previous))
+            })?
+            .ok_or("stale_status")?;
+        let current = observation(&status)?;
+        let seen = self.seen.as_ref().ok_or("observe_first")?;
+        guard(&status, &current)?;
+        let action = checked_action(name, args, seen, &current)?;
+        self.watched = self.seen.take();
+        self.publish(
+            &status,
+            json!({
+                "op":"act","action":action,"expected_world":current["world"],
+                "observed_revision":current["revision"]
+            }),
+            tick,
+        )
+    }
+
+    /// Time spent serving a neighbour cannot count as a current heartbeat.
+    pub(super) fn fresh_view(&mut self, tick: &mut Tick<'_>) -> Reply {
+        self.status()?;
+        self.next_view(tick)
+    }
+
+    pub(super) fn turn(
+        &mut self,
+        heading: u16,
+        tick: &mut Tick<'_>,
+        guard: impl FnOnce(&Value) -> Result<(), &'static str>,
+    ) -> Reply {
+        self.action("face", &json!({"heading":heading}), tick, |status, view| {
+            idle(status)?;
+            guard(view)
+        })
+    }
+
+    pub(super) fn receipt_pending(&self) -> bool {
+        self.pending.is_some()
     }
 
     /// A watcher must see a heartbeat after attaching and between decisions.
@@ -163,10 +196,8 @@ impl Control {
                 Ok(doc["revision"].as_u64() > Some(revision))
             })?
             .ok_or("stale_status")?;
-        if status["control_health"] != "ready"
-            || self.pending.is_some()
-            || (!status["run"].is_null() && !terminal(&status["run"])?)
-        {
+        idle(&status)?;
+        if self.pending.is_some() {
             return Err("control_busy".into());
         }
         let view = observation(&status)?;
@@ -301,6 +332,14 @@ impl Control {
     }
 }
 
+fn idle(status: &Value) -> Result<(), &'static str> {
+    if status["control_health"] != "ready"
+        || (!status["run"].is_null() && !terminal(&status["run"])?)
+    {
+        return Err("control_busy");
+    }
+    Ok(())
+}
 fn owned_run(run: &Value, id: u64) -> bool {
     run["id"] == id && run["origin"] == "agent"
 }
