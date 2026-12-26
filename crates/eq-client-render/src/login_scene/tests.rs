@@ -46,7 +46,9 @@ impl LoginScene {
     pub(crate) fn fail_read_for_tests(app: &mut App) {
         let send = reading(app);
         send.send(Err("no zone".to_owned())).ok().unwrap();
-        until(app, "failed login scene", |live| live.given_up);
+        until(app, "failed login scene", |live| {
+            live.given_up && live.lake()
+        });
     }
 
     pub(crate) fn opening_for_tests() -> Self {
@@ -344,7 +346,7 @@ fn the_idle_cover_gets_a_full_second_after_its_first_frame_before_the_fade() {
 }
 
 #[test]
-fn the_scripted_login_does_not_wait_for_a_second_of_art() {
+fn a_script_with_a_live_scene_gets_the_same_second_of_art() {
     let mut app = covered_login();
     app.world_mut().resource_mut::<ViewerSettings>().0.script =
         Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
@@ -352,6 +354,8 @@ fn the_scripted_login_does_not_wait_for_a_second_of_art() {
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     ready_on_the_next_frame(&mut app);
     frame(&mut app, 0.01);
+    assert!(!live(&app).shown());
+    frame(&mut app, 1.0);
     assert!(live(&app).shown());
     frame(&mut app, 0.01);
     assert!(title_alpha(&mut app).unwrap().1 < 1.0);
@@ -552,6 +556,8 @@ fn an_online_start_reveals_the_scene_immediately_and_only_the_hud_is_veiled() {
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
     ready_on_the_next_frame(&mut app);
     frame(&mut app, 0.01);
+    assert!(!live(&app).shown());
+    frame(&mut app, 1.0);
     assert!(live(&app).shown());
     frame(&mut app, 0.02);
     assert!(title_alpha(&mut app).unwrap().1 < 1.0);
@@ -1058,6 +1064,11 @@ fn a_lost_or_superseded_scene_job_keeps_the_lake_but_a_slow_one_can_finish() {
         }
         drop(sender);
         frame(&mut app, 0.01);
+        assert!(live(&app).given_up);
+        assert!(live(&app).opening() && !live(&app).settled());
+        frame(&mut app, 0.999);
+        assert!(live(&app).opening());
+        frame(&mut app, 0.002);
         assert!(live(&app).given_up && live(&app).settled());
         assert!(live(&app).lake());
         assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));

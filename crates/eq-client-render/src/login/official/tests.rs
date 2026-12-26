@@ -826,6 +826,154 @@ fn advance_login(app: &mut App, millis: u64) {
     app.update();
 }
 
+fn opening_key(app: &mut App, key: KeyCode) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(key);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LoginStart {
+    Typed,
+    Saved,
+    Script,
+}
+
+fn start_under_painting(app: &mut App, start: LoginStart) -> (&'static str, &'static str) {
+    if matches!(start, LoginStart::Script) {
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        front.type_scripted().unwrap();
+        front.request = Some(Request::Connect);
+        app.update();
+        return ("scripted", "secret");
+    }
+    let account = if matches!(start, LoginStart::Typed) {
+        type_text(app, "typed");
+        opening_key(app, KeyCode::Tab);
+        "typed"
+    } else {
+        "remembered"
+    };
+    type_text(app, "abc");
+    opening_key(app, KeyCode::Enter);
+    (account, "abc")
+}
+
+fn assert_centred(app: &mut App) {
+    assert_login_art(app);
+    assert!(matches!(
+        app.world_mut().query::<&OpeningCover>().single(app.world()),
+        Ok(OpeningCover::Centre)
+    ));
+    assert!(activity_alpha(app).is_some_and(|a| (a - 1.0).abs() < f32::EPSILON));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Outcome {
+    Pending,
+    Refused,
+    Cancelled,
+}
+
+fn slow_opening(start: LoginStart, end: Outcome) {
+    use eq_client_core::{WorldUpdate, world::Link};
+    let install = pictured(&format!("under-cover-{start:?}-{end:?}"));
+    let saved = if matches!(start, LoginStart::Typed) {
+        ""
+    } else {
+        "remembered"
+    };
+    let (mut app, heard) = login_host(&install, vec![server("Example", saved)]);
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (crate::online::receive, watch)
+            .chain()
+            .before(crate::login_scene::watch),
+    );
+    if matches!(start, LoginStart::Script) {
+        let mut settings = app.world_mut().resource_mut::<crate::ViewerSettings>();
+        settings.0.script =
+            Some(crate::script::Program::parse("login()\n", Path::new(".")).unwrap());
+        settings.0.login_scene = Some(1);
+    }
+    let finish = LoginScene::late_for_tests(&mut app);
+    app.update();
+    app.update();
+    advance_login(&mut app, 3000);
+    let (account, password) = start_under_painting(&mut app, start);
+    assert_eq!(
+        heard.lock().unwrap().connects,
+        [(0, account.into(), password.into())]
+    );
+    assert!(app.world().resource::<FrontEnd>().running());
+    if !matches!(end, Outcome::Pending) {
+        let refused = matches!(end, Outcome::Refused);
+        if refused {
+            let (updates, _, worker) = &heard.lock().unwrap().sessions[0];
+            *worker.reason.lock().unwrap() = Some("Login refused".into());
+            for state in [Link::LoggingIn, Link::Ended] {
+                updates.send(WorldUpdate::Connection(state)).unwrap();
+            }
+        } else {
+            press(&mut app, &form::Action::Cancel);
+        }
+        app.update();
+        let front = app.world().resource::<FrontEnd>();
+        assert!(!front.running());
+        if refused {
+            assert_eq!(front.status, "Login refused");
+        }
+    }
+    assert_centred(&mut app);
+    advance_login(&mut app, 11999);
+    assert_centred(&mut app);
+    advance_login(&mut app, 1);
+    assert!(app.world().resource::<LoginScene>().lake());
+    finish(&mut app);
+    advance_login(&mut app, 1000);
+    assert!(app.world().resource::<LoginScene>().lake());
+    assert_eq!(count::<LoginRoot>(&mut app), 1);
+    if !matches!(end, Outcome::Pending) {
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+        assert!(shown(&mut app).iter().any(|text| text.contains(account)));
+    } else {
+        assert!(app.world().resource::<FrontEnd>().running());
+    }
+    assert_eq!(heard.lock().unwrap().connects.len(), 1);
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
+fn typed_saved_and_script_logins_keep_the_painting_and_its_original_deadline() {
+    for start in [LoginStart::Typed, LoginStart::Saved, LoginStart::Script] {
+        slow_opening(start, Outcome::Pending);
+    }
+}
+
+#[test]
+fn a_refused_login_returns_to_the_form_without_restarting_the_painting() {
+    slow_opening(LoginStart::Saved, Outcome::Refused);
+}
+
+#[test]
+fn cancelling_under_the_painting_keeps_the_original_deadline() {
+    slow_opening(LoginStart::Typed, Outcome::Cancelled);
+}
+
+fn activity_alpha(app: &mut App) -> Option<f32> {
+    let mut nodes = app.world_mut().query::<(&Name, &Children)>();
+    let (_, dots) = nodes
+        .iter(app.world())
+        .find(|(name, _)| name.as_str() == "Login activity")?;
+    assert_eq!(dots.len(), 12);
+    Some(app.world().get::<BackgroundColor>(*dots.last()?)?.0.alpha())
+}
+
 #[test]
 fn after_fifteen_seconds_the_lake_stays_even_if_the_read_finishes() {
     let install = pictured("pending-login");
@@ -1024,7 +1172,7 @@ fn character_select_quit_after_a_failed_scene_restores_the_lake_unless_the_art_f
 }
 
 #[test]
-fn a_failed_scene_immediately_centres_the_working_form_over_the_lake() {
+fn a_failed_scene_centres_the_working_form_over_the_lake() {
     let install = pictured("failed-scene");
     let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
     with_live_scene(&mut app);
@@ -1997,10 +2145,13 @@ fn the_opening_logo_moves_to_the_corner_without_a_jump_if_the_scene_fails() {
     for _ in 0..3 {
         advance_login(&mut app, 40);
     }
+    let alpha = activity_alpha(&mut app).expect("the spinner fades with the painting");
+    assert!(0.0 < alpha && alpha < 1.0);
     let during = width(&mut app);
     for _ in 0..25 {
         advance_login(&mut app, 40);
     }
+    assert_eq!(activity_alpha(&mut app), None);
     let end = width(&mut app);
     assert!(
         first > during && during > end && end > 0.0 && end < 230.0,
