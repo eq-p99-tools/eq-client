@@ -12,9 +12,9 @@ use bevy::input::{
     keyboard::{Key, KeyboardInput},
 };
 use eq_client_core::{
-    BookActionStatus, ClientCommand, SpellBook, SpellUpdate, WorldEvent, WorldUpdate,
+    BookActionStatus, ClientCommand, Death, SpellBook, SpellUpdate, WorldEvent, WorldUpdate,
 };
-use eq_client_core::{SpellbookCommand, stamp::Stamped};
+use eq_client_core::{SpellbookCommand, stamp::Stamped, world::Link};
 use std::{
     path::PathBuf,
     sync::{
@@ -486,20 +486,17 @@ fn exact_world_names_keep_their_own_deferred_writes() {
 fn confirming_gems_in_a_reset_batch_keep_the_old_count_and_the_right_panel() {
     use crate::online::{Updates, receive};
     use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-    use eq_client_core::world::Link;
 
     for (reset, reason, retains_panel) in [
         (
-            vec![WorldUpdate::Game(WorldEvent::Death(
-                eq_client_core::Death {
-                    spawn_id: 7,
-                    killer_id: 9,
-                    corpse_id: 8,
-                    bind_zone_id: 9,
-                    killing_blow: None,
-                    corpse_name: None,
-                },
-            ))],
+            vec![WorldUpdate::Game(WorldEvent::Death(Death {
+                spawn_id: 7,
+                killer_id: 9,
+                corpse_id: 8,
+                bind_zone_id: 9,
+                killing_blow: None,
+                corpse_name: None,
+            }))],
             "The character died.",
             true,
         ),
