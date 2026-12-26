@@ -146,6 +146,7 @@ pub(crate) fn install(app: &mut App) {
     let programs = Programs::default();
     app.insert_resource(programs.clone());
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        arrival::install(render_app);
         render_app
             .insert_resource(programs)
             .init_resource::<Picture>()
