@@ -77,3 +77,25 @@ height by at most one unit. This proves neither visibility along the whole path
 nor safe footing. Revalidate the actor, world and route at dispatch. The proposal
 is one `approach` with distance 10 and duration 300 ms. It does not retry or
 declare arrival. If the host cannot check the route, omit approval.
+
+## Watch a character and take control
+
+Start a private graphical test client as described in [the bridge guide](README.md).
+Enter the world yourself. With that character ready and the private inbox idle, run
+
+```text
+ma-agent --control <directory> --personality scout --seed 7
+```
+
+Use `scout`, `companion` or `homebody`. Without `--personality` the process serves
+MCP as usual. The watcher prints changes of intent and makes its own decisions
+about turns and waits. It stays in place. It does not select a destination, attack,
+chat, invite players, log in or take over another run. The library's optional
+one-step approach stays disabled here. Watch the game window to see the turns.
+
+Press a key, click or scroll in MA to take control. Already submitted actions
+can still finish. A press between two decisions also ends the watch. Release
+the control and explicitly run the command again to hand the character back.
+The watcher stops at a change of world, a lost connection, an uncertain outcome
+or an old client that cannot report manual input. Inspect the character and any
+outstanding action before restarting. Use a fresh private inbox per client.
