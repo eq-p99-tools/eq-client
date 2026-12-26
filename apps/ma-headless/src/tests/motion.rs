@@ -598,3 +598,69 @@ fn a_move_keeps_its_run_when_speech_is_requested() {
     assert_eq!(status["session"]["capabilities"], json!([]));
     assert!(rig.sent.try_recv().is_err());
 }
+
+fn facing(heading: u16) -> Rig {
+    let (mut rig, receipt) = equipped();
+    grant(&mut rig);
+    report(&mut rig, WorldEvent::SpeedInputsAccepted(receipt));
+    let status = rig.poll();
+    assert!(
+        status["session"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("face"))
+    );
+    let mut request = camp(&status, 1);
+    request["action"] = json!({"kind":"face","heading":heading});
+    let accepted = rig.request(&request);
+    assert_eq!(
+        accepted["last_request"]["outcome"], "accepted",
+        "{accepted}"
+    );
+    assert_eq!(accepted["run"]["phase"], "running");
+    assert_eq!(accepted["session"]["capabilities"], json!([]));
+    rig
+}
+
+#[test]
+fn face_uses_only_real_turns_and_requires_the_requested_heading() {
+    for heading in [0, 1, 128, 256, 390, 511] {
+        let mut rig = facing(heading);
+        let mut turns = 0;
+        for _ in 0..145 {
+            tick(&mut rig);
+            if let Some((created, position)) = proposal(&rig) {
+                if turns == 0 {
+                    assert_eq!(rig.poll()["agent"]["player"]["heading"], 0.);
+                }
+                assert_eq!((position.x, position.y), (0., 0.));
+                turns += 1;
+                report(
+                    &mut rig,
+                    answer(MotionAnswer::Sent {
+                        created,
+                        position,
+                        refused: None,
+                    }),
+                );
+            }
+            let status = rig.poll();
+            if status["run"]["phase"] != "running" {
+                assert_eq!(status["run"]["phase"], "completed", "{heading}: {status}");
+                assert_eq!(turns == 0, heading == 0);
+                assert_eq!(
+                    status["run"]["evidence"],
+                    if heading == 0 {
+                        "observed_heading"
+                    } else {
+                        "local_worker_motion"
+                    }
+                );
+                let at = status["agent"]["player"]["heading"].as_f64().unwrap();
+                assert!(((at - f64::from(heading) + 256.).rem_euclid(512.) - 256.).abs() <= 0.5);
+                break;
+            }
+        }
+        assert_eq!(rig.poll()["run"]["phase"], "completed");
+    }
+}
