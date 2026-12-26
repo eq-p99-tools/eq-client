@@ -291,16 +291,21 @@ fn line_offer(zone: &str) -> WorldEvent {
 }
 
 fn refused_at_the_line(source: &str, split: bool) {
-    check_refused(at_the_zone_line(source), split);
+    assert_refused(&mut at_the_zone_line(source), split);
 }
 
-fn check_refused(mut app: App, split: bool) {
+fn assert_refused(app: &mut App, split: bool) {
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [line_offer("gfaydark")],
     );
+    // The worker reports Zoning after the offer, even for a denied request.
+    testing::apply(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        &eq_client_core::WorldUpdate::Connection(eq_client_core::world::Link::Zoning),
+    );
     if split {
-        run_frame(&mut app);
+        run_frame(app);
     }
     let mut online = app.world_mut().resource_mut::<OnlineState>();
     assert!(online.world().pending_transfer().is_some());
@@ -309,7 +314,11 @@ fn check_refused(mut app: App, split: bool) {
     testing::news(&mut online, [refuse_transfer(1)]);
     assert!(online.world().pending_transfer().is_none());
     assert!(online.world().connected());
-    run_frame(&mut app);
+    testing::apply(
+        &mut online,
+        &eq_client_core::WorldUpdate::Connection(eq_client_core::world::Link::Connected),
+    );
+    run_frame(app);
     let status = app
         .world()
         .get_resource::<Script>()
@@ -340,12 +349,12 @@ fn waiting_for_a_named_zone() -> App {
 
 #[test]
 fn waiting_for_a_named_zone_reports_a_refusal_in_the_same_frame_as_the_offer() {
-    check_refused(waiting_for_a_named_zone(), false);
+    assert_refused(&mut waiting_for_a_named_zone(), false);
 }
 
 #[test]
 fn waiting_for_a_named_zone_reports_a_refusal_after_the_offer() {
-    check_refused(waiting_for_a_named_zone(), true);
+    assert_refused(&mut waiting_for_a_named_zone(), true);
 }
 
 #[test]
@@ -378,6 +387,151 @@ fn an_old_refusal_or_one_for_another_line_does_not_stop_a_new_crossing() {
     );
     run_frame(&mut app);
     assert!(crossing(&app).is_some());
+    assert_eq!(
+        app.world().resource::<Script>().status().phase(),
+        Phase::Running
+    );
+}
+
+const WALK_LINE: &str = "cross_zone(\"gfaydark\", 3, 2, 600000)\n";
+
+fn refused_walk(split: bool) -> App {
+    let mut app = at_the_zone_line(WALK_LINE);
+    assert_refused(&mut app, split);
+    app
+}
+
+fn retry(app: &mut App, source: &str) {
+    let program = Program::parse(source, std::path::Path::new(".")).unwrap();
+    app.insert_resource(Script::from_program(program).offline_preview(true));
+    until(app, |app| {
+        let Some(script) = app.world().get_resource::<Script>() else {
+            // A stopped script leaves its final RunStatus for the observer.
+            return true;
+        };
+        script.status().phase() == Phase::Failed
+            || script
+                .crossing
+                .as_ref()
+                .is_some_and(|crossing| crossing.waiting)
+            || script.exit_since.is_some()
+    });
+    run_frame(app);
+}
+
+fn expect_line_answer(source: &str) {
+    let mut app = refused_walk(true);
+    // A position update inside the same line is still the same visit.
+    stand_at(&mut app, 9.0, 0.0);
+    check_line_answer(app, source);
+}
+
+fn check_line_answer(mut app: App, source: &str) {
+    retry(&mut app, source);
+    let status = app
+        .world()
+        .get_resource::<Script>()
+        .map_or_else(|| app.world().resource::<RunStatus>(), Script::status);
+    let events = status.events();
+    assert_eq!(status.phase(), Phase::Failed, "{events:?}");
+    let last = &events.back().unwrap().message;
+    assert!(
+        last.contains("server refused") && last.contains("unavailable expansion"),
+        "{last}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.message.contains("Looking for another way"))
+    );
+}
+
+#[test]
+fn retrying_the_walk_without_leaving_the_line_explains_the_refusal() {
+    expect_line_answer(WALK_LINE);
+}
+
+#[test]
+fn retrying_the_trip_without_leaving_the_line_explains_the_refusal() {
+    expect_line_answer("travel_to(\"butcher\", 600000)\n");
+}
+
+fn setback_at_refusal(source: &str) {
+    let mut app = at_the_zone_line(WALK_LINE);
+    stand_at(&mut app, 11.5, 0.0);
+    assert_refused(&mut app, false);
+    // A small server setback can still leave the player on the same line.
+    let position = eq_client_core::world_position([9.27, 3.75, 0.0], 256.0);
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::news(
+        &mut online,
+        [WorldEvent::SameZoneRelocated(
+            eq_client_core::SameZoneRelocation {
+                session_id: 1,
+                spawn_id: 7,
+                position,
+            },
+        )],
+    );
+    assert_eq!(online.world().player().unwrap().position, position);
+    stand_at(&mut app, 9.27, 0.0);
+    check_line_answer(app, source);
+}
+
+#[test]
+fn a_small_setback_inside_the_refused_line_still_explains_the_walk() {
+    setback_at_refusal(WALK_LINE);
+}
+
+#[test]
+fn a_small_setback_inside_the_refused_line_still_explains_the_trip() {
+    setback_at_refusal("travel_to(\"butcher\", 600000)\n");
+}
+
+#[test]
+fn a_wait_or_a_new_visit_does_not_reuse_a_refusal() {
+    let mut app = refused_walk(false);
+    retry(&mut app, "cross_zone(\"gfaydark\", 60000)\n");
+    assert_eq!(
+        app.world().resource::<Script>().status().phase(),
+        Phase::Running
+    );
+    // Both placements arrive between script frames.
+    stand_at(&mut app, 0.0, 0.0);
+    stand_at(&mut app, 10.0, 0.0);
+    assert!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .refused_crossing()
+            .is_some()
+    );
+    retry(&mut app, WALK_LINE);
+    assert_eq!(
+        app.world().resource::<Script>().status().phase(),
+        Phase::Running
+    );
+}
+
+#[test]
+fn a_trip_at_another_line_to_the_same_zone_needs_its_own_answer() {
+    let mut app = at_the_zone_line(WALK_LINE);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::LineZones {
+                pads: eq_network_game::zoning::PadLines::default(),
+                zones: BTreeMap::from([(3, number("gfaydark")), (4, number("gfaydark"))]),
+            },
+        })],
+    );
+    assert_refused(&mut app, false);
+    // The slab fixture can display one authored reference at a time.
+    app.world_mut().resource_mut::<OnlineState>().regions =
+        ZoneRegions::test_zone_line_slab(8.0, 12.0, ZoneLine::Reference(4));
+    stand_at(&mut app, 11.0, 0.0);
+    retry(&mut app, "travel_to(\"butcher\", 600000)\n");
     assert_eq!(
         app.world().resource::<Script>().status().phase(),
         Phase::Running

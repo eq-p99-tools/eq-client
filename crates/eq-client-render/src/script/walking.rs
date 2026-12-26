@@ -653,7 +653,7 @@ fn same_floor(
         .ok_or(NO_FLOOR)
 }
 
-fn matches_exit(
+pub(super) fn matches_exit(
     wanted: PlaceDestination,
     line: ZoneLine,
     zones: &std::collections::BTreeMap<u32, u16>,
