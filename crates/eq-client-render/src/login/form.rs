@@ -244,7 +244,7 @@ fn edit_until_enter(
             Field::Password => &mut *front.password,
             Field::None => continue,
         };
-        if crate::keys::modifiers::chorded(held) {
+        if crate::keys::modifiers::chorded(held, key) {
             // Clipboard entry is a client convenience (labelled departure `login-paste`).
             let [ctrl, _, alt, command] = held;
             if !key.repeat

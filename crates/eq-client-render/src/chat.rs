@@ -1381,13 +1381,10 @@ fn compose(
         if !event.state.is_pressed() {
             continue;
         }
-        let chorded = crate::keys::modifiers::chorded(held);
+        let types = crate::keys::modifiers::prints(event);
+        let chorded = crate::keys::modifiers::shortcut(held, types);
         // A press the Titanium chat edit passes on to the key map stays the
         // game's, and the line does nothing with it.
-        let types = event
-            .text
-            .as_ref()
-            .is_some_and(|text| text.chars().any(|character| !character.is_control()));
         if typing.composing
             && crate::keys::passes_while_typing(event.key_code, held[0], held[2], types)
         {

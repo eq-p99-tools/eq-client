@@ -6,16 +6,31 @@ use bevy::{
 
 pub(crate) const MODIFIERS: [Key; 4] = [Key::Control, Key::Shift, Key::Alt, Key::Super];
 
-/// Whether a key event is a shortcut in a text field. On macOS, Option
-/// selects characters such as `@` and Control and Command are shortcuts.
-/// Elsewhere Control with Alt can type a character through `AltGr`.
-#[must_use]
-pub(crate) const fn chorded(held: [bool; 4]) -> bool {
-    chorded_on(held, cfg!(target_os = "macos"))
+/// Does this press carry a printable character from the keyboard layout?
+pub(crate) fn prints(event: &KeyboardInput) -> bool {
+    event
+        .text
+        .as_ref()
+        .is_some_and(|text| text.chars().any(|c| !c.is_control()))
 }
 
-const fn chorded_on([ctrl, _, alt, command]: [bool; 4], macos: bool) -> bool {
-    command || if macos { ctrl } else { ctrl != alt }
+/// Option can type a character on a Mac, but Option+Enter is still
+/// the full screen shortcut. Elsewhere Control with Alt is `AltGr`.
+pub(crate) fn chorded(held: [bool; 4], event: &KeyboardInput) -> bool {
+    shortcut(held, prints(event))
+}
+
+pub(crate) const fn shortcut(held: [bool; 4], printable: bool) -> bool {
+    chorded_on(held, cfg!(target_os = "macos"), printable)
+}
+
+const fn chorded_on([ctrl, _, alt, command]: [bool; 4], macos: bool, printable: bool) -> bool {
+    command
+        || if macos {
+            ctrl || (alt && !printable)
+        } else {
+            ctrl != alt
+        }
 }
 
 /// Infer the modifier state before this batch from its final state, then
@@ -48,16 +63,30 @@ pub(crate) fn snapshots<T: std::borrow::Borrow<KeyboardInput>>(
 #[cfg(test)]
 mod chord_tests {
     fn chorded(held: [bool; 4]) -> bool {
-        super::chorded_on(held, false)
+        super::chorded_on(held, false, true)
     }
 
     #[test]
     fn option_types_on_mac_unless_control_or_command_is_held() {
         for shift in [false, true] {
-            assert!(!super::chorded_on([false, shift, true, false], true));
-            assert!(super::chorded_on([true, shift, true, false], true));
-            assert!(super::chorded_on([false, shift, true, true], true));
-            assert!(super::chorded_on([true, shift, false, false], true));
+            assert!(!super::chorded_on([false, shift, true, false], true, true));
+            assert!(super::chorded_on([true, shift, true, false], true, true));
+            assert!(super::chorded_on([false, shift, true, true], true, true));
+            assert!(super::chorded_on([true, shift, false, false], true, true));
+        }
+    }
+
+    #[test]
+    fn alt_enter_escape_and_arrows_remain_shortcuts_on_both_layouts() {
+        for macos in [false, true] {
+            for shift in [false, true] {
+                assert!(super::chorded_on([false, shift, true, false], macos, false));
+                assert!(!super::chorded_on(
+                    [false, shift, false, false],
+                    macos,
+                    false
+                ));
+            }
         }
     }
 

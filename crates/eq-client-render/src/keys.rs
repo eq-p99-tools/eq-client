@@ -1129,7 +1129,7 @@ pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bo
     );
     if alt {
         // Let the same layout modifier type here as in the other fields.
-        !types || modifiers::chorded([ctrl, false, alt, false])
+        !types || modifiers::shortcut([ctrl, false, alt, false], types)
     } else if ctrl {
         !edit_key && key != KeyCode::KeyV
     } else {
@@ -1484,12 +1484,9 @@ impl Keys<'_> {
             for chord in self.map.bound(act) {
                 let plain_text = !chord.ctrl
                     && !chord.alt
-                    && events.iter().any(|event| {
-                        event.key_code == chord.key
-                            && event.text.as_ref().is_some_and(|text| {
-                                text.chars().any(|character| !character.is_control())
-                            })
-                    });
+                    && events
+                        .iter()
+                        .any(|event| event.key_code == chord.key && modifiers::prints(event));
                 if (!self.has_keyboard() && plain_text) || !self.presses.matches(chord, &self.input)
                 {
                     continue;
