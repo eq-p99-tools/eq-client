@@ -414,10 +414,11 @@ pub(crate) fn login_screen(
     // The still lake belongs to both screens. Keep the same image handles
     // when the form gives way to the world list and on Escape back to login.
     let list = front.screen(&online) == Showing::Servers;
-    let keep_lake = scene.lake() || (list && (scene.opening() || scene.fading()));
+    let painting = scene.opening() || scene.fading();
+    let keep_lake = scene.lake() || (list && painting && scene.held());
     let place = if keep_lake && up(&front, &online) {
         Some(OpeningCover::Lake)
-    } else if login && (scene.opening() || scene.fading()) {
+    } else if (login || list) && painting {
         // Form input and status can change under the painting. Only the
         // scene decides when to lift it and reveal the current form.
         Some(OpeningCover::Centre)
