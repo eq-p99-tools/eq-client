@@ -89,6 +89,10 @@ the controls sit on a plain background. Scripts and screenshots that do not
 request the live scene keep the chosen skin's original picture, even when it is
 blank.
 
+In the live scene, the creature walks and your character runs to catch up.
+They keep moving between blows. Larger creatures have the same room to roam
+as smaller ones and can pass partly beyond the edge of the picture.
+
 While the live scene plays behind the login screen, the skin's login controls stand
 at the window's right, where the scene darkens gently, with no frame round them. The
 client cuts the logo over them out of the installed skin's login picture as it runs;

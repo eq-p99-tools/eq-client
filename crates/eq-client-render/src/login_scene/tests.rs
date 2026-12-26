@@ -1333,7 +1333,7 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
                     across,
                 };
                 let (mut came, mut all, mut ran_out) = (0, 0, false);
-                for seed in 0..4 {
+                for seed in [0, 1, 2, 3, 37, 103] {
                     let Some(mut chase) = Chase::new(&ground, spot, seed, size, clear) else {
                         continue;
                     };
