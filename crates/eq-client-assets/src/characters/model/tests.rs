@@ -762,6 +762,67 @@ fn pack_rig(tag: &str, shift: i16, method: u32) -> Vec<u8> {
     crate::test_world::archive(&[("global_chr.wld", rig_world(tag, shift, method))])
 }
 
+fn character_archive(stem: &str, tag: &str) -> Vec<u8> {
+    crate::test_world::archive(&[(&format!("{stem}.wld"), rig_world(tag, 0, 0x8000_0001))])
+}
+
+#[test]
+fn the_two_froglok_models_have_a_global_archive_of_their_own() {
+    use crate::characters::{
+        CharacterArchives, load_global_character, load_installed_character,
+        load_installed_character_with_graphics,
+    };
+    let stem = "globalpcfroglok_chr";
+    for tag in ["FRM", "FRF"] {
+        let root = crate::graphics_packs::tests::Installation::new();
+        let path = root.0.join(format!("{stem}.s3d"));
+        std::fs::write(
+            root.0.join("global7_chr.s3d"),
+            character_archive("global7_chr", "HUM"),
+        )
+        .unwrap();
+        let packed = character_archive(stem, tag);
+        std::fs::write(&path, &packed).unwrap();
+        let parsed = CharacterArchives::default();
+        let asset = load_installed_character(&root.0, "qeynos", tag, &parsed).unwrap();
+        assert_eq!(asset.source(), path);
+        assert_eq!(asset.name, tag);
+        let select = load_global_character(&root.0, &tag.to_lowercase(), &parsed).unwrap();
+        assert_eq!(select.source(), path);
+        root.put("look/globalpcfroglok_chr.s3d", &packed);
+        let skin = load_installed_character_with_graphics(
+            &root.0,
+            Some("qeynos"),
+            tag,
+            &parsed,
+            &["look".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            skin.source(),
+            root.0.join("graphics/packs/look/globalpcfroglok_chr.s3d")
+        );
+        assert!(!skin.pack_only());
+    }
+}
+
+#[test]
+fn the_froglok_archive_neither_overrides_a_zone_nor_supplies_other_races() {
+    use crate::characters::{CharacterArchives, load_global_character, load_installed_character};
+    let root = crate::graphics_packs::tests::Installation::new();
+    let parsed = CharacterArchives::default();
+    let stem = "globalpcfroglok_chr";
+    let path = root.0.join(format!("{stem}.s3d"));
+    assert!(load_global_character(&root.0, "FRM", &parsed).is_err());
+    std::fs::write(&path, character_archive(stem, "FRM")).unwrap();
+    let zone = root.0.join("qeynos_chr.s3d");
+    std::fs::write(&zone, character_archive("qeynos_chr", "FRM")).unwrap();
+    let asset = load_installed_character(&root.0, "qeynos", "FRM", &parsed).unwrap();
+    assert_eq!(asset.source(), zone);
+    std::fs::write(&path, character_archive(stem, "HUM")).unwrap();
+    assert!(load_global_character(&root.0, "HUM", &CharacterArchives::default()).is_err());
+}
+
 #[test]
 fn damaged_character_worlds_never_expose_invalid_draws() {
     let root = crate::graphics_packs::tests::Installation::new();
