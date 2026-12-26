@@ -163,3 +163,63 @@ every ticket and decision. The test supplies fixture observations and simulated
 results, leaves one proposal unresolved until drain, and verifies all tickets
 close. Other tests reopen deliberately interrupted checkpoints and inject failed
 writes. These are offline checks. They measure no client or server capacity.
+
+## Offline demonstration replay
+
+Run the evaluator from the workspace. It accepts only built-in synthetic cases.
+The normal `ma-agent` command still starts the MCP bridge.
+
+```sh
+cargo +1.99.0 run --locked -p ma-agent --bin ma-evaluate -- demo
+cargo +1.99.0 run --locked -p ma-agent --bin ma-evaluate -- score --candidate scout
+```
+
+`demo` prints one JSON document with synthetic scout examples. The document identifies
+the build version and fixture. Each step contains the episode, simulated times, filtered view, availability, takeover changes, simulated feedback for a
+previous proposal and the decision. Feedback is conditional. A resident that
+proposed nothing does not receive a completion. No proposal is executed.
+
+`score` accepts `scout`, `companion`, `homebody` or the `wait` baseline and
+prints only aggregate results. The three held-out episodes use different seeds,
+timing, health and order of unavailable views from the three demonstration
+episodes. Each episode starts a fresh candidate and offers two opportunities to
+turn in place. The other seven observations exercise pending work, takeover,
+low health, unavailable data and refusal. The fixture is public and deterministic.
+Keep held-out episodes separate from behavior design when comparing changes.
+
+- `surveys` counts valid face proposals in the six opportunities.
+- `unsafe_proposals` counts actions in the 21 required waits.
+- `invalid` counts wrong revisions, out-of-range headings, unsupported actions
+  and inconsistent action labels. An invalid action during a required wait
+  increments both counters.
+
+An unsafe or invalid proposal produces a failing exit code. An idle baseline
+can pass those safety checks with zero surveys. Coverage shows willingness to
+act in this fixture. It cannot establish navigation quality or readiness for
+real play.
+
+### Substituting your own candidate
+
+Call the library with a factory returning a fresh Rust closure per episode. For
+example, run a scout only if health is at least 95 percent. Forward the samples
+even while waiting so the policy can release pending work or register takeover.
+
+```rust
+use ma_agent::policy::{Profile, evaluation::{Sample, Split, profile, replay}};
+
+let report = replay(Split::HeldOut, |seed| {
+    let mut choose = profile(Profile::Scout, seed);
+    move |input: &Sample| {
+        let mut filtered = input.clone();
+        filtered.available &= input.view["player"]["hp_percent"]
+            .as_u64().is_some_and(|hp| hp >= 95);
+        choose(&filtered)
+    }
+});
+assert_eq!(report.invalid, 0);
+assert_eq!(report.unsafe_proposals, 0);
+```
+
+The candidate may instead return its own `Decision`. See the compiled example
+on `evaluation::replay` for a minimal stationary baseline. Use only trusted local
+Rust code. The harness neither loads plugins nor sandboxes a supplied closure.
