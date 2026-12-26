@@ -1,5 +1,6 @@
 //! The SDK feeds the same admission, player and camp reducer as the graphical host.
 mod target;
+mod zone;
 use crate::observe;
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
@@ -32,6 +33,7 @@ struct Published {
 
 pub(crate) struct Host {
     world: ClientWorld,
+    zone: zone::Zone,
     commands: SyncSender<ClientCommand>,
     wake: Wake,
     phase: &'static str,
@@ -62,6 +64,7 @@ impl Host {
             .unwrap_or_default();
         Self {
             world: ClientWorld::default(),
+            zone: zone::Zone::Disabled,
             commands,
             wake,
             phase: "login",
@@ -110,6 +113,7 @@ impl Host {
             self.run["message"] = json!(result.err());
         }
         self.seen.clear();
+        self.zone = zone::Zone::Disabled;
         self.terminal = Some(result);
         self.phase("disconnected");
     }
@@ -197,6 +201,7 @@ impl Host {
         {
             self.admission = Some(scope.admission_id);
             self.until = now + self.duration;
+            self.zone.start(scope, &self.world);
             self.phase("world");
         }
     }
@@ -205,6 +210,7 @@ impl Host {
         if self.terminal.is_some() {
             return self.terminal;
         }
+        self.zone.poll(&self.world);
         self.expire_target(now);
         if let Some(start) = self.camping {
             if now.duration_since(start) >= Duration::from_secs(60) {
@@ -399,7 +405,7 @@ impl Host {
             "world":scope.as_ref().map(scope_json),"agent":snapshot,
             "session":{"version":1, "host":"headless", "phase":self.phase,
                 "connection_revision":self.connection, "selection":null, "camp":camp,
-                "capabilities":capabilities},
+                "zone":self.zone.status(&self.world), "capabilities":capabilities},
         })
         .to_string()
         .into_bytes()

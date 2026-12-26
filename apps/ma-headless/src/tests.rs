@@ -19,6 +19,7 @@ fn opt_in_needs_explicit_local_scope_and_an_operator_selected_character() {
     assert!(Args::try_parse_from(["test", "--script-control", "missing"]).is_err());
     let args =
         Args::try_parse_from(["test", "--local-test", "--script-control", "private"]).unwrap();
+    assert!(args.eq_dir.is_none());
     for missing in [
         "EQ_AGENT_CONTROL",
         "EQ_PROTOCOL",
@@ -55,7 +56,7 @@ fn opt_in_needs_explicit_local_scope_and_an_operator_selected_character() {
     );
 }
 
-fn entered(id: u64) -> ClientEvent {
+pub(crate) fn entered(id: u64) -> ClientEvent {
     ClientEvent::World(WorldEvent::Entered {
         capabilities: vec![
             eq_client_core::Capability::Camping,
@@ -479,5 +480,26 @@ fn read_only_pack_status_waits_for_received_contents_and_hides_stale_slots() {
     let stale = rig.poll();
     assert_eq!(stale["agent"]["inventory"]["stale"], true);
     assert!(stale["agent"]["inventory"]["contents"].is_null());
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn zone_load_is_explicit_and_does_not_survive_the_connection() {
+    let mut bare = Rig::new();
+    assert_eq!(bare.ready()["session"]["zone"]["state"], "disabled");
+    let mut rig = Rig::new();
+    rig.host.enable_zone(rig.root.path().to_owned());
+    assert_eq!(rig.poll()["session"]["zone"]["state"], "waiting");
+    rig.host.receive(entered(7), rig.now);
+    assert_eq!(rig.poll()["session"]["zone"]["state"], "waiting");
+    rig.host
+        .receive(ClientEvent::Progress(ConnectionStage::Ready), rig.now);
+    assert_eq!(rig.poll()["session"]["zone"]["state"], "loading");
+    rig.host.receive(entered(8), rig.now);
+    rig.host.close(&rig.files).unwrap();
+    let last = rig.read();
+    assert_eq!(last["session"]["phase"], "disconnected");
+    assert_eq!(last["session"]["zone"]["state"], "disabled");
+    assert_eq!(last["session"]["capabilities"], json!([]));
     assert!(rig.sent.try_recv().is_err());
 }

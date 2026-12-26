@@ -3980,10 +3980,13 @@ version = "0.2.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
+ "eq-client-assets",
  "eq-client-core",
+ "eq-client-movement",
  "eq-client-script",
  "eq-network",
  "eq-network-game",
+ "glam",
  "nix",
  "serde_json",
  "tempfile",

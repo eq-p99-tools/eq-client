@@ -13,6 +13,9 @@ pub(crate) struct Args {
     /// New private directory for the same local exchange used by ma-agent.
     #[arg(long)]
     pub script_control: PathBuf,
+    /// Prepare static collision from an operator-selected installation.
+    #[arg(long)]
+    pub eq_dir: Option<PathBuf>,
     /// Time before requesting normal camp once, measured from world admission.
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub seconds: u64,
