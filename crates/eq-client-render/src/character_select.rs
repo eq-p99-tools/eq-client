@@ -256,13 +256,14 @@ pub(super) fn present(
     let fallback_confirmation = !skinned.has(WindowId::Confirmation);
     let skinned = skinned.has(WindowId::CharacterSelect);
     let showing = preview.showing();
+    let preparing = preview.preparing();
     let mode = options
         .options
         .presentation
         .selected(eq_client_core::options::DisplayChoice::LoadingScreen);
     let revision = screen.revision();
     let signature = format!(
-        "{visible}:{skinned}:{fallback_confirmation}:{showing}:{status}:{mode}:{revision}:{:?}",
+        "{visible}:{skinned}:{fallback_confirmation}:{showing}:{preparing}:{status}:{mode}:{revision}:{:?}",
         online.selection.as_ref().map(|s| (
             s.id,
             s.selected,
@@ -310,7 +311,7 @@ pub(super) fn present(
             &mut commands,
             online.selection.as_ref(),
             (status, line.as_deref()),
-            (skinned, showing),
+            (skinned, &preview),
         );
     }
 }
@@ -433,6 +434,27 @@ fn character_line(
     )
 }
 
+// Paint the existing cover itself. The list stays usable and there is
+// no image to load while the scene behind it is still being prepared.
+fn cover_preview(
+    root: &mut bevy::ecs::system::EntityCommands,
+    preview: &crate::select_preview::Preview,
+) {
+    if preview.showing() {
+        return;
+    }
+    root.insert(Button);
+    if preview.preparing() {
+        root.insert(BackgroundGradient::from(LinearGradient::to_bottom(vec![
+            theme::INSET.into(),
+            theme::BUTTON_ON.into(),
+            theme::EDGE_HELD.into(),
+            theme::BUTTON.into(),
+            theme::COVER.into(),
+        ])));
+    }
+}
+
 /// Covers the scene behind the screen until a character has completed zone
 /// admission: under the skin's list, with the list's guidance at its foot,
 /// or with the client's own panel on it. While the highlighted character
@@ -443,8 +465,9 @@ fn spawn(
     commands: &mut Commands,
     selection: Option<&Selection>,
     (status, line): (&str, Option<&str>),
-    (skinned, showing): (bool, bool),
+    (skinned, preview): (bool, &crate::select_preview::Preview),
 ) {
+    let showing = preview.showing();
     let backdrop = BackgroundColor(if showing { Color::NONE } else { theme::COVER });
     if skinned {
         let mut root = commands.spawn((
@@ -464,9 +487,7 @@ fn spawn(
             },
             backdrop,
         ));
-        if !showing {
-            root.insert(Button);
-        }
+        cover_preview(&mut root, preview);
         root.with_children(|root| {
             if let Some(line) = line {
                 theme::label(root, line, Size::Label);
@@ -493,9 +514,7 @@ fn spawn(
         },
         backdrop,
     ));
-    if !showing {
-        root.insert(Button);
-    }
+    cover_preview(&mut root, preview);
     root.with_children(|root| {
         root.spawn((
             Node {
