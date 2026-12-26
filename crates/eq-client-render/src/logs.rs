@@ -134,39 +134,53 @@ pub(crate) fn write(
     plain.append(directory, name.into(), &text);
 }
 
+/// A single unopened batch per log, never a live handle. On Windows,
+/// readers waiting for change notifications need the writer to close.
 #[derive(Default)]
 struct Output {
-    file: Option<(std::path::PathBuf, std::fs::File)>,
+    pending: Option<(std::path::PathBuf, String)>,
 }
 
 impl Output {
+    const RETRY_BYTES: usize = 64 * 1024;
+
     fn append(&mut self, directory: &std::path::Path, name: std::path::PathBuf, text: &str) {
         if text.is_empty() {
             return;
         }
         let folder = directory.join("Logs");
         let path = folder.join(name);
-        if self.file.as_ref().is_none_or(|(open, _)| *open != path) {
-            let opened = std::fs::create_dir_all(&folder).and_then(|()| {
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&path)
-            });
-            match opened {
-                Ok(file) => self.file = Some((path, file)),
-                Err(error) => {
-                    warn!("Could not open the chat log {}: {error}", path.display());
-                    self.file = None;
-                    return;
+        let previous = self.pending.take();
+        let opened = std::fs::create_dir_all(&folder).and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+        });
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(error) => {
+                warn!("Could not open the chat log {}: {error}", path.display());
+                if text.len() <= Self::RETRY_BYTES {
+                    self.pending = Some((path, text.to_owned()));
+                } else {
+                    warn!("Chat log batch too large to retry");
                 }
+                return;
             }
-        }
-        if let Some((name, file)) = self.file.as_mut()
-            && let Err(error) = file.write_all(text.as_bytes())
-        {
-            warn!("Could not write the chat log {}: {error}", name.display());
-            self.file = None;
+        };
+        // Only retry an open failure. A failed write may have written a
+        // prefix, so replaying it could duplicate lines.
+        let write = |file: &mut std::fs::File| {
+            if let Some((old, batch)) = previous
+                && old == path
+            {
+                file.write_all(batch.as_bytes())?;
+            }
+            file.write_all(text.as_bytes())
+        };
+        if let Err(error) = write(&mut file) {
+            warn!("Could not write the chat log {}: {error}", path.display());
         }
     }
 }
@@ -657,6 +671,33 @@ mod tests {
             std::fs::read_to_string(file).unwrap(),
             "waiting\nnext\nlast\n"
         );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_long_lock_keeps_only_one_small_batch_and_never_splits_a_line() {
+        let directory = scratch();
+        let path = directory.join("Logs").join("chat.txt");
+        let mut output = Output::default();
+        let mut send = |text: &str| output.append(&directory, "chat.txt".into(), text);
+        let limit = format!("{}\n", "a".repeat(Output::RETRY_BYTES - 1));
+        std::fs::create_dir_all(&path).unwrap();
+        send("old\n");
+        send(&limit);
+        send("");
+        std::fs::remove_dir(&path).unwrap();
+        send("new\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{limit}new\n")
+        );
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        send(&format!("x{limit}"));
+        std::fs::remove_dir(&path).unwrap();
+        send("back\n");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "back\n");
         std::fs::remove_dir_all(directory).unwrap();
     }
 
