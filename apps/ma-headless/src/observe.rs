@@ -9,7 +9,11 @@ fn position(p: WorldPosition) -> Value {
     json!({"x":p.x, "y":p.y, "z":p.z})
 }
 
-pub(crate) fn snapshot(world: &ClientWorld, connection: u64) -> Value {
+pub(crate) fn snapshot(
+    world: &ClientWorld,
+    connection: u64,
+    actors: &mut Vec<(u16, u64)>,
+) -> Value {
     let Some(player) = world.player() else {
         return Value::Null;
     };
@@ -42,6 +46,7 @@ pub(crate) fn snapshot(world: &ClientWorld, connection: u64) -> Value {
                 SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse => "corpse",
                 SpawnKind::Unknown(_) => return None,
             };
+            actors.push((id, actor.revision));
             Some(
                 json!({"spawn_id":id, "revision":actor.revision, "name":name,
             "kind":kind,"position":position(to),"distance":distance}),

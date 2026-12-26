@@ -1,4 +1,5 @@
 //! The SDK feeds the same admission, player and camp reducer as the graphical host.
+mod target;
 use crate::observe;
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
@@ -23,6 +24,12 @@ use std::{
 
 type Outcome = Result<(), &'static str>;
 
+struct Published {
+    revision: u64,
+    at: Instant,
+    actors: Vec<(u16, u64)>,
+}
+
 pub(crate) struct Host {
     world: ClientWorld,
     commands: SyncSender<ClientCommand>,
@@ -37,7 +44,8 @@ pub(crate) struct Host {
     terminal: Option<Outcome>,
     instance: String,
     revision: u64,
-    seen: VecDeque<(u64, Instant)>,
+    seen: VecDeque<Published>,
+    pending: Option<target::Pending>,
     processed: u64,
     receipt: Value,
     run: Value,
@@ -67,6 +75,7 @@ impl Host {
             instance: format!("headless-{}-{}", std::process::id(), start.as_nanos()),
             revision: 0,
             seen: VecDeque::new(),
+            pending: None,
             processed: 0,
             receipt: Value::Null,
             run: Value::Null,
@@ -152,6 +161,7 @@ impl Host {
 
         let prior = self.scope();
         self.world.apply(&update, now, &NoSpells);
+        self.target_update(&update, now);
         if let Some(done) = self.world.camp_completion() {
             self.completion = Some(done);
             let confirmed = self.camping.is_some()
@@ -195,6 +205,7 @@ impl Host {
         if self.terminal.is_some() {
             return self.terminal;
         }
+        self.expire_target(now);
         if let Some(start) = self.camping {
             if now.duration_since(start) >= Duration::from_secs(60) {
                 self.finish(Err("camp response timed out"));
@@ -259,12 +270,12 @@ impl Host {
         Ok(())
     }
 
-    fn authorize(&self, request: &Envelope, now: Instant) -> Outcome {
+    fn submit(&mut self, request: &Envelope, now: Instant) -> Outcome {
         let Operation::Act(action) = &request.operation else {
             return Err("unsupported_headless_operation");
         };
-        if !action.is_camp() {
-            return Err("unsupported_headless_action");
+        if self.pending.is_some() {
+            return Err("target_pending");
         }
         if self.camping.is_some() {
             return Err("camp_pending");
@@ -273,18 +284,31 @@ impl Host {
         if request.expected_world.as_ref() != Some(&scope) {
             return Err("world_changed");
         }
-        if !self.seen.iter().any(|&(revision, at)| {
-            revision == action.observed_revision()
-                && now
-                    .checked_duration_since(at)
-                    .is_some_and(|d| d <= Duration::from_secs(2))
-        }) {
-            return Err("observation_expired");
-        }
+        let entry = self
+            .seen
+            .iter()
+            .find(|item| {
+                item.revision == action.observed_revision()
+                    && now
+                        .checked_duration_since(item.at)
+                        .is_some_and(|d| d <= Duration::from_secs(2))
+            })
+            .ok_or("observation_expired")?;
         if request.require_empty_cursor == Some(true) || action.requires_empty_cursor() {
             observe::empty_cursor(&self.world)?;
         }
-        Ok(())
+        if action.is_camp() {
+            return self.camp(now);
+        }
+        let actors = entry.actors.clone();
+        self.select(
+            action,
+            &actors,
+            Stamp {
+                session_id: scope.admission_id,
+                created: now,
+            },
+        )
     }
 
     fn handle(&mut self, request: &Envelope, now: Instant) {
@@ -293,7 +317,7 @@ impl Host {
         }
         let id = request.id;
         self.processed = id;
-        self.receipt = match self.authorize(request, now).and_then(|()| self.camp(now)) {
+        self.receipt = match self.submit(request, now) {
             Ok(()) => {
                 self.run = json!({
                     "id": id, "origin": "agent", "phase": "running",
@@ -305,15 +329,18 @@ impl Host {
         }
     }
 
-    fn status(&mut self, closed: bool, now: Instant) -> Vec<u8> {
+    fn status(&mut self, closed: bool, now: Instant, actors: &mut Vec<(u16, u64)>) -> Vec<u8> {
         self.revision += 1;
         let scope = self.scope();
         let snapshot = scope
             .as_ref()
-            .map(|_| observe::snapshot(&self.world, self.connection));
+            .map(|_| observe::snapshot(&self.world, self.connection, actors));
         let mut capabilities = Vec::new();
-        if self.camping.is_none() && self.camp_pair(now).is_ok() {
+        if self.pending.is_none() && self.camping.is_none() && self.camp_pair(now).is_ok() {
             capabilities.push("camp");
+        }
+        if self.offers_target() {
+            capabilities.push("target");
         }
         let camp = self.completion.map(|done| {
             let evidence = match done.outcome {
@@ -343,7 +370,8 @@ impl Host {
     }
 
     pub fn exchange(&mut self, writer: &Writer, now: Instant) -> Outcome {
-        let status = self.status(false, now);
+        let mut actors = Vec::new();
+        let status = self.status(false, now, &mut actors);
         let request = writer
             .exchange(&status)
             .map_err(|_| "control exchange failed")?;
@@ -357,7 +385,11 @@ impl Host {
             while self.seen.len() >= 41 {
                 self.seen.pop_front();
             }
-            self.seen.push_back((self.revision, now));
+            self.seen.push_back(Published {
+                revision: self.revision,
+                at: now,
+                actors,
+            });
         }
         Ok(())
     }
@@ -365,7 +397,7 @@ impl Host {
     pub fn close(&mut self, writer: &Writer) -> Outcome {
         self.finish(self.finished());
         writer
-            .close(&self.status(true, Instant::now()))
+            .close(&self.status(true, Instant::now(), &mut Vec::new()))
             .map_err(|_| "cannot publish final status")
     }
 }

@@ -41,10 +41,10 @@ fn empty_cursor(rig: &mut Rig) {
     game(
         rig,
         WorldEvent::CoinsElsewhere {
-            cursor: Default::default(),
-            bank: Default::default(),
-            given: Default::default(),
-            offered: Default::default(),
+            cursor: eq_client_core::Coins::default(),
+            bank: eq_client_core::Coins::default(),
+            given: eq_client_core::Coins::default(),
+            offered: eq_client_core::Coins::default(),
         },
     );
 }
@@ -165,7 +165,7 @@ fn unknown_cursor_hidden_replaced_and_unobserved_actors_never_submit() {
     let mut hidden = spawn(5);
     hidden.invisible = true;
     game(&mut rig, WorldEvent::Spawns(vec![hidden]));
-    assert!(rig.poll()["agent"]["nearby"].as_array().unwrap().is_empty());
+    assert_eq!(rig.poll()["agent"]["nearby"], json!([]));
     assert!(rig.sent.try_recv().is_err());
 }
 
@@ -209,4 +209,22 @@ fn stale_selection_refusal_and_timeout_cannot_upgrade_to_success() {
         assert!(!result.to_string().contains("not public"));
         assert!(rig.sent.try_recv().is_err());
     }
+}
+
+#[test]
+fn equal_names_require_the_ordinary_name_resolver_to_choose_the_requested_actor() {
+    let mut rig = ready();
+    empty_cursor(&mut rig);
+    game(&mut rig, WorldEvent::Spawns(vec![spawn(4)]));
+    let doc = rig.poll();
+    assert_eq!(doc["session"]["capabilities"], json!(["camp", "target"]));
+    let actors = doc["agent"]["nearby"].as_array().unwrap();
+    let actor = actors.iter().find(|a| a["spawn_id"] == 5).unwrap();
+    let mut request = super::camp(&doc, 1);
+    request["action"] = json!({"kind":"target","spawn_id":5,"revision":actor["revision"]});
+    assert_eq!(
+        rig.request(&request)["last_request"]["code"],
+        "target_name_mismatch"
+    );
+    assert!(rig.sent.try_recv().is_err());
 }
