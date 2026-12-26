@@ -109,11 +109,11 @@ does not identify the server. Never point it at a public game.
 Enter the world yourself on each client. Use a separate fresh private control
 directory for each one and enable the same agent controls as for the single
 watcher above. Run the following from a private local parent directory. The
-coordinator creates pilot itself on the first run.
+coordinator creates `pilot` itself on the first run.
 
-`	ext
+```text
 ma-agent residents --private-registry pilot --resident 1:scout:client-a --resident 2:companion:client-b --seconds 60 --quota 3
-`
+```
 
 Each argument gives a positive numeric ID, profile and directory. A Windows
 drive letter can follow the second colon. Use 1 to 6 clients. Each must have
@@ -132,7 +132,7 @@ Each ID gets one visit per UTC day and 1 to 12 proposals (default 3). A
 refusal or a stop after proposing still costs one. Waiting costs nothing.
 
 A key, click or scroll gives the player that client and latches a pause.
-Create a file named STOP in the registry to block new turns for everyone.
+Create a file named `STOP` in the registry to block new turns for everyone.
 A turn already submitted can complete. Allow time for its receipt and run to
 settle. The command releases the watches and leaves the game clients running.
 Remove the file only when ready for a later run. A missing heartbeat, changed
@@ -140,11 +140,10 @@ world or unavailable client also ends that watch and reports an error.
 
 Use the same registry, IDs, clients, profiles and quota across restarts.
 Identity-to-directory mapping is the operator's responsibility. The registry
-stores no paths. --resume-paused explicitly hands back paused, unoccupied
+stores no paths. `--resume-paused` explicitly hands back paused, unoccupied
 residents. It never restores a spent visit or clears unfinished work. A lost
 receipt or interrupted process leaves a reservation for operator review. See
 the recovery instructions below. There is no automatic retry or reconciliation.
-
 
 ## Population coordinator
 
