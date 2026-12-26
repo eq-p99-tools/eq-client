@@ -141,6 +141,39 @@ fn a_swinging_leg_cannot_tug_the_falling_body_back_and_forth() {
     assert!((previous - (peak - gap)).abs() < 0.001);
 }
 
+#[test]
+fn a_long_fall_makes_room_gradually_before_the_body_would_hit_the_hunter() {
+    let mut fight = Fight::new(CharacterAsset::testing());
+    let fell = std::time::Instant::now();
+    let mut actor = fight.app.world_mut().entity_mut(fight.root);
+    actor.insert((
+        Transform::IDENTITY,
+        Corpse {
+            fell: Some(fell),
+            ..default()
+        },
+    ));
+    actor.get_mut::<Acting>().unwrap().fall_limit = Some(Vec3::NEG_Z * 2.5);
+    // This half-second clip goes from one to four units behind the root.
+    // Halfway through, the body has only just reached the limit. The
+    // staged shift should already have made half of the needed room.
+    for frame in 0..=5 {
+        let now = fell + Duration::from_millis(frame * 50);
+        fight
+            .app
+            .insert_resource(eq_client_state::real_clock::TestNow(now));
+        fight.frames(1, false);
+    }
+    let bone = fight.character().joints[0];
+    let offset = fight
+        .app
+        .world()
+        .get::<Transform>(bone)
+        .unwrap()
+        .translation;
+    assert!(offset.abs_diff_eq(Vec3::X * 0.75, 0.001), "{offset}");
+}
+
 const ARM: usize = 1;
 const LEG: usize = 2;
 
