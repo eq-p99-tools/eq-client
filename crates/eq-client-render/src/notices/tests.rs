@@ -1852,7 +1852,10 @@ fn missing_spell_text_keeps_unexpected_links_clickable() {
     let linked = line(linked_argument("Shield", 7));
     assert_eq!(linked.text, "Server message 12954: 42, a Shield, Embers");
     assert_eq!(linked.item_links.len(), 1);
-    let link = &linked.item_links[0];
-    assert_eq!(link.item_id, 7);
-    assert_eq!(&linked.text[link.text_start..link.text_end], "Shield");
+    let annotation = &linked.item_links[0];
+    assert_eq!(annotation.item_id, 7);
+    assert_eq!(
+        &linked.text[annotation.text_start..annotation.text_end],
+        "Shield"
+    );
 }
