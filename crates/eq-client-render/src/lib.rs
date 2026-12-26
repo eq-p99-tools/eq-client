@@ -425,6 +425,7 @@ fn assemble(
     source: Source,
     platform: impl FnOnce(PluginGroupBuilder) -> PluginGroupBuilder,
 ) -> std::io::Result<(App, Option<std::sync::mpsc::Receiver<()>>)> {
+    let began = std::time::Instant::now();
     config.no_sound = holds_no_sound(config.eq_directory.as_deref());
     if config.no_sound {
         info!("Sound is off: the installation holds nosound.txt");
@@ -513,6 +514,7 @@ fn assemble(
     .insert_resource(online_state)
     .insert_resource(online::Updates(std::sync::Mutex::new(updates)))
     .insert_resource(outbox);
+    let data = began.elapsed();
     init_presentation(&mut app);
     app.insert_resource(
         options::OptionsState::new(&option_defaults)
@@ -521,6 +523,7 @@ fn assemble(
     );
     // The pinned winit reports absolute Windows mouse input as pixel deltas
     // for both the world and character select (labelled departure `absolute-mouse-look`).
+    let presentation = began.elapsed();
     app.add_plugins(platform(
         DefaultPlugins
             .set(WindowPlugin {
@@ -538,6 +541,7 @@ fn assemble(
             .disable::<bevy::audio::AudioPlugin>()
             .add(sounds::output::OutputPlugin),
     ));
+    let platform_ready = began.elapsed();
     let settings = &app.world().resource::<ViewerSettings>().0;
     if let Some(build) = settings.build_identity {
         info!(build, "Client build identity");
@@ -563,8 +567,10 @@ fn assemble(
     if let Err(error) = eq_client_world::transforms::install(&mut app) {
         warn!(%error, "Bevy's own transform system stays");
     }
+    let schedule_ready = began.elapsed();
     features(&mut app);
     scene(&mut app);
+    let features_ready = began.elapsed();
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
     counters::install(&mut app);
@@ -590,6 +596,15 @@ fn assemble(
             settle_timer: Timer::from_seconds(screenshot_after, TimerMode::Once),
         });
     }
+    info!(
+        ?data,
+        presentation = ?(presentation - data),
+        platform = ?(platform_ready - presentation),
+        schedule = ?(schedule_ready - platform_ready),
+        features = ?(features_ready - schedule_ready),
+        remaining = ?(began.elapsed() - features_ready),
+        "Startup before the event loop"
+    );
     Ok((app, final_status))
 }
 

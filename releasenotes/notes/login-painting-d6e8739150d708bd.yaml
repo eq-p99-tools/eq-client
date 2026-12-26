@@ -1,0 +1,2 @@
+fixes:
+  - "The login painting now shows a small gold spinner and fades out when the scene is ready. If loading takes 15 seconds, the form opens over the still lake and stays there for this visit."

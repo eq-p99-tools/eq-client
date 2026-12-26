@@ -184,6 +184,8 @@ impl Dressing {
 
 #[derive(Default)]
 struct Reveal {
+    /// The form itself can request another pipeline on its first draw.
+    form: Option<Dressing>,
     elapsed: f32,
     frames: u32,
     previous: crate::programs::Missing,
@@ -191,6 +193,17 @@ struct Reveal {
 
 impl Reveal {
     fn advance(&mut self, delta: f32, fade: &mut f32, missing: crate::programs::Missing) {
+        if let Some(form) = &mut self.form {
+            if !form.frame(true, missing.total()) {
+                if missing != self.previous {
+                    info!(?missing, "Preparing the login controls behind the painting");
+                    self.previous = missing;
+                }
+                return;
+            }
+            info!(frames = form.frames, ?missing, "Login fade starting");
+            self.form = None;
+        }
         self.elapsed += delta;
         if *fade > 0.0 {
             self.frames += 1;
@@ -509,14 +522,19 @@ impl Source {
     /// `asked` one alone where a run names it.
     fn load(&self, hunter: &Hunter, asked: Option<Spot>, seed: u64) -> Result<Loaded, String> {
         let mut why = "no place to run".to_owned();
+        let start = std::time::Instant::now();
         let hunter = &self.armed(hunter.clone());
+        let armed = start.elapsed();
         let others = spots(seed).filter(|_| asked.is_none()).take(TRIES).copied();
         for spot in asked.into_iter().chain(others) {
             if self.stopped() {
                 return Err("no longer wanted".to_owned());
             }
             match self.place(hunter, spot, seed) {
-                Ok(loaded) => return Ok(loaded),
+                Ok(loaded) => {
+                    info!(?armed, total=?start.elapsed(), "Login scene read");
+                    return Ok(loaded);
+                }
                 Err(error) => {
                     info!(spot.zone, "No login scene here: {error}");
                     why = error;
@@ -547,6 +565,7 @@ impl Source {
 
     fn place(&self, hunter: &Hunter, spot: Spot, seed: u64) -> Result<Loaded, String> {
         let zone = spot.zone;
+        let start = std::time::Instant::now();
         pictured(&self.directory, zone)?;
         let race = hunter.look.race;
         let gender = u8::try_from(hunter.gender).unwrap_or(0);
@@ -555,10 +574,12 @@ impl Source {
         if self.stopped() {
             return Err("no longer wanted".to_owned());
         }
+        let preview = start.elapsed();
         let mut staged = self.stages.stage();
         let mut cast = self
             .cast((zone, race), seed, None, &mut staged)
             .ok_or("no creature to run down")?;
+        let actors = start.elapsed();
         cast.staged = None;
         let height = entry.body.height * entry.scale;
         let mut entry = entry.prepare(zone::Preparing::default(), staged);
@@ -574,6 +595,7 @@ impl Source {
             .as_ref()
             .and_then(|ground| Chase::new(ground, &spot, seed, size, self.clear))
             .ok_or("no room to run")?;
+        info!(?preview, creature = ?(actors-preview), preparation = ?(start.elapsed()-actors), "Login scene preparation");
         Ok(Loaded {
             entry,
             look: hunter.look,
@@ -768,7 +790,9 @@ pub(crate) fn run(
         .as_deref()
         .map(Programs::missing)
         .unwrap_or_default();
-    if live.opening() && covered.is_some_and(|elapsed| elapsed >= FALLBACK_AFTER) {
+    if (live.opening() || live.reveal.form.is_some())
+        && covered.is_some_and(|elapsed| elapsed >= FALLBACK_AFTER)
+    {
         info!(
             ?missing,
             "Login opening timed out, keeping the lake for this visit"
@@ -819,6 +843,9 @@ pub(crate) fn run(
                     unreachable!("the phase was just matched")
                 };
                 live.phase = Phase::Shown(stage);
+                if centred && programs.is_some() {
+                    live.reveal.form = Some(Dressing::default());
+                }
                 live.fade = FADE_SECONDS;
             }
         }
