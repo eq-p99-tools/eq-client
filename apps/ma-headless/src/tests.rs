@@ -1,3 +1,4 @@
+mod attack;
 mod motion;
 mod target;
 use super::{Host, config::Args};
