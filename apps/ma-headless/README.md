@@ -31,9 +31,16 @@ Attach one controller to the new directory. The same version 1
 health when known, current target and up to twelve nearby actors. These are
 received positions, with no screen or terrain visibility test.
 
-Read `session.capabilities` before acting. A typed `camp` request must match
-the current world and a published observation from the last two seconds.
-The queue receipt only means submission. The final file keeps the run result
+Read `session.capabilities` before acting. Every typed action must match the
+current world and a published observation from the last two seconds.
+
+For `target`, select one of the observed nearby actors. The host requires a
+settled empty cursor and checks that the same actor is still available with
+the same revision. The normal name lookup must also choose that actor. This
+is name selection without a screen click. A completed selection records
+`transport_submission`. Server acceptance remains unknown.
+
+For `camp`, the initial receipt only means the requests entered the queue. The final file keeps the run result
 and `session.camp` evidence. Only a logout reply to the requested camp
 produces success. Refusal, loss of the worker, a local close or a minute
 without a reply fails the session. Check server state separately if in doubt.
