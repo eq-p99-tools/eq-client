@@ -46,6 +46,7 @@ for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file
 | `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. After a receipt timeout, first resolve the outstanding request. |
 | `group_invite` | Invite the selected player using the `spawn_id` and `revision` from the observed target. |
 | `group_accept` | Accept a specific invitation by passing the observed `group_invitation.id` as `invitation_id`. |
+| `wait_group` | Check for a roster, leader or invitation change. Use `{"wait_ms":1000}` to wait up to one second or omit the argument for an immediate check. |
 
 Before inviting, select the player and observe again. On the other client,
 check `group_invitation.inviter` before accepting. A replacement invitation
@@ -54,6 +55,14 @@ Use `group` to check a roster change even when another member is out of sight.
 An invitation alone does not establish membership. See the
 [observation fields](../../docs/scripts/control.md#group-observations)
 for the difference between a solo character and an unknown leader.
+
+`wait_group` compares the latest group information with your last `observe`
+or the last change it returned. You can still wait after sending a request.
+If the invitation clears first, wait again for the roster. A change returns
+`changed: true`, the status revision, `group` and `group_invitation`.
+`{"changed":false}` means no difference was observed in that interval.
+The bridge samples current state and can miss changes between samples.
+Check `operation` for the local run and use `observe` again before acting.
 
 Observe before every action. The bridge checks a fresh client heartbeat
 and binds the action to the observed world and connection. If they change,

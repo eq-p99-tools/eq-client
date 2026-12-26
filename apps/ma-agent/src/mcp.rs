@@ -95,6 +95,11 @@ const TOOLS: &[Tool] = &[
         description: "Join the observed group invitation. Copy group_invitation.id into invitation_id. Check the roster afterward.",
         fields: &[("invitation_id", Input::Integer(1, u64::MAX))],
     },
+    Tool {
+        name: "wait_group",
+        description: "Check for a change to the roster, leader or invitation since observe or the last change. Optionally wait up to 1000 ms. A cleared invitation alone does not confirm a join. Observe again before acting.",
+        fields: &[("wait_ms", Input::Integer(0, 1_000))],
+    },
 ];
 
 impl Tool {

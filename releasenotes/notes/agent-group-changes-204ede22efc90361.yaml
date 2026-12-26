@@ -1,0 +1,5 @@
+---
+features:
+  - >
+    On a local test server, an agent can use `wait_group` to wait up to a
+    second for a change in group membership, leadership or invitations.

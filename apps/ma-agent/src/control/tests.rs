@@ -153,6 +153,115 @@ fn movement() -> Value {
     json!({"direction": "forward", "duration_ms": 50})
 }
 
+fn observing_group() -> Bridge {
+    let mut bridge = Bridge::new();
+    let agent = &mut bridge.client.status["agent"];
+    agent["group"] = Value::Null;
+    agent["group_invitation"] = Value::Null;
+    bridge.client.publish();
+    bridge.observe();
+    bridge
+}
+
+#[test]
+fn wait_group_distinguishes_a_cleared_offer_from_a_later_roster_after_acceptance() {
+    let mut bridge = observing_group();
+    let offer = bridge
+        .poll("wait_group", &json!({"wait_ms":50}), |client| {
+            client.status["agent"]["group_invitation"] =
+                json!({"inviter":"Rin", "id":42, "private":"PRIVATE"});
+            true
+        })
+        .unwrap();
+    assert_eq!(offer["changed"], true);
+    assert_eq!(offer["group_invitation"], json!({"inviter":"Rin", "id":42}));
+    let accept = json!({"invitation_id":42});
+    bridge.refused("group_accept", &accept, "observe_first");
+    bridge.observe();
+    bridge.call("group_accept", &accept).unwrap();
+    let sent = bridge.client.request();
+    let cleared = bridge
+        .poll("wait_group", &json!({"wait_ms":25}), |client| {
+            client.status["agent"]["group_invitation"] = Value::Null;
+            true
+        })
+        .unwrap();
+    assert_eq!(cleared["changed"], true);
+    assert_eq!(cleared.get("group"), Some(&Value::Null));
+    assert_eq!(cleared.get("group_invitation"), Some(&Value::Null));
+    let joined = bridge
+        .poll("wait_group", &json!({"wait_ms":25}), |client| {
+            client.status["agent"]["group"] =
+                json!({"members":["Rin"],"leader":null,"truncated":false,"extra":"PRIVATE"});
+            true
+        })
+        .unwrap();
+    assert_eq!(joined["group"]["members"], json!(["Rin"]));
+    assert!(joined["revision"].as_u64() > cleared["revision"].as_u64());
+    bridge.refused("move", &movement(), "observe_first");
+    assert_eq!(bridge.client.request(), sent);
+}
+
+#[test]
+fn wait_group_ignores_unrelated_frames_and_reports_a_leader_change_only_once() {
+    let mut bridge = observing_group();
+    bridge.client.status["agent"]["group"] =
+        json!({"members":["Rin"],"leader":null,"truncated":false});
+    bridge.client.publish();
+    bridge.observe();
+    let mut ticks = 0;
+    let timeout = bridge
+        .poll("wait_group", &json!({"wait_ms":60}), |client| {
+            ticks += 1;
+            client.status["agent"]["player"]["heading"] = json!(ticks);
+            true
+        })
+        .unwrap();
+    assert_eq!(ticks, 3);
+    assert_eq!(timeout, json!({"changed":false}));
+    let leader = bridge
+        .poll("wait_group", &json!({"wait_ms":50}), |client| {
+            client.status["agent"]["group"]["leader"] = json!({"kind":"self"});
+            true
+        })
+        .unwrap();
+    assert_eq!(leader["group"]["leader"], json!({"kind":"self"}));
+    assert_eq!(bridge.call("wait_group", &json!({})).unwrap(), timeout);
+    assert!(!bridge.client.inbox().exists());
+}
+
+#[test]
+fn wait_group_requires_a_known_baseline_and_the_same_admission_and_connection() {
+    let mut bridge = Bridge::new();
+    bridge.refused("wait_group", &json!({}), "observe_first");
+    bridge.observe();
+    bridge.refused("wait_group", &json!({}), "group_unavailable");
+    for (field, reason) in [
+        ("connection_revision", "world_changed"),
+        ("world", "world_changed"),
+        ("group", "group_unavailable"),
+        ("group_invitation", "group_unavailable"),
+    ] {
+        let mut bridge = observing_group();
+        let result = bridge.poll("wait_group", &json!({"wait_ms":25}), |client| {
+            match field {
+                "world" => client.status["world"]["zone"] = json!("elsewhere"),
+                "connection_revision" => client.status["agent"][field] = json!(3),
+                _ => {
+                    client.status["agent"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(field);
+                }
+            }
+            true
+        });
+        assert_eq!(result.unwrap_err(), reason, "{field}");
+        bridge.refused("wait_group", &json!({}), "observe_first");
+        assert!(!bridge.client.inbox().exists());
+    }
+}
+
 #[test]
 fn the_bridge_refuses_a_replaced_lock_file_and_non_file_inbox() {
     let mut bridge = Bridge::new();
@@ -195,6 +304,7 @@ fn a_controller_cannot_adopt_a_run_for_a_different_world() {
     assert_eq!(result.unwrap_err(), "receipt_mismatch");
     assert!(bridge.control.owned.is_none());
     bridge.refused("move", &movement(), "check_pending_receipt");
+    bridge.refused("wait_group", &json!({}), "check_pending_receipt");
 }
 
 fn actor() -> Value {
