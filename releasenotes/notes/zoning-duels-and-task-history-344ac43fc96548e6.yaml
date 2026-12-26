@@ -1,0 +1,4 @@
+fixes:
+  - "On Quarm and TAKP, a second zone change arriving during the first no longer disconnects you. This could happen when returning to your bind point after death."
+  - "On P99 and Titanium EQEmu servers, an unanswered duel challenge now clears when the challenger leaves. You can answer the next challenge."
+  - "On EQEmu, finished tasks stay visible when the server leaves some entries out. You can open their history again once the server sends a complete list."
