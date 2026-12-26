@@ -2646,6 +2646,7 @@ dependencies = [
  "eq-client-world",
  "eq-network-game",
  "flate2",
+ "futures-channel",
  "image",
  "jiff",
  "libeq",

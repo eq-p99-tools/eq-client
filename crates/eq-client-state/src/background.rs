@@ -60,6 +60,19 @@ impl<T: Send + 'static> Background<T> {
         self.task = None;
     }
 
+    /// Poll a test's deferred answer through the normal job and admission checks.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn stage_future(
+        &mut self,
+        admission: u64,
+        answer: impl Future<Output = T> + Send + 'static,
+    ) {
+        self.task = Some((
+            admission,
+            AsyncComputeTaskPool::get_or_init(TaskPool::new).spawn(answer),
+        ));
+    }
+
     /// Stage a completed task for tests of the normal poll and handoff path.
     ///
     /// # Panics
