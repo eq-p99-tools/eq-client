@@ -497,3 +497,101 @@ fn bystander_group_member_and_attacking_npc_have_independent_received_rows() {
         1
     );
 }
+
+// Drive the real Titanium decoder and the ordinary world reducer together.
+fn fatal_hit(world: &mut ClientWorld, source: u16, target: u16, kind: u8) -> Changes {
+    let mut body = [0u8; 32];
+    body[..2].copy_from_slice(&target.to_le_bytes());
+    body[4..6].copy_from_slice(&source.to_le_bytes());
+    body[16] = 14;
+    body[20] = kind;
+    body[24] = 3;
+    let mut event = eq_network_game::world::titanium_update(0x6160, &body)
+        .unwrap()
+        .unwrap();
+    let WorldEvent::Death(death) = &mut event else {
+        panic!("expected death");
+    };
+    death.corpse_name = Some("a_corpse".into());
+    let result = world.apply(
+        &WorldUpdate::Game(event),
+        Instant::now(),
+        &Catalog::default(),
+    );
+    assert!(result.damage.is_empty());
+    assert!(!result.ignored());
+    result
+}
+
+#[test]
+fn fatal_hit_names_the_living_target_before_slain_even_after_an_equal_hit() {
+    let mut world = fixture();
+    world.zone.spawns.get_mut(&5).unwrap().state.position = position(400.0, 0.0, 0.0);
+    let mut hit = damage(9, 5, 3);
+    hit.kind = 4;
+    hit.spell_id = None;
+    let previous = receive(&mut world, hit, &Catalog::default());
+    let result = fatal_hit(&mut world, 9, 5, 4);
+    assert_eq!(result.kills, [5]);
+    assert_eq!(world.zone.name(5).as_deref(), Some("a_corpse"));
+    let [line @ Notice::Damage { target, .. }, Notice::Slain { .. }] = result.notices.as_slice()
+    else {
+        panic!("wanted hit then death: {:?}", result.notices);
+    };
+    assert_eq!(target.as_deref(), Some("a_rat"));
+    assert_eq!(previous.notices, [line.clone()]);
+}
+
+#[test]
+fn fatal_hit_bystanders_use_horizontal_victim_range_for_melee_and_spells() {
+    for (at, shown) in [
+        (position(30.0, 40.0, 900.0), true),
+        (position(50.01, 0.0, 0.0), false),
+    ] {
+        for kind in [4, SPELL_DAMAGE_KIND] {
+            let mut world = fixture();
+            world.player.as_mut().unwrap().position = WorldPosition::default();
+            world.zone.spawns.get_mut(&5).unwrap().state.position = at;
+            let source = &mut world.zone.spawns.get_mut(&6).unwrap().state;
+            source.position = position(500.0, 0.0, 0.0);
+            source.pet_owner = Some(9);
+            let result = fatal_hit(&mut world, 6, 5, kind);
+            if !shown {
+                assert!(matches!(result.notices.as_slice(), [Notice::Slain { .. }]));
+            } else if kind == SPELL_DAMAGE_KIND {
+                assert!(matches!(result.notices.as_slice(), [
+                    Notice::SpellImpact { line: SpellImpactLine::Other { target, .. }, .. },
+                    Notice::Slain { .. }
+                ] if target == "a_rat"));
+            } else {
+                assert!(matches!(
+                    result.notices.as_slice(),
+                    [Notice::Damage { own_pet: true, .. }, Notice::Slain { .. }]
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn fatal_hit_keeps_own_spell_words_before_reset_and_skips_an_unknown_victim() {
+    let mut world = fixture();
+    assert!(fatal_hit(&mut world, 9, 77, 4).notices.is_empty());
+    world.zone.spawns.get_mut(&6).unwrap().state.position = position(400.0, 0.0, 0.0);
+    let own = fatal_hit(&mut world, 6, 9, SPELL_DAMAGE_KIND);
+    assert!(matches!(
+        own.notices.as_slice(),
+        [
+            Notice::SpellImpact {
+                line: SpellImpactLine::Own {
+                    amount: Some(3),
+                    ..
+                },
+                ..
+            },
+            Notice::Slain { .. },
+            ..
+        ]
+    ));
+    assert!(world.dying.dead());
+}
