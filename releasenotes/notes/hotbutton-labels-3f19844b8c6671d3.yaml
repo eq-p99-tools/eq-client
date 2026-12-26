@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Hotbuttons such as **Tracking** and **Ranged** no longer stay blank
+    for several frames while their labels resize after zoning.

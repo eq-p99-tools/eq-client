@@ -196,6 +196,14 @@ fn text_buttons_fit_as_soon_as_their_room_and_words_are_known() {
         resize(&mut app, 100.0, scale);
         app.update();
         assert_eq!(shown(&app), (Size::Heading, true));
+        // A short button also limits the size, even with ample width.
+        app.world_mut()
+            .get_mut::<ComputedNode>(button)
+            .unwrap()
+            .size
+            .y = 4.0 * scale;
+        app.update();
+        assert_eq!(shown(&app), (Size::Caption, true));
         // When no size fits, still show the smallest.
         resize(&mut app, 8.0, scale);
         app.update();
