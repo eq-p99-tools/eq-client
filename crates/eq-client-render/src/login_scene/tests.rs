@@ -32,6 +32,17 @@ impl LoginScene {
         }
     }
 
+    pub(crate) fn late_for_tests(app: &mut App) -> impl FnOnce(&mut App) + use<> {
+        let sender = reading(app);
+        let stop = Arc::clone(&live(app).stop);
+        move |app| {
+            let _ = sender.send(Ok(loaded(app)));
+            let scene = live(app);
+            assert!(!scene.loading.pending(Some(scene.job)));
+            assert!(stop.load(Ordering::Relaxed));
+        }
+    }
+
     pub(crate) fn fail_read_for_tests(app: &mut App) {
         let send = reading(app);
         send.send(Err("no zone".to_owned())).ok().unwrap();

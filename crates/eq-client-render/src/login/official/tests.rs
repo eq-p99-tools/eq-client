@@ -827,28 +827,30 @@ fn advance_login(app: &mut App, millis: u64) {
 }
 
 #[test]
-fn a_pending_read_opens_the_working_form_after_thirty_seconds_and_still_fades_in() {
+fn after_fifteen_seconds_the_lake_stays_even_if_the_read_finishes() {
     let install = pictured("pending-login");
     let (mut app, heard) = login_host(&install, vec![server("Example", "remembered")]);
     with_live_scene(&mut app);
-    let finish = LoginScene::pending_for_tests(&mut app);
+    let finish = LoginScene::late_for_tests(&mut app);
     // Startup and preparing the first frame don't count.
     advance_login(&mut app, 8000);
     advance_login(&mut app, 7000);
     advance_login(&mut app, 9000);
     assert_eq!(count::<LoginRoot>(&mut app), 0);
-    advance_login(&mut app, 20999);
+    advance_login(&mut app, 5999);
     assert_login_art(&mut app);
     assert_eq!(count::<LoginRoot>(&mut app), 0);
     advance_login(&mut app, 1);
     assert_eq!(count::<LoginRoot>(&mut app), 1);
-    for delay in [10, 30000] {
+    finish(&mut app);
+    for delay in [10, 1000, 30000] {
+        assert!(app.world().resource::<LoginScene>().lake());
         advance_login(&mut app, delay);
         assert_login_art(&mut app);
         assert_eq!(count::<OpeningCover>(&mut app), 1);
         assert!(matches!(
             app.world_mut().query::<&OpeningCover>().single(app.world()),
-            Ok(OpeningCover::Beside)
+            Ok(OpeningCover::Lake)
         ));
         assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
     }
@@ -861,19 +863,7 @@ fn a_pending_read_opens_the_working_form_after_thirty_seconds_and_still_fades_in
     press(&mut app, &form::Action::Cancel);
     assert!(!app.world().resource::<FrontEnd>().running());
     assert_eq!(count::<LoginRoot>(&mut app), 1);
-    finish(&mut app);
     assert_login_art(&mut app);
-    advance_login(&mut app, 40);
-    let mut pictures = app.world_mut().query::<(&Name, &ImageNode)>();
-    let (_, sky) = pictures
-        .iter(app.world())
-        .find(|(name, _)| name.as_str() == "Login loading background")
-        .unwrap();
-    assert!(sky.color.alpha() > 0.0 && sky.color.alpha() < 1.0);
-    for _ in 0..22 {
-        advance_login(&mut app, 50);
-    }
-    assert_no_login_art(&mut app);
     assert_eq!(count::<LoginRoot>(&mut app), 1);
     app.insert_resource(super::super::testing::past_login());
     app.update();
@@ -888,7 +878,7 @@ fn a_pending_read_opens_the_working_form_after_thirty_seconds_and_still_fades_in
 }
 
 #[test]
-fn the_plain_login_form_also_appears_beside_a_slow_opening() {
+fn the_plain_login_form_also_centres_over_the_lake_after_timeout() {
     let install = installation("pending-no-skin", &[]);
     let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
     with_live_scene(&mut app);
@@ -896,12 +886,12 @@ fn the_plain_login_form_also_appears_beside_a_slow_opening() {
     advance_login(&mut app, 10);
     assert_eq!(count::<form::Root>(&mut app), 0);
     // Even the first few frames can take a long time on a busy computer.
-    advance_login(&mut app, 30000);
+    advance_login(&mut app, 15000);
     assert_login_art(&mut app);
     let mut roots = app.world_mut().query_filtered::<&Node, With<form::Root>>();
     assert_eq!(
         roots.single(app.world()).unwrap().justify_content,
-        JustifyContent::FlexEnd
+        JustifyContent::Center
     );
     assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
     std::fs::remove_dir_all(&install).unwrap();
@@ -1832,10 +1822,10 @@ fn server_list_before_scene(install: PathBuf, skin: bool) {
         ),
     );
     let finish = LoginScene::pending_for_tests(&mut app);
-    for millis in [1, 1, 30000] {
+    for millis in [1, 1, 9000] {
         advance_login(&mut app, millis);
     }
-    assert!(app.world().resource::<LoginScene>().form_due());
+    assert!(app.world().resource::<LoginScene>().opening());
     let layers = lake_layers(&mut app);
     open_list_on_lake(&mut app, layers, skin);
     assert!(app.world().resource::<LoginScene>().opening());
@@ -2008,7 +1998,7 @@ fn the_opening_logo_moves_to_the_corner_without_a_jump_if_the_scene_fails() {
         advance_login(&mut app, 40);
     }
     let during = width(&mut app);
-    for _ in 0..10 {
+    for _ in 0..25 {
         advance_login(&mut app, 40);
     }
     let end = width(&mut app);
