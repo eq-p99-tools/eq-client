@@ -166,17 +166,36 @@ fn read_plan(row: &Value) -> Result<Plan> {
 
 impl Population {
     fn document(&self) -> Value {
-        let rows=self.entries.values().map(|e|{
-            let p=e.plan;
-            json!({"id":p.id,"seed":p.seed,"profile":match p.profile {Profile::Scout=>"Scout",Profile::Companion=>"Companion",Profile::Homebody=>"Homebody"},"interest":match p.interest {Interest::Scenery=>"Scenery",Interest::Company=>"Company",Interest::Quiet=>"Quiet"},
-            "start":p.routine.start,"length":p.routine.length,"drift":p.routine.drift,"limit":p.routine.actions,
-            "day":e.last_day,"occupied":e.status.ticket.is_some(),"paused":e.status.paused,
-            "actions":e.status.actions,"pending":e.status.pending})
-        }).collect::<Vec<_>>();
-        json!({"schema":1,"active":self.limits.active,"gap":self.limits.gap_seconds,"rows":rows,
-            "clock":self.clock,"next":self.next})
+        let rows = self
+            .entries
+            .values()
+            .map(|entry| {
+                let p = entry.plan;
+                let profile = match p.profile {
+                    Profile::Scout => "Scout",
+                    Profile::Companion => "Companion",
+                    Profile::Homebody => "Homebody",
+                };
+                let interest = match p.interest {
+                    Interest::Scenery => "Scenery",
+                    Interest::Company => "Company",
+                    Interest::Quiet => "Quiet",
+                };
+                json!({
+                    "id": p.id, "seed": p.seed, "profile": profile, "interest": interest,
+                    "start": p.routine.start, "length": p.routine.length,
+                    "drift": p.routine.drift, "limit": p.routine.actions,
+                    "day": entry.last_day, "occupied": entry.status.ticket.is_some(),
+                    "paused": entry.status.paused, "actions": entry.status.actions,
+                    "pending": entry.status.pending
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "schema": 1, "active": self.limits.active, "gap": self.limits.gap_seconds,
+            "rows": rows, "clock": self.clock, "next": self.next
+        })
     }
-
     pub(super) fn save(&mut self) -> Result<()> {
         self.registry.publish(&self.document())
     }
