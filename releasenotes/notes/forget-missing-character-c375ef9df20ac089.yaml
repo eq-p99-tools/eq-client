@@ -1,0 +1,2 @@
+fixes:
+  - "The login screen stops showing a deleted character once you receive the updated character list for that world."
