@@ -47,6 +47,8 @@ pub struct ViewerConfig {
     /// script, which otherwise keeps the still picture: at this one of its
     /// spots, counted from 1, or at any with 0.
     pub login_scene: Option<u8>,
+    /// Index into the login demo's creature list, for the first chase only.
+    pub login_creature: Option<usize>,
     /// Seconds to wait after the scene is ready before capturing.
     pub screenshot_after: Option<f32>,
     /// Optional initial position in EQ world coordinates.

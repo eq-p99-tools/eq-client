@@ -111,6 +111,8 @@ pub struct Size {
     /// How far the creature reaches from its middle, to the side it reaches
     /// farthest.
     pub across: f32,
+    /// How far the walking body extends behind its origin along its heading.
+    pub behind: f32,
 }
 
 impl Size {
@@ -124,14 +126,21 @@ impl Size {
         }
     }
 
-    /// How far it reaches beyond what the stage has room for at its edge.
-    fn beyond(self) -> f32 {
-        (self.across() - stage::REACH).max(0.0)
+    /// Distance from the creature's origin back to its trailing edge.
+    fn rear(self) -> f32 {
+        if self.behind.is_finite() {
+            self.behind.clamp(0.0, 12.0)
+        } else {
+            0.0
+        }
     }
 
-    /// How far apart the two stand as a blow lands.
+    /// How far apart the two stand as a blow lands. Keep the usual spacing
+    /// unless it would put the hunter inside the back of a long creature.
     fn reach(self) -> f32 {
-        1.5 + 0.35 * (height(self.hunter) + height(self.quarry))
+        let hunter = height(self.hunter);
+        let usual = 1.5 + 0.35 * (hunter + height(self.quarry));
+        usual.max(self.rear() + 0.25 * hunter)
     }
 }
 
@@ -144,13 +153,12 @@ fn height(drawn: f32) -> f32 {
     }
 }
 
-/// The hunter's run, in units a second: a little under a player's, for the
-/// small ground they run about on.
-const RUN: f32 = 26.5;
-/// The creature's, which the hunter gains on.
-const FLEE: f32 = 24.0;
-/// The creature's as it bolts, and for how long.
-const BOLT: (f32, f32) = (29.0, 1.2);
+/// Ground speeds for the scene, in units a second. The hunter runs to
+/// close the gap, then follows at the creature's ordinary walking pace.
+const RUN: f32 = 16.0;
+const WALK: f32 = 10.4;
+/// Time from the start of one swing to the next.
+const INTERVAL: f32 = 2.0;
 /// How fast each gets under way or stops, in units a second each second.
 const PUSH: f32 = 60.0;
 /// How fast either turns, in radians a second.
@@ -169,8 +177,6 @@ const FIRST_TURNS: u64 = 8;
 /// How long after its start a swing lands, and lasts.
 const LANDS: f32 = 0.4;
 const SWING: f32 = 1.0;
-/// How long after a swing the hunter runs again, letting the creature get away.
-const BREATH: f32 = 0.4;
 /// How long the creature lies before the next comes.
 const LIES: f32 = 3.0;
 /// The longest step taken at once; a longer frame takes several.
@@ -185,12 +191,10 @@ const LOOK_AGAIN: f32 = 0.5;
 enum Phase {
     /// The creature runs in, and the hunter waits for it.
     Comes,
-    /// The hunter runs after it.
-    Runs(f32),
-    /// Caught, both come to a stop.
-    Caught(f32),
-    /// The hunter swings; `true` once the blow has landed.
-    Swings(f32, bool),
+    /// The hunter closes the gap.
+    Runs,
+    /// Seconds since the last swing started, including recovery.
+    Swings(f32),
     /// The creature lies dead.
     Lies(f32),
 }
@@ -229,6 +233,8 @@ pub struct Chase {
     quarry: Runner,
     size: Size,
     phase: Phase,
+    /// A whole-body swing needs a brief halt.
+    plant_feet: bool,
     /// Blows still to land before the creature falls.
     blows: u32,
     /// Every blow so far, which tells one from the next.
@@ -253,7 +259,6 @@ impl Chase {
         let bounds = Bounds {
             ground,
             stage: &stage,
-            beyond: size.beyond(),
             hunter: None,
         };
         // Some first turns lead nowhere, so another few are tried.
@@ -272,7 +277,8 @@ impl Chase {
             quarry: runner(FIRST)?,
             track,
             size,
-            phase: Phase::Runs(0.0),
+            phase: Phase::Runs,
+            plant_feet: false,
             count: 0,
             look_again: 0.0,
             stage,
@@ -294,7 +300,6 @@ impl Chase {
         let bounds = Bounds {
             ground,
             stage: &self.stage,
-            beyond: size.beyond(),
             hunter: Some(self.track.feet(self.hunter.at)),
         };
         let Some(at) = self.track.enter(&bounds, self.hunter.at, size.across()) else {
@@ -307,10 +312,15 @@ impl Chase {
         self.phase = Phase::Comes;
         self.quarry = Runner {
             at,
-            speed: FLEE,
+            speed: WALK,
             yaw: self.track.creature_yaw(at).unwrap_or(self.hunter.yaw),
         };
         true
+    }
+
+    /// Whether this hunter has to stand still to swing its weapon.
+    pub fn plant_feet_to_swing(&mut self, stand: bool) {
+        self.plant_feet = stand;
     }
 
     /// Carries the chase on by `seconds`. Once [`Frame::over`], it stays so
@@ -335,57 +345,26 @@ impl Chase {
         let gap = self.quarry.at - self.hunter.at;
         let reach = self.size.reach();
         let end = self.track.end();
-        // Close in, the hunter comes to a stop at its reach.
-        let closing = (self.quarry.speed + 4.0 * (gap - reach)).clamp(0.0, RUN);
-        let (flees, hunts);
-        (self.phase, flees, hunts) = match self.phase {
-            Phase::Comes => {
-                let next = if gap > reach + PASSED {
-                    Phase::Runs(0.0)
-                } else {
-                    Phase::Comes
-                };
-                (next, FLEE, 0.0)
+        self.phase = match self.phase {
+            Phase::Comes if gap > reach + PASSED && self.track.on_stage(self.quarry.at) => {
+                Phase::Runs
             }
-            Phase::Runs(since) => {
-                let since = since + seconds;
-                let next = if since > BOLT.1 && gap <= reach + 3.0 {
-                    Phase::Caught(0.0)
-                } else {
-                    Phase::Runs(since)
-                };
-                let flees = if since < BOLT.1 { BOLT.0 } else { FLEE };
-                let hunts = if since < BREATH && self.count > 0 {
-                    0.0
-                } else {
-                    closing
-                };
-                (next, flees, hunts)
+            Phase::Runs if gap <= reach + 0.4 && (self.quarry.at >= end || self.clear_swing()) => {
+                self.strike()
             }
-            Phase::Caught(since) => {
-                let still = self.hunter.speed.max(self.quarry.speed) < 1.0;
-                let next = if still || since > 1.5 {
-                    self.count += 1;
-                    self.blows = self.blows.saturating_sub(1);
-                    Phase::Swings(0.0, false)
-                } else {
-                    Phase::Caught(since + seconds)
-                };
-                (next, 0.0, closing)
-            }
-            Phase::Swings(since, _) => {
-                let since = since + seconds;
-                let landed = since >= LANDS;
-                let next = if landed && self.blows == 0 {
-                    Phase::Lies(0.0)
-                } else if since >= SWING {
-                    Phase::Runs(0.0)
-                } else {
-                    Phase::Swings(since, landed)
-                };
-                (next, 0.0, 0.0)
-            }
-            Phase::Lies(since) => (Phase::Lies(since + seconds), 0.0, 0.0),
+            Phase::Swings(since) if self.blows == 0 && since + seconds >= LANDS => Phase::Lies(0.0),
+            Phase::Swings(since) if since + seconds >= INTERVAL => Phase::Runs,
+            Phase::Swings(since) => Phase::Swings(since + seconds),
+            Phase::Lies(since) => Phase::Lies(since + seconds),
+            phase => phase,
+        };
+        let fallen = matches!(self.phase, Phase::Lies(_));
+        let standing = self.plant_feet && matches!(self.phase, Phase::Swings(t) if t < SWING);
+        let flees = if fallen || standing { 0.0 } else { WALK };
+        let hunts = if fallen || self.phase == Phase::Comes {
+            0.0
+        } else {
+            (self.quarry.speed + 4.0 * (gap - reach)).clamp(0.0, RUN)
         };
         // In time for the track's end, where no way led on.
         let braking = (2.0 * PUSH * (end - self.quarry.at).max(0.0)).sqrt();
@@ -412,6 +391,24 @@ impl Chase {
         self.quarry.at -= passed;
     }
 
+    /// A sharp turn can put them shoulder to shoulder even a blow's
+    /// reach apart along the track. Let them round it before swinging.
+    fn clear_swing(&self) -> bool {
+        let reach = self.size.reach();
+        let stride = if self.plant_feet { 0.0 } else { WALK * SWING };
+        (0..=10_u8).all(|sample| {
+            let at = (self.quarry.at + stride * f32::from(sample) / 10.0).min(self.track.end());
+            let apart = self.track.feet(at).distance(self.track.feet(at - reach));
+            apart >= (0.65 * reach).max(self.size.rear())
+        })
+    }
+
+    fn strike(&mut self) -> Phase {
+        self.count += 1;
+        self.blows -= 1;
+        Phase::Swings(0.0)
+    }
+
     /// Lays the track on ahead of the creature.
     fn lay(&mut self, ground: &CollisionWorld, seconds: f32) {
         self.look_again = (self.look_again - seconds).max(0.0);
@@ -419,7 +416,6 @@ impl Chase {
         let bounds = Bounds {
             ground,
             stage: &self.stage,
-            beyond: self.size.beyond(),
             hunter: Some(self.track.feet(self.hunter.at)),
         };
         if self.look_again == 0.0 && self.track.extend(&bounds, wanted) < wanted {
@@ -443,14 +439,14 @@ impl Chase {
         let count = self.count;
         // The swing that kills is still seen to its end.
         let (strikes, act) = match self.phase {
-            Phase::Comes | Phase::Caught(_) | Phase::Runs(_) => (false, Act::Moves),
-            Phase::Swings(_, landed) => {
-                let act = if landed {
+            Phase::Comes | Phase::Runs => (false, Act::Moves),
+            Phase::Swings(since) => {
+                let act = if (LANDS..SWING).contains(&since) {
                     Act::Struck { count }
                 } else {
                     Act::Moves
                 };
-                (true, act)
+                (since < SWING, act)
             }
             Phase::Lies(since) => (since < SWING - LANDS, Act::Dead),
         };
@@ -477,11 +473,7 @@ impl Chase {
     }
 }
 
-/// How many blows this creature takes: two or three.
+/// Give the pair time to cross the stage a few times.
 fn blows(seed: u64) -> u32 {
-    if cast::Dice::new(seed).below(2) == 0 {
-        2
-    } else {
-        3
-    }
+    4 + u32::try_from(cast::Dice::new(seed).below(3)).unwrap_or_default()
 }

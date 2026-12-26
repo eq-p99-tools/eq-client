@@ -1495,6 +1495,14 @@ fn an_actor_of_our_own_runs_strikes_and_falls_without_a_spawn() {
         frame(&mut app, 4.0);
     }
     assert_eq!(clips(&app), ["L02"; 2]);
+    for _ in 0..4 {
+        frame(&mut app, 1.04);
+    }
+    assert_eq!(clips(&app), ["L01"; 2]);
+    for _ in 0..4 {
+        frame(&mut app, 1.6);
+    }
+    assert_eq!(clips(&app), ["L02"; 2]);
     for _ in 0..5 {
         frame(&mut app, 0.0);
     }

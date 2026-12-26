@@ -60,6 +60,7 @@ pub struct AnimatedCharacter {
     /// How the pose last drawn was timed; none before its first pose, which
     /// has no pose to blend from.
     last_pose: Option<Timing>,
+    fall_shift: Option<FallShift>,
     /// The clip its last change of clip left, while that still shows
     /// through the new one ([`Fade`]).
     fade: Option<Fade>,
@@ -144,12 +145,80 @@ impl Corpse {
 
 /// An actor of a scene this client sets itself, such as the login screens'
 /// live one: no spawn record speaks for it, so what it plays is said here.
-/// It runs as it is moved, and with a [`Corpse`] it falls. On the player's
+/// It walks or runs as it is moved, and with a [`Corpse`] it falls. On the player's
 /// own entity it takes the place of what the world and the controls say.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Acting {
     /// The swing or blow it last played or is to play, by its count.
     pub motion: Option<Motion>,
+    /// From the falling actor to the nearest point it may reach toward
+    /// the hunter, in world space. None lets the body fall freely.
+    pub fall_limit: Option<Vec3>,
+}
+
+/// One translation for the staged fall. A leg swinging back and forth
+/// changes the nearest point, but must never pull the whole body back.
+struct FallShift {
+    peak: f32,
+    by: f32,
+    moved: f32,
+}
+
+impl FallShift {
+    /// Sample the held clip once, including its last pose. Only the staged
+    /// quarry needs this work, on the first frame of its fall.
+    fn measure(asset: &CharacterAsset, axis: Vec3, gap: f32) -> Self {
+        const STEPS: u16 = 32;
+        let seconds = asset.clip_seconds(DEATH.0).unwrap_or_default();
+        let mut peak = 0.0;
+        let mut by = 0.0;
+        for step in 0..=STEPS {
+            let at = seconds * f32::from(step) / f32::from(STEPS);
+            let joints = asset.joints(DEATH.0, at, false);
+            if let Some((_, reach)) = asset.extent(&joints, axis)
+                && reach - gap > peak
+            {
+                peak = reach - gap;
+                by = at;
+            }
+        }
+        Self {
+            peak,
+            by,
+            moved: 0.0,
+        }
+    }
+}
+
+impl AnimatedCharacter {
+    /// Ease out to the furthest reach. The blend from the previous clip
+    /// and poses between samples can need more room. Keep any extra shift
+    /// through the rest of the fall, with the root still on the track.
+    fn leave_room(&mut self, joints: &mut [Mat4], root: &Transform, limit: Vec3) {
+        let turn = root.rotation * Quat::from_rotation_y(eq_client_core::model_yaw());
+        let local = (turn.inverse() * limit) / root.scale;
+        let Some(axis) = local.try_normalize() else {
+            return;
+        };
+        let gap = local.length();
+        let shift = self
+            .fall_shift
+            .get_or_insert_with(|| FallShift::measure(&self.asset, axis, gap));
+        let t = if shift.by > 0.0 {
+            (self.elapsed / shift.by).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let eased = t * t * (3.0 - 2.0 * t);
+        shift.moved = shift.moved.max(shift.peak * eased);
+        if let Some((_, reach)) = self.asset.extent(joints, axis) {
+            shift.moved = shift.moved.max(reach - gap);
+        }
+        let offset = (axis * shift.moved).extend(0.0);
+        for joint in joints {
+            joint.w_axis -= offset;
+        }
+    }
 }
 
 /// The death clip, whose last frame is the body lying on the ground.
@@ -632,6 +701,7 @@ fn hang(
             previous_facing: None,
             clip: (STANDING_CLIP, false),
             last_pose: None,
+            fall_shift: None,
             fade: None,
             rise: None,
             calm: stance::Calm::default(),
@@ -1242,8 +1312,16 @@ pub fn animate(
             selected
         };
         let selected = if acting.is_some() {
-            // An actor always runs where it goes.
-            paced_clip(selected, true, |clip| character.asset.clip_moves_body(clip))
+            // Only the login scene has no spawn to set the pace. Split
+            // its walk (10.4 units/s) and catch-up run (16) by drawn speed.
+            // During the short moving_for hold, keep the last gait. A
+            // stop isn't a switch to walking under an unfinished swing.
+            let runs = if drawn_moving {
+                drawn_horizontal > 13.0
+            } else {
+                character.clip.0 == "L02"
+            };
+            paced_clip(selected, runs, |clip| character.asset.clip_moves_body(clip))
         } else {
             paced(
                 selected,
@@ -1331,7 +1409,14 @@ pub fn animate(
             None => pose,
         };
         let pose = character.arms.over(&character.asset, pose);
-        let posed = character.asset.joints_of(&pose);
+        let mut posed = character.asset.joints_of(&pose);
+        if selected == DEATH
+            && let Some(limit) = acting.and_then(|actor| actor.fall_limit)
+        {
+            character.leave_room(&mut posed, transform, limit);
+        } else if character.fall_shift.is_some() {
+            character.fall_shift = None;
+        }
         if let Some(mut sides) = sides {
             *sides = BodyBounds::measure(&character.asset, &posed, character.lift);
         }

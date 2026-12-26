@@ -1,0 +1,2 @@
+fixes:
+  - The chase on the login screen moves at a walking pace once your character catches up. Even large creatures now have room to move across the landscape.
