@@ -136,17 +136,32 @@ fn fit(
     ),
     (loading, screen): (Res<Loading>, Res<crate::loading::Screen>),
     options: Option<Res<crate::options::OptionsState>>,
+    editor: Option<Res<crate::character_create::Editor>>,
     mut ui: ResMut<UiScale>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
     let percent = options.map_or(100, |options| options.options.level(Level::UiScale));
-    let wanted = scale(
-        official(&front, &online, &look, &loading, &screen),
-        window.scale_factor(),
-        percent,
-    );
+    let picture = official(&front, &online, &look, &loading, &screen);
+    let mut wanted = scale(picture, window.scale_factor(), percent);
+    // Character select has a fixed column of buttons, including Quit and
+    // Enter World at the bottom. Keep an 800 by 600 layout available there
+    // without writing a smaller scale into the player's settings.
+    if !picture
+        && front.screen(&online) == crate::login::Screen::Characters
+        && !editor.is_some_and(|editor| editor.active())
+        && online
+            .selection
+            .as_ref()
+            .is_some_and(|list| !list.entering())
+        && window.width() > 0.0
+        && window.height() > 0.0
+    {
+        wanted = wanted
+            .min(window.width() / 800.0)
+            .min(window.height() / 600.0);
+    }
     // Exactly, so an unchanged scale never marks the layout for a rebuild.
     if ui.0.to_bits() != wanted.to_bits() {
         ui.0 = wanted;

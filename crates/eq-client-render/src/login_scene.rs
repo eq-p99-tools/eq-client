@@ -61,7 +61,7 @@ const FORM_AFTER: Duration = Duration::from_secs(5);
 /// The time for the loading art to clear after the scene can draw.
 pub(crate) const FADE_SECONDS: f32 = 0.5;
 /// Leave several frames even for the shorter logo fade after a long first draw.
-const MAX_FADE_STEP: f32 = 0.05;
+pub(crate) const MAX_FADE_STEP: f32 = 0.05;
 /// The most frames the cover waits for the character's gear.
 const DRESSING_FRAMES: u16 = 60;
 /// How many frames in a row no graphics program may be missing before the scene

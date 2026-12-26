@@ -653,6 +653,7 @@ mod tests {
                     show,
                     login::claim,
                     crate::character_select::update,
+                    crate::character_select::present,
                     crate::character_select::names,
                 )
                     .chain(),

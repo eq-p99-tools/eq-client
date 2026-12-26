@@ -239,7 +239,7 @@ fn screen_app(
         .init_resource::<crate::options::OptionsState>()
         .init_resource::<crate::ViewerSettings>()
         .add_message::<AppExit>()
-        .add_systems(Update, update);
+        .add_systems(Update, (update, present).chain());
     app.world_mut().spawn((
         Window {
             focused: true,
@@ -803,7 +803,7 @@ fn a_refused_creation_shows_on_the_list_until_the_next_key() {
         .init_resource::<crate::select_preview::Preview>()
         .init_resource::<crate::hud::messages::Messages>()
         .add_message::<AppExit>()
-        .add_systems(Update, update);
+        .add_systems(Update, (update, present).chain());
     app.world_mut().spawn((
         Window {
             focused: true,

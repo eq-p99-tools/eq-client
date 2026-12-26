@@ -301,7 +301,7 @@ pub(super) fn draw(
                 .pieces
                 .iter()
                 .filter(|(_, element)| elsewhere(element, &inside, controls));
-            other_words(window, said, stands.words, footer);
+            other_words(window, said, stands.words, footer, stands.darkens.is_none());
             if front.chosen().is_some() {
                 picker(window, art, (screen, stands.picker), front);
             }
@@ -349,6 +349,7 @@ fn other_words<'a>(
     said: impl Iterator<Item = &'a (String, Element)>,
     foot: Vec2,
     cache: Option<Area>,
+    centred: bool,
 ) {
     let said: Vec<_> = said
         .filter_map(|(_, element)| match element {
@@ -381,7 +382,16 @@ fn other_words<'a>(
     };
     // Bevy uses a minimum height as the measured height of auto-sized
     // text. Leave it unset so every wrapped line contributes to the column.
-    let width = px((cache.x - 2.0 * CORNER).max(0.0));
+    // On the lake the tools sit in the middle. If there is room for
+    // the notices below them, use the space across the bottom as well.
+    let rows = f32::from(u8::try_from(said.len()).unwrap_or(u8::MAX));
+    let below = foot.y - cache.y - cache.height;
+    let right = if centred && below >= GAP + 2.0 * LINE * rows {
+        2.0 * cache.x + cache.width
+    } else {
+        cache.x
+    };
+    let width = px((right - 2.0 * CORNER).max(0.0));
     window
         .spawn(Node {
             position_type: PositionType::Absolute,

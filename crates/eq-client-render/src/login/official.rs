@@ -392,6 +392,7 @@ pub(crate) fn login_screen(
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<UiScale>>,
     ),
+    clock: Option<Res<Time<Real>>>,
     mut art: crate::sheets::Art,
     (roots, tools): (Query<Entity, With<LoginRoot>>, Tools),
     (mut previous, mut cover): (Local<Option<String>>, Local<Option<loading::Drawn>>),
@@ -405,7 +406,9 @@ pub(crate) fn login_screen(
     let over = scene.shown() || scene.opening() || scene.lake();
     // The still lake belongs to both screens. Keep the same image handles
     // when the form gives way to the world list and on Escape back to login.
-    let place = if scene.lake() && up(&front, &online) {
+    let list = front.screen(&online) == Showing::Servers;
+    let keep_lake = scene.lake() || (list && (scene.opening() || scene.fading()));
+    let place = if keep_lake && up(&front, &online) {
         Some(OpeningCover::Lake)
     } else if login && (scene.opening() || scene.fading()) {
         Some(if backdrop.idle(&front) {
@@ -430,7 +433,7 @@ pub(crate) fn login_screen(
         &look.loading,
         place,
         window,
-        scene,
+        (scene, clock.as_deref().map_or(0.0, Time::delta_secs)),
     );
     let shown =
         screens.map(|screens| (screens, Standing::for_login(screens, window, scene, &tools)));

@@ -57,6 +57,8 @@ impl Pictures {
 struct Layout {
     place: Place,
     window: (f32, f32),
+    /// Opening position and seconds left to ease the logo into the corner.
+    moving: Option<(Place, f32)>,
 }
 
 impl Layout {
@@ -67,25 +69,31 @@ impl Layout {
         let (wide, tall, limit) = DESIGN;
         let full = (wide + 2.0 * MARGIN, tall + 2.0 * MARGIN);
         let background = height * aspect;
-        let logo = if self.place == Place::Lake {
-            // Keep clear even of the wider plain login panel.
-            let inset = height.min(width) * 0.02;
-            let space = (width - 460.0) * 0.5 - 2.0 * inset;
-            let scale = (space.max(0.0) / full.0).min(height * 0.18 / full.1);
-            super::at(inset, inset, full.0 * scale, full.1 * scale)
-        } else {
-            let room = if self.place == Place::Centre {
-                width
+        let bounds = |place| {
+            if place == Place::Lake {
+                // Keep clear even of the wider plain login panel.
+                let inset = height.min(width) * 0.02;
+                let space = (width - 460.0) * 0.5 - 2.0 * inset;
+                let scale = (space.max(0.0) / full.0).min(height * 0.18 / full.1);
+                Vec4::new(inset, inset, full.0 * scale, full.1 * scale)
             } else {
-                width * 0.5
-            };
-            let scale = (0.9 * room / wide).min(limit * height / tall);
-            let (w, h) = (full.0 * scale, full.1 * scale);
-            super::at((room - w) * 0.5, (height - h) * 0.5, w, h)
+                let room = if place == Place::Centre {
+                    width
+                } else {
+                    width * 0.5
+                };
+                let scale = (0.9 * room / wide).min(limit * height / tall);
+                let (w, h) = (full.0 * scale, full.1 * scale);
+                Vec4::new((room - w) * 0.5, (height - h) * 0.5, w, h)
+            }
         };
+        let mut logo = bounds(self.place);
+        if let Some((start, left)) = self.moving {
+            logo = logo.lerp(bounds(start), opacity(LOGO_SECONDS - left, LOGO_SECONDS));
+        }
         [
             super::at((width - background) * 0.5, 0.0, background, height),
-            logo,
+            super::at(logo.x, logo.y, logo.z, logo.w),
         ]
     }
 
@@ -127,7 +135,7 @@ impl Drawn {
         files: &Files,
         place: Option<Place>,
         window: Option<(f32, f32)>,
-        scene: &LoginScene,
+        (scene, delta): (&LoginScene, f32),
     ) {
         let Some(place) = place else {
             if let Some(old) = previous.take() {
@@ -135,9 +143,24 @@ impl Drawn {
             }
             return;
         };
+        // A failed read can return almost immediately. Show the controls
+        // at once, but let the existing logo settle behind them. An opening
+        // directly onto the still lake starts in the corner as usual.
+        let moving = previous.as_ref().and_then(|old| {
+            if place != Place::Lake || !scene.lake() {
+                return None;
+            }
+            if old.layout.place != place {
+                return Some((old.layout.place, LOGO_SECONDS));
+            }
+            let (start, left) = old.layout.moving?;
+            let left = left - delta.min(crate::login_scene::MAX_FADE_STEP);
+            (left > 0.0).then_some((start, left))
+        });
         let layout = Layout {
             place,
             window: window.unwrap_or(SIZE),
+            moving,
         };
         let drawn = if let Some(drawn) = previous {
             drawn

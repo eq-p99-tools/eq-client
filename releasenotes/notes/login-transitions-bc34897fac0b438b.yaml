@@ -1,0 +1,4 @@
+fixes:
+  - "The lake stays behind the server list while **Live Login Scene** loads. If the scene fails to load, the logo moves smoothly into the corner."
+  - "Character select no longer flashes the plain list on entry or leaves the old list over the login screen when you click **Quit**."
+  - "At 800×600 with a large interface scale, **Enter World** and **Quit** stay on screen."
