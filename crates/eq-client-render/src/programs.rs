@@ -144,7 +144,7 @@ fn count(
     programs.publish(missing);
 }
 
-/// Bevy 0.20 prepares a capture in a separate texture. Its render_screenshot
+/// Bevy 0.20 prepares a capture in a separate texture. Its `render_screenshot`
 /// copies that texture back to the window only if the pipeline is ready.
 /// Ask the same cache for the window's view format as soon as it exists.
 /// The cache reuses the entry on later frames and on the first capture.

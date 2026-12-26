@@ -90,6 +90,10 @@ fn warm(app: &mut App) {
 
 fn pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
     warm(app);
+    read_pixel(app, image)
+}
+
+fn read_pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
     app.world_mut()
         .spawn(Screenshot::image(image.clone()))
         .observe(
@@ -195,7 +199,7 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
         screen_ready.load(Ordering::Acquire),
         "screen copies were not ready before the first screenshot"
     );
-    let neutral = pixel(&mut app, &image);
+    let neutral = read_pixel(&mut app, &image);
     set(&mut app, 200, 0);
     let bright = pixel(&mut app, &image);
     set(&mut app, 50, 0);
