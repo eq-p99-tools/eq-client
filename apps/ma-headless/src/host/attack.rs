@@ -11,7 +11,8 @@ fn toggle(stamp: Stamp, enabled: bool) -> ClientCommand {
 
 impl Host {
     pub(super) fn attack_status(&self, capabilities: &mut Vec<&'static str>) -> Value {
-        let available = self.pending.is_none()
+        let available = !self.moving()
+            && self.pending.is_none()
             && self.camping.is_none()
             && !self.world.is_dead()
             && !self.world.attack_off_waits()
