@@ -1,7 +1,7 @@
 //! Bounded local requests. Receipts describe the executor, never server acceptance.
 use serde_json::Value;
 
-pub use super::action::Action;
+pub use super::action::{Action, Combat};
 use super::runbook::{Definition, ResultUpdate};
 use crate::ExpectedWorld;
 

@@ -1,5 +1,6 @@
 //! Opt-in local control of the existing executor. No gameplay is implemented here.
 pub(super) mod agent;
+mod battle;
 mod lifecycle;
 mod observe;
 mod runbook;
@@ -783,6 +784,7 @@ impl Script {
 }
 
 type Display<'w> = (
+    Option<Res<'w, crate::spellbook::SpellNames>>,
     Option<Res<'w, crate::inventory::InventoryState>>,
     Option<Res<'w, crate::login::FrontEnd>>,
     Option<Res<'w, crate::character_create::Editor>>,
@@ -794,7 +796,7 @@ fn publish(
     script: Option<Res<Script>>,
     status: Res<RunStatus>,
     online: Res<crate::online::OnlineState>,
-    (inventory, front, editor): Display<'_>,
+    (names, inventory, front, editor): Display<'_>,
     mut bridge: ResMut<Bridge>,
 ) {
     observe_run(&mut bridge, script.as_deref(), &status);
@@ -810,7 +812,7 @@ fn publish(
         let screen = front
             .filter(|_| !editor.is_some_and(|editor| editor.active()))
             .map(|front| front.screen(&online));
-        view.record(&online, revision, real.now(), screen);
+        view.record(&online, revision, real.now(), screen, names.as_deref());
         agent::POLL
     } else {
         POLL
