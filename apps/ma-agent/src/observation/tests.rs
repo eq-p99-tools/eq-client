@@ -185,3 +185,44 @@ fn a_malformed_nested_field_refuses_the_entire_observation() {
         assert_eq!(observation(&doc), Err("invalid_status"), "{path}");
     }
 }
+
+#[test]
+fn inventory_is_scoped_and_bounded_and_does_not_copy_extra_fields() {
+    let mut doc = status();
+    assert!(observation(&doc).unwrap().get("inventory").is_none());
+    let mut inventory = json!({
+        "admission_id":23, "worker_revision":4, "received":true, "stale":false,
+        "ground_drop_projected":false,"correction_pending":false,"bandage_stock_pending":false,
+        "predicted":true, "moves_pending":true, "inventory_capability":false,
+        "cursor_coins":null,
+        "contents":{
+            "cursor_item":false, "cursor_queue":true,
+            "packs":vec![json!({"item":null,"cells":[],"partial":false});8]
+        }
+    });
+    let item = json!({"id":37,"name":"Fixture","stack_count":1,"bag_slots":0});
+    inventory["contents"]["packs"][0] = json!({
+        "item":{"id":3,"name":"Bag","stack_count":null,"bag_slots":2},
+        "cells":[null,item],"partial":false
+    });
+    doc["agent"]["inventory"] = inventory.clone();
+    doc["agent"]["inventory"]["contents"]["packs"][0]["cells"][1]["extra"] = json!("private");
+    doc["agent"]["inventory"]["other"] = json!("private");
+    assert_eq!(observation(&doc).unwrap()["inventory"], inventory);
+    for (ptr, bad) in [
+        ("/admission_id", json!(24)),
+        ("/correction_pending", json!(true)),
+        ("/received", json!(false)),
+        ("/stale", json!(true)),
+        ("/moves_pending", Value::Null),
+        ("/contents/packs", json!([])),
+        ("/contents/packs/0/cells", json!([null])),
+        ("/contents/packs/0/cells/1/name", json!("a\nb")),
+        ("/contents/packs/0/cells/1/name", json!("é".repeat(25))),
+        ("/contents/packs/0/cells/1/stack_count", json!(-1)),
+    ] {
+        let mut malformed = doc.clone();
+        *malformed["agent"]["inventory"].pointer_mut(ptr).unwrap() = bad;
+        assert_eq!(observation(&malformed), Err("invalid_status"), "{ptr}");
+    }
+}
