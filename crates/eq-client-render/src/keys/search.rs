@@ -46,7 +46,7 @@ pub(crate) fn edit_up_to(
         .zip(modifiers)
         .filter(|(event, _)| event.state.is_pressed())
     {
-        if super::modifiers::chorded(held) {
+        if super::modifiers::chorded(held, event) {
             if held[0]
                 && !held[2]
                 && !held[3]
@@ -104,7 +104,7 @@ pub(crate) fn edit_lines(
         .zip(modifiers)
         .filter(|(event, _)| event.state.is_pressed())
     {
-        if super::modifiers::chorded(held) {
+        if super::modifiers::chorded(held, event) {
             if held[0]
                 && !held[2]
                 && !held[3]

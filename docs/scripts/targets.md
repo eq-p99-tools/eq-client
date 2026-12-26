@@ -288,7 +288,7 @@ These click things in the scene, as a person clicks them where they show. Take t
 - `object admission drop_id`: an item or world container on the ground. `click` picks it up, or opens the forge, oven or other container.
 - `door admission id`: a door or lift. `click` makes the two clicks a person makes, on the same point, to open, close or call it.
 
-The script pointer glides to the thing's middle on screen, and the click acts only where the scene's own pick names that same thing then. A thing behind a wall, behind the camera, off screen, out of drawing range, under a window or covered by another spawn refuses the step, and nothing is sent. A stale admission, a spawn that is gone or has a new revision, or an object or door not in the zone's list refuses it before the pointer moves. These targets take `click`, `right_click` and `click_with` only, not `hover` or `hold_click`. Reach, capability and pace are checked as for a person's click.
+The pointer tries the middle first. If it misses a spawn, it tries other points on the drawn model. If those also miss, the script reports that the spawn is covered or off screen and the log gives the picking details. The click acts only where the scene's own pick names that same thing. A thing behind a wall, behind the camera, off screen, out of drawing range, under a window or covered by another spawn refuses the step, and nothing is sent. A stale admission, a spawn that is gone or has a new revision, or an object or door not in the zone's list refuses it before the pointer moves. These targets take `click`, `right_click` and `click_with` only, not `hover` or `hold_click`. Reach, capability and pace are checked as for a person's click.
 
 ## Map controls
 

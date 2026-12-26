@@ -170,7 +170,7 @@ fn translate(event: &KeyboardInput, held: [bool; 4]) -> Option<TextEdit> {
         return None;
     }
     let shift = held[1];
-    if modifiers::chorded(held) {
+    if modifiers::chorded(held, event) {
         if !held[0] || held[2] || held[3] {
             return None;
         }
@@ -271,7 +271,8 @@ pub(super) fn edit(
         if !event.state.is_pressed() {
             continue;
         }
-        if !modifiers::chorded(held) && matches!(event.logical_key, Key::Escape | Key::Enter) {
+        if !modifiers::chorded(held, event) && matches!(event.logical_key, Key::Escape | Key::Enter)
+        {
             if event.repeat {
                 continue;
             }

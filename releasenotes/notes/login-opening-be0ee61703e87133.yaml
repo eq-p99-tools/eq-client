@@ -1,0 +1,2 @@
+fixes:
+  - "The opening painting now gets a full second after it first appears. If the server list arrives early, the logo slides into the corner instead of jumping there."

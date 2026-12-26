@@ -1,0 +1,2 @@
+fixes:
+  - "Retrying `cross_zone` or `travel_to` without leaving the zone line now shows the server's last refusal right away."

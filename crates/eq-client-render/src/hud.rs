@@ -26,6 +26,14 @@ pub(super) struct HudState {
     pub resource_estimate: Option<(u32, u32)>,
     /// Whether they leave out something the client doesn't know.
     pub resource_estimate_marked: bool,
+    /// The outgoing character's maxima while changing zones, for display only.
+    pub zoning_estimate: Option<(u32, u32)>,
+}
+
+impl HudState {
+    pub(super) fn display_estimate(&self) -> Option<(u32, u32)> {
+        self.resource_estimate.or(self.zoning_estimate)
+    }
 }
 
 #[derive(Component)]
@@ -210,7 +218,7 @@ pub(super) fn update(
                 .player()
                 .map_or_else(|| "CHARACTER".into(), |player| player.name.clone()),
             HudLabel::Stat(stat) => stat
-                .text(world, state.resource_estimate)
+                .text(world, state.display_estimate())
                 .unwrap_or_else(|| "--".into()),
             HudLabel::Spell(index) => world.gem(*index).map_or_else(String::new, |id| {
                 match u8::try_from(*index)
@@ -234,7 +242,7 @@ pub(super) fn update(
             stat.tint().with_alpha(0.58)
         }));
         let ratio = stat
-            .ratio(world, state.resource_estimate)
+            .ratio(world, state.display_estimate())
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
         #[allow(clippy::cast_possible_truncation)] // Ratio is bounded to 0..1.

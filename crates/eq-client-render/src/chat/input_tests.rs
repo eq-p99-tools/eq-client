@@ -136,6 +136,21 @@ fn assert_said(receiver: &std::sync::mpsc::Receiver<ClientCommand>, expected: &s
 }
 
 #[test]
+fn alt_enter_never_opens_the_chat_line() {
+    for text in [None, Some("\r")] {
+        let (mut app, receiver) = app(false, "");
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = false;
+        let mut enter = key(KeyCode::Enter, true, false);
+        enter.text = text.map(Into::into);
+        frame(&mut app, [key(KeyCode::AltLeft, true, false), enter]);
+        assert!(!app.world().resource::<crate::keys::Typing>().composing);
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
 fn keys_after_enter_belong_to_game_without_changing_the_submitted_line() {
     for detached in [false, true] {
         let (mut app, receiver) = app(detached, "before");
@@ -668,7 +683,7 @@ fn the_open_line_passes_ctrl_chords_and_f_keys_on_and_keeps_letters_and_paste() 
 }
 
 #[test]
-fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
+fn the_open_line_keeps_layout_characters_and_passes_shortcuts_on() {
     let (mut app, _receiver) = app(false, "before");
     crate::keys::testing::bind(
         &mut app,
@@ -703,8 +718,12 @@ fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
             key(KeyCode::KeyK, true, false),
         ],
     );
-    assert_eq!(seen(&app), (true, false, false, false));
-    assert_eq!(app.world().resource::<ChatState>().draft.text(), "before");
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(seen(&app), (!mac, false, false, false));
+    assert_eq!(
+        app.world().resource::<ChatState>().draft.text(),
+        if mac { "beforek" } else { "before" }
+    );
     frame(
         &mut app,
         [
@@ -713,9 +732,12 @@ fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
             key(KeyCode::KeyQ, true, false),
         ],
     );
-    // Alt Gr types its character and runs nothing.
-    assert_eq!(seen(&app), (false, false, false, false));
-    assert_eq!(app.world().resource::<ChatState>().draft.text(), "before@");
+    // Control with Option is a shortcut on Mac. Elsewhere AltGr types.
+    assert_eq!(seen(&app), (false, mac, false, false));
+    assert_eq!(
+        app.world().resource::<ChatState>().draft.text(),
+        if mac { "beforek" } else { "before@" }
+    );
 }
 
 #[test]
