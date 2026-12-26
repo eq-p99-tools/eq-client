@@ -279,8 +279,9 @@ first word, an ini-only switch, is sent as 0, the original's default.
 
 On Titanium, a death can also report the last hit. You see that hit before
 the slain message, with the usual chat filters. If you were neither the
-attacker nor the victim, the victim must be within 50 units horizontally. Height makes no difference. If the server sends a
-separate damage report too, you can see both lines.
+attacker nor the victim, the victim must be within 50 units horizontally.
+Height makes no difference. If the server sends a separate damage report
+too, you can see both lines.
 
 Scripts read a row with `filter.<kind>` (`show`, `hide`, `mine` or `group`)
 and step it with `click("filter", "<kind>")`, by the kind's stable name

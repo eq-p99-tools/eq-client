@@ -518,7 +518,7 @@ fn fatal_hit(world: &mut ClientWorld, source: u16, target: u16, kind: u8) -> Cha
         Instant::now(),
         &Catalog::default(),
     );
-    assert!(result.damage.is_empty());
+    assert_eq!(result.damage, [] as [Damage; 0]);
     assert!(!result.ignored());
     result
 }
@@ -539,7 +539,7 @@ fn fatal_hit_names_the_living_target_before_slain_even_after_an_equal_hit() {
         panic!("wanted hit then death: {:?}", result.notices);
     };
     assert_eq!(target.as_deref(), Some("a_rat"));
-    assert_eq!(previous.notices, [line.clone()]);
+    assert_eq!(previous.notices, std::slice::from_ref(line));
 }
 
 #[test]
@@ -576,7 +576,7 @@ fn fatal_hit_bystanders_use_horizontal_victim_range_for_melee_and_spells() {
 #[test]
 fn fatal_hit_keeps_own_spell_words_before_reset_and_skips_an_unknown_victim() {
     let mut world = fixture();
-    assert!(fatal_hit(&mut world, 9, 77, 4).notices.is_empty());
+    assert_eq!(fatal_hit(&mut world, 9, 77, 4).notices, [] as [Notice; 0]);
     world.zone.spawns.get_mut(&6).unwrap().state.position = position(400.0, 0.0, 0.0);
     let own = fatal_hit(&mut world, 6, 9, SPELL_DAMAGE_KIND);
     assert!(matches!(
