@@ -7,7 +7,10 @@ use eq_client_script::{
 };
 use serde_json::{Value, json};
 
-use crate::{exchange::Exchange, observation::observation};
+use crate::{
+    exchange::Exchange,
+    observation::{observation, session_state},
+};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const MISMATCH: &str = "receipt_mismatch";
@@ -30,6 +33,7 @@ pub(super) struct Control {
     instance: Option<String>,
     revision: u64,
     processed: u64,
+    session: Option<Value>,
     seen: Option<Value>,
     // A comparison survives dispatch. It cannot authorize another action.
     watched: Option<Value>,
@@ -44,6 +48,7 @@ impl Control {
             instance: None,
             revision: 0,
             processed: 0,
+            session: None,
             seen: None,
             watched: None,
             pending: None,
@@ -54,6 +59,11 @@ impl Control {
     }
 
     fn status(&mut self) -> Result<Value, &'static str> {
+        self.status_for(false)
+    }
+
+    // Only read final evidence from the headless process we already attached to.
+    fn status_for(&mut self, read_final: bool) -> Result<Value, &'static str> {
         let doc = self.files.status()?;
         let instance = doc["instance"]
             .as_str()
@@ -67,7 +77,11 @@ impl Control {
         if self.instance.as_deref().is_some_and(|old| old != instance) {
             return Err("instance_changed");
         }
-        if doc["version"].as_u64() != Some(VERSION) || doc["client_state"] != "open" {
+        let closed = read_final
+            && self.instance.is_some()
+            && doc["client_state"] == "closed"
+            && doc["session"]["host"] == "headless";
+        if doc["version"].as_u64() != Some(VERSION) || (!closed && doc["client_state"] != "open") {
             return Err("client_unavailable");
         }
         let counter = |key: &str, min| {
@@ -87,11 +101,12 @@ impl Control {
         &mut self,
         tick: &mut Tick<'_>,
         limit: Duration,
+        read_final: bool,
         ready: impl Fn(&Value) -> Result<bool, &'static str>,
     ) -> Result<Option<Value>, &'static str> {
         let deadline = (tick.now)() + limit;
         loop {
-            let status = self.status()?;
+            let status = self.status_for(read_final)?;
             if ready(&status)? {
                 return Ok(Some(status));
             }
@@ -106,7 +121,15 @@ impl Control {
 
     pub(super) fn call(&mut self, name: &str, args: &Value, tick: &mut Tick<'_>) -> Reply {
         match name {
+            "session_state" => {
+                self.session = None;
+                self.seen = None;
+                let view = session_state(&self.status_for(true)?)?;
+                self.session = Some(view.clone());
+                Ok(view)
+            }
             "observe" => {
+                self.session = None;
                 self.seen = None;
                 self.watched = None;
                 let view = observation(&self.status()?)?;
@@ -116,6 +139,7 @@ impl Control {
             "operation" if self.pending.is_some() => self.receipt(tick),
             "operation" => self.operation(args["wait_ms"].as_u64().unwrap_or(0), tick),
             _ if self.pending.is_some() => Err("check_pending_receipt".into()),
+            "camp" | "enter_world" => self.lifecycle(name, args, tick),
             "wait_group" => self.wait_group(args["wait_ms"].as_u64().unwrap_or(0), tick),
             "stop" => {
                 let status = self.status()?;
@@ -133,7 +157,7 @@ impl Control {
                 self.status()?;
                 let previous = self.revision;
                 let status = self
-                    .wait(tick, TIMEOUT, |doc| {
+                    .wait(tick, TIMEOUT, false, |doc| {
                         Ok(doc["revision"].as_u64() > Some(previous))
                     })?
                     .ok_or("stale_status")?;
@@ -154,6 +178,49 @@ impl Control {
         }
     }
 
+    fn lifecycle(&mut self, name: &str, args: &Value, tick: &mut Tick<'_>) -> Reply {
+        let seen = self.session.take().ok_or("session_state_first")?;
+        self.status()?;
+        let revision = self.revision;
+        let status = self
+            .wait(tick, TIMEOUT, false, |doc| {
+                Ok(doc["revision"].as_u64() > Some(revision))
+            })?
+            .ok_or("stale_status")?;
+        let current = session_state(&status)?;
+        for view in [&seen, &current] {
+            if !view["capabilities"]
+                .as_array()
+                .is_some_and(|verbs| verbs.iter().any(|verb| verb == name))
+            {
+                return Err("unsupported_action".into());
+            }
+        }
+        if seen["host"] != current["host"] {
+            return Err("host_changed".into());
+        }
+        let request = if name == "camp" {
+            same_world(&seen, &current)?;
+            if seen["phase"] != "world" || current["phase"] != "world" {
+                return Err("character_unavailable".into());
+            }
+            json!({"op":"act","action":{"kind":"camp"},"expected_world":current["world"],"observed_revision":current["revision"]})
+        } else {
+            if current["connection_revision"] != seen["connection_revision"]
+                || current["selection"] != seen["selection"]
+                || !current["selection"]["choices"]
+                    .as_array()
+                    .is_some_and(|choices| {
+                        choices.iter().any(|entry| entry["slot"] == args["slot"])
+                    })
+            {
+                return Err("selection_changed".into());
+            }
+            json!({"op":"enter_world","selection_id":current["selection"]["id"],"slot":args["slot"],"observed_revision":current["revision"]})
+        };
+        self.publish(&status, request, tick)
+    }
+
     fn wait_group(&mut self, millis: u64, tick: &mut Tick<'_>) -> Reply {
         let baseline = self
             .seen
@@ -161,7 +228,7 @@ impl Control {
             .or_else(|| self.watched.take())
             .ok_or("observe_first")?;
         require_group(&baseline)?;
-        let change = self.wait(tick, Duration::from_millis(millis), |doc| {
+        let change = self.wait(tick, Duration::from_millis(millis), false, |doc| {
             let view = observation(doc)?;
             same_world(&baseline, &view)?;
             require_group(&view)?;
@@ -204,7 +271,7 @@ impl Control {
             .and_then(|r| r["id"].as_u64())
             .ok_or(MISMATCH)?;
         let status = self
-            .wait(tick, TIMEOUT, |doc| {
+            .wait(tick, TIMEOUT, true, |doc| {
                 Ok(doc["last_processed_id"].as_u64() >= Some(id))
             })?
             .ok_or("receipt_unconfirmed")?;
@@ -234,7 +301,7 @@ impl Control {
             .as_u64()
             .filter(|&n| n > 0)
             .ok_or(MISMATCH)?;
-        if request["op"] == "act" {
+        if request["op"] == "act" || request["op"] == "enter_world" {
             if reply["outcome"] != "accepted"
                 || reply["code"] != "start_queued"
                 || find(&status, run)?["expected_world"] != request["expected_world"]
@@ -256,11 +323,11 @@ impl Control {
 
     fn operation(&mut self, wait_ms: u64, tick: &mut Tick<'_>) -> Reply {
         let OwnedRun { id, target } = self.owned.ok_or("no_owned_run")?;
-        let status = match self.wait(tick, Duration::from_millis(wait_ms), |doc| {
+        let status = match self.wait(tick, Duration::from_millis(wait_ms), true, |doc| {
             terminal(find(doc, id)?)
         })? {
             Some(status) => status,
-            None => self.status()?,
+            None => self.status_for(true)?,
         };
         let run = find(&status, id)?;
         let mut answer = json!({"run_id":id,"phase":run["phase"],"terminal":terminal(run)?,

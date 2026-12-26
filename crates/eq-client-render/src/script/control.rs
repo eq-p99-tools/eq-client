@@ -1,5 +1,6 @@
 //! Opt-in local control of the existing executor. No gameplay is implemented here.
 pub(super) mod agent;
+mod lifecycle;
 mod observe;
 mod runbook;
 
@@ -435,6 +436,7 @@ impl Bridge {
             "admission_id":self.admission_id,"control_health":self.channel_health(),
             "world":world_json(self.world.as_ref()),
             "agent":self.agent.as_ref().map(|view| &view.latest),
+            "session":self.agent.as_ref().map(|view| &view.session),
             "cursor_setup":{
                 "state":self.cursor.blocked.unwrap_or("empty"),
                 "queued":self.cursor.queued,
@@ -602,10 +604,10 @@ fn receive(
         .require_empty_cursor
         .unwrap_or(bridge.require_empty_cursor);
     let receipt = match &request.operation {
-        Operation::Start(_) | Operation::Act(_) if script.is_some() => {
+        Operation::Start(_) | Operation::Act(_) | Operation::EnterWorld(_) if script.is_some() => {
             Receipt::rejected(request.id, "busy")
         }
-        Operation::Start(_) | Operation::Act(_) => start_request(
+        Operation::Start(_) | Operation::Act(_) | Operation::EnterWorld(_) => start_request(
             &mut bridge,
             (&request, require_empty, real.now()),
             (&settings.0, &online),
@@ -657,7 +659,15 @@ fn start_request(
 ) -> Receipt {
     let request_id = request.id;
     let expected_world = request.expected_world.as_ref();
-    let direct = if let Operation::Act(action) = &request.operation {
+    let direct = if let Operation::EnterWorld(entry) = &request.operation {
+        let Some(view) = bridge.agent.as_ref().filter(|_| settings.local_session) else {
+            return Receipt::rejected(request_id, "agent_disabled");
+        };
+        match view.enter(*entry, online, now) {
+            Ok(guard) => Some(guard),
+            Err(reason) => return Receipt::rejected(request_id, reason),
+        }
+    } else if let Operation::Act(action) = &request.operation {
         let Some(view) = bridge.agent.as_ref().filter(|_| settings.local_session) else {
             return Receipt::rejected(request_id, "agent_disabled");
         };
@@ -685,6 +695,12 @@ fn start_request(
     let (compiled, origin) = match &request.operation {
         Operation::Start(source) => (prepare(source, &bridge.root), "control"),
         Operation::Act(action) => (Ok(action.program()), "agent"),
+        Operation::EnterWorld(entry) => {
+            let Some(name) = direct.as_ref().and_then(agent::Guard::listed_name) else {
+                return Receipt::rejected(request_id, "selection_changed");
+            };
+            (Ok(entry.program(name)), "agent")
+        }
         _ => return Receipt::rejected(request_id, "invalid_operation"),
     };
     let program = match compiled {
@@ -755,13 +771,30 @@ fn prepare(source: &str, base: &std::path::Path) -> Result<Program, super::Parse
     Ok(program)
 }
 
+impl Script {
+    /// Take this frame's direct choice once, after the list owner receives updates.
+    pub(crate) fn pending_entry(
+        &self,
+        online: &crate::online::OnlineState,
+        now: Instant,
+    ) -> Option<(&str, &std::sync::OnceLock<bool>)> {
+        self.direct.as_ref()?.take_entry(online, now)
+    }
+}
+
+type Display<'w> = (
+    Option<Res<'w, crate::inventory::InventoryState>>,
+    Option<Res<'w, crate::login::FrontEnd>>,
+    Option<Res<'w, crate::character_create::Editor>>,
+);
+
 fn publish(
     time: Res<Time<Real>>,
     real: crate::real_clock::RealClock,
     script: Option<Res<Script>>,
     status: Res<RunStatus>,
     online: Res<crate::online::OnlineState>,
-    inventory: Option<Res<crate::inventory::InventoryState>>,
+    (inventory, front, editor): Display<'_>,
     mut bridge: ResMut<Bridge>,
 ) {
     observe_run(&mut bridge, script.as_deref(), &status);
@@ -774,7 +807,10 @@ fn publish(
     bridge.revision = bridge.revision.saturating_add(1);
     let revision = bridge.revision;
     let interval = if let Some(view) = &mut bridge.agent {
-        view.record(&online, revision, real.now());
+        let screen = front
+            .filter(|_| !editor.is_some_and(|editor| editor.active()))
+            .map(|front| front.screen(&online));
+        view.record(&online, revision, real.now(), screen);
         agent::POLL
     } else {
         POLL

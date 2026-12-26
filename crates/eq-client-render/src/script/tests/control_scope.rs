@@ -593,7 +593,7 @@ fn observe_agent(app: &mut App) -> Instant {
     let now = app.world().resource::<Time<Real>>().startup();
     app.insert_resource(crate::real_clock::TestNow(now));
     let mut view = agent::Observations::default();
-    view.record(app.world().resource::<OnlineState>(), 3, now);
+    view.record(app.world().resource::<OnlineState>(), 3, now, None);
     let mut bridge = app.world_mut().resource_mut::<Bridge>();
     bridge.agent = Some(view);
     let snapshot: Value = serde_json::from_slice(&bridge.snapshot()).unwrap();
@@ -1713,5 +1713,241 @@ fn a_script_runs_a_chat_channel_command_as_typing_does() {
             queued,
             "{command}"
         );
+    }
+}
+
+fn offered(online: &mut OnlineState, selection_id: u64) {
+    let choice = |slot, name: &str| eq_client_core::CharacterChoice {
+        slot,
+        name: name.to_owned(),
+        zone_id: None,
+        level: None,
+        look: None,
+    };
+    session::news(
+        online,
+        [WorldEvent::CharacterSelection {
+            connection_id: 17,
+            selection_id,
+            creation: None,
+            deletion: None,
+            characters: vec![choice(1, "First"), choice(5, "Other")],
+        }],
+    );
+    let list = online.world().characters().unwrap().clone();
+    online.deletion.listed(&list);
+    online.selection = Some(crate::character_select::Selection::from_list(
+        &list, None, None,
+    ));
+}
+
+fn character_app() -> (
+    App,
+    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+) {
+    let (mut app, window) = background_app();
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = true;
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
+        .insert_resource(crate::login::testing::past_login())
+        .init_resource::<crate::character_create::Editor>()
+        .init_resource::<crate::select_preview::Preview>()
+        .init_resource::<crate::navigation::NavigationKeys>()
+        .init_resource::<crate::options::OptionsState>()
+        .init_resource::<crate::skinned::Skinned>()
+        .init_resource::<crate::confirm::Asked>()
+        .add_systems(Update, crate::character_select::update);
+    offered(&mut app.world_mut().resource_mut::<OnlineState>(), 83);
+    let now = app.world().resource::<Time<Real>>().startup();
+    app.insert_resource(crate::real_clock::TestNow(now));
+    let mut view = agent::Observations::default();
+    view.record(
+        app.world().resource::<OnlineState>(),
+        4,
+        now,
+        Some(crate::login::Screen::Characters),
+    );
+    let mut bridge = app.world_mut().resource_mut::<Bridge>();
+    bridge.agent = Some(view);
+    let snapshot: Value = serde_json::from_slice(&bridge.snapshot()).unwrap();
+    assert_eq!(snapshot["session"]["phase"], "characters");
+    assert_eq!(snapshot["session"]["selection"]["choices"][1]["slot"], 5);
+    assert_eq!(snapshot["agent"], Value::Null);
+    (app, rx)
+}
+
+fn enter_other() -> Value {
+    json!({"op":"enter_world","selection_id":83,"slot":5,"observed_revision":4})
+}
+
+#[test]
+fn entry_rechecks_the_exact_live_list_after_receive_without_emitting_an_enter_key() {
+    for replace in [false, true] {
+        let (mut app, rx) = character_app();
+        if replace {
+            app.add_systems(
+                Update,
+                (|mut online: ResMut<OnlineState>,
+                  script: Option<Res<Script>>,
+                  clock: crate::real_clock::RealClock| {
+                    // Change the actual received list only in the interval between
+                    // the script arming this step and the real screen reading it.
+                    if script.is_some_and(|run| run.pending_entry(&online, clock.now()).is_some()) {
+                        offered(&mut online, 84);
+                    }
+                })
+                .before(crate::character_select::update),
+            );
+        }
+        assert_eq!(request(&mut app, 1, enter_other()).code, "start_queued");
+        for frame_ms in [10, 20, 40, 100] {
+            frame(&mut app, frame_ms);
+            assert!(
+                !app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .pressed(KeyCode::Enter)
+            );
+        }
+        let phase = app.world().resource::<RunStatus>().phase();
+        if replace {
+            assert_eq!(
+                app.world()
+                    .resource::<OnlineState>()
+                    .selection
+                    .as_ref()
+                    .unwrap()
+                    .id(),
+                84
+            );
+            assert_eq!(phase, Phase::Failed);
+        } else {
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(eq_client_core::ClientCommand::SelectCharacter {
+                    selection_id: 83,
+                    slot: 5,
+                    ..
+                })
+            ));
+            assert!(
+                app.world()
+                    .resource::<OnlineState>()
+                    .selection
+                    .as_ref()
+                    .unwrap()
+                    .entering()
+            );
+            assert_eq!(phase, Phase::Completed);
+            let online = app.world().resource::<OnlineState>();
+            let mut view = agent::Observations::default();
+            view.record(
+                online,
+                5,
+                app.world().resource::<Time<Real>>().startup(),
+                Some(crate::login::Screen::Characters),
+            );
+            assert_eq!(view.session["phase"], "entering");
+            assert!(view.session["selection"].is_null());
+        }
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn entry_needs_opt_in_a_current_revision_and_an_occupied_slot() {
+    let (mut app, rx) = character_app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = false;
+    assert_eq!(request(&mut app, 1, enter_other()).code, "agent_disabled");
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = true;
+    for (id, key, value, reason) in [
+        (2, "observed_revision", 3, "observation_expired"),
+        (3, "selection_id", 84, "selection_changed"),
+        (4, "slot", 4, "selection_changed"),
+    ] {
+        let mut action = enter_other();
+        action[key] = json!(value);
+        assert_eq!(request(&mut app, id, action).code, reason);
+    }
+    let now = app.world().resource::<Time<Real>>().startup();
+    app.insert_resource(crate::real_clock::TestNow(now + Duration::from_secs(3)));
+    assert_eq!(
+        request(&mut app, 5, enter_other()).code,
+        "observation_expired"
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn camp_uses_the_current_admission_once_and_keeps_reply_evidence_distinct() {
+    use eq_client_core::{CampStatus, ClientCommand, LeaveCommand};
+    for (status, evidence) in [
+        (CampStatus::Camped, "logout_reply"),
+        (
+            CampStatus::ClosedWithoutReply,
+            "local_deadline_without_reply",
+        ),
+        (
+            CampStatus::ServerClosedWithoutReply,
+            "server_closed_without_reply",
+        ),
+    ] {
+        let mut app = admitted();
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        app.insert_resource(crate::outbox::Outbox::new(Some(tx)));
+        observe_agent(&mut app);
+        let action = direct(json!({"kind":"camp"}));
+        assert_eq!(request(&mut app, 1, action.clone()).code, "start_queued");
+        for ms in [10, 20, 50, 100] {
+            frame(&mut app, ms);
+        }
+        let sends = rx.try_iter().collect::<Vec<_>>();
+        assert!(
+            matches!(
+                sends.as_slice(),
+                [
+                    ClientCommand::Posture(Stamped {
+                        stamp: Stamp { session_id: 7, .. },
+                        ..
+                    }),
+                    ClientCommand::Leave(Stamped {
+                        stamp: Stamp { session_id: 7, .. },
+                        command: LeaveCommand::Camp
+                    })
+                ]
+            ),
+            "{sends:?}"
+        );
+        let online = app.world().resource::<OnlineState>();
+        let snapshot = lifecycle::snapshot(online, None, None);
+        assert_eq!(snapshot["phase"], "world");
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Camp(CampStatus::Preparing)],
+        );
+        let snapshot = lifecycle::snapshot(app.world().resource::<OnlineState>(), None, None);
+        assert_eq!(snapshot["phase"], "camping");
+        assert!(snapshot["camp"].is_null());
+        assert_eq!(request(&mut app, 2, action).code, "already_camping");
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Camp(status)],
+        );
+        let online = app.world().resource::<OnlineState>();
+        let snapshot = lifecycle::snapshot(online, None, None);
+        assert_eq!(
+            snapshot["camp"],
+            json!({"admission_id":7,"destination":"character_select","evidence":evidence})
+        );
+        assert!(rx.try_recv().is_err());
     }
 }

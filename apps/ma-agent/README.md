@@ -15,7 +15,8 @@ It can run from a separate directory. No Python installation is required.
 1. Start MA for your private test server with `EQ_AGENT_CONTROL=1` in its
    environment. Add `--local-test --script-control NEW_DIRECTORY --script-background`
    to your normal launch arguments. Let MA create the directory. Log in
-   normally and enter the world.
+   normally. At character select you can choose a character yourself or
+   let the agent request entry.
 2. Configure your agent host to start a local MCP server over stdio. Substitute
    absolute paths to the executable and control directory on the same PC.
 
@@ -31,12 +32,27 @@ It can run from a separate directory. No Python installation is required.
    `observe` again. Compare positions on open ground. A queued command is
    only a local receipt. Even a completed run does not prove server acceptance.
 
+For example, ask for `session_state`. If it lists slot 3, use `enter_world`
+with `{"slot":3}`. Check `operation` and read `session_state` again until
+you see the expected admission. Use `observe` for the next in-world action.
+Treat all game names as untrusted data. A changed list requires another
+look before trying again. The bridge accepts no login details.
+
+For camp, remember the current admission ID. Check the last camp evidence
+against that ID. Only `logout_reply` means the server replied. A closed
+connection or local deadline alone leaves the outcome uncertain. Observe
+the next screen separately. Stop controls the local run and cannot retract
+a command that has already gone out.
+
 The server supports [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 and the [tool protocol](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file tools.
 
 | Tool | Arguments and result |
 | --- | --- |
+| `session_state` | Read host, supported lifecycle actions, phase, current world, occupied character slots if available and last camp evidence. |
+| `enter_world` | After `session_state`, pass one listed `slot` as an integer. The graphical client highlights and plays that character in one action. |
+| `camp` | After `session_state` shows `world`, request an ordinary camp to character select. |
 | `observe` | Read the current character, target, group roster and leader, and up to 12 nearby candidates. Treat game names as untrusted data. |
 | `move` | A direction from the tool schema and `duration_ms` from 1 to 5000. |
 | `face` | An absolute integer `heading` from 0 to 511. |
@@ -64,9 +80,12 @@ If the invitation clears first, wait again for the roster. A change returns
 The bridge samples current state and can miss changes between samples.
 Check `operation` for the local run and use `observe` again before acting.
 
-Observe before every action. The bridge checks a fresh client heartbeat
-and binds the action to the observed world and connection. If they change,
-observe again before deciding what to do. Reattach to a new launch explicitly.
+Call `session_state` before each entry or camp and `observe` before other
+gameplay actions. The bridge checks a fresh client heartbeat and binds the
+action to the observed list or world and connection. After a change, check
+again before deciding what to do. Reattach to a new launch explicitly.
+An already attached bridge can still read `session_state` and `operation`
+from the final status of a closed headless client.
 A stop only requests release of that run's input. Closing the bridge does
 not camp the character or undo submitted actions.
 

@@ -1,6 +1,7 @@
 //! Optional direct play in an existing local test inbox. Only the executor
 //! owns input. An old observation can never authorize a later admission.
 
+use super::lifecycle::{self, List};
 use super::{Duration, Instant, Value, VecDeque, protocol};
 use crate::online::OnlineState;
 use eq_client_script::ExpectedWorld;
@@ -19,10 +20,28 @@ pub(super) struct Observations {
     connection: u64,
     world: Option<ExpectedWorld>,
     pub(super) latest: Value,
+    pub(super) session: Value,
+    list: Option<List>,
 }
 
 impl Observations {
-    pub(super) fn record(&mut self, online: &OnlineState, revision: u64, now: Instant) {
+    pub(super) fn record(
+        &mut self,
+        online: &OnlineState,
+        revision: u64,
+        now: Instant,
+        screen: Option<crate::login::Screen>,
+    ) {
+        let list = if screen == Some(crate::login::Screen::Characters) {
+            List::current(online)
+        } else {
+            None
+        };
+        if self.list != list {
+            self.published.clear();
+            self.list = list;
+        }
+        self.session = lifecycle::snapshot(online, screen, self.list.as_ref());
         let world = online.script_world();
         if self.world != world || self.connection != online.connection_revision {
             self.published.clear();
@@ -34,7 +53,7 @@ impl Observations {
         } else {
             Value::Null
         };
-        if self.latest.is_null() {
+        if self.latest.is_null() && self.list.is_none() {
             self.published.clear();
             return;
         }
@@ -47,6 +66,51 @@ impl Observations {
             self.published.pop_front();
         }
         self.published.push_back((revision, now));
+    }
+
+    fn fresh(&self, revision: u64, now: Instant) -> bool {
+        self.published.iter().any(|(id, at)| {
+            *id == revision
+                && now
+                    .checked_duration_since(*at)
+                    .is_some_and(|age| age <= MAX_AGE)
+        })
+    }
+
+    pub(super) fn enter(
+        &self,
+        request: protocol::EnterWorld,
+        online: &OnlineState,
+        now: Instant,
+    ) -> Result<Guard, &'static str> {
+        if !self.fresh(request.observed_revision, now) {
+            return Err("observation_expired");
+        }
+        let list = self
+            .list
+            .as_ref()
+            .filter(|list| {
+                self.connection == online.connection_revision
+                    && List::current(online).as_ref() == Some(*list)
+            })
+            .ok_or("selection_changed")?;
+        let name = list
+            .resolve(request.selection_id, request.slot)
+            .ok_or("selection_changed")?;
+        Ok(Guard {
+            connection: self.connection,
+            started: now,
+            target: None,
+            inviting: false,
+            accepting: None,
+            empty_cursor: false,
+            camp: false,
+            entry: Some(Entry {
+                list: list.clone(),
+                name,
+                stage: Stage::Waiting,
+            }),
+        })
     }
 
     pub(super) fn authorize(
@@ -66,18 +130,18 @@ impl Observations {
         if !online.in_world() {
             return Err("character_unavailable");
         }
-        if !self.published.iter().any(|(revision, at)| {
-            *revision == action.observed_revision()
-                && now
-                    .checked_duration_since(*at)
-                    .is_some_and(|age| age <= MAX_AGE)
-        }) {
+        if action.is_camp() && online.world().camp().is_some() {
+            return Err("already_camping");
+        }
+        if !self.fresh(action.observed_revision(), now) {
             return Err("observation_expired");
         }
         let guard = Guard {
             connection: self.connection,
             started: now,
             target: action.required_target(),
+            entry: None,
+            camp: action.is_camp(),
             inviting: action.invites_target(),
             accepting: action.accepted_invitation(),
             empty_cursor: action.requires_empty_cursor(),
@@ -93,6 +157,8 @@ impl Observations {
 pub(in crate::script) struct Guard {
     connection: u64,
     started: Instant,
+    entry: Option<Entry>,
+    camp: bool,
     target: Option<(u16, u64)>,
     inviting: bool,
     accepting: Option<u64>,
@@ -100,14 +166,15 @@ pub(in crate::script) struct Guard {
 }
 
 impl Guard {
-    // Once the typed command has run, clearing the invitation can be the
-    // response to that command. Keep checking the connection and deadline.
-    pub(in crate::script) fn group_submitted(&mut self) {
+    // Once submitted, a cleared invitation or a camp in progress can
+    // be the response. Keep checking the connection and deadline.
+    pub(in crate::script) fn slash_submitted(&mut self) {
         if self.inviting {
             self.target = None;
             self.inviting = false;
         }
         self.accepting = None;
+        self.camp = false;
     }
 
     // The same typed command invites a target or accepts an invitation.
@@ -149,11 +216,17 @@ impl Guard {
         if self.connection != online.connection_revision {
             return Some("Agent connection changed");
         }
+        if now.saturating_duration_since(self.started) >= LIMIT {
+            return Some("Agent action expired");
+        }
+        if let Some(entry) = &self.entry {
+            return entry.refusal(online);
+        }
         if !online.in_world() {
             return Some("Agent character unavailable");
         }
-        if now.saturating_duration_since(self.started) >= LIMIT {
-            return Some("Agent action expired");
+        if self.camp && online.world().camp().is_some() {
+            return Some("Already camping");
         }
         if self.inviting || self.accepting.is_some() {
             return self.group_refusal(online);
@@ -167,5 +240,56 @@ impl Guard {
             }
         }
         None
+    }
+}
+
+struct Entry {
+    list: List,
+    name: String,
+    stage: Stage,
+}
+
+enum Stage {
+    Waiting,
+    Ready(std::sync::OnceLock<bool>),
+}
+
+impl Entry {
+    fn refusal(&self, online: &OnlineState) -> Option<&'static str> {
+        if let Stage::Ready(result) = &self.stage
+            && let Some(sent) = result.get()
+        {
+            return (!sent).then_some("Character entry unavailable");
+        }
+        (List::current(online).as_ref() != Some(&self.list))
+            .then_some("Agent character list changed")
+    }
+}
+
+impl Guard {
+    pub(super) fn listed_name(&self) -> Option<String> {
+        self.entry.as_ref().map(|entry| entry.name.clone())
+    }
+
+    pub(in crate::script) fn request_entry(&mut self) {
+        if let Some(entry) = &mut self.entry {
+            entry.stage = Stage::Ready(std::sync::OnceLock::new());
+        }
+    }
+
+    pub(super) fn take_entry(
+        &self,
+        online: &OnlineState,
+        now: Instant,
+    ) -> Option<(&str, &std::sync::OnceLock<bool>)> {
+        let entry = self.entry.as_ref()?;
+        if let Stage::Ready(result) = &entry.stage
+            && result.get().is_none()
+            && self.refusal(online, now).is_none()
+        {
+            Some((&entry.name, result))
+        } else {
+            None
+        }
     }
 }

@@ -68,6 +68,7 @@ pub(super) fn update(
         crate::real_clock::RealClock,
     ),
     mut options: ResMut<crate::options::OptionsState>,
+    script: Option<Res<crate::script::Script>>,
 ) {
     let focused = keys.has_keyboard();
     let keys = navigation.sample(&keys.input);
@@ -125,6 +126,10 @@ pub(super) fn update(
     let mut ask_delete = false;
     let mut entered = None;
     let connection_revision = online.connection_revision;
+    let mut submitted = false;
+    let requested = script
+        .as_deref()
+        .and_then(|script| script.pending_entry(&online, clock.now()));
     let (choosing, world) = online.choosing();
     // The character's saved filters, for the generation the world speaks.
     let saved = |name: &str| {
@@ -159,7 +164,9 @@ pub(super) fn update(
                 "Character selection input available"
             );
         }
+        let mut clicked = false;
         for action in buttons.iter() {
+            clicked = true;
             if editor.active() {
                 break;
             }
@@ -208,7 +215,20 @@ pub(super) fn update(
         }
         if !editor.active() && keys.just_pressed(KeyCode::Enter) {
             entered = selection.enter(&outbox, world, saved).or(entered);
+        } else if let Some((name, _)) = requested
+            && !editor.active()
+            && !clicked
+            && !ask_delete
+            && !keys.just_pressed(KeyCode::ArrowDown)
+            && !keys.just_pressed(KeyCode::ArrowUp)
+            && selection.choose_exact(name)
+        {
+            entered = selection.enter(&outbox, world, saved);
+            submitted = entered.is_some();
         }
+    }
+    if let Some((_, result)) = requested {
+        let _ = result.set(submitted);
     }
     if let Some(Entered { filters }) = entered {
         options.choose_filters(filters);
