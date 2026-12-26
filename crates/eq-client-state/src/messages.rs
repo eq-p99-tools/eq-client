@@ -8,20 +8,25 @@ use std::path::Path;
 /// The installed client's string tables (`eqstr_us.txt` and `dbstr_us.txt`),
 /// which turn a server's message numbers into words.
 #[derive(Resource, Default)]
-pub struct Messages(StringTable, DbStrings);
+pub struct Messages {
+    strings: StringTable,
+    database: DbStrings,
+    missing_server_lines: bool,
+}
 
 impl Messages {
     /// The installed `client`'s table; missing or incompatible local files
     /// leave numeric server reasons available.
     pub fn load(directory: Option<&Path>, client: eq_client_assets::ui::InstalledClient) -> Self {
-        Self(
-            directory
+        Self {
+            strings: directory
                 .and_then(|directory| StringTable::read(directory, client).ok())
                 .unwrap_or_default(),
-            directory
+            database: directory
                 .and_then(|directory| DbStrings::read(directory, client).ok())
                 .unwrap_or_default(),
-        )
+            missing_server_lines: crate::generations::installed(client).missing_server_lines,
+        }
     }
 
     /// A table from the text of a string file.
@@ -33,19 +38,23 @@ impl Messages {
     /// A table from the texts of a string file and a database string file.
     #[cfg(any(test, feature = "testing"))]
     pub fn parse_with_database(text: &str, database: &str) -> Self {
-        Self(StringTable::parse(text), DbStrings::parse(database))
+        Self {
+            strings: StringTable::parse(text),
+            database: DbStrings::parse(database),
+            ..Self::default()
+        }
     }
 
     /// A string that takes no arguments, in the installed client's words;
     /// None where the installation lacks it.
     pub fn argument_free(&self, id: u32) -> Option<&str> {
-        self.0.argument_free(id)
+        self.strings.argument_free(id)
     }
 
     /// Why a cast was interrupted, as the chat says it. Interrupt packets
     /// supply a reason ID but no format arguments; never invent them.
     pub fn interruption(&self, id: u32) -> Said {
-        self.0.argument_free(id).map_or_else(
+        self.strings.argument_free(id).map_or_else(
             || Said::own(format!("Casting interrupted (server reason {id})")),
             Said::official,
         )
@@ -54,8 +63,8 @@ impl Messages {
     /// A string with these arguments in it, in the installed client's words;
     /// None where the installation lacks it.
     pub fn formatted(&self, id: u32, arguments: &[String]) -> Option<String> {
-        self.0
-            .format_with_database(id, arguments, &self.1)
+        self.strings
+            .format_with_database(id, arguments, &self.database)
             .map(|formatted| formatted.text)
     }
 
@@ -93,7 +102,10 @@ impl Messages {
             .map(|argument| argument.text.clone())
             .collect();
         plain.resize(plain.len().max(9), String::new());
-        if let Some(formatted) = self.0.format_with_database(id, &plain, &self.1) {
+        if let Some(formatted) = self
+            .strings
+            .format_with_database(id, &plain, &self.database)
+        {
             let mut words = RichText::from(formatted.text);
             for span in formatted.arguments {
                 if let Some(argument) = arguments.get(span.index) {
@@ -105,6 +117,13 @@ impl Messages {
                 source: Source::Official,
                 message_type: None,
             }
+        } else if self.missing_server_lines
+            && arguments
+                .iter()
+                .all(|argument| argument.item_links.is_empty())
+            && let Some(line) = missing_line(id, &plain[..arguments.len()])
+        {
+            Said::own(line)
         } else {
             let mut words = RichText::from(format!("Server message {id}"));
             for (index, argument) in arguments.iter().enumerate() {
@@ -131,7 +150,7 @@ impl Messages {
     /// An argument-free string as the chat says it, or the fallback in this
     /// client's words where the installation lacks it.
     pub fn said_text(&self, id: u32, fallback: &str) -> Said {
-        self.0
+        self.strings
             .argument_free(id)
             .map_or_else(|| Said::own(fallback), Said::official)
     }
@@ -164,10 +183,45 @@ impl Messages {
 
     /// Returns a local argument-free message, or the fallback when unavailable.
     pub fn text(&self, id: u32, fallback: &str) -> String {
-        self.0
+        self.strings
             .argument_free(id)
             .map_or_else(|| fallback.into(), str::to_owned)
     }
+}
+
+// A labelled departure `missing-server-lines`. Titanium reports a missing
+// string and its number. These messages follow the argument order of
+// EQEmu's zone senders. Only plain values belong in these slots.
+fn missing_line(id: u32, args: &[String]) -> Option<String> {
+    if args
+        .iter()
+        .any(|s| s.trim().is_empty() || s.contains(char::is_control))
+    {
+        return None;
+    }
+    let amount =
+        |s: &str| s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<i64>().is_ok_and(|n| n > 0);
+    Some(match (id, args) {
+        // Task acceptance, disarm and spell or discipline restrictions.
+        (615, []) => "Your level is outside the range for this task.".into(),
+        (4583, []) => "You can't disarm this target.".into(),
+        (4602, []) => "Move farther from your target to cast this spell.".into(),
+        (9190, []) => "You can cast this spell only out of combat.".into(),
+        (9191, []) => "You can cast this spell only in combat.".into(),
+        (9192, []) => "You can use this ability only out of combat.".into(),
+        (9194, []) => "You can use this ability only in combat.".into(),
+        (13004, []) => "You need a higher level to learn this discipline.".into(),
+        (11004, [new, known]) => format!("You already know {known}, a higher rank of {new}."),
+        (11015, [actor]) => format!("{actor} rampages in all directions!"),
+        // Mob::CommonDamage sends different arguments to the victim and observers.
+        (12954, [n, caster, spell]) if amount(n) => {
+            format!("You take {n} damage from {caster}'s {spell}.")
+        }
+        (13327, [victim, n, caster, spell]) if amount(n) => {
+            format!("{victim} takes {n} damage from {caster}'s {spell}.")
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -325,7 +379,7 @@ mod tests {
                 Said::own("Server message 12954: 2, Ada, Embers")
             );
         }
-        table.0 = StringTable::parse("EQST0002\n0 1\n12954 Local %2 %3 %1\n");
+        table.strings = StringTable::parse("EQST0002\n0 1\n12954 Local %2 %3 %1\n");
         assert_eq!(
             table.linked(12954, &args),
             Said::official("Local Ada Embers 2")

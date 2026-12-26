@@ -1830,3 +1830,29 @@ fn an_absent_target_record_keeps_self_and_other_dialects_wording() {
         );
     }
 }
+
+#[test]
+fn missing_spell_text_keeps_unexpected_links_clickable() {
+    use eq_client_assets::ui::InstalledClient;
+    let messages = Messages::load(None, InstalledClient::Titanium);
+    let line = |caster| {
+        let notice = eq_client_core::world::Notice::ServerString {
+            id: 12954,
+            arguments: vec!["42".into(), caster, "Embers".into()],
+            message_type: Some(325),
+        };
+        let mut lines = wording(&notice, Some(&messages));
+        assert_eq!(lines.len(), 1);
+        crate::chat::system_line(lines.remove(0).1).message
+    };
+    assert_eq!(
+        line("a moth".into()).text,
+        "You take 42 damage from a moth's Embers."
+    );
+    let linked = line(linked_argument("Shield", 7));
+    assert_eq!(linked.text, "Server message 12954: 42, a Shield, Embers");
+    assert_eq!(linked.item_links.len(), 1);
+    let link = &linked.item_links[0];
+    assert_eq!(link.item_id, 7);
+    assert_eq!(&linked.text[link.text_start..link.text_end], "Shield");
+}
