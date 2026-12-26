@@ -24,6 +24,8 @@ serde_json.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+eq-client-assets = { workspace = true, features = ["testing"] }
+eq-client-movement = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

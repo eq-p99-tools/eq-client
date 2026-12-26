@@ -63,5 +63,36 @@ and `session.camp` evidence. Only a logout reply to the requested camp
 produces success. Refusal, loss of the worker, a local close or a minute
 without a reply fails the session. Check server state separately if in doubt.
 
-This host does not take arbitrary scripts, GUI requests, movement or combat.
+## Optional movement on dry terrain
+
+For a known static test area, add both `--eq-dir <installation>` and
+`--allow-movement`. This enables speed reports. Wait for `move` in
+`session.capabilities` before requesting a move. Use a fresh observation
+after each action. The observed position, placement and accepted speed
+report must still match at dispatch.
+
+The host loads the default installed player model and requires a known
+standing posture, empty cursor, no active buffs, complete speed
+inputs and the worker's matching positive grant. It withholds movement on
+zones containing liquid regions or with any received doors or carriers.
+Use only areas known to be free of dynamic obstacles. An empty door list
+cannot prove the server has finished describing the zone.
+
+The typed `move` action supports forward, back, strafe and turn. The host
+uses the normal movement controller, with a virtual view aligned to the
+received heading. A stop request for that run releases the held direction.
+Other actions must wait for release and outstanding local replies. A stop receipt means
+release was requested. Wait for the terminal run result.
+
+Allow time for the 50 ms host tick and the movement sampling interval.
+Very short requests may expire without taking a step. A completed run
+records `local_worker_motion` when all posted steps received local replies
+and the player changed position or heading. This does not establish server
+acceptance, distance or arrival. An interruption, worker refusal or missing
+reply disables further motion in that session. Read `session.movement.state` and the run
+result before continuing.
+
+There is no route planning, swimming, airborne travel, zone crossing or
+handling of doors, lifts and boats. This host does not take arbitrary
+scripts, GUI requests or combat.
 It has no interactive character selection or persistent world handoff.
