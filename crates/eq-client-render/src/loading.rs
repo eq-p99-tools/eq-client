@@ -52,8 +52,8 @@ use std::{
 
 type Picture = (Handle<Image>, Vec2);
 
-/// The most it stays once the zone's scene is drawn, whatever spawns
-/// or window placements are still to come.
+/// The most it stays once the scene is installed, whatever scenery,
+/// spawns or window placements are still to come.
 const MOST: f32 = 4.0;
 /// The most it stays while a transfer runs, or while an admitted zone's
 /// scene loads. A transfer that hangs this long is stuck, and the player
@@ -320,7 +320,7 @@ pub(crate) struct Loading {
     /// Whether the cover's drawing waited for the player's casting gesture
     /// in the last frame drawn.
     waiting: bool,
-    /// Whether the spawns around the player were all drawn at the last look.
+    /// Whether the nearby scenery and spawns were ready at the last look.
     settled: bool,
 }
 
@@ -656,8 +656,8 @@ impl ArrivalLayout<'_, '_> {
 
 /// Follows the move between zones: a transfer the server offered puts the
 /// cover up for up to [`STUCK`] seconds, and a new admission keeps it up
-/// while its scene loads, for up to [`STUCK`] seconds, then until the spawns
-/// around the player are drawn and the layout is stable, at most [`MOST`]
+/// while its scene loads, for up to [`STUCK`] seconds, then until nearby scenery
+/// and spawns are ready and the layout is stable, at most [`MOST`]
 /// seconds after the scene.
 fn track(
     time: Res<Time>,
@@ -666,11 +666,15 @@ fn track(
     mut loading: ResMut<Loading>,
     windows: Option<ResMut<crate::windows::Covered>>,
     mut layout: ArrivalLayout,
+    scenery: Query<&crate::programs::Arrival>,
 ) {
     let world = online.world();
     let now = time.elapsed_secs();
     let admission = world.session_id();
-    let settled = world.connected() && nearby.is_none_or(|nearby| nearby.settled());
+    // Only a successfully installed online scene has a render receipt.
+    let settled = world.connected()
+        && nearby.is_none_or(|nearby| nearby.settled())
+        && scenery.iter().all(crate::programs::Arrival::ready);
     let layout_ready = layout.ready(
         admission == loading.admission
             && matches!(loading.phase, Phase::Arriving(_, Some(_)))
@@ -727,8 +731,8 @@ fn track(
 }
 
 /// Logs the cover going up and down, so a session's log says when each zone
-/// change kept the player waiting and whether the spawns around them were
-/// all drawn when it lifted.
+/// change kept the player waiting and whether nearby scenery and spawns
+/// were ready when it lifted.
 fn report(
     before: Phase,
     after: Phase,
@@ -739,7 +743,7 @@ fn report(
     match (before, after) {
         (_, Phase::Moving(_)) => info!("Loading screen up: a transfer began"),
         (Phase::Arriving(_, None), Phase::Arriving(_, Some(_))) => {
-            info!("Loading screen held: the zone's scene is drawn");
+            info!("Loading screen held: the zone's scene is installed");
         }
         (Phase::Moving(_), Phase::Arriving(..)) => {
             info!("Loading screen held: a zone admitted the player");

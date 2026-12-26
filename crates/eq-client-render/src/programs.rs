@@ -1,5 +1,8 @@
 //! Check the login scene against the render world that actually drew it.
 //! Pipeline compilation and uploads can finish on different frames.
+mod arrival;
+pub(crate) use arrival::Arrival;
+
 use bevy::{
     pbr::{PreparedMaterial, RenderMaterialInstances},
     prelude::*,
@@ -143,6 +146,7 @@ pub(crate) fn install(app: &mut App) {
     let programs = Programs::default();
     app.insert_resource(programs.clone());
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        arrival::install(render_app);
         render_app
             .insert_resource(programs)
             .init_resource::<Picture>()
