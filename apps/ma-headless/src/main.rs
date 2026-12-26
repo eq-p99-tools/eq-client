@@ -38,6 +38,9 @@ fn run(args: &config::Args) -> Result<(), &'static str> {
     let wake = Wake::new();
     let cancel = CancellationToken::default();
     let mut host = Host::new(Duration::from_secs(args.seconds), commands, wake.clone());
+    if let Some(path) = &args.eq_dir {
+        host.enable_zone(path.clone());
+    }
     host.exchange(&writer, Instant::now)?;
     let worker_cancel = cancel.clone();
     let client = client.with_wake(wake.clone());
