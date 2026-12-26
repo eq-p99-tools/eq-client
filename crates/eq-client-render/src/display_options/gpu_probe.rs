@@ -17,7 +17,65 @@ use eq_client_core::{
     clock::{Fog, ZoneSky},
     options::{DisplayChoice, Level},
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
+
+/// Supply just the window formats, without a window handle or a surface.
+/// Observe the real cache without asking it to create the missing pipelines.
+fn first_screenshot(app: &mut App) -> Arc<AtomicBool> {
+    use bevy::render::{
+        Render, RenderApp, RenderSystems,
+        render_resource::{CachedPipelineState, PipelineCache, PipelineDescriptor},
+        view::{ExtractedWindow, screenshot::ScreenshotToScreenPipeline},
+    };
+
+    crate::programs::install(app);
+    let render = app.sub_app_mut(RenderApp);
+    let formats = [TextureFormat::Bgra8UnormSrgb, TextureFormat::Rgba8UnormSrgb];
+    for format in formats {
+        render.world_mut().spawn(ExtractedWindow {
+            physical_width: 128,
+            physical_height: 64,
+            present_mode: default(),
+            desired_maximum_frame_latency: None,
+            swap_chain_texture_view: None,
+            swap_chain_texture: None,
+            swap_chain_texture_format: Some(format.remove_srgb_suffix()),
+            swap_chain_texture_view_format: Some(format),
+            size_changed: false,
+            present_mode_changed: false,
+            alpha_mode: default(),
+            needs_initial_present: false,
+        });
+    }
+
+    let ready = Arc::new(AtomicBool::new(false));
+    let result = ready.clone();
+    let observe = move |cache: Res<PipelineCache>, screenshot: Res<ScreenshotToScreenPipeline>| {
+        let compiled = formats.iter().all(|format| {
+            cache.pipelines().any(|entry| {
+                let PipelineDescriptor::RenderPipelineDescriptor(desc) = &entry.descriptor else {
+                    return false;
+                };
+                matches!(entry.state, CachedPipelineState::Ok(_))
+                    && desc.vertex.shader == screenshot.shader
+                    && desc.fragment.as_ref().is_some_and(|fragment| {
+                        fragment
+                            .targets
+                            .iter()
+                            .flatten()
+                            .any(|target| target.format == *format)
+                    })
+            })
+        });
+        result.store(compiled, Ordering::Release);
+    };
+    render.add_systems(Render, observe.in_set(RenderSystems::Cleanup));
+    ready
+}
 
 const CLEAR: Color = Color::srgb(0.25, 0.25, 0.25);
 
@@ -32,6 +90,10 @@ fn warm(app: &mut App) {
 
 fn pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
     warm(app);
+    read_pixel(app, image)
+}
+
+fn read_pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
     app.world_mut()
         .spawn(Screenshot::image(image.clone()))
         .observe(
@@ -93,6 +155,7 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
     // isolated view has no scene entities or input to clip.
     eq_client_world::sky::install(&mut app);
     install_gamma(&mut app);
+    let screen_ready = first_screenshot(&mut app);
     let deadline = Instant::now() + Duration::from_secs(12);
     while app.plugins_state() == PluginsState::Adding {
         assert!(Instant::now() < deadline, "GPU plugin did not initialize");
@@ -131,7 +194,12 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
         options.options.presentation.select(DisplayChoice::Sky, sky);
     };
     set(&mut app, 100, 0);
-    let neutral = pixel(&mut app, &image);
+    warm(&mut app);
+    assert!(
+        screen_ready.load(Ordering::Acquire),
+        "screen copies were not ready before the first screenshot"
+    );
+    let neutral = read_pixel(&mut app, &image);
     set(&mut app, 200, 0);
     let bright = pixel(&mut app, &image);
     set(&mut app, 50, 0);

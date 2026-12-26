@@ -1,4 +1,4 @@
-//! Check the login scene against the render world that actually drew it.
+//! Prepare the screenshot display copy and check login scene readiness in the render world.
 //! Pipeline compilation and uploads can finish on different frames.
 mod arrival;
 pub(crate) use arrival::Arrival;
@@ -13,11 +13,13 @@ use bevy::{
         mesh::RenderMesh,
         render_asset::RenderAssets,
         render_phase::ViewSortedRenderPhases,
-        render_resource::PipelineCache,
+        render_resource::{PipelineCache, SpecializedRenderPipelines},
         renderer::RenderQueue,
         sync_world::MainEntity,
         texture::GpuImage,
-        view::{ExtractedView, ViewTarget},
+        view::{
+            ExtractedView, ExtractedWindow, ViewTarget, screenshot::ScreenshotToScreenPipeline,
+        },
     },
     ui_render::{UiBatch, UiViewTarget, clear_batches, render_pass::TransparentUi},
 };
@@ -249,6 +251,23 @@ fn painting(
     }
 }
 
+/// Bevy 0.20 prepares a capture in a separate texture. Its `render_screenshot`
+/// copies that texture back to the window only if the pipeline is ready.
+/// Ask the same cache for the window's view format as soon as it exists.
+/// The cache reuses the entry on later frames and on the first capture.
+fn prepare_screen_copy(
+    windows: Query<&ExtractedWindow>,
+    pipeline: Res<ScreenshotToScreenPipeline>,
+    cache: Res<PipelineCache>,
+    mut copies: ResMut<SpecializedRenderPipelines<ScreenshotToScreenPipeline>>,
+) {
+    for window in &windows {
+        if let Some(format) = window.swap_chain_texture_view_format {
+            copies.specialize(&cache, &pipeline, format);
+        }
+    }
+}
+
 pub(crate) fn install(app: &mut App) {
     let programs = Programs::default();
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
@@ -257,6 +276,7 @@ pub(crate) fn install(app: &mut App) {
             .insert_resource(programs.clone())
             .init_resource::<Picture>()
             .add_systems(ExtractSchedule, collect)
+            .add_systems(Render, prepare_screen_copy.in_set(RenderSystems::Queue))
             .add_systems(
                 Render,
                 (count, painting.before(clear_batches)).in_set(RenderSystems::Cleanup),
