@@ -107,7 +107,7 @@ fn a_selection_waits_for_the_matching_worker_submission_without_claiming_server_
     assert!(rig.sent.try_recv().is_err());
 }
 
-fn spawn(spawn_id: u16) -> SpawnState {
+pub(super) fn spawn(spawn_id: u16) -> SpawnState {
     SpawnState {
         body_type: None,
         class: None,
