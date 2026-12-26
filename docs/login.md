@@ -50,6 +50,8 @@ also navigate the lists. No preconfigured character name is required.
 Click the account or password box and press **Ctrl+V** (**Command+V** on macOS)
 to paste. This appends the first line of text, up to 64 characters in the box.
 Spaces count, and the password stays masked. Press **Enter** to connect.
+If you type quickly or use a password manager, **Tab** changes boxes in the
+order you press it. The form submits only the text entered before **Enter**.
 
 Shortcuts such as **Ctrl+B** no longer type letters into either box.
 **Shift** and **AltGr** still work for typing.

@@ -173,12 +173,15 @@ fn take(
             Action::NextServer | Action::Cancel | Action::Quit => (),
         }
     }
-    // A key-only Tab can also come through the input resource without a text event.
-    if input.just_pressed(KeyCode::Tab)
-        && !typing
-            .iter()
-            .any(|key| key.key_code == KeyCode::Tab && key.state.is_pressed())
-    {
+    // A key can also arrive through the input resource without a window
+    // event. Use that fallback only when there is no press to order.
+    let key_only = |code| {
+        input.just_pressed(code)
+            && !typing
+                .iter()
+                .any(|key| key.key_code == code && key.state.is_pressed())
+    };
+    if key_only(KeyCode::Tab) {
         next_box(front);
     }
     if input.just_pressed(KeyCode::Escape) {
@@ -192,13 +195,12 @@ fn take(
             front.choose((front.chosen + count - 1) % count);
         }
     }
+    let submit = !input.just_pressed(KeyCode::Escape)
+        && edit_until_enter(front, typing, input, logical, paste);
     if asked == Asked::Nothing
-        && (input.just_pressed(KeyCode::Enter) || input.just_pressed(KeyCode::NumpadEnter))
+        && (submit || key_only(KeyCode::Enter) || key_only(KeyCode::NumpadEnter))
     {
         asked = Asked::Connect;
-    }
-    if !input.just_pressed(KeyCode::Escape) {
-        edit(front, typing, logical, paste);
     }
     asked
 }
@@ -210,21 +212,32 @@ fn next_box(front: &mut FrontEnd) {
     };
 }
 
-fn edit(
+/// Return at the press that submits the form, before reading any later paste.
+fn edit_until_enter(
     front: &mut FrontEnd,
     typing: &[&KeyboardInput],
+    input: &ButtonInput<KeyCode>,
     logical: &ButtonInput<Key>,
     mut paste: impl FnMut() -> Option<String>,
-) {
+) -> bool {
     // A paste before Tab belongs to the old box even within a single frame.
     let modifiers = crate::keys::modifiers::snapshots(typing, logical);
     for (key, held) in typing.iter().zip(modifiers) {
         if !key.state.is_pressed() {
             continue;
         }
-        if key.key_code == KeyCode::Tab && !key.repeat {
-            next_box(front);
-            continue;
+        // A press another field took back is no longer just pressed.
+        let pressed = !key.repeat && input.just_pressed(key.key_code);
+        match key.key_code {
+            KeyCode::Tab => {
+                if pressed {
+                    next_box(front);
+                }
+                continue;
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter if pressed => return true,
+            KeyCode::Enter | KeyCode::NumpadEnter => continue,
+            _ => (),
         }
         let field = match front.field {
             Field::Account => &mut front.account,
@@ -248,6 +261,7 @@ fn edit(
             append(field, text);
         }
     }
+    false
 }
 
 fn append(field: &mut String, text: &str) {
@@ -609,6 +623,90 @@ mod tests {
             event(KeyCode::KeyV, Key::Character("v".into()), false),
             event(KeyCode::ControlLeft, Key::Control, false),
         ]
+    }
+
+    #[test]
+    fn the_keys_of_one_frame_count_in_the_order_they_came() {
+        // A password manager may send both fields in one frame or split them
+        // between frames. Nothing following Enter belongs to the submission.
+        for enter in [KeyCode::Enter, KeyCode::NumpadEnter] {
+            for parts in [
+                &["name\tse cret\rmore"][..],
+                &["na", "me\tse c", "ret\rmore"],
+            ] {
+                let (mut app, heard) = app(vec![server("Example", "")]);
+                app.add_plugins(bevy::input::InputPlugin);
+                app.update();
+                for part in parts {
+                    for c in part.chars() {
+                        let text = c.to_string();
+                        let (code, logical) = match c {
+                            '\t' => (KeyCode::Tab, Key::Tab),
+                            '\r' => (enter, Key::Enter),
+                            ' ' => (KeyCode::Space, Key::Space),
+                            _ => (KeyCode::KeyA, Key::Character(text.clone().into())),
+                        };
+                        key(&mut app, code, logical.clone(), true, Some(&text));
+                        key(&mut app, code, logical, false, None);
+                    }
+                    app.update();
+                }
+                assert_eq!(
+                    heard.lock().unwrap().connects,
+                    [(0, "name".to_owned(), "se cret".to_owned())]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_taken_back_or_repeating_key_neither_changes_boxes_nor_submits_the_form() {
+        let (mut app, _) = app(vec![server("Example", "")]);
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        for code in [KeyCode::Tab, KeyCode::Enter, KeyCode::NumpadEnter] {
+            for repeat in [false, true] {
+                let mut input = ButtonInput::default();
+                input.press(code);
+                if !repeat {
+                    input.clear_just_pressed(code);
+                }
+                let logical = if code == KeyCode::Tab {
+                    Key::Tab
+                } else {
+                    Key::Enter
+                };
+                let mut key = event(code, logical, true);
+                key.repeat = repeat;
+                let asked = take(
+                    &mut front,
+                    &[],
+                    &[&key],
+                    &input,
+                    &ButtonInput::default(),
+                    || None,
+                );
+                assert_eq!(asked, Asked::Nothing);
+                assert_eq!(front.field, Field::Account);
+            }
+        }
+    }
+
+    #[test]
+    fn paste_after_enter_does_not_read_the_clipboard() {
+        let (mut app, _) = app(vec![server("Example", "")]);
+        let mut events = vec![event(KeyCode::Enter, Key::Enter, true)];
+        events.extend(paste_keys());
+        let mut input = ButtonInput::default();
+        input.press(KeyCode::Enter);
+        let asked = take(
+            &mut app.world_mut().resource_mut::<FrontEnd>(),
+            &[],
+            &events.iter().collect::<Vec<_>>(),
+            &input,
+            &ButtonInput::default(),
+            || panic!("read past Enter"),
+        );
+        assert_eq!(asked, Asked::Connect);
     }
 
     #[test]
