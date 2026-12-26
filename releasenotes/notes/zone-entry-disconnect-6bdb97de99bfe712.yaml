@@ -1,0 +1,5 @@
+---
+fixes:
+  - >
+    Scripts using `abort_if("disconnect")` could stop during a normal
+    zone change while the destination was still loading.

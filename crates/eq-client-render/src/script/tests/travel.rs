@@ -479,3 +479,146 @@ fn hp_guard_603_cannot_arm_using_only_the_spawn_snapshot() {
         "abort_if needs the player's reported HP"
     );
 }
+
+fn waiting_for_transfer(offers: u8) -> App {
+    use eq_client_core::world::Link;
+    let mut app =
+        start("abort_if(\"disconnect\")\nwait_zone(\"qeynos2\")\nkey_down(\"w\")\nwait(2000)\n");
+    for ms in 0..5 {
+        frame_at(&mut app, ms);
+    }
+    for step in 0..offers {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::news(
+            &mut online,
+            [WorldEvent::ZoneTransfer(ZoneOffer {
+                zone_id: 2,
+                instance_id: 0,
+                position: WorldPosition::default(),
+                reason: 0,
+                to_bind: false,
+                solicited: true,
+            })],
+        );
+        assert!(online.world().pending_transfer().is_some());
+        frame_at(&mut app, 6 + u64::from(step));
+        assert!(app.world().contains_resource::<Script>());
+    }
+    for (ms, link) in [
+        (10, Link::Zoning),
+        (20, Link::LoggingIn),
+        (30, Link::Entering),
+    ] {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::link(&mut online, link);
+        assert!(!online.world().connected() && !online.world().ended());
+        assert!(online.world().pending_transfer().is_some());
+        frame_at(&mut app, ms);
+        assert!(app.world().contains_resource::<Script>(), "{link:?}");
+    }
+    app
+}
+
+fn destination_before_connected(app: &mut App) {
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::news(
+        &mut online,
+        [WorldEvent::Entered {
+            capabilities: Vec::new(),
+            choices: Vec::new(),
+            session_id: 2,
+            zone: "qeynos2".to_owned(),
+            player: Box::new(testing::player(7)),
+            far_clip: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
+            zone_id: 2,
+        }],
+    );
+    assert_eq!(online.world().session_id(), Some(2));
+    assert!(online.world().pending_transfer().is_none());
+    assert!(!online.world().connected() && !online.world().ended());
+}
+
+fn check_script_zone_handoff(offers: u8, split: bool) {
+    let mut app = waiting_for_transfer(offers);
+    destination_before_connected(&mut app);
+    if split {
+        for ms in 40..46 {
+            frame_at(&mut app, ms);
+            assert!(
+                app.world().contains_resource::<Script>(),
+                "lost script after Entered and before Connected"
+            );
+            assert!(
+                !app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .pressed(KeyCode::KeyW)
+            );
+        }
+    }
+    testing::connect(&mut app.world_mut().resource_mut::<OnlineState>(), true);
+    for ms in 50..55 {
+        frame_at(&mut app, ms);
+    }
+    assert!(app.world().contains_resource::<Script>());
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+}
+
+#[test]
+fn one_offer_allows_the_entry_before_the_connected_frame() {
+    check_script_zone_handoff(1, true);
+}
+
+#[test]
+fn two_offers_allow_the_entry_before_the_connected_frame() {
+    check_script_zone_handoff(2, true);
+}
+
+#[test]
+fn coalesced_entry_and_connection_keep_the_script_running() {
+    for offers in [1, 2] {
+        check_script_zone_handoff(offers, false);
+    }
+}
+
+#[test]
+fn a_lost_or_replaced_connection_still_aborts_during_a_transfer() {
+    use eq_client_core::world::Link;
+    for (staged, link) in [
+        (false, Some(Link::Ended)),
+        (true, Some(Link::Ended)),
+        (true, Some(Link::Entering)),
+        (true, None),
+    ] {
+        let mut app = waiting_for_transfer(2);
+        if staged {
+            destination_before_connected(&mut app);
+        }
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        if let Some(link) = link {
+            testing::link(&mut online, link);
+        } else {
+            online.connection_revision += 1;
+        }
+        frame_at(&mut app, 40);
+        let status = app.world().resource::<RunStatus>();
+        assert_eq!(status.phase(), Phase::Failed);
+        // An admitted run handles the terminal link before checking guards.
+        let reason = if link == Some(Link::Ended) {
+            "Session ended"
+        } else {
+            "abort_if: disconnected"
+        };
+        assert_eq!(status.events().back().unwrap().message, reason);
+        assert!(!app.world().contains_resource::<Script>());
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .pressed(KeyCode::KeyW)
+        );
+    }
+}
