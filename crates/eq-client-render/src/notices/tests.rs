@@ -1800,7 +1800,7 @@ fn a_late_melee_hit_keeps_the_received_name_until_the_target_leaves() {
     );
     assert_eq!(hit(&mut online), row("a rat"));
     testing::news(&mut online, [WorldEvent::Despawn(9)]);
-    assert!(hit(&mut online).is_empty());
+    assert_eq!(hit(&mut online), [] as [(Place, Said); 0]);
     target.name = "a_bat02".into();
     testing::spawns(&mut online, vec![target]);
     assert_eq!(hit(&mut online), row("a bat"));
