@@ -2954,10 +2954,15 @@ fn a_script_corpse_aim_refuses_full_window_cover_and_rechecks_the_press() {
     let (mut app, commands, _) = corpse_aim_scene(false);
     let cover = corpse_cover(&mut app, Vec2::splat(2000.0));
     scripted_frame(&mut app, Thing::Spawn(42), None, false);
-    assert!(matches!(
-        app.world_mut().resource_mut::<ScenePointer>().aim.take(),
-        Some(Err(_))
-    ));
+    let aimed = app.world_mut().resource_mut::<ScenePointer>().aim.take();
+    assert_eq!(aimed, Some(Err("a window covers that spawn".to_owned())));
+    let (why, faces) = app
+        .world()
+        .resource::<ScenePointer>()
+        .aim_details
+        .as_ref()
+        .unwrap();
+    assert!(why.contains("a window covers") && *faces > 0);
     assert!(commands.try_recv().is_err());
     app.world_mut()
         .get_mut::<InheritedVisibility>(cover)
@@ -2971,6 +2976,7 @@ fn a_script_corpse_aim_refuses_full_window_cover_and_rechecks_the_press() {
         .take()
         .unwrap()
         .unwrap();
+    assert!(app.world().resource::<ScenePointer>().aim_details.is_none());
     app.world_mut()
         .get_mut::<InheritedVisibility>(cover)
         .unwrap()
@@ -3045,6 +3051,9 @@ fn corpse_face_sampling_refuses_hidden_offscreen_solid_and_other_identity() {
             matches!(aimed, Some(Err(_))),
             "condition {condition}: {aimed:?}"
         );
+        if condition == 3 {
+            assert_eq!(aimed, Some(Err(Thing::Spawn(42).covered().to_owned())));
+        }
         assert!(commands.try_recv().is_err());
         assert_eq!(right_clicked(&app), None);
     }

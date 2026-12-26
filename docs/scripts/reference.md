@@ -54,7 +54,7 @@ Each step acts on the offer or the journal as it stands when the step runs, as t
 
 Run a script from the workbench while logged in to act on your current character. Commands use your existing target and UI state. Login and character-selection commands are unnecessary for this workflow.
 
-- `wait_zone(shortname)`: wait for admission to the named zone.
+- `wait_zone(shortname)`: wait for admission to the named zone. This does not let a run leave its assigned zone. After `travel_to` or `cross_zone`, use [another crossing](running.md) for a further zone change.
 - `wait_dead(milliseconds)`: wait for the targeted NPC to die or leave.
 - `wait(milliseconds)`: wait without sending input.
 - `wait_text(words, milliseconds)`: wait for a chat line holding the words,

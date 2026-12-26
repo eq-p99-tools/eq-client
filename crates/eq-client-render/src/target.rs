@@ -960,6 +960,9 @@ pub(crate) struct ScenePointer {
     /// Where the click would land, checked with the scene's own pick, or
     /// why it can't: written each frame a request names a thing.
     pub(crate) aim: Option<Result<Vec2, String>>,
+    /// The failed pick and extra face count for this aim only. A glide
+    /// can pass through many such misses before finding the spawn again.
+    pub(crate) aim_details: Option<(String, usize)>,
     /// A press whose pick named something else: nothing was done.
     pub(crate) refused: Option<String>,
     /// A press whose pick named the thing and acted.
@@ -987,7 +990,8 @@ pub(super) fn aim(
     };
     let doors = matches!(thing, Thing::Door(_));
     // Why a click at one point can't name it, or None where it can.
-    let check = |at: Vec2, face: bool| -> Option<String> {
+    let mut window_covers_middle = false;
+    let mut check = |at: Vec2, face: bool| -> Option<String> {
         let Ok(window) = windows.single() else {
             return Some("there is no window".to_owned());
         };
@@ -1000,6 +1004,7 @@ pub(super) fn aim(
             ));
         }
         if ui.covers(at * window.scale_factor()) {
+            window_covers_middle |= !face;
             return Some(format!(
                 "a window covers {point} at ({:.0}, {:.0})",
                 at.x, at.y
@@ -1052,6 +1057,7 @@ pub(super) fn aim(
             }
         }
     }
+    scripted.aim_details = None;
     let verdict = verdict.unwrap_or_else(|| {
         let why = match first {
             None => "it isn't drawn, or is behind the camera".to_owned(),
@@ -1061,11 +1067,16 @@ pub(super) fn aim(
             ),
             Some(why) => why,
         };
-        Err(refuse(if faces > 0 {
-            format!("{why}; no usable drawn-triangle point among {faces} additional face samples")
+        if faces > 0 {
+            scripted.aim_details = Some((why, faces));
+            if window_covers_middle {
+                Err("a window covers that spawn".to_owned())
+            } else {
+                Err(thing.covered().to_owned())
+            }
         } else {
-            why
-        }))
+            Err(refuse(why))
+        }
     });
     scripted.aim = Some(verdict);
 }
