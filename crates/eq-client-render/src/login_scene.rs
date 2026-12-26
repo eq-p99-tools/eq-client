@@ -667,13 +667,13 @@ fn can_act(asset: &CharacterAsset) -> bool {
         && asset.clip_seconds("D05").is_some()
 }
 
-/// How far a model's body reaches to any side of its middle as it runs, in
+/// How far a model's body reaches to any side of its middle as it walks, in
 /// model units.
 fn across(asset: &CharacterAsset) -> f32 {
-    let clip = if asset.clip_moves_body("L02") {
-        "L02"
-    } else {
+    let clip = if asset.clip_moves_body("L01") {
         "L01"
+    } else {
+        "L02"
     };
     let joints = asset.joints(clip, 0.0, true);
     [Vec3::X, Vec3::Z]
@@ -1124,6 +1124,11 @@ pub(crate) fn play(
     } else {
         0.0
     };
+    if let Ok((_, hunter, _)) = drawn.actors.get(stage.hunter) {
+        stage
+            .chase
+            .plant_feet_to_swing(!hunter.asset.has_upper_body());
+    }
     let frame = stage.chase.step(step, ground);
     stage.over = frame.over;
     for (entity, actor, feet) in [

@@ -96,7 +96,7 @@ fn run(ground: &CollisionWorld, start: Vec3, seconds: f32, worn: f32) -> u32 {
                 .unwrap_or_else(|| panic!("over a floor at {elapsed}: {now:?}"));
             assert!((floor - now.feet.y).abs() <= worn, "{elapsed}: {now:?}");
             let moved = now.feet.with_y(0.0).distance(before.feet.with_y(0.0));
-            assert!(moved <= 34.0 * FRAME, "{elapsed}: moved {moved}");
+            assert!(moved <= 17.0 * FRAME, "{elapsed}: moved {moved}");
             let climbed = (now.feet.y - before.feet.y).abs();
             assert!(climbed <= 1.2, "{elapsed}: climbed {climbed}");
             let turned = track::between(before.yaw, now.yaw).abs();
@@ -169,6 +169,31 @@ fn the_creature_walks_and_the_hunter_runs_to_catch_it_then_fights_on_the_move() 
 }
 
 #[test]
+fn a_hunter_without_separate_arms_stands_to_swing_and_walks_between_blows() {
+    let ground = world(floor(300.0, |_, _| 0.0));
+    let mut chase = chase(&ground, Vec3::ZERO, 4).unwrap();
+    chase.plant_feet_to_swing(true);
+    let mut last = chase.step(0.0, &ground);
+    let mut still = 0;
+    let mut walked = false;
+    for _ in 0..600 {
+        let frame = chase.step(FRAME, &ground);
+        if frame.quarry.act == Act::Dead {
+            break;
+        }
+        if matches!(frame.hunter.act, Act::Strikes { .. }) && frame.hunter.feet == last.hunter.feet
+        {
+            still += 1;
+        }
+        walked |= still > 0
+            && frame.hunter.act == Act::Moves
+            && frame.hunter.feet.distance(last.hunter.feet) > 0.3;
+        last = frame;
+    }
+    assert!(still > 30 && walked);
+}
+
+#[test]
 fn a_giant_spider_uses_the_same_wide_track_as_a_smaller_creature() {
     let ground = world(floor(300.0, |_, _| 0.0));
     let spot = views(Vec3::ZERO).next().unwrap();
@@ -228,7 +253,7 @@ fn a_blow_lands_before_the_creature_is_struck_and_the_last_one_kills() {
         }
         assert_eq!(seen, wanted, "seed {seed}");
         assert!((2.9..3.2).contains(&lay), "lay {lay}");
-        assert!((14.0..32.0).contains(&longest), "got {longest} away");
+        assert!((12.0..14.5).contains(&longest), "got {longest} away");
     }
 }
 
@@ -363,7 +388,7 @@ fn drawn(frame: &Frame, wide: f32) -> [Vec3; 4] {
 }
 
 #[test]
-fn both_run_about_whole_left_of_the_form_in_every_window() {
+fn the_chase_stays_in_view_across_the_wider_stage_in_every_window() {
     let plain = world(floor(300.0, |_, _| 0.0));
     let slope = world(floor(300.0, |x, _| x * 0.4));
     // Each window's shape, and the share of it the form leaves clear.
@@ -378,13 +403,10 @@ fn both_run_about_whole_left_of_the_form_in_every_window() {
             for turn in 0..4500 {
                 let frame = chase.step(FRAME, ground);
                 let [low, top, feet, head] = drawn(&frame, wide);
-                assert!(inside(low, free) && inside(top, free), "{low} {top}");
+                assert!(visible(low, top, free), "{low} {top}");
                 // A creature that comes in is in the picture once it is.
-                comes &= !(inside(feet, free) && inside(head, free));
-                assert!(
-                    comes || inside(feet, free) && inside(head, free),
-                    "{turn}: {feet}"
-                );
+                comes &= !visible(feet, head, free);
+                assert!(comes || visible(feet, head, free), "{turn}: {feet}");
                 (least, most) = (least.min(low), most.max(low));
                 if frame.over {
                     chase.next(ground, turn, PEOPLE);
@@ -446,9 +468,13 @@ fn from_farther_off_creatures_still_come_in_from_outside() {
     }
 }
 
-/// Whether a place is drawn in the share `free` of the window.
-fn inside(at: Vec3, free: f32) -> bool {
-    at.z > 0.0 && (-1.0..2.0 * free - 1.0).contains(&at.x) && at.y.abs() < 1.0
+/// The body can straddle an edge. Its middle should still be visible,
+/// at most an eighth of the clear width into the darkened side.
+fn visible(feet: Vec3, head: Vec3, free: f32) -> bool {
+    let centre = (feet + head) * 0.5;
+    centre.z > 10.0
+        && (-1.01..(2.25 * free - 1.0).min(1.0) + 0.01).contains(&centre.x)
+        && centre.y.abs() < 1.0
 }
 
 #[test]
@@ -517,7 +543,7 @@ fn hills_and_trunks_never_hide_the_chase() {
                 let seen = |feet: Vec3, low, top| {
                     let way = feet + Vec3::Y * 3.5 - frame.eye;
                     let hit = ground.ray_distance(frame.eye, way.normalize(), way.length() * 0.95);
-                    hit.is_none() && inside(low, 0.75) && inside(top, 0.75)
+                    hit.is_none() && visible(low, top, 0.75)
                 };
                 assert!(seen(frame.hunter.feet, low, top), "{seed} {turn}: {low}");
                 let there = seen(frame.quarry.feet, feet, head);
@@ -662,7 +688,7 @@ fn a_hunter_shut_in_by_fences_goes_round_them_to_the_next_creature() {
                 for turn in 0..9000 {
                     let frame = chase.step(FRAME, &ground);
                     let moved = (frame.hunter.feet - last).with_y(0.0);
-                    assert!(moved.length() <= 34.0 * FRAME, "{turn}: moved {moved}");
+                    assert!(moved.length() <= 17.0 * FRAME, "{turn}: moved {moved}");
                     last = frame.hunter.feet;
                     if frame.over {
                         fell += 1;

@@ -144,7 +144,7 @@ impl Corpse {
 
 /// An actor of a scene this client sets itself, such as the login screens'
 /// live one: no spawn record speaks for it, so what it plays is said here.
-/// It runs as it is moved, and with a [`Corpse`] it falls. On the player's
+/// It walks or runs as it is moved, and with a [`Corpse`] it falls. On the player's
 /// own entity it takes the place of what the world and the controls say.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Acting {
@@ -1242,8 +1242,11 @@ pub fn animate(
             selected
         };
         let selected = if acting.is_some() {
-            // An actor always runs where it goes.
-            paced_clip(selected, true, |clip| character.asset.clip_moves_body(clip))
+            // Only the login scene has no spawn to set the pace. Split
+            // its walk (10.4 units/s) and catch-up run (16) by drawn speed.
+            paced_clip(selected, drawn_horizontal > 13.0, |clip| {
+                character.asset.clip_moves_body(clip)
+            })
         } else {
             paced(
                 selected,
