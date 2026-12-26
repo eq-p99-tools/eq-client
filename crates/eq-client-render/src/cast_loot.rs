@@ -105,9 +105,27 @@ pub(super) fn run(
     map: Res<crate::keys::KeyMap>,
     options: Res<crate::options::OptionsState>,
     real: crate::real_clock::RealClock,
+    script: Option<Res<crate::script::Script>>,
 ) {
     let mut sent_cast = false;
-    for Asked { stamp, action } in asks.take_all::<Asked>() {
+    let mut requests = asks.take_all::<Asked>();
+    let mut receipt = None;
+    if let Some((eq_client_script::control::protocol::Combat::Cast { gem, .. }, stamp, result)) =
+        script
+            .as_deref()
+            .and_then(|run| run.pending_combat(&online, real.now()))
+    {
+        if requests.is_empty() {
+            requests.push(Asked {
+                stamp,
+                action: Action::Cast(gem),
+            });
+            receipt = Some(result);
+        } else {
+            let _ = result.set(false);
+        }
+    }
+    for Asked { stamp, action } in requests {
         let world = online.world();
         if world.session_id() != Some(stamp.session_id) || !world.in_world() || world.is_dead() {
             continue;
@@ -137,6 +155,9 @@ pub(super) fn run(
                 revision,
             } => trade.slash_loot(&mut online, &outbox, stamp, target, revision),
         }
+    }
+    if let Some(result) = receipt {
+        let _ = result.set(sent_cast);
     }
 }
 

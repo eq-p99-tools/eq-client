@@ -1,0 +1,5 @@
+---
+features:
+  - >
+    On a local test server, an agent can now turn auto attack on or off,
+    press a memorized spell gem and ask to stop the cast it observed.

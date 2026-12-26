@@ -14,6 +14,7 @@ pub struct Action {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
+    Combat(Combat, Option<Spawn>),
     Camp,
     Say(String),
     Move(MoveCommand, Duration),
@@ -50,6 +51,73 @@ impl Spawn {
             .ok_or("revision must be a positive spawn revision")?;
         Ok(Self { id, revision })
     }
+}
+
+/// A single request for the combat or spell owner. A targeted request also
+/// requires the actor returned by [`Action::required_target`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combat {
+    /// Request an explicit auto-attack state, never toggle.
+    Attack(bool),
+    /// Press an occupied gem.
+    Cast {
+        /// Zero-based gem index.
+        gem: u8,
+        /// Spell observed in that gem.
+        spell_id: u32,
+    },
+    /// Request interruption of the same observed cast.
+    Interrupt {
+        /// Spell the cast began with.
+        spell_id: u16,
+        /// First observation of this cast.
+        cast_revision: u64,
+    },
+}
+
+fn combat(action: &Value, kind: &str) -> Result<(Command, usize), &'static str> {
+    let spell = || {
+        action["spell_id"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("Missing positive spell_id")
+    };
+    let (command, target, count) = match kind {
+        "attack_on" => (Combat::Attack(true), Some(Spawn::parse(action)?), 3),
+        "attack_off" => (Combat::Attack(false), None, 1),
+        "cast" => {
+            let gem = action["gem"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .filter(|n| (1..=8).contains(n))
+                .ok_or("Choose gem 1 to 8")?;
+            let spell_id = u32::try_from(spell()?).map_err(|_| "Invalid spell_id")?;
+            (
+                Combat::Cast {
+                    gem: gem - 1,
+                    spell_id,
+                },
+                Some(Spawn::parse(action)?),
+                5,
+            )
+        }
+        _ => {
+            let spell_id = u16::try_from(spell()?).map_err(|_| "Invalid spell_id")?;
+            let cast_revision = action["cast_revision"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("Missing cast_revision")?;
+            (
+                Combat::Interrupt {
+                    spell_id,
+                    cast_revision,
+                },
+                None,
+                3,
+            )
+        }
+    };
+    Ok((Command::Combat(command, target), count))
 }
 
 fn direction(action: &Value) -> Result<MoveCommand, &'static str> {
@@ -89,6 +157,9 @@ impl Action {
         // Every field is mandatory. After looking up each by name, an exact
         // count also rules out extras, including fields of another command.
         let (command, count) = match action["kind"].as_str() {
+            Some(kind @ ("attack_on" | "attack_off" | "cast" | "interrupt")) => {
+                combat(action, kind)?
+            }
             Some("camp") => (Command::Camp, 1),
             Some("say") => {
                 let text = action["text"]
@@ -171,6 +242,16 @@ impl Action {
         self.observed_revision
     }
 
+    /// The request to recheck at the combat or spell owner.
+    #[must_use]
+    pub const fn combat(&self) -> Option<Combat> {
+        if let Command::Combat(combat, _) = self.command {
+            Some(combat)
+        } else {
+            None
+        }
+    }
+
     /// Whether this requests a normal camp back to character selection.
     #[must_use]
     pub const fn is_camp(&self) -> bool {
@@ -187,9 +268,9 @@ impl Action {
     #[must_use]
     pub const fn required_target(&self) -> Option<(u16, u64)> {
         match self.command {
-            Command::Approach { spawn, .. } | Command::GroupInvite(spawn) => {
-                Some((spawn.id, spawn.revision))
-            }
+            Command::Combat(_, Some(spawn))
+            | Command::Approach { spawn, .. }
+            | Command::GroupInvite(spawn) => Some((spawn.id, spawn.revision)),
             _ => None,
         }
     }
@@ -213,6 +294,12 @@ impl Action {
     #[must_use]
     pub fn program(&self) -> Program {
         Program::single(match self.command {
+            Command::Combat(command, _) => Step::Slash(match command {
+                Combat::Attack(true) => "/attack on".into(),
+                Combat::Attack(false) => "/attack off".into(),
+                Combat::Cast { gem, .. } => format!("/cast {}", gem + 1),
+                Combat::Interrupt { .. } => "/stopcast".into(),
+            }),
             Command::Camp => Step::Slash("/camp".into()),
             Command::Say(ref text) => Step::Chat(eq_client_core::OutboundChat::Say(text.clone())),
             Command::Move(direction, duration) => Step::Move(direction, duration),
@@ -303,6 +390,40 @@ mod tests {
                 json!({"kind":"say","text":text}),
                 Step::Chat(eq_client_core::OutboundChat::Say(text.into())),
             );
+        }
+    }
+
+    #[test]
+    fn combat_requires_pinned_identities_explicit_states_and_a_real_gem() {
+        let attack = check(
+            json!({"kind":"attack_on","spawn_id":42,"revision":2}),
+            Step::Slash("/attack on".into()),
+        );
+        assert_eq!(attack.required_target(), Some((42, 2)));
+        check(
+            json!({"kind":"attack_off"}),
+            Step::Slash("/attack off".into()),
+        );
+        let cast = check(
+            json!({"kind":"cast","spawn_id":42,"revision":2,"gem":8,"spell_id":14}),
+            Step::Slash("/cast 8".into()),
+        );
+        assert_eq!(cast.required_target(), Some((42, 2)));
+        check(
+            json!({"kind":"interrupt","spell_id":14,"cast_revision":17}),
+            Step::Slash("/stopcast".into()),
+        );
+        for action in [
+            json!({"kind":"attack_on"}),
+            json!({"kind":"attack"}),
+            json!({"kind":"attack_off","enabled":true}),
+            json!({"kind":"cast","spawn_id":42,"revision":2,"gem":0,"spell_id":14}),
+            json!({"kind":"cast","spawn_id":42,"revision":2,"gem":9,"spell_id":14}),
+            json!({"kind":"cast","spawn_id":42,"revision":2,"gem":8,"spell_id":0}),
+            json!({"kind":"interrupt","spell_id":14}),
+            json!({"kind":"interrupt","cast_revision":1,"spell_id":65536}),
+        ] {
+            assert!(decode(&request(action)).is_err());
         }
     }
 

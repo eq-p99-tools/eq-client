@@ -150,7 +150,8 @@ impl Control {
                 }
                 self.publish(&status, json!({"op":"stop","run_id":id}), tick)
             }
-            "say" | "move" | "face" | "target" | "approach" | "group_invite" | "group_accept" => {
+            "say" | "move" | "face" | "target" | "approach" | "group_invite" | "group_accept"
+            | "attack_on" | "attack_off" | "cast" | "interrupt" => {
                 if self.seen.is_none() {
                     return Err("observe_first".into());
                 }
@@ -392,6 +393,43 @@ fn same_world(seen: &Value, current: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn check_combat(name: &str, args: &Value, view: &Value) -> Result<(), &'static str> {
+    let battle = &view["combat"];
+    let need = match name {
+        "cast" => "can_cast",
+        "interrupt" => "can_interrupt",
+        _ => "can_attack",
+    };
+    if battle[need] != true {
+        return Err("capability_unavailable");
+    }
+    if matches!(name, "attack_on" | "cast") && !same_actor(&view["target"], args) {
+        return Err("target_changed");
+    }
+    if name == "cast" {
+        if battle["cast_held"] == true {
+            return Err("cast_busy");
+        }
+        let slot = battle["gems"]
+            .as_array()
+            .and_then(|gems| {
+                gems.iter()
+                    .find(|gem| gem["gem"] == args["gem"] && gem["spell_id"] == args["spell_id"])
+            })
+            .ok_or("gem_changed")?;
+        if slot["wait_ms"].as_u64().is_some_and(|wait| wait > 0) {
+            return Err("gem_recovering");
+        }
+    }
+    if name == "interrupt"
+        && (battle["active"]["spell_id"] != args["spell_id"]
+            || battle["active"]["cast_revision"] != args["cast_revision"])
+    {
+        return Err("cast_changed");
+    }
+    Ok(())
+}
+
 fn checked_action(
     name: &str,
     args: &Value,
@@ -401,7 +439,11 @@ fn checked_action(
     same_world(seen, current)?;
     let mut action = args.clone();
     action["kind"] = json!(name);
-    if name == "group_accept" {
+    if matches!(name, "attack_on" | "attack_off" | "cast" | "interrupt") {
+        for view in [seen, current] {
+            check_combat(name, args, view)?;
+        }
+    } else if name == "group_accept" {
         let offer = &seen["group_invitation"];
         if offer.is_null()
             || offer["id"] != args["invitation_id"]

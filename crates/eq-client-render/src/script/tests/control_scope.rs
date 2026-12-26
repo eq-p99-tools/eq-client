@@ -593,7 +593,7 @@ fn observe_agent(app: &mut App) -> Instant {
     let now = app.world().resource::<Time<Real>>().startup();
     app.insert_resource(crate::real_clock::TestNow(now));
     let mut view = agent::Observations::default();
-    view.record(app.world().resource::<OnlineState>(), 3, now, None);
+    view.record(app.world().resource::<OnlineState>(), 3, now, None, None);
     let mut bridge = app.world_mut().resource_mut::<Bridge>();
     bridge.agent = Some(view);
     let snapshot: Value = serde_json::from_slice(&bridge.snapshot()).unwrap();
@@ -1770,6 +1770,7 @@ fn character_app() -> (
         4,
         now,
         Some(crate::login::Screen::Characters),
+        None,
     );
     let mut bridge = app.world_mut().resource_mut::<Bridge>();
     bridge.agent = Some(view);
@@ -1849,6 +1850,7 @@ fn entry_rechecks_the_exact_live_list_after_receive_without_emitting_an_enter_ke
                 5,
                 app.world().resource::<Time<Real>>().startup(),
                 Some(crate::login::Screen::Characters),
+                None,
             );
             assert_eq!(view.session["phase"], "entering");
             assert!(view.session["selection"].is_null());
@@ -1950,4 +1952,238 @@ fn camp_uses_the_current_admission_once_and_keeps_reply_evidence_distinct() {
         );
         assert!(rx.try_recv().is_err());
     }
+}
+
+fn combat_app(
+    available: bool,
+) -> (
+    App,
+    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+    u64,
+) {
+    use eq_client_core::{
+        stamp::Admitted,
+        targets::{TargetAnswer, TargetState},
+    };
+    let mut app = admitted();
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
+        .init_resource::<crate::options::OptionsState>()
+        .init_resource::<crate::trade::TradeState>()
+        .init_resource::<crate::hud::hotbar::Bindings>()
+        .init_resource::<crate::spellbook::SpellNames>()
+        .add_systems(
+            Update,
+            (
+                crate::combat::input,
+                crate::cast_loot::run,
+                crate::slash::answers,
+            )
+                .chain()
+                .after(super::super::super::guard_scope),
+        );
+    let mut player = session::player(9);
+    player.memorized_spells[7] = Some(14);
+    player.spell_refresh_ms = Some([0; 8]);
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    session::news(
+        &mut online,
+        [WorldEvent::Entered {
+            capabilities: if available {
+                eq_client_core::Capability::ALL.to_vec()
+            } else {
+                vec![]
+            },
+            choices: vec![],
+            session_id: 7,
+            zone: "samplezone".into(),
+            player: Box::new(player),
+            far_clip: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
+            zone_id: 0,
+        }],
+    );
+    session::spawn_entry(&mut online, 42, session::pet(42, 99));
+    session::news(
+        &mut online,
+        [WorldEvent::TargetAnswer(Admitted {
+            session_id: 7,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 901,
+                    spawn_id: Some(42),
+                    available: true,
+                },
+            },
+        })],
+    );
+    let revision = online.world().spawn(42).unwrap().revision;
+    (app, rx, revision)
+}
+
+#[test]
+fn direct_combat_rechecks_selection_and_capability_before_real_owners_send_once() {
+    use eq_client_core::{CastCommand, ClientCommand, combat::CombatCommand};
+    for kind in ["attack_on", "cast"] {
+        for mode in ["ordinary", "capability", "gem", "replacement"] {
+            let (mut app, rx, revision) = combat_app(mode != "capability");
+            observe_agent(&mut app);
+            let mut action = json!({"kind":kind,"spawn_id":42,"revision":revision});
+            if kind == "cast" {
+                action["gem"] = json!(8);
+                action["spell_id"] = json!(if mode == "gem" { 15 } else { 14 });
+            }
+            if mode == "replacement" {
+                app.add_systems(
+                    Update,
+                    (|mut online: ResMut<OnlineState>| {
+                        session::spawns(&mut online, vec![session::pet(42, 99)]);
+                    })
+                    .before(crate::combat::input),
+                );
+            }
+            let receipt = request(&mut app, 1, direct(action));
+            if mode == "capability" {
+                assert_eq!(receipt.code, "capability_unavailable");
+            } else if mode == "gem" && kind == "cast" {
+                assert_eq!(receipt.code, "gem_changed");
+            } else {
+                assert_eq!(receipt.code, "start_queued");
+                frame(&mut app, 30);
+                if mode == "replacement" {
+                    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+                } else if kind == "attack_on" {
+                    assert!(matches!(
+                        rx.try_recv(),
+                        Ok(ClientCommand::Combat(Stamped {
+                            stamp: Stamp { session_id: 7, .. },
+                            command: CombatCommand::AutoAttack { enabled: true }
+                        }))
+                    ));
+                    assert!(app.world().resource::<OnlineState>().world().attack().on());
+                    observe_agent(&mut app);
+                    assert_eq!(
+                        request(&mut app, 2, direct(json!({"kind":"attack_off"}))).code,
+                        "start_queued"
+                    );
+                    frame(&mut app, 70);
+                    assert!(matches!(
+                        rx.try_recv(),
+                        Ok(ClientCommand::Combat(Stamped {
+                            command: CombatCommand::AutoAttack { enabled: false },
+                            ..
+                        }))
+                    ));
+                } else {
+                    assert!(matches!(
+                        rx.try_recv(),
+                        Ok(ClientCommand::Casting(Stamped {
+                            stamp: Stamp { session_id: 7, .. },
+                            command: CastCommand::Spell {
+                                gem: 7,
+                                spell_id: 14,
+                                target_id: 42,
+                                ..
+                            }
+                        }))
+                    ));
+                }
+            }
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn direct_interrupt_requires_the_observed_begin_and_never_invents_a_completion() {
+    use eq_client_core::{CastCommand, ClientCommand, SpellUpdate};
+    let (mut app, rx, _) = combat_app(true);
+    session::spell(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        SpellUpdate::Began {
+            caster_id: 9,
+            spell_id: 14,
+            duration_ms: 5000,
+        },
+    );
+    observe_agent(&mut app);
+    let action = |id| direct(json!({"kind":"interrupt","spell_id":14,"cast_revision":id}));
+    assert_eq!(request(&mut app, 1, action(2)).code, "cast_changed");
+    assert_eq!(request(&mut app, 2, action(3)).code, "start_queued");
+    frame(&mut app, 20);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Casting(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: CastCommand::Stop
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
+    assert!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .completed_cast_of(9)
+            .is_none()
+    );
+}
+
+#[test]
+fn combat_observations_keep_each_begin_stable_and_the_timer_unknown_without_spell_data() {
+    use eq_client_core::SpellUpdate;
+    let (mut app, rx, _) = combat_app(true);
+    let mut view = agent::Observations::default();
+    let now = app.world().resource::<Time<Real>>().startup();
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    let begin = || SpellUpdate::Began {
+        caster_id: 9,
+        spell_id: 14,
+        duration_ms: 5000,
+    };
+    session::spell(&mut online, begin());
+    for revision in [4, 5] {
+        view.record(&online, revision, now, None, None);
+        let combat = &view.latest["combat"];
+        assert_eq!(combat["active"], json!({"spell_id":14,"cast_revision":4}));
+        assert_eq!(
+            combat["gems"],
+            json!([{"gem":8,"spell_id":14,"wait_ms":null}])
+        );
+        assert_eq!(combat["cast_held"], true);
+        assert!(combat["last_landing"].is_null());
+        assert!(combat["interruption_revision"].is_null());
+    }
+    session::spell(
+        &mut online,
+        SpellUpdate::Interrupted {
+            caster_id: 9,
+            message_id: 0,
+            caster_name: None,
+        },
+    );
+    for revision in [6, 7] {
+        view.record(&online, revision, now, None, None);
+        let combat = &view.latest["combat"];
+        assert!(combat["active"].is_null());
+        assert_eq!(combat["interruption_revision"], 6);
+        assert!(combat["last_landing"].is_null());
+    }
+    session::spell(&mut online, begin());
+    view.record(&online, 8, now, None, None);
+    assert_eq!(view.latest["combat"]["active"]["cast_revision"], 8);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_closed_combat_outbox_fails_the_request_without_changing_local_intent() {
+    let (mut app, rx, revision) = combat_app(true);
+    drop(rx);
+    observe_agent(&mut app);
+    let attack = direct(json!({"kind":"attack_on","spawn_id":42,"revision":revision}));
+    assert_eq!(request(&mut app, 1, attack).code, "start_queued");
+    frame(&mut app, 30);
+    frame(&mut app, 70);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+    assert!(!app.world().resource::<OnlineState>().world().attack().on());
 }

@@ -21,6 +21,7 @@ pub(super) struct Observations {
     world: Option<ExpectedWorld>,
     pub(super) latest: Value,
     pub(super) session: Value,
+    history: super::battle::History,
     list: Option<List>,
 }
 
@@ -31,6 +32,7 @@ impl Observations {
         revision: u64,
         now: Instant,
         screen: Option<crate::login::Screen>,
+        names: Option<&crate::spellbook::SpellNames>,
     ) {
         let list = if screen == Some(crate::login::Screen::Characters) {
             List::current(online)
@@ -45,6 +47,7 @@ impl Observations {
         let world = online.script_world();
         if self.world != world || self.connection != online.connection_revision {
             self.published.clear();
+            self.history = super::battle::History::default();
             self.connection = online.connection_revision;
             self.world = world;
         }
@@ -53,6 +56,11 @@ impl Observations {
         } else {
             Value::Null
         };
+        if self.latest.is_null() {
+            self.history = super::battle::History::default();
+        } else {
+            self.latest["combat"] = self.history.snapshot(online.world(), names, now, revision);
+        }
         if self.latest.is_null() && self.list.is_none() {
             self.published.clear();
             return;
@@ -104,6 +112,7 @@ impl Observations {
             inviting: false,
             accepting: None,
             empty_cursor: false,
+            battle: None,
             camp: false,
             entry: Some(Entry {
                 list: list.clone(),
@@ -141,11 +150,20 @@ impl Observations {
             started: now,
             target: action.required_target(),
             entry: None,
+            battle: action
+                .combat()
+                .map(|command| self.history.guard(command))
+                .transpose()?,
             camp: action.is_camp(),
             inviting: action.invites_target(),
             accepting: action.accepted_invitation(),
             empty_cursor: action.requires_empty_cursor(),
         };
+        if guard.battle.is_some()
+            && let Some(reason) = guard.refusal(online, now)
+        {
+            return Err(reason);
+        }
         if let Some(reason) = guard.group_refusal(online) {
             return Err(reason);
         }
@@ -157,6 +175,7 @@ impl Observations {
 pub(in crate::script) struct Guard {
     connection: u64,
     started: Instant,
+    pub(in crate::script) battle: Option<super::battle::Battle>,
     entry: Option<Entry>,
     camp: bool,
     target: Option<(u16, u64)>,
@@ -225,6 +244,12 @@ impl Guard {
         if !online.in_world() {
             return Some("Agent character unavailable");
         }
+        if let Some(battle) = &self.battle {
+            let reason = battle.refusal(online.world());
+            if reason.is_some() || battle.finished() {
+                return reason;
+            }
+        }
         if self.camp && online.world().camp().is_some() {
             return Some("Already camping");
         }
@@ -236,7 +261,11 @@ impl Guard {
             if world.target_intent().and_then(|target| target.spawn_id) != Some(id)
                 || world.spawn(id).map(|actor| actor.revision) != Some(revision)
             {
-                return Some("Agent target changed");
+                return Some(if self.battle.is_some() {
+                    "target_changed"
+                } else {
+                    "Agent target changed"
+                });
             }
         }
         None
