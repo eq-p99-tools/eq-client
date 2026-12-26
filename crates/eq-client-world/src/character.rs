@@ -1244,9 +1244,14 @@ pub fn animate(
         let selected = if acting.is_some() {
             // Only the login scene has no spawn to set the pace. Split
             // its walk (10.4 units/s) and catch-up run (16) by drawn speed.
-            paced_clip(selected, drawn_horizontal > 13.0, |clip| {
-                character.asset.clip_moves_body(clip)
-            })
+            // During the short moving_for hold, keep the last gait. A
+            // stop isn't a switch to walking under an unfinished swing.
+            let runs = if drawn_moving {
+                drawn_horizontal > 13.0
+            } else {
+                character.clip.0 == "L02"
+            };
+            paced_clip(selected, runs, |clip| character.asset.clip_moves_body(clip))
         } else {
             paced(
                 selected,
