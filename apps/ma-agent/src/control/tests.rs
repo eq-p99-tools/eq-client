@@ -829,3 +829,5 @@ fn a_watcher_cannot_start_blind_or_take_over_another_run() {
         assert!(!client.inbox().exists());
     }
 }
+
+mod residents;

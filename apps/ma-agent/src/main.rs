@@ -5,16 +5,24 @@ mod exchange;
 mod mcp;
 mod observation;
 mod play;
+mod residents;
 
 use clap::Parser;
 use std::{io, path::PathBuf, process::ExitCode, time::Instant};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(
+    version,
+    about,
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true
+)]
 struct Options {
     /// Existing private directory created by MA Client with --script-control.
-    #[arg(long)]
-    control: PathBuf,
+    #[arg(long, required = true)]
+    control: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Mode>,
     /// Watch a local test character instead of serving MCP: scout, companion or homebody.
     #[arg(long)]
     personality: Option<ma_agent::policy::Profile>,
@@ -23,12 +31,14 @@ struct Options {
     seed: Option<u64>,
 }
 
+#[derive(clap::Subcommand)]
+enum Mode {
+    /// Drive a bounded roster of private test characters already in world.
+    Residents(residents::Options),
+}
+
 fn main() -> ExitCode {
     let options = Options::parse();
-    let Ok(mut control) = control::Control::attach(&options.control) else {
-        eprintln!("Cannot attach. Check the private control directory and close other writers.");
-        return ExitCode::FAILURE;
-    };
     let start = Instant::now();
     let mut tick = control::Tick {
         now: &|| start.elapsed(),
@@ -36,6 +46,27 @@ fn main() -> ExitCode {
             std::thread::sleep(delay);
             true
         },
+    };
+    if let Some(Mode::Residents(group)) = options.command {
+        let Ok(epoch) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+            return ExitCode::FAILURE;
+        };
+        return match group.drive(epoch, &mut tick) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!(
+                    "Resident run incomplete ({reason}). Inspect the registry before restarting."
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let Some(root) = options.control else {
+        return ExitCode::FAILURE;
+    };
+    let Ok(mut control) = control::Control::attach(&root) else {
+        eprintln!("Cannot attach. Check the private control directory and close other writers.");
+        return ExitCode::FAILURE;
     };
     if let Some(profile) = options.personality {
         eprintln!("Watching {profile:?}. A key, click or scroll in MA takes control back.");

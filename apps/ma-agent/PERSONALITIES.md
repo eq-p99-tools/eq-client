@@ -100,6 +100,52 @@ The watcher stops at a change of world, a lost connection, an uncertain outcome
 or an old client that cannot report manual input. Inspect the character and any
 outstanding action before restarting. Use a fresh private inbox per client.
 
+## Drive a small private roster
+
+Only use this pilot on your own private EQEmu test world. The operator must
+verify that each control directory belongs to that world. The local protocol
+does not identify the server. Never point it at a public game.
+
+Enter the world yourself on each client. Use a separate fresh private control
+directory for each one and enable the same agent controls as for the single
+watcher above. Run the following from a private local parent directory. The
+coordinator creates pilot itself on the first run.
+
+`	ext
+ma-agent residents --private-registry pilot --resident 1:scout:client-a --resident 2:companion:client-b --seconds 60 --quota 3
+`
+
+Each argument gives a positive numeric ID, profile and directory. A Windows
+drive letter can follow the second colon. Use 1 to 6 clients. Each must have
+an idle, admitted agent v1 view reporting both player input revision and active
+input. A client without takeover support cannot participate. The pilot starts
+no clients, logs in no accounts and sends only stationary turns. It holds one
+ordinary agent writer lock per attached client. Two paths to the same directory
+are rejected. A busy or unavailable client cannot take a neighbour's slot.
+
+Starts are spaced at least a second apart. Each active resident gets one
+decision per pass, with a fresh heartbeat and another before any turn. The
+coordinator waits for the actual result in sequence. A slow host can delay
+the others. This is a bounded pilot, with no throughput or capacity guarantee.
+The deadline is 1 to 3600 seconds (default 60), ending earlier at UTC midnight.
+Each ID gets one visit per UTC day and 1 to 12 proposals (default 3). A
+refusal or a stop after proposing still costs one. Waiting costs nothing.
+
+A key, click or scroll gives the player that client and latches a pause.
+Create a file named STOP in the registry to block new turns for everyone.
+A turn already submitted can complete. Allow time for its receipt and run to
+settle. The command releases the watches and leaves the game clients running.
+Remove the file only when ready for a later run. A missing heartbeat, changed
+world or unavailable client also ends that watch and reports an error.
+
+Use the same registry, IDs, clients, profiles and quota across restarts.
+Identity-to-directory mapping is the operator's responsibility. The registry
+stores no paths. --resume-paused explicitly hands back paused, unoccupied
+residents. It never restores a spent visit or clears unfinished work. A lost
+receipt or interrupted process leaves a reservation for operator review. See
+the recovery instructions below. There is no automatic retry or reconciliation.
+
+
 ## Population coordinator
 
 Use `ma_agent::policy::population::Population` on a dedicated coordinator thread.
