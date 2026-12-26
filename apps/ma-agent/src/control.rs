@@ -150,7 +150,7 @@ impl Control {
                 }
                 self.publish(&status, json!({"op":"stop","run_id":id}), tick)
             }
-            "move" | "face" | "target" | "approach" | "group_invite" | "group_accept" => {
+            "say" | "move" | "face" | "target" | "approach" | "group_invite" | "group_accept" => {
                 if self.seen.is_none() {
                     return Err("observe_first".into());
                 }
@@ -332,6 +332,9 @@ impl Control {
         let run = find(&status, id)?;
         let mut answer = json!({"run_id":id,"phase":run["phase"],"terminal":terminal(run)?,
             "scope_refused":run["scope_refused"] == true});
+        if run["phase"] == "completed" && run["evidence"] == "local_queue" {
+            answer["evidence"] = json!("local_queue");
+        }
         if run["phase"] == "failed"
             && let Some(why) = run["message"].as_str()
             && (1..=MAX_MESSAGE_BYTES).contains(&why.len())

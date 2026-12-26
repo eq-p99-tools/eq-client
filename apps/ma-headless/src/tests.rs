@@ -406,3 +406,45 @@ fn worker_exit_exposes_only_the_evidence_for_the_departing_session() {
         assert!(rig.sent.try_recv().is_err());
     }
 }
+
+#[test]
+fn saying_uses_only_this_admission_and_never_replays_an_old_request() {
+    use eq_client_core::{Capability, OutboundChat};
+    use eq_network_game::chat::ChatCommand;
+    let mut rig = Rig::new();
+    let mut entry = entered(7);
+    if let ClientEvent::World(WorldEvent::Entered { capabilities, .. }) = &mut entry {
+        capabilities.push(Capability::Talking);
+    }
+    rig.host.receive(entry, rig.now);
+    rig.host
+        .receive(ClientEvent::Progress(ConnectionStage::Ready), rig.now);
+    let start = rig.poll();
+    let mut doc = camp(&start, 1);
+    doc["action"] = json!({"kind":"say","text":"Hail, traveler!"});
+    let reply = rig.request(&doc);
+    assert_eq!(reply["last_request"]["outcome"], "accepted");
+    assert_eq!(reply["run"]["phase"], "completed");
+    assert_eq!(reply["run"]["evidence"], "local_queue");
+    assert!(!reply.to_string().contains("Hail, traveler!"));
+    let ClientCommand::Chat(message) = rig.sent.try_recv().unwrap() else {
+        panic!("expected chat")
+    };
+    assert_eq!(message.stamp.session_id, 7);
+    assert!(
+        matches!(message.command,ChatCommand::InAdmission { message:OutboundChat::Say(ref text),..} if text=="Hail, traveler!")
+    );
+    rig.request(&doc);
+    doc["id"] = json!(2);
+    doc["expected_world"]["admission_id"] = json!(8);
+    assert_eq!(rig.request(&doc)["last_request"]["code"], "world_changed");
+    assert!(rig.sent.try_recv().is_err());
+    let mut other = Rig::new();
+    let mut unavailable = camp(&other.ready(), 1);
+    unavailable["action"] = doc["action"].clone();
+    assert_eq!(
+        other.request(&unavailable)["last_request"]["code"],
+        "command_unavailable"
+    );
+    assert!(other.sent.try_recv().is_err());
+}

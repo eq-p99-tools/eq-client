@@ -303,6 +303,26 @@ impl Host {
         if action.is_camp() {
             return self.camp(now);
         }
+        if let Some(text) = action.speech() {
+            use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
+            if !self.world.can(eq_client_core::Capability::Talking) {
+                return Err("command_unavailable");
+            }
+            let stamp = Stamp {
+                session_id: scope.admission_id,
+                created: now,
+            };
+            let command = ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
+                message: OutboundChat::Say(text.to_owned()),
+                tongue: Tongue::COMMON,
+            }));
+            self.check(&command)?;
+            self.commands
+                .try_send(command)
+                .map_err(|_| "command_unavailable")?;
+            self.wake.wake();
+            return Ok(());
+        }
         let actors = entry.actors.clone();
         self.select(
             action,
@@ -326,6 +346,12 @@ impl Host {
                     "id": id, "origin": "agent", "phase": "running",
                     "expected_world": request.expected_world.as_ref().map(scope_json), "scope_refused": false
                 });
+                if matches!(&request.operation,Operation::Act(action) if action.speech().is_some())
+                {
+                    // Only the local queue is proven here. No server echo is implied.
+                    self.run["phase"] = json!("completed");
+                    self.run["evidence"] = json!("local_queue");
+                }
                 json!({"id":id,"run_id":id,"outcome":"accepted","code":"start_queued"})
             }
             Err(reason) => json!({"id":id,"outcome":"rejected","code":reason}),
@@ -341,6 +367,13 @@ impl Host {
         let mut capabilities = Vec::new();
         if self.pending.is_none() && self.camping.is_none() && self.camp_pair(now).is_ok() {
             capabilities.push("camp");
+        }
+        if scope.is_some()
+            && self.pending.is_none()
+            && self.camping.is_none()
+            && self.world.can(eq_client_core::Capability::Talking)
+        {
+            capabilities.push("say");
         }
         if self.offers_target() {
             capabilities.push("target");
