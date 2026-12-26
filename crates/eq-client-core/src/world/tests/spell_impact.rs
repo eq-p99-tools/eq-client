@@ -595,3 +595,45 @@ fn fatal_hit_keeps_own_spell_words_before_reset_and_skips_an_unknown_victim() {
     ));
     assert!(world.dying.dead());
 }
+
+#[test]
+fn fatal_drowning_shows_the_record_without_spending_air_twice() {
+    let mut world = fixture();
+    let mut tick = damage(0, 9, 3);
+    tick.kind = 251;
+    let first = receive(&mut world, tick, &Catalog::default());
+    assert_eq!(world.drowning_records(), 1);
+    let result = fatal_hit(&mut world, 0, 9, 251);
+    assert!(matches!(
+        result.notices.as_slice(),
+        [
+            Notice::EnvironmentalDamage {
+                reported: None,
+                record: Some((0x2f60, 0x10a))
+            },
+            Notice::Slain { .. },
+            ..
+        ]
+    ));
+    assert_eq!(first.notices, result.notices[..1]);
+    assert_eq!(world.drowning_records(), 1);
+    assert!(world.dying.dead());
+}
+
+#[test]
+fn a_missing_attacker_does_not_turn_into_an_environmental_death_for_bystanders() {
+    for (source, shown) in [(0, true), (77, false)] {
+        let mut world = fixture();
+        world.player.as_mut().unwrap().position = WorldPosition::default();
+        world.zone.spawns.get_mut(&5).unwrap().state.position = WorldPosition::default();
+        let result = fatal_hit(&mut world, source, 5, 250);
+        if shown {
+            assert!(matches!(result.notices.as_slice(), [
+                Notice::OtherHazard { kind:250, target, .. },
+                Notice::Slain { .. }
+            ] if target == "a_rat"));
+        } else {
+            assert!(matches!(result.notices.as_slice(), [Notice::Slain { .. }]));
+        }
+    }
+}
