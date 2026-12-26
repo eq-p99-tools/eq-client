@@ -2046,6 +2046,12 @@ fn run<'w, 's>(
         .crossing
         .as_ref()
         .is_some_and(|crossing| crossing.transferring(&online));
+    if script.direct.is_some() && keys.background.as_ref().is_some_and(|state| state.busy()) {
+        script.cancel_press(&mut buttons, &mut commands);
+        script.stop(&mut keys, &mut mouse, execution::PLAYER_TAKEOVER);
+        script.retire(&mut commands);
+        return;
+    }
     if let Some(reason) = script.guards.refusal(&online, real.now(), transferring) {
         script.cancel_press(&mut buttons, &mut commands);
         script.stop(&mut keys, &mut mouse, reason);

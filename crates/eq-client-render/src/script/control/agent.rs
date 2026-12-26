@@ -19,9 +19,25 @@ pub(super) struct Observations {
     connection: u64,
     world: Option<ExpectedWorld>,
     pub(super) latest: Value,
+    player_input_revision: u64,
+    player_active: bool,
+    reclaimed_through: Option<u64>,
 }
 
 impl Observations {
+    /// A press and release may fit between two 50 ms observations. Remember
+    /// it even when the player gives control back before the next poll.
+    pub(super) fn input(&mut self, active: bool) {
+        if active && !self.player_active {
+            self.player_input_revision = self.player_input_revision.saturating_add(1);
+            if let Some(&(revision, _)) = self.published.back() {
+                self.reclaimed_through = Some(revision);
+            }
+            self.published.clear();
+        }
+        self.player_active = active;
+    }
+
     pub(super) fn record(&mut self, online: &OnlineState, revision: u64, now: Instant) {
         let world = online.script_world();
         if self.world != world || self.connection != online.connection_revision {
@@ -36,6 +52,12 @@ impl Observations {
         };
         if self.latest.is_null() {
             self.published.clear();
+            return;
+        }
+        self.latest["player_input_revision"] = self.player_input_revision.into();
+        self.latest["player_active"] = self.player_active.into();
+        if self.player_active {
+            self.reclaimed_through = Some(revision);
             return;
         }
         while self.published.len() >= MAX_SNAPSHOTS
@@ -65,6 +87,13 @@ impl Observations {
         }
         if !online.in_world() {
             return Err("character_unavailable");
+        }
+        if self.player_active
+            || self
+                .reclaimed_through
+                .is_some_and(|last| action.observed_revision() <= last)
+        {
+            return Err("player_takeover");
         }
         if !self.published.iter().any(|(revision, at)| {
             *revision == action.observed_revision()

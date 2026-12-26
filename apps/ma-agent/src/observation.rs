@@ -42,6 +42,17 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
         "target": target,
         "nearby": nearby
     });
+    match (
+        agent.get("player_input_revision"),
+        agent.get("player_active"),
+    ) {
+        (None, None) => {}
+        (Some(revision), Some(active)) => {
+            observed["player_input_revision"] = revision.as_u64().ok_or(INVALID)?.into();
+            observed["player_active"] = active.as_bool().ok_or(INVALID)?.into();
+        }
+        _ => return Err(INVALID),
+    }
     // A client without roster support has no opinion about membership.
     if let Some(value) = agent.get("group") {
         observed["group"] = group(value)?;

@@ -562,7 +562,11 @@ fn receive(
     mut control: ResMut<RunControl>,
     mut focus: Option<ResMut<InputFocus>>,
     real: crate::real_clock::RealClock,
+    player: Option<Res<super::input::BackgroundInput>>,
 ) {
+    if let Some(view) = &mut bridge.agent {
+        view.input(player.is_some_and(|input| input.busy()));
+    }
     observe_run(&mut bridge, script.as_deref(), &status);
     let admission_id = runbook::admission_id(&online);
     bridge.admission_id = admission_id;

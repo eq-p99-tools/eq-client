@@ -1715,3 +1715,47 @@ fn a_script_runs_a_chat_channel_command_as_typing_does() {
         );
     }
 }
+
+#[test]
+fn player_input_between_agent_actions_retires_the_old_observation() {
+    let (mut app, window) = background_app();
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .local_session = true;
+    enter(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        7,
+        "samplezone",
+    );
+    let now = observe_agent(&mut app);
+    for (i, state) in [
+        bevy::input::ButtonState::Pressed,
+        bevy::input::ButtonState::Released,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.world_mut()
+            .write_message(bevy::input::mouse::MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window,
+            });
+        frame(&mut app, if i == 0 { 10 } else { 20 });
+    }
+    frame(&mut app, 30);
+    assert_eq!(request(&mut app, 1, forward()).code, "player_takeover");
+    assert!(!app.world().contains_resource::<Script>());
+    app.world_mut()
+        .resource_scope(|world, mut bridge: Mut<Bridge>| {
+            let view = bridge.agent.as_mut().unwrap();
+            view.record(world.resource::<OnlineState>(), 4, now);
+            assert_eq!(view.latest["player_input_revision"], 1);
+            assert_eq!(view.latest["player_active"], false);
+        });
+    let mut next = forward();
+    next["observed_revision"] = json!(4);
+    assert_eq!(request(&mut app, 2, next).code, "start_queued");
+}
