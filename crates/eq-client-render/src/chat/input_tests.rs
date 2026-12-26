@@ -136,6 +136,21 @@ fn assert_said(receiver: &std::sync::mpsc::Receiver<ClientCommand>, expected: &s
 }
 
 #[test]
+fn alt_enter_never_opens_the_chat_line() {
+    for text in [None, Some("\r")] {
+        let (mut app, receiver) = app(false, "");
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = false;
+        let mut enter = key(KeyCode::Enter, true, false);
+        enter.text = text.map(Into::into);
+        frame(&mut app, [key(KeyCode::AltLeft, true, false), enter]);
+        assert!(!app.world().resource::<crate::keys::Typing>().composing);
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
 fn keys_after_enter_belong_to_game_without_changing_the_submitted_line() {
     for detached in [false, true] {
         let (mut app, receiver) = app(detached, "before");
