@@ -94,6 +94,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_world_login_gets_its_own_read_even_after_a_failure() {
+        let first = Ipv4Addr::new(192, 0, 2, 1);
+        let next = Ipv4Addr::new(198, 51, 100, 2);
+        let reads = Mutex::new([Some(first), Some(next), None, Some(first)].into_iter());
+        let reader = Reader::spawn(move || {
+            let result = reads.lock().unwrap().next().unwrap();
+            result.map(|address| vec![vec![address]])
+        });
+        assert_eq!(reader.login_ipv4(), [first, Ipv4Addr::LOCALHOST]);
+        assert_eq!(reader.login_ipv4(), [next, Ipv4Addr::LOCALHOST]);
+        assert!(reader.login_ipv4().is_empty());
+        assert_eq!(reader.login_ipv4(), [first, Ipv4Addr::LOCALHOST]);
+    }
+
+    #[test]
+    fn cancelling_before_world_login_discards_the_unfinished_read() {
+        let (release, blocked) = mpsc::channel();
+        let blocked = Mutex::new(blocked);
+        let (done, finished) = mpsc::channel();
+        let old = Reader::spawn(move || {
+            let _ = blocked.lock().unwrap().recv_timeout(WAIT * 3);
+            done.send(()).unwrap();
+            Some(vec![vec![Ipv4Addr::new(192, 0, 2, 1)]])
+        });
+        drop(old);
+        let current = Ipv4Addr::new(198, 51, 100, 2);
+        let new = Reader::spawn(move || Some(vec![vec![current]]));
+        release.send(()).unwrap();
+        finished.recv_timeout(WAIT).unwrap();
+        assert_eq!(new.login_ipv4(), [current, Ipv4Addr::LOCALHOST]);
+    }
+
+    #[test]
     fn a_stalled_card_reader_does_not_hold_login_or_change_a_later_answer() {
         let (release, blocked) = mpsc::channel();
         let (done, finished) = mpsc::channel();
