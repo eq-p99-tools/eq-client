@@ -321,16 +321,10 @@ impl History {
     }
 
     /// The name of the character last played on this login profile and world.
-    fn last_played_on(
-        &mut self,
-        root: Option<&std::path::PathBuf>,
-        scope: &str,
-        world: &str,
-    ) -> Option<String> {
-        self.latest(root)
-            .into_iter()
+    fn last_played_on(keys: &[Key], scope: &str, world: &str) -> Option<String> {
+        keys.iter()
             .find(|key| key.0 == scope && key.1 == world)
-            .map(|(_, _, character)| character)
+            .map(|key| key.2.clone())
     }
 
     /// Settles a waiting list, once its world is named.
@@ -339,12 +333,24 @@ impl History {
         root: Option<&std::path::PathBuf>,
         front: &FrontEnd,
         online: &mut OnlineState,
+        now: Instant,
     ) {
         let (Some(scope), Some(world)) = (front.location_scope(), online.world().world_name())
         else {
             return;
         };
-        let name = self.last_played_on(root, scope, world);
+        let mut keys = self.latest(root);
+        let name = Self::last_played_on(&keys, scope, world);
+        // Only absence from the list retires a saved look. A held list or
+        // an ambiguous name can also prevent a highlight.
+        if let Some(name) = &name
+            && let Some(selection) = &online.selection
+            && !selection.entries.iter().any(|entry| entry.name == *name)
+        {
+            keys.retain(|key| key.0 != scope || key.1 != world);
+            self.last_played_store(root)
+                .save(LAST_PLAYED.to_owned(), encode_latest(&keys), now);
+        }
         if let Some(selection) = online.selection.as_mut() {
             selection.start_on(name.as_deref());
         }
@@ -502,11 +508,12 @@ pub(crate) fn start_on_last_played(
     front: Res<FrontEnd>,
     mut online: ResMut<OnlineState>,
     mut history: ResMut<History>,
+    real: crate::real_clock::RealClock,
 ) {
     // Touch the shared state only for a list that waits.
     if online.selection.as_ref().is_some_and(Selection::unsettled) {
         let root = settings.0.settings_directory.as_ref();
-        history.start_list(root, &front, &mut online);
+        history.start_list(root, &front, &mut online, real.now());
     }
 }
 
@@ -810,7 +817,7 @@ mod tests {
             ("b", "Other", None),
             ("a", "world", None),
         ] {
-            let last = restarted.last_played_on(Some(&root), scope, world);
+            let last = History::last_played_on(&restarted.latest(Some(&root)), scope, world);
             assert_eq!(last.as_deref(), character, "{scope} {world}");
         }
         std::fs::remove_dir_all(root).unwrap();
@@ -824,8 +831,9 @@ mod tests {
         let file = folder.join(LAST_PLAYED);
         std::fs::write(&file, "[1,[\"scope\",\"World\",\"One\"]]").unwrap();
         let mut history = History::default();
-        let last =
-            |history: &mut History, world| history.last_played_on(Some(&root), "scope", world);
+        let last = |history: &mut History, world| {
+            History::last_played_on(&history.latest(Some(&root)), "scope", world)
+        };
         assert_eq!(last(&mut history, "World").as_deref(), Some("One"));
         let entry = (key("scope", "Other", "Two"), point("qeynos", 1.0));
         history.observe(Some(&root), Some(entry), Instant::now());
@@ -846,7 +854,8 @@ mod tests {
         }
         let text = std::fs::read_to_string(root.join(FOLDER).join(LAST_PLAYED)).unwrap();
         assert!(text.len() <= FILE_BYTES);
-        let mut last = |number| history.last_played_on(Some(&root), "scope", &world(number));
+        let mut last =
+            |number| History::last_played_on(&history.latest(Some(&root)), "scope", &world(number));
         assert_eq!(last(39).as_deref(), Some("One"));
         assert_eq!(last(0), None);
         std::fs::remove_dir_all(root).unwrap();
@@ -874,7 +883,7 @@ mod tests {
         let latest = || History::default().latest(Some(&root));
         let expected: Vec<_> = keys.iter().rev().cloned().collect();
         online.selection = Some(Selection::new(1, vec![listed(0, "One")]));
-        history.start_list(Some(&root), &front, &mut online);
+        history.start_list(Some(&root), &front, &mut online, now);
         assert_eq!(latest(), expected);
         testing::news(
             &mut online,
@@ -883,12 +892,12 @@ mod tests {
             }],
         );
         online.selection = Some(Selection::new(2, vec![listed(0, "Two")]));
-        history.start_list(Some(&root), &front, &mut online);
+        history.start_list(Some(&root), &front, &mut online, now);
         assert_eq!(latest(), expected);
         for (id, list) in [(3, vec![listed(0, "One")]), (4, vec![])] {
             history.played(Some(&root), &keys[2], now);
             online.selection = Some(Selection::new(id, list));
-            history.start_list(Some(&root), &front, &mut online);
+            history.start_list(Some(&root), &front, &mut online, now);
             assert_eq!(latest(), expected[1..]);
             let look = History::default().last_played(Some(&root)).unwrap();
             assert_eq!(look.position, point("qeynos", 2.0).position);
@@ -905,7 +914,7 @@ mod tests {
         let front = crate::login::testing::scoped("scope");
         let mut online = OnlineState::new(true);
         let mut started = |online: &mut OnlineState| {
-            history.start_list(Some(&root), &front, online);
+            history.start_list(Some(&root), &front, online, Instant::now());
             online.selection.as_ref().unwrap().chosen()
         };
         let list = |id, names: &[&str]| {
