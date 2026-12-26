@@ -3975,6 +3975,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ma-headless"
+version = "0.2.0-rc.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "eq-client-core",
+ "eq-client-script",
+ "eq-network",
+ "eq-network-game",
+ "nix",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "mach2"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
