@@ -1,5 +1,5 @@
 //! Only ordinary dry step requests may leave a headless movement frame.
-use super::{Motion, Run};
+use super::{Input, Motion, Run};
 use crate::host::zone::Ground;
 use eq_client_core::{
     ClientCommand, MovementMode, Posture, StepCommand,
@@ -28,6 +28,7 @@ struct Sink<'a> {
     stamp: Stamp,
     sent: Cell<Option<Instant>>,
     refused: Cell<bool>,
+    turn_only: bool,
 }
 
 impl Sender for Sink<'_> {
@@ -103,6 +104,11 @@ impl Sink<'_> {
         };
         let from = self.floor.drawn.translation.to_array();
         let to = eq_client_core::render_position(request.position);
+        // Some ordinary heading samples travel through the grounded step
+        // path. A face command must never request horizontal travel.
+        if self.turn_only && (from[0] - to[0]).hypot(from[2] - to[2]) > 0. {
+            return false;
+        }
         matches!(
             request.mode,
             MovementMode::Forward
@@ -126,10 +132,10 @@ impl Motion {
         run: &mut Run,
     ) -> Result<(), &'static str> {
         let held = now < run.release;
-        let scripted = if held {
-            ActSet::of(&[run.act])
-        } else {
-            ActSet::NONE
+        let (scripted, scripted_facing) = match (held, run.input) {
+            (true, Input::Key(act)) => (ActSet::of(&[act]), None),
+            (true, Input::Face(goal)) => (ActSet::NONE, Some(goal)),
+            (false, _) => (ActSet::NONE, None),
         };
         let sink = Sink {
             queue,
@@ -140,6 +146,7 @@ impl Motion {
             },
             sent: Cell::new(None),
             refused: Cell::new(false),
+            turn_only: matches!(run.input, Input::Face(_)),
         };
         let delta = now.saturating_duration_since(run.previous);
         if delta > Duration::from_millis(250) {
@@ -158,8 +165,8 @@ impl Motion {
                 script_active: true,
                 script_steers: held,
                 script_orbit_keys: ActSet::NONE,
-                scripted_facing: None,
-                scripted_guidance: None,
+                scripted_facing,
+                scripted_guidance: scripted_facing.map(|goal| (goal, run.owner.clone())),
                 script_stride: eq_client_movement::RouteStride::default(),
                 script_drop_policy: None,
             },

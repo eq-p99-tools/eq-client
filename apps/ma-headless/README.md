@@ -93,9 +93,14 @@ zones containing liquid regions or with any received doors or carriers.
 Use only areas known to be free of dynamic obstacles. An empty door list
 cannot prove the server has finished describing the zone.
 
-The typed `move` action supports forward, back, strafe and turn. The host
-uses the normal movement controller, with a virtual view aligned to the
-received heading. A stop request for that run releases the held direction.
+The typed `move` action supports forward, back, strafe and turn. The typed
+`face` action takes an integer heading from 0 to 511 under the same guards.
+It turns in place for up to five seconds and needs a matching worker result
+within half a heading unit of the goal. If already aligned, it reports
+`observed_heading` without sending a turn.
+
+The host uses the normal movement controller, with a virtual view aligned to the
+received heading. A stop request for either run releases its input.
 Other actions must wait for release and outstanding local replies. A stop receipt means
 release was requested. Wait for the terminal run result.
 
