@@ -791,6 +791,7 @@ fn the_form_can_request_one_more_program_before_the_painting_fades() {
     let programs = Programs::default();
     app.insert_resource(programs.clone());
     frame(&mut app, 0.01);
+    finish_painting(&mut app);
     frame(&mut app, 0.01);
     ready_on_the_next_frame(&mut app);
     frame(&mut app, 1.1);
@@ -816,6 +817,7 @@ fn a_stalled_first_draw_also_leaves_the_lake_at_the_deadline() {
     let programs = Programs::default();
     app.insert_resource(programs.clone());
     frame(&mut app, 0.01);
+    finish_painting(&mut app);
     frame(&mut app, 0.01);
     ready_on_the_next_frame(&mut app);
     frame(&mut app, 1.0);
@@ -1368,6 +1370,15 @@ fn a_next_creature_can_come_from_outside_at_every_spot() {
     assert!(stuck.is_empty(), "{stuck:?}");
 }
 
+fn finish_painting(app: &mut App) {
+    let now = app.world().resource::<Time<Real>>().startup();
+    app.world_mut()
+        .query::<&crate::programs::Painting>()
+        .single(app.world())
+        .unwrap()
+        .complete(now);
+}
+
 #[test]
 fn a_failed_read_cannot_spend_the_minimum_while_the_renderer_prepares_the_painting() {
     let mut app = covered_login();
@@ -1385,4 +1396,10 @@ fn a_failed_read_cannot_spend_the_minimum_while_the_renderer_prepares_the_painti
         "the renderer has not drawn the cover yet"
     );
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
+    finish_painting(&mut app);
+    frame(&mut app, 0.4);
+    frame(&mut app, 0.999);
+    assert!(live(&app).opening());
+    frame(&mut app, 0.002);
+    assert!(live(&app).lake());
 }

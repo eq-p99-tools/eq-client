@@ -102,6 +102,9 @@ pub(crate) struct LoginScene {
     phase: Phase,
     /// First real clock sample after the centred cover had a frame to draw.
     covered_since: Option<Duration>,
+    /// A separate clock for the minimum. Upload and compilation time
+    /// still count toward the fallback deadline.
+    visible_since: Option<Duration>,
     /// Short diagnostic window after the reveal, never sampled during play.
     reveal: Reveal,
     /// Seconds of the opening fade left once the live scene is visible.
@@ -338,11 +341,26 @@ impl LoginScene {
         matches!(self.phase, Phase::Dressing(..)) || (self.shown() && self.reveal.elapsed < 4.0)
     }
 
-    /// The previous frame had the painting. Don't charge startup or decoding to it.
-    fn covered(&mut self, centred: bool, now: Duration) -> Option<Duration> {
-        if !centred {
+    pub(crate) fn held(&self, now: Duration) -> bool {
+        self.visible_since
+            .is_some_and(|start| now.saturating_sub(start) >= MINIMUM_COVER)
+    }
+
+    /// The first cover frame starts the timeout. Keep counting while
+    /// the lake is behind the list, even if the scene is still loading.
+    fn covered(&mut self, readiness: &Readiness, clock: &Time<Real>) -> Option<Duration> {
+        let Ok((_, painting)) = readiness.cover.single() else {
             self.covered_since = None;
+            self.visible_since = None;
             return None;
+        };
+        let now = clock.elapsed();
+        // The render thread can finish after this update sampled its
+        // clock. Never charge that earlier time to the painting.
+        if readiness.programs.is_none()
+            || painting.ready(clock.last_update().unwrap_or_else(|| clock.startup()))
+        {
+            self.visible_since.get_or_insert(now);
         }
         Some(now.saturating_sub(*self.covered_since.get_or_insert(now)))
     }
@@ -365,6 +383,7 @@ impl LoginScene {
         let placed = self.stage().is_some();
         self.phase = phase;
         self.covered_since = None;
+        self.visible_since = None;
         self.reveal = Reveal::default();
         self.fade = 0.0;
         self.loading.clear();
@@ -761,7 +780,7 @@ impl ReturnToLogin<'_> {
 pub(crate) struct Readiness<'w, 's> {
     dressed: Query<'w, 's, &'static AnimatedCharacter>,
     programs: Option<Res<'w, Programs>>,
-    cover: Query<'w, 's, &'static OpeningCover>,
+    cover: Query<'w, 's, (&'static OpeningCover, &'static crate::programs::Painting)>,
     unavailable: Option<Res<'w, CoverUnavailable>>,
 }
 
@@ -791,11 +810,7 @@ pub(crate) fn run(
         }
         return;
     }
-    let centred = readiness
-        .cover
-        .iter()
-        .any(|place| *place == OpeningCover::Centre);
-    let covered = live.covered(centred, clock.elapsed());
+    let covered = live.covered(&readiness, &clock);
     let missing = readiness
         .programs
         .as_deref()
@@ -813,7 +828,7 @@ pub(crate) fn run(
         }
         return;
     }
-    let can_fade = covered.is_none_or(|elapsed| elapsed >= MINIMUM_COVER);
+    let can_fade = covered.is_none() || live.held(clock.elapsed());
     match &mut live.phase {
         Phase::Away => live.open(&mut wanting),
         Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,
@@ -844,7 +859,7 @@ pub(crate) fn run(
                     unreachable!("the phase was just matched")
                 };
                 live.phase = Phase::Shown(stage);
-                if centred && readiness.programs.is_some() {
+                if covered.is_some() && readiness.programs.is_some() {
                     live.reveal.form = Some(Dressing::default());
                 }
                 live.fade = FADE_SECONDS;

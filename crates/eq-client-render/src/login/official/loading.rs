@@ -263,7 +263,7 @@ impl Drawn {
         // Only a transition from the opening to the still lake moves the
         // logo. A visit that begins on the lake starts in the corner.
         let moving = previous.as_ref().and_then(|old| {
-            if place != Place::Lake || !scene.lake() {
+            if place != Place::Lake {
                 return None;
             }
             if old.layout.place != place {
@@ -385,6 +385,12 @@ impl Drawn {
             ))
             .id();
         layout.set_layer(commands, root);
+        commands
+            .entity(root)
+            .insert(crate::programs::Painting::new([
+                pictures.background.id(),
+                pictures.logo.id(),
+            ]));
         let margins = layout.margins(pictures.aspect).map(|node| {
             commands
                 .spawn((
