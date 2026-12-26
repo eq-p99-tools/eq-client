@@ -134,39 +134,53 @@ pub(crate) fn write(
     plain.append(directory, name.into(), &text);
 }
 
+/// A single unopened batch per log, never a live handle. On Windows,
+/// readers waiting for change notifications need the writer to close.
 #[derive(Default)]
 struct Output {
-    file: Option<(std::path::PathBuf, std::fs::File)>,
+    pending: Option<(std::path::PathBuf, String)>,
 }
 
 impl Output {
+    const RETRY_BYTES: usize = 64 * 1024;
+
     fn append(&mut self, directory: &std::path::Path, name: std::path::PathBuf, text: &str) {
         if text.is_empty() {
             return;
         }
         let folder = directory.join("Logs");
         let path = folder.join(name);
-        if self.file.as_ref().is_none_or(|(open, _)| *open != path) {
-            let opened = std::fs::create_dir_all(&folder).and_then(|()| {
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&path)
-            });
-            match opened {
-                Ok(file) => self.file = Some((path, file)),
-                Err(error) => {
-                    warn!("Could not open the chat log {}: {error}", path.display());
-                    self.file = None;
-                    return;
+        let previous = self.pending.take();
+        let opened = std::fs::create_dir_all(&folder).and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+        });
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(error) => {
+                warn!("Could not open the chat log {}: {error}", path.display());
+                if text.len() <= Self::RETRY_BYTES {
+                    self.pending = Some((path, text.to_owned()));
+                } else {
+                    warn!("Chat log batch too large to retry");
                 }
+                return;
             }
-        }
-        if let Some((name, file)) = self.file.as_mut()
-            && let Err(error) = file.write_all(text.as_bytes())
-        {
-            warn!("Could not write the chat log {}: {error}", name.display());
-            self.file = None;
+        };
+        // Only retry an open failure. A failed write may have written a
+        // prefix, so replaying it could duplicate lines.
+        let write = |file: &mut std::fs::File| {
+            if let Some((old, batch)) = previous
+                && old == path
+            {
+                file.write_all(batch.as_bytes())?;
+            }
+            file.write_all(text.as_bytes())
+        };
+        if let Err(error) = write(&mut file) {
+            warn!("Could not write the chat log {}: {error}", path.display());
         }
     }
 }
@@ -557,6 +571,134 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn both_logs_follow_their_names_after_a_move_trim_or_deletion() {
+        use std::fs;
+        let directory = scratch();
+        let folder = directory.join("Logs");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("eqlog.json"), r#"{"enabled":true}"#).unwrap();
+        let text = folder.join("eqlog_Examplar_ExampleWorld.txt");
+        let json = text.with_extension("jsonl");
+        let mut app = logging_app(&directory);
+        let mut send = |words: &[&str]| {
+            for &word in words {
+                let mut line = crate::chat::system_line(crate::chat::Said::official(word));
+                line.channel = eq_client_core::chat::ChannelName::Group;
+                line.source = eq_client_core::chat::Source::Server;
+                line.sender = Some("Tinker".into());
+                app.world_mut()
+                    .resource_mut::<crate::chat::ChatState>()
+                    .history
+                    .push(line);
+            }
+            app.update();
+        };
+        let check = |txt: &std::path::Path, rows: &std::path::Path, words: &[&str]| {
+            let plain = fs::read_to_string(txt).unwrap();
+            assert_eq!(plain.lines().count(), words.len());
+            for (line, word) in plain.lines().zip(words) {
+                assert!(line.ends_with(word), "{line}");
+            }
+            let lines = json_lines(rows);
+            assert_eq!(lines.len(), words.len());
+            for (line, word) in lines.iter().zip(words) {
+                assert_eq!(line["text"], *word);
+            }
+        };
+        send(&["First", "Second"]);
+        let old_text = folder.join("old.txt");
+        let old_json = folder.join("old.jsonl");
+        fs::rename(&text, &old_text).unwrap();
+        fs::rename(&json, &old_json).unwrap();
+        send(&["Third"]);
+        check(&old_text, &old_json, &["First", "Second"]);
+        check(&text, &json, &["Third"]);
+        fs::write(&text, "").unwrap();
+        fs::write(&json, "").unwrap();
+        send(&["Fourth", "Fifth"]);
+        check(&text, &json, &["Fourth", "Fifth"]);
+        fs::remove_file(&text).unwrap();
+        fs::remove_file(&json).unwrap();
+        send(&["Sixth"]);
+        check(&text, &json, &["Sixth"]);
+        drop(app);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_reader_can_take_exclusive_access_between_batches() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let directory = scratch();
+        let file = directory.join("Logs").join("events.txt");
+        let mut output = Output::default();
+        let mut send = |line| output.append(&directory, "events.txt".into(), line);
+        send("first\r\n");
+        let exclusive = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        send("second\r\n");
+        drop(exclusive);
+        send("third\r\n");
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            "first\r\nsecond\r\nthird\r\n"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_failed_open_is_retried_in_order_only_for_the_same_file() {
+        let directory = scratch();
+        let folder = directory.join("Logs");
+        let file = folder.join("a.txt");
+        std::fs::create_dir_all(&file).unwrap();
+        let mut output = Output::default();
+        output.append(&directory, "a.txt".into(), "waiting\n");
+        std::fs::remove_dir(&file).unwrap();
+        output.append(&directory, "a.txt".into(), "next\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "waiting\nnext\n");
+        let other = folder.join("b.txt");
+        std::fs::create_dir(&other).unwrap();
+        output.append(&directory, "b.txt".into(), "private\n");
+        output.append(&directory, "a.txt".into(), "last\n");
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            "waiting\nnext\nlast\n"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_long_lock_keeps_only_one_small_batch_and_never_splits_a_line() {
+        let directory = scratch();
+        let path = directory.join("Logs").join("chat.txt");
+        let mut output = Output::default();
+        let mut send = |text: &str| output.append(&directory, "chat.txt".into(), text);
+        let limit = format!("{}\n", "a".repeat(Output::RETRY_BYTES - 1));
+        std::fs::create_dir_all(&path).unwrap();
+        send("old\n");
+        send(&limit);
+        send("");
+        std::fs::remove_dir(&path).unwrap();
+        send("new\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{limit}new\n")
+        );
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        send(&format!("x{limit}"));
+        std::fs::remove_dir(&path).unwrap();
+        send("back\n");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "back\n");
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     fn scratch() -> std::path::PathBuf {

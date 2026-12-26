@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    On Windows, tools that watch your chat log can now see new lines while
+    you play. If you move the log aside, the next lines start a new file.

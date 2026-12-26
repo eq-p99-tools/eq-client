@@ -144,6 +144,13 @@ JSON, unknown keys or non-boolean values disable it with a warning.
 | Items and progress | `loot`, `trade`, `skills`, `faction`, `rewards`, `rolls` | Off |
 | Remaining messages | `system`, `unknown` (unrecognized channels) | Off |
 
+The client closes each log after each batch of lines. Tools can watch for
+changes, trim a log or move it aside while you play. If a file is missing,
+the next batch creates it. If a file cannot be opened, the client keeps
+only the latest failed batch, up to 64 KiB per log, to try again with the
+next batch for that file. A larger failed batch is dropped in full. A write
+that fails partway through is never repeated.
+
 The character's `/log` switch controls both files. The JSON switches leave
 the normal text file alone. Each matching chat line appends one UTF-8 JSON
 object to `Logs/eqlog_<character>_<server>.jsonl` beside the `.txt` file.
