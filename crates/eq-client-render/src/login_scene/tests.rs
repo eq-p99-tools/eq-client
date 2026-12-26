@@ -223,14 +223,16 @@ fn login() -> App {
 }
 
 /// A login screen whose scene is being read; the read ends when it is sent.
-fn reading(app: &mut App) -> std::sync::mpsc::Sender<Result<Loaded, String>> {
-    let (send, read) = std::sync::mpsc::channel();
+fn reading(app: &mut App) -> futures_channel::oneshot::Sender<Result<Loaded, String>> {
+    let (send, read) = futures_channel::oneshot::channel();
     let mut live = app.world_mut().resource_mut::<LoginScene>();
     live.phase = Phase::Loading;
     live.job += 1;
     let job = live.job;
-    live.loading.start(job, move || {
-        read.recv().unwrap_or_else(|_| Err("dropped".to_owned()))
+    // A slow scene can wait for many frames. Leave the worker free to
+    // answer other reads even when Bevy has only one thread in the pool.
+    live.loading.stage_future(job, async move {
+        read.await.unwrap_or_else(|_| Err("dropped".to_owned()))
     });
     send
 }
@@ -699,6 +701,26 @@ fn until(app: &mut App, what: &str, done: impl Fn(&LoginScene) -> bool) {
         std::thread::yield_now();
     }
     panic!("never {what}");
+}
+
+#[test]
+fn a_failed_login_read_finishes_while_other_scenes_are_still_waiting() {
+    let mut app = login();
+    let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+    let mut held = Vec::new();
+    // Keep one unanswered read per worker, just as concurrent slow login
+    // tests do. An unrelated answer must still reach the login screen.
+    for _ in 0..pool.thread_num() {
+        let sender = reading(&mut app);
+        frame(&mut app, 0.01);
+        assert!(matches!(live(&app).phase, Phase::Loading));
+        let mut scene = app.world_mut().resource_mut::<LoginScene>();
+        held.push((sender, std::mem::take(&mut scene.loading), scene.job));
+    }
+    LoginScene::fail_read_for_tests(&mut app);
+    for (_, reading, job) in &held {
+        assert!(reading.pending(Some(*job)));
+    }
 }
 
 /// The scene on screen.

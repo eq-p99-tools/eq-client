@@ -40,6 +40,7 @@ wgpu = { version = "30", default-features = false }
 winsafe.workspace = true
 
 [dev-dependencies]
+futures-channel = "0.3"
 eq-client-assets = { workspace = true, features = ["testing"] }
 eq-client-movement = { workspace = true, features = ["bevy", "testing"] }
 eq-client-script = { workspace = true, features = ["testing"] }
