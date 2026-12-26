@@ -210,8 +210,13 @@ fn text_buttons_fit_as_soon_as_their_room_and_words_are_known() {
         assert_eq!(shown(&app), (Size::Caption, true));
     }
     resize(&mut app, 0.0, 1.0);
+    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Stand);
     app.update();
     assert!(!shown(&app).1);
+    assert!(app.world().get::<Fit>(words).unwrap().bounds.is_none());
+    resize(&mut app, 45.0, 1.0);
+    app.update();
+    assert!(shown(&app).1);
 }
 
 #[test]
@@ -502,4 +507,103 @@ fn binding_and_clearing_requires_non_chat_input() {
         .composing = false;
     app.update();
     assert_eq!(app.world().resource::<Bindings>().0[0], None);
+}
+
+#[test]
+fn reopening_the_bar_draws_the_fitted_label_on_the_first_update() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    let mut app = words_app();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        bevy::asset::AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+        bevy::image::TextureAtlasPlugin,
+        bevy::text::TextPlugin,
+        TransformPlugin,
+        bevy::camera::visibility::VisibilityPlugin,
+        bevy::picking::PickingPlugin,
+        bevy::picking::InteractionPlugin,
+        bevy::ui::UiPlugin,
+    ))
+    .init_resource::<Assets<Mesh>>()
+    .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+    .init_resource::<ButtonInput<MouseButton>>()
+    .init_resource::<Time>()
+    .init_resource::<Time<Real>>()
+    .init_resource::<ButtonInput<KeyCode>>()
+    .init_resource::<bevy::input::touch::Touches>()
+    .add_message::<bevy::input::keyboard::KeyboardInput>()
+    .add_message::<bevy::window::WindowFocused>()
+    .add_message::<bevy::input::mouse::MouseWheel>();
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
+    app.world_mut().spawn((
+        Camera2d,
+        Camera {
+            computed: ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(800, 600),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        },
+    ));
+    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::RangedAttack);
+    let bar = app.world_mut().spawn(Node::default()).id();
+    app.world_mut()
+        .commands()
+        .spawn((
+            Node {
+                width: px(45),
+                height: px(40),
+                ..default()
+            },
+            ChildOf(bar),
+        ))
+        .with_children(|button| contents(button, 8, None, Color::WHITE));
+    app.world_mut().flush();
+    for _ in 0..4 {
+        app.update();
+    }
+    let words = app
+        .world_mut()
+        .query_filtered::<Entity, With<Words>>()
+        .single(app.world())
+        .unwrap();
+    let parent = app.world().get::<ChildOf>(words).unwrap().parent();
+    let drawn = |app: &App| {
+        app.world().get::<Visibility>(words) == Some(&Visibility::Inherited)
+            && !app
+                .world()
+                .get::<bevy::text::TextLayoutInfo>(words)
+                .unwrap()
+                .glyphs
+                .is_empty()
+            && app
+                .world()
+                .get::<ComputedNode>(words)
+                .unwrap()
+                .size
+                .min_element()
+                > 0.0
+    };
+    let fitted = *app.world().get::<Fit>(words).unwrap();
+    assert!(fitted.bounds.is_some() && drawn(&app));
+    assert_eq!(text(&app, words), "Ranged");
+    app.world_mut().get_mut::<Node>(bar).unwrap().display = Display::None;
+    app.update();
+    assert_eq!(
+        app.world().get::<ComputedNode>(parent).unwrap().size,
+        Vec2::ZERO
+    );
+    app.update();
+    app.world_mut().get_mut::<Node>(bar).unwrap().display = Display::Flex;
+    app.update();
+    assert!(
+        drawn(&app),
+        "the first reopened frame must already have its label"
+    );
+    assert_eq!(*app.world().get::<Fit>(words).unwrap(), fitted);
 }
