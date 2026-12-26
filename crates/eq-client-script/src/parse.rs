@@ -861,13 +861,6 @@ pub fn parse(text: &str, base: &Path) -> Result<Vec<Step>, String> {
 /// A camera step's heading (or `player` and an offset from the player's
 /// heading), pitch and, where given, distance.
 fn parse_camera(arguments: &[&str]) -> Result<Step, String> {
-    let number = |value: &str, low: f32, high: f32| {
-        value
-            .parse::<f32>()
-            .ok()
-            .filter(|value| (low..=high).contains(value))
-            .ok_or_else(|| format!("expected a number from {low} to {high}"))
-    };
     let (relative, rest) = match arguments {
         ["player", rest @ ..] => (true, rest),
         rest => (false, rest),
@@ -879,12 +872,12 @@ fn parse_camera(arguments: &[&str]) -> Result<Step, String> {
         return Err("expected at most a distance after the pitch".into());
     }
     Ok(Step::Camera {
-        heading: number(heading, 0.0, 512.0)?,
+        heading: bounded_number(heading, 0.0, 512.0)?,
         relative,
-        pitch: number(pitch, -89.0, 89.0)?,
+        pitch: bounded_number(pitch, -89.0, 89.0)?,
         radius: radius
             .first()
-            .map(|radius| number(radius, 1.0, 20_000.0))
+            .map(|radius| bounded_number(radius, 1.0, 20_000.0))
             .transpose()?,
     })
 }
@@ -1272,10 +1265,6 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
     })
 }
 
-/// `slash <words>`: any line the player could type after a `/`, run as
-/// typing it would, since a script may do whatever the player can (Adam,
-/// 11-23). The typed-line handlers refuse what they would refuse from the
-/// keyboard; only the chat line's own limits apply here.
 /// A Filters page row by its kind's stable name; a kind with no row is none.
 fn filter_row(name: &str) -> Result<eq_client_core::filters::FilterCategory, &'static str> {
     eq_client_core::filters::FilterCategory::from_key(name)
@@ -1283,6 +1272,10 @@ fn filter_row(name: &str) -> Result<eq_client_core::filters::FilterCategory, &'s
         .ok_or("expected a filter row, by its kind's name, such as ooc")
 }
 
+/// `slash <words>`: any line the player could type after a `/`, run as
+/// typing it would, since a script may do whatever the player can (Adam,
+/// 11-23). The typed-line handlers refuse what they would refuse from the
+/// keyboard; only the chat line's own limits apply here.
 fn parse_slash(words: &[&str]) -> Result<Step, String> {
     let Some(first) = words.first() else {
         return Err("slash takes a command".into());
@@ -1355,7 +1348,6 @@ fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
     })
 }
 
-/// A numeric click argument, with the existing target-specific parse error.
 /// A task's id, which is never 0.
 fn task_id(text: &str) -> Result<u32, &'static str> {
     text.parse()
@@ -1364,12 +1356,11 @@ fn task_id(text: &str) -> Result<u32, &'static str> {
         .ok_or("expected a task id from 1")
 }
 
+/// A numeric click argument, with the existing target-specific parse error.
 fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("expected {what}"))
 }
 
-/// `click <target>` or `right_click <target>`: a slot, spellbook, trade or
-/// bag tint button.
 /// A target a right click takes: a door or a ground object is only left
 /// clicked, as the scene acts on nothing else for them (checklist 6.587).
 fn right_clicked(target: ClickTarget) -> Result<ClickTarget, String> {
@@ -1464,6 +1455,8 @@ fn health_click(words: &[&str]) -> Result<ClickTarget, String> {
     })
 }
 
+/// `click <target>` or `right_click <target>`: a slot, spellbook, trade or
+/// bag tint button.
 fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
     if let Some(training) = training_click(words)? {
         return Ok(ClickTarget::Training(training));
@@ -1794,8 +1787,6 @@ fn map_spot(x: &str, y: &str) -> Result<ClickTarget, String> {
     Ok(ClickTarget::MapSpot(at(x)?, at(y)?))
 }
 
-/// A place counted from one, as a script names it, from zero.
-/// The map toolbar's button a script names.
 fn map_layer(layer: &str, state: &str) -> Result<ClickTarget, String> {
     let number = match layer {
         "1" => 1,
@@ -1810,6 +1801,7 @@ fn map_layer(layer: &str, state: &str) -> Result<ClickTarget, String> {
     }
 }
 
+/// The map toolbar's button a script names.
 fn map_button(action: &str) -> Result<MapButton, String> {
     Ok(match action {
         "toolbar" => MapButton::Toolbar,
@@ -1836,6 +1828,7 @@ fn map_button(action: &str) -> Result<MapButton, String> {
     })
 }
 
+/// A place counted from one, as a script names it, from zero.
 fn ordinal(word: &str, what: &str) -> Result<usize, String> {
     word.parse::<usize>()
         .ok()
@@ -2014,7 +2007,7 @@ fn map_control(words: &[&str]) -> Result<MapControl, String> {
         ["map_watch", "list"] => MapControl::WatchList,
         ["map_pack", id] if !id.is_empty() && id.len() <= 255
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
-            MapControl::Pack(keep_map_name((*id).to_owned())),
+            MapControl::Pack(keep_name(id)),
         ["map_watch", "remove", name @ ..] => MapControl::RemoveWatch(shown_name(name)?),
         ["map_marker", admission, id, revision] => MapControl::Marker {
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
@@ -2042,35 +2035,32 @@ fn map_control(words: &[&str]) -> Result<MapControl, String> {
 }
 
 /// A name a map row shows, as a script gives it in words joined by single
-/// spaces: printable, 1 to 64 bytes. Kept for the run, once per name, as
-/// [`screen_id`] keeps its names.
+/// spaces: printable, 1 to 64 bytes.
 fn shown_name(words: &[&str]) -> Result<&'static str, String> {
     let name = words.join(" ");
     if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
         return Err("expected a name as the map shows it, up to 64 bytes".into());
     }
-    Ok(keep_map_name(name))
+    Ok(keep_name(&name))
 }
 
-// A pack ID can be longer than a watch name. Both identify existing controls.
-fn keep_map_name(name: String) -> &'static str {
+/// A name kept for the run, once however often it is used; a script holds
+/// at most `MAX_STEPS` steps, so few are ever kept.
+fn keep_name(name: &str) -> &'static str {
     static NAMES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
     let mut names = eq_client_core::locks::lock(&NAMES);
-    if let Some(kept) = names.get(name.as_str()) {
+    if let Some(kept) = names.get(name) {
         return kept;
     }
-    let kept: &'static str = Box::leak(name.into_boxed_str());
+    let kept: &'static str = Box::leak(name.into());
     names.insert(kept);
     kept
 }
 
 /// A skin button's `ScreenID` as a script names it: letters, digits and
-/// underscores. Kept for the run, once per name; a script holds at most
-/// `MAX_STEPS` steps, so few are ever kept.
+/// underscores.
 fn screen_id(id: &str) -> Result<&'static str, String> {
-    static NAMES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
-        std::sync::Mutex::new(std::collections::BTreeSet::new());
     if id.is_empty()
         || id.len() > 64
         || !id
@@ -2079,13 +2069,7 @@ fn screen_id(id: &str) -> Result<&'static str, String> {
     {
         return Err("expected a button, by its ScreenID in the skin's file".into());
     }
-    let mut names = eq_client_core::locks::lock(&NAMES);
-    if let Some(name) = names.get(id) {
-        return Ok(name);
-    }
-    let name: &'static str = Box::leak(id.into());
-    names.insert(name);
-    Ok(name)
+    Ok(keep_name(id))
 }
 
 /// `chat <say|ooc|shout|auction|group|guild|raid> <words>` or `chat tell
