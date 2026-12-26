@@ -612,6 +612,90 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_of_one_frame_count_in_the_order_they_came() {
+        // A password manager may send both fields in one frame or split them
+        // between frames. Nothing following Enter belongs to the submission.
+        for enter in [KeyCode::Enter, KeyCode::NumpadEnter] {
+            for parts in [
+                &["name\tse cret\rmore"][..],
+                &["na", "me\tse c", "ret\rmore"],
+            ] {
+                let (mut app, heard) = app(vec![server("Example", "")]);
+                app.add_plugins(bevy::input::InputPlugin);
+                app.update();
+                for part in parts {
+                    for c in part.chars() {
+                        let text = c.to_string();
+                        let (code, logical) = match c {
+                            '\t' => (KeyCode::Tab, Key::Tab),
+                            '\r' => (enter, Key::Enter),
+                            ' ' => (KeyCode::Space, Key::Space),
+                            _ => (KeyCode::KeyA, Key::Character(text.clone().into())),
+                        };
+                        key(&mut app, code, logical.clone(), true, Some(&text));
+                        key(&mut app, code, logical, false, None);
+                    }
+                    app.update();
+                }
+                assert_eq!(
+                    heard.lock().unwrap().connects,
+                    [(0, "name".to_owned(), "se cret".to_owned())]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_taken_back_or_repeating_key_neither_changes_boxes_nor_submits_the_form() {
+        let (mut app, _) = app(vec![server("Example", "")]);
+        let mut front = app.world_mut().resource_mut::<FrontEnd>();
+        for code in [KeyCode::Tab, KeyCode::Enter, KeyCode::NumpadEnter] {
+            for repeat in [false, true] {
+                let mut input = ButtonInput::default();
+                input.press(code);
+                if !repeat {
+                    input.clear_just_pressed(code);
+                }
+                let logical = if code == KeyCode::Tab {
+                    Key::Tab
+                } else {
+                    Key::Enter
+                };
+                let mut key = event(code, logical, true);
+                key.repeat = repeat;
+                let asked = take(
+                    &mut front,
+                    &[],
+                    &[&key],
+                    &input,
+                    &ButtonInput::default(),
+                    || None,
+                );
+                assert_eq!(asked, Asked::Nothing);
+                assert_eq!(front.field, Field::Account);
+            }
+        }
+    }
+
+    #[test]
+    fn paste_after_enter_does_not_read_the_clipboard() {
+        let (mut app, _) = app(vec![server("Example", "")]);
+        let mut events = vec![event(KeyCode::Enter, Key::Enter, true)];
+        events.extend(paste_keys());
+        let mut input = ButtonInput::default();
+        input.press(KeyCode::Enter);
+        let asked = take(
+            &mut app.world_mut().resource_mut::<FrontEnd>(),
+            &[],
+            &events.iter().collect::<Vec<_>>(),
+            &input,
+            &ButtonInput::default(),
+            || panic!("read past Enter"),
+        );
+        assert_eq!(asked, Asked::Connect);
+    }
+
+    #[test]
     fn a_fast_paste_in_each_box_keeps_the_password_hidden_until_connect() {
         let (mut app, heard) = app(vec![server("Example", "")]);
         app.update();
