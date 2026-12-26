@@ -496,6 +496,7 @@ fn confirming_gems_in_a_reset_batch_keep_the_old_count_and_the_right_panel() {
                     killer_id: 9,
                     corpse_id: 8,
                     bind_zone_id: 9,
+                    killing_blow: None,
                     corpse_name: None,
                 },
             ))],

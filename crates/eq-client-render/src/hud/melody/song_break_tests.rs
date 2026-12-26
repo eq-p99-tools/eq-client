@@ -507,6 +507,7 @@ fn what_the_player_does_next_lets_the_song_go() {
                     killer_id: 0,
                     corpse_id: 12,
                     bind_zone_id: 2,
+                    killing_blow: None,
                     corpse_name: None,
                 }),
             );

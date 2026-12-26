@@ -425,6 +425,7 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
                         killer_id: 5,
                         corpse_id: 77,
                         bind_zone_id: 1,
+                        killing_blow: None,
                         corpse_name: None,
                     },
                 )))
@@ -462,6 +463,7 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
                         killer_id: 7,
                         corpse_id: 5,
                         bind_zone_id: 0,
+                        killing_blow: None,
                         corpse_name: None,
                     },
                 )))

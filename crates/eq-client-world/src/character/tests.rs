@@ -287,6 +287,7 @@ fn received_swings_sample_at_their_rate_return_to_idle_and_yield_to_death() {
             killer_id: 0,
             corpse_id: 7,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         })],
         Instant::now().checked_sub(Duration::from_secs(2)).unwrap(),
