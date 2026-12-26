@@ -1,0 +1,3 @@
+fixes:
+  - "If your script stops at a second zone change after `travel_to`, it now explains when to use `cross_zone` instead of `wait_zone`."
+  - "When a script can't find a clear spot to click on a spawn, the picking details now go in the log."

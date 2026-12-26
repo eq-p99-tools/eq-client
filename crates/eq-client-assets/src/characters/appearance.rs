@@ -93,7 +93,7 @@ impl CreationAppearance {
 #[must_use]
 pub fn luclin_source(model: &str, race: u32) -> (String, [&'static str; 4], Option<&'static str>) {
     let stem = match race {
-        330 => "globalpcfroglok_chr".into(),
+        330 => crate::archives::PLAYER_FROGLOKS.into(),
         _ => format!("global{}_chr", model.to_ascii_lowercase()),
     };
     let donors = [

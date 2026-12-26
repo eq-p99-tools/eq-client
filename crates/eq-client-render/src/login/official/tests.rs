@@ -1956,11 +1956,8 @@ fn wrapped_notices_stay_above_the_bottom_edge_without_overprinting() {
     std::fs::remove_dir_all(&install).unwrap();
 }
 
-/// Real scene read held across the server reply. Let the job finish only
-/// after the player can see and use the list.
-fn server_list_before_scene(install: PathBuf, skin: bool) {
-    let (mut app, _heard) = login_host(&install, vec![server("Example", "remembered")]);
-    with_live_scene(&mut app);
+fn with_live_list(app: &mut App) {
+    with_live_scene(app);
     app.add_systems(
         Update,
         (
@@ -1969,6 +1966,13 @@ fn server_list_before_scene(install: PathBuf, skin: bool) {
             worlds_screen.after(login_screen),
         ),
     );
+}
+
+/// Real scene read held across the server reply. Let the job finish only
+/// after the player can see and use the list.
+fn server_list_before_scene(install: PathBuf, skin: bool) {
+    let (mut app, _heard) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_list(&mut app);
     let finish = LoginScene::pending_for_tests(&mut app);
     for millis in [1, 1, 9000] {
         advance_login(&mut app, millis);
@@ -2112,6 +2116,18 @@ fn the_plain_character_list_leaves_on_the_quit_release() {
     quit_character_screen("plain-exit", false);
 }
 
+fn logo_width(app: &mut App) -> f32 {
+    let mut nodes = app.world_mut().query::<(&Name, &Node)>();
+    let (_, logo) = nodes
+        .iter(app.world())
+        .find(|(name, _)| name.as_str() == "Marginal Advantage logo")
+        .unwrap();
+    let Val::Px(w) = logo.width else {
+        panic!("pixel logo")
+    };
+    w
+}
+
 #[test]
 fn the_opening_logo_moves_to_the_corner_without_a_jump_if_the_scene_fails() {
     let install = pictured("opening-to-corner");
@@ -2125,34 +2141,23 @@ fn the_opening_logo_moves_to_the_corner_without_a_jump_if_the_scene_fails() {
         .set(1280.0, 720.0);
     app.update();
     let layers = lake_layers(&mut app);
-    let width = |app: &mut App| {
-        let mut nodes = app.world_mut().query::<(&Name, &Node)>();
-        let (_, logo) = nodes
-            .iter(app.world())
-            .find(|(name, _)| name.as_str() == "Marginal Advantage logo")
-            .unwrap();
-        let Val::Px(w) = logo.width else {
-            panic!("pixel logo")
-        };
-        w
-    };
-    let start = width(&mut app);
+    let start = logo_width(&mut app);
     assert!(start > 500.0);
     LoginScene::fail_read_for_tests(&mut app);
     assert_eq!(count::<LoginRoot>(&mut app), 1);
-    let first = width(&mut app);
+    let first = logo_width(&mut app);
     assert!(first > start * 0.95, "opening {start}, failure {first}");
     for _ in 0..3 {
         advance_login(&mut app, 40);
     }
     let alpha = activity_alpha(&mut app).expect("the spinner fades with the painting");
     assert!(0.0 < alpha && alpha < 1.0);
-    let during = width(&mut app);
+    let during = logo_width(&mut app);
     for _ in 0..25 {
         advance_login(&mut app, 40);
     }
     assert_eq!(activity_alpha(&mut app), None);
-    let end = width(&mut app);
+    let end = logo_width(&mut app);
     assert!(
         first > during && during > end && end > 0.0 && end < 230.0,
         "{first} {during} {end}"
@@ -2246,4 +2251,76 @@ fn character_selection_fits_the_bottom_button_without_changing_the_saved_scale()
     app.insert_resource(super::super::testing::past_login());
     app.update();
     assert_eq!(app.world().resource::<UiScale>().0, 2.0);
+}
+
+fn early_list(install: PathBuf, skin: bool) {
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_list(&mut app);
+    let finish = LoginScene::late_for_tests(&mut app);
+    for millis in [1, 1, 200] {
+        advance_login(&mut app, millis);
+    }
+    let layers = lake_layers(&mut app);
+    let initial = logo_width(&mut app);
+    open_list_on_lake(&mut app, layers, skin);
+    assert_centred(&mut app);
+    advance_login(&mut app, 799);
+    assert_centred(&mut app);
+    advance_login(&mut app, 1);
+    assert!((logo_width(&mut app) - initial).abs() < 0.01);
+    for _ in 0..10 {
+        advance_login(&mut app, 40);
+    }
+    let midway = logo_width(&mut app);
+    assert!(activity_alpha(&mut app).is_some_and(|alpha| alpha > 0.0 && alpha < 1.0));
+    for _ in 0..16 {
+        advance_login(&mut app, 40);
+    }
+    assert!(logo_width(&mut app) < midway && midway < initial);
+    assert_eq!(activity_alpha(&mut app), None);
+    assert_eq!(lake_layers(&mut app), layers);
+    assert!(app.world().resource::<LoginScene>().opening());
+    advance_login(&mut app, 12959);
+    assert!(app.world().resource::<LoginScene>().opening());
+    advance_login(&mut app, 1);
+    assert!(app.world().resource::<LoginScene>().lake());
+    assert_eq!(lake_layers(&mut app), layers);
+    finish(&mut app);
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
+fn an_early_server_list_uses_the_same_second_and_slide_as_the_login_form() {
+    early_list(pictured("early-list"), true);
+    early_list(installation("early-plain-list", &[]), false);
+}
+
+#[test]
+fn a_server_reply_during_the_live_fade_never_brings_the_painting_back() {
+    let install = pictured("list-mid-fade");
+    let (mut app, _) = login_host(&install, vec![server("Example", "remembered")]);
+    with_live_list(&mut app);
+    let finish = LoginScene::pending_for_tests(&mut app);
+    for millis in [1, 1, 1200] {
+        advance_login(&mut app, millis);
+    }
+    finish(&mut app);
+    for _ in 0..10 {
+        advance_login(&mut app, 40);
+    }
+    let before = activity_alpha(&mut app).unwrap();
+    assert!(before > 0.0 && before < 1.0);
+    start_under_painting(&mut app, LoginStart::Script);
+    list(&mut app);
+    assert_eq!(count::<WorldsRoot>(&mut app), 1);
+    assert!(activity_alpha(&mut app).is_some_and(|alpha| alpha < before));
+    assert!(matches!(
+        app.world_mut().query::<&OpeningCover>().single(app.world()),
+        Ok(OpeningCover::Centre)
+    ));
+    for _ in 0..18 {
+        advance_login(&mut app, 40);
+    }
+    assert_no_login_art(&mut app);
+    std::fs::remove_dir_all(install).unwrap();
 }

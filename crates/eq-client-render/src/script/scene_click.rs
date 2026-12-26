@@ -70,13 +70,22 @@ pub(super) fn scene_frame(
     let refused = scene.refused.take();
     let acted = std::mem::take(&mut scene.acted);
     let verdict = scene.aim.take();
+    let details = scene.aim_details.take();
+    let failed_pick = |reason| {
+        if let Some((why, faces)) = details {
+            bevy::log::info!(
+                "{why}; no usable drawn-triangle point among {faces} additional face samples"
+            );
+        }
+        reason
+    };
     match click.stage {
         SceneStage::Aiming => match verdict {
             None if now.saturating_sub(began) > MAX_WAIT => {
                 return Err(click.thing.covered().to_owned());
             }
             None => {}
-            Some(Err(reason)) => return Err(reason),
+            Some(Err(reason)) => return Err(failed_pick(reason)),
             Some(Ok(to)) => {
                 let from = aim.at();
                 aim.place(commands, from);
@@ -99,7 +108,7 @@ pub(super) fn scene_frame(
                 // Checked again where it lands, before the press.
                 match verdict {
                     Some(Ok(_)) => {}
-                    Some(Err(reason)) => return Err(reason),
+                    Some(Err(reason)) => return Err(failed_pick(reason)),
                     None => return Err(click.thing.covered().to_owned()),
                 }
                 scene_press(script, step, keys, mouse);
@@ -111,6 +120,9 @@ pub(super) fn scene_frame(
                 return Err(reason);
             }
             if !acted {
+                if let Some(Err(reason)) = verdict {
+                    return Err(failed_pick(reason));
+                }
                 // A window, a drag or a held key took the press, as it
                 // would a person's.
                 return Err(click.thing.covered().to_owned());

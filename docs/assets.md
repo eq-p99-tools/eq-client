@@ -12,6 +12,10 @@ Every archive is found by its role (a zone, its objects, character and
 equipment archives) in `eq-client-assets/src/archives.rs`; only S3D archives
 are read so far.
 
+For the playable Froglok models (`FRM` and `FRF`), the client also looks in
+`globalpcfroglok_chr.s3d` after the zone and standard global archives. This
+applies to NPCs using those models even with Luclin player models off.
+
 Classic model rendering includes animation, face/armor textures, robes, helmets
 and held-item attachments where installed data and the model support them.
 Helmet dyes follow the surface drawn, so an exposed face keeps its color.

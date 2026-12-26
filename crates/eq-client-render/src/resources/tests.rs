@@ -301,6 +301,75 @@ fn there_are_no_maxima_without_a_class_base_attributes_or_a_read_formula() {
 }
 
 #[test]
+fn zoning_keeps_mana_and_stamina_visible_without_granting_motion_an_estimate() {
+    use crate::skinned::Shows;
+    use eq_client_core::{ZoneOffer, world::Link};
+
+    let mut app = crate::testing::app();
+    let mut online = known(player());
+    testing::resources(&mut online, 10, 15);
+    app.insert_resource(online)
+        .insert_resource(ViewerSettings(crate::ViewerConfig {
+            estimate_titanium_resources: true,
+            ..default()
+        }))
+        .add_systems(Update, (update, crate::readouts::show).chain());
+    let labels = [20, 21].map(|id| {
+        app.world_mut()
+            .spawn((Shows::Label(id), Text::default()))
+            .id()
+    });
+    let bars = [2, 3].map(|id| {
+        app.world_mut()
+            .spawn((Shows::Fill(id), Node::default()))
+            .id()
+    });
+    let check = |app: &mut App, expected: [&str; 2], widths: [f32; 2]| {
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            labels.map(|id| world.get::<Text>(id).unwrap().0.as_str()),
+            expected
+        );
+        assert_eq!(
+            bars.map(|id| world.get::<Node>(id).unwrap().width),
+            widths.map(percent)
+        );
+    };
+    check(&mut app, ["40", "75"], [40., 75.]);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::ZoneTransfer(ZoneOffer {
+            zone_id: 9,
+            instance_id: 0,
+            position: default(),
+            reason: 0,
+            to_bind: true,
+            solicited: true,
+        })],
+    );
+    check(&mut app, ["40", "75"], [40., 75.]);
+    assert_eq!(app.world().resource::<HudState>().resource_estimate, None);
+    testing::link(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        Link::Zoning,
+    );
+    check(&mut app, ["40", "75"], [40., 75.]);
+    assert_eq!(app.world().resource::<HudState>().resource_estimate, None);
+    let mut arrived = player();
+    arrived.mana = 5;
+    arrived.endurance = Some(0);
+    testing::admit(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        2,
+        arrived,
+    );
+    check(&mut app, ["20", "0"], [20., 0.]);
+    testing::connect(&mut app.world_mut().resource_mut::<OnlineState>(), false);
+    check(&mut app, ["0", "0"], [0., 0.]);
+}
+
+#[test]
 fn scheduled_estimate_clears_on_disconnect_and_when_rules_are_disabled() {
     let mut app = App::new();
     let mut online = OnlineState::new(true);
