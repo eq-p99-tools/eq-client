@@ -14,7 +14,7 @@ fn game(rig: &mut Rig, event: WorldEvent) {
     rig.host.receive(ClientEvent::World(event), rig.now);
 }
 
-fn selected(rig: &mut Rig, spawn_id: Option<u16>, revision: u64) {
+pub(super) fn selected(rig: &mut Rig, spawn_id: Option<u16>, revision: u64) {
     game(
         rig,
         WorldEvent::TargetAnswer(Admitted {
@@ -48,7 +48,7 @@ fn ready(combat: bool) -> Rig {
     rig
 }
 
-fn attack(status: &Value, id: u64, on: bool) -> Value {
+pub(super) fn attack(status: &Value, id: u64, on: bool) -> Value {
     let mut doc = camp(status, id);
     doc["action"] = if on {
         let actor = &status["agent"]["target"];
@@ -60,7 +60,7 @@ fn attack(status: &Value, id: u64, on: bool) -> Value {
     doc
 }
 
-fn sent(rig: &Rig, enabled: bool) {
+pub(super) fn sent(rig: &Rig, enabled: bool) {
     let ClientCommand::Combat(attack) = rig.sent.try_recv().unwrap() else {
         panic!("expected attack")
     };
