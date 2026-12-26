@@ -295,12 +295,12 @@ fn login_front() -> FrontEnd {
 
 /// Finish the load without running a background job or advancing either clock.
 fn ready_on_the_next_frame(app: &mut App) {
-    let data = loaded(app);
+    let mut data = Some(loaded(app));
     let stage = app
         .world_mut()
         .run_system_once(
             move |mut commands: Commands, mut online: ResMut<OnlineState>, mut scene: Scene| {
-                raise(&mut commands, data, &mut online, &mut scene)
+                raise(&mut commands, data.take().unwrap(), &mut online, &mut scene)
             },
         )
         .unwrap();
