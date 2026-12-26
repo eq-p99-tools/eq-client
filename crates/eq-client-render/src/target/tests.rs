@@ -3045,6 +3045,9 @@ fn corpse_face_sampling_refuses_hidden_offscreen_solid_and_other_identity() {
             matches!(aimed, Some(Err(_))),
             "condition {condition}: {aimed:?}"
         );
+        if condition == 3 {
+            assert_eq!(aimed, Some(Err(Thing::Spawn(42).covered().to_owned())));
+        }
         assert!(commands.try_recv().is_err());
         assert_eq!(right_clicked(&app), None);
     }
