@@ -21,6 +21,9 @@ pub(super) struct Files {
 }
 
 impl Default for Files {
+    // Keep one copy of the embedded painting across code generation units.
+    // Inlining the constructor duplicates both image files in the Windows build.
+    #[inline(never)]
     fn default() -> Self {
         Self {
             background: include_bytes!("loading/background.jpg"),
