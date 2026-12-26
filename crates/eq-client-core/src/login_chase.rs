@@ -332,13 +332,12 @@ impl Chase {
         let reach = self.size.reach();
         let end = self.track.end();
         self.phase = match self.phase {
-            Phase::Comes
-                if gap > reach + PASSED
-                    && self.stage.holds(self.track.creature(self.quarry.at)) =>
-            {
+            Phase::Comes if gap > reach + PASSED && self.track.on_stage(self.quarry.at) => {
                 Phase::Runs
             }
-            Phase::Runs if gap <= reach + 0.4 && self.clear_swing() => self.strike(),
+            Phase::Runs if gap <= reach + 0.4 && (self.quarry.at >= end || self.clear_swing()) => {
+                self.strike()
+            }
             Phase::Swings(since) if self.blows == 0 && since + seconds >= LANDS => Phase::Lies(0.0),
             Phase::Swings(since) if since + seconds >= INTERVAL => Phase::Runs,
             Phase::Swings(since) => Phase::Swings(since + seconds),

@@ -180,6 +180,8 @@ struct Entrance {
     /// Which of them is on the track, and where on the track that is.
     meets: usize,
     at: f32,
+    /// Points walked before reaching the visible gate.
+    outside: usize,
 }
 
 pub(super) struct Track {
@@ -369,7 +371,8 @@ impl Track {
         })?;
         // Its last point is where the ways meet.
         way.pop();
-        let meets = points.len() + index;
+        let outside = points.len();
+        let meets = outside + index;
         points.extend(
             on.points
                 .iter()
@@ -387,7 +390,12 @@ impl Track {
                 .take_while(|at| **at != points[meets])
                 .count(),
         );
-        on.entrance = Some(Entrance { points, meets, at });
+        on.entrance = Some(Entrance {
+            points,
+            meets,
+            at,
+            outside,
+        });
         *self = on;
         Some(at - length(meets))
     }
@@ -498,6 +506,14 @@ impl Track {
     /// smooth.
     pub(super) fn feet(&self, at: f32) -> Vec3 {
         smooth(|along| point(&self.points, at + along))
+    }
+
+    /// Start the pursuit only when the creature has passed the gate.
+    /// The approach to it can be hidden by a hill or tree.
+    pub(super) fn on_stage(&self, at: f32) -> bool {
+        self.entrance
+            .as_ref()
+            .is_none_or(|entrance| at >= entrance.at - length(entrance.meets - entrance.outside))
     }
 
     /// Where the creature's are, which comes in by a way of its own.
