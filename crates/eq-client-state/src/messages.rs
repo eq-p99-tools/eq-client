@@ -254,6 +254,85 @@ mod tests {
     }
 
     #[test]
+    fn missing_combat_lines_use_the_received_amount_and_names() {
+        use eq_client_assets::ui::InstalledClient;
+        let table = Messages::load(None, InstalledClient::Titanium);
+        let line = |id, values: &[&str]| {
+            table.linked(id, &values.iter().map(|&s| s.into()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            line(12954, &["42", "a moth", "Embers"]),
+            Said::own("You take 42 damage from a moth's Embers.")
+        );
+        assert_eq!(
+            line(13327, &["Ada", "1", "a moth", "Embers"]),
+            Said::own("Ada takes 1 damage from a moth's Embers.")
+        );
+        assert_eq!(
+            line(11015, &["A giant"]),
+            Said::own("A giant rampages in all directions!")
+        );
+        assert_eq!(
+            line(11004, &["Mist", "Fog"]),
+            Said::own("You already know Fog, a higher rank of Mist.")
+        );
+    }
+
+    #[test]
+    fn missing_refusals_keep_the_reason_and_direction() {
+        use eq_client_assets::ui::InstalledClient;
+        let table = Messages::load(None, InstalledClient::Titanium);
+        for (id, expected) in [
+            (615, "Your level is outside the range for this task."),
+            (4583, "You can't disarm this target."),
+            (4602, "Move farther from your target to cast this spell."),
+            (9190, "You can cast this spell only out of combat."),
+            (9191, "You can cast this spell only in combat."),
+            (9192, "You can use this ability only out of combat."),
+            (9194, "You can use this ability only in combat."),
+            (13004, "You need a higher level to learn this discipline."),
+        ] {
+            assert_eq!(table.linked(id, &[]), Said::own(expected), "{id}");
+        }
+    }
+
+    #[test]
+    fn only_missing_lines_with_the_expected_values_get_local_words() {
+        use eq_client_assets::ui::InstalledClient;
+        let args = ["2".into(), "Ada".into(), "Embers".into()];
+        let mut table = Messages::load(None, InstalledClient::Titanium);
+        for values in [
+            vec!["2", "Ada"],
+            vec!["2", "Ada", "Embers", "extra"],
+            vec!["2", " ", "Embers"],
+            vec!["2", "Ada", "Em\nbers"],
+            vec!["0", "Ada", "Embers"],
+            vec!["+2", "Ada", "Embers"],
+            vec!["many", "Ada", "Embers"],
+            vec!["18446744073709551616", "Ada", "Embers"],
+        ] {
+            let raw = format!("Server message 12954: {}", values.join(", "));
+            let rich: Vec<_> = values.into_iter().map(Into::into).collect();
+            assert_eq!(table.linked(12954, &rich), Said::own(raw));
+        }
+        assert_eq!(
+            table.linked(4602, &args),
+            Said::own("Server message 4602: 2, Ada, Embers")
+        );
+        for client in [InstalledClient::EqMac, InstalledClient::Rof2] {
+            assert_eq!(
+                Messages::load(None, client).linked(12954, &args),
+                Said::own("Server message 12954: 2, Ada, Embers")
+            );
+        }
+        table.0 = StringTable::parse("EQST0002\n0 1\n12954 Local %2 %3 %1\n");
+        assert_eq!(
+            table.linked(12954, &args),
+            Said::official("Local Ada Embers 2")
+        );
+    }
+
+    #[test]
     fn missing_strings_keep_numeric_reasons() {
         let table = Messages::parse("EQST0002\n0 2\n73 Synthetic failure\n74 %1 failed\n");
         assert_eq!(table.interruption(73), Said::official("Synthetic failure"));
