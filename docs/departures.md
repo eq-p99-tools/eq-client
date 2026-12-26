@@ -13,6 +13,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 
 | Name | Kind | What differs |
 | --- | --- | --- |
+| `report-folder` | Stricter | The original takes any path for `/outputfile`. Here you can write a report in your EverQuest folder or an existing subfolder, for example `/outputfile inventory reports/items.txt`. Use a relative name without links. Chat explains a refusal, and a guild report is announced only after it is saved. |
 | `physical-login-addresses` | Stricter | The list for P99 includes loopback and active physical Ethernet and Wi-Fi addresses only. If no card address is available, the connection address remains the fallback. |
 | `absolute-mouse-look` | Cosmetic | On Windows, moving the pointer over a remote desktop turns the view by the distance moved. The original client can spin instead. The first absolute position after returning to the window sets a starting point. For every mouse, the world and character preview count only motion since the press that began the current look. Releasing the button still discards that frame's motion. |
 | `camera-through-no-hit` | Permissive | The camera passes through placed models the player walks through; the original's camera stops at them |

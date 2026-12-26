@@ -39,7 +39,11 @@ pub fn reserved(name: &str) -> bool {
         )
 }
 
-pub(crate) fn metadata(path: &Path) -> io::Result<fs::Metadata> {
+/// Inspect one entry without accepting links or Windows reparse points.
+///
+/// # Errors
+/// Returns an error for a linked entry or if its metadata cannot be read.
+pub fn metadata(path: &Path) -> io::Result<fs::Metadata> {
     let info = fs::symlink_metadata(path)?;
     if info.is_symlink() {
         return Err(invalid("linked path"));
