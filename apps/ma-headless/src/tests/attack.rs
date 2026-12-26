@@ -221,13 +221,13 @@ fn only_the_automatic_stop_waits_for_room_in_a_full_queue() {
         fill(&mut rig);
         if automatic {
             game(&mut rig, WorldEvent::Despawn(5));
-            for _ in 0..2 {
+            for id in 10..=11 {
                 assert!(rig.host.tick(rig.now).is_none());
                 let status = rig.poll();
                 assert_eq!(status["agent"]["combat"]["off_pending"], true);
                 assert_eq!(status["agent"]["combat"]["can_attack"], false);
                 assert_eq!(
-                    rig.request(&attack(&status, 10, false))["last_request"]["code"],
+                    rig.request(&attack(&status, id, false))["last_request"]["code"],
                     "attack_off_pending"
                 );
             }
@@ -249,4 +249,67 @@ fn only_the_automatic_stop_waits_for_room_in_a_full_queue() {
         assert!(rig.host.tick(rig.now).is_none());
         assert!(rig.sent.try_recv().is_err());
     }
+}
+
+#[test]
+fn even_the_visible_player_cannot_be_their_own_attack_target() {
+    let mut rig = ready(true);
+    let mut player = spawn(9);
+    player.kind = eq_client_core::SpawnKind::Player;
+    game(&mut rig, WorldEvent::Spawns(vec![player]));
+    selected(&mut rig, Some(9), 2);
+    let observed = rig.poll();
+    let actor = &observed["agent"]["target"];
+    assert_eq!(actor["spawn_id"], 9);
+    let mut doc = camp(&observed, 1);
+    doc["action"] = json!({"kind":"attack_on","spawn_id":9,"revision":actor["revision"]});
+    assert_eq!(rig.request(&doc)["last_request"]["code"], "self_attack");
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn a_closed_queue_neither_accepts_the_toggle_nor_leaves_a_retry() {
+    for active in [false, true] {
+        let mut rig = ready(true);
+        let on = attack(&rig.poll(), 1, true);
+        if active {
+            rig.request(&on);
+            sent(&rig, true);
+            game(&mut rig, WorldEvent::Despawn(5));
+            assert_eq!(rig.poll()["agent"]["combat"]["off_pending"], true);
+        }
+        let (_, replacement) = std::sync::mpsc::sync_channel(1);
+        rig.sent = replacement;
+        if !active {
+            let reply = rig.request(&on);
+            assert_eq!(reply["last_request"]["code"], "command_unavailable");
+            assert!(reply["run"].is_null());
+        }
+        assert!(rig.host.tick(rig.now).is_none());
+        let state = &rig.poll()["agent"]["combat"];
+        assert_eq!(state["off_pending"], false);
+        assert_eq!(state["attack_on"], false);
+    }
+}
+
+#[test]
+fn a_refused_manual_stop_keeps_the_previous_latch_and_never_retries() {
+    let mut rig = ready(true);
+    let on = attack(&rig.poll(), 1, true);
+    rig.request(&on);
+    sent(&rig, true);
+    fill(&mut rig);
+    let off = attack(&rig.poll(), 10, false);
+    let refused = rig.request(&off);
+    assert_eq!(refused["last_request"]["code"], "command_unavailable");
+    assert_eq!(refused["agent"]["combat"]["attack_on"], true);
+    assert_eq!(refused["agent"]["combat"]["off_pending"], false);
+    for _ in 0..8 {
+        assert!(matches!(rig.sent.try_recv(), Ok(ClientCommand::Chat(_))));
+    }
+    assert!(rig.host.tick(rig.now).is_none());
+    assert!(rig.sent.try_recv().is_err());
+    let retry = attack(&rig.poll(), 11, false);
+    assert_eq!(rig.request(&retry)["last_request"]["outcome"], "accepted");
+    sent(&rig, false);
 }
