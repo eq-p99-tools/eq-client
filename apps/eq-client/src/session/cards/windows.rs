@@ -110,7 +110,7 @@ mod tests {
         });
         assert_eq!(reader.login_ipv4(), [first, Ipv4Addr::LOCALHOST]);
         assert_eq!(reader.login_ipv4(), [next, Ipv4Addr::LOCALHOST]);
-        assert!(reader.login_ipv4().is_empty());
+        assert_eq!(reader.login_ipv4(), Vec::<Ipv4Addr>::new());
         assert_eq!(reader.login_ipv4(), [first, Ipv4Addr::LOCALHOST]);
     }
 
