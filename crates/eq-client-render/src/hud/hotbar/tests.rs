@@ -135,83 +135,88 @@ fn a_kind_without_a_picture_shows_its_words_centred_and_a_picture_its_corner_tag
 }
 
 #[test]
-fn words_are_measured_hidden_and_shown_once_at_the_largest_size_that_fits() {
+fn text_buttons_fit_as_soon_as_their_room_and_words_are_known() {
+    use bevy::{asset::AssetPlugin, image::ImagePlugin, text::TextPlugin};
+    use eq_client_core::abilities::Ability;
     let mut app = words_app();
-    // A button 40 logical pixels square, at a scale factor of 2.
-    let button = app
-        .world_mut()
-        .spawn(ComputedNode {
-            size: Vec2::new(80.0, 80.0),
-            inverse_scale_factor: 0.5,
-            ..default()
-        })
-        .id();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ImagePlugin::default(),
+        TextPlugin,
+    ));
+    // Let Bevy register its bundled face before the hotbar opens.
+    app.update();
+    app.update();
+    let button = app.world_mut().spawn(ComputedNode::default()).id();
     let words = app
         .world_mut()
         .spawn((
             Words(8),
             Fit::default(),
             Visibility::Hidden,
-            Text::default(),
-            TextFont::default(),
-            bevy::text::TextLayoutInfo::default(),
+            theme::text("", WORDS_LARGEST, Color::WHITE),
+            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
             ChildOf(button),
         ))
         .id();
-    let measure = |app: &mut App, width: f32, height: f32| {
-        app.world_mut()
-            .get_mut::<bevy::text::TextLayoutInfo>(words)
-            .unwrap()
-            .size = Vec2::new(width, height);
-    };
     let shown = |app: &App| {
-        let fit = *app.world().get::<Fit>(words).unwrap();
-        let font = app.world().get::<TextFont>(words).unwrap().font_size;
-        assert_eq!(font, theme::font(fit.size).font_size);
+        let size = app.world().get::<Fit>(words).unwrap().size;
+        assert_eq!(
+            app.world().get::<TextFont>(words).unwrap().font_size,
+            theme::font(size).font_size
+        );
         (
-            fit.size,
+            size,
             *app.world().get::<Visibility>(words).unwrap() == Visibility::Inherited,
         )
     };
-    measure(&mut app, 60.0, 15.0);
-    app.update();
-    assert_eq!(text(&app, words), "Sit");
-    assert_eq!(shown(&app), (Size::Heading, false));
-    // Too wide: a size smaller, still hidden.
-    app.update();
-    assert_eq!(shown(&app), (Size::Label, false));
-    // It fits: shown at that size, and kept there while the words stay.
-    measure(&mut app, 30.0, 14.0);
-    app.update();
-    assert_eq!(shown(&app), (Size::Label, true));
-    app.update();
-    assert_eq!(shown(&app), (Size::Label, true));
-    // New words start hidden from the largest again.
+    let resize = |app: &mut App, width, scale: f32| {
+        let mut area = app.world_mut().get_mut::<ComputedNode>(button).unwrap();
+        area.size = Vec2::new(width, 40.0) * scale;
+        area.inverse_scale_factor = scale.recip();
+    };
     app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Stand);
     app.update();
-    assert_eq!(
-        (text(&app, words), shown(&app)),
-        ("Stand", (Size::Heading, false))
-    );
-    app.update();
-    assert_eq!(shown(&app), (Size::Heading, true));
-    // Words that never fit show at the smallest size.
-    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Disband);
-    measure(&mut app, 100.0, 15.0);
-    for _ in 0..6 {
-        app.update();
-    }
-    assert_eq!(shown(&app), (Size::Caption, true));
-    // A button not laid out yet keeps them hidden.
-    app.world_mut()
-        .get_mut::<ComputedNode>(button)
-        .unwrap()
-        .size = Vec2::ZERO;
-    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Camp);
-    for _ in 0..3 {
-        app.update();
-    }
     assert_eq!(shown(&app), (Size::Heading, false));
+    // Fira Mono advances 0.6 em. Six letters at 12 px need 43.2 px,
+    // but at 13 px need 46.8 px. Eight fit only at the smallest size.
+    for scale in [1.0, 1.5, 2.0] {
+        resize(&mut app, 45.0, scale);
+        app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::RangedAttack);
+        app.update();
+        assert_eq!(text(&app, words), "Ranged");
+        assert_eq!(shown(&app), (Size::Label, true));
+        app.update();
+        assert_eq!(shown(&app), (Size::Label, true));
+        app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Ability(Ability::Tracking));
+        app.update();
+        assert_eq!(text(&app, words), "Tracking");
+        assert_eq!(shown(&app), (Size::Caption, true));
+        resize(&mut app, 100.0, scale);
+        app.update();
+        assert_eq!(shown(&app), (Size::Heading, true));
+        // A short button also limits the size, even with ample width.
+        app.world_mut()
+            .get_mut::<ComputedNode>(button)
+            .unwrap()
+            .size
+            .y = 4.0 * scale;
+        app.update();
+        assert_eq!(shown(&app), (Size::Caption, true));
+        // When no size fits, still show the smallest.
+        resize(&mut app, 8.0, scale);
+        app.update();
+        assert_eq!(shown(&app), (Size::Caption, true));
+    }
+    resize(&mut app, 0.0, 1.0);
+    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::Stand);
+    app.update();
+    assert!(!shown(&app).1);
+    assert!(app.world().get::<Fit>(words).unwrap().bounds.is_none());
+    resize(&mut app, 45.0, 1.0);
+    app.update();
+    assert!(shown(&app).1);
 }
 
 #[test]
@@ -502,4 +507,103 @@ fn binding_and_clearing_requires_non_chat_input() {
         .composing = false;
     app.update();
     assert_eq!(app.world().resource::<Bindings>().0[0], None);
+}
+
+#[test]
+fn reopening_the_bar_draws_the_fitted_label_on_the_first_update() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    let mut app = words_app();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        bevy::asset::AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+        bevy::image::TextureAtlasPlugin,
+        bevy::text::TextPlugin,
+        TransformPlugin,
+        bevy::camera::visibility::VisibilityPlugin,
+        bevy::picking::PickingPlugin,
+        bevy::picking::InteractionPlugin,
+        bevy::ui::UiPlugin,
+    ))
+    .init_resource::<Assets<Mesh>>()
+    .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+    .init_resource::<ButtonInput<MouseButton>>()
+    .init_resource::<Time>()
+    .init_resource::<Time<Real>>()
+    .init_resource::<ButtonInput<KeyCode>>()
+    .init_resource::<bevy::input::touch::Touches>()
+    .add_message::<bevy::input::keyboard::KeyboardInput>()
+    .add_message::<bevy::window::WindowFocused>()
+    .add_message::<bevy::input::mouse::MouseWheel>();
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
+    app.world_mut().spawn((
+        Camera2d,
+        Camera {
+            computed: ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(800, 600),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        },
+    ));
+    app.world_mut().resource_mut::<Bindings>().0[8] = Some(Action::RangedAttack);
+    let bar = app.world_mut().spawn(Node::default()).id();
+    app.world_mut()
+        .commands()
+        .spawn((
+            Node {
+                width: px(45),
+                height: px(40),
+                ..default()
+            },
+            ChildOf(bar),
+        ))
+        .with_children(|button| contents(button, 8, None, Color::WHITE));
+    app.world_mut().flush();
+    for _ in 0..4 {
+        app.update();
+    }
+    let words = app
+        .world_mut()
+        .query_filtered::<Entity, With<Words>>()
+        .single(app.world())
+        .unwrap();
+    let parent = app.world().get::<ChildOf>(words).unwrap().parent();
+    let drawn = |app: &App| {
+        app.world().get::<Visibility>(words) == Some(&Visibility::Inherited)
+            && !app
+                .world()
+                .get::<bevy::text::TextLayoutInfo>(words)
+                .unwrap()
+                .glyphs
+                .is_empty()
+            && app
+                .world()
+                .get::<ComputedNode>(words)
+                .unwrap()
+                .size
+                .min_element()
+                > 0.0
+    };
+    let fitted = *app.world().get::<Fit>(words).unwrap();
+    assert!(fitted.bounds.is_some() && drawn(&app));
+    assert_eq!(text(&app, words), "Ranged");
+    app.world_mut().get_mut::<Node>(bar).unwrap().display = Display::None;
+    app.update();
+    assert_eq!(
+        app.world().get::<ComputedNode>(parent).unwrap().size,
+        Vec2::ZERO
+    );
+    app.update();
+    app.world_mut().get_mut::<Node>(bar).unwrap().display = Display::Flex;
+    app.update();
+    assert!(
+        drawn(&app),
+        "the first reopened frame must already have its label"
+    );
+    assert_eq!(*app.world().get::<Fit>(words).unwrap(), fitted);
 }

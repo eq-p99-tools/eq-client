@@ -176,19 +176,18 @@ pub(crate) struct Caption(pub usize);
 /// abilities.
 #[derive(Component)]
 pub(crate) struct Words(pub usize);
-/// The size a slot's words are drawn at now, and whether that size fits
-/// yet ([`fit_words`]); the words stay hidden until it does.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+/// Remember the button geometry so steady labels need no new shaping.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fit {
     size: Size,
-    settled: bool,
+    bounds: Option<(Vec2, f32)>,
 }
 
 impl Default for Fit {
     fn default() -> Self {
         Self {
             size: WORDS_LARGEST,
-            settled: false,
+            bounds: None,
         }
     }
 }
@@ -595,53 +594,131 @@ fn faces(
     }
 }
 
-/// A slot's centred words, with the size they are drawn at, what Bevy
-/// measured of them, and the node they are centred in.
+/// The label's physical bounds and UI scale are available together once
+/// Bevy has laid out the button. A hidden window can give it zero room.
 type SlotWords<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         Ref<'static, Text>,
         &'static mut Fit,
         &'static mut TextFont,
         &'static mut Visibility,
-        &'static bevy::text::TextLayoutInfo,
         &'static ChildOf,
     ),
     With<Words>,
 >;
 
-/// Draws each slot's words as large as fits its button, measured while
-/// hidden and shown once at their final size: from [`WORDS_LARGEST`] down the
-/// type scale, a step a frame while Bevy's measured text is wider or taller
-/// than the button, and hidden again from the largest when the words change.
-/// A button not laid out yet (a hidden window) waits until it is.
-pub(crate) fn fit_words(mut words: SlotWords, areas: Query<&ComputedNode>) {
-    for (text, mut fit, mut font, mut visibility, measured, parent) in &mut words {
-        if text.is_changed() {
-            fit.set_if_neq(Fit::default());
-        } else if !fit.settled {
-            let Ok(area) = areas.get(parent.parent()) else {
-                continue;
-            };
-            let room = area.size * area.inverse_scale_factor();
-            if room.x <= 0.0 || room.y <= 0.0 {
-                continue;
-            }
-            let over = measured.size.x > room.x + 0.5 || measured.size.y > room.y + 0.5;
-            match fit.size.smaller() {
-                Some(smaller) if over => fit.size = smaller,
-                _ => fit.settled = true,
-            }
+/// Shape at the button's actual width. Trying a size per frame left
+/// pictureless buttons blank for several frames after entering the world.
+pub(crate) fn fit_words(
+    mut words: SlotWords,
+    areas: Query<&ComputedNode>,
+    fonts: Option<Res<Assets<Font>>>,
+    mut faces: Option<ResMut<bevy::text::FontCx>>,
+    mut measure: Local<WordMeasure>,
+) {
+    let (Some(fonts), Some(faces)) = (fonts, faces.as_deref_mut()) else {
+        return;
+    };
+    for (entity, text, mut fit, mut font, mut visibility, parent) in &mut words {
+        let Ok(area) = areas.get(parent.parent()) else {
+            continue;
+        };
+        let bounds = (area.size, area.inverse_scale_factor());
+        // A closed bar has no room. Keep the last fit for unchanged
+        // words so they can draw before the reopened layout reaches us.
+        if !text.is_changed() && fit.bounds.is_some() && area.size.min_element() <= 0.0 {
+            continue;
         }
-        if font.font_size != theme::font(fit.size).font_size {
-            *font = theme::font(fit.size);
+        if !text.is_changed()
+            && !font.is_changed()
+            && (fit.bounds == Some(bounds) || text.is_empty())
+        {
+            continue;
         }
-        visibility.set_if_neq(if fit.settled {
+        let size = measure.largest(&fonts, faces, area, entity, &text.0, &font);
+        let visible = size.is_some();
+        let size = size.unwrap_or(WORDS_LARGEST);
+        fit.set_if_neq(Fit {
+            size,
+            bounds: visible.then_some(bounds),
+        });
+        let px = theme::font(fit.size).font_size;
+        if font.font_size != px {
+            font.font_size = px;
+        }
+        visibility.set_if_neq(if visible {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct WordMeasure {
+    pipeline: bevy::text::TextPipeline,
+    layout: bevy::text::LayoutCx,
+    block: bevy::text::ComputedTextBlock,
+}
+
+impl WordMeasure {
+    fn largest(
+        &mut self,
+        fonts: &Assets<Font>,
+        faces: &mut bevy::text::FontCx,
+        area: &ComputedNode,
+        entity: Entity,
+        text: &str,
+        font: &TextFont,
+    ) -> Option<Size> {
+        use bevy::text::{TextBounds, TextElement};
+
+        let inverse = area.inverse_scale_factor();
+        let room = area.size * inverse;
+        if text.is_empty() || room.min_element() <= 0.0 {
+            return None;
+        }
+        let mut candidate = font.clone();
+        let mut size = WORDS_LARGEST;
+        loop {
+            candidate.font_size = theme::font(size).font_size;
+            let span = TextElement::Text {
+                text,
+                font: &candidate,
+                color: Color::WHITE,
+                line_height: default(),
+                letter_spacing: default(),
+            };
+            // As in contents(), one span in logical pixels with default
+            // spacing. Retry next update if the face is still loading.
+            self.pipeline
+                .update_buffer(
+                    fonts,
+                    std::iter::once((entity, 0, span)),
+                    LineBreak::WordBoundary,
+                    Justify::Center,
+                    TextBounds::new_horizontal(area.size.x),
+                    inverse.recip(),
+                    &mut self.block,
+                    faces,
+                    &mut self.layout,
+                    room,
+                    default(),
+                )
+                .ok()?;
+            let lines = self.block.buffer();
+            let measured = Vec2::new(lines.full_width(), lines.height()).ceil() * inverse;
+            if let Some(smaller) = size.smaller()
+                && (measured.x > room.x + 0.5 || measured.y > room.y + 0.5)
+            {
+                size = smaller;
+            } else {
+                return Some(size);
+            }
+        }
     }
 }
 
