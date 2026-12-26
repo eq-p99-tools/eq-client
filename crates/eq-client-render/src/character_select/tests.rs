@@ -870,7 +870,7 @@ fn zone_unavailable_dialog_uses_the_refused_slot_localized_strings_and_native_de
     }
 }
 
-fn character_skin_at_height(height: &str, skinned: bool) {
+fn list_skin(height: &str, buttons: &[(&str, u16, u16, u16, u16)], scale: Option<f32>) -> App {
     use std::fmt::Write;
 
     let mut attempt = 0;
@@ -890,15 +890,14 @@ fn character_skin_at_height(height: &str, skinned: bool) {
     for file in ["EQUI_Animations.xml", "EQUI_Templates.xml"] {
         std::fs::write(skin.join(file), "<XML/>").unwrap();
     }
-    let buttons = ["Char1_Button", "Enter_World_Button", "Quit_Button"];
+
     let mut xml = String::from("<XML>");
-    for (i, id) in buttons.iter().enumerate() {
+    for (id, x, y, width, height) in buttons {
         write!(
             xml,
             r#"<Button item="{id}"><ScreenID>{id}</ScreenID>
-            <Location><X>5</X><Y>{}</Y></Location>
-            <Size><CX>120</CX><CY>24</CY></Size></Button>"#,
-            i * 28
+            <Location><X>{x}</X><Y>{y}</Y></Location>
+            <Size><CX>{width}</CX><CY>{height}</CY></Size></Button>"#
         )
         .unwrap();
     }
@@ -907,11 +906,24 @@ fn character_skin_at_height(height: &str, skinned: bool) {
         r#"<Screen item="CharacterSelectWindow">
         <Size><CX>334</CX><CY>{height}</CY></Size>
         <Pieces>{}</Pieces></Screen></XML>"#,
-        buttons.join("</Pieces><Pieces>")
+        buttons
+            .iter()
+            .map(|b| b.0)
+            .collect::<Vec<_>>()
+            .join("</Pieces><Pieces>")
     )
     .unwrap();
     std::fs::write(skin.join("EQUI_CharacterSelect.xml"), xml).unwrap();
     let mut app = crate::testing::app();
+    if let Some(scale) = scale {
+        let mut window = app.world_mut().query::<&mut Window>();
+        window
+            .single_mut(app.world_mut())
+            .unwrap()
+            .resolution
+            .set(1600., 900.);
+        crate::testing::label_layout(&mut app, scale, UVec2::new(1600, 900));
+    }
     app.world_mut()
         .resource_mut::<crate::ViewerSettings>()
         .0
@@ -936,6 +948,19 @@ fn character_skin_at_height(height: &str, skinned: bool) {
     app.update();
     app.update();
     std::fs::remove_dir_all(directory).unwrap();
+    app
+}
+
+fn character_skin_at_height(height: &str, skinned: bool) {
+    let mut app = list_skin(
+        height,
+        &[
+            ("Char1_Button", 5, 0, 120, 24),
+            ("Enter_World_Button", 5, 28, 120, 24),
+            ("Quit_Button", 5, 56, 120, 24),
+        ],
+        None,
+    );
     assert_eq!(
         app.world()
             .resource::<crate::skinned::Skinned>()
@@ -974,4 +999,118 @@ fn character_select_uses_the_skin_when_the_height_has_trailing_letters() {
 #[test]
 fn character_select_uses_plain_controls_when_the_skin_has_no_height() {
     character_skin_at_height("broken", false);
+}
+
+fn travel_rule(app: &mut App, enabled: Option<bool>) {
+    crate::online::testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Rules(
+            eq_client_core::rules::WorldRules {
+                tutorial_way_home: enabled,
+                ..default()
+            },
+        )],
+    );
+    app.update();
+}
+
+fn travel_list(home: (u16, u16), tutorial: u16, scale: f32) -> App {
+    let mut app = list_skin(
+        "447dc",
+        &[
+            ("Tutorial_Button", 2, tutorial, 100, 32),
+            ("Char1_Button", 5, 80, 180, 32),
+            ("Enter_World_Button", 45, 400, 87, 27),
+            ("Go_Home_Button", home.0, home.1, 102, 32),
+            ("Delete_Button", 164, 400, 57, 28),
+            ("Quit_Button", 231, 400, 57, 28),
+        ],
+        Some(scale),
+    );
+    app.update();
+    app
+}
+
+fn visible_control(app: &mut App, id: &str) -> Option<(Entity, Vec2)> {
+    let mut buttons = app.world_mut().query::<(
+        Entity,
+        &crate::skinned::SkinId,
+        &Node,
+        &ComputedNode,
+        &Visibility,
+    )>();
+    buttons
+        .iter(app.world())
+        .find_map(|(entity, skin, node, computed, visibility)| {
+            (skin.window == WindowId::CharacterSelect
+                && skin.id == id
+                && node.display != Display::None
+                && *visibility != Visibility::Hidden)
+                .then_some((entity, computed.size()))
+        })
+}
+
+#[test]
+fn the_character_list_keeps_enter_world_clear_of_the_two_unavailable_buttons() {
+    for scale in [1.0, 1.5] {
+        let mut app = travel_list((114, 400), 400, scale);
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        app.insert_resource(Outbox::new(Some(tx)));
+        for enabled in [None, Some(true), Some(false)] {
+            travel_rule(&mut app, enabled);
+            let (_, size) = visible_control(&mut app, "Enter_World_Button").unwrap();
+            assert!(
+                (size - vec2(87., 27.) * scale).abs().max_element() <= 1.0,
+                "{size:?}"
+            );
+            for id in ["Char1_Button", "Delete_Button", "Quit_Button"] {
+                assert!(visible_control(&mut app, id).is_some(), "{id}");
+            }
+            for id in ["Tutorial_Button", "Go_Home_Button"] {
+                assert_eq!(visible_control(&mut app, id), None, "{id} {enabled:?}");
+            }
+        }
+        assert!(rx.try_recv().is_err());
+        let (enter, _) = visible_control(&mut app, "Enter_World_Button").unwrap();
+        crate::clicks::testing::click(&mut app, enter);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::SelectCharacter {
+                selection_id: 7,
+                slot: 0,
+                ..
+            })
+        ));
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_world_can_hide_and_restore_the_two_buttons_on_an_open_character_list() {
+    // Both sit exactly against a working button without covering it.
+    let mut app = travel_list((114, 368), 368, 1.0);
+    for (rule, visible) in [
+        (None, true),
+        (Some(false), false),
+        (None, false),
+        (Some(true), true),
+    ] {
+        travel_rule(&mut app, rule);
+        for id in ["Tutorial_Button", "Go_Home_Button"] {
+            assert_eq!(
+                visible_control(&mut app, id).is_some(),
+                visible,
+                "{id} {rule:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_overlap_only_hides_the_unsupported_button_that_covers_delete() {
+    let mut app = travel_list((150, 400), 368, 1.0);
+    travel_rule(&mut app, Some(true));
+    assert!(visible_control(&mut app, "Tutorial_Button").is_some());
+    assert!(visible_control(&mut app, "Go_Home_Button").is_none());
+    assert!(visible_control(&mut app, "Delete_Button").is_some());
 }

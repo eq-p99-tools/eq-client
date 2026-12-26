@@ -9,6 +9,18 @@ pub(crate) use eq_client_state::character_select::*;
 
 #[derive(Component)]
 pub(super) struct Root;
+
+// The skin draws buttons in absolute pixels within their parent. Compare
+// the resolved nodes so anchors and the frame's client area already count.
+fn button_rect(node: &Node) -> Option<Rect> {
+    let (Val::Px(x), Val::Px(y), Val::Px(width), Val::Px(height)) =
+        (node.left, node.top, node.width, node.height)
+    else {
+        return None;
+    };
+    Some(Rect::new(x, y, x + width, y + height))
+}
+
 #[derive(Component)]
 #[require(crate::skinned::Stands(choice_stands))]
 pub(super) enum Action {
@@ -323,7 +335,38 @@ pub(super) fn names(
     online: Res<OnlineState>,
     mut words: Query<(&SlotName, &mut Text, &mut TextColor)>,
     mut tips: Query<(&Action, &mut crate::tooltip::Tooltip)>,
+    active: Query<(&ChildOf, &Node), With<Action>>,
+    mut buttons: Query<
+        (&crate::skinned::SkinId, &ChildOf, &Node, &mut Visibility),
+        Without<Action>,
+    >,
 ) {
+    // Avoid walking the other windows' skin IDs outside character selection.
+    if !active.is_empty() {
+        // The original hides both buttons when the world disables them.
+        // labelled departure `character-list-buttons`: also keep each unused
+        // button out of a working control's way, without shifting the skin.
+        for (skin, parent, node, mut visibility) in &mut buttons {
+            if skin.window != WindowId::CharacterSelect
+                || !matches!(skin.id.as_str(), "Go_Home_Button" | "Tutorial_Button")
+            {
+                continue;
+            }
+            let covered = button_rect(node).is_some_and(|area| {
+                active.iter().any(|(other, control)| {
+                    parent.parent() == other.parent()
+                        && button_rect(control).is_some_and(|rect| !area.intersect(rect).is_empty())
+                })
+            });
+            visibility.set_if_neq(
+                if online.world().tutorial_way_home() == Some(false) || covered {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                },
+            );
+        }
+    }
     let entries = online
         .selection
         .as_ref()
