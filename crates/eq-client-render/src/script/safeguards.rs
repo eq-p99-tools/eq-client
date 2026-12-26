@@ -16,9 +16,8 @@ pub(super) struct Crossing {
     connection: u64,
     pub(super) deadline: Duration,
     pub(super) waiting: bool,
-    /// Whether it walks to a line of its own; else the player or another
-    /// step sees to that.
-    walks: bool,
+    /// The line this step walks to. A wait alone expects a new answer.
+    exit: Option<PlaceDestination>,
     departed: bool,
 }
 
@@ -62,7 +61,7 @@ impl Crossing {
             connection: online.connection_revision,
             deadline,
             waiting: exit.is_none(),
-            walks: exit.is_some(),
+            exit,
             departed: false,
         })
     }
@@ -80,7 +79,7 @@ impl Crossing {
     /// Whether its walk is over and the server isn't taking the player to another
     /// zone: the line only moved them within this one.
     pub(super) fn came_out_here(&self, online: &OnlineState) -> bool {
-        self.walks && self.waiting && !self.transferring(online)
+        self.exit.is_some() && self.waiting && !self.transferring(online)
     }
 
     /// A server's offered handoff or a newly entering destination is expected.
@@ -91,6 +90,16 @@ impl Crossing {
                 .world()
                 .session_id()
                 .is_some_and(|id| id != self.source.admission_id)
+    }
+
+    // Standing in the same line cannot cause a second entry request.
+    fn retrying(&self, online: &OnlineState) -> bool {
+        let Some(exit) = self.exit else {
+            return false;
+        };
+        online.refused_line().is_some_and(|line| {
+            super::walking::matches_exit(exit, line, online.world().zone_line_zones())
+        })
     }
 
     pub(super) fn stage(&self, online: &OnlineState) -> Result<Stage, String> {
@@ -115,8 +124,8 @@ impl Crossing {
             None => Ok(Stage::Transfer),
             Some(world) if world == self.source => {
                 if let Some((revision, zone, reason)) = online.world().refused_crossing()
-                    && Some(revision) != self.prior_refusal
                     && Some(zone) == self.requested
+                    && (Some(revision) != self.prior_refusal || self.retrying(online))
                 {
                     return Err(format!("The server refused the zone crossing. {reason}"));
                 }

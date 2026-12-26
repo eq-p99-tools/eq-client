@@ -1,0 +1,2 @@
+fixes:
+  - Mana and stamina no longer flash 0% while you change zones with Gate.

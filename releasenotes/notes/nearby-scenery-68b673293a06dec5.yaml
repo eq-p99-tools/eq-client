@@ -1,0 +1,3 @@
+---
+fixes:
+  - When you entered a zone, the loading screen could clear before the ground and nearby trees appeared.

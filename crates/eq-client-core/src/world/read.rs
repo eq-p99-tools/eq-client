@@ -325,6 +325,11 @@ impl ClientWorld {
         )
     }
 
+    /// Whether the world allows the tutorial and home buttons on the character list.
+    pub const fn tutorial_way_home(&self) -> Option<bool> {
+        self.rules.tutorial_way_home()
+    }
+
     /// Whether the world enables its generation UI (unknown means allowed).
     pub const fn name_generator(&self) -> bool {
         self.rules.name_generator()

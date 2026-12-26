@@ -20,6 +20,11 @@ use eq_client_assets::{
 };
 use std::collections::HashMap;
 
+/// A zone's fixed scenery, including terrain and placed models. Its
+/// render readiness is independent of the player and other actors.
+#[derive(Component)]
+pub struct Scenery;
+
 /// One drawn terrain mesh, its texture animation, the pictures it blends and,
 /// for the top of a liquid, what Better Water draws it with.
 struct Terrain {
@@ -307,6 +312,7 @@ impl StaticScene {
         for terrain in self.terrain {
             let mut entity = commands.spawn((
                 SceneEntity,
+                Scenery,
                 Mesh3d(terrain.mesh),
                 MeshMaterial3d(terrain.material),
             ));
@@ -326,6 +332,7 @@ impl StaticScene {
                 .map(|(transform, mesh, material)| {
                     (
                         SceneEntity,
+                        Scenery,
                         transform,
                         Mesh3d(mesh),
                         MeshMaterial3d(material),

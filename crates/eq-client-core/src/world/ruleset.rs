@@ -21,6 +21,8 @@ pub(super) struct Ruleset {
     /// Whether the world turns the petition window on (Titanium's
     /// log-server byte), for [`eq_network_game::reports::petition_form`].
     petition_window: Option<bool>,
+    /// Whether the world allows the tutorial and home buttons on the character list.
+    tutorial_way_home: Option<bool>,
     /// The received Titanium utility gate, independent of account role.
     spell_scribe_selector: Option<SpellScribeSelector>,
     /// The world's expansion mask, when it reported one.
@@ -53,6 +55,10 @@ impl Ruleset {
         self.petition_window
     }
 
+    pub(super) const fn tutorial_way_home(&self) -> Option<bool> {
+        self.tutorial_way_home
+    }
+
     pub(super) const fn spell_scribe_selector(&self) -> Option<SpellScribeSelector> {
         self.spell_scribe_selector
     }
@@ -79,6 +85,9 @@ impl Ruleset {
         }
         if let Some(enabled) = rules.name_generator {
             self.name_generator = Some(enabled);
+        }
+        if let Some(on) = rules.tutorial_way_home {
+            self.tutorial_way_home = Some(on);
         }
         if let Some(on) = rules.petition_window {
             self.petition_window = Some(on);

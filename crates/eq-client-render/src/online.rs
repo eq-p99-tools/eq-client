@@ -944,7 +944,10 @@ pub(super) fn receive(
                     entry.place(player.position);
                 }
                 settings.0.zone_layout.set(entry.layout);
-                scene.enter(&mut commands, entry, &mut state.regions);
+                let player = scene.enter(&mut commands, entry, &mut state.regions);
+                commands
+                    .entity(player)
+                    .insert(crate::programs::Arrival::default());
             }
             Err(text) => {
                 error!("{text}");

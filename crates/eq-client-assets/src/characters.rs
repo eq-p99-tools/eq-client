@@ -211,6 +211,12 @@ fn load_from(
             Err(error) => last_error = Some(error),
         }
     }
+    // The playable Froglok models have their own global archive. Look
+    // there last (inferred), preserving zone models and the usual donors.
+    if model.eq_ignore_ascii_case("FRM") || model.eq_ignore_ascii_case("FRF") {
+        let path = crate::archives::path(directory, crate::archives::PLAYER_FROGLOKS);
+        return model::load_with_donors(&path, model, &archives, parsed);
+    }
     Err(last_error.unwrap_or_else(|| invalid("no character archive candidates")))
 }
 
