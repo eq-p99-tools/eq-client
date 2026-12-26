@@ -354,3 +354,46 @@ fn oversized_input_drains_one_line_then_resumes_at_the_next_request() {
     assert_eq!(replies[3]["error"]["code"], -32700);
     assert_eq!(replies[4]["result"], json!({}));
 }
+
+#[test]
+fn read_only_pack_status_fits_both_representations_in_a_synthetic_observe_reply() {
+    use eq_client_script::{
+        control::files,
+        language::{BAG_CELLS, PACKS},
+    };
+    let item =
+        json!({"id":u32::MAX,"name":"\\".repeat(48),"stack_count":u32::MAX,"bag_slots":BAG_CELLS});
+    let pack =
+        json!({"item":item, "cells":vec![item.clone();usize::from(BAG_CELLS)],"partial":false});
+    let inventory = json!({
+        "admission_id":u64::MAX,"worker_revision":u64::MAX,"received":true,"stale":false,
+        "predicted":true,"moves_pending":false,"inventory_capability":false,
+        "correction_pending":false,"ground_drop_projected":false,"bandage_stock_pending":false,
+        "cursor_coins":null,"contents":{"cursor_queue":false,"cursor_item":false,
+            "packs":vec![pack;usize::from(PACKS)]}
+    });
+    let position = json!({"x":1,"y":2,"z":3});
+    let candidate = json!({"spawn_id":7,"revision":1,"kind":"npc","name":"\\".repeat(128),
+        "position":position,"distance":3});
+    let status = json!({
+        "admission_id":u64::MAX,"revision":1,"world":{"zone":"fixture","admission_id":u64::MAX},
+        "agent":{"version":1,"connection_revision":0,"inventory":inventory,
+            "player":{"position":position,"heading":0,"hp_percent":null},
+            "target":null,"nearby":vec![candidate;12]}
+    });
+    assert!(status.to_string().len() + files::MAX_EXPORT_BYTES < files::MAX_STATUS_BYTES);
+    let responses = run(
+        &[hello(PROTOCOL), ready(), tool("observe", &json!({}))],
+        |name, _| {
+            assert_eq!(name, "observe");
+            crate::observation::observation(&status).map_err(str::to_owned)
+        },
+    );
+    let response = responses.last().unwrap();
+    assert_eq!(
+        response["result"]["structuredContent"]["inventory"],
+        inventory
+    );
+    let bytes = response.to_string().len();
+    assert!(bytes < MAX_LINE, "{bytes}");
+}
