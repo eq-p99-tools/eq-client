@@ -25,6 +25,10 @@ pub struct EventRing {
 }
 
 impl EventRing {
+    pub(crate) fn missed(&self) -> usize {
+        self.missed
+    }
+
     /// Append one update immediately after applying it to the world. Supply
     /// the same elapsed time base and victim store used by actor observations.
     /// Keep recording through death and the subsequent transfer.

@@ -41,7 +41,7 @@ impl CommandEvidence {
         })
     }
 
-    fn stage(self) -> Stage {
+    pub(crate) fn stage(self) -> Stage {
         Stage::Confirmed(match self {
             Self::Attack(_) => Kind::AttackChanged,
             Self::Ability(..) => Kind::AbilityStarted,
