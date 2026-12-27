@@ -1185,7 +1185,7 @@ mod tests {
     #[test]
     fn item_list_checks_leave_chat_available_and_only_a_manual_ok_confirms() {
         use crate::keys::Typing;
-        for number in [None, Some(742)] {
+        for number in [None, Some(1742)] {
             let mut dialog = ListDialog::new();
             dialog.app.insert_resource(Typing::composing());
             dialog.receive(
@@ -1198,7 +1198,7 @@ mod tests {
             dialog.app.update();
             dialog.check_controls(true);
             assert!(dialog.words().contains("OK"));
-            assert_eq!(dialog.words().contains("/list afk 742"), number.is_some());
+            assert_eq!(dialog.words().contains("/list afk 1742"), number.is_some());
             assert_eq!(dialog.words().contains("/list"), number.is_some());
             assert!(dialog.app.world().resource::<Typing>().only_chat_line());
             clicks::click(&mut dialog.app, dialog.no);
@@ -1219,6 +1219,64 @@ mod tests {
             assert!(!dialog.open());
             assert!(dialog.rx.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn a_numbered_check_can_reopen_and_still_needs_ok_after_typing() {
+        use crate::chat::commands::testing::typed_in;
+        let mut dialog = ListDialog::new();
+        let check = || ItemListEvent::Check {
+            prompt_id: 11,
+            number: Some(1432),
+        };
+        for event in [
+            check(),
+            ItemListEvent::Refused {
+                prompt_id: Some(11),
+                reason: "Try again.".into(),
+            },
+        ] {
+            dialog.receive(9, event);
+            dialog.app.update();
+            dialog.check_controls(true);
+            clicks::click(&mut dialog.app, dialog.ok);
+            assert!(matches!(
+                dialog.rx.try_recv(),
+                Ok(ClientCommand::ItemList(Stamped {
+                    command: ItemListCommand::Confirm { prompt_id: 11 },
+                    ..
+                }))
+            ));
+            assert!(!dialog.open());
+        }
+        dialog.receive(9, check());
+        dialog.app.update();
+        typed_in(&mut dialog.app, "/list afk 1432").unwrap();
+        dialog.app.update();
+        assert!(matches!(
+            dialog.rx.try_recv(),
+            Ok(ClientCommand::ItemList(Stamped {
+                command: ItemListCommand::Answer {
+                    prompt_id: 11,
+                    number: 1432
+                },
+                ..
+            }))
+        ));
+        assert!(dialog.rx.try_recv().is_err());
+        dialog.check_controls(true);
+        clicks::click(&mut dialog.app, dialog.ok);
+        assert!(matches!(
+            dialog.rx.try_recv(),
+            Ok(ClientCommand::ItemList(Stamped {
+                command: ItemListCommand::Confirm { prompt_id: 11 },
+                ..
+            }))
+        ));
+        dialog.receive(9, ItemListEvent::Resolved { prompt_id: 11 });
+        dialog.app.update();
+        assert!(!dialog.open());
+        assert!(dialog.rx.try_recv().is_err());
     }
 
     #[test]
