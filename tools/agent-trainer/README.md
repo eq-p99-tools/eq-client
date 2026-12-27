@@ -4,7 +4,7 @@ Python/PyTorch training, evaluation, async MessagePack IPC serving, and ONNX exp
 
 See [docs/agent-architecture-spec.md](../../docs/agent-architecture-spec.md) and [docs/agent-training-spec.md](../../docs/agent-training-spec.md) for the full contract and training pipeline.
 
-> **Private Local EQEmu Only:** All trajectory recording, training, offline evaluation, and live serving target your own private local EQEmu server only (`127.0.0.1` or private LAN). Never connect or run agents against Project 1999, TAKP, Quarm, or any public server. Never commit `.eqtraj` files, checkpoints (`.pt` / `.onnx`), logs, credentials, or local machine paths.
+> **Server Approval & Privacy:** Local private EQEmu servers need no extra approval; connecting to previously protected servers (Project 1999, TAKP, Quarm, and public EQEmu servers) requires explicit human approval for every connection per `AGENTS.md`. Never commit `.eqtraj` files, checkpoints (`.pt` / `.onnx`), logs, credentials, or local machine paths.
 
 ## Setup (Python 3.13 + PyTorch CUDA 13 via `uv`)
 
