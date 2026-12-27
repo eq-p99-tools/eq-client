@@ -1,5 +1,6 @@
 [package]
 name = "ma-agent"
+default-run = "ma-agent"
 description = "Local MCP bridge for a private MA Client test session"
 version.workspace = true
 edition.workspace = true
