@@ -16,7 +16,11 @@ pub(super) struct Camping {
     under_way: Option<Camp>,
     /// Where the camp the player last asked for ends, until the session
     /// says it began, or it ends.
-    to: CampTo,
+    to: Option<CampTo>,
+    // An admission can have more than one local attempt, including a
+    // player's own request after a rejected script. Keep the local order.
+    attempt: u64,
+    refused: Option<u64>,
     /// Where the last camp ended, until a front end takes it: one to the
     /// desktop ends the program.
     camped: Option<CampTo>,
@@ -32,13 +36,24 @@ impl Camping {
 
     /// The player asked the session to camp, ending there.
     pub(super) const fn ask(&mut self, to: CampTo) {
-        self.to = to;
+        self.attempt = self.attempt.saturating_add(1);
+        self.to = Some(to);
+    }
+
+    pub(super) const fn attempts(&self) -> (u64, Option<u64>) {
+        (self.attempt, self.refused)
+    }
+
+    /// The local command can precede the worker's first status.
+    pub(super) const fn requested(&self) -> bool {
+        self.to.is_some() || self.under_way.is_some()
     }
 
     /// Where a camp ends now: the camp under way keeps where it ends; one
     /// the session only now says began ends where the player last asked.
     pub(super) fn destination(&self) -> CampTo {
-        self.under_way.map_or(self.to, |camp| camp.to)
+        self.under_way
+            .map_or(self.to.unwrap_or_default(), |camp| camp.to)
     }
 
     /// Whether the player camped to the desktop, once.
@@ -67,7 +82,7 @@ impl Camping {
     /// the next camp ends where it asks.
     pub(super) fn interrupt(&mut self) {
         self.under_way = None;
-        self.to = CampTo::default();
+        self.to = None;
     }
 
     /// A new admission forgets how the last camp ended.
@@ -77,6 +92,14 @@ impl Camping {
 
     /// Camping began, went on, or stopped short of its end.
     pub(super) fn apply(&mut self, status: &CampStatus, now: Instant) {
+        if self.requested()
+            && matches!(
+                status,
+                CampStatus::Abandoned { .. } | CampStatus::Rejected(_)
+            )
+        {
+            self.refused = Some(self.attempt);
+        }
         let to = self.destination();
         if matches!(status, CampStatus::Preparing | CampStatus::LoggingOut) {
             self.completion = None;
@@ -102,7 +125,7 @@ impl Camping {
         };
         if self.under_way.is_none() {
             // Abandoned or refused: the next camp ends where it asks.
-            self.to = CampTo::default();
+            self.to = None;
         }
     }
 }

@@ -390,6 +390,12 @@ struct Arguments {
     )]
     bench: Option<PathBuf>,
 
+    /// Measure a crowded offline scene with this many nearby actors (4 to
+    /// 500), including the three moving examples from --demo-entities.
+    #[arg(long, requires = "bench", conflicts_with_all = ["demo_character_select", "demo_trade"],
+          value_parser = clap::value_parser!(u16).range(4..=500))]
+    bench_crowd: Option<u16>,
+
     /// Seconds a `--bench` run waits after the scene is ready before it
     /// measures.
     #[arg(long, requires = "bench", default_value = "5", value_parser = seconds)]
@@ -867,14 +873,14 @@ fn early_picture(mode: Mode, args: &Arguments) -> bool {
 
 #[cfg(windows)]
 fn begin_picture(
-    entered: std::time::Instant,
+    launched: std::time::Instant,
     mode: Mode,
     arguments: &Arguments,
     settings: Option<&Path>,
 ) {
     if early_picture(mode, arguments) {
         eq_client_render::begin_login_picture(
-            entered,
+            launched,
             settings,
             arguments.window_position,
             arguments.window_size,
@@ -885,8 +891,7 @@ fn begin_picture(
 /// Startup problems print to stderr before the viewer exists; once it
 /// runs, the session logs through `tracing` like the viewer.
 fn main() {
-    #[cfg(windows)]
-    let entered = std::time::Instant::now();
+    let launched = std::time::Instant::now();
     // Before anything prints or opens a file.
     #[cfg(windows)]
     console::close_own();
@@ -911,7 +916,7 @@ fn main() {
         .clone()
         .or_else(default_settings_directory);
     #[cfg(windows)]
-    begin_picture(entered, mode, &arguments, settings.as_deref());
+    begin_picture(launched, mode, &arguments, settings.as_deref());
     crash_reports(settings.as_deref(), arguments.crash_test);
     let start = (mode != Mode::Offline).then(|| {
         start_point(
@@ -979,6 +984,7 @@ fn main() {
     };
     println!("Controls: WASD moves; right-drag orbits; the wheel zooms.");
     let config = viewer_config(
+        launched,
         arguments,
         client,
         (eq_directory, zone_layout, settings),
@@ -1102,7 +1108,7 @@ fn offline_source(arguments: &Arguments) -> Source {
         player: arguments.demo_player,
         sky: arguments.demo_sky.map(|(sky, _)| sky),
         clip: arguments.demo_sky.and_then(|(_, clip)| clip),
-        entities: arguments.demo_entities,
+        entities: arguments.demo_entities || arguments.bench_crowd.is_some(),
         inventory: arguments.demo_inventory,
         bank: arguments.demo_bank,
         spellbook: arguments.demo_spellbook,
@@ -1233,6 +1239,7 @@ fn launch_session(launcher: &logins::Launcher, preset: usize) -> eq_client_rende
 /// Viewer settings from the command line and the validated script, for a
 /// run reading its installation as `client`'s, none offline.
 fn viewer_config(
+    launched: std::time::Instant,
     arguments: Arguments,
     client: Option<InstalledClient>,
     (eq_directory, zone_layout, settings_directory): (
@@ -1309,6 +1316,8 @@ fn viewer_config(
         bench: arguments
             .bench
             .map(|output| eq_client_render::bench::BenchConfig {
+                crowd: arguments.bench_crowd,
+                launched,
                 output,
                 warmup: std::time::Duration::from_secs_f32(arguments.bench_warmup),
                 measure: std::time::Duration::from_secs_f32(arguments.bench_seconds),

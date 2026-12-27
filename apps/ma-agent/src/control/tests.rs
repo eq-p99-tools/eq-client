@@ -324,7 +324,7 @@ fn move_consumes_one_observation_and_stop_needs_a_terminal_update() {
     assert_eq!(
         bridge.client.request(),
         json!({
-            "version": 1, "instance": "test", "id": 9, "op": "act", "observed_revision": 10,
+            "version": 1, "instance": "test", "id": 9, "op": "act", "observed_revision": 9,
             "expected_world": {"zone": "example", "admission_id": 23},
             "action": {"kind": "move", "direction": "forward", "duration_ms": 50}
         })
@@ -347,7 +347,7 @@ fn move_consumes_one_observation_and_stop_needs_a_terminal_update() {
     bridge.client.publish();
     assert_eq!(
         bridge.operation(),
-        json!({"run_id": 29, "phase": "stopped", "terminal": true, "scope_refused": false})
+        json!({"run_id": 29, "phase": "stopped", "outcome":"uncertain", "terminal": true, "scope_refused": false})
     );
     bridge.refused("stop", &json!({"run_id": 29}), "not_active_owner");
     bridge.refused("face", &json!({"heading": 1}), "observe_first");
@@ -831,6 +831,12 @@ fn a_bound_headless_camp_can_report_its_final_receipt_after_exit_but_never_act()
     });
     assert_eq!(result.unwrap()["receipt"], "accepted");
     assert_eq!(bridge.operation()["phase"], "completed");
+    assert_eq!(bridge.operation()["outcome"], "observed");
+    bridge.client.status["session"]["camp"]["admission_id"] = json!(22);
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "uncertain");
+    bridge.client.status["session"]["camp"]["admission_id"] = json!(23);
+    bridge.client.publish();
     assert_eq!(
         bridge.call("session_state", &json!({})).unwrap()["camp"]["evidence"],
         "logout_reply"
@@ -1041,7 +1047,7 @@ fn attack_cast_and_interrupt_only_submit_the_observed_request_once() {
         action["kind"] = json!(kind);
         assert_eq!(request["action"], action);
         assert_eq!(request["expected_world"], view["world"]);
-        assert_eq!(request["observed_revision"], 10);
+        assert_eq!(request["observed_revision"], view["revision"]);
         b.refused(kind, &args, "observe_first");
     }
 }
@@ -1103,12 +1109,125 @@ fn each_graphical_action_survives_session_discovery_without_exposing_unknown_too
     offered.push("arbitrary_command");
     bridge.client.status["session"] = json!({
         "version":1,"host":"graphical","phase":"world","connection_revision":2,
-        "capabilities":offered,"selection":null,"camp":null
+        "capabilities":offered,"supported":offered,"target_method":"scene_click","selection":null,"camp":null
     });
     bridge.client.publish();
     let view = bridge.call("session_state", &json!({})).unwrap();
     assert_eq!(view["capabilities"], json!(known));
+    assert_eq!(view["supported"], json!(known));
+    assert_eq!(view["target_method"], "scene_click");
     assert!(!bridge.client.inbox().exists());
 }
 
 mod residents;
+
+#[test]
+fn party_effect_is_bound_to_the_submitted_run_and_survives_a_wait_timeout() {
+    let mut bridge = observing_group();
+    bridge.call("group_invite", &actor()).unwrap();
+    let sent = bridge.client.request();
+    assert_eq!(bridge.operation()["outcome"], "pending");
+    bridge.client.status["run"]["phase"] = json!("completed");
+    bridge.client.status["agent"]["group_operation"] = json!({
+        "run_id":29, "outcome":"submitted", "private":"PRIVATE"
+    });
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "submitted");
+    let submitted = bridge.call("wait_group", &json!({})).unwrap();
+    assert_eq!(submitted["changed"], true);
+    let timeout = bridge.call("wait_group", &json!({})).unwrap();
+    assert_eq!(timeout["changed"], false);
+    assert_eq!(timeout["group_operation"]["outcome"], "submitted");
+    for (run, result, expected) in [
+        (29, "uncertain", "uncertain"),
+        (30, "observed", "uncertain"),
+        (29, "observed", "observed"),
+    ] {
+        bridge.client.status["agent"]["group_operation"] = json!({"run_id":run,"outcome":result});
+        bridge.client.publish();
+        assert_eq!(bridge.operation()["outcome"], expected);
+    }
+    assert_eq!(bridge.client.request(), sent);
+}
+
+#[test]
+fn transport_evidence_and_failure_do_not_imply_target_effect() {
+    let mut bridge = Bridge::new();
+    bridge.observe();
+    bridge.call("target", &actor()).unwrap();
+    bridge.client.status["run"]["phase"] = json!("completed");
+    bridge.client.status["run"]["evidence"] = json!("transport_submission");
+    bridge.client.publish();
+    let result = bridge.operation();
+    assert_eq!(result["outcome"], "submitted");
+    assert_eq!(result["evidence"], "transport_submission");
+    bridge.client.status["run"]["phase"] = json!("failed");
+    bridge.client.status["run"]["message"] = json!("target refused");
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "failed");
+}
+
+#[test]
+fn operation_retains_a_partial_submission_even_when_the_executor_failed() {
+    let mut bridge = Bridge::new();
+    bridge.client.status["session"] = json!({"version":1,"host":"graphical","phase":"world","connection_revision":2,"capabilities":["camp"]});
+    bridge.client.publish();
+    bridge.call("session_state", &json!({})).unwrap();
+    bridge.call("camp", &json!({})).unwrap();
+    bridge.client.status["run"]["phase"] = json!("failed");
+    bridge.client.status["run"]["evidence"] = json!("partial_submission");
+    bridge.client.publish();
+    let result = bridge.operation();
+    assert_eq!(result["terminal"], true);
+    assert_eq!(result["outcome"], "uncertain");
+    assert_eq!(result["evidence"], "partial_submission");
+}
+
+#[test]
+fn reading_status_before_a_late_group_receipt_preserves_the_original_connection() {
+    let mut bridge = observing_group();
+    let result = bridge.poll("group_invite", &actor(), |client| !client.inbox().exists());
+    assert_eq!(result.unwrap_err(), "receipt_unconfirmed");
+    let sent = bridge.client.request();
+    bridge.observe();
+    assert_eq!(bridge.operation()["receipt"], "accepted");
+    bridge.client.status["run"]["phase"] = json!("completed");
+    bridge.client.status["run"]["evidence"] = json!("local_queue");
+    bridge.client.status["agent"]["group_operation"] = json!({"run_id":29,"outcome":"observed"});
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "observed");
+    bridge.client.status["agent"]["connection_revision"] = json!(3);
+    bridge.client.status["run"]["phase"] = json!("failed");
+    bridge.client.publish();
+    let lost = bridge.operation();
+    assert_eq!(lost["outcome"], "uncertain");
+    assert_eq!(lost["evidence"], "local_queue");
+    assert_eq!(bridge.client.request(), sent);
+}
+
+#[test]
+fn a_later_manual_logout_cannot_confirm_an_unsent_or_rejected_camp() {
+    let mut bridge = Bridge::new();
+    bridge.client.status["session"] = json!({"version":1,"host":"graphical","phase":"world","connection_revision":2,"capabilities":["camp"]});
+    bridge.client.publish();
+    bridge.call("session_state", &json!({})).unwrap();
+    bridge.call("camp", &json!({})).unwrap();
+    bridge.client.status["run"]["phase"] = json!("failed");
+    bridge.client.status["session"]["camp"] =
+        json!({"admission_id":23,"destination":"character_select","evidence":"logout_reply"});
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "failed");
+    bridge.client.status["run"]["phase"] = json!("completed");
+    bridge.client.status["run"]["evidence"] = json!("local_queue");
+    bridge.client.status["run"]["camp_attempt"] = json!(1);
+    bridge.client.status["session"]["camp_attempt"] = json!(2);
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "uncertain");
+    bridge.client.status["session"]["camp_refused"] = json!(1);
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "failed");
+    bridge.client.status["session"]["camp_refused"] = Value::Null;
+    bridge.client.status["session"]["camp_attempt"] = json!(1);
+    bridge.client.publish();
+    assert_eq!(bridge.operation()["outcome"], "observed");
+}

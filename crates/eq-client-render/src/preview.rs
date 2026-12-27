@@ -843,6 +843,7 @@ fn chat(news: Res<News>) {
 /// played over the step the viewer takes next.
 fn entities(
     news: Res<News>,
+    settings: Res<super::ViewerSettings>,
     (time, real): (Res<Time>, super::real_clock::RealClock),
     mut online: ResMut<super::online::OnlineState>,
     players: Query<&Transform, With<Player>>,
@@ -866,6 +867,11 @@ fn entities(
         online
             .world
             .apply(&WorldUpdate::Game(walked), real.now(), &NoSpells);
+    }
+    if let Some(total) = settings.0.bench.as_ref().and_then(|bench| bench.crowd)
+        && online.world().spawn(5).is_none()
+    {
+        news.game(WorldEvent::Spawns(crowd(total, origin, &surface)));
     }
     for (id, race, offset, size) in [(2u16, 1, 0.0, 0.0), (3, 42, 2.1, 2.5), (4, 54, 4.2, 6.0)] {
         let phase = time.elapsed_secs() % 18.0;
@@ -911,6 +917,36 @@ fn entities(
             });
         }
     }
+}
+
+/// Fill concentric rings outside the three moving actors' paths. Each
+/// successive ring has room for six more people at roughly six units apart.
+fn crowd(
+    total: u16,
+    origin: WorldPosition,
+    surface: &TerrainSurface,
+) -> Vec<eq_client_core::SpawnState> {
+    let mut people = Vec::new();
+    let mut id = 5;
+    for ring in 4_u16.. {
+        for place in 0..6 * ring {
+            if id > total + 1 {
+                return people;
+            }
+            let angle = std::f32::consts::TAU * f32::from(place) / f32::from(6 * ring);
+            let radius = 6.0 * f32::from(ring);
+            let mut p = origin;
+            p.x += angle.cos() * radius;
+            p.y += angle.sin() * radius;
+            let [x, _, z] = render_position(p);
+            p.z = surface
+                .height_below(x, z, origin.z + 10.0)
+                .map_or(origin.z, |floor| floor + 3.0);
+            people.push(synthetic(id, 1, 6.0, p));
+            id += 1;
+        }
+    }
+    people
 }
 
 /// One of the synthetic spawns: spawn 2 a player, the rest creatures.
@@ -1070,6 +1106,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bench_crowd_leaves_the_viewer_and_the_three_moving_ids_alone() {
+        let origin = WorldPosition::default();
+        let surface = TerrainSurface(Vec::new());
+        for count in [4, 120, 500] {
+            let actors = crowd(count, origin, &surface);
+            assert!(actors.iter().map(|actor| actor.spawn_id).eq(5..=count + 1));
+            for actor in actors {
+                let p = actor.position;
+                assert!((23.9..=90.0).contains(&p.x.hypot(p.y)));
+                assert_eq!(p.z.to_bits(), origin.z.to_bits());
+            }
+        }
+    }
+
+    #[test]
     fn the_viewers_own_walk_is_never_a_server_correction() {
         use super::super::online::{OnlineState, testing};
         use bevy::ecs::system::RunSystemOnce;
@@ -1082,6 +1133,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::sync_channel(64);
         let mut world = World::new();
         world.insert_resource(News(sender));
+        world.init_resource::<super::super::ViewerSettings>();
         world.insert_resource(online);
         world.insert_resource(TerrainSurface(Vec::new()));
         world.init_resource::<Time>();

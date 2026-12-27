@@ -1,5 +1,7 @@
 mod attack;
 mod motion;
+mod party;
+mod play;
 mod target;
 use super::{Host, config::Args};
 use clap::Parser;
@@ -309,21 +311,24 @@ fn finite_session_requests_one_normal_camp_then_fails_without_a_reply() {
 }
 #[test]
 fn missing_camp_capability_does_not_even_queue_the_sit() {
-    let mut rig = Rig::new();
-    let mut event = entered(7);
-    if let ClientEvent::World(WorldEvent::Entered { capabilities, .. }) = &mut event {
-        capabilities.retain(|c| *c != eq_client_core::Capability::Camping);
+    use eq_client_core::Capability;
+    for missing in [Capability::Camping, Capability::Posture] {
+        let mut rig = Rig::new();
+        let mut event = entered(7);
+        if let ClientEvent::World(WorldEvent::Entered { capabilities, .. }) = &mut event {
+            capabilities.retain(|c| *c != missing);
+        }
+        rig.host.receive(event, rig.now);
+        rig.host
+            .receive(ClientEvent::Progress(ConnectionStage::Ready), rig.now);
+        let start = rig.poll();
+        assert_eq!(start["session"]["capabilities"], json!([]));
+        assert_eq!(
+            rig.request(&camp(&start, 1))["last_request"]["code"],
+            "command_unavailable"
+        );
+        assert!(rig.sent.try_recv().is_err());
     }
-    rig.host.receive(event, rig.now);
-    rig.host
-        .receive(ClientEvent::Progress(ConnectionStage::Ready), rig.now);
-    let start = rig.poll();
-    assert_eq!(start["session"]["capabilities"], json!([]));
-    assert_eq!(
-        rig.request(&camp(&start, 1))["last_request"]["code"],
-        "command_unavailable"
-    );
-    assert!(rig.sent.try_recv().is_err());
 }
 
 #[test]
@@ -524,4 +529,21 @@ fn movement_needs_opt_in_and_cannot_fall_back_to_an_unprepared_zone() {
     let result = rig.request(&request);
     assert_eq!(result["last_request"]["outcome"], "rejected");
     assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn a_partial_camp_is_uncertain_and_never_replays_the_sit() {
+    let mut rig = Rig::new();
+    let (tx, rx) = mpsc::sync_channel(1);
+    rig.host = Host::new(Duration::from_secs(20), tx, Wake::new());
+    let doc = camp(&rig.ready(), 1);
+    let result = rig.request(&doc);
+    assert_eq!(result["run"]["evidence"], "partial_submission");
+    assert_eq!(result["run"]["uncertain"], true);
+    assert_eq!(result["run"]["phase"], "failed");
+    assert_eq!(result["last_request"]["run_id"], 1);
+    assert!(matches!(rx.try_recv(), Ok(ClientCommand::Posture(_))));
+    rig.request(&doc);
+    assert!(rx.try_recv().is_err());
+    assert!(rig.host.finished().is_err());
 }

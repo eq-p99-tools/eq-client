@@ -131,9 +131,24 @@ prevents this action. The receiving client's `group_invitation` changes from
 null to a value such as `{"inviter":"Rin","id":4}`. After checking the inviter,
 send `{"kind":"group_accept","invitation_id":4}` on that client.
 
-Both actions use the ordinary `/invite` command. A change of target during
+Both actions use the ordinary `/invite` decision. The graphical executor
+runs the command and the windowless host queues the equivalent typed request. A change of target during
 an invite or a replacement invitation during acceptance stops the action.
 Check `group` on both clients to confirm membership after the command.
+
+When present, `agent.group_operation` names a submitted `run_id` and its
+`outcome`. Only `observed` indicates that the intended peer appeared in the
+roster. A new request ID cannot repeat an unresolved group request. A matching roster can
+resolve an uncertain result after the ten-second reporting threshold.
+Declines name a peer without identifying the request. Avoid overlapping
+manual and agent invites to the same peer.
+
+`session.supported` lists the build's controls. `session.capabilities` narrows
+them to current prerequisites. Dispatch still checks the observed revision,
+ownership, subject and queue. The semantic `target` action requires a nearby
+actor in the original observation. `session.target_method` is `scene_click`
+for the graphical executor and `nearest_name` for a windowless character.
+Only the graphical script picker can test actual screen hits.
 
 ## Submit a request
 

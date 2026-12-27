@@ -26,6 +26,9 @@ pub(super) struct Tick<'a> {
 struct OwnedRun {
     id: u64,
     target: bool,
+    party: bool,
+    camp: bool,
+    connection: Option<u64>,
 }
 
 pub(super) struct Control {
@@ -37,7 +40,7 @@ pub(super) struct Control {
     seen: Option<Value>,
     // A comparison survives dispatch. It cannot authorize another action.
     watched: Option<Value>,
-    pending: Option<Value>,
+    pending: Option<(Value, Option<u64>)>,
     owned: Option<OwnedRun>,
 }
 
@@ -222,12 +225,15 @@ impl Control {
         let seen = self.seen.as_ref().ok_or("observe_first")?;
         guard(&status, &current)?;
         let action = checked_action(name, args, seen, &current)?;
+        // A newer heartbeat verifies liveness. It must not renew an old
+        // observation or let the caller borrow a newer player's authority.
+        let revision = seen["revision"].clone();
         self.watched = self.seen.take();
         self.publish(
             &status,
             json!({
                 "op":"act","action":action,"expected_world":current["world"],
-                "observed_revision":current["revision"]
+                "observed_revision":revision
             }),
             tick,
         )
@@ -284,18 +290,30 @@ impl Control {
             let view = observation(doc)?;
             same_world(&baseline, &view)?;
             require_group(&view)?;
-            Ok(view["group"] != baseline["group"]
+            Ok(view["group_operation"] != baseline["group_operation"]
+                || view["group"] != baseline["group"]
                 || view["group_invitation"] != baseline["group_invitation"])
         })?;
         let Some(doc) = change else {
             self.watched = Some(baseline);
-            return Ok(json!({"changed":false}));
+            let mut result = json!({"changed":false});
+            if let Some(report) = self
+                .watched
+                .as_ref()
+                .and_then(|view| view.get("group_operation"))
+            {
+                result["group_operation"] = report.clone();
+            }
+            return Ok(result);
         };
         let view = observation(&doc)?;
-        let result = json!({
+        let mut result = json!({
             "changed": true, "revision": view["revision"],
             "group": view["group"], "group_invitation": view["group_invitation"]
         });
+        if let Some(report) = view.get("group_operation") {
+            result["group_operation"] = report.clone();
+        }
         self.watched = Some(view);
         Ok(result)
     }
@@ -312,7 +330,7 @@ impl Control {
         request["instance"] = json!(self.instance);
         request["id"] = json!(id);
         self.files.publish(&request, self.processed)?;
-        self.pending = Some(request);
+        self.pending = Some((request, status["agent"]["connection_revision"].as_u64()));
         self.receipt(tick)
     }
 
@@ -320,7 +338,7 @@ impl Control {
         let id = self
             .pending
             .as_ref()
-            .and_then(|r| r["id"].as_u64())
+            .and_then(|(r, _)| r["id"].as_u64())
             .ok_or(MISMATCH)?;
         let status = self
             .wait(tick, TIMEOUT, true, |doc| {
@@ -328,7 +346,7 @@ impl Control {
             })?
             .ok_or("receipt_unconfirmed")?;
         let reply = &status["last_request"];
-        let request = self.pending.as_ref().ok_or(MISMATCH)?;
+        let (request, connection) = self.pending.as_ref().ok_or(MISMATCH)?;
         // A racing writer can pick the same number. Never adopt its receipt.
         if self.processed != id
             || reply["id"] != id
@@ -363,6 +381,12 @@ impl Control {
             self.owned = Some(OwnedRun {
                 id: run,
                 target: request["action"]["kind"] == "target",
+                party: matches!(
+                    request["action"]["kind"].as_str(),
+                    Some("group_accept" | "group_invite")
+                ),
+                camp: request["action"]["kind"] == "camp",
+                connection: *connection,
             });
         } else if reply["outcome"] != "stop_requested"
             || self.owned.map(|owned| owned.id) != Some(run)
@@ -374,7 +398,8 @@ impl Control {
     }
 
     fn operation(&mut self, wait_ms: u64, tick: &mut Tick<'_>) -> Reply {
-        let OwnedRun { id, target } = self.owned.ok_or("no_owned_run")?;
+        let owned = self.owned.ok_or("no_owned_run")?;
+        let OwnedRun { id, target, .. } = owned;
         let status = match self.wait(tick, Duration::from_millis(wait_ms), true, |doc| {
             terminal(find(doc, id)?)
         })? {
@@ -384,8 +409,10 @@ impl Control {
         let run = find(&status, id)?;
         let mut answer = json!({"run_id":id,"phase":run["phase"],"terminal":terminal(run)?,
             "scope_refused":run["scope_refused"] == true});
-        if run["phase"] == "completed" && run["evidence"] == "local_queue" {
-            answer["evidence"] = json!("local_queue");
+        let (outcome, evidence) = owned.outcome(&status, run)?;
+        answer["outcome"] = json!(outcome);
+        if let Some(proof) = evidence {
+            answer["evidence"] = json!(proof);
         }
         if run["phase"] == "failed"
             && let Some(why) = run["message"].as_str()
@@ -400,6 +427,81 @@ impl Control {
             }
         }
         Ok(answer)
+    }
+}
+
+// A terminal executor phase ends local work. It says nothing by itself
+// about a server effect, or even whether a partially executed step was sent.
+impl OwnedRun {
+    fn outcome(
+        self,
+        status: &Value,
+        run: &Value,
+    ) -> Result<(&'static str, Option<&'static str>), &'static str> {
+        if run["evidence"] == "partial_submission" {
+            return Ok(("uncertain", Some("partial_submission")));
+        }
+        let same_admission = run["expected_world"] == status["world"];
+        if self.party
+            && same_admission
+            && self.connection == status["agent"]["connection_revision"].as_u64()
+            && let Some(report) = crate::observation::group_operation(&status["agent"])?
+            && report["run_id"] == self.id
+        {
+            return Ok(match report["outcome"].as_str() {
+                Some("observed") => ("observed", Some("roster_member")),
+                Some("failed") => ("failed", Some("peer_declined")),
+                Some("submitted") => ("submitted", Some("local_queue")),
+                _ => ("uncertain", Some("local_queue")),
+            });
+        }
+        let session = &status["session"];
+        let camp = &session["camp"];
+        // Headless owns exactly one departure. In a graphical session a
+        // later manual camp in the same admission must not finish this run.
+        let graphical_camp = self.camp && session["host"] == "graphical";
+        if graphical_camp && run["camp_attempt"].as_u64().is_some() {
+            if session["camp_refused"] == run["camp_attempt"] {
+                return Ok(("failed", Some("camp_refused")));
+            }
+            if session["camp_attempt"] != run["camp_attempt"] {
+                return Ok(("uncertain", Some("local_queue")));
+            }
+        }
+        if self.camp
+            && (session["host"] == "headless"
+                || graphical_camp && run["camp_attempt"].as_u64().is_some())
+            && camp["admission_id"].as_u64().is_some()
+            && camp["admission_id"] == run["expected_world"]["admission_id"]
+        {
+            match camp["evidence"].as_str() {
+                Some("logout_reply") => return Ok(("observed", Some("logout_reply"))),
+                Some("local_deadline_without_reply" | "server_closed_without_reply") => {
+                    return Ok(("uncertain", None));
+                }
+                _ => {}
+            }
+        }
+        if run["evidence"] == "local_queue" {
+            let uncertain = self.party || (self.camp && !same_admission);
+            return Ok((
+                if uncertain { "uncertain" } else { "submitted" },
+                Some("local_queue"),
+            ));
+        }
+        if !terminal(run)? {
+            return Ok(("pending", None));
+        }
+        Ok(match run["phase"].as_str() {
+            Some("failed") if run["uncertain"] != true => ("failed", None),
+            Some("completed") if !self.party => match run["evidence"].as_str() {
+                Some("transport_submission") => ("submitted", Some("transport_submission")),
+                Some("local_worker_motion") => ("submitted", Some("local_worker_motion")),
+                Some("observed_heading") => ("observed", Some("observed_heading")),
+                _ => ("uncertain", None),
+            },
+            _ => ("uncertain", None),
+        })
     }
 }
 

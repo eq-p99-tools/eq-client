@@ -4,7 +4,19 @@
 use super::lifecycle::{self, List};
 use super::{Duration, Instant, Value, VecDeque, protocol};
 use crate::online::OnlineState;
-use eq_client_script::ExpectedWorld;
+use eq_client_script::{
+    ExpectedWorld,
+    control::{party, play},
+};
+use std::sync::{Arc, OnceLock};
+
+struct Published {
+    revision: u64,
+    at: Instant,
+    target: Option<(u16, u64)>,
+    party: party::Observed,
+    actors: Vec<(u16, u64)>,
+}
 
 pub(super) const POLL: Duration = Duration::from_millis(50);
 const MAX_AGE: Duration = Duration::from_secs(2);
@@ -16,7 +28,9 @@ const LIMIT: Duration = Duration::from_secs(7);
 
 #[derive(Default)]
 pub(super) struct Observations {
-    published: VecDeque<(u64, Instant)>,
+    published: VecDeque<Published>,
+    pub(super) groups: party::Ledger,
+    camp_submission: Option<Arc<OnceLock<&'static str>>>,
     connection: u64,
     world: Option<ExpectedWorld>,
     pub(super) latest: Value,
@@ -29,12 +43,28 @@ pub(super) struct Observations {
 }
 
 impl Observations {
+    pub(super) fn bind_camp(&mut self, guard: &Guard) {
+        if guard.camp {
+            self.camp_submission = Some(guard.submission.clone());
+        }
+    }
+
+    // A queued sit followed by a refused Leave is not an outstanding logout.
+    // Keep the agent from repeating the partial action in this admission.
+    fn partial_camp(&self) -> bool {
+        self.camp_submission
+            .as_ref()
+            .and_then(|sent| sent.get())
+            .copied()
+            == Some("partial_submission")
+    }
+
     /// A press and release may fit between two 50 ms observations. Remember
     /// it even when the player gives control back before the next poll.
     pub(super) fn input(&mut self, active: bool) {
         if active && !self.player_active {
             self.player_input_revision = self.player_input_revision.saturating_add(1);
-            if let Some(&(revision, _)) = self.published.back() {
+            if let Some(&Published { revision, .. }) = self.published.back() {
                 self.reclaimed_through = Some(revision);
             }
             self.published.clear();
@@ -64,6 +94,8 @@ impl Observations {
         if self.world != world || self.connection != online.connection_revision {
             self.published.clear();
             self.history = super::battle::History::default();
+            self.groups = party::Ledger::default();
+            self.camp_submission = None;
             self.connection = online.connection_revision;
             self.world = world;
         }
@@ -75,7 +107,25 @@ impl Observations {
         if self.latest.is_null() {
             self.history = super::battle::History::default();
         } else {
+            if let Some(report) = self.groups.report(online.world(), now) {
+                self.latest["group_operation"] = report;
+            }
             self.latest["combat"] = self.history.snapshot(online.world(), names, now, revision);
+        }
+        let partial = self.partial_camp();
+        if let Some(actions) = self.session["capabilities"].as_array_mut() {
+            let pending = self.groups.pending(online.world());
+            actions.retain(|action| {
+                !self.player_active
+                    && match action.as_str() {
+                        Some("camp") => !partial,
+                        Some("group_invite" | "group_accept") => !pending,
+                        Some("target") => self.latest["nearby"]
+                            .as_array()
+                            .is_some_and(|actors| !actors.is_empty()),
+                        _ => true,
+                    }
+            });
         }
         if self.latest.is_null() && self.list.is_none() {
             self.published.clear();
@@ -93,19 +143,42 @@ impl Observations {
             || self
                 .published
                 .front()
-                .is_some_and(|(_, at)| now.saturating_duration_since(*at) > MAX_AGE)
+                .is_some_and(|item| now.saturating_duration_since(item.at) > MAX_AGE)
         {
             self.published.pop_front();
         }
-        self.published.push_back((revision, now));
+        self.published.push_back(Published {
+            revision,
+            at: now,
+            target: play::target(online.world()),
+            party: party::Observed::capture(online.world()),
+            actors: self.latest["nearby"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|actor| {
+                    Some((
+                        u16::try_from(actor["spawn_id"].as_u64()?).ok()?,
+                        actor["revision"].as_u64()?,
+                    ))
+                })
+                .collect(),
+        });
     }
 
-    fn fresh(&self, revision: u64, now: Instant) -> bool {
-        self.published.iter().any(|(id, at)| {
-            *id == revision
+    fn observation(&self, revision: u64, now: Instant) -> Option<&Published> {
+        self.published.iter().find(|item| {
+            item.revision == revision
                 && now
-                    .checked_duration_since(*at)
+                    .checked_duration_since(item.at)
                     .is_some_and(|age| age <= MAX_AGE)
+        })
+    }
+
+    pub(super) fn saw_actor(&self, action: &protocol::Action, now: Instant) -> bool {
+        action.selection().is_none_or(|(_, id, rev)| {
+            self.observation(action.observed_revision(), now)
+                .is_some_and(|seen| seen.actors.contains(&(id, rev)))
         })
     }
 
@@ -122,7 +195,7 @@ impl Observations {
         {
             return Err("player_takeover");
         }
-        if !self.fresh(request.observed_revision, now) {
+        if self.observation(request.observed_revision, now).is_none() {
             return Err("observation_expired");
         }
         let list = self
@@ -140,11 +213,14 @@ impl Observations {
             connection: self.connection,
             started: now,
             target: None,
-            inviting: false,
-            accepting: None,
+            party: None,
+            ticket: None,
+            submission: Arc::default(),
+            camp_attempt: Arc::default(),
             empty_cursor: false,
             battle: None,
             camp: false,
+            speaking: false,
             entry: Some(Entry {
                 list: list.clone(),
                 name,
@@ -170,8 +246,16 @@ impl Observations {
         if !online.in_world() {
             return Err("character_unavailable");
         }
-        if action.is_camp() && online.world().camp().is_some() {
-            return Err("already_camping");
+        if action.is_camp() {
+            if online.world().camp_requested() {
+                return Err("already_camping");
+            }
+            if self.partial_camp() {
+                return Err("partial_submission");
+            }
+            if !play::offered(online.world(), "camp") {
+                return Err("command_unavailable");
+            }
         }
         if self.player_active
             || self
@@ -180,10 +264,16 @@ impl Observations {
         {
             return Err("player_takeover");
         }
-        if !self.fresh(action.observed_revision(), now) {
-            return Err("observation_expired");
+        let observed = self
+            .observation(action.observed_revision(), now)
+            .ok_or("observation_expired")?;
+        if action.group_request().is_some() && self.groups.pending(online.world()) {
+            return Err("group_pending");
         }
         let guard = Guard {
+            submission: Arc::default(),
+            camp_attempt: Arc::default(),
+            ticket: None,
             connection: self.connection,
             started: now,
             target: action.required_target(),
@@ -193,10 +283,18 @@ impl Observations {
                 .map(|command| self.history.guard(command))
                 .transpose()?,
             camp: action.is_camp(),
-            inviting: action.invites_target(),
-            accepting: action.accepted_invitation(),
+            speaking: action.speech().is_some(),
+            party: action
+                .group_request()
+                .map(|request| (request, observed.party)),
             empty_cursor: action.requires_empty_cursor(),
         };
+        if guard.speaking && !play::offered(online.world(), "say") {
+            return Err("command_unavailable");
+        }
+        if guard.battle.is_some() && guard.target.is_some() && guard.target != observed.target {
+            return Err("target_changed");
+        }
         if guard.battle.is_some()
             && let Some(reason) = guard.refusal(online, now)
         {
@@ -216,53 +314,52 @@ pub(in crate::script) struct Guard {
     pub(in crate::script) battle: Option<super::battle::Battle>,
     entry: Option<Entry>,
     camp: bool,
+    speaking: bool,
     target: Option<(u16, u64)>,
-    inviting: bool,
-    accepting: Option<u64>,
+    party: Option<(party::GroupRequest, party::Observed)>,
+    ticket: Option<party::Ticket>,
     pub(in crate::script) empty_cursor: bool,
+    pub(super) camp_attempt: Arc<OnceLock<u64>>,
+    pub(in crate::script) submission: Arc<OnceLock<&'static str>>,
 }
 
 impl Guard {
+    pub(super) fn bind_party(&mut self, ledger: &mut party::Ledger, online: &OnlineState, id: u64) {
+        if let Some((request, _)) = self.party {
+            self.ticket = Some(ledger.prepare(online.world(), id, request));
+        }
+    }
+
+    pub(in crate::script) fn slash_failed(&self, outbox: &crate::outbox::Outbox) {
+        if self.camp && outbox.sent_sit() {
+            let _ = self.submission.set("partial_submission");
+        }
+    }
+
     // Once submitted, a cleared invitation or a camp in progress can
     // be the response. Keep checking the connection and deadline.
-    pub(in crate::script) fn slash_submitted(&mut self) {
-        if self.inviting {
-            self.target = None;
-            self.inviting = false;
+    pub(in crate::script) fn slash_submitted(&mut self, online: &OnlineState, now: Instant) {
+        if self.camp {
+            let _ = self.camp_attempt.set(online.world().camp_attempts().0);
         }
-        self.accepting = None;
+        if self.camp || self.party.is_some() {
+            let _ = self.submission.set("local_queue");
+        }
+        if let Some(ticket) = self.ticket.take() {
+            ticket.submitted(online.world(), now);
+        }
+        if self.party.take().is_some() {
+            self.target = None;
+        }
+        self.speaking = false;
         self.camp = false;
     }
 
     // The same typed command invites a target or accepts an invitation.
     // Check both at receipt and again before it reaches the command owner.
     fn group_refusal(&self, online: &OnlineState) -> Option<&'static str> {
-        let world = online.world();
-        if let Some(expected) = self.accepting {
-            if world
-                .group_invitation_id()
-                .map(eq_client_core::group::InvitationId::get)
-                != Some(expected)
-            {
-                return Some("invitation_changed");
-            }
-        } else if self.inviting {
-            if world.group_invitation().is_some() {
-                return Some("invitation_changed");
-            }
-            let selected = world.target_intent().and_then(|target| target.spawn_id);
-            if !self.target.is_some_and(|(id, revision)| {
-                selected == Some(id)
-                    && !world.is_player(id)
-                    && world.spawn(id).is_some_and(|actor| {
-                        actor.revision == revision
-                            && actor.state.kind == eq_client_core::SpawnKind::Player
-                    })
-            }) {
-                return Some("target_changed");
-            }
-        }
-        None
+        let (request, seen) = self.party?;
+        request.check(online.world(), seen).err()
     }
 
     pub(in crate::script) fn refusal(
@@ -288,17 +385,22 @@ impl Guard {
                 return reason;
             }
         }
-        if self.camp && online.world().camp().is_some() {
-            return Some("Already camping");
+        if self.speaking && !play::offered(online.world(), "say") {
+            return Some("command_unavailable");
         }
-        if self.inviting || self.accepting.is_some() {
+        if self.camp && !play::offered(online.world(), "camp") {
+            return Some(if online.world().camp_requested() {
+                "already_camping"
+            } else {
+                "command_unavailable"
+            });
+        }
+        if self.party.is_some() {
             return self.group_refusal(online);
         }
         if let Some((id, revision)) = self.target {
             let world = online.world();
-            if world.target_intent().and_then(|target| target.spawn_id) != Some(id)
-                || world.spawn(id).map(|actor| actor.revision) != Some(revision)
-            {
+            if play::target(world) != Some((id, revision)) {
                 return Some(if self.battle.is_some() {
                     "target_changed"
                 } else {

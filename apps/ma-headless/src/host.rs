@@ -13,6 +13,7 @@ use eq_client_script::{
     ExpectedWorld,
     control::{
         files::Writer,
+        party, play,
         protocol::{self, Combat, Envelope, Operation},
     },
 };
@@ -32,6 +33,7 @@ struct Published {
     at: Instant,
     actors: Vec<(u16, u64)>,
     movement: Option<motion::Permit>,
+    party: party::Observed,
     target: Option<(u16, u64)>,
 }
 
@@ -52,6 +54,7 @@ pub(crate) struct Host {
     instance: String,
     revision: u64,
     seen: VecDeque<Published>,
+    groups: party::Ledger,
     pending: Option<target::Pending>,
     processed: u64,
     receipt: Value,
@@ -84,6 +87,7 @@ impl Host {
             instance: format!("headless-{}-{}", std::process::id(), start.as_nanos()),
             revision: 0,
             seen: VecDeque::new(),
+            groups: party::Ledger::default(),
             pending: None,
             processed: 0,
             receipt: Value::Null,
@@ -116,6 +120,8 @@ impl Host {
             } else {
                 "failed"
             });
+            self.run["uncertain"] =
+                json!(result.is_err() && result != Err("camp refused or interrupted"));
             self.run["message"] = json!(result.err());
         }
         self.seen.clear();
@@ -254,6 +260,15 @@ impl Host {
         .map_err(|_| "command_unavailable")
     }
 
+    fn enqueue(&self, command: ClientCommand) -> Outcome {
+        self.check(&command)?;
+        self.commands
+            .try_send(command)
+            .map_err(|_| "command_unavailable")?;
+        self.wake.wake();
+        Ok(())
+    }
+
     fn camp_pair(&self, now: Instant) -> Result<[ClientCommand; 2], &'static str> {
         let admission = self.scope().ok_or("character_unavailable")?.admission_id;
         let spawn_id = self.world.player().ok_or("character_unavailable")?.spawn_id;
@@ -278,9 +293,13 @@ impl Host {
     }
 
     fn camp(&mut self, now: Instant) -> Outcome {
-        for command in self.camp_pair(now)? {
+        for (index, command) in self.camp_pair(now)?.into_iter().enumerate() {
             if self.commands.try_send(command).is_err() {
                 self.finish(Err("camp submission interrupted"));
+                if index > 0 {
+                    self.wake.wake();
+                    return Err("camp_partial_submission");
+                }
                 return Err("command_unavailable");
             }
         }
@@ -325,38 +344,38 @@ impl Host {
             observe::empty_cursor(&self.world)?;
         }
         if action.is_camp() {
+            if !play::offered(&self.world, "camp") {
+                return Err("command_unavailable");
+            }
             return self.camp(now);
         }
+        let stamp = Stamp {
+            session_id: scope.admission_id,
+            created: now,
+        };
         if let Some(Combat::Attack(enabled)) = action.combat() {
-            return self.attack(
-                enabled,
-                entry.target,
-                action.required_target(),
-                Stamp {
-                    session_id: scope.admission_id,
-                    created: now,
-                },
-            );
+            return self.attack(enabled, entry.target, action.required_target(), stamp);
+        }
+        if let Some(group) = action.group_request() {
+            if self.groups.pending(&self.world) {
+                return Err("group_pending");
+            }
+            let command = group.command(&self.world, entry.party)?;
+            self.enqueue(ClientCommand::Group(stamp.on(command)))?;
+            self.groups
+                .prepare(&self.world, request.id, group)
+                .submitted(&self.world, now);
+            return Ok(());
         }
         if let Some(text) = action.speech() {
             use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
-            if !self.world.can(eq_client_core::Capability::Talking) {
+            if !play::offered(&self.world, "say") {
                 return Err("command_unavailable");
             }
-            let stamp = Stamp {
-                session_id: scope.admission_id,
-                created: now,
-            };
-            let command = ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
+            return self.enqueue(ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
                 message: OutboundChat::Say(text.to_owned()),
                 tongue: Tongue::COMMON,
-            }));
-            self.check(&command)?;
-            self.commands
-                .try_send(command)
-                .map_err(|_| "command_unavailable")?;
-            self.wake.wake();
-            return Ok(());
+            })));
         }
         if let Ok(steps) = action.program().into_steps()
             && let [step] = steps.as_slice()
@@ -374,14 +393,7 @@ impl Host {
             }
         }
         let actors = entry.actors.clone();
-        self.select(
-            action,
-            &actors,
-            Stamp {
-                session_id: scope.admission_id,
-                created: now,
-            },
-        )
+        self.select(action, &actors, stamp)
     }
 
     fn handle(&mut self, request: &Envelope, now: Instant) {
@@ -407,12 +419,18 @@ impl Host {
                 });
                 if let Operation::Act(action) = &request.operation
                     && (action.speech().is_some()
+                        || action.group_request().is_some()
                         || matches!(action.combat(), Some(Combat::Attack(_))))
                 {
                     // Only the local queue is proven here. No server echo is implied.
                     self.run["phase"] = json!("completed");
                     self.run["evidence"] = json!("local_queue");
                 }
+                json!({"id":id,"run_id":id,"outcome":"accepted","code":"start_queued"})
+            }
+            Err("camp_partial_submission") => {
+                self.run = json!({"id":id,"origin":"agent","phase":"failed","evidence":"partial_submission",
+                    "expected_world":request.expected_world.as_ref().map(scope_json),"scope_refused":false,"uncertain":true});
                 json!({"id":id,"run_id":id,"outcome":"accepted","code":"start_queued"})
             }
             Err(reason) => json!({"id":id,"outcome":"rejected","code":reason}),
@@ -431,43 +449,35 @@ impl Host {
         let mut snapshot = scope
             .as_ref()
             .map(|_| observe::snapshot(&self.world, self.connection, actors));
-        let mut capabilities = Vec::new();
-        if !self.moving()
-            && self.pending.is_none()
-            && self.camping.is_none()
-            && self.camp_pair(now).is_ok()
+        if let Some(agent) = &mut snapshot
+            && let Some(report) = self.groups.report(&self.world, now)
         {
-            capabilities.push("camp");
+            agent["group_operation"] = report;
         }
-        if scope.is_some()
+        let idle = scope.is_some()
+            && !closed
+            && now < self.until
             && !self.moving()
             && self.pending.is_none()
-            && self.camping.is_none()
-            && self.world.can(eq_client_core::Capability::Talking)
-        {
-            capabilities.push("say");
-        }
-        if ready {
-            capabilities.extend(["move", "face"]);
-        }
-        if !self.moving() && self.offers_target() {
-            capabilities.push("target");
-        }
+            && self.camping.is_none();
+        let capabilities = play::WINDOWLESS
+            .iter()
+            .copied()
+            .filter(|name| {
+                idle && play::offered(&self.world, name)
+                    && match *name {
+                        "camp" => self.camp_pair(now).is_ok(),
+                        "target" => !actors.is_empty(),
+                        "move" | "face" => ready,
+                        "group_invite" | "group_accept" => !self.groups.pending(&self.world),
+                        _ => true,
+                    }
+            })
+            .collect::<Vec<_>>();
         if let Some(agent) = &mut snapshot {
-            agent["combat"] = self.attack_status(&mut capabilities);
+            agent["combat"] = self.attack_status(idle && play::can_attack(&self.world));
         }
-        let camp = self.completion.map(|done| {
-            let evidence = match done.outcome {
-                CampOutcome::LogoutReply => "logout_reply",
-                CampOutcome::LocalDeadline => "local_deadline_without_reply",
-                CampOutcome::ServerClosedWithoutReply => "server_closed_without_reply",
-            };
-            let destination = match done.destination {
-                CampTo::CharacterSelect => "character_select",
-                CampTo::Desktop => "desktop",
-            };
-            json!({"admission_id":done.admission_id, "destination":destination, "evidence":evidence})
-        });
+        let camp = self.completion.map(eq_client_script::control::play::camp);
         json!({
             "version":protocol::VERSION, "instance":self.instance, "revision":self.revision,
             "client_state":if closed {"closed"} else {"open"},
@@ -475,9 +485,9 @@ impl Host {
             "last_processed_id":self.processed,"last_request":self.receipt,"run":self.run,
             "admission_id":scope.as_ref().map(|s|s.admission_id),
             "world":scope.as_ref().map(scope_json),"agent":snapshot,
-            "session":{"version":1, "host":"headless", "phase":self.phase,
+            "session":{"version":1, "host":"headless","supported":play::WINDOWLESS,"target_method":"nearest_name", "phase":self.phase,
                 "connection_revision":self.connection, "selection":null, "camp":camp,
-                "movement":self.movement_status(ready), "zone":self.zone.status(&self.world), "capabilities":capabilities},
+                "movement":self.movement_status(idle && ready), "zone":self.zone.status(&self.world), "capabilities":capabilities},
         })
         .to_string()
         .into_bytes()
@@ -489,6 +499,7 @@ impl Host {
         let movement = self.movement_permit();
         let status = self.status(false, now, movement.is_some(), &mut actors);
         let target = observe::target(&self.world);
+        let party = party::Observed::capture(&self.world);
         let request = writer
             .exchange(&status)
             .map_err(|_| "control exchange failed")?;
@@ -508,6 +519,7 @@ impl Host {
                 at: now,
                 actors,
                 movement,
+                party,
                 target,
             });
         }

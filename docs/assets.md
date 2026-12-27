@@ -99,6 +99,7 @@ cargo run -p eq-client --release --locked -- --eq-dir "/path/to/EverQuest" --off
 | `--demo-player` | Only a synthetic player, so the compass, name and player windows show |
 | `--demo-sky SKY,TIME_TYPE,RED,GREEN,BLUE,NEAR,FAR[,MIN_CLIP,MAX_CLIP]` | Light the `--demo-player` zone by the sky and fog its server would send. `MIN_CLIP` and `MAX_CLIP` are the zone's clip distances; the fog ends between them, by the Far Clip Plane setting |
 | `--demo-entities` | Synthetic moving player/creature examples |
+| `--bench-crowd N` | With `--bench PATH`, wait for N nearby actors (4–500), including the three moving examples. The rest stand in rings around the viewer. |
 | `--demo-inventory` | A level 12 Warrior with synthetic attributes, health, coins, equipment and bags, and cursor interactions |
 | `--demo-bank` | Personal storage; requires `--demo-inventory` |
 | `--demo-spellbook` | Synthetic spellbook with installed names/icons |
@@ -124,6 +125,20 @@ Demo flags conflict with `--online`; demos and `--inspect-only` select offline
 behavior. A screenshot or CLI script without a login step also starts offline
 unless `--online` is explicit. In-game workbench scripts instead run in the
 existing session. Use explicit `--offline` for clarity when exploring assets.
+
+To compare crowded runs, use the same installation, resolution and camera start.
+
+```text
+eq-client --offline --zone ecommons --start-x -1485 --start-y 9 --start-z -51 --start-heading 128 --window-size 1920x1080 --max-fps 0 --no-navmesh --bench crowd.json --bench-crowd 120
+```
+
+Warm-up begins once all requested nearby actors have settled. Allow time
+for the renderer to add them. If the scene is still incomplete after 180
+seconds, a model is missing or the crowd stops being complete, the run fails.
+The JSON includes the final nearby count (`nearby`), time from entering main
+to the end of the first app update (`first_update_ms`, including zone reads,
+before presentation), and time on the app clock until warm-up begins
+(`population_ms`). The latter includes deliberate pacing as actors appear.
 
 `--start-x` and `--start-y` must be paired; optional `--start-z` selects the floor
 below that EQ location rather than the highest surface. These are offline initial

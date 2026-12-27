@@ -24,6 +24,7 @@ serde_json.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+eq-client-script = { workspace = true, features = ["testing"] }
 eq-client-assets = { workspace = true, features = ["testing"] }
 eq-client-movement = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
