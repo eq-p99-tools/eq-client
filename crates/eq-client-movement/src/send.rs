@@ -83,6 +83,20 @@ struct Sent {
     created: Instant,
 }
 
+// Use the final mode: a failed diagonal trial falls back to a single axis.
+fn record(reads: &InputReads, writes: &mut InputWrites, found: &Found, step: &Step) {
+    writes.sent_facing = Some(step.facing);
+    let mut input = found.led.intent;
+    if !matches!(step.mode, MovementMode::GroundedDiagonal(_)) {
+        input.diagonal = None;
+    }
+    writes.applied.record(
+        input,
+        writes.controls.steering,
+        found.before.settled.scripted(&reads.keys),
+    );
+}
+
 /// Builds the sample and sends it, then keeps what a sent sample leaves
 /// behind, in the order the system always had it. A refused send ends the
 /// frame with `Controls::sample.held` saying so. It takes the swim
@@ -143,6 +157,7 @@ pub(crate) fn send(
     else {
         return;
     };
+    record(reads, writes, &found, &step);
     let InputWrites { controls, .. } = writes;
     let Placed { accepted, .. } = *found.before.placed;
     let Aim { span, .. } = *found.before.aimed;
