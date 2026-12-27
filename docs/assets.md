@@ -12,6 +12,10 @@ Every archive is found by its role (a zone, its objects, character and
 equipment archives) in `eq-client-assets/src/archives.rs`; only S3D archives
 are read so far.
 
+When a WLD texture uses DXT1, DXT3 or DXT5 and both dimensions are multiples
+of four, the client flips the compressed blocks in place. This keeps the same
+texture orientation without allocating a temporary buffer for each block.
+
 For the playable Froglok models (`FRM` and `FRF`), the client also looks in
 `globalpcfroglok_chr.s3d` after the zone and standard global archives. This
 applies to NPCs using those models even with Luclin player models off.
@@ -30,6 +34,11 @@ not at once. Turning the option on sends both, the second naming the helm that
 was worn all along. On other servers every helm shows (checklist 6.513).
 One-shot animations use the received playback rate when it is positive and
 finite, with the authored rate as the fallback.
+
+When building mipmaps, the client appends smaller levels to the original
+pixel or compressed block buffer. For BC textures it keeps the file's base
+blocks and encodes each smaller level as it goes. The triangle filter,
+block encoder and on-disk texture cache format are unchanged.
 
 Placed WLD objects also animate complete texture sequences with authored timing.
 Placements sharing a model material use one timer, including reflected copies

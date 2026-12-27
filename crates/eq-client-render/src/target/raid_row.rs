@@ -1,5 +1,5 @@
 //! Deliberate Raid member input staged for the ordinary target owner.
-use super::{OnlineState, TargetByName, named, targetable};
+use super::{OnlineState, TargetByName, named};
 use bevy::{ecs::system::SystemParam, prelude::*};
 use eq_client_core::world::ClientWorld;
 
@@ -83,8 +83,7 @@ fn member(world: &ClientWorld, name: &str) -> bool {
 }
 
 fn actor(online: &OnlineState, name: &str, rule: TargetByName) -> Option<Actor> {
-    let ids = targetable(online.world().spawns().keys().copied(), online);
-    let id = named(rule, &ids, online, name)?;
+    let id = named(rule, online, name)?;
     let world = online.world();
     if world.is_player(id) {
         // Admission identifies the player even without an extra spawn record.
