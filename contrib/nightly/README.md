@@ -31,8 +31,11 @@ Each run:
 - with `smoke_login.enabled`, logs in to a local EQEmu test server with the
   release client: in the background, with its own settings folder holding one
   login server, straight to `server` and `character`. Once in the world, a
-  `--script-control` script camps out and closes the client. The report gives
-  the zone and the seconds to reach it. A login that never reaches the world is
+  `--script-control` script requests camp, waits for character selection, then closes
+  the client. The check matches the launch, start receipt and script run, and
+  requires a logout reply for the original admission and a clean shutdown.
+  A local deadline or a server close without a reply leaves logout unconfirmed.
+  The report gives the zone and the seconds to reach it. A login that never reaches the world is
   tried once more after `retry_after_seconds` (120), since a character left
   linkdead by a run that was cut short can refuse it for a while. It refuses any login server not on a
   loopback, private or Tailscale (100.64.0.0/10) address. The account file is a
@@ -116,3 +119,5 @@ counts as broken setup: ask for it with `-Script`.
 `test-perf.ps1` checks the judgement of both on made-up figures, in a temporary folder.
 It runs on any system with PowerShell 7, or with Windows PowerShell; away from Windows
 it leaves out the script reproducers.
+
+`test-smoke.ps1` checks smoke reporting with synthetic control snapshots. It never starts a client.
