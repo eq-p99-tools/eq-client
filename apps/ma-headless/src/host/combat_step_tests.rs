@@ -427,3 +427,98 @@ fn one_policy_beat_can_attack_and_move_only_with_a_current_speed_grant() {
         }
     }
 }
+
+/// Drain the worker's actual proposals before polling the policy. A sent
+/// step updates the character between the frame's ground sample and reply.
+fn acknowledge_steps(rig: &mut Rig, frame: Instant) -> bool {
+    let before = rig.host.world.player().unwrap().position.y;
+    while let Ok(command) = rig.sent.try_recv() {
+        let ClientCommand::Step(step) = command else {
+            continue;
+        };
+        let (StepCommand::Ground { request, .. } | StepCommand::Move(request)) = step.command
+        else {
+            panic!("expected a ground step");
+        };
+        assert_eq!(step.stamp.session_id, 7);
+        assert_eq!(step.stamp.created, frame);
+        rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+            created: step.stamp.created,
+            position: request.position,
+            refused: None,
+        })));
+    }
+    rig.host.world.player().unwrap().position.y > before
+}
+
+#[test]
+fn moving_ipc_replies_survive_earlier_step_acknowledgements() {
+    let mut rig = Rig::new(
+        16,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed(&mut rig, true);
+
+    let mut resets = Vec::new();
+    let mut moving = 0;
+    let mut accepted = 0;
+    let mut gaps = 0;
+    let mut fallbacks = 0;
+    let start = rig.now;
+    for index in 0..40 {
+        let frame = start + Duration::from_millis(50 * (index + 1));
+        rig.now = frame;
+        rig.host.motion.test_clock(frame);
+        rig.host.prepare(Some(&mut cache), frame, &mut rig.output);
+        let row = (index % 2 == 0).then(|| {
+            rig.host
+                .decide(frame, None, &mut rig.output)
+                .expect("one IPC request every other frame")
+        });
+        rig.host.advance(frame);
+
+        rig.now = frame + Duration::from_millis(5);
+        let changed = acknowledge_steps(&mut rig, frame);
+        let Some(row) = row else { continue };
+        moving += usize::from(changed);
+        if row.episode_reset {
+            resets.push(index);
+        }
+        fallbacks += usize::from(row.prev_tick_fallback);
+        let reply = AgentActionReply {
+            agent_id: row.agent_id,
+            session_id: row.session_id,
+            control_epoch: row.control_epoch,
+            tick_id: row.tick_id,
+            policy_version: 1,
+            intent: AgentIntent {
+                locomotion: LocomotionIntent::Steer {
+                    forward: 1.,
+                    strafe: 0.,
+                    turn: 0.,
+                },
+                ..AgentIntent::default()
+            },
+        };
+        rig.now += Duration::from_millis(5);
+        assert!(
+            rig.host
+                .decide(rig.now, Some(reply), &mut rig.output)
+                .is_none()
+        );
+        gaps += usize::from(rig.host.gap.is_some());
+        if changed {
+            assert!(rig.host.motion.velocity()[1] > 0.);
+        }
+        // Only accepting this reply can renew the lease from this instant.
+        let wake = rig.host.motion_wake(rig.now, None);
+        accepted += usize::from(wake == Some(rig.now + Duration::from_millis(280)));
+    }
+    assert_eq!((accepted, gaps, fallbacks), (20, 0, 0));
+    assert_eq!(resets, [0]);
+    assert!(moving >= 10, "only {moving} requests saw forward progress");
+}

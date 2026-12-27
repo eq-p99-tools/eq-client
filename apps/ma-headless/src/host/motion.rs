@@ -136,17 +136,25 @@ impl Motion {
     }
 
     pub(super) fn tick(
-        &self,
+        &mut self,
         world: &ClientWorld,
         now: Instant,
         elapsed: Duration,
     ) -> Option<ObservationInput> {
         let at = world.player()?.position;
-        let floor = self.ground.as_ref()?;
         let origin = Vec3::from_array(eq_client_core::render_position(at));
-        if !world.in_world() || origin != floor.drawn.translation {
+        if !world.in_world() || !origin.is_finite() {
             return None;
         }
+        // The worker may have accepted a step since prepare(), including
+        // while polling an IPC reply. Recheck velocity for stationary-only
+        // actions without advancing the simulation's measurement baseline.
+        let floor = self.ground.as_ref()?;
+        if origin != floor.drawn.translation {
+            self.measured = self.history.clone().sample(world, self.start?, now);
+            self.ground = self.zone.resample(floor, world, now);
+        }
+        let floor = self.ground.as_ref()?;
         let recent = self.controls.sample.recent.last_second(now);
         let sight = target_sight(world, &floor.collision, now);
         Some(ObservationInput {

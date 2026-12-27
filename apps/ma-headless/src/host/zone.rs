@@ -68,7 +68,31 @@ impl Zone {
         world: &ClientWorld,
         now: Instant,
     ) -> Option<Ground> {
-        let assets = cache.get(world)?;
+        self.at_player(cache.get(world)?, world, now)
+    }
+
+    /// An accepted step can cross a region boundary between simulation
+    /// frames. Reuse only the immutable assets for this admission and scale.
+    pub(super) fn resample(
+        &mut self,
+        previous: &Ground,
+        world: &ClientWorld,
+        now: Instant,
+    ) -> Option<Ground> {
+        if !self.matches(world)
+            || (world.classic_model_scale_flag()? != 0) != previous.scale.classic_reduced
+        {
+            return None;
+        }
+        self.at_player(previous.assets.clone(), world, now)
+    }
+
+    fn at_player(
+        &mut self,
+        assets: Arc<ZoneAssets>,
+        world: &ClientWorld,
+        now: Instant,
+    ) -> Option<Ground> {
         let client = assets.client;
         let session = world.session_id()?;
         let player = world.player()?;

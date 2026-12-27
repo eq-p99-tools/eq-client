@@ -41,8 +41,10 @@ ma-headless --eq-dir <installation> --sessions 2 --policy heuristic --goal idle 
 
 A named assist or follow goal waits for one matching live member of the
 existing in-zone group. A changed spawn requires a new roster binding.
-Camp and movement coordinates expire when the zone changes. The host
-does not create a group. Check `--help` for roles, camp filters and rest
+Camp and movement coordinates expire when the zone changes. EQEmu clears
+group membership at login from character select. This version does not
+form groups. Run multiple solo goals until the group setup follow-up lands.
+Check `--help` for roles, camp filters and rest
 thresholds. Camp filters require a hold-camp goal in every affected slot.
 Missing geometry or incomplete observations pause decisions for that slot.
 

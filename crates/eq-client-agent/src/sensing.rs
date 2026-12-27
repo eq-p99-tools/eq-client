@@ -6,7 +6,7 @@ use glam::Vec3;
 use std::time::Instant;
 
 /// Last accepted position in this admission. Never infer velocity across relocations.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PositionHistory(Option<Position>);
 
 impl PositionHistory {
