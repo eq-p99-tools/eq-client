@@ -2,6 +2,7 @@
 use eq_client_core::{
     SpawnKind, WorldPosition, entities, inventory::InventorySlot, world::ClientWorld,
 };
+use eq_client_script::control::party;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -75,6 +76,7 @@ pub(crate) fn snapshot(
         "inventory":eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
         "player_input_revision":0,"player_active":false,
         "player":{"position":position(from),"heading":from.heading,"hp_percent":world.observed_player_health()},
+        "group":party::roster(world), "group_invitation":party::invitation(world),
         "target":target, "nearby":nearby})
 }
 

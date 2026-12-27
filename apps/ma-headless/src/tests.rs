@@ -1,5 +1,6 @@
 mod attack;
 mod motion;
+mod party;
 mod target;
 use super::{Host, config::Args};
 use clap::Parser;

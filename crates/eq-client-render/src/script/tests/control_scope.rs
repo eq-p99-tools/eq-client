@@ -904,7 +904,7 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
         stamp::Admitted,
         targets::{TargetAnswer, TargetState},
     };
-    for change in ["none", "offer", "replacement", "npc"] {
+    for change in ["none", "offer", "replacement", "npc", "later"] {
         let mut app = admitted();
         let (queue, received) = std::sync::mpsc::sync_channel(4);
         app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
@@ -916,6 +916,10 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
         }
         let mut online = app.world_mut().resource_mut::<OnlineState>();
         session::spawn_entry(&mut online, 42, actor.clone());
+        if change == "later" {
+            observe_agent(&mut app);
+        }
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
         session::news(
             &mut online,
             [WorldEvent::TargetAnswer(Admitted {
@@ -931,7 +935,9 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
             })],
         );
         let revision = online.world().spawn(42).unwrap().revision;
-        observe_agent(&mut app);
+        if change != "later" {
+            observe_agent(&mut app);
+        }
         let mut online = app.world_mut().resource_mut::<OnlineState>();
         match change {
             "offer" => session::news(

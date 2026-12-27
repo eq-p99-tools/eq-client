@@ -33,7 +33,7 @@ fn ready() -> Rig {
     rig
 }
 
-fn empty_cursor(rig: &mut Rig) {
+pub(super) fn empty_cursor(rig: &mut Rig) {
     game(
         rig,
         WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![])),
@@ -49,7 +49,7 @@ fn empty_cursor(rig: &mut Rig) {
     );
 }
 
-fn ask(start: &Value, id: u64) -> Value {
+pub(super) fn ask(start: &Value, id: u64) -> Value {
     let actor = &start["agent"]["nearby"][0];
     assert_eq!(actor["spawn_id"], 5);
     assert!(actor["revision"].as_u64().unwrap() > 0);

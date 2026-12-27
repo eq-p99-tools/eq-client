@@ -13,6 +13,7 @@ use eq_client_script::{
     ExpectedWorld,
     control::{
         files::Writer,
+        party,
         protocol::{self, Combat, Envelope, Operation},
     },
 };
@@ -32,6 +33,7 @@ struct Published {
     at: Instant,
     actors: Vec<(u16, u64)>,
     movement: Option<motion::Permit>,
+    party: party::Observed,
     target: Option<(u16, u64)>,
 }
 
@@ -254,6 +256,15 @@ impl Host {
         .map_err(|_| "command_unavailable")
     }
 
+    fn enqueue(&self, command: ClientCommand) -> Outcome {
+        self.check(&command)?;
+        self.commands
+            .try_send(command)
+            .map_err(|_| "command_unavailable")?;
+        self.wake.wake();
+        Ok(())
+    }
+
     fn camp_pair(&self, now: Instant) -> Result<[ClientCommand; 2], &'static str> {
         let admission = self.scope().ok_or("character_unavailable")?.admission_id;
         let spawn_id = self.world.player().ok_or("character_unavailable")?.spawn_id;
@@ -327,36 +338,26 @@ impl Host {
         if action.is_camp() {
             return self.camp(now);
         }
+        let stamp = Stamp {
+            session_id: scope.admission_id,
+            created: now,
+        };
         if let Some(Combat::Attack(enabled)) = action.combat() {
-            return self.attack(
-                enabled,
-                entry.target,
-                action.required_target(),
-                Stamp {
-                    session_id: scope.admission_id,
-                    created: now,
-                },
-            );
+            return self.attack(enabled, entry.target, action.required_target(), stamp);
+        }
+        if let Some(request) = action.group_request() {
+            let command = request.command(&self.world, entry.party)?;
+            return self.enqueue(ClientCommand::Group(stamp.on(command)));
         }
         if let Some(text) = action.speech() {
             use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
             if !self.world.can(eq_client_core::Capability::Talking) {
                 return Err("command_unavailable");
             }
-            let stamp = Stamp {
-                session_id: scope.admission_id,
-                created: now,
-            };
-            let command = ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
+            return self.enqueue(ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
                 message: OutboundChat::Say(text.to_owned()),
                 tongue: Tongue::COMMON,
-            }));
-            self.check(&command)?;
-            self.commands
-                .try_send(command)
-                .map_err(|_| "command_unavailable")?;
-            self.wake.wake();
-            return Ok(());
+            })));
         }
         if let Ok(steps) = action.program().into_steps()
             && let [step] = steps.as_slice()
@@ -374,14 +375,7 @@ impl Host {
             }
         }
         let actors = entry.actors.clone();
-        self.select(
-            action,
-            &actors,
-            Stamp {
-                session_id: scope.admission_id,
-                created: now,
-            },
-        )
+        self.select(action, &actors, stamp)
     }
 
     fn handle(&mut self, request: &Envelope, now: Instant) {
@@ -407,6 +401,7 @@ impl Host {
                 });
                 if let Operation::Act(action) = &request.operation
                     && (action.speech().is_some()
+                        || action.group_request().is_some()
                         || matches!(action.combat(), Some(Combat::Attack(_))))
                 {
                     // Only the local queue is proven here. No server echo is implied.
@@ -439,13 +434,13 @@ impl Host {
         {
             capabilities.push("camp");
         }
-        if scope.is_some()
-            && !self.moving()
-            && self.pending.is_none()
-            && self.camping.is_none()
-            && self.world.can(eq_client_core::Capability::Talking)
-        {
-            capabilities.push("say");
+        if scope.is_some() && !self.moving() && self.pending.is_none() && self.camping.is_none() {
+            if self.world.can(eq_client_core::Capability::Talking) {
+                capabilities.push("say");
+            }
+            if now < self.until && self.world.can(eq_client_core::Capability::Grouping) {
+                capabilities.extend(["group_invite", "group_accept"]);
+            }
         }
         if ready {
             capabilities.extend(["move", "face"]);
@@ -489,6 +484,7 @@ impl Host {
         let movement = self.movement_permit();
         let status = self.status(false, now, movement.is_some(), &mut actors);
         let target = observe::target(&self.world);
+        let party = party::Observed::capture(&self.world);
         let request = writer
             .exchange(&status)
             .map_err(|_| "control exchange failed")?;
@@ -508,6 +504,7 @@ impl Host {
                 at: now,
                 actors,
                 movement,
+                party,
                 target,
             });
         }
