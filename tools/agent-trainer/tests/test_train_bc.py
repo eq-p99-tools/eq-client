@@ -5,10 +5,12 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
+import pytest
 import torch
 
 from eq_agent_trainer.constants import OBS_SCHEMA_VERSION
 from eq_agent_trainer.contract import (
+    AgentEvent,
     AgentIntent,
     CombatIntent,
     LocomotionIntent,
@@ -18,7 +20,12 @@ from eq_agent_trainer.contract import (
     TrajectorySource,
 )
 from eq_agent_trainer.dataset import write_eqtraj
-from eq_agent_trainer.model import TacticalPolicyNet, unpack_policy_checkpoint
+from eq_agent_trainer.featurizer import FeaturizerConfig
+from eq_agent_trainer.model import (
+    TacticalPolicyNet,
+    unpack_policy_checkpoint,
+    unpack_policy_checkpoint_metadata,
+)
 from eq_agent_trainer.train_bc import (
     BCEvalMetrics,
     BCTrainConfig,
@@ -275,3 +282,104 @@ def test_end_to_end_bc_and_dagger_training_with_episode_split_and_safe_checkpoin
     raw_ckpt2 = torch.load(res2.best_checkpoint, map_location="cpu", weights_only=True)
     _, ver2 = unpack_policy_checkpoint(raw_ckpt2)
     assert ver2 == 2
+
+
+def test_self_died_frame_has_zero_bc_loss_weight() -> None:
+    """A closing `SelfDied` frame with default intent receives weight 0.0 even if Human/Takeover."""
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    frames = _make_episode_frames(1, 6, model_prefix=0)
+    died_human = dataclasses.replace(
+        frames[-1],
+        source=TrajectorySource(kind="Human"),
+        obs=dataclasses.replace(frames[-1].obs, events=(AgentEvent(kind="SelfDied"),)),
+    )
+    died_takeover = dataclasses.replace(died_human, source=TrajectorySource(kind="HumanTakeover"))
+    assert source_loss_weight(died_human, cfg) == 0.0
+    assert source_loss_weight(died_takeover, cfg) == 0.0
+
+    # An episode whose supervised suffix is ONLY SelfDied frames produces zero gradient/loss
+    all_died = [
+        dataclasses.replace(
+            f,
+            source=TrajectorySource(kind="HumanTakeover"),
+            obs=dataclasses.replace(f.obs, events=(AgentEvent(kind="SelfDied"),)),
+        )
+        for f in frames
+    ]
+    ep = prepare_episode((0, 99, 1), all_died, cfg)
+    assert float(ep.sample_weight.sum()) == 0.0
+    assert build_window_index([ep], burn_in=2, train_len=4, stride=2) == []
+
+
+def test_dagger_inherits_checkpoint_featurizer_config_and_increments_policy_version(
+    tmp_path: Path,
+) -> None:
+    """DAgger inherits custom `FeaturizerConfig` from `--init-checkpoint` and bumps version + 1."""
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    all_frames: list[TrajectoryFrame] = []
+    for ep_id in range(1, 5):
+        all_frames.extend(_make_episode_frames(ep_id, 16, model_prefix=2))
+    traj_path = tmp_path / "dagger_data.eqtraj"
+    write_eqtraj(traj_path, header, all_frames)
+
+    custom_fcfg = FeaturizerConfig(dist_scale=123.0, vel_scale=9.5, dmg_log_scale=3.0)
+    stage1_cfg = BCTrainConfig(
+        burn_in=2,
+        train_len=4,
+        window_stride=4,
+        batch_size=4,
+        epochs=1,
+        val_fraction=0.25,
+        device="cpu",
+        policy_version=4,
+        enable_tensorboard=False,
+    )
+    res1 = train_bc(
+        [traj_path],
+        tmp_path / "stage1",
+        stage1_cfg,
+        featurizer_config=custom_fcfg,
+    )
+    raw1 = torch.load(res1.best_checkpoint, map_location="cpu", weights_only=True)
+    _, ver1, fcfg1 = unpack_policy_checkpoint_metadata(raw1)
+    assert ver1 == 4
+    assert fcfg1 == custom_fcfg
+
+    # Warm-start Stage 2 DAgger without passing featurizer_config or policy_version
+    dagger_cfg = BCTrainConfig(
+        burn_in=2,
+        train_len=4,
+        window_stride=4,
+        batch_size=4,
+        epochs=1,
+        val_fraction=0.25,
+        device="cpu",
+        enable_tensorboard=False,
+    )
+    res2 = train_bc(
+        [traj_path],
+        tmp_path / "stage2",
+        dagger_cfg,
+        init_checkpoint=res1.best_checkpoint,
+    )
+    raw2 = torch.load(res2.best_checkpoint, map_location="cpu", weights_only=True)
+    _, ver2, fcfg2 = unpack_policy_checkpoint_metadata(raw2)
+    assert ver2 == 5
+    assert fcfg2 == custom_fcfg
+    assert FeaturizerConfig.load_json(tmp_path / "stage2" / "featurizer_config.json") == custom_fcfg
+
+    # Explicitly passing a conflicting FeaturizerConfig with init_checkpoint is refused
+    with pytest.raises(ValueError, match="featurizer_config"):
+        train_bc(
+            [traj_path],
+            tmp_path / "stage2_bad",
+            dagger_cfg,
+            featurizer_config=FeaturizerConfig(dist_scale=50.0),
+            init_checkpoint=res1.best_checkpoint,
+        )

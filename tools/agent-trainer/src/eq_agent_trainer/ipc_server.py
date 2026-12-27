@@ -116,6 +116,7 @@ class StepInferenceRecord:
     recurrent_reset: bool
     prev_tick_fallback: bool
     policy_version: int
+    obs: AgentObservation
     featurized: FeaturizedObservation
     h_in: Tensor
     locomotion_mode: int
@@ -146,6 +147,7 @@ class TerminalStepRecord:
 
 StepCallback = Callable[[list[StepInferenceRecord]], None]
 TerminalCallback = Callable[[list[TerminalStepRecord]], None]
+DisconnectCallback = Callable[[int], None]
 
 
 def _sample_categorical(
@@ -211,6 +213,7 @@ class PolicyServerEngine:
         seed: int | None = None,
         step_callback: StepCallback | None = None,
         terminal_callback: TerminalCallback | None = None,
+        disconnect_callback: DisconnectCallback | None = None,
     ) -> None:
         if rollout_horizon <= 0:
             raise ValueError(f"rollout_horizon must be positive, got {rollout_horizon}")
@@ -224,6 +227,7 @@ class PolicyServerEngine:
         self.featurizer_config = featurizer_config
         self.step_callback = step_callback
         self.terminal_callback = terminal_callback
+        self.disconnect_callback = disconnect_callback
 
         # Deep-copy any caller-provided model so BF16 conversion never mutates a shared learner.
         base_model = copy.deepcopy(model) if model is not None else TacticalPolicyNet()
@@ -279,6 +283,8 @@ class PolicyServerEngine:
         to_remove = [key for key in self._agents if key[0] == conn_id]
         for key in to_remove:
             del self._agents[key]
+        if self.disconnect_callback is not None:
+            self.disconnect_callback(conn_id)
 
     def stage_weights(
         self,
@@ -613,6 +619,7 @@ class PolicyServerEngine:
                         recurrent_reset=step.recurrent_reset,
                         prev_tick_fallback=step.prev_tick_fallback,
                         policy_version=active_ver,
+                        obs=step.obs,
                         featurized=feat,
                         h_in=h_in[:, i : i + 1, :].detach().cpu(),
                         locomotion_mode=loco_list[i],

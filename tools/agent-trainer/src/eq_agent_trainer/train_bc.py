@@ -63,9 +63,10 @@ from eq_agent_trainer.model import (
     ModelConfig,
     PolicyOutputs,
     TacticalPolicyNet,
-    load_policy_weights,
     masked_logits,
     save_policy_weights,
+    unpack_policy_checkpoint_metadata,
+    validate_policy_state_dict,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -105,7 +106,7 @@ class BCTrainConfig:
     non_noop_weight: float = 4.0
     huber_delta: float = 0.25
 
-    policy_version: int = 1
+    policy_version: int | None = None
     enable_tensorboard: bool = True
 
     def to_dict(self) -> dict[str, Any]:
@@ -202,8 +203,10 @@ class BCEvalMetrics:
 
 
 def source_loss_weight(frame: TrajectoryFrame, cfg: BCTrainConfig) -> float:
-    """Return the BC/DAgger loss weight for `frame` (`0.0` for `Model` and `fallback_tick`)."""
+    """Return BC/DAgger loss weight (`0.0` for `Model`, `fallback_tick`, and `SelfDied`)."""
     if frame.fallback_tick:
+        return 0.0
+    if any(ev.kind == "SelfDied" for ev in frame.obs.events):
         return 0.0
     kind = frame.source.kind
     if kind == "Model":
@@ -821,7 +824,7 @@ def train_bc(
     cfg: BCTrainConfig | None = None,
     *,
     model_config: ModelConfig | None = None,
-    featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
+    featurizer_config: FeaturizerConfig | None = None,
     init_checkpoint: Path | str | None = None,
 ) -> BCTrainResult:
     """Run Stage 1 BC or Stage 2 DAgger training and save artifacts to `run_dir`."""
@@ -837,7 +840,30 @@ def train_bc(
         LOGGER.warning("Requested CUDA for BC training but CUDA is unavailable; using CPU.")
     device = torch.device("cuda", 0) if use_cuda else torch.device("cpu")
 
-    prepared = load_episodes_from_paths(dataset_paths, cfg, featurizer_config=featurizer_config)
+    init_sd: dict[str, Tensor] | None = None
+    init_ver: int | None = None
+    init_fcfg: FeaturizerConfig | None = None
+    if init_checkpoint is not None:
+        raw = torch.load(Path(init_checkpoint), map_location="cpu", weights_only=True)
+        init_sd, init_ver, init_fcfg = unpack_policy_checkpoint_metadata(raw)
+        if (
+            featurizer_config is not None
+            and init_fcfg is not None
+            and featurizer_config != init_fcfg
+        ):
+            raise ValueError(
+                "Requested featurizer_config does not match init_checkpoint featurizer_config"
+            )
+
+    resolved_fcfg = featurizer_config or init_fcfg or DEFAULT_FEATURIZER_CONFIG
+    if cfg.policy_version is not None:
+        resolved_policy_version = int(cfg.policy_version)
+    elif init_checkpoint is not None:
+        resolved_policy_version = (init_ver if init_ver is not None else 1) + 1
+    else:
+        resolved_policy_version = 1
+
+    prepared = load_episodes_from_paths(dataset_paths, cfg, featurizer_config=resolved_fcfg)
     if not prepared:
         raise ValueError("No episodes loaded from dataset_paths")
 
@@ -859,20 +885,28 @@ def train_bc(
         raise ValueError("No supervised training windows found (all frames were Model or fallback)")
 
     model = TacticalPolicyNet(model_cfg).to(device)
-    if init_checkpoint is not None:
-        load_policy_weights(model, init_checkpoint, map_location=device)
-        LOGGER.info("Warm-started BC/DAgger from %s", init_checkpoint)
+    if init_sd is not None:
+        validated = validate_policy_state_dict(model, init_sd)
+        model.load_state_dict({k: v.to(device) for k, v in validated.items()})
+        LOGGER.info(
+            "Warm-started BC/DAgger from %s (init_version=%s -> saving version=%d)",
+            init_checkpoint,
+            init_ver,
+            resolved_policy_version,
+        )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
 
     out_dir = Path(run_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    featurizer_config.save_json(out_dir / "featurizer_config.json")
+    resolved_fcfg.save_json(out_dir / "featurizer_config.json")
+    train_cfg_dict = cfg.to_dict()
+    train_cfg_dict["policy_version"] = resolved_policy_version
     (out_dir / "config.json").write_text(
         json.dumps(
             {
                 "model": model_cfg.to_dict(),
-                "train": cfg.to_dict(),
+                "train": train_cfg_dict,
                 "dataset_manifest": [str(Path(p).name) for p in dataset_paths],
                 "train_episodes": len(train_eps),
                 "val_episodes": len(val_eps),
@@ -929,8 +963,8 @@ def train_bc(
                 save_policy_weights(
                     model,
                     best_checkpoint,
-                    policy_version=cfg.policy_version,
-                    featurizer_config=featurizer_config,
+                    policy_version=resolved_policy_version,
+                    featurizer_config=resolved_fcfg,
                 )
 
             if writer is not None:
@@ -981,7 +1015,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
-    parser.add_argument("--policy-version", type=int, default=1)
+    parser.add_argument(
+        "--policy-version",
+        type=int,
+        default=None,
+        help="Explicit checkpoint policy_version (defaults to 1, or init version + 1 for DAgger).",
+    )
     parser.add_argument("--no-tensorboard", action="store_true")
     return parser
 
