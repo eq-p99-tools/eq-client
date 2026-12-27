@@ -21,25 +21,31 @@ pub(super) struct Plan {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Surface {
     picture: Area,
-    // While Windows establishes the restore bounds before maximizing,
-    // cover the whole work area, including the future title bar.
-    waiting: Option<Area>,
+    // Windows can still be drawing the title bar after reporting maximized.
+    // Keep it covered until the handoff or a real restore.
+    work: Option<Area>,
 }
 
 impl Surface {
     fn bounds(self) -> Area {
-        self.waiting.unwrap_or(self.picture)
+        self.work.unwrap_or(self.picture)
     }
 
-    fn track(self, picture: Area, maximized: bool) -> Self {
-        if self.waiting.is_some() && !maximized {
+    fn track(self, picture: Area, maximized: bool, placed: bool) -> Self {
+        if self.work.is_some() && !placed {
             return self;
         }
-        // Once maximized, every subsequent resize belongs to the player.
-        Self {
-            picture,
-            waiting: None,
-        }
+        // Never stretch a strip back to the old monitor if the player
+        // moved the window. Only the title inset can change in place.
+        let work = self.work.filter(|work| {
+            maximized
+                && work.origin.x == picture.origin.x
+                && work.size.x == picture.size.x
+                && work.origin.y <= picture.origin.y
+                && i64::from(work.origin.y) + i64::from(work.size.y)
+                    == i64::from(picture.origin.y) + i64::from(picture.size.y)
+        });
+        Self { picture, work }
     }
 
     fn top(self) -> i32 {
@@ -150,7 +156,7 @@ fn plan(
         outer: picture.origin - inset,
         surface: Surface {
             picture,
-            waiting: maximized.then_some(Area {
+            work: maximized.then_some(Area {
                 origin,
                 size: available,
             }),
@@ -291,12 +297,13 @@ pub(super) fn show(
             }
             // Check the state before reading the rectangle so an old
             // restore rectangle cannot be paired with a later maximize.
+            let placed = signal.placed.load(Ordering::Acquire);
             let maximized = front.IsZoomed();
             if let Ok(next) = current(&front)
                 && next.size.min_element() > 0
             {
-                let next = area.get().track(next, maximized);
-                if area.replace(next) != next {
+                let next = area.get().track(next, maximized, placed);
+                if area.replace(next).bounds() != next.bounds() {
                     place(tick.hwnd(), next.bounds())?;
                 }
             }
@@ -356,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn a_maximized_cover_keeps_the_title_strip_until_the_window_is_maximized() {
+    fn a_maximized_cover_keeps_the_title_strip_until_handoff() {
         for (start, inset) in [
             (IVec2::ZERO, IVec2::new(8, 31)),
             (IVec2::new(-2560, 42), IVec2::new(12, 47)),
@@ -379,9 +386,12 @@ mod tests {
             assert_eq!(initial.top(), title);
             assert_eq!(initial.picture.origin, start + IVec2::new(0, title));
             assert_eq!(initial.picture.size.y, work.size.y - title.cast_unsigned());
-            let settled = initial.track(initial.picture, true);
-            assert_eq!(settled.bounds(), initial.picture);
-            assert_eq!(settled.top(), 0);
+            let mut current = initial;
+            for placed in [false, true, true] {
+                current = current.track(initial.picture, true, placed);
+                assert_eq!(current.bounds(), work);
+                assert_eq!(current.top(), title);
+            }
         }
     }
 
@@ -404,7 +414,7 @@ mod tests {
         let initial = opening(true);
         let mut current = initial;
         for actual in [initial.picture, restored, restored] {
-            current = current.track(actual, false);
+            current = current.track(actual, false, false);
             assert_eq!(current, initial);
         }
         // The desktop can correct the inset. Once maximized, follow even
@@ -413,11 +423,41 @@ mod tests {
             origin: IVec2::new(0, 24),
             size: UVec2::new(2560, 1368),
         };
-        let settled = current.track(actual, true);
+        let settled = current.track(actual, true, true);
         assert_eq!(settled.picture, actual);
-        assert_eq!(settled.bounds(), actual);
-        assert_eq!(settled.track(restored, false), opening(false));
-        assert_eq!(opening(false).track(actual, false).bounds(), actual);
+        assert_eq!(settled.bounds(), initial.bounds());
+        assert_eq!(settled.top(), 24);
+        let other = Area {
+            origin: IVec2::new(-2560, 24),
+            ..actual
+        };
+        assert_eq!(settled.track(other, true, true).bounds(), other);
+        assert_eq!(settled.track(restored, false, true), opening(false));
+        assert_eq!(opening(false).track(actual, false, false).bounds(), actual);
+    }
+
+    #[test]
+    fn restore_before_the_first_maximized_timer_tick_follows_the_player() {
+        let initial = plan(
+            None,
+            UVec2::new(1280, 720),
+            true,
+            IVec2::ZERO,
+            IVec2::new(2560, 1392),
+            IVec2::new(8, 31),
+        )
+        .surface;
+        let restored = Area {
+            origin: IVec2::new(408, 231),
+            size: UVec2::new(1280, 720),
+        };
+        let before = initial.track(restored, false, false);
+        assert_eq!(before, initial);
+        // The game has maximized and the player has restored between ticks.
+        let after = before.track(restored, false, true);
+        assert_eq!(after.bounds(), restored);
+        assert_eq!(after.picture, restored);
+        assert_eq!(after.top(), 0);
     }
 
     #[test]
