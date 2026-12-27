@@ -55,7 +55,7 @@ pub(super) fn footer(row: &mut ChildSpawnerCommands) {
 pub(crate) fn update(
     shown: Res<Shown>,
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     clicks: Clicks<Meditate>,
     mut chat: ResMut<ChatState>,
     mut controls: Query<Paint, With<Meditate>>,
