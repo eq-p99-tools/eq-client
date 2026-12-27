@@ -5163,6 +5163,7 @@ mod meditation {
                 Some(Rect::new(62., 0., 124., 26.))
             );
         };
+        app.update(); // Paint the new state without delivering a worker answer.
         pressed(&app);
         hear(
             &mut app,
@@ -5187,6 +5188,7 @@ mod meditation {
         app.update();
         click(&mut app, toggle);
         assert!(expect(&sent, true) > stop);
+        app.update(); // Paint the new state without delivering a worker answer.
         pressed(&app);
     }
 
