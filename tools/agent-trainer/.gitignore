@@ -1,0 +1,22 @@
+# Virtual environments
+.venv/
+venv/
+
+# Training runs, trajectories, checkpoints, and exports
+runs/
+*.eqtraj
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.onnx.data
+
+# Python / tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/

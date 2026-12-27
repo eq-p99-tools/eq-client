@@ -22,7 +22,7 @@
 
 ### Target GPU Environment & Performance Reporting Rules
 - **Workstation target:** Windows 11 or Linux with a **32 GB Blackwell GPU (e.g., RTX 5090 / `sm_120`)** running alongside the local EverQuest installation, private EQEmu server, graphical `eq-client`, and multi-session `ma-headless`.
-- **Python & PyTorch:** Python 3.12 with **a current stable PyTorch built for CUDA 13 (e.g., PyTorch 2.16+)** pinned in the lock file.
+- **Python & PyTorch:** Python 3.12+ (pinned to Python 3.13 in `tools/agent-trainer/.python-version` / `uv.lock`) with **current stable PyTorch built for CUDA 13 (PyTorch 2.16+ / `cu132`)** pinned in the lock file.
 - **Core dependencies:** `torch`, `msgpack`, `numpy`, `zstandard`, `onnx`, `onnxruntime` (or `onnxruntime-gpu`), `tensorboard`, `pytest`.
 - **Precision:** `bfloat16` autocast for training and batched GPU serving; `float32` ONNX export for portable deployment.
 - **Latency targets (treated as targets until measured on the workstation):**
@@ -259,7 +259,7 @@ tools/agent-trainer/runs/<run_name>/
 
 Build `tools/agent-trainer/` in this order so work proceeds in parallel with `#1718` via shared golden fixtures:
 
-1. **Environment & lock file:** Create `tools/agent-trainer/pyproject.toml`, a pinned lock file for Python 3.12 + **current stable PyTorch with CUDA 13 (e.g., 2.16+)**, `.gitignore` for `runs/`, `*.eqtraj`, `*.pt`, and `*.onnx`, and a GPU smoke test verifying Blackwell (`sm_120`) BF16 execution.
+1. **Environment & lock file:** Create `tools/agent-trainer/pyproject.toml`, a pinned lock file for Python 3.12+ (pinned to 3.13) + **current stable PyTorch with CUDA 13 (2.16+ / `cu132`)**, `.gitignore` for `runs/`, `*.eqtraj`, `*.pt`, and `*.onnx`, and a GPU smoke test verifying Blackwell (`sm_120`) BF16 execution.
 2. **Shared golden fixture tests (`tests/test_schema_fixtures.py`):** Deserialize and round-trip all `crates/eq-client-agent/fixtures/v1/*.msgpack` files (comparing decoded values with float tolerance `rel=1e-5`, not raw bytes; verifying `EQTRJ001` header, `PROTOCOL_VERSION`, `OBS_SCHEMA_VERSION`, `CombatIntent`, `ActionOutcome`, `CampFilter`, `episode_id`, `episode_reset`, `recurrent_reset`, `fallback_tick`, `applied_steer`).
 3. **Async IPC server (`serve.py` / `ipc_server.py`):** Implement the length-prefixed named-map MessagePack loopback server with `TCP_NODELAY`, per-`agent_id` GRU hidden-state tracking (`recurrent_reset` clearing), `(session_id, control_epoch, tick_id, policy_version)` echoing, rollout-boundary weight hot-swap for all characters together, and fault-injection mode.
 4. **Dataset & Featurizer (`dataset.py`, `featurizer.py`):** Implement `.eqtraj` loading, egocentric/entity-set tensorization (12-slot `Ability`, `in_melee_range`, `melee_reach`, `Hostility`, `con_known`, `attackable`, `goal_authorized`, deterministic group order by `spawn_id`/`roster_index`, **no absolute heading**), rolling `EventRing` + outcome aggregator, and hard action masks (preserving `AttackOff` across target changes). Unit-test NaN-freedom, mask validity, and exact translation + yaw-rotation invariance.

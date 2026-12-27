@@ -1,0 +1,87 @@
+"""Authoritative Phase 1 schema constants matching crates/eq-client-agent."""
+
+from __future__ import annotations
+
+PROTOCOL_VERSION: int = 1
+OBS_SCHEMA_VERSION: int = 1
+EQTRAJ_MAGIC: bytes = b"EQTRJ001"
+
+MAX_NEARBY_ACTORS: int = 24
+MAX_GROUP_MEMBERS: int = 6
+MAX_IPC_FRAME_BYTES: int = 4 * 1024 * 1024  # 4 MiB
+
+# Matches eq_client_movement::TURN_RATE = 240.0 EQ heading units/sec (168.75 deg/sec).
+TURN_RATE_HEADING_UNITS_PER_SEC: float = 240.0
+
+# 12 canonical Phase 1 melee Ability variants from eq_network_game::abilities::Ability.
+ABILITY_SLOTS: tuple[str, ...] = (
+    "Kick",
+    "Bash",
+    "Backstab",
+    "Frenzy",
+    "FlyingKick",
+    "RoundKick",
+    "TigerClaw",
+    "EagleStrike",
+    "DragonPunch",
+    "Taunt",
+    "Mend",
+    "BindWound",
+)
+
+# 8-way one-hot matching eq_network_game::combat::ConColor.
+CON_COLOR_SLOTS: tuple[str, ...] = (
+    "Gray",
+    "Green",
+    "LightBlue",
+    "Blue",
+    "White",
+    "Yellow",
+    "Red",
+    "Other",
+)
+
+POSTURE_KINDS: tuple[str, ...] = (
+    "Standing",
+    "Sitting",
+    "Ducking",
+    "Feigned",
+    "Dead",
+)
+
+ACTOR_KINDS: tuple[str, ...] = (
+    "Npc",
+    "Player",
+    "NpcCorpse",
+    "PlayerCorpse",
+)
+
+HOSTILITY_KINDS: tuple[str, ...] = (
+    "Unknown",
+    "Friendly",
+    "Neutral",
+    "Hostile",
+)
+
+COMBAT_ROLES: tuple[str, ...] = (
+    "Solo",
+    "MainTank",
+    "MeleeDps",
+)
+
+GOAL_DIRECTIVE_KINDS: tuple[str, ...] = (
+    "Idle",
+    "HoldCamp",
+    "EngageTarget",
+    "AssistMember",
+    "FollowMember",
+    "Rest",
+    "MoveTo",
+)
+
+LOCOMOTION_MODES: tuple[str, ...] = (
+    "Idle",
+    "Steer",
+    "StickTarget",
+    "NavigateToGoal",
+)
