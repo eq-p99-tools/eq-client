@@ -16,6 +16,8 @@ pub mod launch;
 pub mod lead;
 pub mod ready;
 pub use boats::sweep_depth;
+#[cfg(any(test, feature = "testing"))]
+pub mod fixtures;
 pub mod follow;
 pub mod frame_swim;
 pub mod frames;
