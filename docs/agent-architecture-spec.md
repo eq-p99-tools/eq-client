@@ -670,6 +670,9 @@ pub struct ActionBatch {
 
 Simulation and networking **never block on inference**:
 
+The shared Rust library provides [a nonblocking loopback transport](../crates/eq-client-agent/src/ipc.rs), [one connection per batch producer](../crates/eq-client-agent/src/link.rs) and [a decision tracker per agent](../crates/eq-client-agent/src/decision.rs). Process manual input before polling. Pass only replies matched to the latest batch to the tracker and check movement expiry every simulation frame. If a partial write blocks a new batch, report each unsent step with `send_failed` so its reset flags carry forward. Each host still owns gameplay validation and dispatch.
+
+
 - **Host simulation cadences:**
   - **Headless (`apps/ma-headless`):** Runs a **20 Hz (50 ms) simulation & network loop** driving `eq-network`, `ClientWorld`, and `eq-client-movement` using each agent's current `LocomotionIntent`.
   - **Graphical (`eq-client`):** Continues moving the character **every rendered frame** via its ordinary Bevy frame loop and latches a new `AgentIntent` at the 10 Hz policy beat (checking the independent 300 ms movement expiry timer each frame).

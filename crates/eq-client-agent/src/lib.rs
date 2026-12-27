@@ -4,15 +4,21 @@
 //! session, epoch and tick before dispatch.
 
 mod action;
+mod decision;
 mod frame;
 mod goal;
+mod ipc;
+mod link;
 mod obs;
 mod record;
 
 pub use action::*;
+pub use decision::*;
 pub use eq_network_game::{abilities::Ability, combat::ConColor};
 pub use frame::{Frame, FrameError, MAX_FRAME_BYTES, decode_frame, encode_frame};
 pub use goal::*;
+pub use ipc::*;
+pub use link::*;
 pub use obs::*;
 pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading_delta};
 
