@@ -216,6 +216,8 @@ restores the whole world view. Bare `/viewport` or invalid input reports the
 current `x=... y=... w=... h=...` and usage; successful changes are silent.
 Choices are saved per character and resolution in this client's settings.
 A zero width or height hides the world while leaving the HUD usable.
+Overhead names can be partly visible at the edge of the view. The client
+checks for walls only for names it can place in front of the camera.
 
 Drag a framed window's titlebar to move it; use its minimize/restore button when
 present. Passive panels move by dragging their surface. Layouts are constrained

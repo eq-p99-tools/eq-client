@@ -88,12 +88,14 @@ fn name_position(
     factor: f32,
     blocked: impl FnOnce() -> bool,
 ) -> Option<Vec2> {
-    if blocked() {
-        return None;
-    }
+    // A head that cannot project needs no ray. Keep points beyond the
+    // sides of the view since part of a centred name may still show.
     let at = camera.world_to_viewport(view, above).ok()?;
     let size = camera.logical_viewport_size()?;
     let local = crate::viewport::local(camera, at, factor)?;
+    if blocked() {
+        return None;
+    }
     Some(Vec2::new(local.x, size.y / factor - local.y))
 }
 
@@ -174,7 +176,10 @@ pub(crate) fn update(
     // The camera and the roots are top-level, so their own transforms place
     // them: reading those rather than the propagated ones keeps the names in
     // step with this frame's moves.
-    let camera = cameras.single().ok();
+    let camera = cameras
+        .single()
+        .ok()
+        .map(|(camera, view, projection)| (camera, view, projection, GlobalTransform::from(*view)));
     let geometry = collision
         .as_deref()
         .and_then(|collision| collision.0.as_ref());
@@ -183,13 +188,12 @@ pub(crate) fn update(
         // left and bottom edges; none behind the camera, past its far plane
         // (where the model is left out too) or behind a wall. How far the
         // program draws names is unread (recording checklist 6.342).
-        let place = camera.and_then(|(camera, view, projection)| {
+        let place = camera.and_then(|(camera, view, projection, global)| {
             let above = visible_head(roots.get(root).ok()?)?;
-            if projection.is_some_and(|projection| crate::camera::past_far(projection, view, above))
-            {
+            if projection.is_some_and(|p| crate::camera::past_far(p, view, above)) {
                 return None;
             }
-            name_position(camera, &GlobalTransform::from(*view), above, factor, || {
+            name_position(camera, &global, above, factor, || {
                 behind_geometry(geometry, view.translation, above)
             })
         });
