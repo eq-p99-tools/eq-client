@@ -42,6 +42,13 @@ impl Outstanding {
                 return Err(IpcError::DuplicateAgent(step.agent_id));
             }
         }
+        // Check uniqueness across all rows first. A death closes the prior
+        // transition and must neither qualify a reply nor mask a silent peer.
+        for step in &batch.steps {
+            if step.is_terminal() {
+                agents.remove(&step.agent_id);
+            }
+        }
         write(batch)?;
         Ok(Self {
             batch: batch.batch_tick_id,
@@ -92,7 +99,13 @@ impl Delivery {
         // Handback may find a partial write from before takeover. Start the
         // deadline even when busy and never refresh it on a failed attempt.
         self.watchdog.get_or_insert_with(|| BatchWatchdog::new(now));
-        self.pending = Some(Outstanding::send(batch, write)?);
+        let pending = Outstanding::send(batch, write)?;
+        if pending.agents.is_empty() {
+            self.pending = None;
+            self.watchdog = None;
+        } else {
+            self.pending = Some(pending);
+        }
         Ok(())
     }
 }
@@ -251,12 +264,46 @@ mod tests {
     }
 
     #[test]
+    fn death_is_written_but_never_matches_a_reply_or_keeps_a_watchdog_alive() {
+        let mut tick: TickBatch =
+            serde_json::from_str(include_str!("../fixtures/v1/ipc_tick_batch.json")).unwrap();
+        let mut reply: ActionBatch =
+            serde_json::from_str(include_str!("../fixtures/v1/ipc_action_batch.json")).unwrap();
+        tick.steps[0].obs.events.push(crate::AgentEvent::SelfDied);
+        let mut delivery = Delivery::default();
+        let now = Instant::now();
+        let mut writes = 0;
+        let mut write = |batch: &TickBatch| {
+            assert!(batch.steps[0].is_terminal());
+            writes += 1;
+            Ok(())
+        };
+        delivery.send(now, &tick, &mut write).unwrap();
+        let sent = delivery.pending.as_mut().unwrap();
+        let mut only_death = reply.clone();
+        only_death
+            .actions
+            .retain(|r| r.agent_id == tick.steps[0].agent_id);
+        assert!(!sent.take_matches(&mut only_death));
+        assert!(delivery.watchdog.is_some());
+        assert!(sent.take_matches(&mut reply));
+        assert_eq!(reply.actions.len(), 1);
+        assert_eq!(reply.actions[0].agent_id, tick.steps[1].agent_id);
+        tick.steps.truncate(1);
+        tick.batch_tick_id += 1;
+        delivery.send(now, &tick, write).unwrap();
+        assert!(delivery.pending.is_none() && delivery.watchdog.is_none());
+        assert_eq!(writes, 2);
+    }
+
+    #[test]
     fn duplicate_agent_numbers_never_reach_the_same_socket() {
         let mut tick: TickBatch =
             serde_json::from_str(include_str!("../fixtures/v1/ipc_tick_batch.json")).unwrap();
         let first = tick.steps[0].clone();
         assert_ne!(first.session_id, tick.steps[1].session_id);
         tick.steps[1].agent_id = first.agent_id;
+        tick.steps[1].obs.events.push(crate::AgentEvent::SelfDied);
         for second in [tick.steps[1].clone(), first.clone()] {
             tick.steps[1] = second;
             assert!(matches!(

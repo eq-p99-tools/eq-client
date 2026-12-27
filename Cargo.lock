@@ -2574,8 +2574,12 @@ dependencies = [
 name = "eq-client-agent"
 version = "0.2.0-rc.2"
 dependencies = [
+ "clap",
  "eq-client-core",
+ "eq-network",
  "eq-network-game",
+ "getrandom 0.4.3",
+ "glam",
  "rmp-serde",
  "serde",
  "serde_json",

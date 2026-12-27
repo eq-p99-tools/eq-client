@@ -8,6 +8,7 @@ mod actors;
 mod arbitrate;
 mod capture;
 mod commands;
+mod controller;
 mod decision;
 mod dispatch;
 mod events;
@@ -17,19 +18,25 @@ mod goal;
 mod heuristic;
 mod ipc;
 mod link;
+mod manual;
 mod obs;
 mod observe;
+mod options;
 mod outcomes;
 mod receipts;
 mod record;
 mod resources;
+mod selector;
+mod sensing;
 mod store;
+mod timeline;
 
 pub use action::*;
 pub use actors::*;
 pub use arbitrate::*;
 pub use capture::CaptureInterval;
 pub use commands::*;
+pub use controller::*;
 pub use decision::*;
 pub use dispatch::{AgentDispatch, DispatchFrame};
 pub use eq_network_game::{abilities::Ability, combat::ConColor};
@@ -42,11 +49,15 @@ pub use ipc::*;
 pub use link::*;
 pub use obs::*;
 pub use observe::*;
+pub use options::*;
 pub use outcomes::CommandEvidence;
 pub use receipts::*;
 pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading_delta};
 pub use resources::*;
+pub use selector::*;
+pub use sensing::*;
 pub use store::*;
+pub use timeline::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -73,7 +84,8 @@ pub const MELEE_ABILITIES: [Ability; 12] = [
     Ability::BindWound,
 ];
 
-/// One policy decision, scoped to a world admission and control owner.
+/// One observation, scoped to a world admission and control owner. A
+/// [`Self::is_terminal`] row closes the previous decision without a reply.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentStepInput {
     /// Agent within this batch producer.
@@ -94,6 +106,14 @@ pub struct AgentStepInput {
     pub prev_tick_fallback: bool,
     /// State at the start of the decision interval.
     pub obs: AgentObservation,
+}
+
+impl AgentStepInput {
+    /// A death observation is feedback only. Do not sample or reply to it.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        self.obs.events.contains(&AgentEvent::SelfDied)
+    }
 }
 
 /// Inputs to one batched inference call.

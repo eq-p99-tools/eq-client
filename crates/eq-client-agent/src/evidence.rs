@@ -192,6 +192,12 @@ impl ObservationOwner {
             .map(|a| a.selection)
     }
 
+    /// Abandon an incomplete terminal delta without forgetting that the
+    /// next admission is a respawn.
+    pub(crate) fn discard_interval(&mut self) {
+        let _ = self.events.drain();
+    }
+
     fn bind(
         &self,
         world: &ClientWorld,

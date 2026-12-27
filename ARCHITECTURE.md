@@ -8,7 +8,7 @@
 | Layer | Owns | Must not own |
 | --- | --- | --- |
 | `eq-client-axes` | EQ/file/render coordinate conversions | Protocol or gameplay policy |
-| [`eq-client-agent`](docs/agent-architecture-spec.md) | Policy messages, interval capture, bounded trajectory output, wire fixtures, observations from client state, goal selection, combat eligibility, heuristic decisions, action ordering, command and receipt tracking, and loopback inference timing | Game connections, rendering or training |
+| [`eq-client-agent`](docs/agent-architecture-spec.md) | Policy messages, interval capture, bounded trajectory output, wire fixtures, observations from client state, goal selection, combat eligibility, heuristic decisions, action ordering, command and receipt tracking, per-character control, manual handback and loopback inference timing | Game connections, rendering or training |
 | `eq-network` (external) | Wire codecs, connection lifecycle, server policy, command validation | Bevy UI or assets |
 | `eq-client-core` | Reduced world state, calculations and renderer-independent rules | Socket I/O or widgets |
 | `eq-client-assets` | Owned decoded installation data | Bevy entities or session commands |
