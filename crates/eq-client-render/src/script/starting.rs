@@ -256,6 +256,7 @@ pub(super) fn next(mut frame: Frame<'_, '_, '_>) {
             return;
         }
         Step::PressWindow(..)
+        | Step::PressTarget { .. }
         | Step::Press(..)
         | Step::Hold(..)
         | Step::KeyDown(..)

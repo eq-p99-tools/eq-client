@@ -1,0 +1,2 @@
+features:
+  - Scripts can use `press("target-next")` and `press("target-previous")` even when neither action has a key assigned.

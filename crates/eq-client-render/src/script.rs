@@ -140,6 +140,8 @@ pub struct Script {
     /// step's line: a chat pace refusal after it fails the run there (6.523).
     chatted: Option<(std::time::Instant, Option<usize>)>,
     held: Vec<KeyCode>,
+    /// One action pressed by name this frame, independent of physical keys.
+    shortcut: Option<Act>,
     /// Explicit holds which survive ordinary step completion.
     latched: Vec<KeyCode>,
     /// The movement commands a moving step holds itself, as the key map
@@ -349,6 +351,7 @@ impl Script {
             language: None,
             current: None,
             held: Vec::new(),
+            shortcut: None,
             latched: Vec::new(),
             acts: Vec::new(),
             facing: None,
@@ -590,6 +593,11 @@ impl Script {
     /// player.
     pub(crate) fn walks_character(&self) -> bool {
         self.walking() && self.progress.phase.active() && !matches!(self.mode, RunMode::Paused(_))
+    }
+
+    /// A one-frame action, subject to the same gameplay keyboard owner as a key.
+    pub(crate) fn pressed(&self, act: Act) -> bool {
+        self.shortcut == Some(act)
     }
 
     /// The movement commands the script holds itself.
@@ -1940,6 +1948,8 @@ fn run<'w, 's>(
     let Some(mut script) = script else {
         return;
     };
+    // Even a paused or deferred frame must release the previous press.
+    script.shortcut = None;
     // The previous Update has dispatched the answer and presented its result.
     // Verify it before the program can advance, pause or claim completion.
     if let Some(press) = script.declined_drop.take() {

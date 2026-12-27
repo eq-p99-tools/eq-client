@@ -196,6 +196,11 @@ pub enum Step {
     Press(Vec<KeyCode>),
     /// Activate a named window shortcut through the shared window toggle.
     PressWindow(&'static str),
+    /// Press Target Next or Target Previous for one frame without a binding.
+    PressTarget {
+        /// Walk the ordinary target list backwards.
+        previous: bool,
+    },
     /// Holds keys together for a bounded duration.
     Hold(Vec<KeyCode>, Duration),
     /// Holds keys across later steps until explicitly released or the run ends.
@@ -1067,6 +1072,9 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             bevy_math::Vec2::new(number(x, 0.0, 10_000.0)?, number(y, 0.0, 10_000.0)?),
         ),
         ("press", [key @ ("combat-abilities" | "compass")]) => Step::PressWindow(window_key(key)?),
+        ("press", [name @ ("target-next" | "target-previous")]) => Step::PressTarget {
+            previous: *name == "target-previous",
+        },
         ("press", [keys]) => Step::Press(chord(keys)?),
         ("hold", [keys, duration]) => Step::Hold(chord(keys)?, millis(duration, MAX_HOLD)?),
         ("key_down", [keys]) => Step::KeyDown(chord(keys)?),

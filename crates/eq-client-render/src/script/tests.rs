@@ -7267,3 +7267,114 @@ fn health_clicks_find_the_exact_open_script_control() {
         }
     }
 }
+
+fn cycle_press(source: &str, initial: Option<u16>, bound: Option<Act>) -> u16 {
+    use crate::{
+        entities::NearbyEntities,
+        online::{OnlineState, testing},
+    };
+    use eq_client_core::{ClientCommand, targets::TargetCommand};
+
+    let steps = parse::parse(source, Path::new("synthetic")).unwrap();
+    let (mut app, _) = background(steps);
+    let mut online = OnlineState::new(true);
+    testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+    testing::admit(&mut online, 5, testing::player(7));
+    let mut nearby = NearbyEntities::default();
+    // The middle ID is present but not drawn. The list uses ID order, not distance.
+    for id in [11, 10, 9, 8] {
+        let mut npc = testing::pet(id, 7);
+        npc.pet_owner = None;
+        npc.position.x = f32::from(15 - id);
+        testing::spawn_entry(&mut online, id, npc);
+        if id != 9 {
+            nearby
+                .rendered
+                .insert(id, app.world_mut().spawn(Transform::default()).id());
+        }
+    }
+    online.select_target(initial);
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(online)
+        .insert_resource(nearby)
+        .insert_resource(crate::outbox::Outbox::new(Some(tx)))
+        .add_systems(Update, crate::target::input);
+    crate::keys::testing::install(&mut app);
+    if let Some(act) = bound {
+        crate::keys::testing::bind(&mut app, act, crate::keys::Chord::key(KeyCode::KeyK));
+    }
+    frame_at(&mut app, 0);
+    let sent = rx.try_recv().unwrap();
+    let ClientCommand::Target(Stamped {
+        stamp: Stamp { session_id: 5, .. },
+        command:
+            TargetCommand::Select {
+                spawn_id: Some(selected),
+                ..
+            },
+    }) = sent
+    else {
+        panic!("unexpected command {sent:?}")
+    };
+    for ms in [16, 32] {
+        frame_at(&mut app, ms);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .target()
+                .selected,
+            Some(selected)
+        );
+    }
+    if bound.is_none() {
+        let map = app.world().resource::<crate::keys::KeyMap>();
+        for act in [Act::TargetNext, Act::TargetPrevious] {
+            assert!(map.keys(act).next().is_none());
+        }
+    }
+    selected
+}
+
+#[test]
+fn target_cycle_bound_key_control() {
+    for (act, expected) in [
+        (Act::TargetNext, [8, 10, 8]),
+        (Act::TargetPrevious, [11, 11, 10]),
+    ] {
+        for (initial, want) in [None, Some(8), Some(11)].into_iter().zip(expected) {
+            assert_eq!(cycle_press(r#"press("K")"#, initial, Some(act)), want);
+        }
+    }
+}
+
+#[test]
+fn target_cycle_named_presses_work_without_bindings_in_both_directions() {
+    for (name, expected) in [
+        ("target-next", [8, 10, 8]),
+        ("target-previous", [11, 11, 10]),
+    ] {
+        for (initial, want) in [None, Some(8), Some(11)].into_iter().zip(expected) {
+            let source = format!(r#"press("{name}")"#);
+            assert_eq!(cycle_press(&source, initial, None), want);
+        }
+    }
+}
+
+#[test]
+fn target_cycle_shortcuts_stop_outside_the_world() {
+    for name in ["target-next", "target-previous"] {
+        let source = format!(r#"press("{name}")"#);
+        let steps = parse::parse(&source, Path::new("synthetic")).unwrap();
+        let (mut app, _) = background(steps);
+        app.insert_resource(crate::online::OnlineState::new(true));
+        frame_at(&mut app, 0);
+        let script = app.world().resource::<Script>();
+        assert_eq!(script.status().phase(), Phase::Failed);
+        assert_eq!(
+            script.status().events().back().unwrap().message,
+            "that targeting shortcut needs a character in the world"
+        );
+    }
+}
