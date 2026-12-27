@@ -31,6 +31,40 @@ fn world() -> CollisionWorld {
 }
 
 #[test]
+fn plain_ground_casts_once_per_footprint_point_without_doors_or_carriers() {
+    use crate::movement::instances::FLOOR_CASTS;
+    let world = world();
+    FLOOR_CASTS.set(0);
+    assert!(world.plain_ground(Vec3::ZERO, 6., 2.));
+    assert_eq!(FLOOR_CASTS.get(), SUPPORT_OFFSETS.len());
+}
+
+#[test]
+fn absent_carrier_still_reports_support_to_observed_trials() {
+    for (feet, supported) in [(Vec3::ZERO, true), (Vec3::Y * 20., false)] {
+        let (world, trial) = world().observe_motion();
+        assert_eq!(world.spawn_floor(feet, 2., 2.), None);
+        let report = trial.report();
+        assert_eq!(report.support, supported);
+        assert_eq!(report.checks, 1);
+    }
+}
+
+#[test]
+fn door_floor_wins_a_tie_but_never_beats_higher_terrain() {
+    use crate::movement::CollisionMesh;
+    use std::sync::Arc;
+    let mut world = world();
+    for (height, expected) in [(0., Some(7)), (-1., None), (1., Some(7))] {
+        let door = terrain()
+            .into_iter()
+            .map(|triangle| triangle.map(|[x, _, z]| [x, height, z]));
+        world.set_door_obstacles(vec![(7, Arc::new(CollisionMesh::new(door).unwrap()))]);
+        assert_eq!(world.ground_door(Vec3::ZERO, 2., 2.), expected);
+    }
+}
+
+#[test]
 fn ordinary_carrier_handover_uses_the_existing_raised_floor_once() {
     use crate::movement::{CollisionMesh, PROVISIONAL_PHYSICS};
     use std::sync::Arc;

@@ -1,0 +1,2 @@
+fixes:
+  - "Walking on dry ground now skips unnecessary checks for boats and lifts."

@@ -9,6 +9,11 @@ use parry3d::{
 };
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static FLOOR_CASTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A rigid placement of immutable collision geometry. Scale is part of the
 /// shared geometry; translation and rotation do not rebuild its triangles/BVH.
 #[derive(Clone)]
@@ -96,6 +101,8 @@ impl<'a> Surface<'a> {
     /// 0x10185790 / 0x10192400). The same rule on Mac is inferred.
     /// A two-sided render material still contributes only its authored front.
     pub(super) fn cast_floor(self, ray: &Ray, reach: f32) -> Option<f32> {
+        #[cfg(test)]
+        FLOOR_CASTS.set(FLOOR_CASTS.get() + 1);
         self.floor_face(ray, reach).map(|(_, distance)| distance)
     }
 
