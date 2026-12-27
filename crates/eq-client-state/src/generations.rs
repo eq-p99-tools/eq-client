@@ -404,6 +404,8 @@ pub struct Installed {
     pub mac_map_arrow: bool,
     /// Buying and selling are checked against the merchant's reach.
     pub merchant_range_checked: bool,
+    /// Supply local wording for known server lines missing from the installed table.
+    pub missing_server_lines: bool,
     /// The scene is darkened by what the observer can see.
     pub observer_dark: bool,
     /// `/played` answers as the installed program does.
@@ -444,6 +446,7 @@ const INSTALLED_TITANIUM: Installed = Installed {
     loot_range: true,
     mac_map_arrow: false,
     merchant_range_checked: true,
+    missing_server_lines: true,
     observer_dark: true,
     played_read: true,
     race_sounds: true,
@@ -477,6 +480,7 @@ const INSTALLED_EQMAC: Installed = Installed {
     loot_range: false,
     mac_map_arrow: true,
     merchant_range_checked: false,
+    missing_server_lines: false,
     observer_dark: false,
     played_read: false,
     race_sounds: false,
@@ -510,6 +514,7 @@ const INSTALLED_ROF2: Installed = Installed {
     loot_range: false,
     mac_map_arrow: false,
     merchant_range_checked: true,
+    missing_server_lines: false,
     observer_dark: true,
     played_read: false,
     race_sounds: false,

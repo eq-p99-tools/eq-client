@@ -1,0 +1,2 @@
+fixes:
+  - "Chat now shows how much damage a lasting spell deals, who cast it and which spell it was, even when the Titanium text file lacks that line. Some task and ability refusals also show a reason in place of a message number."
