@@ -56,6 +56,19 @@ pub(crate) fn is_dds(bytes: &[u8]) -> bool {
     bytes.starts_with(MAGIC)
 }
 
+/// Charge a speculative decode before it can allocate its RGBA output.
+pub(super) fn pixel_bytes(bytes: &[u8]) -> Option<u64> {
+    let (width, height) = if is_dds(bytes) {
+        (word(bytes, 16).ok()?, word(bytes, 12).ok()?)
+    } else {
+        ImageReader::with_format(io::Cursor::new(bytes), image::guess_format(bytes).ok()?)
+            .into_dimensions()
+            .ok()?
+    };
+    check_size(width, height).ok()?;
+    Some(u64::from(width) * u64::from(height) * 4)
+}
+
 /// Decodes a texture file to RGBA: DDS here, every other format by `image`.
 ///
 /// # Errors

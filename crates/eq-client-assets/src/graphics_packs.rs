@@ -182,6 +182,8 @@ impl GraphicsPacks {
 #[derive(Default)]
 pub(super) struct TextureIndex {
     pub(super) entries: std::collections::HashMap<String, usize>,
+    /// WLD requests in draw order, only while planning a batch from a snapshot.
+    pub(super) pending: Option<Vec<(String, u32)>>,
     overrides: Option<ArchiveTextures>,
 }
 
@@ -189,6 +191,7 @@ impl std::fmt::Debug for TextureIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TextureIndex")
             .field("entries", &self.entries.len())
+            .field("pending", &self.pending.as_ref().map(Vec::len))
             .field("has_overrides", &self.overrides.is_some())
             .finish()
     }
@@ -219,12 +222,20 @@ impl GraphicsPacks {
         }
         Ok(TextureIndex {
             entries: std::collections::HashMap::new(),
+            pending: None,
             overrides: Some(self.archive(name).map_err(crate::LoadError::GraphicsPack)?),
         })
     }
 }
 
 impl TextureIndex {
+    pub(super) fn batch() -> Self {
+        Self {
+            pending: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn replacement(
         &mut self,
         name: &str,

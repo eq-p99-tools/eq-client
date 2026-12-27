@@ -176,6 +176,49 @@ fn open(archive: &[u8]) -> crate::Archive<std::io::Cursor<&[u8]>> {
     crate::Archive::new(std::io::Cursor::new(archive), Path::new("test.s3d")).unwrap()
 }
 
+pub(super) fn synthetic_dds(colour: u16) -> Vec<u8> {
+    let mut bytes = vec![0_u8; 136];
+    bytes[..4].copy_from_slice(b"DDS ");
+    for (at, value) in [(4, 124_u32), (12, 4), (16, 4), (76, 32), (80, 4)] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[84..88].copy_from_slice(b"DXT1");
+    bytes[128..130].copy_from_slice(&colour.to_le_bytes());
+    bytes[132..].copy_from_slice(&[0, 1, 5, 21]);
+    bytes
+}
+
+#[test]
+fn zone_texture_batch_queues_only_present_members_in_first_use_order() {
+    let bytes = crate::test_world::archive(&[
+        ("a.bmp", synthetic_dds(31)),
+        ("b.bmp", synthetic_dds(0xf800)),
+        ("unused.bmp", vec![0]),
+    ]);
+    let mut archive = open(&bytes);
+    let mut images = Vec::new();
+    let mut index = super::TextureIndex::batch();
+    for (name, slot) in [
+        ("b.bmp", Some(0)),
+        ("missing.bmp", None),
+        ("a.bmp", Some(1)),
+        ("b.bmp", Some(0)),
+    ] {
+        assert_eq!(
+            super::load_texture(&mut archive, name, &mut images, &mut index).unwrap(),
+            slot
+        );
+    }
+    assert!(
+        images.is_empty(),
+        "texture decoding must wait for the batch"
+    );
+    assert_eq!(
+        index.pending.unwrap(),
+        [("b.bmp".to_owned(), 136), ("a.bmp".to_owned(), 136)]
+    );
+}
+
 /// Reads three small zones, and the actors of the one that has them, with
 /// one of their world files cut short or with one byte changed, and fails if
 /// a read panics. Nothing guards these reads, so a world file the reader
@@ -243,6 +286,7 @@ fn changed_world_files_are_read_or_refused(sweep: Changes) {
                             textures,
                             &crate::GraphicsPacks::default(),
                             crate::prepared::Textures::default(),
+                            None,
                         )
                     };
                     if sweep == Changes::Every {

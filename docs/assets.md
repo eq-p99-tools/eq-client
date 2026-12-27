@@ -12,6 +12,19 @@ Every archive is found by its role (a zone, its objects, character and
 equipment archives) in `eq-client-assets/src/archives.rs`; only S3D archives
 are read so far.
 
+On multicore systems the client can unpack and decode WLD zone textures
+in parallel, including during read-ahead. It takes an in-memory snapshot
+when the zone and object archives total 6–128 MiB, no graphics pack is
+selected and no prepared textures are available. Materials still choose
+images in their original order, including shared textures and animation
+frames. A failed batch falls back to the ordinary reader.
+
+Each batch uses up to six workers and accepts up to 256 MiB of requested
+files measured after archive decompression. It also limits decoded RGBA
+pixels to 256 MiB across both archives. Larger batches or individual
+members over 8 MiB take the ordinary path. These limits exclude block
+copies, scratch space and GPU memory.
+
 When a WLD texture uses DXT1, DXT3 or DXT5 and both dimensions are multiples
 of four, the client flips the compressed blocks in place. This keeps the same
 texture orientation without allocating a temporary buffer for each block.
