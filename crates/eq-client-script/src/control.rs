@@ -4,6 +4,9 @@
 //! them is the renderer's.
 mod action;
 pub mod files;
+#[cfg(feature = "testing")]
+pub mod nearby_cases;
+pub mod observe;
 pub mod packs;
 pub mod party;
 pub mod play;

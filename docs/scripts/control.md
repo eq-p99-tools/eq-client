@@ -60,9 +60,17 @@ using that history and read the current phase separately.
 To implement another controller, read `status.json` after entering the world.
 When available, `agent` contains a version, connection revision, player
 position and heading, health percentage when known, the usable target and
-up to twelve nearby actors. Coordinates are native EQ units. Nearby actors
+a list of nearby actors. Coordinates are native EQ units. Nearby actors
 may be off screen or behind walls. Copy the status `instance`, `world`
 and top-level `revision` into the next request as shown below.
+
+The first twelve candidates are in `agent.nearby`. When supported,
+`agent.nearby_more` contains up to twelve more from the same snapshot.
+Both pages use distance order with spawn ID breaking ties.
+`agent.nearby_truncated` is true if a further eligible actor exists.
+Never join pages from different snapshots. With the MCP bridge, pass
+`observe.nearby_next` as the `revision` of `nearby_page`. This reads the
+original page without extending the time allowed for an action.
 
 ```json
 {

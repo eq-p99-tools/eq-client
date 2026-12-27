@@ -1,6 +1,7 @@
 //! The part of the client status an agent may read. Construct each object
 //! from its public fields so additions to client diagnostics stay private.
 
+use eq_client_script::control::observe::{PAGE_SIZE, valid_text};
 use serde_json::{Value, json};
 
 const INVALID: &str = "invalid_status";
@@ -9,6 +10,12 @@ type Checked<T> = Result<T, &'static str>;
 
 /// Validate the current admission and return a bounded observation.
 pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
+    Ok(paged_observation(status)?.0)
+}
+
+/// Validate the continuation together with the first page. Only return the
+/// projected fields, even if a host publishes extra diagnostics.
+pub(super) fn paged_observation(status: &Value) -> Checked<(Value, Option<Value>)> {
     let world = world_of(status)?;
     let agent = &status["agent"];
     if agent["version"].as_u64() != Some(1) {
@@ -17,7 +24,7 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
     let player = &agent["player"];
     let candidates = agent["nearby"]
         .as_array()
-        .filter(|actors| actors.len() <= 12)
+        .filter(|actors| actors.len() <= PAGE_SIZE)
         .ok_or(INVALID)?;
     let nearby = candidates
         .iter()
@@ -77,7 +84,38 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
     if let Some(state) = agent.get("combat") {
         observed["combat"] = combat(state)?;
     }
-    Ok(observed)
+    let page = match (agent.get("nearby_more"), agent.get("nearby_truncated")) {
+        (None, None) => None,
+        (Some(more), Some(truncated)) => {
+            let truncated = truncated.as_bool().ok_or(INVALID)?;
+            let more = more
+                .as_array()
+                .filter(|a| a.len() <= PAGE_SIZE)
+                .ok_or(INVALID)?;
+            if (!more.is_empty() && candidates.len() != PAGE_SIZE)
+                || (truncated && more.len() != PAGE_SIZE)
+            {
+                return Err(INVALID);
+            }
+            let mut ids = std::collections::BTreeSet::new();
+            for item in candidates.iter().chain(more) {
+                if !ids.insert(actor(item)?.0) {
+                    return Err(INVALID);
+                }
+            }
+            if more.is_empty() {
+                observed["nearby_next"] = Value::Null;
+                None
+            } else {
+                let revision = id(&observed["revision"])?;
+                let nearby = more.iter().map(candidate).collect::<Checked<Vec<_>>>()?;
+                observed["nearby_next"] = revision.into();
+                Some(json!({"revision":revision, "nearby":nearby, "truncated":truncated}))
+            }
+        }
+        _ => return Err(INVALID),
+    };
+    Ok((observed, page))
 }
 
 pub(super) fn group_operation(agent: &Value) -> Checked<Option<Value>> {
@@ -186,17 +224,7 @@ fn number(value: &Value) -> Checked<&Value> {
 
 fn text(value: &Value) -> Checked<&str> {
     let text = value.as_str().ok_or(INVALID)?;
-    if text.chars().count() > 128 {
-        return Err(INVALID);
-    }
-    // Rust escapes nonprinting characters, quotes, backslashes and a
-    // leading combining mark. Only the first group is forbidden here.
-    let sample = format!(" {text}").replace(['\'', '"', '\\'], " ");
-    if sample.escape_debug().eq(sample.chars()) {
-        Ok(text)
-    } else {
-        Err(INVALID)
-    }
+    valid_text(text).then_some(text).ok_or(INVALID)
 }
 
 #[cfg(test)]

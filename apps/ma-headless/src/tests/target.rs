@@ -228,3 +228,42 @@ fn equal_names_require_the_ordinary_name_resolver_to_choose_the_requested_actor(
     );
     assert!(rig.sent.try_recv().is_err());
 }
+
+#[test]
+fn a_second_page_selection_rechecks_the_actor_before_sending() {
+    for replaced in [false, true] {
+        let mut rig = ready();
+        empty_cursor(&mut rig);
+        let mut farther = spawn(5);
+        farther.position.x = 2.0;
+        farther.name = "a_spider".into();
+        let mut actors: Vec<_> = (10..=21).map(spawn).collect();
+        actors.push(farther.clone());
+        game(&mut rig, WorldEvent::Spawns(actors));
+        let doc = rig.poll();
+        let actor = &doc["agent"]["nearby_more"][0];
+        assert_eq!(actor["spawn_id"], 5);
+        let mut request = super::camp(&doc, 1);
+        request["action"] = json!({"kind":"target","spawn_id":5,"revision":actor["revision"]});
+        if replaced {
+            game(&mut rig, WorldEvent::Spawns(vec![farther]));
+            assert_eq!(
+                rig.request(&request)["last_request"]["code"],
+                "actor_changed"
+            );
+        } else {
+            assert_eq!(rig.request(&request)["last_request"]["outcome"], "accepted");
+            let ClientCommand::Target(select) = rig.sent.try_recv().unwrap() else {
+                panic!("missing selection");
+            };
+            assert!(matches!(
+                select.command,
+                TargetCommand::Select {
+                    spawn_id: Some(5),
+                    ..
+                }
+            ));
+        }
+        assert!(rig.sent.try_recv().is_err());
+    }
+}

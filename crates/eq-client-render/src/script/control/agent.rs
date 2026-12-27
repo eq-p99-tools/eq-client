@@ -99,8 +99,9 @@ impl Observations {
             self.connection = online.connection_revision;
             self.world = world;
         }
+        let mut actors = Vec::new();
         self.latest = if online.in_world() {
-            super::observe::snapshot(online)
+            super::observe::snapshot_with_actors(online, &mut actors)
         } else {
             Value::Null
         };
@@ -120,9 +121,7 @@ impl Observations {
                     && match action.as_str() {
                         Some("camp") => !partial,
                         Some("group_invite" | "group_accept") => !pending,
-                        Some("target") => self.latest["nearby"]
-                            .as_array()
-                            .is_some_and(|actors| !actors.is_empty()),
+                        Some("target") => !actors.is_empty(),
                         _ => true,
                     }
             });
@@ -152,17 +151,7 @@ impl Observations {
             at: now,
             target: play::target(online.world()),
             party: party::Observed::capture(online.world()),
-            actors: self.latest["nearby"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|actor| {
-                    Some((
-                        u16::try_from(actor["spawn_id"].as_u64()?).ok()?,
-                        actor["revision"].as_u64()?,
-                    ))
-                })
-                .collect(),
+            actors,
         });
     }
 

@@ -94,7 +94,7 @@ fn discovered_tools_and_advertised_actions_have_a_single_host_classification() {
     let direct = unique(protocol::DIRECT_ACTIONS.iter().copied());
     for (name, route) in &routes {
         let expected = match *name {
-            "session_state" | "observe" | "wait_group" | "operation" => "read",
+            "session_state" | "observe" | "nearby_page" | "wait_group" | "operation" => "read",
             "stop" => "stop",
             "enter_world" => "enter_world",
             _ => "act",
@@ -270,7 +270,7 @@ fn every_registered_script_command_has_one_inventory_entry() {
 }
 
 #[test]
-fn discovery_describes_both_selection_methods_and_camp_destinations() {
+fn discovery_describes_actor_pages_selection_methods_and_camp_destinations() {
     let answers = no_calls(&[hello(PROTOCOL), ready(), request("tools/list", &json!({}))]);
     let tools = answers.last().unwrap()["result"]["tools"]
         .as_array()
@@ -280,6 +280,8 @@ fn discovery_describes_both_selection_methods_and_camp_destinations() {
             "session_state",
             ["supported", "capabilities", "target_method"],
         ),
+        ("observe", ["nearby_next", "nearby_page", "untrusted"]),
+        ("nearby_page", ["nearby_next", "revision", "truncated"]),
         ("target", ["scene_click", "nearest_name", "empty cursor"]),
         ("camp", ["character select", "desktop", "logout_reply"]),
     ] {

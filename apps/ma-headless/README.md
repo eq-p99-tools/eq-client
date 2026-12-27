@@ -42,7 +42,9 @@ grant. This host does not load dynamic obstacles or navigation data.
 
 Attach one controller to the new directory. The same version 1
 `status.json` and `request.json` exchange reports admission, player position,
-health when known, current target and up to twelve nearby actors. These are
+health when known, current target and up to two pages of twelve nearby
+actors. Call `nearby_page` with the revision in `observe.nearby_next`
+when present. Both pages describe one observation. These are
 received positions, with no screen or terrain visibility test.
 
 Read `session.capabilities` before acting. Every typed action must match the

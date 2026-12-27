@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     exchange::Exchange,
-    observation::{observation, session_state},
+    observation::{observation, paged_observation, session_state},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -31,6 +31,12 @@ struct OwnedRun {
     connection: Option<u64>,
 }
 
+struct Continuation {
+    page: Value,
+    since: Duration,
+    delivered: bool,
+}
+
 pub(super) struct Control {
     files: Exchange,
     instance: Option<String>,
@@ -38,6 +44,7 @@ pub(super) struct Control {
     processed: u64,
     session: Option<Value>,
     seen: Option<Value>,
+    continuation: Option<Continuation>,
     // A comparison survives dispatch. It cannot authorize another action.
     watched: Option<Value>,
     pending: Option<(Value, Option<u64>)>,
@@ -53,6 +60,7 @@ impl Control {
             processed: 0,
             session: None,
             seen: None,
+            continuation: None,
             watched: None,
             pending: None,
             owned: None,
@@ -135,10 +143,28 @@ impl Control {
                 self.session = None;
                 self.seen = None;
                 self.watched = None;
-                let view = observation(&self.status()?)?;
+                let (view, page) = paged_observation(&self.status()?)?;
+                // Reopening a stalled status cannot refresh its page. The
+                // revision counter is monotonic for the attached process.
+                self.continuation = page.map(|page| {
+                    let since = self
+                        .continuation
+                        .as_ref()
+                        .filter(|old| old.page["revision"] == page["revision"])
+                        .map_or_else(tick.now, |old| old.since);
+                    Continuation {
+                        page,
+                        since,
+                        delivered: false,
+                    }
+                });
                 self.seen = Some(view.clone());
                 Ok(view)
             }
+            "nearby_page" => self.nearby_page(
+                args["revision"].as_u64().ok_or("invalid_arguments")?,
+                tick.now,
+            ),
             "operation" if self.pending.is_some() => self.receipt(tick),
             "operation" => self.operation(args["wait_ms"].as_u64().unwrap_or(0), tick),
             _ if self.pending.is_some() => Err("check_pending_receipt".into()),
@@ -159,6 +185,33 @@ impl Control {
             }
             _ => Err("invalid_arguments".into()),
         }
+    }
+
+    // The cursor names a frozen page from this attachment. Checking a
+    // heartbeat must never extend its age or splice in newer actors.
+    fn nearby_page(&mut self, revision: u64, now: &dyn Fn() -> Duration) -> Reply {
+        let status = self.status()?;
+        let (current, more) = paged_observation(&status)?;
+        let seen = self.seen.as_ref().ok_or("observe_first")?;
+        let continuation = self.continuation.as_mut().ok_or("page_unavailable")?;
+        let page = &continuation.page;
+        if seen["nearby_next"] != revision || page["revision"] != revision {
+            return Err("page_changed".into());
+        }
+        if now().saturating_sub(continuation.since) > TIMEOUT {
+            return Err("observation_expired".into());
+        }
+        same_control(seen, &current)?;
+        let actors = page["nearby"].as_array().ok_or("invalid_status")?;
+        for actor in actors {
+            if !contains_actor(&current, actor)
+                && !more.as_ref().is_some_and(|p| contains_actor(p, actor))
+            {
+                return Err("actor_changed".into());
+            }
+        }
+        continuation.delivered = true;
+        Ok(page.clone())
     }
 
     fn lifecycle(&mut self, name: &str, args: &Value, tick: &mut Tick<'_>) -> Reply {
@@ -221,10 +274,22 @@ impl Control {
                 Ok(doc["revision"].as_u64() > Some(previous))
             })?
             .ok_or("stale_status")?;
-        let current = observation(&status)?;
+        let (current, more) = paged_observation(&status)?;
         let seen = self.seen.as_ref().ok_or("observe_first")?;
         guard(&status, &current)?;
         let action = checked_action(name, args, seen, &current)?;
+        if name == "target" {
+            let delivered = self
+                .continuation
+                .as_ref()
+                .filter(|p| p.delivered && p.page["revision"] == seen["revision"])
+                .map(|p| &p.page);
+            for (view, extra) in [(seen, delivered), (&current, more.as_ref())] {
+                if !contains_actor(view, args) && !extra.is_some_and(|p| contains_actor(p, args)) {
+                    return Err("actor_changed".into());
+                }
+            }
+        }
         // A newer heartbeat verifies liveness. It must not renew an old
         // observation or let the caller borrow a newer player's authority.
         let revision = seen["revision"].clone();
@@ -263,6 +328,7 @@ impl Control {
 
     /// A watcher must see a heartbeat after attaching and between decisions.
     pub(super) fn next_view(&mut self, tick: &mut Tick<'_>) -> Reply {
+        self.continuation = None;
         self.seen = None;
         let revision = self.revision;
         let status = self
@@ -591,12 +657,13 @@ fn check_combat(name: &str, args: &Value, view: &Value) -> Result<(), &'static s
     Ok(())
 }
 
-fn checked_action(
-    name: &str,
-    args: &Value,
-    seen: &Value,
-    current: &Value,
-) -> Result<Value, &'static str> {
+fn contains_actor(view: &Value, actor: &Value) -> bool {
+    view["nearby"]
+        .as_array()
+        .is_some_and(|actors| actors.iter().any(|item| same_actor(item, actor)))
+}
+
+fn same_control(seen: &Value, current: &Value) -> Result<(), &'static str> {
     same_world(seen, current)?;
     if seen["player_input_revision"] != current["player_input_revision"]
         || seen["player_active"] == true
@@ -604,6 +671,16 @@ fn checked_action(
     {
         return Err("player_takeover");
     }
+    Ok(())
+}
+
+fn checked_action(
+    name: &str,
+    args: &Value,
+    seen: &Value,
+    current: &Value,
+) -> Result<Value, &'static str> {
+    same_control(seen, current)?;
     let mut action = args.clone();
     action["kind"] = json!(name);
     if matches!(name, "attack_on" | "attack_off" | "cast" | "interrupt") {
@@ -625,15 +702,6 @@ fn checked_action(
             }
             if !same_actor(&view["target"], args) {
                 return Err("target_changed");
-            }
-        }
-    } else if name == "target" {
-        for view in [seen, current] {
-            if !view["nearby"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|actor| same_actor(actor, args)))
-            {
-                return Err("actor_changed");
             }
         }
     } else if name == "approach" {
