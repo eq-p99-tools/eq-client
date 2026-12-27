@@ -5,14 +5,14 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Bound a watch to one admission. Never follow a relog into another character.
-struct Visit {
+pub(super) struct Visit {
     connection: u64,
     world: Value,
     player_input: u64,
 }
 
 impl Visit {
-    fn read(view: &Value) -> Result<Self, &'static str> {
+    pub(super) fn read(view: &Value) -> Result<Self, &'static str> {
         let player_input = view["player_input_revision"]
             .as_u64()
             .ok_or("takeover_unavailable")?;
@@ -27,6 +27,17 @@ impl Visit {
             player_input,
         })
     }
+
+    pub(super) fn check(&self, view: &Value) -> Result<(), &'static str> {
+        let current = Visit::read(view)?;
+        if current.world != self.world || current.connection != self.connection {
+            return Err("world_changed");
+        }
+        if current.player_input != self.player_input {
+            return Err("player_takeover");
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn run(
@@ -40,13 +51,7 @@ pub(super) fn run(
     let mut previous = None;
     loop {
         let view = control.next_view(tick)?;
-        let current = Visit::read(&view)?;
-        if current.world != first.world || current.connection != first.connection {
-            return Err("world_changed".into());
-        }
-        if current.player_input != first.player_input {
-            return Err("player_takeover".into());
-        }
+        first.check(&view)?;
         let now = (tick.now)();
         let choice = resident.decide(&view, now, now, true);
         if previous != Some(choice.goal) {
@@ -76,7 +81,11 @@ pub(super) fn run(
     }
 }
 
-fn finish(control: &mut Control, receipt: &Value, tick: &mut Tick<'_>) -> Result<Outcome, String> {
+pub(super) fn finish(
+    control: &mut Control,
+    receipt: &Value,
+    tick: &mut Tick<'_>,
+) -> Result<Outcome, String> {
     let id = receipt["run_id"].as_u64().ok_or("invalid_receipt")?;
     let start = (tick.now)();
     loop {
