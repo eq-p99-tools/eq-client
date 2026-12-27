@@ -1696,6 +1696,29 @@ fn ping_times_come_with_the_news_and_a_new_session_starts_at_0() {
 }
 
 #[test]
+fn outdated_game_files_without_names_warn_once_without_promising_a_list() {
+    let (mut app, sender) = held_rules_receiver();
+    app.init_resource::<crate::confirm::Asked>();
+    sender.send(WorldUpdate::FilesOutdated(Vec::new())).unwrap();
+    app.update();
+    app.update();
+    let warning = "You can play, but some game files differ from what the server expects. Update them, or the server may turn you away later.";
+    assert_eq!(
+        app.world().resource::<crate::confirm::Asked>().notice(),
+        Some(warning)
+    );
+    let chat = app.world().resource::<crate::chat::ChatState>();
+    let lines = chat.history.lines(eq_client_core::chat::ChatTab::System);
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|(_, line)| line.message.text == warning)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn outdated_game_files_are_told_in_a_notice_and_named_in_chat() {
     let (mut app, sender) = held_rules_receiver();
     app.init_resource::<crate::confirm::Asked>();
