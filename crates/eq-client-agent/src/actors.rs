@@ -1,0 +1,633 @@
+//! Actor projection over one immutable world. The host owns one evidence
+//! store per admission and resolves collision radii from loaded model data.
+//! No terrain queries, file reads or rendering are performed here.
+
+use crate::{
+    ActorCombatObs, ActorKind, ActorObs, AssistSelection, GoalDirective, Hostility, LatestVictims,
+    MAX_NEARBY_ACTORS, PostureKind, TargetEvidence,
+};
+use eq_client_core::{
+    PostureState, SpawnKind, WorldPosition, entities,
+    services::Service,
+    world::{ClientWorld, Spawn},
+};
+use eq_network_game::{
+    abilities::{self, Body},
+    combat::Consideration,
+};
+use std::{collections::BTreeMap, time::Duration};
+
+/// A missing required fact. Never substitute model size or melee reach for
+/// the collision radius, or infer an unobserved standing posture.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ActorGap {
+    /// A living actor has no representable reported posture.
+    Posture,
+    /// Invalid position, heading, motion or body dimensions.
+    Geometry,
+    /// The selected model's collision radius is unavailable.
+    Radius,
+    /// A safe merchant or pet classification is unavailable.
+    OwnershipOrClass,
+    /// The actor cannot be identified for camp name filtering.
+    Name,
+}
+
+/// Host-only diagnostics accompany the policy-visible fields. Incomplete
+/// actors do not consume slots, and a missing target is never a clear receipt.
+#[derive(Debug, Default)]
+pub struct ObservedActors {
+    /// Reconciled visible target, independent of the nearby limit.
+    pub target: Option<ActorObs>,
+    /// Nearest complete visible actors, ordered by 3D distance then spawn ID.
+    pub nearby: Vec<ActorObs>,
+    /// Counts of visible actors that could not be represented.
+    pub omissions: BTreeMap<ActorGap, usize>,
+    /// Missing fact for the selected visible actor, if any.
+    pub target_gap: Option<ActorGap>,
+    /// Visible NPCs attacking self or group missing from both output fields.
+    pub unlisted_threats: usize,
+    /// Includes attackers omitted from the nearby list and selected target.
+    pub under_attack: bool,
+    /// Evidence for reward accounting over all visible actors. None means
+    /// incomplete NPC data precludes a negative answer.
+    pub goal_has_live_target: Option<bool>,
+}
+
+/// Retain the full server reply, not the displayed or estimated level color.
+#[derive(Debug)]
+pub struct ActorEvidence {
+    admission: u64,
+    replies: BTreeMap<u16, (u64, Consideration)>,
+    /// Record only received swings and confirmed victim switches.
+    pub victims: LatestVictims,
+}
+
+impl ActorEvidence {
+    /// Create on entry, replacing the previous store on every admission.
+    pub fn new(admission: u64) -> Self {
+        Self {
+            admission,
+            replies: BTreeMap::new(),
+            victims: LatestVictims::new(admission),
+        }
+    }
+
+    /// Call immediately after applying each consideration. Supply the
+    /// admission, spawn ID and revision captured at request submission only
+    /// for a correlated reply. An ambiguous response invalidates prior evidence.
+    pub fn considered(
+        &mut self,
+        world: &ClientWorld,
+        request: Option<(u64, u16, u64)>,
+        reply: Consideration,
+    ) {
+        let id = reply.target_id;
+        self.replies.remove(&id);
+        if world.in_world()
+            && world.session_id() == Some(self.admission)
+            && let Some(actor) = world.spawn(id)
+            && request == Some((self.admission, id, actor.revision))
+            && world.considered(id) == Some(reply.color)
+        {
+            self.replies.insert(id, (actor.revision, reply));
+        }
+    }
+
+    /// Project the last reported EQ coordinates, just as the shared control
+    /// observation does. Supply the current admission's confirmed assist, and
+    /// a lookup for the current model instance's scaled collision radius.
+    /// Returns None without an actionable admission or a usable player body.
+    pub fn actors(
+        &self,
+        world: &ClientWorld,
+        now: Duration,
+        goal: &GoalDirective,
+        assisted: Option<AssistSelection>,
+        radius: impl Fn(&Spawn) -> Option<f32>,
+    ) -> Option<ObservedActors> {
+        self.actors_with_roster(
+            world,
+            now,
+            goal,
+            assisted,
+            &crate::observed_roster(world),
+            radius,
+        )
+    }
+
+    /// Reuse the roster already projected for this observation.
+    pub(crate) fn actors_with_roster(
+        &self,
+        world: &ClientWorld,
+        now: Duration,
+        goal: &GoalDirective,
+        assisted: Option<AssistSelection>,
+        roster: &[crate::GroupMemberObs],
+        radius: impl Fn(&Spawn) -> Option<f32>,
+    ) -> Option<ObservedActors> {
+        if !world.in_world() || world.session_id() != Some(self.admission) {
+            return None;
+        }
+        let me = world.player()?;
+        let from = me.position;
+        let size = if me.size == 0.0 {
+            abilities::player_size(me.race)
+        } else {
+            me.size
+        };
+        if !size.is_finite() || size <= 0.0 || !valid_position(from) {
+            return None;
+        }
+        let group: Vec<_> = roster
+            .iter()
+            .filter_map(|member| member.spawn_id.zip(member.revision))
+            .collect();
+        let view = View {
+            world,
+            from,
+            own: Body {
+                race: me.race,
+                size,
+                x: from.x,
+                y: from.y,
+            },
+            goal,
+            assisted: assisted.filter(|a| group.contains(&a.member)),
+            evidence: self,
+        };
+        let selected = world.target_intent().and_then(|target| target.spawn_id);
+        let mut out = ObservedActors::default();
+        let mut unknown = false;
+        let mut authorized = false;
+        for spawn in world.spawns().values() {
+            let state = &spawn.state;
+            let id = state.spawn_id;
+            if id == 0
+                || id == me.spawn_id
+                || spawn.revision == 0
+                || state.invisible
+                || world.hides_by_body(state)
+                || !world.can_see(state)
+            {
+                continue;
+            }
+            let kind = match world.displayed_spawn_kind(state) {
+                SpawnKind::Player => ActorKind::Player,
+                SpawnKind::Npc => ActorKind::Npc,
+                SpawnKind::NpcCorpse => ActorKind::NpcCorpse,
+                SpawnKind::PlayerCorpse => ActorKind::PlayerCorpse,
+                SpawnKind::Unknown(_) => continue,
+            };
+            let living = kind == ActorKind::Npc && spawn.health != Some(0);
+            let victim = self
+                .victims
+                .victim(self.admission, now, id, spawn.revision)
+                .filter(|_| living);
+            let hitting_me = victim.is_some_and(|(other, _)| other == me.spawn_id);
+            let hitting_group = victim.filter(|key| group.contains(key)).map(|key| key.0);
+            out.under_attack |= hitting_me;
+            out.unlisted_threats += usize::from(hitting_me || hitting_group.is_some());
+            match view.actor(
+                spawn,
+                kind,
+                radius(spawn),
+                hitting_me,
+                hitting_group,
+                group.contains(&(id, spawn.revision)),
+            ) {
+                Ok(actor) => {
+                    authorized |= actor.combat.goal_authorized;
+                    if selected == Some(id) {
+                        out.target = Some(actor.clone());
+                    }
+                    out.insert(actor);
+                }
+                Err(reason) => {
+                    unknown |= living
+                        && view.omission_matters(spawn, hitting_me || hitting_group.is_some());
+                    *out.omissions.entry(reason).or_default() += 1;
+                    if selected == Some(id) {
+                        out.target_gap = Some(reason);
+                    }
+                }
+            }
+        }
+        out.goal_has_live_target = (authorized || !unknown).then_some(authorized);
+        out.unlisted_threats -= out.shown_threats();
+        Some(out)
+    }
+}
+
+impl ObservedActors {
+    pub(crate) fn threatened(&self) -> bool {
+        self.unlisted_threats != 0 || self.shown_threats() != 0
+    }
+
+    fn shown_threats(&self) -> usize {
+        let shown = self.nearby.iter().chain(
+            self.target
+                .iter()
+                .filter(|target| !self.nearby.iter().any(|a| a.spawn_id == target.spawn_id)),
+        );
+        shown
+            .filter(|a| a.combat.is_hitting_me || a.combat.hitting_group_member.is_some())
+            .count()
+    }
+
+    fn insert(&mut self, actor: ActorObs) {
+        let place = self.nearby.partition_point(|a| {
+            a.distance
+                .total_cmp(&actor.distance)
+                .then(a.spawn_id.cmp(&actor.spawn_id))
+                .is_lt()
+        });
+        if place < MAX_NEARBY_ACTORS {
+            self.nearby.insert(place, actor);
+            self.nearby.truncate(MAX_NEARBY_ACTORS);
+        }
+    }
+}
+
+struct View<'a> {
+    world: &'a ClientWorld,
+    from: WorldPosition,
+    own: Body,
+    goal: &'a GoalDirective,
+    assisted: Option<AssistSelection>,
+    evidence: &'a ActorEvidence,
+}
+
+fn valid_position(p: WorldPosition) -> bool {
+    (0.0..eq_client_core::FULL_TURN).contains(&p.heading)
+        && [p.x, p.y, p.z].into_iter().all(f32::is_finite)
+}
+
+fn posture(spawn: &Spawn, kind: ActorKind) -> Result<PostureKind, ActorGap> {
+    if matches!(kind, ActorKind::PlayerCorpse | ActorKind::NpcCorpse) || spawn.health == Some(0) {
+        return Ok(PostureKind::Dead);
+    }
+    match spawn.posture.or(spawn.state.posture) {
+        Some(PostureState::Standing) => Ok(PostureKind::Standing),
+        Some(PostureState::Sitting) => Ok(PostureKind::Sitting),
+        Some(PostureState::Ducking) => Ok(PostureKind::Ducking),
+        _ => Err(ActorGap::Posture),
+    }
+}
+
+impl View<'_> {
+    fn player_pet(&self, owner: Option<u16>) -> Option<bool> {
+        match owner {
+            None => Some(false),
+            Some(id) if self.world.is_player(id) => Some(true),
+            Some(id) => match self.world.spawn(id)?.state.kind {
+                SpawnKind::Player => Some(true),
+                SpawnKind::Npc => Some(false),
+                _ => None,
+            },
+        }
+    }
+
+    fn omission_matters(&self, spawn: &Spawn, defending: bool) -> bool {
+        let s = &spawn.state;
+        let p = s.position;
+        let name = entities::display_name(&s.name);
+        let named = !name.is_empty() && !s.name.chars().any(char::is_control);
+        !merchant(s)
+            && self.player_pet(s.pet_owner) != Some(true)
+            && self.goal.omission_matters(
+                (s.spawn_id, spawn.revision),
+                [p.x, p.y, p.z],
+                named.then_some(name.as_str()),
+                self.assisted,
+                defending,
+            )
+    }
+
+    fn actor(
+        &self,
+        spawn: &Spawn,
+        kind: ActorKind,
+        radius: Option<f32>,
+        hitting_me: bool,
+        hitting_group: Option<u16>,
+        in_group: bool,
+    ) -> Result<ActorObs, ActorGap> {
+        let s = &spawn.state;
+        let p = s.position;
+        let (dx, dy) = (p.x - self.from.x, p.y - self.from.y);
+        let distance = dx.hypot(dy).hypot(p.z - self.from.z);
+        if !valid_position(p)
+            || !distance.is_finite()
+            || (dx == 0.0 && dy == 0.0)
+            || !s.velocity.into_iter().all(f32::is_finite)
+            || !s.size.is_finite()
+            || s.size < 0.0
+        {
+            return Err(ActorGap::Geometry);
+        }
+        let body = Body {
+            race: s.race,
+            size: s.size,
+            x: p.x,
+            y: p.y,
+        };
+        let melee_reach = abilities::melee_reach(self.own, body);
+        if !melee_reach.is_finite() {
+            return Err(ActorGap::Geometry);
+        }
+        let name = entities::display_name(&s.name);
+        if name.is_empty() || s.name.chars().any(char::is_control) {
+            return Err(ActorGap::Name);
+        }
+        let mut actor = ActorObs {
+            spawn_id: s.spawn_id,
+            revision: spawn.revision,
+            kind,
+            name,
+            level: (s.level != 0).then_some(s.level),
+            con_known: false,
+            con_color: None,
+            hostility: Hostility::Unknown,
+            attackable: false,
+            hp_pct: spawn.health,
+            pos: [p.x, p.y, p.z],
+            vel: s.velocity,
+            heading: p.heading,
+            body_radius: radius
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .ok_or(ActorGap::Radius)?,
+            combat: ActorCombatObs {
+                goal_authorized: false,
+                in_melee_range: abilities::in_melee_range(self.own, body),
+                melee_reach,
+                is_hitting_me: hitting_me,
+                hitting_group_member: hitting_group,
+            },
+            distance,
+            rel_bearing: crate::relative_bearing(dx, dy, self.from.heading),
+            target_facing_rel: crate::relative_bearing(-dx, -dy, p.heading),
+            posture: posture(spawn, kind)?,
+            is_group_member: in_group,
+        };
+        let player_pet = if kind == ActorKind::Npc {
+            if s.class.is_none() {
+                return Err(ActorGap::OwnershipOrClass);
+            }
+            self.player_pet(s.pet_owner)
+                .ok_or(ActorGap::OwnershipOrClass)?
+        } else {
+            false
+        };
+        let facts = TargetEvidence {
+            player_pet,
+            merchant: merchant(s),
+            considered: self
+                .evidence
+                .replies
+                .get(&s.spawn_id)
+                .copied()
+                .filter(|(_, c)| self.world.considered(s.spawn_id) == Some(c.color)),
+            assisted: self.assisted,
+        };
+        self.goal.assess(&mut actor, facts);
+        Ok(actor)
+    }
+}
+
+fn merchant(state: &eq_client_core::SpawnState) -> bool {
+    matches!(
+        Service::of(state),
+        Some(Service::Merchant | Service::AdventureMerchant)
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::{CombatRole, ConColor};
+    use eq_client_core::FULL_TURN;
+    use eq_client_core::{
+        PlayerState, SpawnState, WorldEvent, WorldUpdate,
+        appearance::Appearance,
+        listing::Listing,
+        names::NameParts,
+        server_rules::Server,
+        stamp::Admitted,
+        targets::{TargetAnswer, TargetState},
+        world::{Link, NoSpells},
+    };
+    use std::f32::consts::TAU;
+    use std::time::Instant;
+
+    fn game(w: &mut ClientWorld, event: WorldEvent) {
+        w.apply(&WorldUpdate::Game(event), Instant::now(), &NoSpells);
+    }
+
+    pub(crate) fn admitted() -> ClientWorld {
+        admitted_with(vec![], |_| {})
+    }
+
+    pub(crate) fn admitted_with(
+        capabilities: Vec<eq_client_core::Capability>,
+        configure: impl FnOnce(&mut PlayerState),
+    ) -> ClientWorld {
+        let mut player = PlayerState {
+            name: "Example".into(),
+            titanium_environment: None,
+            titanium_profile_type: None,
+            titanium_profile_expansions: None,
+            titanium_aa_game_master: None,
+            base_attributes: None,
+            deity: None,
+            class: Some(1),
+            spawn_id: 7,
+            race: 1,
+            gender: 0,
+            level: 25,
+            position: WorldPosition::default(),
+            mana: 0,
+            endurance: Some(0),
+            skills: None,
+            practice_points: None,
+            languages: None,
+            intoxication: None,
+            disciplines: None,
+            spell_refresh_ms: None,
+            memorized_spells: [None; 8],
+            size: 6.0,
+            walk_speed: 0.0,
+            run_speed: 0.0,
+            hp_percent: Some(100),
+            appearance: Appearance::default(),
+            listing: Listing::default(),
+            name_parts: NameParts::default(),
+            posture: Some(PostureState::Standing),
+        };
+        configure(&mut player);
+        let mut w = ClientWorld::default();
+        game(
+            &mut w,
+            WorldEvent::Entered {
+                capabilities,
+                choices: vec![],
+                session_id: 1,
+                zone: "arena".into(),
+                player: Box::new(player),
+                far_clip: None,
+                server: Server::EqEmu,
+                zone_id: 0,
+            },
+        );
+        w.apply(
+            &WorldUpdate::Connection(Link::Connected),
+            Instant::now(),
+            &NoSpells,
+        );
+        w
+    }
+
+    pub(crate) fn npc(spawn_id: u16) -> SpawnState {
+        SpawnState {
+            body_type: None,
+            class: Some(1),
+            spawn_id,
+            name: "#a_rat000".into(),
+            kind: SpawnKind::Npc,
+            race: 1,
+            gender: 0,
+            position: WorldPosition {
+                x: -4.0,
+                ..WorldPosition::default()
+            },
+            velocity: [0.0; 3],
+            forward: 0.0,
+            walk_speed: 0.0,
+            run_speed: 0.0,
+            size: 6.0,
+            invisible: false,
+            appearance: Appearance::default(),
+            level: 0,
+            listing: Listing::default(),
+            name_parts: NameParts::default(),
+            pet_owner: None,
+            hp_percent: None,
+            posture: Some(PostureState::Standing),
+        }
+    }
+
+    #[test]
+    fn nearest_visible_complete_actors_and_distant_target_use_separate_limits() {
+        let mut w = admitted();
+        let mut list: Vec<_> = (7..=40).rev().map(npc).collect();
+        list[0].position.z = 22.0;
+        list[1].position.z = 28.0;
+        list[2].position.z = 31.0;
+        list.iter_mut().find(|s| s.spawn_id == 8).unwrap().invisible = true;
+        game(&mut w, WorldEvent::Spawns(list));
+        game(
+            &mut w,
+            WorldEvent::TargetAnswer(Admitted {
+                session_id: 1,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: TargetState {
+                        revision: 900,
+                        spawn_id: Some(40),
+                        available: true,
+                    },
+                },
+            }),
+        );
+        let mut evidence = ActorEvidence::new(1);
+        let revision = w.spawn(9).unwrap().revision;
+        evidence
+            .victims
+            .record(1, (9, revision), Some((7, 1)), Duration::ZERO);
+        let seen = evidence
+            .actors(&w, Duration::ZERO, &GoalDirective::Idle, None, |s| {
+                (s.state.spawn_id != 9).then_some(2.0)
+            })
+            .unwrap();
+        let ids: Vec<_> = seen.nearby.iter().map(|a| a.spawn_id).collect();
+        assert_eq!(ids, (10..34).collect::<Vec<_>>());
+        assert_eq!(seen.omissions[&ActorGap::Radius], 1);
+        assert_eq!(seen.unlisted_threats, 1);
+        let far = seen.target.unwrap();
+        assert_eq!(far.spawn_id, 40);
+        assert_eq!(far.revision, w.spawn(40).unwrap().revision);
+        assert_eq!(far.level, None);
+        assert_eq!(far.hp_pct, None);
+        assert_eq!(far.name, "a rat");
+        assert!(far.combat.in_melee_range);
+        assert!((far.combat.melee_reach - 12.0).abs() < 1e-5);
+        let right = std::f32::consts::FRAC_PI_2;
+        assert!((far.rel_bearing - right).abs() < 1e-5);
+        assert!((far.target_facing_rel + right).abs() < 1e-5);
+        let heading = 500.0_f32 / FULL_TURN * TAU;
+        assert!(
+            (crate::relative_bearing(heading.sin(), heading.cos(), 10.0) - 22.0 / FULL_TURN * TAU)
+                .abs()
+                < 1e-5
+        );
+    }
+
+    #[test]
+    fn actor_headings_use_the_same_bounds_as_player_headings() {
+        let mut world = admitted();
+        let mut negative = npc(8);
+        negative.position.heading = -0.1;
+        let mut wrap = npc(9);
+        wrap.position.heading = FULL_TURN;
+        let mut valid = npc(10);
+        valid.position.heading = FULL_TURN - 0.1;
+        game(&mut world, WorldEvent::Spawns(vec![negative, wrap, valid]));
+        let seen = ActorEvidence::new(1)
+            .actors(&world, Duration::ZERO, &GoalDirective::Idle, None, |_| {
+                Some(1.0)
+            })
+            .unwrap();
+        assert_eq!(seen.nearby.len(), 1);
+        assert_eq!(seen.nearby[0].spawn_id, 10);
+        assert_eq!(seen.omissions[&ActorGap::Geometry], 2);
+    }
+
+    #[test]
+    fn consideration_and_victim_evidence_cannot_cross_replacement() {
+        let mut w = admitted();
+        game(&mut w, WorldEvent::Spawns(vec![npc(42)]));
+        let mut evidence = ActorEvidence::new(1);
+        let revision = w.spawn(42).unwrap().revision;
+        let goal = GoalDirective::EngageTarget {
+            spawn_id: 42,
+            revision,
+            role: CombatRole::Solo,
+        };
+        let reply = Consideration {
+            target_id: 42,
+            faction: 6,
+            color: ConColor::Blue,
+            hit_points: None,
+        };
+        game(&mut w, WorldEvent::Consideration(reply));
+        let stamp = Some((1, 42, revision));
+        evidence.considered(&w, stamp, reply);
+        evidence
+            .victims
+            .record(1, (42, revision), Some((7, 1)), Duration::ZERO);
+        let before = evidence
+            .actors(&w, Duration::ZERO, &goal, None, |_| Some(1.0))
+            .unwrap();
+        let first = &before.nearby[0];
+        assert!(first.con_known && first.combat.is_hitting_me && first.combat.goal_authorized);
+        game(&mut w, WorldEvent::Spawns(vec![npc(42)]));
+        game(&mut w, WorldEvent::Consideration(reply));
+        evidence.considered(&w, stamp, reply);
+        let after = evidence
+            .actors(&w, Duration::ZERO, &goal, None, |_| Some(1.0))
+            .unwrap();
+        let next = &after.nearby[0];
+        assert_ne!(next.revision, revision);
+        assert!(!next.con_known && !next.combat.is_hitting_me && !next.attackable);
+    }
+}

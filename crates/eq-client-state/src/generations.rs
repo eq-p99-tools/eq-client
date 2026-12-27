@@ -135,8 +135,6 @@ pub struct Dialect {
     pub latches_seat: bool,
     /// A loot row can be linked in chat.
     pub loot_item_links: bool,
-    /// Unknown languages are garbled with the Mac-era letters.
-    pub mac_letters: bool,
     /// A scribe press keeps this client's earlier order of checks.
     pub mac_scribe_order: bool,
     /// The memorize gauge shows what remains, not what is done.
@@ -219,7 +217,6 @@ const DIALECT_TITANIUM: Dialect = Dialect {
     inspect_note_read: true,
     latches_seat: true,
     loot_item_links: true,
-    mac_letters: false,
     mac_scribe_order: false,
     memorize_gauge_counts_down: true,
     own_corpse_pull: true,
@@ -272,7 +269,6 @@ const DIALECT_EQMAC: Dialect = Dialect {
     inspect_note_read: false,
     latches_seat: false,
     loot_item_links: false,
-    mac_letters: true,
     mac_scribe_order: true,
     memorize_gauge_counts_down: false,
     own_corpse_pull: false,
@@ -325,7 +321,6 @@ const DIALECT_ROF2: Dialect = Dialect {
     inspect_note_read: false,
     latches_seat: false,
     loot_item_links: false,
-    mac_letters: false,
     mac_scribe_order: false,
     memorize_gauge_counts_down: false,
     own_corpse_pull: false,

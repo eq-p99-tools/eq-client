@@ -36,6 +36,8 @@ pub const fn stand_in(dialect: GameDialect) -> Server {
     reason = "a table of yes-or-no rules, one column for each generation"
 )]
 pub(crate) struct Dialect {
+    /// Letter range used when garbling a language the listener does not know.
+    pub(crate) letters: crate::tongues::Letters,
     /// First-run hotbuttons use the verified sparse class and race defaults.
     pub(crate) seeds_character_hotbar: bool,
     /// The target's target supplies the health gauge and label.
@@ -137,6 +139,7 @@ pub(crate) struct Dialect {
 
 /// Titanium's column.
 const DIALECT_TITANIUM: Dialect = Dialect {
+    letters: crate::tongues::Letters::Titanium,
     target_of_target_health: true,
     seeds_character_hotbar: true,
     manual_meal_chat: true,
@@ -182,6 +185,7 @@ const DIALECT_TITANIUM: Dialect = Dialect {
 
 /// The Mac-era client's column.
 const DIALECT_EQMAC: Dialect = Dialect {
+    letters: crate::tongues::Letters::EqMac,
     target_of_target_health: false,
     seeds_character_hotbar: false,
     manual_meal_chat: false,
@@ -227,6 +231,7 @@ const DIALECT_EQMAC: Dialect = Dialect {
 
 /// `RoF2`'s column.
 const DIALECT_ROF2: Dialect = Dialect {
+    letters: crate::tongues::Letters::Titanium,
     target_of_target_health: false,
     seeds_character_hotbar: false,
     manual_meal_chat: false,

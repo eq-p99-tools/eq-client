@@ -430,6 +430,13 @@ pub enum GoalDirective {
 
 Positions and velocities use server world axes. X increases west, Y north and Z up. Angles and clearance rays count clockwise from forward.
 
+The shared [observation builder](../crates/eq-client-agent/src/observe.rs) reads one immutable `ClientWorld`. The host supplies measured movement, model radii and geometry for the same tick. A target-specific line of sight or path result must identify the selected spawn and its current revision. A missing observation target alone cannot confirm that the session cleared its target.
+
+- Create [actor evidence](../crates/eq-client-agent/src/actors.rs) for each admission. Correlate consideration replies to the original spawn revision. Count attackers and potential targets across all visible actors before limiting the nearby list to 24. A selected distant actor has a separate slot.
+- [Resources](../crates/eq-client-agent/src/resources.rs) use the host's simulation clock. A member whose name matches multiple player spawns keeps a roster row without a binding. Entry health alone cannot establish current health.
+- Feed the [event ring](../crates/eq-client-agent/src/events.rs) each update and its changes in receive order. Each connection owns a ring. It applies the client's language rules to incoming say, tell and group text. The first 256 events fit. Overflow invalidates the entire interval and reports the number missed.
+- Withhold decisions on `ObservationGap`. A successful snapshot consumes its events and settled outcomes once. A death snapshot ends a recording interval and permits no gameplay action.
+
 ```rust
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentObservation {

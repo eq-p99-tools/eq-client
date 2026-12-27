@@ -1,0 +1,505 @@
+//! Build one decision snapshot from immutable world facts and the ordered
+//! deltas received before that decision. No queries run against game servers.
+
+use crate::{
+    ActionOutcome, ActorEvidence, ActorGap, AgentObservation, AssistSelection, EventRing,
+    GoalDirective, GoalSource, NavHintObs, OBS_SCHEMA_VERSION, ObservedActors, ResourceGap,
+    observed_resources,
+};
+use eq_client_core::world::{ClientWorld, Spawn};
+use std::time::{Duration, Instant};
+
+/// Facts supplied by the host for the current simulation tick.
+pub struct ObservationInput {
+    /// Simulation instant used by recovery and duration estimates.
+    pub now: Instant,
+    /// Host clock shared with the event feed and latest-victim tracker.
+    pub elapsed: Duration,
+    /// Measured EQ-axis movement, in units per second.
+    pub velocity: [f32; 3],
+    /// The movement owner detected a lack of progress.
+    pub stuck: bool,
+    /// Independent combat evidence beyond auto-attack and current victims.
+    pub in_combat: bool,
+    /// Current admission's confirmed assist result, if still applicable.
+    pub assisted: Option<AssistSelection>,
+    /// Geometry measured from this snapshot's player position and heading.
+    pub nav_hint: NavHintObs,
+    /// Spawn and revision checked by any target-specific navigation query.
+    pub nav_target: Option<(u16, u64)>,
+}
+
+/// Why the host must withhold a decision and seek fresh evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationGap {
+    /// An essential player fact was unavailable.
+    Resources(ResourceGap),
+    /// Missing zone, admission, matching actor evidence or player body.
+    Admission,
+    /// Still awaiting the admission's initial control state.
+    Stun,
+    /// A required fact for the selected actor is missing.
+    Selected(ActorGap),
+    /// Selection is pending, hidden or no longer matches the current actor.
+    Selection,
+    /// Some current attackers cannot be surfaced to the policy.
+    UnlistedThreats(usize),
+    /// No eligible actor was found, but some living NPCs were incomplete.
+    GoalTarget,
+    /// Invalid clearance samples or a target query about another incarnation.
+    Navigation,
+    /// Elapsed milliseconds cannot be represented by the schema.
+    Clock,
+    /// Events beyond the bounded interval. That interval has been discarded.
+    Events(usize),
+}
+
+/// Project a tick for either host. Use the same admission's evidence, event
+/// feed, settled outcomes and model-radius resolver. A death observation is
+/// terminal for recording and must never be dispatched for gameplay.
+///
+/// # Errors
+/// On a gap revoke pending decisions. Retry only on fresh evidence. Deltas
+/// remain pending except for an overrun reported by the event feed. A real
+/// attack interrupts automatic rest even when its actor cannot be published.
+pub fn observe(
+    world: &ClientWorld,
+    goals: &mut GoalSource,
+    evidence: &ActorEvidence,
+    tick: ObservationInput,
+    radius: impl Fn(&Spawn) -> Option<f32>,
+    events: &mut EventRing,
+    settled: &mut Vec<ActionOutcome>,
+) -> Result<AgentObservation, ObservationGap> {
+    let admission_id = world
+        .session_id()
+        .filter(|_| !world.zone().is_empty())
+        .ok_or(ObservationGap::Admission)?;
+    let tick_ms = u64::try_from(tick.elapsed.as_millis()).map_err(|_| ObservationGap::Clock)?;
+    let resources = observed_resources(world, tick.now, tick.velocity, tick.stuck)
+        .map_err(ObservationGap::Resources)?;
+    let actors = if world.is_dead() {
+        // The world has revoked gameplay authority. No actor is eligible.
+        ObservedActors {
+            goal_has_live_target: Some(false),
+            ..ObservedActors::default()
+        }
+    } else {
+        let project = |goal: &GoalDirective| {
+            evidence
+                .actors_with_roster(
+                    world,
+                    tick.elapsed,
+                    goal,
+                    tick.assisted,
+                    &resources.group,
+                    &radius,
+                )
+                .ok_or(ObservationGap::Admission)
+        };
+        let seen = project(goals.active())?;
+        let resting = matches!(goals.active(), GoalDirective::Rest { .. });
+        let blocked = tick.in_combat
+            || resources.self_state.auto_attack_on
+            || seen.threatened()
+            || seen.goal_has_live_target.is_none()
+            || !resources.stun_known;
+        let goal = goals.update_combat(resources.self_state.hp_pct, blocked, seen.under_attack);
+        if seen.unlisted_threats > 0 {
+            return Err(ObservationGap::UnlistedThreats(seen.unlisted_threats));
+        }
+        if !resources.stun_known {
+            return Err(ObservationGap::Stun);
+        }
+        if let Some(gap) = seen.target_gap {
+            return Err(ObservationGap::Selected(gap));
+        }
+        // Self is already represented by self_state. The player may have no
+        // separate zone spawn. Only an acknowledged self selection qualifies,
+        // and absence from the actor list is never a clear receipt.
+        let selected_self =
+            world.target_intent().and_then(|t| t.spawn_id) == Some(resources.self_state.spawn_id);
+        if !selected_self && world.target().selected != seen.target.as_ref().map(|a| a.spawn_id) {
+            return Err(ObservationGap::Selection);
+        }
+        // Re-evaluate authorization only on a transition. This includes
+        // eligible actors beyond the nearby limit for reward accounting.
+        if resting == matches!(goal, GoalDirective::Rest { .. }) {
+            seen
+        } else {
+            project(goal)?
+        }
+    };
+    let goal_has_live_target = actors
+        .goal_has_live_target
+        .ok_or(ObservationGap::GoalTarget)?;
+    let nav = tick.nav_hint;
+    if nav.clearance_rays.iter().any(|r| !(0.0..=50.0).contains(r))
+        || ((nav.target_los.is_some() || nav.target_reachable.is_some())
+            && actors
+                .target
+                .as_ref()
+                .is_none_or(|a| tick.nav_target != Some((a.spawn_id, a.revision))))
+    {
+        return Err(ObservationGap::Navigation);
+    }
+    Ok(AgentObservation {
+        schema_version: OBS_SCHEMA_VERSION,
+        tick_ms,
+        admission_id,
+        zone: world.zone().to_owned(),
+        goal: goals.active().clone(),
+        goal_has_live_target,
+        self_state: resources.self_state,
+        target: actors.target,
+        nearby: actors.nearby,
+        group: resources.group,
+        pending_invite: resources.pending_invite,
+        nav_hint: nav,
+        events: events.drain().map_err(ObservationGap::Events)?,
+        action_outcomes: std::mem::take(settled),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ActionHead, ActionOutcomeStage, AgentEvent, CampFilter, CombatRole, PostureKind,
+        actors::tests::{admitted, npc},
+    };
+    use eq_client_core::{
+        SpawnKind, WorldEvent, WorldUpdate, ZoningAnswer,
+        combat::{Damage, DamageOutcome},
+        control::{ControlAnswer, StunState},
+        group::GroupUpdate,
+        stamp::Admitted,
+        targets::{TargetAnswer, TargetState},
+        world::NoSpells,
+    };
+
+    struct Scene {
+        world: ClientWorld,
+        goals: GoalSource,
+        evidence: ActorEvidence,
+        events: EventRing,
+        settled: Vec<ActionOutcome>,
+        now: Instant,
+    }
+
+    impl Scene {
+        fn new() -> Self {
+            Self {
+                world: admitted(),
+                goals: GoalSource::new(GoalDirective::HoldCamp {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                    radius: 10.0,
+                    role: CombatRole::Solo,
+                    filter: CampFilter::default(),
+                }),
+                evidence: ActorEvidence::new(1),
+                events: EventRing::default(),
+                settled: vec![],
+                now: Instant::now(),
+            }
+        }
+
+        fn game(&mut self, event: WorldEvent) {
+            let update = WorldUpdate::Game(event);
+            let changes = self.world.apply(&update, self.now, &NoSpells);
+            self.events.record(
+                &self.world,
+                &update,
+                &changes,
+                Duration::ZERO,
+                &mut self.evidence.victims,
+            );
+        }
+
+        fn ready(&mut self) {
+            self.game(WorldEvent::HealthPercent {
+                spawn_id: 7,
+                percent: 30,
+            });
+            self.game(WorldEvent::ControlAnswer(Admitted {
+                session_id: 1,
+                event: ControlAnswer::Stun {
+                    revision: 0,
+                    state: StunState::Clear,
+                },
+            }));
+        }
+
+        fn hit(&mut self, source_id: u16, target_id: u16) {
+            self.game(WorldEvent::Damage(Damage {
+                source_id,
+                target_id,
+                kind: 0,
+                spell_id: None,
+                outcome: DamageOutcome::Hit(9),
+                push: None,
+            }));
+        }
+
+        fn tick(&self) -> ObservationInput {
+            ObservationInput {
+                now: self.now,
+                elapsed: Duration::from_millis(100),
+                velocity: [0.0; 3],
+                stuck: false,
+                in_combat: false,
+                assisted: None,
+                nav_target: None,
+                nav_hint: NavHintObs {
+                    navmesh_ready: true,
+                    target_reachable: None,
+                    target_los: None,
+                    clearance_rays: [50.0; 8],
+                },
+            }
+        }
+
+        fn frame(&mut self, tick: ObservationInput) -> Result<AgentObservation, ObservationGap> {
+            observe(
+                &self.world,
+                &mut self.goals,
+                &self.evidence,
+                tick,
+                |_| Some(2.0),
+                &mut self.events,
+                &mut self.settled,
+            )
+        }
+    }
+
+    #[test]
+    fn resources_and_geometry_must_be_current_before_consuming_deltas() {
+        let mut scene = Scene::new();
+        assert_eq!(
+            scene.frame(scene.tick()),
+            Err(ObservationGap::Resources(ResourceGap::Health))
+        );
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 7,
+            percent: 30,
+        });
+        assert_eq!(scene.frame(scene.tick()), Err(ObservationGap::Stun));
+        scene.ready();
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.hit(8, 7);
+        scene.settled.push(ActionOutcome {
+            origin_tick_id: 2,
+            head: ActionHead::Ability,
+            stage: ActionOutcomeStage::TimedOut,
+        });
+        let mut invalid = scene.tick();
+        invalid.nav_hint.clearance_rays[0] = f32::NAN;
+        assert_eq!(scene.frame(invalid), Err(ObservationGap::Navigation));
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert_eq!(
+            (obs.tick_ms, obs.admission_id, obs.self_state.hp_pct),
+            (100, 1, 30)
+        );
+        assert!(obs.goal_has_live_target && obs.nearby[0].combat.is_hitting_me);
+        assert!(matches!(
+            obs.events.as_slice(),
+            [AgentEvent::CombatHit { damage: 9, .. }]
+        ));
+        assert_eq!(obs.action_outcomes[0].origin_tick_id, 2);
+        let next = scene.frame(scene.tick()).unwrap();
+        assert!(next.events.is_empty() && next.action_outcomes.is_empty());
+    }
+
+    #[test]
+    fn unlisted_hit_interrupts_automatic_rest_even_when_the_frame_is_withheld() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns((8..=32).map(npc).collect()));
+        assert!(matches!(
+            scene.frame(scene.tick()).unwrap().goal,
+            GoalDirective::Rest { .. }
+        ));
+        scene.hit(32, 7);
+        assert_eq!(
+            scene.frame(scene.tick()),
+            Err(ObservationGap::UnlistedThreats(1))
+        );
+        assert!(matches!(
+            scene.goals.active(),
+            GoalDirective::HoldCamp { .. }
+        ));
+        scene.game(WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 42,
+                    spawn_id: Some(32),
+                    available: true,
+                },
+            },
+        }));
+        let mut tick = scene.tick();
+        tick.nav_hint.target_los = Some(true);
+        tick.nav_target = Some((32, 0));
+        assert_eq!(scene.frame(tick), Err(ObservationGap::Navigation));
+        let mut tick = scene.tick();
+        tick.nav_hint.target_los = Some(true);
+        tick.nav_target = Some((32, scene.world.spawn(32).unwrap().revision));
+        let frame = scene.frame(tick).unwrap();
+        assert!(frame.goal_has_live_target && frame.target.unwrap().combat.goal_authorized);
+        assert!(frame.nearby.iter().all(|a| a.spawn_id != 32));
+        assert_eq!(frame.events.len(), 1);
+    }
+
+    #[test]
+    fn actor_and_group_bindings_agree_and_incomplete_facts_do_not_clear_a_goal() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut ally = npc(9);
+        ally.name = "Rin".into();
+        ally.kind = SpawnKind::Player;
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        scene.game(WorldEvent::Spawns(vec![npc(8), ally]));
+        let tick = scene.tick();
+        assert_eq!(
+            observe(
+                &scene.world,
+                &mut scene.goals,
+                &scene.evidence,
+                tick,
+                |_| None,
+                &mut scene.events,
+                &mut scene.settled
+            ),
+            Err(ObservationGap::GoalTarget)
+        );
+        scene.hit(8, 9);
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert!(matches!(obs.goal, GoalDirective::HoldCamp { .. }));
+        assert_eq!(obs.group[0].revision, Some(obs.nearby[1].revision));
+        assert_eq!(obs.nearby[0].combat.hitting_group_member, Some(9));
+    }
+
+    #[test]
+    fn line_of_sight_and_path_queries_must_name_the_current_target_revision() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.game(WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(8),
+                    available: true,
+                },
+            },
+        }));
+        let revision = scene.world.spawn(8).unwrap().revision;
+        for (los, reachable) in [(Some(true), None), (None, Some(false))] {
+            let mut tick = scene.tick();
+            tick.nav_target = Some((8, revision + 1));
+            tick.nav_hint.target_los = los;
+            tick.nav_hint.target_reachable = reachable;
+            assert_eq!(scene.frame(tick), Err(ObservationGap::Navigation));
+        }
+        let mut tick = scene.tick();
+        tick.nav_target = Some((8, revision));
+        tick.nav_hint.target_los = Some(false);
+        assert_eq!(scene.frame(tick).unwrap().nav_hint.target_los, Some(false));
+    }
+
+    #[test]
+    fn confirmed_self_selection_needs_no_zone_spawn_but_a_pending_one_is_not_clear() {
+        let mut scene = Scene::new();
+        scene.ready();
+        assert!(scene.world.spawn(7).is_none());
+        let request_id = scene.world.next_target_request();
+        scene.world.select_target(Some(7));
+        assert_eq!(scene.frame(scene.tick()), Err(ObservationGap::Selection));
+        scene.game(WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Sent {
+                request_id,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(7),
+                    available: true,
+                },
+            },
+        }));
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert_eq!(obs.self_state.spawn_id, 7);
+        assert!(obs.target.is_none());
+        assert_eq!(scene.world.target_intent().unwrap().spawn_id, Some(7));
+    }
+
+    #[test]
+    fn missing_radii_outside_the_goal_do_not_block_a_complete_candidate() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut distant = npc(9);
+        distant.position.z = 12.0;
+        let mut shop = npc(10);
+        shop.class = Some(eq_client_core::services::MERCHANT_CLASS);
+        let mut pet = npc(11);
+        pet.pet_owner = Some(7);
+        scene.game(WorldEvent::Spawns(vec![npc(8), distant, shop, pet]));
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 7,
+            percent: 99,
+        });
+        let tick = scene.tick();
+        let obs = observe(
+            &scene.world,
+            &mut scene.goals,
+            &scene.evidence,
+            tick,
+            |s| (s.state.spawn_id == 8).then_some(2.0),
+            &mut scene.events,
+            &mut scene.settled,
+        )
+        .unwrap();
+        assert!(!obs.goal_has_live_target);
+        assert_eq!(obs.nearby.len(), 1);
+        assert_eq!(obs.nearby[0].spawn_id, 8);
+        let pin = GoalDirective::EngageTarget {
+            spawn_id: 8,
+            revision: scene.world.spawn(8).unwrap().revision,
+            role: CombatRole::Solo,
+        };
+        let seen = scene
+            .evidence
+            .actors(&scene.world, Duration::ZERO, &pin, None, |s| {
+                (s.state.spawn_id == 8).then_some(2.0)
+            })
+            .unwrap();
+        assert_eq!(seen.goal_has_live_target, Some(false));
+        let missing = scene
+            .evidence
+            .actors(&scene.world, Duration::ZERO, &pin, None, |_| None)
+            .unwrap();
+        assert_eq!(missing.goal_has_live_target, None);
+    }
+
+    #[test]
+    fn terminal_observation_keeps_self_death_without_a_gameplay_target() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }));
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert_eq!(obs.events, [AgentEvent::SelfDied]);
+        assert_eq!(obs.self_state.posture, PostureKind::Dead);
+        assert!(!obs.goal_has_live_target && obs.target.is_none());
+    }
+}

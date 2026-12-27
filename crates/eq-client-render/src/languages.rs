@@ -159,11 +159,7 @@ pub(crate) fn hearing<'a>(world: &'a ClientWorld, sender: &str) -> Option<tongue
         game_master: game_master(player),
         sender_game_master: world.game_master_in_zone(sender),
         listener_stage: world.listener_garble(),
-        letters: if crate::generations::dialect(world.generation()).mac_letters {
-            tongues::Letters::EqMac
-        } else {
-            tongues::Letters::Titanium
-        },
+        letters: tongues::listener_letters(world.generation()),
     })
 }
 
