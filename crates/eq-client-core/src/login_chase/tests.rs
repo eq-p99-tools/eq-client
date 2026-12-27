@@ -599,6 +599,10 @@ fn hills_and_trunks_never_hide_the_chase() {
 
 #[test]
 fn everyone_in_the_chase_has_a_model() {
+    assert!(
+        !CREATURES.iter().any(|creature| creature.race == 36),
+        "giant rat in login chase"
+    );
     for (index, creature) in CREATURES.iter().enumerate() {
         let model = crate::races::model(creature.race, creature.gender);
         assert!(model.is_some(), "{}", creature.name);
