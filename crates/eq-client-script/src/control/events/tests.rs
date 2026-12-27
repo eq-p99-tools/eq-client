@@ -84,3 +84,30 @@ fn malformed_and_unbounded_events_cannot_cross_the_bridge() {
     let doc = json!({"cursor":1,"entries":vec![offer(1);LIMIT+1]});
     assert_eq!(read(&doc, None), Err(BAD));
 }
+
+#[test]
+fn only_lost_combat_reports_allow_a_decision_to_be_rechecked() {
+    let mut journal = Journal::default();
+    let swing = Event::Damage {
+        source_id: 23,
+        target_id: 24,
+        result: Strike::Miss,
+        spell_id: None,
+        amount: None,
+    };
+    for _ in 0..40 {
+        journal.push(&swing);
+    }
+    assert_eq!(journal.json()["decision_floor"], 0);
+    assert_eq!(read(&journal.json(), Some(0)), Err(GAP));
+    journal.push(&Event::OfferCleared);
+    for _ in 0..LIMIT {
+        journal.push(&swing);
+    }
+    assert_eq!(journal.json()["decision_floor"], 41);
+    journal.gap();
+    for _ in 0..40 {
+        journal.push(&swing);
+    }
+    assert_eq!(journal.json()["decision_floor"], 58);
+}

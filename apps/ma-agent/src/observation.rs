@@ -110,9 +110,9 @@ pub(super) fn snapshot(status: &Value, after: Option<u64>) -> Checked<Snapshot> 
     let page = second_page(agent, candidates, &mut observed)?;
     let changes = match agent.get("events") {
         Some(value) => {
-            let changes = eq_client_script::control::events::read(value, after)?;
-            observed["event_cursor"] = changes["cursor"].clone();
-            Some(changes)
+            let news = change_list(value, after)?;
+            observed["event_cursor"] = value["cursor"].clone();
+            news
         }
         None if after.is_some() => return Err("resync_required"),
         None => None,
@@ -122,6 +122,31 @@ pub(super) fn snapshot(status: &Value, after: Option<u64>) -> Checked<Snapshot> 
         page,
         changes,
     })
+}
+
+// Event completeness and the validity of an observed action are different.
+// If only combat reports fell off a full ring, validate the retained suffix
+// without returning it as a complete answer to changes_since. Every other
+// observation and command guard still runs, including the original expiry.
+fn change_list(value: &Value, after: Option<u64>) -> Checked<Option<Value>> {
+    use eq_client_script::control::events::{LIMIT, read};
+    match read(value, after) {
+        Ok(news) => Ok(Some(news)),
+        Err("resync_required")
+            if let (Some(after), Some(floor), Some(prefix)) = (
+                after,
+                value["decision_floor"].as_u64(),
+                value["cursor"]
+                    .as_u64()
+                    .and_then(|n| n.checked_sub(LIMIT as u64)),
+            ) && floor <= after
+                && after < prefix =>
+        {
+            read(value, Some(prefix))?;
+            Ok(None)
+        }
+        Err(reason) => Err(reason),
+    }
 }
 
 fn second_page(

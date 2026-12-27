@@ -80,3 +80,20 @@ fn chat_records_keep_speech_private_when_not_understood_and_flag_decode_loss() {
     assert_eq!(events::read(journal, Some(cursor)), Err("resync_required"));
     assert_eq!(journal, &json!({"cursor":cursor+1,"entries":[]}));
 }
+
+#[test]
+fn a_soft_hyphen_in_speech_does_not_drop_the_event_history() {
+    let mut rig = Rig::new();
+    let cursor = rig.ready()["agent"]["events"]["cursor"].as_u64().unwrap();
+    rig.host.receive(record(1, speech(100, "hello")), rig.now);
+    rig.host
+        .receive(record(2, speech(100, "ab\u{ad}cd")), rig.now);
+    let report = events::read(&rig.poll()["agent"]["events"], Some(cursor)).unwrap();
+    assert_eq!(report["entries"][0]["text"], "hello");
+    assert!(
+        report["entries"][1]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(" cd")
+    );
+}

@@ -129,3 +129,50 @@ fn missing_stream_support_differs_from_losing_a_stream_after_observation() {
     bridge.refused("move", &movement(), "observe_first");
     assert!(!bridge.client.inbox().exists());
 }
+
+#[test]
+fn forty_bystander_swings_do_not_prevent_an_observed_combat_stop() {
+    for (name, args) in [
+        ("attack_off", json!({})),
+        ("interrupt", json!({"spell_id":14,"cast_revision":5})),
+    ] {
+        let mut bridge = super::caster();
+        bridge.client.status["agent"]["combat"]["attack_on"] = json!(true);
+        bridge.client.status["agent"]["combat"]["active"] =
+            json!({"spell_id":14,"cast_revision":5});
+        publish(&mut bridge, 0, &json!([]));
+        let initial = bridge.observe();
+        let swings:Vec<_>=(25..=40).map(|seq|json!({
+          "seq":seq,"kind":"damage","source_id":23,"target_id":24,"result":"hit","amount":4,"spell_id":null
+        })).collect();
+        publish(&mut bridge, 40, &json!(swings));
+        bridge.client.status["agent"]["events"]["decision_floor"] = json!(0);
+        bridge.client.publish();
+        assert_eq!(bridge.call(name, &args).unwrap()["receipt"], "accepted");
+        let request = bridge.client.request();
+        assert_eq!(request["action"]["kind"], name);
+        assert_eq!(request["observed_revision"], initial["revision"]);
+        bridge.refused("changes_since", &json!({"cursor":0}), "resync_required");
+        assert_eq!(bridge.client.request(), request);
+    }
+}
+
+#[test]
+fn combat_overflow_does_not_override_takeover_or_a_lost_invitation() {
+    for (floor, active, reason) in [(1, false, "resync_required"), (0, true, "player_takeover")] {
+        let mut bridge = start();
+        let reports: Vec<_> = (25..=40)
+            .map(|seq| json!({"seq":seq,"kind":"health","spawn_id":6,"percent":75}))
+            .collect();
+        publish(&mut bridge, 40, &json!(reports));
+        let state = &mut bridge.client.status["agent"];
+        state["events"]["decision_floor"] = json!(floor);
+        if active {
+            state["player_input_revision"] = json!(4);
+            state["player_active"] = json!(true);
+        }
+        bridge.client.publish();
+        bridge.refused("move", &movement(), reason);
+        assert!(!bridge.client.inbox().exists());
+    }
+}

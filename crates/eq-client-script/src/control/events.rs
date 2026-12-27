@@ -185,13 +185,21 @@ fn chat(world: &ClientWorld, line: &ChatLine) -> Option<Event> {
     // Leave enough space for JSON escaping and a sender. Never copy
     // structured links, byte dumps or protocol metadata.
     let mut text = String::new();
-    for c in raw.chars().take(128) {
-        if text.len() + c.len_utf8() > 128 {
+    let mut chars = raw.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        let printable = if c.is_ascii() {
+            !c.is_control()
+        } else {
+            valid_text(c.encode_utf8(&mut [0; 4]))
+        };
+        let clean = if printable { c } else { ' ' };
+        if text.len() + clean.len_utf8() > 128 {
             break;
         }
-        text.push(if c.is_control() { ' ' } else { c });
+        text.push(clean);
+        chars.next();
     }
-    let truncated = text.len() < raw.len();
+    let truncated = chars.peek().is_some();
     let sender = line
         .sender
         .as_ref()
@@ -211,6 +219,8 @@ pub struct Journal {
     scope: Option<(u64, u64)>,
     cursor: u64,
     entries: VecDeque<Value>,
+    // Last sequence lost to an unknown gap or an evicted noncombat event.
+    decision_floor: u64,
     offer: Option<u64>,
     target: Option<(u16, u64)>,
     drops: std::collections::BTreeSet<u32>,
@@ -221,6 +231,7 @@ impl Journal {
     pub fn gap(&mut self) {
         self.entries.clear();
         self.cursor = self.cursor.saturating_add(1);
+        self.decision_floor = self.cursor;
     }
 
     fn push(&mut self, event: &Event) {
@@ -234,8 +245,14 @@ impl Journal {
             self.gap();
             return;
         }
-        if self.entries.len() == LIMIT {
-            self.entries.pop_front();
+        if self.entries.len() == LIMIT
+            && let Some(old) = self.entries.pop_front()
+            && !matches!(
+                old["kind"].as_str(),
+                Some("health" | "damage" | "cast" | "interrupted" | "resources" | "buff" | "buffs")
+            )
+        {
+            self.decision_floor = self.cursor + 1 - LIMIT as u64;
         }
         self.cursor = seq;
         self.entries.push_back(row);
@@ -397,7 +414,11 @@ impl Journal {
     }
 
     fn json(&self) -> Value {
-        json!({"cursor":self.cursor,"entries":self.entries})
+        let mut value = json!({"cursor":self.cursor,"entries":self.entries});
+        if self.entries.len() == LIMIT && self.cursor > LIMIT as u64 {
+            value["decision_floor"] = self.decision_floor.into();
+        }
+        value
     }
 }
 
