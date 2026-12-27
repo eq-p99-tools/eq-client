@@ -203,7 +203,10 @@ and sender; `delete NAME confirm NAME` requires the exact listed spelling.
 `login-servers.txt` lives in this client's settings directory. First launch seeds
 Project 1999, Project Quarm, Local EQEmu and Local TAKP presets. Local emulator
 presets need an explicit host; they do not guess that a loopback listener is the
-right service. For example, this is fake local configuration, not credentials:
+right service. Project 1999, TAKP, Quarm, and public EQEmu servers are fine to
+support, develop for, and connect to; connecting to these previously protected
+servers requires explicit human approval at all times. For example, this is fake
+local configuration, not credentials:
 
 ```ini
 # eq-client login servers v1

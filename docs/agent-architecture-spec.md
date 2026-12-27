@@ -6,7 +6,7 @@
 >
 > **Core Phase 1 Requirement:** Watch one character play in the **graphical client** alongside **headless party members**, take over immediately with manual input, and explicitly hand control back—with both hosts sharing the same gameplay mechanics, `HeuristicMeleePolicy`, trained IPC policies, rule-based Phase 1 `GoalSource`, and causal `.eqtraj` recording.
 >
-> **Phase 1 Scope:** Solo and group **melee combat** (`Solo`, `MainTank`, `MeleeDps`: engage, position/face/chase, auto-attack, melee abilities, `/consider`, `/assist`, adds/fleeing, sit/stand regen, death/respawn recovery) on **private local EQEmu only**, plus graphical takeover/handback (`HumanTakeover` DAgger capture), multi-session headless execution, and async batched IPC.
+> **Phase 1 Scope:** Solo and group **melee combat** (`Solo`, `MainTank`, `MeleeDps`: engage, position/face/chase, auto-attack, melee abilities, `/consider`, `/assist`, adds/fleeing, sit/stand regen, death/respawn recovery) on **local private EQEmu or any human-approved server** (including the previously protected Project 1999, TAKP, Quarm, and public EQEmu servers, with explicit human approval at all times), plus graphical takeover/handback (`HumanTakeover` DAgger capture), multi-session headless execution, and async batched IPC.
 > **Deferred to Phase 2+:** `Puller` role, looting, trading, spellcasting, and the Tier 2 strategic/social LLM planner.
 >
 > **Compatibility Policy:** `v0.2.0-rc.2` is cut and contains an early, off-by-default preview of agent control, but **we require no backwards compatibility for that preview surface**—scrap and replace it cleanly rather than keeping deprecation shims.
@@ -71,7 +71,7 @@ The maintainer decides when any of these four PRs is closed or merged; technical
 
 ---
 
-## 3. Prerequisites, Private-Server Lock, Movement Extraction & Graphical Control
+## 3. Prerequisites, Server Approval, Movement Extraction & Graphical Control
 
 ### A. Prerequisite 1: Small `eq-network` PR
 Before `crates/eq-client-agent` compiles, land one small `eq-network` PR and repin `eq-client` to it:
@@ -91,11 +91,11 @@ Plan this ~2,842-line refactor across **several focused PRs** rather than one mo
 2. **PR 2:** Extract target pursuit / `StickTarget` steering (including `chase_route.rs` and `guiding.rs`) into the shared engine-free crate with unit tests.
 3. **PR 3:** Wire the multi-session `ma-headless` runner to the shared implementation and retire the duplicate `apps/ma-headless/src/host/motion.rs` + `motion/frame.rs` code.
 
-### C. Private-Server Lock & Complete Recording Privacy (Replacing `EQ_AGENT_CONTROL`)
-- **Hard local-EQEmu enforcement (both hosts):**
-  - `apps/ma-headless` connects **only** to `ServerProtocol::EqEmu` at **local addresses only** (loopback `127.0.0.1` / `::1` or explicit private-local endpoint check in `eq-network`). It refuses Project 1999, TAKP, Quarm, and any public address.
-  - Graphical `eq-client --policy ...` and `--record-trajectories ...` enforce the **same local private EQEmu restriction** and refuse to arm or record on any public server.
-- **Complete PII stripping in `.eqtraj` by default:** Even on a private server, `.eqtraj` recordings strip **every** player name and chat string before serializing (unless an explicit local-only `--record-debug-text` flag is set):
+### C. Human-Approved Servers & Complete Recording Privacy (Replacing `EQ_AGENT_CONTROL`)
+- **Server approval (both hosts):**
+  - Project 1999, TAKP, Quarm, and public EQEmu servers are fine to support, develop for, and connect to. Do not refuse to develop for them. Connecting to one of these previously protected servers is allowed, but **requires explicit human approval at all times** for every connection and session. Otherwise, `apps/ma-headless` may use any EQEmu-compatible server, including a local EQEmu on loopback `127.0.0.1` / `::1` or a private-local endpoint.
+  - Graphical `eq-client --policy ...` and `--record-trajectories ...` follow the **same human-approval rule**: any server is allowed, and a previously protected server requires explicit human approval at all times. Development and synthetic tests for these servers need no approval; only the live connection does.
+- **Complete PII stripping in `.eqtraj` by default:** Even on a local or human-approved server, `.eqtraj` recordings strip **every** player name and chat string before serializing (unless an explicit local-only `--record-debug-text` flag is set):
   - `ActorObs::name` -> `""`
   - `GroupMemberObs::name` -> `""`
   - `PendingInviteObs::inviter` -> `""`
@@ -117,7 +117,7 @@ Because the Tier 2 LLM planner is deferred to Phase 2+, **Phase 1 needs a lightw
 - **Graphical `eq-client` goal control:** An opt-in Phase 1 **Agent HUD bar/panel** (visible when launched with `--policy`) lets the player inspect the active `GoalDirective`, switch goals at any time (**Hold Camp Here**, **Assist Current Target**, **Follow Current Target**, **Engage Current Target**, **Rest**, **Idle**), and toggle **Arm / Handback**.
 
 ### E. Graphical Client Agent Execution, Immediate Takeover & Explicit Handback (Phase 1)
-1. **Startup & Arming:** Launch graphical `eq-client` with `--policy heuristic` or `--policy ipc://127.0.0.1:PORT` (plus optional `--record-trajectories <path>`), strictly gated to local private EQEmu. Starts **disarmed (`Paused`)** by default until explicitly armed via HUD button/hotkey (or `--policy-autostart` for unattended local tests).
+1. **Startup & Arming:** Launch graphical `eq-client` with `--policy heuristic` or `--policy ipc://127.0.0.1:PORT` (plus optional `--record-trajectories <path>`). Any server is allowed; a previously protected server requires explicit human approval at all times. Starts **disarmed (`Paused`)** by default until explicitly armed via HUD button/hotkey (or `--policy-autostart` for unattended local tests).
 2. **Immediate Manual Takeover:** Any genuine manual player input (`player_input_revision` advance or `player_active == true`, moved out of `script/control/agent.rs` into the shared input owner—keyboard, mouse button, or wheel; mouse hover alone does not take over) **immediately** triggers takeover on that frame:
    1. Set active locomotion to `LocomotionIntent::Idle` and release all agent-held movement inputs.
    2. Cancel all queued/unsubmitted `CombatIntent` and `SocialAction` commands.
@@ -135,8 +135,8 @@ Because the Tier 2 LLM planner is deferred to Phase 2+, **Phase 1 needs a lightw
 
 ```mermaid
 flowchart TB
-    subgraph Server["Private Local EQEmu Server"]
-        EQ["World / Zone Servers (Local Only)"]
+    subgraph Server["EQEmu Server"]
+        EQ["World / Zone Servers (Local or Human-Approved)"]
     end
 
     subgraph Shared["Shared Engine-Free Core (eq-client-agent + eq-client-core + eq-client-movement)"]
@@ -735,11 +735,11 @@ Every `.eqtraj` file consists of:
 
 ---
 
-## 9. Phase 1 Measurable Acceptance Criteria (Private Local EQEmu Only)
+## 9. Phase 1 Measurable Acceptance Criteria (Local EQEmu or Human-Approved Servers)
 
-Phase 1 is complete when **all 7 milestones** pass on a private local EQEmu server:
+Phase 1 is complete when **all 7 milestones** pass on a local private EQEmu server, or on Project 1999, TAKP, Quarm, or a public EQEmu server with explicit human approval at all times:
 
-1. **Prerequisites, movement extraction & shared core:** Prerequisite `eq-network` PR (`Deserialize` on `Ability`/`ConColor` + `melee_reach`) is merged and repinned; route walking & pursuit (~2,842 lines across renderer and old headless motion) are extracted across incremental PRs; `crates/eq-client-agent` (including `GoalSource`, `CampFilter`, canonical `attackable`/`goal_authorized`, latest-victim aggro, auto-`attack_off` on unsafe target change, privacy stripping test, and `fixtures/v1/` golden fixtures) passes Rust and Python tests; both hosts enforce the local-EQEmu-only server lock.
+1. **Prerequisites, movement extraction & shared core:** Prerequisite `eq-network` PR (`Deserialize` on `Ability`/`ConColor` + `melee_reach`) is merged and repinned; route walking & pursuit (~2,842 lines across renderer and old headless motion) are extracted across incremental PRs; `crates/eq-client-agent` (including `GoalSource`, `CampFilter`, canonical `attackable`/`goal_authorized`, latest-victim aggro, auto-`attack_off` on unsafe target change, privacy stripping test, and `fixtures/v1/` golden fixtures) passes Rust and Python tests; both hosts require explicit human approval at all times for previously protected servers.
 2. **Graphical agent execution, immediate takeover & explicit handback:** Run `HeuristicMeleePolicy` and an IPC-served policy in graphical `eq-client` with the HUD goal selector; demonstrate immediate manual takeover during active combat (including with an in-flight IPC request—verifying immediate halt, queued-command cancellation, late-reply rejection, and `HumanTakeover` recording) and explicit handback from a fresh observation with `recurrent_reset = true`.
 3. **Mixed-host coordinated group (1 graphical + 2 headless):** Run one watched character in graphical `eq-client` alongside two `ma-headless` party members as a coordinated `MainTank` + 2 `MeleeDps` group using identical gameplay mechanics.
 4. **6 concurrent headless agents sharing zone resources:** Run 6 simultaneous `ma-headless` characters in one process in a real EQ zone containing water and doors, sharing a single `Arc<ZoneAssets>`, with concurrent movement + auto-attack + melee abilities and zero "refused attack while moving" errors.
