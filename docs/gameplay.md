@@ -57,6 +57,12 @@ resets other than the player's death clear them.
 
 ## Movement, falling and zoning
 
+If the loading screen is still up a second after entering a zone, look for
+`Loading screen still up` in the log. It reports the connection and whether the
+scene, nearby characters and windows are ready. The nearby mesh count shows
+how many are still waiting to draw. `None` means there is no count yet.
+This line appears at most once per entry.
+
 Movement is available when the admitted session grants it; there is no separate
 P99 opt-in switch. Local movement uses collision checks and bounded simulation
 steps. The display interpolates accepted movement instead of waiting for each

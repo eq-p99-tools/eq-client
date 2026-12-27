@@ -1049,9 +1049,10 @@ impl Script {
             if matches!(self.current, Some((Step::WaitZone(_), _)))
                 || online.world().pending_transfer().is_some()
             {
+                warn!("{reason}");
                 return Err(format!(
                     "This run was limited to {}. wait_zone only waits for a zone to load. \
-                     To continue in another zone, start cross_zone before the transfer begins. {reason}",
+                     To continue in another zone, start cross_zone before the transfer begins.",
                     expected.zone
                 ));
             }
