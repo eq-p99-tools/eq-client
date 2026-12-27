@@ -125,10 +125,10 @@ impl ClientWorld {
         };
         match event {
             ItemListEvent::Population { prompt_id, players } => {
-                lists.show(show(*prompt_id, ItemListKind::Join { players: *players }))
+                lists.show(show(*prompt_id, ItemListKind::Join { players: *players }));
             }
             ItemListEvent::Check { prompt_id, number } => {
-                lists.show(show(*prompt_id, ItemListKind::Check { number: *number }))
+                lists.show(show(*prompt_id, ItemListKind::Check { number: *number }));
             }
             ItemListEvent::Resolved { prompt_id } => lists.finish(*prompt_id),
             ItemListEvent::Removed { prompt_id } => {
