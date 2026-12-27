@@ -336,7 +336,7 @@ function Format-Smoke($smoke) {
         $second = if ($smoke.attempt -gt 1) { ', on the second try' } else { '' }
         return ('ok: in {0} on {1} after {2} s, camped out and closed ({3} s in all){4}' -f $smoke.zone, $smoke.server, $smoke.world_s, $smoke.seconds, $second)
     }
-    $where = if ($smoke.zone) { " (reached $($smoke.zone) after $($smoke.world_s) s)" } else { '' }
+    $where = if ($smoke['zone']) { " (reached $($smoke.zone) after $($smoke.world_s) s)" } else { '' }
     'FAILED: {0}{1}' -f $smoke.message, $where
 }
 
