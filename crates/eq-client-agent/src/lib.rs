@@ -1,16 +1,18 @@
-//! Versioned policy messages shared by the graphical and headless clients.
+//! Versioned policy messages and goal rules for graphical and headless clients.
 //!
-//! These are data contracts. A decoded action still requires live gameplay
-//! validation and a matching session, epoch and tick before dispatch.
+//! A decoded action still requires live gameplay validation and a matching
+//! session, epoch and tick before dispatch.
 
 mod action;
 mod frame;
+mod goal;
 mod obs;
 mod record;
 
 pub use action::*;
 pub use eq_network_game::{abilities::Ability, combat::ConColor};
 pub use frame::{Frame, FrameError, MAX_FRAME_BYTES, decode_frame, encode_frame};
+pub use goal::*;
 pub use obs::*;
 pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading_delta};
 

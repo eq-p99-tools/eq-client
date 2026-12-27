@@ -103,6 +103,8 @@ Plan this ~2,842-line refactor across **several focused PRs** rather than one mo
   - **Required unit test:** Write a populated `TrajectoryFrame` containing player names, inviter name, incoming `AgentEvent::Chat`, and outgoing `SocialAction::Chat` to a `.eqtraj` buffer with default settings, and assert that **none** of those strings appear anywhere in the serialized bytes.
 
 ### D. Phase 1 Rule-Based Goal Source (`GoalSource` in `crates/eq-client-agent`)
+The [shared goal rules](../crates/eq-client-agent/src/goal.rs) take an already resolved directive and evidence for one admission. Project each NPC's latest victim before updating the goal, including attackers outside the nearest-actor limit. Use the active directive to check candidates and assess targets before removing names for a recording. The library makes no requests and adds no controls to either host on its own.
+
 Because the Tier 2 LLM planner is deferred to Phase 2+, **Phase 1 needs a lightweight, deterministic rule-based `GoalSource` in Rust** shared by both graphical `eq-client` and `ma-headless`:
 - **CLI initialization (both hosts):** Accepts an initial goal on launch, e.g.:
   - `--goal hold-camp:x,y,z,radius,role` (with optional `--camp-allow-neutral`, `--camp-max-con white`, `--camp-allow-name ...`, `--camp-exclude-name ...`)
