@@ -227,6 +227,7 @@ fn a_remote_player_corpse_settles_below_its_received_position() {
         killer_id: 0,
         corpse_id: 5,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     });
     let placed = WorldEvent::BecameCorpse {
@@ -404,6 +405,7 @@ fn death() -> WorldEvent {
         killer_id: 0,
         corpse_id: 5,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     })
 }

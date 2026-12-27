@@ -131,6 +131,7 @@ fn a_late_answer_keeps_its_own_reason_after_a_death() {
             killer_id: 0,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         }),
     );

@@ -741,6 +741,7 @@ fn disabling_poll_replies_can_reach_the_session_while_dead() {
             killer_id: 9,
             corpse_id: 7,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         })],
     );

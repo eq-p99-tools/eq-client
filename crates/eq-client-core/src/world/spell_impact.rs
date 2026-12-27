@@ -67,6 +67,7 @@ impl ClientWorld {
         damage: &Damage,
         now: std::time::Instant,
         spells: &dyn SpellCatalog,
+        range: ImpactRange,
     ) -> Option<Notice> {
         let player = self.player.as_ref()?;
         let own_source = damage.source_id == player.spawn_id;
@@ -78,7 +79,7 @@ impl ClientWorld {
             Some(self.impact_actor(damage.source_id, now)?)
         };
         let speaker = source.as_ref().unwrap_or(&target);
-        if !own_source && !own_target && !within_impact_range(player.position, target.position) {
+        if !own_source && !own_target && !range.includes(player.position, target.position) {
             return None;
         }
         let spell = u32::from(damage.spell_id?);
@@ -174,9 +175,31 @@ impl ClientWorld {
     }
 }
 
+/// The two Titanium receivers check bystanders before formatting the same hit.
+#[derive(Clone, Copy)]
+pub(super) enum ImpactRange {
+    Damage,
+    Death,
+}
+
+impl ImpactRange {
+    pub(super) fn includes(self, own: WorldPosition, target: WorldPosition) -> bool {
+        match self {
+            Self::Damage => within_impact_range(own, target),
+            Self::Death => {
+                // Titanium's death handler compares horizontal distance to
+                // the victim with 50, regardless of the killer's position.
+                let x = f64::from(target.x) - f64::from(own.x);
+                let y = f64::from(target.y) - f64::from(own.y);
+                x * x + y * y <= 50.0 * 50.0
+            }
+        }
+    }
+}
+
 // Independent native trace: 452c78 looks up target; 439ca3/439bd1 sum
 // fabs(X/Y/Z) deltas at factor 1; 644804 is 75. Confirmed by read 416.
-pub(super) fn within_impact_range(own: WorldPosition, target: WorldPosition) -> bool {
+fn within_impact_range(own: WorldPosition, target: WorldPosition) -> bool {
     // Native stores each absolute delta as f32, then compares their x87
     // sum without rounding the total back to f32 at the 75-unit boundary.
     let distance = f64::from((target.x - own.x).abs())

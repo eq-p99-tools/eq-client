@@ -236,6 +236,7 @@ fn only_new_known_npc_deaths_naming_the_player_are_kill_candidates() {
         killer_id: 9,
         corpse_id: 5,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     };
     assert_eq!(

@@ -183,6 +183,7 @@ fn early_snapshots_cannot_cross_a_retired_id_or_conflicting_owner() {
             killer_id: 0,
             corpse_id: 6,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         }),
         WorldEvent::PetOwner {

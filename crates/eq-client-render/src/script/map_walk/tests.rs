@@ -358,6 +358,7 @@ fn a_zone_change_ends_the_walk_and_says_so_but_death_speaks_for_itself() {
             killer_id: 0,
             corpse_id: 7,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         });
         let transfer = eq_client_core::WorldEvent::ZoneTransfer(eq_client_core::ZoneOffer {

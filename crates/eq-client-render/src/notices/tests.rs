@@ -1796,6 +1796,7 @@ fn a_late_melee_hit_keeps_the_received_name_until_the_target_leaves() {
             corpse_id: 9,
             bind_zone_id: 0,
             corpse_name: None,
+            killing_blow: None,
         })],
     );
     assert_eq!(hit(&mut online), row("a rat"));

@@ -45,6 +45,7 @@ fn target_death_and_despawn_send_one_quiet_off_and_do_not_resume_idle_swings() {
                     killer_id: 7,
                     corpse_id: 9,
                     bind_zone_id: 0,
+                    killing_blow: None,
                     corpse_name: None,
                 })
             };

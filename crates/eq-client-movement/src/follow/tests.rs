@@ -202,6 +202,7 @@ fn npc_follow_stops_on_death_loss_replacement_or_another_admission() {
         killer_id: 1,
         corpse_id: 5,
         bind_zone_id: 0,
+        killing_blow: None,
         corpse_name: None,
     })]);
     assert_eq!(

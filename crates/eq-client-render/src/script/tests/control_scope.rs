@@ -956,6 +956,7 @@ fn direct_movement_is_withdrawn_at_death_and_cannot_restart() {
             killer_id: 0,
             corpse_id: 9,
             bind_zone_id: 0,
+            killing_blow: None,
             corpse_name: None,
         })],
     );

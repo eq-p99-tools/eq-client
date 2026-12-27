@@ -1556,6 +1556,7 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
         killer_id: 9,
         corpse_id: 8,
         bind_zone_id: 9,
+        killing_blow: None,
         corpse_name: None,
     };
     sender

@@ -1,0 +1,2 @@
+fixes:
+  - Some server dialogs on Titanium showed only **Close**. They now offer **Yes** and **No** when the server asks for a choice.

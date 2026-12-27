@@ -91,6 +91,7 @@ fn the_dead_send_only_their_own_admissions_preferences() {
             killer_id: 5,
             corpse_id: 10,
             bind_zone_id: 2,
+            killing_blow: None,
             corpse_name: None,
         }),
     );
