@@ -85,7 +85,7 @@ pub fn begin_login_picture(
         .name("Opening picture".into())
         .spawn(move || {
             if let Ok(art) = rx.recv_timeout(LIMIT)
-                && let Err(error) = native::show(&guard.0, plan.picture, start, art)
+                && let Err(error) = native::show(&guard.0, plan.surface, start, art)
             {
                 eprintln!("Could not draw the opening picture: {error}");
             }

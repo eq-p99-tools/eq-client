@@ -62,11 +62,13 @@ temporary picture covers the game window while it starts drawing. The
 client compares colours in the game's own rendered image with the picture
 before handing over. It never reads the desktop or saves the image.
 
-The game opens under the picture. The picture follows any correction to
-the game window's position. Once the game has been in front, switching to
-another program dismisses the picture. Minimizing the game also dismisses
-it. It cannot take clicks and closes after 15 seconds even if the game
-is still starting.
+The game opens under the picture. On a maximized start, the picture covers
+the desktop work area while Windows sets the size for **Restore**. The
+picture follows the game window as soon as it is maximized.
+
+Once the game has been in front, switching to another program dismisses
+the picture. Minimizing the game also dismisses it. The picture cannot
+take clicks and closes after 15 seconds even if the game is still starting.
 Screenshots, scripts, benchmarks and `--online` skip it.
 
 The **Marginal Advantage** painting stays centred for at least one second
