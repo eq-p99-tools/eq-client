@@ -86,3 +86,6 @@ Use a trusted MCP host since actor names and game state reach that host.
 
 To run the offline tests from the repository root, use
 `cargo +1.99.0 test --locked -p ma-agent`.
+
+To watch a test character with a chosen personality and take control yourself,
+see [Watch a character](PERSONALITIES.md#watch-a-character-and-take-control).
