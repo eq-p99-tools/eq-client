@@ -1,0 +1,11 @@
+fixes:
+  - "A short network outage, such as Wi-Fi dropping for a moment, no longer disconnects you at once. The client also stays connected when the network comes back in a busy zone."
+  - "`/corpse` and corpse dragging work on a corpse that died while you were in view."
+  - "On EQEmu, a new character is saved with the hair, beard and colors you chose."
+  - "On EQEmu, an attuned item, or a bag that holds one, can no longer go into a trade with another player. The server deletes such items and disconnects you."
+  - "On EQEmu, an adventure merchant who doesn't answer no longer keeps you from opening another one until the next zone."
+  - "On Quarm and TAKP, pressing **Sneak** a second time ends it."
+  - "On Quarm and TAKP, camping no longer ends in an error now and then, and an item taken out of a bag right after you put the bag down no longer shows twice."
+  - "On TAKP, one lost packet no longer ends the connection."
+  - "On Quarm and TAKP, one damaged packet no longer ends the connection."
+  - "On Quarm, some items that others dropped on the ground could not be picked up."

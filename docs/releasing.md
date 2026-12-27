@@ -185,6 +185,11 @@ Every draft ends with [the release footer](../.github/RELEASE_FOOTER.md),
 which marks the Linux and Mac downloads **unsupported**. Update that file
 when platform support changes.
 
+With Mac builds enabled, a line about the later Mac download and a hidden
+`late-macos` comment follow the footer. Put your own release text above them
+and keep both as the last two lines. The late workflow adds nothing without
+them. Add or remove no release files by hand until the Mac pair is there.
+
 1. Recheck tag resolution and main ancestry. Review the draft notes.
    Include the source, workflow and run links, target, size, digest and
    any validation limits.
