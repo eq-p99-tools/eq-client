@@ -1,0 +1,2 @@
+fixes:
+  - "In crowded areas, the client skips checking for walls between the camera and names behind it. Names at the edge of the view still show where they fit."

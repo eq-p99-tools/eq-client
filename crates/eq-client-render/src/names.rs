@@ -80,6 +80,25 @@ fn visible_head(
         .then(|| transform.transform_point(Vec3::Y * *top) + Vec3::Y * ABOVE_HEAD)
 }
 
+/// Where a name belongs on the world overlay, if nothing hides it.
+fn name_position(
+    camera: &Camera,
+    view: &GlobalTransform,
+    above: Vec3,
+    factor: f32,
+    blocked: impl FnOnce() -> bool,
+) -> Option<Vec2> {
+    // A head that cannot project needs no ray. Keep points beyond the
+    // sides of the view since part of a centred name may still show.
+    let at = camera.world_to_viewport(view, above).ok()?;
+    let size = camera.logical_viewport_size()?;
+    let local = crate::viewport::local(camera, at, factor)?;
+    if blocked() {
+        return None;
+    }
+    Some(Vec2::new(local.x, size.y / factor - local.y))
+}
+
 /// Draws a name over the player's head and every drawn spawn's, and takes
 /// away those of spawns gone or hidden by the options.
 #[allow(clippy::too_many_arguments)] // Bevy system parameters.
@@ -157,7 +176,10 @@ pub(crate) fn update(
     // The camera and the roots are top-level, so their own transforms place
     // them: reading those rather than the propagated ones keeps the names in
     // step with this frame's moves.
-    let camera = cameras.single().ok();
+    let camera = cameras
+        .single()
+        .ok()
+        .map(|(camera, view, projection)| (camera, view, projection, GlobalTransform::from(*view)));
     let geometry = collision
         .as_deref()
         .and_then(|collision| collision.0.as_ref());
@@ -166,19 +188,14 @@ pub(crate) fn update(
         // left and bottom edges; none behind the camera, past its far plane
         // (where the model is left out too) or behind a wall. How far the
         // program draws names is unread (recording checklist 6.342).
-        let place = camera.and_then(|(camera, view, projection)| {
+        let place = camera.and_then(|(camera, view, projection, global)| {
             let above = visible_head(roots.get(root).ok()?)?;
-            if projection.is_some_and(|projection| crate::camera::past_far(projection, view, above))
-                || behind_geometry(geometry, view.translation, above)
-            {
+            if projection.is_some_and(|p| crate::camera::past_far(p, view, above)) {
                 return None;
             }
-            let at = camera
-                .world_to_viewport(&GlobalTransform::from(*view), above)
-                .ok()?;
-            let size = camera.logical_viewport_size()?;
-            let local = crate::viewport::local(camera, at, factor)?;
-            Some(Vec2::new(local.x, size.y / factor - local.y))
+            name_position(camera, &global, above, factor, || {
+                behind_geometry(geometry, view.translation, above)
+            })
         });
         let Some(&tag) = drawn.0.get(&root) else {
             drawn
