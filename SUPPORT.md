@@ -76,8 +76,10 @@ The merchant quantity picker is available with the Titanium installation. The
 Mac-era merchant controls buy one unit or sell the selected stack directly.
 The movement and memorization options are offered on all current server
 policies for testing and start off. Reading the spellbook standing is a
-separate preference. The P99 list reply is off by default and applies to
-supported presence polls without joining a list.
+separate preference. On P99, use `/list` to ask about an item list.
+You choose whether to join and type any requested number yourself.
+**Answer List Presence Polls** can confirm plain checks immediately and
+numbered checks once you enter the right number.
 
 Both EQMac policies offer individual corpse-item requests.
 An EQMac receipt retires only the corpse-view row and matching manual pending

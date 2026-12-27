@@ -1145,6 +1145,29 @@ client's words, such as "You yell for help." or "Use /doability 1 through
 
 The pause order follows the [EverQuest social hotbutton guide](https://www.everquest.com/news/imported-eq-enus-51004).
 
+## Item lists on P99
+
+Type `/list` to ask the zone for the list status. If you get an invitation,
+the dialog shows how many players are on the list. Choose **Yes** to ask to
+join or **No** to decline. Only **Yes** sends a join request.
+
+By default, when the game checks that you are still there, press **OK**. If the dialog
+shows a number, first type `/list afk` followed by that number in chat,
+then press **OK**. The number stays on your computer. If you missed the
+number or got it wrong, the dialog appears again. Typing the right number
+without pressing **OK** leaves the check unfinished. If another check
+arrives first, pressing **OK** tells you that you missed the check.
+
+**Answer List Presence Polls** is off by default. If you turn it on, the
+client confirms plain checks immediately. For numbered checks, type
+`/list afk` followed by the number in the chat editor. When the number
+matches, the client presses **OK** for you. This also works if you turn
+the option on with a check open. A chat line tells you when the client
+confirms a check. You still decide whether to join. If a numbered check arrives
+while you are in another window, the client asks for your attention. On
+Windows, look for the flashing taskbar button. Use `/chat list` for chat
+channels on P99.
+
 ## Chat server channels
 
 On P99 and Titanium EQEmu, the session opens a chat-server link only when the
@@ -1154,8 +1177,8 @@ world actually offers one. These commands use the connected chat link.
   channel can take a password as `channel:password`.
 - `/leave channel` and `/leaveall` leave one channel or all of them. `/leave`
   alone goes to the chat server as it is.
-- `/list` lists the channels you are on, and `/list channel` lists who is on
-  a channel.
+- `/chat list` lists the channels you are on, and `/chat list channel` lists
+  who is on a channel. Outside P99, `/list` and `/list channel` also work.
 - `/announce` (or `/announce on` and `/announce off`) asks to be told when
   someone joins or leaves a channel. It goes as typed (inferred: the official
   client's handler for it is unread).
@@ -1205,7 +1228,7 @@ the world's next offer.
 
 The commands go to the chat server as the Titanium program sends them (read
 R49-12, recording checklist 6.616): `/join`, `/leave`, `/leaveall` and
-`/list` as typed, slash and all, and `/N text` as `;N text`. The program
+`/list` (outside P99) as typed, slash and all, and `/N text` as `;N text`. The program
 checks nothing else first. Its usage lines are its own text, not its string
 table, so the usage lines here are this client's words, in the colour the
 program uses for its own. Which of the official client's files for a

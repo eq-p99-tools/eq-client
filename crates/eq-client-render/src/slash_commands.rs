@@ -14,7 +14,7 @@ use crate::{
 /// The commands of the app.
 pub(crate) const fn all() -> SlashCommands {
     SlashCommands {
-        unspelled: &[map::find::command_line],
+        unspelled: &[map::find::command_line, chat_channels::item_list_line],
         typed: &[
             commands::help::command_line,
             // The lock goes before every command it holds.
@@ -71,7 +71,7 @@ pub(crate) const fn all() -> SlashCommands {
             // The words a command above leaves may be a game command's.
             game_commands::command_line,
         ],
-        linked: &[targeted::command_line],
+        linked: &[targeted::command_line, chat_channels::item_list_line],
         buttons: &[
             sharing::autosplit_line,
             combat::command_line,

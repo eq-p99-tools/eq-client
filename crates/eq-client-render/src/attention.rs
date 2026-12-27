@@ -1,12 +1,13 @@
-//! Flash on Tells ([`Fix::FlashOnTells`]): a tell that arrives while the
-//! client is not the focused window asks for the player's attention, as the
-//! window system shows it: on Windows the client's taskbar button flashes
+//! Desktop attention for map watches, numbered item list checks and
+//! incoming tells ([`Fix::FlashOnTells`]) while the client is in the
+//! background. On Windows the client's taskbar button flashes
 //! until the client is focused again. The request is taken back once it is,
 //! as some window systems keep it until then.
 use bevy::{ecs::system::NonSendMarker, prelude::*, window::PrimaryWindow};
 use eq_client_core::{
     chat::{ChannelName, ChatTab},
     qol::Fix,
+    world::ItemListKind,
 };
 
 /// The player's attention, as the client asks for it.
@@ -16,6 +17,9 @@ pub(crate) struct Attention {
     seen: u64,
     /// The newest local map-watch appearance notice looked at.
     map_seen: u64,
+    /// Worker, admission and prompt ID. An incomplete answer can leave
+    /// no prompt for a frame before the same check comes back.
+    list_seen: Option<(u64, u64, u64)>,
     /// Whether the client asked for attention and has not been focused
     /// since.
     asked: bool,
@@ -24,7 +28,34 @@ pub(crate) struct Attention {
     request: Option<bool>,
 }
 
-/// Watches the chat for tells, and has the window ask for attention.
+impl Attention {
+    /// Remember a numbered check even when it arrived in the foreground.
+    /// Returning to the background should not flash for it later.
+    fn new_check(&mut self, online: Option<&crate::online::OnlineState>) -> bool {
+        let Some(online) = online.filter(|state| state.world().connected()) else {
+            self.list_seen = None;
+            return false;
+        };
+        let world = online.world();
+        self.list_seen = self.list_seen.filter(|&(worker, session, _)| {
+            worker == online.connection_revision && Some(session) == world.session_id()
+        });
+        let Some(prompt) = world.item_list_prompt() else {
+            return false;
+        };
+        if !matches!(prompt.kind, ItemListKind::Check { number: Some(_) }) {
+            return false;
+        }
+        let key = (
+            online.connection_revision,
+            prompt.session_id,
+            prompt.prompt_id,
+        );
+        self.list_seen.replace(key) != Some(key)
+    }
+}
+
+/// Watch for new alerts and have the window ask for attention.
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Attention>()
         .add_systems(Update, (watch, request).chain().in_set(crate::Stage::Begin));
@@ -42,7 +73,9 @@ pub(crate) fn watch(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut attention: ResMut<Attention>,
     map: Option<Res<crate::map::WatchState>>,
+    online: Option<Res<crate::online::OnlineState>>,
 ) {
+    let check = attention.new_check(online.as_deref());
     let map_revision = map.as_ref().map_or(0, |state| state.revision);
     let map_alert = map_revision != attention.map_seen;
     attention.map_seen = map_revision;
@@ -60,7 +93,7 @@ pub(crate) fn watch(
             attention.asked = false;
             attention.request = Some(false);
         }
-    } else if map_alert || (told && options.options.qol.on(Fix::FlashOnTells)) {
+    } else if check || map_alert || (told && options.options.qol.on(Fix::FlashOnTells)) {
         attention.asked = true;
         attention.request = Some(true);
     }
@@ -226,5 +259,138 @@ mod tests {
         );
         app.update();
         assert_eq!(app.world().resource::<Attention>().request, None);
+    }
+
+    use crate::online::{OnlineState, testing};
+    use eq_client_core::{WorldEvent, server_rules::Server, stamp::Admitted};
+    use eq_network_game::item_list::ItemListEvent;
+
+    fn list_watch() -> (App, Entity) {
+        let mut app = App::new();
+        let mut online = OnlineState::new(true);
+        testing::admit_on(&mut online, Server::Project1999, 9, testing::player(7));
+        app.insert_resource(online)
+            .init_resource::<crate::chat::ChatState>()
+            .init_resource::<eq_client_state::asks::Asks>()
+            .init_resource::<crate::options::OptionsState>()
+            .init_resource::<Attention>()
+            .add_systems(Update, watch);
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    focused: false,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        (app, window)
+    }
+
+    fn next_request(app: &mut App) -> Option<bool> {
+        app.update();
+        app.world_mut().resource_mut::<Attention>().request.take()
+    }
+
+    fn received(app: &mut App, event: ItemListEvent) -> Option<bool> {
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            let session_id = online.world().session_id().unwrap();
+            testing::news(
+                &mut online,
+                [WorldEvent::ItemList(Admitted { session_id, event })],
+            );
+        }
+        next_request(app)
+    }
+
+    fn numbered(prompt_id: u64) -> ItemListEvent {
+        ItemListEvent::Check {
+            prompt_id,
+            number: Some(234),
+        }
+    }
+
+    #[test]
+    fn only_a_new_numbered_item_list_check_in_the_background_asks_for_attention() {
+        let (mut app, window) = list_watch();
+        assert_eq!(
+            received(
+                &mut app,
+                ItemListEvent::Population {
+                    prompt_id: 1,
+                    players: 8
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            received(
+                &mut app,
+                ItemListEvent::Check {
+                    prompt_id: 2,
+                    number: None
+                }
+            ),
+            None
+        );
+        assert_eq!(received(&mut app, numbered(3)), Some(true));
+        assert_eq!(next_request(&mut app), None);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        assert_eq!(next_request(&mut app), Some(false));
+        assert_eq!(received(&mut app, numbered(4)), None);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        assert_eq!(next_request(&mut app), None);
+        assert_eq!(received(&mut app, numbered(5)), Some(true));
+    }
+
+    #[test]
+    fn an_item_list_check_only_alerts_once_across_a_submitted_answer_and_reissue() {
+        let (mut app, _) = list_watch();
+        assert_eq!(received(&mut app, numbered(42)), Some(true));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let outbox = crate::outbox::Outbox::new(Some(tx));
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            let prompt = online.world().item_list_prompt().unwrap();
+            online.answer_item_list(prompt, true, &outbox).unwrap();
+            assert!(online.world().item_list_prompt().is_none());
+        }
+        assert!(rx.try_recv().is_ok());
+        assert_eq!(next_request(&mut app), None);
+        assert_eq!(received(&mut app, numbered(42)), None);
+        assert_eq!(
+            received(
+                &mut app,
+                ItemListEvent::Check {
+                    prompt_id: 42,
+                    number: Some(815)
+                }
+            ),
+            None
+        );
+        assert_eq!(received(&mut app, numbered(43)), Some(true));
+    }
+
+    #[test]
+    fn the_same_item_list_check_id_can_alert_on_a_new_admission_or_connection() {
+        let (mut app, _) = list_watch();
+        assert_eq!(received(&mut app, numbered(7)), Some(true));
+        for restart in [false, true] {
+            {
+                let mut online = app.world_mut().resource_mut::<OnlineState>();
+                if restart {
+                    online.restart();
+                }
+                testing::admit_on(&mut online, Server::Project1999, 10, testing::player(7));
+            }
+            assert_eq!(received(&mut app, numbered(7)), Some(true));
+        }
+        testing::link(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            eq_client_core::world::Link::Ended,
+        );
+        assert_eq!(next_request(&mut app), None);
     }
 }

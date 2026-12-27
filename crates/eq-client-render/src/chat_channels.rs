@@ -149,6 +149,45 @@ pub(crate) fn typed(input: &str) -> Option<Result<Asked, String>> {
 
 ask!(Asked, Waits, SessionEnds, AnyWorld);
 
+/// The zone takes the first five characters before ordinary slash expansion.
+/// Keep all arguments local, even when there is no outstanding check.
+pub(crate) fn item_list_line(line: &mut Line) -> Option<Handled> {
+    use eq_client_core::ItemListCommand;
+    use eq_client_core::world::{ItemListKind, ItemListPrompt};
+
+    let world = line.online.world();
+    let mut words = line.text.split_whitespace();
+    if !words.next()?.get(..5)?.eq_ignore_ascii_case("/list") || !world.uses_item_lists() {
+        return None;
+    }
+    let command = match (words.next(), words.next()) {
+        (None, _) => ItemListCommand::Status,
+        (Some(subcommand), Some(value))
+            if line.from_editor && subcommand.eq_ignore_ascii_case("afk") =>
+        {
+            let (
+                Some(ItemListPrompt {
+                    prompt_id,
+                    kind: ItemListKind::Check { .. },
+                    ..
+                }),
+                Ok(number),
+            ) = (world.item_list_prompt(), value.parse::<u32>())
+            else {
+                return Some(Ok(Ran::Done));
+            };
+            ItemListCommand::Answer { prompt_id, number }
+        }
+        _ => return Some(Ok(Ran::Done)),
+    };
+    Some(
+        line.outbox
+            .post(world, |stamp| ClientCommand::ItemList(stamp.on(command)))
+            .map(|()| Ran::Done)
+            .map_err(Into::into),
+    )
+}
+
 /// The chat server's channel commands, typed or on a button (checklist
 /// 6.509).
 pub(crate) fn command_line(line: &mut Line) -> Option<Handled> {

@@ -169,6 +169,53 @@ fn fixture(capacity: usize) -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
 }
 
 #[test]
+fn the_saved_list_choice_is_sent_once_per_admission_that_offers_it() {
+    use eq_client_core::options::Options;
+
+    for enabled in [false, true] {
+        let (mut app, receiver) = fixture(1);
+        let text = format!("answer_list_polls = {enabled}\n");
+        let (saved, unknown) = Options::read_keeping(&text, Options::default());
+        assert_eq!(unknown, [] as [String; 0]);
+        let mut defaults = Options::default();
+        defaults.qol.set(Fix::AnswerListPolls, !enabled);
+        let loaded = Options::read(&saved.text(), defaults);
+        assert_eq!(loaded.qol.on(Fix::AnswerListPolls), enabled);
+        app.world_mut()
+            .resource_mut::<super::super::OptionsState>()
+            .options = loaded;
+
+        for (session_id, offered) in [(2, false), (3, true), (4, true)] {
+            let capabilities = if offered {
+                vec![Capability::AnsweringListPolls]
+            } else {
+                Vec::new()
+            };
+            testing::enter_with(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                session_id,
+                testing::player(7),
+                None,
+                capabilities,
+            );
+            app.update();
+            if offered {
+                assert!(matches!(
+                    receiver.try_recv(),
+                    Ok(ClientCommand::Setting(Stamped {
+                        stamp,
+                        command: SettingCommand::ListPolls { enabled: choice },
+                    })) if stamp.session_id == session_id && choice == enabled
+                ));
+            }
+            assert!(receiver.try_recv().is_err());
+            app.update();
+            assert!(receiver.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
 fn full_queues_retry_current_choices_and_each_admission_is_initialized() {
     let (mut app, receiver) = fixture(1);
     set_run_speed(&mut app, 120);

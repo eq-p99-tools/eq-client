@@ -1323,6 +1323,14 @@ pub(crate) use eq_client_state::online::testing;
 
 #[cfg(test)]
 pub(crate) fn admitted(capabilities: Vec<eq_client_core::Capability>) -> OnlineState {
+    admitted_on(eq_client_core::server_rules::Server::EqEmu, capabilities)
+}
+
+#[cfg(test)]
+pub(crate) fn admitted_on(
+    server: eq_client_core::server_rules::Server,
+    capabilities: Vec<eq_client_core::Capability>,
+) -> OnlineState {
     let mut online = OnlineState::new(true);
     testing::news(
         &mut online,
@@ -1333,7 +1341,7 @@ pub(crate) fn admitted(capabilities: Vec<eq_client_core::Capability>) -> OnlineS
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            server: eq_client_core::server_rules::Server::EqEmu,
+            server,
             zone_id: 0,
         }],
     );

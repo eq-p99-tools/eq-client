@@ -6,7 +6,8 @@
 //! then a question of the client's own before something
 //! that cannot be undone, as Ask Before Deleting Spells asks before a spell
 //! leaves the book, or before a bug report goes. Whoever asked acts on the
-//! answer.
+//! answer. Manual item list questions wait behind these and ahead of
+//! notices. They never claim the keyboard needed for an answer in chat.
 use crate::{
     online::OnlineState,
     outbox::Outbox,
@@ -15,7 +16,7 @@ use crate::{
 use bevy::prelude::*;
 use eq_client_core::{
     confirmations::{ConsentId, ConsentKind},
-    world::{ClientWorld, ItemChoice},
+    world::{ClientWorld, ItemChoice, ItemListKind, ItemListPrompt},
 };
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnswerButton(pub(crate) bool);
 
-/// The confirmation dialog's Ok, shown only for a notice.
+/// The confirmation dialog's Ok for a notice or a presence check.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OkButton;
 
@@ -257,6 +258,7 @@ pub(crate) struct Asked {
     open: Option<Open>,
     given: Option<Given>,
     presented: Option<ConsentId>,
+    presented_list: Option<ItemListPrompt>,
     /// Words the dialog shows with only its Ok, as the program's message
     /// boxes do (0x548460 with buttons 1): waiting behind any question.
     notices: std::collections::VecDeque<String>,
@@ -320,6 +322,14 @@ impl Asked {
     /// asked.
     pub(crate) const fn busy(&self) -> bool {
         self.open.is_some() || self.given.is_some()
+    }
+
+    /// The current list question, when no other question takes precedence.
+    fn item_list(&self, world: &ClientWorld, consent: Option<ConsentId>) -> Option<ItemListPrompt> {
+        if consent.is_some() || self.open.is_some() {
+            return None;
+        }
+        world.item_list_prompt()
     }
 
     /// The server offer whose question the confirmation window last drew.
@@ -482,6 +492,7 @@ pub(crate) fn window(
     )
     .is_some()
         || asked.open.is_some()
+        || online.world().item_list_prompt().is_some()
         || !asked.notices.is_empty();
     if asking != shown.is_open(WindowId::Confirmation) {
         if asking {
@@ -510,8 +521,32 @@ pub(crate) fn settle(
     }
 }
 
-/// Answers the question when Yes or No is pressed: a resurrection or a
-/// translocate to the server, the client's own to whoever asked it.
+fn list_words(prompt: ItemListPrompt) -> String {
+    match prompt.kind {
+        ItemListKind::Join { players } => {
+            format!("Do you want to join the list? ({players} waiting)")
+        }
+        ItemListKind::Check { number: None } => "Click OK to stay on the list.".to_owned(),
+        ItemListKind::Check {
+            number: Some(number),
+        } => {
+            format!(
+                "Type /list afk {number} in chat. If this window stays open, click OK to confirm."
+            )
+        }
+    }
+}
+
+/// The question's own set of buttons is the only one that may answer it.
+fn list_choice(kind: ItemListKind, yes: Option<bool>, ok: bool) -> Option<bool> {
+    match (kind, yes, ok) {
+        (ItemListKind::Join { .. }, Some(accept), false) => Some(accept),
+        (ItemListKind::Check { .. }, None, true) => Some(true),
+        _ => None,
+    }
+}
+
+/// Sends the player's answer to the owner of the question the dialog drew.
 pub(crate) fn buttons(
     (mut online, outbox): (ResMut<OnlineState>, ResMut<Outbox>),
     (settings, messages, mut chat): (
@@ -524,30 +559,38 @@ pub(crate) fn buttons(
         crate::clicks::Clicks<AnswerButton>,
         crate::clicks::Clicks<OkButton>,
     ),
+    authored: Option<Res<crate::script::AuthoredInput>>,
 ) {
-    if ok.any()
-        && current_consent(
-            &online,
-            options.as_deref(),
-            Some(settings.0.installed_client),
-        )
-        .is_none()
-        && asked.open.is_none()
-    {
-        asked.notices.pop_front();
-    }
-    let Some(yes) = buttons.iter().next().map(|answer| answer.0) else {
+    let yes = buttons.iter().next().map(|answer| answer.0);
+    let ok = ok.any();
+    if yes.is_none() && !ok {
         return;
-    };
+    }
     let current = current_consent(
         &online,
         options.as_deref(),
         Some(settings.0.installed_client),
     );
     // A frame may have received a replacement before it draws the question.
-    if current != asked.presented {
+    let list = asked.item_list(online.world(), current);
+    if current != asked.presented || list != asked.presented_list {
         return;
     }
+    if let Some(prompt) = list {
+        if authored.is_some_and(|input| input.button(MouseButton::Left)) {
+            return;
+        }
+        if let Some(accepted) = list_choice(prompt.kind, yes, ok)
+            && let Err(reason) = online.answer_item_list(prompt, accepted, &outbox)
+        {
+            chat.history.push(crate::chat::system_line(reason));
+        }
+        return;
+    }
+    if ok && current.is_none() && asked.open.is_none() {
+        asked.notices.pop_front();
+    }
+    let Some(yes) = yes else { return };
     match current.map(|id| (id, id.kind)) {
         Some((id, ConsentKind::Resurrection)) => {
             super::resurrection::answer(&mut online, &outbox, id, yes);
@@ -577,6 +620,8 @@ pub(crate) fn buttons(
     }
 }
 
+type DialogControl = Or<(With<AnswerButton>, With<OkButton>)>;
+
 /// Shows the dialog's question.
 pub(crate) fn show(
     (online, mut asked, settings, options): (
@@ -591,26 +636,31 @@ pub(crate) fn show(
         Option<Res<crate::purchases::Titles>>,
     ),
     mut texts: Query<&mut Text, With<QuestionText>>,
-    controls: Query<Entity, With<AnswerButton>>,
+    controls: Query<Entity, DialogControl>,
     mouse: Option<ResMut<crate::clicks::LeftButton>>,
+    authored: Option<Res<crate::script::AuthoredInput>>,
 ) {
-    let current = if texts.is_empty() {
-        None
+    let (current, list) = if texts.is_empty() {
+        (None, None)
     } else {
-        current_consent(
+        let current = current_consent(
             &online,
             options.as_deref(),
             Some(settings.0.installed_client),
-        )
+        );
+        (current, asked.item_list(online.world(), current))
     };
-    if asked.presented != current {
-        // A press that began on the old question must not answer a new one.
+    let scripted = list.is_some() && authored.is_some_and(|input| input.button(MouseButton::Left));
+    if asked.presented != current || asked.presented_list != list || scripted {
+        // A held press must not move to a new prompt. Item list answers
+        // also need a player's own press, even when the release is manual.
         if let Some(mut mouse) = mouse {
             for control in &controls {
                 mouse.claim(control);
             }
         }
         asked.presented = current;
+        asked.presented_list = list;
     }
     if texts.is_empty() {
         return;
@@ -639,7 +689,7 @@ pub(crate) fn show(
                 open.question
                     .text(&names, &online, messages.as_deref(), titles.as_deref())
             }),
-            None => asked.notice().unwrap_or_default().to_owned(),
+            None => list.map_or_else(|| asked.notice().unwrap_or_default().to_owned(), list_words),
         },
     };
     for mut text in &mut texts {
@@ -649,8 +699,7 @@ pub(crate) fn show(
     }
 }
 
-/// Shows Yes and No for a question and Ok alone for a notice, as the
-/// program's dialog shows the buttons its caller names.
+/// Shows Ok alone for notices and presence checks, Yes and No otherwise.
 pub(crate) fn faces(
     (online, asked, options): (
         Res<OnlineState>,
@@ -661,14 +710,15 @@ pub(crate) fn faces(
     mut answers: Query<&mut Visibility, (With<AnswerButton>, Without<OkButton>)>,
     mut oks: Query<&mut Visibility, (With<OkButton>, Without<AnswerButton>)>,
 ) {
-    let notice = current_consent(
+    let current = current_consent(
         &online,
         options.as_deref(),
         settings.as_ref().map(|s| s.0.installed_client),
-    )
-    .is_none()
-        && asked.open.is_none()
-        && !asked.notices.is_empty();
+    );
+    let ok_only = match asked.item_list(online.world(), current) {
+        Some(prompt) => matches!(prompt.kind, ItemListKind::Check { .. }),
+        None => current.is_none() && asked.open.is_none() && !asked.notices.is_empty(),
+    };
     let shown = |on: bool| {
         if on {
             Visibility::Inherited
@@ -677,15 +727,15 @@ pub(crate) fn faces(
         }
     };
     for mut visibility in &mut answers {
-        visibility.set_if_neq(shown(!notice));
+        visibility.set_if_neq(shown(!ok_only));
     }
     for mut visibility in &mut oks {
-        visibility.set_if_neq(shown(notice));
+        visibility.set_if_neq(shown(ok_only));
     }
 }
 
 /// How the confirmation dialog binds its skin's buttons: Yes and No answer
-/// a question, Ok shows alone for a notice ([`faces`]), and any other
+/// a question, Ok shows alone for notices and checks ([`faces`]), and any other
 /// button is left out.
 pub(crate) struct Skin;
 
@@ -1020,5 +1070,398 @@ mod tests {
         asked.settle(None, now);
         assert!(!asked.busy());
         assert_eq!(asked.answer(Question::BugReport), None);
+    }
+
+    use crate::{clicks::testing as clicks, online::testing};
+    use eq_client_core::{ClientCommand, WorldEvent, server_rules::Server, stamp::Admitted};
+    use eq_network_game::item_list::{ItemListCommand, ItemListEvent};
+
+    struct ListDialog {
+        app: App,
+        rx: std::sync::mpsc::Receiver<ClientCommand>,
+        yes: Entity,
+        no: Entity,
+        ok: Entity,
+        text: Entity,
+    }
+
+    impl ListDialog {
+        fn new() -> Self {
+            let mut app = crate::testing::app();
+            let (tx, rx) = std::sync::mpsc::sync_channel(4);
+            let mut online = OnlineState::new(true);
+            testing::admit_on(&mut online, Server::Project1999, 9, testing::player(7));
+            app.insert_resource(online)
+                .insert_resource(Outbox::new(Some(tx)))
+                .init_resource::<Asked>()
+                .init_resource::<crate::chat::ChatState>()
+                .init_resource::<eq_client_state::asks::Asks>()
+                .add_systems(Update, (settle, buttons, window, show, faces).chain());
+            let world = app.world_mut();
+            let yes = world
+                .spawn((Interaction::None, AnswerButton(true), Visibility::Inherited))
+                .id();
+            let no = world
+                .spawn((
+                    Interaction::None,
+                    AnswerButton(false),
+                    Visibility::Inherited,
+                ))
+                .id();
+            let ok = world
+                .spawn((Interaction::None, OkButton, Visibility::Hidden))
+                .id();
+            let text = world.spawn((QuestionText, Text::default())).id();
+            Self {
+                app,
+                rx,
+                yes,
+                no,
+                ok,
+                text,
+            }
+        }
+
+        fn receive(&mut self, session_id: u64, event: ItemListEvent) {
+            let mut online = self.app.world_mut().resource_mut::<OnlineState>();
+            testing::news(
+                &mut online,
+                [WorldEvent::ItemList(Admitted { session_id, event })],
+            );
+        }
+
+        fn words(&self) -> &str {
+            &self.app.world().get::<Text>(self.text).unwrap().0
+        }
+
+        fn open(&self) -> bool {
+            self.app
+                .world()
+                .resource::<Shown>()
+                .is_open(WindowId::Confirmation)
+        }
+
+        fn check_controls(&self, ok: bool) {
+            assert!(self.open());
+            for (button, shown) in [(self.yes, !ok), (self.no, !ok), (self.ok, ok)] {
+                assert_eq!(
+                    *self.app.world().get::<Visibility>(button).unwrap() != Visibility::Hidden,
+                    shown
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn joining_an_item_list_needs_the_players_yes_or_no_after_the_count() {
+        for accept in [false, true] {
+            let mut dialog = ListDialog::new();
+            dialog.receive(
+                9,
+                ItemListEvent::Population {
+                    prompt_id: 41,
+                    players: 23,
+                },
+            );
+            dialog.app.update();
+            dialog.check_controls(false);
+            assert!(dialog.words().contains("23"));
+            assert!(dialog.words().contains("join"));
+            clicks::click(&mut dialog.app, dialog.ok);
+            let choice = if accept { dialog.yes } else { dialog.no };
+            clicks::press(&mut dialog.app, Some(choice));
+            assert!(dialog.rx.try_recv().is_err());
+            clicks::release(&mut dialog.app, Some(choice));
+            assert!(
+                matches!(dialog.rx.try_recv(),Ok(ClientCommand::ItemList(Stamped{
+                stamp:Stamp {session_id:9,..},
+                command:ItemListCommand::Join{prompt_id:41,accept:sent}
+            })) if sent==accept)
+            );
+            dialog.app.update();
+            assert!(!dialog.open());
+            assert!(dialog.rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn item_list_checks_leave_chat_available_and_only_a_manual_ok_confirms() {
+        use crate::keys::Typing;
+        for number in [None, Some(1742)] {
+            let mut dialog = ListDialog::new();
+            dialog.app.insert_resource(Typing::composing());
+            dialog.receive(
+                9,
+                ItemListEvent::Check {
+                    prompt_id: 53,
+                    number,
+                },
+            );
+            dialog.app.update();
+            dialog.check_controls(true);
+            assert!(dialog.words().contains("OK"));
+            assert_eq!(dialog.words().contains("/list afk 1742"), number.is_some());
+            assert_eq!(dialog.words().contains("/list"), number.is_some());
+            assert!(dialog.app.world().resource::<Typing>().only_chat_line());
+            clicks::click(&mut dialog.app, dialog.no);
+            clicks::click(&mut dialog.app, dialog.yes);
+            clicks::press(&mut dialog.app, Some(dialog.ok));
+            clicks::release(&mut dialog.app, None);
+            assert!(dialog.rx.try_recv().is_err());
+            dialog.check_controls(true);
+            clicks::click(&mut dialog.app, dialog.ok);
+            assert!(matches!(
+                dialog.rx.try_recv(),
+                Ok(ClientCommand::ItemList(Stamped {
+                    stamp: Stamp { session_id: 9, .. },
+                    command: ItemListCommand::Confirm { prompt_id: 53 }
+                }))
+            ));
+            dialog.app.update();
+            assert!(!dialog.open());
+            assert!(dialog.rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn a_numbered_check_can_reopen_and_still_needs_ok_after_typing() {
+        use crate::chat::commands::testing::editor_in;
+        let mut dialog = ListDialog::new();
+        let check = || ItemListEvent::Check {
+            prompt_id: 11,
+            number: Some(1432),
+        };
+        for event in [
+            check(),
+            ItemListEvent::Refused {
+                prompt_id: Some(11),
+                reason: "Try again.".into(),
+            },
+        ] {
+            dialog.receive(9, event);
+            dialog.app.update();
+            dialog.check_controls(true);
+            clicks::click(&mut dialog.app, dialog.ok);
+            assert!(matches!(
+                dialog.rx.try_recv(),
+                Ok(ClientCommand::ItemList(Stamped {
+                    command: ItemListCommand::Confirm { prompt_id: 11 },
+                    ..
+                }))
+            ));
+            assert!(!dialog.open());
+        }
+        dialog.receive(9, check());
+        dialog.app.update();
+        editor_in(&mut dialog.app, "/list afk 1432").unwrap();
+        dialog.app.update();
+        assert!(matches!(
+            dialog.rx.try_recv(),
+            Ok(ClientCommand::ItemList(Stamped {
+                command: ItemListCommand::Answer {
+                    prompt_id: 11,
+                    number: 1432
+                },
+                ..
+            }))
+        ));
+        assert!(dialog.rx.try_recv().is_err());
+        dialog.check_controls(true);
+        clicks::click(&mut dialog.app, dialog.ok);
+        assert!(matches!(
+            dialog.rx.try_recv(),
+            Ok(ClientCommand::ItemList(Stamped {
+                command: ItemListCommand::Confirm { prompt_id: 11 },
+                ..
+            }))
+        ));
+        dialog.receive(9, ItemListEvent::Resolved { prompt_id: 11 });
+        dialog.app.update();
+        assert!(!dialog.open());
+        assert!(dialog.rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_held_ok_cannot_answer_a_new_item_list_check_or_a_new_session() {
+        for (session_id, prompt_id) in [(9, 54), (10, 53)] {
+            for redraw in [false, true] {
+                let mut dialog = ListDialog::new();
+                let check = |prompt_id| ItemListEvent::Check {
+                    prompt_id,
+                    number: None,
+                };
+                dialog.receive(9, check(53));
+                dialog.app.update();
+                dialog.check_controls(true);
+                clicks::press(&mut dialog.app, Some(dialog.ok));
+                if session_id != 9 {
+                    let mut online = dialog.app.world_mut().resource_mut::<OnlineState>();
+                    testing::admit_on(
+                        &mut online,
+                        Server::Project1999,
+                        session_id,
+                        testing::player(7),
+                    );
+                }
+                dialog.receive(session_id, check(prompt_id));
+                if redraw {
+                    dialog.app.update();
+                }
+                clicks::release(&mut dialog.app, Some(dialog.ok));
+                assert!(dialog.rx.try_recv().is_err());
+                dialog.check_controls(true);
+                clicks::click(&mut dialog.app, dialog.ok);
+                assert!(
+                    matches!(dialog.rx.try_recv(),Ok(ClientCommand::ItemList(Stamped{
+                    stamp:Stamp {session_id:sent_session,..},
+                    command:ItemListCommand::Confirm{prompt_id:sent_id}
+                })) if (sent_session,sent_id)==(session_id,prompt_id))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_withdrawn_item_list_check_cannot_consume_the_waiting_notice() {
+        for event in [
+            ItemListEvent::Removed { prompt_id: 31 },
+            ItemListEvent::Resolved { prompt_id: 31 },
+        ] {
+            let mut dialog = ListDialog::new();
+            dialog
+                .app
+                .world_mut()
+                .resource_mut::<Asked>()
+                .notify("Still waiting.".into());
+            dialog.receive(
+                9,
+                ItemListEvent::Check {
+                    prompt_id: 31,
+                    number: None,
+                },
+            );
+            dialog.app.update();
+            dialog.check_controls(true);
+            assert!(dialog.words().contains("OK"));
+            clicks::press(&mut dialog.app, Some(dialog.ok));
+            dialog.receive(9, event);
+            clicks::release(&mut dialog.app, Some(dialog.ok));
+            dialog.check_controls(true);
+            assert_eq!(dialog.words(), "Still waiting.");
+            clicks::click(&mut dialog.app, dialog.ok);
+            assert!(!dialog.open());
+            assert!(dialog.rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn an_item_list_press_cannot_answer_a_local_question_that_takes_its_place() {
+        let mut dialog = ListDialog::new();
+        dialog.receive(
+            9,
+            ItemListEvent::Population {
+                prompt_id: 22,
+                players: 6,
+            },
+        );
+        dialog.app.update();
+        dialog.check_controls(false);
+        clicks::press(&mut dialog.app, Some(dialog.yes));
+        let question = Question::BugReport;
+        dialog
+            .app
+            .world_mut()
+            .resource_scope(|world, mut asked: Mut<Asked>| {
+                let online = world.resource::<OnlineState>();
+                asked
+                    .ask_in(
+                        "Send report?".into(),
+                        question,
+                        online.world(),
+                        Instant::now(),
+                    )
+                    .unwrap();
+            });
+        clicks::release(&mut dialog.app, Some(dialog.yes));
+        assert_eq!(dialog.words(), "Send report?");
+        assert_eq!(
+            dialog.app.world().resource::<Asked>().question(),
+            Some(question)
+        );
+        clicks::click(&mut dialog.app, dialog.no);
+        assert_eq!(
+            dialog
+                .app
+                .world_mut()
+                .resource_mut::<Asked>()
+                .answer(question),
+            Some(Answer::No)
+        );
+        dialog.check_controls(false);
+        assert!(dialog.words().contains("join"));
+        assert!(dialog.rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_scripted_press_or_release_cannot_confirm_an_item_list_check() {
+        use crate::script::AuthoredInput;
+        for scripted_press in [false, true] {
+            let mut dialog = ListDialog::new();
+            dialog.receive(
+                9,
+                ItemListEvent::Check {
+                    prompt_id: 11,
+                    number: None,
+                },
+            );
+            dialog.app.update();
+            dialog.check_controls(true);
+            let input = |scripted| {
+                if scripted {
+                    AuthoredInput::pressing(MouseButton::Left)
+                } else {
+                    AuthoredInput::default()
+                }
+            };
+            dialog.app.insert_resource(input(scripted_press));
+            clicks::press(&mut dialog.app, Some(dialog.ok));
+            dialog.app.insert_resource(input(!scripted_press));
+            clicks::release(&mut dialog.app, Some(dialog.ok));
+            assert!(dialog.rx.try_recv().is_err());
+            dialog.check_controls(true);
+        }
+    }
+
+    #[test]
+    fn a_busy_item_list_answer_needs_another_click_after_the_queue_clears() {
+        let mut dialog = ListDialog::new();
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        dialog.app.insert_resource(Outbox::new(Some(tx)));
+        dialog.receive(
+            9,
+            ItemListEvent::Check {
+                prompt_id: 13,
+                number: None,
+            },
+        );
+        dialog.app.update();
+        dialog.check_controls(true);
+        clicks::click(&mut dialog.app, dialog.ok);
+        dialog.check_controls(true);
+        assert!(rx.try_recv().is_err());
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        dialog.app.insert_resource(Outbox::new(Some(tx)));
+        dialog.app.update();
+        dialog.check_controls(true);
+        assert!(rx.try_recv().is_err());
+        clicks::click(&mut dialog.app, dialog.ok);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::ItemList(Stamped {
+                stamp: Stamp { session_id: 9, .. },
+                command: ItemListCommand::Confirm { prompt_id: 13 }
+            }))
+        ));
+        assert!(!dialog.open());
     }
 }

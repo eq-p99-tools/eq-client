@@ -824,6 +824,8 @@ pub enum Notice {
     /// how the official client words and colours each is pending read
     /// R49-12 b).
     Channel(ChannelLine),
+    /// Local feedback about an item-list request or missed presence check.
+    ItemList(String),
     /// A chat channel command was not sent, and why, in this library's
     /// words.
     ChannelRefused {

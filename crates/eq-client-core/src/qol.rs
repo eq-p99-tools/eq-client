@@ -153,8 +153,8 @@ pub enum Fix {
     /// Draws known invisible entities and marks names with parentheses.
     /// Reported visibility and interaction rules remain unchanged.
     ShowInvisible,
-    /// Answers supported P99 presence polls after an application-selected delay.
-    /// Joining a list and numeric challenges are separate actions.
+    /// Confirms plain P99 list presence checks locally as soon as they arrive.
+    /// The player still types each requested number and chooses whether to join.
     AnswerListPolls,
     /// Withholds supported client-computed hazard reports when enabled.
     /// Off reports normally; server-generated damage still applies.
@@ -541,7 +541,7 @@ impl Fix {
                 "Let a Bard use an item's click effect while singing: one click stops the song, uses the item and starts the same song again. The song is silent meanwhile. The original client asks you to stop singing first."
             }
             Self::AnswerListPolls => {
-                "Answer supported P99 list presence polls after a local delay. This does not join a list or answer numeric challenges."
+                "P99 only. Unlike the original client, this confirms plain list checks for you immediately. For numbered checks, type the number in chat with /list afk and the client presses OK. You decide whether to join."
             }
             Self::ShowFps => {
                 "Show frame rate, mean and worst frame times, and hitch count in the corner of the screen."
@@ -882,6 +882,32 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), Fix::ALL.len());
         assert_eq!(Fix::from_key("shiny"), None);
+    }
+
+    #[test]
+    fn list_poll_help_distinguishes_plain_checks_from_numbered_checks() {
+        let fix = Fix::AnswerListPolls;
+        assert!(!Settings::default().on(fix));
+        assert_eq!(fix.needs(), Some(Capability::AnsweringListPolls));
+        let guide = include_str!("../../../docs/settings.md");
+        let row = guide
+            .lines()
+            .find(|line| line.starts_with("| Answer List Presence Polls |"))
+            .unwrap();
+        for text in [fix.tooltip(), row] {
+            for detail in [
+                "P99",
+                "plain",
+                "numbered",
+                "/list afk",
+                "OK",
+                "join",
+                "original client",
+            ] {
+                assert!(text.contains(detail), "{detail} missing from {text}");
+            }
+            assert!(!text.contains("delay"));
+        }
     }
 
     #[test]

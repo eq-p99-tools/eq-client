@@ -52,7 +52,11 @@ use std::time::Instant;
 impl ClientWorld {
     /// The answer a group carries, when its admission is the current one.
     /// An answer to another admission is marked ignored.
-    fn admitted<'a, E>(&self, answer: &'a Admitted<E>, news: &mut Changes) -> Option<&'a E> {
+    pub(super) fn admitted<'a, E>(
+        &self,
+        answer: &'a Admitted<E>,
+        news: &mut Changes,
+    ) -> Option<&'a E> {
         if self.session_id == Some(answer.session_id) {
             Some(&answer.event)
         } else {
