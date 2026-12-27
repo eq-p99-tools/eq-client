@@ -153,8 +153,8 @@ pub enum Fix {
     /// Draws known invisible entities and marks names with parentheses.
     /// Reported visibility and interaction rules remain unchanged.
     ShowInvisible,
-    /// Confirms plain P99 list presence checks locally as soon as they arrive.
-    /// The player still types each requested number and chooses whether to join.
+    /// Handles P99 item list offers and presence checks silently, including
+    /// joining an offered list and supplying each numbered check's own number.
     AnswerListPolls,
     /// Withholds supported client-computed hazard reports when enabled.
     /// Off reports normally; server-generated damage still applies.
@@ -541,7 +541,7 @@ impl Fix {
                 "Let a Bard use an item's click effect while singing: one click stops the song, uses the item and starts the same song again. The song is silent meanwhile. The original client asks you to stop singing first."
             }
             Self::AnswerListPolls => {
-                "P99 only. Unlike the original client, this confirms plain list checks for you immediately. For numbered checks, type the number in chat with /list afk and the client presses OK. You decide whether to join."
+                "P99 only. Unlike the original client, this handles item lists without dialogs: it joins when offered, confirms plain checks, and supplies the requested /list afk number for numbered checks before pressing OK. A chat line says when a check is answered."
             }
             Self::ShowFps => {
                 "Show frame rate, mean and worst frame times, and hitch count in the corner of the screen."

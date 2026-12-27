@@ -77,9 +77,11 @@ Mac-era merchant controls buy one unit or sell the selected stack directly.
 The movement and memorization options are offered on all current server
 policies for testing and start off. Reading the spellbook standing is a
 separate preference. On P99, use `/list` to ask about an item list.
-You choose whether to join and type any requested number yourself.
-**Answer List Presence Polls** can confirm plain checks immediately and
-numbered checks once you enter the right number.
+Without the option below, you choose whether to join and type any requested
+number yourself. **Answer List Presence Polls** handles item lists without
+dialogs: it joins an offered list, confirms plain checks, and supplies the
+requested `/list afk` number for numbered checks before pressing **OK**.
+A chat line tells you when a check is answered.
 
 Both EQMac policies offer individual corpse-item requests.
 An EQMac receipt retires only the corpse-view row and matching manual pending

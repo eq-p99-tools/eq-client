@@ -1159,14 +1159,14 @@ without pressing **OK** leaves the check unfinished. If another check
 arrives first, pressing **OK** tells you that you missed the check.
 
 **Answer List Presence Polls** is off by default. If you turn it on, the
-client confirms plain checks immediately. For numbered checks, type
-`/list afk` followed by the number in the chat editor. When the number
-matches, the client presses **OK** for you. This also works if you turn
-the option on with a check open. A chat line tells you when the client
-confirms a check. You still decide whether to join. If a numbered check arrives
-while you are in another window, the client asks for your attention. On
-Windows, look for the flashing taskbar button. Use `/chat list` for chat
-channels on P99.
+client handles item lists without dialogs: it joins an offered list,
+confirms plain checks immediately, and answers numbered checks for you by
+supplying the requested `/list afk` number and pressing **OK** without
+waiting for you to type it. A chat line tells you when a check is answered.
+This also works if you turn the option on with an offer or check open. With
+a numbered check waiting while the option is off and you are in another
+window, the client asks for your attention; on Windows, look for the
+flashing taskbar button. Use `/chat list` for chat channels on P99.
 
 ## Chat server channels
 
