@@ -1108,6 +1108,8 @@ fn a_lost_or_superseded_scene_job_keeps_the_lake_but_a_slow_one_can_finish() {
         assert!(live(&app).opening() && !live(&app).settled());
         frame(&mut app, 0.999);
         assert!(live(&app).opening());
+        frame(&mut app, 1.0);
+        assert!(live(&app).opening());
         frame(&mut app, 0.002);
         assert!(live(&app).given_up && live(&app).settled());
         assert!(live(&app).lake());
@@ -1459,6 +1461,12 @@ fn a_failed_read_cannot_spend_the_minimum_while_the_renderer_prepares_the_painti
     assert!(live(&app).opening());
     painting_frames(&mut app, 1001);
     frame(&mut app, 0.002);
+    assert!(live(&app).opening());
+    painting_frames(&mut app, 1999);
+    frame(&mut app, 0.998);
+    assert!(live(&app).opening());
+    painting_frames(&mut app, 2000);
+    frame(&mut app, 0.001);
     assert!(live(&app).lake());
 }
 
@@ -1477,7 +1485,7 @@ fn a_missing_render_callback_cannot_extend_the_fifteen_second_deadline() {
 }
 
 #[test]
-fn a_render_stall_after_the_first_painting_frame_cannot_spend_the_centred_second() {
+fn a_render_stall_after_the_first_painting_frame_cannot_spend_the_two_second_hold() {
     let mut app = covered_login();
     app.insert_resource(Programs::default());
     frame(&mut app, 0.01);
@@ -1505,7 +1513,12 @@ fn a_render_stall_after_the_first_painting_frame_cannot_spend_the_centred_second
     }
     assert!(live(&app).opening());
     assert_eq!(title_alpha(&mut app), Some((1.0, 1.0)));
-    art.complete(resume + Duration::from_millis(950));
+    for i in 19..=38 {
+        art.complete(resume + Duration::from_millis(i * 50));
+        frame(&mut app, 0.05);
+        assert!(live(&app).opening());
+    }
+    art.complete(resume + Duration::from_millis(1950));
     frame(&mut app, 0.05);
     assert!(live(&app).lake());
 }
