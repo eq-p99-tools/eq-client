@@ -139,6 +139,14 @@ impl DecisionTracker {
         (self.connected && matches!(self.owner, Owner::Policy)).then_some(self.control_epoch)
     }
 
+    pub(crate) fn rejected(&mut self, tick: u64) {
+        if self.latest.is_some_and(|beat| beat.tick == tick) {
+            self.missed = Some(tick);
+            self.movement = None;
+            self.queued = None;
+        }
+    }
+
     /// Producer identity shared across zones and distinct from world admission.
     #[must_use]
     pub fn session_id(&self) -> u64 {
@@ -297,6 +305,66 @@ impl DecisionTracker {
         }
     }
 
+    /// Start a human interval without creating an outstanding policy request.
+    /// Also consumes the initial reset for recording-only sessions.
+    pub(crate) fn human_step(
+        &mut self,
+        tick_id: u64,
+        obs: AgentObservation,
+    ) -> Option<AgentStepInput> {
+        if matches!(self.owner, Owner::Policy) {
+            return None;
+        }
+        let reset = std::mem::replace(&mut self.reset, Reset::None);
+        Some(AgentStepInput {
+            agent_id: self.agent_id,
+            session_id: self.session_id,
+            control_epoch: self.control_epoch,
+            episode_id: self.episode_id,
+            tick_id,
+            episode_reset: reset == Reset::Episode,
+            recurrent_reset: reset != Reset::None,
+            prev_tick_fallback: false,
+            obs,
+        })
+    }
+
+    pub(crate) fn interrupt(&mut self) {
+        self.mark_missed();
+        self.movement = None;
+        self.queued = None;
+    }
+
+    // Read the interrupted decision without advancing authority or creating
+    // a new deadline. A pending reset means this owner has never reached
+    // the service, e.g. a busy write on the first tick after handback.
+    pub(crate) fn terminal_input(&self, frame: &crate::TrajectoryFrame) -> Option<AgentStepInput> {
+        let previous = self.latest?;
+        if self.policy_epoch()? != frame.control_epoch
+            || self.agent_id != frame.agent_id
+            || self.session_id != frame.session_id
+            || self.episode_id != frame.episode_id
+            || self.reset != Reset::None
+            || previous.waiting
+            || previous.tick.checked_add(1) != Some(frame.tick_id)
+            || !matches!(frame.source, TrajectorySource::Model(_))
+            || !frame.obs.events.contains(&crate::AgentEvent::SelfDied)
+        {
+            return None;
+        }
+        Some(AgentStepInput {
+            agent_id: frame.agent_id,
+            session_id: frame.session_id,
+            control_epoch: frame.control_epoch,
+            episode_id: frame.episode_id,
+            tick_id: frame.tick_id,
+            episode_reset: frame.episode_reset,
+            recurrent_reset: frame.recurrent_reset,
+            prev_tick_fallback: self.missed == Some(previous.tick),
+            obs: frame.obs.clone(),
+        })
+    }
+
     pub(crate) fn awaiting(&mut self, now: Instant, reply: &AgentActionReply) -> bool {
         self.expire(now);
         self.latest.is_some_and(|beat| {
@@ -346,6 +414,22 @@ impl DecisionTracker {
         }
     }
 
+    /// Hold only movement that remains valid throughout the proposed step.
+    /// The horizon is a prediction, not a new reading of the decision clock.
+    pub(crate) fn guard_motion(&mut self, through: Instant) -> Option<Instant> {
+        self.policy_epoch()?;
+        let (at, intent) = self.movement.as_ref()?;
+        if *intent == LocomotionIntent::Idle {
+            return None;
+        }
+        let deadline = *at + MOVEMENT_TTL;
+        if through >= deadline {
+            self.movement = None;
+            return None;
+        }
+        Some(deadline)
+    }
+
     /// Poll every simulation frame, independently of policy or socket activity.
     #[must_use]
     pub fn locomotion(&mut self, now: Instant) -> &LocomotionIntent {
@@ -359,6 +443,13 @@ impl DecisionTracker {
     pub fn take_discrete(&mut self, now: Instant) -> Option<DiscreteDecision> {
         self.expire(now);
         self.queued.take()
+    }
+
+    /// Keep only what passed arbitration without extending the expiry clock.
+    pub(crate) fn applied(&mut self, motion: LocomotionIntent) {
+        if let Some((_, current)) = &mut self.movement {
+            *current = motion;
+        }
     }
 
     /// Last missed ID in this episode. Compare with the frame being flushed.
@@ -407,6 +498,30 @@ mod tests {
     fn clock() -> impl Fn(u64) -> Instant {
         let origin = Instant::now();
         move |ms| origin + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn motion_guard_tracks_renewals_and_leaves_the_real_reply_clock_alone() {
+        let at = clock();
+        let mut d = DecisionTracker::new(1, 7);
+        d.arm();
+        let first = d.step(at(0), 1, obs(0)).unwrap();
+        assert!(d.accept(at(13), reply(&first)));
+        assert_eq!(d.guard_motion(at(312)), Some(at(313)));
+        assert!(d.take_discrete(at(13)).is_some());
+        let waiting = d.step(at(200), 2, obs(200)).unwrap();
+        // At 270 ms the next simulation step would overrun the old lease.
+        // A timely answer to the current decision can still restart steering.
+        assert_eq!(d.guard_motion(at(313)), None);
+        assert_eq!(d.locomotion(at(270)), &LocomotionIntent::Idle);
+        assert!(d.take_discrete(at(270)).is_none());
+        assert!(d.accept(at(280), reply(&waiting)));
+        assert_eq!(d.guard_motion(at(313)), Some(at(580)));
+        assert!(d.take_discrete(at(280)).is_some());
+        d.manual_input(281);
+        assert!(d.guard_motion(at(580)).is_none());
+        assert!(d.policy_epoch().is_none());
+        assert!(!d.accept(at(281), reply(&waiting)));
     }
 
     #[test]

@@ -1,0 +1,501 @@
+//! Shared per-character gameplay loop. Rendering, transport and wall-clock
+//! scheduling stay with the hosts. No request is queued here for a later beat.
+use crate::{
+    ActionDispatch, AgentActionReply, AgentDispatch, AgentStepInput, Beat, CaptureInterval,
+    CombatRequest, CommandContext, ControlTimeline, GoalDirective, GoalSource,
+    HeuristicMeleePolicy, LocomotionIntent, NavHintObs, ObservationGap, ObservationInput,
+    ObservationOwner, PolicyChoice, ReceiptEvent, RejectionReason, TrajectoryFrame,
+    TrajectorySource,
+};
+use eq_client_core::{
+    ClientCommand, WorldUpdate,
+    movement::CollisionWorld,
+    outbox::Sender,
+    world::{Changes, ClientWorld, Reset, Spawn},
+};
+use std::time::{Duration, Instant};
+
+/// All facts for a single host update. Never reuse across world applications.
+pub struct SimulationFrame<'a> {
+    /// The ordinary client state after applying the update.
+    pub world: &'a mut ClientWorld,
+    /// Same bounded delivery route used by the player's commands.
+    pub sender: &'a dyn Sender,
+    /// Current prerequisites and admission.
+    pub commands: CommandContext,
+    /// Time, navigation and velocity in the world sample's coordinate system.
+    pub observation: ObservationInput,
+    /// Horizontal collision radius resolved by the active zone's asset owner.
+    pub radius: &'a dyn Fn(&Spawn) -> Option<f32>,
+    /// Whether the host sends combat ticks.
+    pub combat_ticks: bool,
+}
+
+/// Receipt processing has no dependency on navigation or loaded models.
+pub struct UpdateFrame<'a> {
+    /// Applied world, before any subsequent projection.
+    pub world: &'a mut ClientWorld,
+    /// Ordinary command publisher without the external observation hook.
+    pub sender: &'a dyn Sender,
+    /// Use the instant and admission at which the update was applied.
+    pub commands: CommandContext,
+    /// Session clock in the same time domain as observations.
+    pub elapsed: Duration,
+    /// Whether this host sends combat ticks.
+    pub combat_ticks: bool,
+}
+
+impl<'a> From<SimulationFrame<'a>> for UpdateFrame<'a> {
+    fn from(frame: SimulationFrame<'a>) -> Self {
+        Self {
+            world: frame.world,
+            sender: frame.sender,
+            commands: frame.commands,
+            elapsed: frame.observation.elapsed,
+            combat_ticks: frame.combat_ticks,
+        }
+    }
+}
+
+/// One session, one producer identity, potentially several zone admissions.
+pub struct AgentController {
+    timeline: ControlTimeline,
+    evidence: ObservationOwner,
+    dispatch: AgentDispatch,
+    heuristic: Option<HeuristicMeleePolicy>,
+    goals: GoalSource,
+    motion: LocomotionIntent,
+    navigation: Option<NavigationScope>,
+    death_pending: bool,
+}
+
+struct NavigationScope {
+    admission: u64,
+    player: u16,
+    navmesh_ready: bool,
+}
+
+impl NavigationScope {
+    fn from_observation(obs: &crate::AgentObservation) -> Self {
+        Self {
+            admission: obs.admission_id,
+            player: obs.self_state.spawn_id,
+            navmesh_ready: obs.nav_hint.navmesh_ready,
+        }
+    }
+
+    fn terminal_hint(&self, world: &ClientWorld, collision: &CollisionWorld) -> Option<NavHintObs> {
+        let player = world.player()?;
+        let at = player.position;
+        let origin = glam::Vec3::from_array(eq_client_core::render_position(at));
+        if world.session_id()? != self.admission
+            || player.spawn_id != self.player
+            || !origin.is_finite()
+            || !(0.0..eq_client_core::FULL_TURN).contains(&at.heading)
+        {
+            return None;
+        }
+        // Last confirmed mesh readiness belongs to this admission. Movement
+        // can change all eight distances between a decision and the death.
+        Some(NavHintObs {
+            navmesh_ready: self.navmesh_ready,
+            clearance_rays: crate::clearance(collision, origin, at.heading),
+            target_los: None,
+            target_reachable: None,
+        })
+    }
+}
+
+// Authority changes may only release inputs. There is no outbox available here.
+struct Release<'a>(&'a mut LocomotionIntent);
+impl ActionDispatch for Release<'_> {
+    fn submit(&mut self, _: CombatRequest) -> Result<u64, RejectionReason> {
+        Err(RejectionReason::ControlRevoked)
+    }
+    fn drive(&mut self, _: LocomotionIntent) {
+        *self.0 = LocomotionIntent::Idle;
+    }
+}
+
+impl AgentController {
+    /// Construct paused on the first admission. A missing policy is recording only.
+    /// Returns None for an invalid heading rate.
+    ///
+    /// # Errors
+    /// Refuses to reuse an identity if system randomness is unavailable.
+    pub fn start(
+        id: u32,
+        admission: u64,
+        policy: Option<PolicyChoice>,
+        turn_rate: f32,
+        goals: GoalSource,
+    ) -> Result<Option<Self>, getrandom::Error> {
+        let source = match policy {
+            Some(PolicyChoice::Heuristic) => TrajectorySource::Heuristic,
+            Some(PolicyChoice::Ipc(_)) => TrajectorySource::Model("ipc".into()),
+            None => TrajectorySource::Human,
+        };
+        Ok(
+            ControlTimeline::start(id, source, turn_rate)?.map(|timeline| Self {
+                timeline,
+                dispatch: AgentDispatch::default(),
+                evidence: ObservationOwner::new(admission),
+                heuristic: (policy == Some(PolicyChoice::Heuristic))
+                    .then(HeuristicMeleePolicy::default),
+                goals,
+                motion: LocomotionIntent::Idle,
+                navigation: None,
+                death_pending: false,
+            }),
+        )
+    }
+
+    /// Currently active objective, including any automatic recovery.
+    pub fn goal(&self) -> &GoalDirective {
+        self.goals.active()
+    }
+
+    /// Underlying directive, unaffected by temporary recovery.
+    pub fn base_goal(&self) -> &GoalDirective {
+        self.goals.base()
+    }
+
+    /// Resolve a roster-dependent launch directive before the first beat of
+    /// a new admission, without changing the current input owner.
+    pub fn admission_goal(&mut self, goals: GoalSource) {
+        self.goals = goals;
+    }
+
+    /// Changing the goal invalidates motion and any preceding policy decision.
+    /// The operator must explicitly hand back before the new goal can run.
+    pub fn select_goal(&mut self, goal: GoalDirective, frame_ms: u64) {
+        let _ = self.manual_input(frame_ms);
+        self.goals.set_goal(goal);
+    }
+
+    /// Explicit startup authorization or handback from the HUD.
+    pub fn arm(&mut self, frame_ms: u64) {
+        self.timeline.arm(frame_ms);
+    }
+
+    /// True only when a connected policy has authority for the current generation.
+    pub fn armed(&self) -> bool {
+        self.timeline.policy_epoch().is_some()
+    }
+
+    /// Revoke before any other actions. If true, immediately open a new
+    /// interval with [`Self::beat`] before applying the first manual action.
+    #[must_use]
+    pub fn manual_input(&mut self, frame_ms: u64) -> bool {
+        self.timeline
+            .manual_input(frame_ms, &mut Release(&mut self.motion))
+    }
+
+    /// The open interval receives physical movement and observed manual input.
+    pub fn capture(&mut self) -> Option<&mut CaptureInterval> {
+        self.timeline.capture()
+    }
+
+    /// Report every non-policy command at enqueue time before local projection.
+    pub fn external_sent(&mut self, world: &ClientWorld, command: &ClientCommand) {
+        self.dispatch
+            .external_sent(world, &mut self.evidence, command);
+    }
+
+    /// Run even while a human plays, independently of socket and policy ticks.
+    pub fn expire(&mut self, now: Instant, timeout: Duration) {
+        self.evidence.expire(now, timeout);
+        for outcome in self.timeline.arbiter().expire(now, timeout) {
+            self.timeline.outcome(outcome);
+        }
+    }
+
+    /// Process exactly once after each world application, before native assist handling.
+    /// The host opens a new episode on a replacement admission.
+    ///
+    /// # Errors
+    /// A refused assist follow-up is never retried. A selection with incomplete
+    /// live evidence cannot settle and is left to expire.
+    pub fn applied(
+        &mut self,
+        frame: UpdateFrame<'_>,
+        update: &WorldUpdate,
+        changes: &Changes,
+    ) -> Result<(), RejectionReason> {
+        // A terminal delta belongs only to its death update. Even a host
+        // that skipped terminal capture cannot publish it after respawn.
+        if self.death_pending {
+            self.evidence.discard_interval();
+        }
+        self.death_pending = changes.reset == Some(Reset::Died);
+        if self.death_pending {
+            self.timeline.interrupt(&mut Release(&mut self.motion));
+        } else if changes.entered || changes.reset.is_some() {
+            self.navigation = None;
+        }
+        let UpdateFrame {
+            world,
+            sender,
+            commands,
+            elapsed,
+            combat_ticks,
+        } = frame;
+        let mut sink = self.dispatch.frame(
+            world,
+            &mut self.evidence,
+            sender,
+            commands,
+            self.timeline.policy_epoch(),
+            &mut self.motion,
+        );
+        let Some(receipt) = sink.applied(
+            update,
+            changes,
+            commands.stamp.created,
+            elapsed,
+            self.timeline.arbiter(),
+            combat_ticks,
+        )?
+        else {
+            return Ok(());
+        };
+        // An independent skill or posture receipt remains valid even if
+        // e.g. navigation is unavailable while the zone is rebuilding.
+        let outcome = match receipt.event {
+            ReceiptEvent::Evidence(e) => {
+                self.timeline
+                    .arbiter()
+                    .settle(receipt.admission, receipt.seq, e)
+            }
+            ReceiptEvent::Selected(key, _) => {
+                // The book matched the authoritative request and answer. Check
+                // the same incarnation again before releasing the barrier.
+                if world.session_id() != Some(receipt.admission)
+                    || world.target_intent().and_then(|state| state.spawn_id) != key.map(|k| k.0)
+                    || key.is_some_and(|(id, revision)| {
+                        world.spawn(id).is_none_or(|s| s.revision != revision)
+                    })
+                {
+                    return Err(RejectionReason::StaleRevision);
+                }
+                self.timeline.arbiter().settle_bound(
+                    receipt.seq,
+                    receipt.admission,
+                    crate::TargetSettlement::Selected(key),
+                )
+            }
+            ReceiptEvent::AssistCandidate(_) => None,
+        };
+        if let Some(outcome) = outcome {
+            self.timeline.outcome(outcome);
+        }
+        Ok(())
+    }
+
+    /// Sample an interval at 10 Hz or immediately upon manual takeover.
+    /// Built-in decisions use the same live validation as model replies.
+    /// Send only a returned request to IPC. Enqueue the completed frame once.
+    ///
+    /// # Errors
+    /// Missing evidence stops input immediately. Close the interval before
+    /// retrying and record the discontinuity as a new episode.
+    pub fn beat(&mut self, frame: SimulationFrame<'_>) -> Result<Beat, ObservationGap> {
+        let now = frame.observation.now;
+        let world = frame.world;
+        let obs = self
+            .evidence
+            .beat(
+                world,
+                &mut self.goals,
+                frame.observation,
+                frame.radius,
+                &mut Vec::new(),
+            )
+            .inspect_err(|_| self.timeline.interrupt(&mut Release(&mut self.motion)))?;
+        self.navigation = Some(NavigationScope::from_observation(&obs));
+        let mut beat = self.timeline.beat(now, obs);
+        if world.is_dead() || !world.in_world() {
+            self.timeline.interrupt(&mut Release(&mut self.motion));
+            beat.request = None;
+        } else if let Some(policy) = &mut self.heuristic
+            && let Some(step) = beat.request.take()
+        {
+            let reply = policy.reply(&step);
+            let mut sink = self.dispatch.frame(
+                world,
+                &mut self.evidence,
+                frame.sender,
+                frame.commands,
+                self.timeline.policy_epoch(),
+                &mut self.motion,
+            );
+            // No updates can run between this observation and synchronous dispatch.
+            let _ = self.timeline.reply(now, reply, &step.obs, &mut sink);
+        }
+        Ok(beat)
+    }
+
+    /// Mark a skipped socket write. Never resend that observation.
+    pub fn send_failed(&mut self, step: &AgentStepInput) {
+        self.timeline.send_failed(step);
+    }
+
+    /// Revalidate against this frame, without consuming pending event deltas.
+    ///
+    /// # Errors
+    /// Refuses a revoked or incomplete live view. Late replies have no effect.
+    pub fn reply(
+        &mut self,
+        frame: SimulationFrame<'_>,
+        reply: AgentActionReply,
+    ) -> Result<bool, RejectionReason> {
+        let now = frame.observation.now;
+        if !self.timeline.awaiting(now, &reply) {
+            return Ok(false);
+        }
+        let live = self
+            .evidence
+            .live(
+                frame.world,
+                &mut self.goals,
+                frame.observation,
+                frame.radius,
+            )
+            .map_err(|_| {
+                self.timeline.interrupt(&mut Release(&mut self.motion));
+                RejectionReason::ControlRevoked
+            })?;
+        self.navigation = Some(NavigationScope::from_observation(&live));
+        let mut sink = self.dispatch.frame(
+            frame.world,
+            &mut self.evidence,
+            frame.sender,
+            frame.commands,
+            self.timeline.policy_epoch(),
+            &mut self.motion,
+        );
+        self.timeline.reply(now, reply, &live, &mut sink)
+    }
+
+    /// Release policy steering if the host cannot sample again before expiry.
+    /// Returns the deadline of any remaining movement. This checks only the
+    /// active policy's movement and never advances or dispatches a decision.
+    #[must_use]
+    pub fn guard_motion(&mut self, through: Instant) -> Option<Instant> {
+        if !self.armed() {
+            return None;
+        }
+        let deadline = self.timeline.guard_motion(through);
+        if deadline.is_none() {
+            self.motion = LocomotionIntent::Idle;
+        }
+        deadline
+    }
+
+    /// Sample on every simulation frame. This enforces movement expiry while IPC is stalled.
+    pub fn motion(&mut self, now: Instant) -> &LocomotionIntent {
+        if self.timeline.motion(now) == &LocomotionIntent::Idle {
+            self.motion = LocomotionIntent::Idle;
+        }
+        &self.motion
+    }
+
+    /// Immediately halt on a connection loss or revoked game admission.
+    pub fn disconnect(&mut self) {
+        self.timeline.disconnect(&mut Release(&mut self.motion));
+    }
+
+    /// Resume IPC on a new episode. Does not take control away from a human.
+    pub fn reconnect(&mut self) {
+        self.timeline.reconnect();
+    }
+
+    /// Stop movement, reject replies and close an incomplete interval once.
+    /// Repeated gaps before the next beat share a single reset. Commands
+    /// already sent still await evidence from the same admission.
+    #[must_use]
+    pub fn gap(&mut self) -> Option<TrajectoryFrame> {
+        self.navigation = None;
+        self.timeline.gap(&mut Release(&mut self.motion))
+    }
+
+    /// Capture death immediately after applying the update and closing the
+    /// prior interval, before applying another update. Supply only the
+    /// current admission's collision view. No input is requested.
+    ///
+    /// # Errors
+    /// A missing death boundary, unavailable geometry or incomplete evidence
+    /// prevents capture. The failed delta never carries into a respawn.
+    pub fn terminal(
+        &mut self,
+        world: &ClientWorld,
+        collision: Option<&CollisionWorld>,
+        now: Instant,
+        elapsed: Duration,
+    ) -> Result<TrajectoryFrame, ObservationGap> {
+        if !std::mem::take(&mut self.death_pending) {
+            return Err(ObservationGap::Admission);
+        }
+        let observation = self.death_observation(world, collision, now, elapsed);
+        match observation {
+            Ok(obs) => Ok(self.timeline.terminal(obs)),
+            Err(gap) => {
+                self.evidence.discard_interval();
+                Err(gap)
+            }
+        }
+    }
+
+    /// Immediately after [`Self::terminal`], queue this observation once on
+    /// the same IPC connection, ahead of any respawn. It closes an existing
+    /// model interval only and never grants authority to submit an action.
+    #[must_use]
+    pub fn terminal_input(&self, frame: &TrajectoryFrame) -> Option<AgentStepInput> {
+        self.timeline.terminal_input(frame)
+    }
+
+    fn death_observation(
+        &mut self,
+        world: &ClientWorld,
+        collision: Option<&CollisionWorld>,
+        now: Instant,
+        elapsed: Duration,
+    ) -> Result<crate::AgentObservation, ObservationGap> {
+        if !world.is_dead() || self.timeline.capture().is_some() {
+            return Err(ObservationGap::Admission);
+        }
+        let nav_hint = self
+            .navigation
+            .take()
+            .and_then(|scope| scope.terminal_hint(world, collision?))
+            .ok_or(ObservationGap::Navigation)?;
+        let tick = ObservationInput {
+            now,
+            elapsed,
+            velocity: [0.; 3],
+            stuck: false,
+            in_combat: false,
+            assisted: None,
+            nav_hint,
+            nav_target: None,
+        };
+        self.evidence
+            .beat(world, &mut self.goals, tick, |_| None, &mut Vec::new())
+    }
+
+    /// Finalize the previous admission before the first beat of the next.
+    #[must_use]
+    pub fn new_episode(&mut self) -> Option<TrajectoryFrame> {
+        self.navigation = None;
+        self.timeline.new_episode(&mut Release(&mut self.motion))
+    }
+
+    /// Close the final interval on shutdown, terminal death or loss.
+    #[must_use]
+    pub fn close(&mut self) -> Option<TrajectoryFrame> {
+        self.timeline.close()
+    }
+}
+
+#[cfg(test)]
+mod tests;

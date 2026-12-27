@@ -763,6 +763,10 @@ Every `.eqtraj` file consists of:
 
 ### Episode & Recurrent-State Lifecycle Table
 
+The [controller](../crates/eq-client-agent/src/controller.rs) starts paused. The host validates [launch options](../crates/eq-client-agent/src/options.rs) against the final private EQEmu configuration before connecting. Named assist and follow goals suspend when the live roster no longer resolves a unique member. The [timeline](../crates/eq-client-agent/src/timeline.rs) closes each interval before taking the next decision and keeps [manual input](../crates/eq-client-agent/src/manual.rs) separate from policy requests.
+
+After applying a death update, close the open interval and take the terminal observation before the next update. If a model transition needs closing, send its `SelfDied` row once. The [policy link](../crates/eq-client-agent/src/link.rs) expects no reply for that row and continues timing any live peers. Missing geometry produces an observation gap. The next admission retains the respawn marker.
+
 | Transition | `episode_id` | `episode_reset` | `recurrent_reset` | `control_epoch` | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Initial world admission | `+1` | `true` | `true` | `+1` | Starts clean episode |

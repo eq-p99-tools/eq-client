@@ -68,7 +68,7 @@ impl CaptureInterval {
         })
     }
 
-    fn manual(&self) -> bool {
+    pub(crate) fn manual(&self) -> bool {
         matches!(
             self.frame.source,
             TrajectorySource::Human | TrajectorySource::HumanTakeover
