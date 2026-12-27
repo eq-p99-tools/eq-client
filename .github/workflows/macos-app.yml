@@ -11,10 +11,10 @@ on:
         required: true
         type: string
     outputs:
-      digest:
-        value: ${{ jobs.sign.outputs.digest }}
-      record:
-        value: ${{ jobs.verify.outputs.record }}
+      artifact-id:
+        value: ${{ jobs.confirm.outputs.artifact-id }}
+      sha256:
+        value: ${{ jobs.confirm.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -68,7 +68,7 @@ jobs:
           name: slice-${{ matrix.arch }}
           path: target/${{ matrix.target }}/release/eq-client
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 30
 
   bundle:
     if: vars.ENABLE_MACOS == 'true'
@@ -98,7 +98,7 @@ jobs:
           name: unsigned-ma-macos
           path: ${{ runner.temp }}/dist/app.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
       - name: Rehearse the development image
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -133,7 +133,8 @@ jobs:
     environment: macos-signing
     timeout-minutes: 60
     outputs:
-      digest: ${{ steps.signed.outputs.digest }}
+      artifact-id: ${{ steps.image.outputs.artifact-id }}
+      sha256: ${{ steps.signed.outputs.sha256 }}
       team: ${{ steps.signed.outputs.team }}
     env:
       DMG: eq-client-${{ inputs.tag }}-universal-apple-darwin.dmg
@@ -172,13 +173,16 @@ jobs:
           TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
           cd "$RUNNER_TEMP/dist"
-          shasum -a 256 "$DMG" > SHA256SUMS
-          echo "digest=$(cut -d' ' -f1 SHA256SUMS)" >> "$GITHUB_OUTPUT"
+          sha256=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           echo "team=$TEAM" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: image
         with:
           name: macos-signed
-          path: ${{ runner.temp }}/dist/
+          path: ${{ runner.temp }}/dist/${{ env.DMG }}
+          retention-days: 30
           if-no-files-found: error
           compression-level: 0
 
@@ -204,17 +208,19 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: macos-signed
+          artifact-ids: ${{ needs.sign.outputs.artifact-id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/dist
       - name: Install, eject, verify and smoke the final disk image
         id: receipt
         env:
           EXPECTED_TEAM: ${{ needs.sign.outputs.team }}
-          EXPECTED: ${{ needs.sign.outputs.digest }}
+          EXPECTED: ${{ needs.sign.outputs.sha256 }}
           DMG: eq-client-${{ inputs.tag }}-universal-apple-darwin.dmg
         run: |
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
-          (cd "$RUNNER_TEMP/dist" && echo "$EXPECTED  $DMG" | shasum -a 256 -c -)
+          echo "$EXPECTED  $DMG" > "$RUNNER_TEMP/dist/SHA256SUMS"
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c SHA256SUMS)
           receipt="$RUNNER_TEMP/mac-record.json"
           bash contrib/macos/verify.sh "$RUNNER_TEMP/dist" "${{ matrix.arch }}" "$receipt"
           digest=$(shasum -a 256 "$receipt" | cut -d' ' -f1)
@@ -222,6 +228,56 @@ jobs:
           echo "Installed Mac receipt SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          retention-days: 30
           name: mac-record-${{ matrix.arch }}
           path: ${{ runner.temp }}/mac-record.json
+          if-no-files-found: error
+
+  # Keep both installed-app receipts mandatory without making the initial
+  # draft depend on a Mac runner. Only this job exposes the signed image.
+  confirm:
+    if: vars.ENABLE_MACOS == 'true' && github.event_name == 'push'
+    needs: [sign, verify]
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact-id: ${{ needs.sign.outputs.artifact-id }}
+      sha256: ${{ needs.sign.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-record-*
+          path: ${{ runner.temp }}/receipts
+      - name: Bind both native receipts to the signed image and source
+        env:
+          TAG: ${{ inputs.tag }}
+          SOURCE: ${{ inputs.source }}
+          DMG_SHA256: ${{ needs.sign.outputs.sha256 }}
+          RECORD_SHA256: ${{ needs.verify.outputs.record }}
+        run: |
+          set -euo pipefail
+          [[ "$DMG_SHA256" =~ ^[0-9a-f]{64}$ && "$RECORD_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          mac="$RUNNER_TEMP/macos"
+          receipt="$RUNNER_TEMP/receipts/mac-record-arm64/mac-record.json"
+          cmp "$receipt" "$RUNNER_TEMP/receipts/mac-record-x86_64/mac-record.json"
+          echo "$RECORD_SHA256  $receipt" | sha256sum -c -
+          echo "$DMG_SHA256  $mac/eq-client-$TAG-universal-apple-darwin.dmg" | sha256sum -c -
+          printf '%s\n' "$SOURCE" > "$mac/SOURCE_COMMIT"
+          python3 -B contrib/release_metadata.py collect \
+            --dist "$mac" --tag "$TAG" --source "$SOURCE" --run-id "$GITHUB_RUN_ID" \
+            --target universal-apple-darwin --mac-record "$receipt" \
+            --output "$RUNNER_TEMP/eq-client-macos.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-metadata
+          path: ${{ runner.temp }}/eq-client-macos.json
+          retention-days: 30
           if-no-files-found: error

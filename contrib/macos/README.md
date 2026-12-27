@@ -14,8 +14,9 @@ Manual dispatch rehearses the same layout with ad hoc signing. It cannot
 access signing credentials or create a release. Keep these development
 images out of the update feed.
 
-The `macos-signed` release artifact contains `SHA256SUMS` and
-`eq-client-vX.Y.Z-universal-apple-darwin.dmg`. The deployment target is
+The `macos-signed` artifact contains only the signed
+`eq-client-vX.Y.Z-universal-apple-darwin.dmg`. Each verifier checks the
+signing job's digest. The public checksum file is `SHA256SUMS-macos`. The deployment target is
 macOS 13.0. The hosted checks run on macOS 15 and do not establish
 compatibility with older systems.
 
@@ -48,8 +49,11 @@ an installation only in the folder it starts in or saved for the login preset. U
 The [tag workflow](../../docs/releasing.md#mac-signing) signs and notarizes
 the image on an isolated runner. Each native verifier checks the final
 digest, ticket, publisher, signature and installed app, then measures the
-installed executable after ejection. Only matching measurements can reach
-the draft. Manual rehearsals produce `macos-development` instead.
+installed executable after ejection. The final Mac check requires identical
+native receipts, checks the signed digest and records the DMG and installed
+executable hashes in the run's `macos-metadata` artifact. Only then can
+the late workflow add the image and checksum to the draft or published
+release. Manual rehearsals produce `macos-development` instead.
 
 Exercise rendering, audio, input and a real launcher install and rollback on
 a Mac before claiming gameplay support.

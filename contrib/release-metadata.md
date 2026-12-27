@@ -1,7 +1,10 @@
 # Measuring final client downloads
 
-The tag workflow stages Windows and Linux into one `ma-release` artifact. It includes macOS only when the repository Actions variable `ENABLE_MACOS` is `true`.
-Older releases retain their original inventories.
+The tag workflow always stages Windows and Linux into one seven-file
+`ma-release` artifact. When `ENABLE_MACOS` is `true`, the signed Mac image
+and its separate checksum can arrive later. Neither changes
+`eq-client-release.json` or `SHA256SUMS`. Older releases retain their
+original inventories.
 
 Use Python 3.11 or later in a clean checkout of the verified release commit. First run each platform's build and smoke checks, including signing and notarization where applicable. Stage the final files with their original versioned names and the same `SOURCE_COMMIT` as the Windows job.
 
@@ -11,15 +14,25 @@ When shipping a Mac disk image, give the Mac verifier a third argument pointing 
 EXPECTED_TEAM="$APPLE_TEAM_ID" bash contrib/macos/verify.sh "$mac_dist" "$(uname -m)" "$work/mac-record.json"
 ```
 
-Collect the targets required by the reviewed release plan. This example includes all three platforms. Omit a target only when the plan excludes it. Omit the Mac record when there is no DMG.
+## Measure the Mac image separately
+
+The Mac workflow checks the final signed DMG against the signing digest.
+It compares the two native receipts byte for byte and verifies their digest
+before running `collect`. Put the verified DMG and a `SOURCE_COMMIT` file
+containing the reviewed source followed by one LF in a fresh directory.
 
 ```bash
 python3 -B contrib/release_metadata.py collect \
-    --dist "$dist" --tag "$TAG" --source "$SOURCE" --run-id "$GITHUB_RUN_ID" \
-    --target x86_64-pc-windows-msvc --target x86_64-unknown-linux-gnu \
+    --dist "$mac" --tag "$TAG" --source "$SOURCE" --run-id "$GITHUB_RUN_ID" \
     --target universal-apple-darwin --mac-record "$work/mac-record.json" \
-    --output "$dist/eq-client-release.json"
+    --output "$work/eq-client-macos.json"
 ```
+
+The `macos-metadata` run artifact retains this record for review. The
+public addition consists only of the signed DMG and `SHA256SUMS-macos`,
+attested by the shared late workflow. Check both independently of the
+original seven files. A reader cannot infer Mac availability from the
+Windows and Linux metadata.
 
 Keep the complete Cargo version (for example `0.1.2-rc.1`) in the metadata,
 package names, `--version` output, and Windows file and product strings.
@@ -46,8 +59,11 @@ python3 -B contrib/release_metadata.py stage \
 
 The output directory must be new. Staging checks the exact input filenames, both executable digests, Windows checksums, notices and source. It preserves both packages byte for byte and writes `eq-client-release.json`. The combined `SHA256SUMS` covers the EXE, AppImage, LICENSE, THIRD-PARTY-NOTICES.md, SOURCE_COMMIT and JSON in that order. The draft job in `release.yml` lists these seven files. The shared workflow requires exactly that list and checks the checksums and source commit. This command alone checks the contents of `eq-client-release.json`. It does not publish or authenticate the inputs.
 
-### Include the universal Mac package when enabled
+### Older combined releases
 
-With `ENABLE_MACOS` set to `true`, add `--macos "$mac"`, `--macos-sha256 "$DMG_SHA256"` and `--mac-record-sha256 "$RECORD_SHA256"` to the stage command. Supply all three together. The Mac directory must contain only the versioned DMG and `mac-record.json` from the post-eject verifier. Take the DMG digest from the signing job. Require identical Apple Silicon and Intel receipts and check against the native verification output digest.
-
-Staging checks the record against the source and DMG, includes the installed app executable digest in the release metadata, and inserts the DMG after the AppImage in the checksum list. The record stays private to the build. The draft job then lists the DMG as an eighth file, and the shared workflow verifies all eight attestations.
+For a historical eight-file inventory only, the stage command also accepts
+`--macos "$mac"`, `--macos-sha256 "$DMG_SHA256"` and
+`--mac-record-sha256 "$RECORD_SHA256"` together. That directory must
+contain only the versioned DMG and `mac-record.json`. The original combined
+metadata and checksums include the DMG. The current tag workflow omits
+those options.
