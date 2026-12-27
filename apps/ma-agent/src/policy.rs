@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+pub mod population;
 mod view;
 use view::Guide;
 
@@ -195,6 +196,16 @@ impl Resident {
         now: Duration,
         available: bool,
     ) -> Decision {
+        self.consider(view, observed_at, now, available, None)
+    }
+    fn consider(
+        &mut self,
+        view: &Value,
+        observed_at: Duration,
+        now: Duration,
+        available: bool,
+        preference: Option<Goal>,
+    ) -> Decision {
         let revision = view["revision"].as_u64().unwrap_or_default();
         let fresh = revision > self.revision
             && now
@@ -241,6 +252,9 @@ impl Resident {
         self.next = now.saturating_add(Duration::from_millis(interval * 1000 + draw % 3000));
         if self.profile == Profile::Companion && view::in_party(view) {
             return wait(Goal::Social);
+        }
+        if let Some(goal) = preference {
+            return wait(goal);
         }
         let (goal, action) = if guide.is_some() {
             (Goal::Travel, Action::Approach)
