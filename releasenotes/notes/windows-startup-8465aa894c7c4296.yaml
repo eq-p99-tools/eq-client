@@ -1,0 +1,2 @@
+fixes:
+  - "On Windows, the client skips an extra graphics card check at startup when only the built-in shader compiler is available."

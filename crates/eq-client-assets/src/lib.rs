@@ -8,6 +8,7 @@ pub use archive::ArchiveError;
 mod archives;
 pub use archives::has_zone;
 pub mod body;
+mod bulk;
 pub mod camera;
 pub mod characters;
 pub mod clock;
@@ -541,16 +542,25 @@ fn read_zone(
         zone.layout = source.layout();
         return Ok(zone);
     }
-    let mut archive = open_zone(eq_directory, short_name)?;
-    let objects = || open_zone_objects(eq_directory, short_name);
-    let mut zone = read_open_zone(
-        &mut archive,
-        objects,
-        short_name,
-        textures_read,
-        packs,
-        prepared,
-    )?;
+    let mut zone = if textures_read == Textures::Realize
+        && !packs.selected()
+        && prepared.images.is_empty()
+        && let Some(zone) = bulk::read(eq_directory, short_name)
+    {
+        zone
+    } else {
+        // Retry a failed batch in the usual order, including which error
+        // comes first when several members or the world itself are bad.
+        read_open_zone(
+            &mut open_zone(eq_directory, short_name)?,
+            || open_zone_objects(eq_directory, short_name),
+            short_name,
+            textures_read,
+            packs,
+            prepared,
+            None,
+        )?
+    };
     if textures_read == Textures::Realize {
         zone.day_light = lighting::day_light(eq_directory);
         zone.sky_light = lighting::sky_light(eq_directory, short_name);
@@ -568,6 +578,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
     textures_read: Textures,
     packs: &GraphicsPacks,
     prepared: prepared::Textures,
+    pending: Option<&mut Vec<(String, u32)>>,
 ) -> Result<ZoneAsset, LoadError> {
     let (world_name, world_bytes) = zone_world(archive, short_name)?;
     let world = parse_wld(&world_bytes, &world_name)?;
@@ -592,7 +603,11 @@ fn read_open_zone<O: io::Read + io::Seek>(
     };
 
     let mut textures = Vec::new();
-    let mut texture_indices = packs.index(&archives::s3d_name(archives::zone(short_name)))?;
+    let mut texture_indices = if pending.is_some() {
+        TextureIndex::batch()
+    } else {
+        packs.index(&archives::s3d_name(archives::zone(short_name)))?
+    };
     prepared.terrain(&mut texture_indices);
     let mut primitives = Vec::new();
     let mut terrain_materials = Vec::new();
@@ -627,7 +642,11 @@ fn read_open_zone<O: io::Read + io::Seek>(
     if objects.is_some() && packs.selected() {
         texture_indices = packs.index(&archives::s3d_name(&archives::zone_objects(short_name)))?;
     }
-    let prepared_textures = prepared.objects(&mut texture_indices, textures.len());
+    let count = texture_indices
+        .pending
+        .as_ref()
+        .map_or(textures.len(), Vec::len);
+    let prepared_textures = prepared.objects(&mut texture_indices, count);
     let (models, objects, report) = load_object_models(
         objects,
         short_name,
@@ -635,6 +654,9 @@ fn read_open_zone<O: io::Read + io::Seek>(
         textures_read,
         (&mut textures, &mut texture_indices),
     )?;
+    if let Some(out) = pending {
+        *out = texture_indices.pending.unwrap_or_default();
+    }
 
     Ok(ZoneAsset {
         regions,
@@ -1676,6 +1698,15 @@ fn load_texture_rows(
 ) -> Result<Option<usize>, LoadError> {
     if let Some(index) = indices.entries.get(name) {
         return Ok(Some(*index));
+    }
+    if let Some(pending) = &mut indices.pending {
+        let Some(size) = archive.member_size(name)? else {
+            return Ok(None);
+        };
+        let index = pending.len();
+        pending.push((name.to_owned(), size));
+        indices.entries.insert(name.to_owned(), index);
+        return Ok(Some(index));
     }
     let texture = if let Some(texture) = indices.replacement(name)? {
         texture

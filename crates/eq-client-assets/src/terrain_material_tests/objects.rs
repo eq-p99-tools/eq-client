@@ -169,6 +169,84 @@ fn load(label: &str, incomplete: Option<Incomplete>) -> (ZoneAsset, ActorAsset) 
 }
 
 #[test]
+fn zone_texture_batch_matches_serial_images_and_shared_object_indices() {
+    use crate::test_world::archive;
+    use crate::tests::synthetic_dds;
+    use std::path::Path;
+    let ground = archive(&[
+        ("test.wld", super::world(0, Some(100), false, false)),
+        ("b.png", synthetic_dds(31)),
+        ("a.png", synthetic_dds(0xf800)),
+        ("unused.png", vec![0]),
+    ]);
+    let models = archive(&[
+        ("test_obj.wld", object_world(None)),
+        // Without overlays the terrain's a.png and b.png win.
+        ("a.png", vec![0]),
+        ("c.png", png([40, 80, 120, 255])),
+    ]);
+    let path = Path::new("test.s3d");
+    let objects = Path::new("test_obj.s3d");
+    let serial = crate::read_open_zone(
+        &mut crate::Archive::new(std::io::Cursor::new(&ground), path).unwrap(),
+        || {
+            Ok(Some(crate::Archive::new(
+                std::io::Cursor::new(&models),
+                objects,
+            )?))
+        },
+        "test",
+        crate::Textures::Realize,
+        &crate::GraphicsPacks::default(),
+        crate::prepared::Textures::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(serial.textures.len(), 3);
+    for workers in [1, 2, 6] {
+        let batch =
+            crate::bulk::load("test", (path, &ground), Some((objects, &models)), workers).unwrap();
+        assert_eq!(batch.prepared_textures.objects_start, 2);
+        assert_eq!(batch.textures.len(), serial.textures.len());
+        for (actual, expected) in batch.textures.iter().zip(&serial.textures) {
+            assert_eq!(actual.name, expected.name);
+            assert_eq!(actual.rgba8, expected.rgba8);
+            assert_eq!(actual.compressed, expected.compressed);
+            assert_eq!(actual.color_key, expected.color_key);
+        }
+        assert_eq!(
+            batch.models[0].materials[1]
+                .animation
+                .as_ref()
+                .unwrap()
+                .frames,
+            [0, 1, 0, 2]
+        );
+    }
+}
+
+#[test]
+fn zone_texture_batch_rejects_corrupt_images_but_accepts_missing_frames() {
+    let zone = |a| {
+        crate::test_world::archive(&[
+            ("test.wld", super::world(0, Some(100), false, false)),
+            ("a.png", a),
+        ])
+    };
+    let path = std::path::Path::new("test.s3d");
+    assert!(crate::bulk::load("test", (path, &zone(b"DDS ".to_vec())), None, 2).is_none());
+    let valid = zone(crate::tests::synthetic_dds(31));
+    let loaded = crate::bulk::load("test", (path, &valid), None, 2).unwrap();
+    assert_eq!(loaded.textures.len(), 1);
+    assert!(
+        loaded
+            .terrain_materials
+            .iter()
+            .all(|material| material.animation.is_none())
+    );
+}
+
+#[test]
 fn object_palettes_keep_their_own_frames_and_intervals_through_static_and_posed_loading() {
     let (zone, actor) = load("identity", None);
     assert_eq!(zone.objects.len(), 3);

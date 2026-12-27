@@ -66,18 +66,44 @@ fn settings(
         return (settings, None);
     }
     let started = Instant::now();
-    // The engine has already chosen a compiler that lies in the working
-    // directory; it goes before the packed one.
-    let newer = || match &settings.dx12_shader_compiler {
-        Dx12Compiler::DynamicDxc { dxc_path } => Some(Ok(dxc_path.into())),
-        _ => Some(unpack(packed?, folder?)),
-    };
-    let backends = settings.backends.unwrap_or(Backends::all());
-    let (compiler, reason) = choose(backends, newer, cards);
+    let (compiler, reason) = for_installation(
+        settings.backends.unwrap_or(Backends::all()),
+        &settings.dx12_shader_compiler,
+        packed,
+        folder,
+        cards,
+    );
     settings.dx12_shader_compiler = compiler;
     let took = started.elapsed().as_millis();
     let note = format!("Compiler for Direct3D 12: {reason}; chosen in {took} ms");
     (settings, Some(note))
+}
+
+fn for_installation(
+    backends: Backends,
+    initial: &Dx12Compiler,
+    packed: Option<PackedCompiler>,
+    folder: Option<&Path>,
+    cards: impl Fn(Backends, Dx12Compiler) -> Vec<DeviceType>,
+) -> (Dx12Compiler, String) {
+    // Either result of the Vulkan probe would leave Windows' own compiler
+    // in use if there is no local file and no way to unpack one.
+    if backends.contains(Backends::DX12 | Backends::VULKAN)
+        && !matches!(initial, Dx12Compiler::DynamicDxc { .. })
+        && (packed.is_none() || folder.is_none())
+    {
+        return (
+            Dx12Compiler::Fxc,
+            "Windows' own, as no newer compiler is available".to_owned(),
+        );
+    }
+    // The engine has already chosen a compiler that lies in the working
+    // directory; it goes before the packed one.
+    let newer = || match initial {
+        Dx12Compiler::DynamicDxc { dxc_path } => Some(Ok(dxc_path.into())),
+        _ => Some(unpack(packed?, folder?)),
+    };
+    choose(backends, newer, cards)
 }
 
 /// The compiler to use, and why. `newer` finds the newer one's file, and `cards`

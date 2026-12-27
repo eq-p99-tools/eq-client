@@ -778,9 +778,6 @@ impl CollisionWorld {
         let origin = Vector::from_array((position + Vec3::Y * (step_up + EDGE)).to_array());
         let ray = Ray::new(origin, -Vector::Y);
         let reach = step_up + drop + 2.0 * EDGE;
-        let terrain = self
-            .terrain_surface()
-            .and_then(|surface| surface.cast_floor(&ray, reach));
         let (door, time) = self
             .obstacles
             .iter()
@@ -789,6 +786,9 @@ impl CollisionWorld {
                 Some(((*door)?, Surface::identity(mesh).cast_floor(&ray, reach)?))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let terrain = self
+            .terrain_surface()
+            .and_then(|surface| surface.cast_floor(&ray, reach));
         terrain.is_none_or(|ground| time <= ground).then_some(door)
     }
 
@@ -804,6 +804,10 @@ impl CollisionWorld {
     #[must_use]
     pub fn spawn_floor(&self, position: Vec3, step_up: f32, drop: f32) -> Option<(u16, f32)> {
         const EDGE: f32 = 0.000_1;
+        // Observed trials record footprint support even when no carrier can win.
+        if self.spawn_obstacles.is_empty() && self.observation.is_none() {
+            return None;
+        }
         let supported = self.support_height(position, step_up, drop)?;
         for (x, z) in SUPPORT_OFFSETS {
             let sample = position + Vec3::new(x, step_up + EDGE, z);

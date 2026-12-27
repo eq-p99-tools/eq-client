@@ -70,6 +70,19 @@ impl<R: io::Read + io::Seek> Archive<R> {
         &self.path
     }
 
+    /// Checks the reader's actual lookup without inflating the member.
+    /// Walking the block headers is cheap only on an in-memory archive.
+    pub(crate) fn member_size(&mut self, member: &str) -> Result<Option<u32>, ArchiveError> {
+        self.reader
+            .info(member)
+            .map(|entry| entry.map(|info| info.uncompressed_size))
+            .map_err(|source| ArchiveError {
+                path: self.path.clone(),
+                member: Some(member.to_owned()),
+                source,
+            })
+    }
+
     /// The bytes of a file inside the archive, or None when it has none of
     /// that name.
     pub(crate) fn get(&mut self, member: &str) -> Result<Option<Vec<u8>>, ArchiveError> {

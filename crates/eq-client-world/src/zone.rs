@@ -397,16 +397,23 @@ impl Entry {
         } else {
             None
         };
-        let index = INDICES.world(&triangles);
-        let navmesh = navmesh.then_some(triangles);
+        // A navigation build already keeps these faces. Without one, free
+        // oversized inputs before expanding the drawn faces for weather.
+        let drawn = || crate::weather::Cover::triangles(&self.zone);
+        let (index, navmesh, cover) = if !navmesh
+            && triangles.len() > eq_client_core::movement::TerrainCache::MAX_PAIRED_FACES
+        {
+            let index = INDICES.world(&triangles);
+            drop(triangles);
+            (index, None, INDICES.world(&drawn()).ok())
+        } else {
+            let (index, cover) = INDICES.worlds(&triangles, &drawn());
+            (index, navmesh.then_some(triangles), cover)
+        };
         let swim_origin = titanium_swimming.then_some(self.body.feet_offset);
         let collision = Collision(attach_zone(&self.zone, index, swim_origin));
         let terrain = TerrainSurface::from_primitives(&self.zone.primitives);
-        let cover = crate::weather::Cover(
-            INDICES
-                .world(&crate::weather::Cover::triangles(&self.zone))
-                .ok(),
-        );
+        let cover = crate::weather::Cover(cover);
         let bounds = self.zone.bounds();
         log_left_out(&self.zone);
         let zone_name = self.zone.short_name.clone();

@@ -1,0 +1,2 @@
+fixes:
+  - "On computers with spare CPU cores, the client prepares walking surfaces and weather cover together when loading large zones."

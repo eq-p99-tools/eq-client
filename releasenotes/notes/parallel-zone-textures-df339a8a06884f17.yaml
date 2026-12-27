@@ -1,0 +1,2 @@
+fixes:
+  - "On multicore systems, zones with large texture archives can load faster when their textures are not already cached."

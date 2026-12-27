@@ -12,6 +12,22 @@ Every archive is found by its role (a zone, its objects, character and
 equipment archives) in `eq-client-assets/src/archives.rs`; only S3D archives
 are read so far.
 
+On multicore systems the client can unpack and decode WLD zone textures
+in parallel, including during read-ahead. It takes an in-memory snapshot
+when the zone and object archives total 6–128 MiB, no graphics pack is
+selected and no prepared textures are available. Materials still choose
+images in their original order, including shared textures and animation
+frames. A failed batch falls back to the ordinary reader.
+
+Each batch uses up to six workers and accepts up to 256 MiB of requested
+files measured after archive decompression. Larger batches or individual
+members over 8 MiB take the ordinary path. Workers can decode up to 256 MiB
+of RGBA pixels across both archives. When the next image would exceed that
+budget, the client keeps the completed images and decodes the rest one at
+a time in material order from the same snapshots. The final images can
+exceed the worker budget. These limits exclude block copies, scratch space
+and GPU memory.
+
 When a WLD texture uses DXT1, DXT3 or DXT5 and both dimensions are multiples
 of four, the client flips the compressed blocks in place. This keeps the same
 texture orientation without allocating a temporary buffer for each block.
@@ -62,6 +78,12 @@ Missing models use visible fallbacks; an implemented loader is not a claim of
 complete coverage for every race, armor set, animation or custom UI atlas.
 Terrain, collision and zone regions share coordinate conversions in
 `eq-client-axes`.
+
+On entry, a single helper can build the weather cover index while the load
+thread builds the walking surface. This requires two distinct cache misses,
+16,384 to 524,288 faces in each input and at least four available logical
+processors. The two builds share no scratch space and can temporarily use
+more memory together. The cache still receives the solid index first.
 
 Spawned carriers keep every authored solid face from their posed actor,
 including faces excluded for the same model as a zone placement. This restores

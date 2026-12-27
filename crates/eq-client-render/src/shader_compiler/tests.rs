@@ -4,6 +4,65 @@ use super::*;
 
 const WINDOWS: &str = "Windows' own, ";
 
+#[test]
+fn no_alternative_compiler_keeps_fxc_without_asking_the_drivers() {
+    let probes = Cell::new(0);
+    for (bundle, folder) in [
+        (None, None),
+        (None, Some(Path::new("unused"))),
+        (Some(PackedCompiler(&[])), None),
+    ] {
+        for backends in [Backends::all(), Backends::DX12, Backends::VULKAN] {
+            let (compiler, _) =
+                for_installation(backends, &Dx12Compiler::Fxc, bundle, folder, |_, _| {
+                    probes.set(probes.get() + 1);
+                    vec![DeviceType::DiscreteGpu]
+                });
+            assert!(matches!(compiler, Dx12Compiler::Fxc));
+        }
+    }
+    assert_eq!(probes.get(), 0);
+}
+
+#[test]
+fn a_local_compiler_still_checks_both_backends_without_a_bundle_or_folder() {
+    let local = Dx12Compiler::DynamicDxc {
+        dxc_path: "local.dll".into(),
+    };
+    let probes = Cell::new(0);
+    let (compiler, _) = for_installation(Backends::all(), &local, None, None, |backend, using| {
+        probes.set(probes.get() + 1);
+        if backend == Backends::VULKAN {
+            assert!(matches!(using, Dx12Compiler::Fxc));
+            return vec![DeviceType::IntegratedGpu];
+        }
+        assert_eq!(backend, Backends::DX12);
+        assert!(matches!(using, Dx12Compiler::DynamicDxc { dxc_path } if dxc_path == "local.dll"));
+        vec![DeviceType::DiscreteGpu]
+    });
+    assert!(matches!(compiler, Dx12Compiler::DynamicDxc { dxc_path } if dxc_path == "local.dll"));
+    assert_eq!(probes.get(), 2);
+}
+
+#[test]
+fn a_bundle_with_a_destination_still_checks_vulkan_before_unpacking() {
+    let probes = Cell::new(0);
+    let (compiler, reason) = for_installation(
+        Backends::all(),
+        &Dx12Compiler::Fxc,
+        Some(PackedCompiler(&[])),
+        Some(Path::new("unused")),
+        |backend, _| {
+            probes.set(probes.get() + 1);
+            assert_eq!(backend, Backends::VULKAN);
+            vec![DeviceType::DiscreteGpu]
+        },
+    );
+    assert!(matches!(compiler, Dx12Compiler::Fxc));
+    assert!(reason.contains("Vulkan"));
+    assert_eq!(probes.get(), 1);
+}
+
 /// What `choose` says on a PC with these cards for Vulkan, for Direct3D 12 and
 /// for Direct3D 12 with the newer compiler.
 fn chosen(vulkan: &[DeviceType], old: &[DeviceType], new: &[DeviceType]) -> String {
