@@ -8,7 +8,7 @@ use crate::food::FoodCommand;
 use crate::inventory::{InventoryCommand, InventorySlot};
 use crate::items::ItemCommand;
 use crate::loot::LootCommand;
-use crate::merchant::MerchantCommand;
+use crate::merchant::{MerchantCommand, Selection};
 use crate::money::{CoinCommand, CoinPlace};
 use crate::movement::MotionCommand;
 use crate::poisons::PoisonCommand;
@@ -114,22 +114,14 @@ pub fn check(world: &ClientWorld, command: &ClientCommand, ready: Ready) -> Resu
 /// Whether a command takes, moves or uses what the cursor holds, or puts
 /// something there.
 fn consumes_cursor(command: &ClientCommand) -> bool {
+    let on_cursor = |slot: InventorySlot| slot == InventorySlot::CURSOR || slot.is_in_cursor_bag();
     match command {
         ClientCommand::Inventory(Stamped {
             command: InventoryCommand::Move(request),
             ..
-        }) => {
-            request.from == InventorySlot::CURSOR
-                || request.to == InventorySlot::CURSOR
-                || request.from.is_in_cursor_bag()
-                || request.to.is_in_cursor_bag()
-        }
+        }) => on_cursor(request.from) || on_cursor(request.to),
         ClientCommand::Inventory(Stamped {
             command: InventoryCommand::Drop(_) | InventoryCommand::Destroy(_),
-            ..
-        })
-        | ClientCommand::Trade(Stamped {
-            command: TradeCommand::Offer { .. },
             ..
         })
         | ClientCommand::Coins(Stamped {
@@ -161,20 +153,31 @@ fn consumes_cursor(command: &ClientCommand) -> bool {
             ..
         }) => request.slot == InventorySlot::CURSOR,
         ClientCommand::Food(Stamped {
-            command: FoodCommand::Consume { slot, .. },
+            command: FoodCommand::Consume { slot } | FoodCommand::ConsumeObserved { slot, .. },
             ..
         })
         | ClientCommand::Poison(Stamped {
             command: PoisonCommand::Apply { slot, .. },
             ..
-        }) => *slot == InventorySlot::CURSOR || slot.is_in_cursor_bag(),
-        ClientCommand::Merchant(Stamped {
-            command: MerchantCommand::Sell { slot, .. },
-            ..
-        }) => {
-            let slot = InventorySlot(*slot);
-            slot == InventorySlot::CURSOR || slot.is_in_cursor_bag()
-        }
+        }) => on_cursor(*slot),
+        // Offers use the cursor. Review and acceptance use the open window.
+        ClientCommand::Trade(trade) => match &trade.command {
+            TradeCommand::Offer { .. } | TradeCommand::OfferObserved(_) => true,
+            TradeCommand::Review { .. }
+            | TradeCommand::AcceptReviewed { .. }
+            | TradeCommand::Accept
+            | TradeCommand::Cancel
+            | TradeCommand::SetPolicy { .. } => false,
+        },
+        // A purchase names a merchant list entry, a sale an inventory slot.
+        ClientCommand::Merchant(trade) => match &trade.command {
+            MerchantCommand::Shop { .. } | MerchantCommand::Buy { .. } => false,
+            MerchantCommand::Sell { slot, .. } => on_cursor(InventorySlot(*slot)),
+            MerchantCommand::Observed(order) => match order.selection {
+                Selection::Buy { .. } => false,
+                Selection::Sell { slot, .. } => on_cursor(slot),
+            },
+        },
         _ => false,
     }
 }
