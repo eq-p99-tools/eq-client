@@ -27,6 +27,10 @@ fn tick(rig: &mut Rig) {
 }
 
 fn equipped() -> (Rig, SpeedInputAcceptance) {
+    equipped_with(&[])
+}
+
+fn equipped_with(extra: &[Capability]) -> (Rig, SpeedInputAcceptance) {
     let mut rig = Rig::new();
     rig.host.enable_movement();
     let ClientEvent::World(mut entry) = entered(7) else {
@@ -42,6 +46,7 @@ fn equipped() -> (Rig, SpeedInputAcceptance) {
         unreachable!()
     };
     capabilities.extend([Capability::Moving, Capability::Talking]);
+    capabilities.extend_from_slice(extra);
     player.base_attributes = Some(BaseAttributes {
         strength: 90,
         ..BaseAttributes::default()
@@ -236,6 +241,77 @@ fn a_dry_forward_move_releases_and_needs_matching_worker_results() {
         }
     }
     panic!("did not release");
+}
+
+#[test]
+fn automatic_attack_stop_preserves_the_moving_run_and_its_worker_reply() {
+    use super::attack::{attack, selected, sent};
+    for refused in [false, true] {
+        let (mut rig, receipt) = equipped_with(&[Capability::Combat]);
+        grant(&mut rig);
+        report(&mut rig, WorldEvent::SpeedInputsAccepted(receipt));
+        report(&mut rig, WorldEvent::Spawns(vec![super::target::spawn(5)]));
+        selected(&mut rig, Some(5), 1);
+        let on = attack(&rig.poll(), 1, true);
+        assert_eq!(rig.request(&on)["last_request"]["outcome"], "accepted");
+        sent(&rig, true);
+        let mut request = camp(&rig.poll(), 2);
+        request["action"] = json!({"kind":"move","direction":"forward","duration_ms":500});
+        let start = rig.request(&request);
+        assert_eq!(start["run"]["id"], 2);
+        assert_eq!(start["run"]["phase"], "running");
+        let (created, position) = first(&mut rig);
+        for id in [3, 4] {
+            let combat = attack(&rig.poll(), id, id == 3);
+            let busy = rig.request(&combat);
+            assert_eq!(busy["last_request"]["code"], "movement_pending");
+            assert_eq!(busy["run"]["id"], 2);
+            assert_eq!(busy["run"]["phase"], "running");
+            assert_eq!(busy["agent"]["combat"]["attack_on"], true);
+            assert_eq!(busy["agent"]["combat"]["can_attack"], false);
+            assert_eq!(busy["session"]["capabilities"], json!([]));
+            assert!(rig.sent.try_recv().is_err());
+        }
+        report(&mut rig, WorldEvent::Despawn(5));
+        report(
+            &mut rig,
+            answer(MotionAnswer::Sent {
+                created,
+                position,
+                refused: refused.then(|| "refused".into()),
+            }),
+        );
+        assert_eq!(rig.poll()["agent"]["combat"]["off_pending"], true);
+        tick(&mut rig);
+        sent(&rig, false);
+        for _ in 0..24 {
+            if let Some((created, position)) = proposal(&rig) {
+                report(
+                    &mut rig,
+                    answer(MotionAnswer::Sent {
+                        created,
+                        position,
+                        refused: None,
+                    }),
+                );
+            }
+            tick(&mut rig);
+        }
+        let status = rig.poll();
+        assert!(rig.sent.try_recv().is_err());
+        assert_eq!(status["run"]["id"], 2);
+        if refused {
+            assert_eq!(status["run"]["phase"], "failed");
+            assert!(status["run"]["evidence"].is_null());
+        } else {
+            assert_eq!(status["run"]["phase"], "completed");
+            assert_eq!(status["run"]["evidence"], "local_worker_motion");
+        }
+        let combat = &status["agent"]["combat"];
+        assert_eq!(combat["can_attack"], true);
+        assert_eq!(combat["attack_on"], false);
+        assert_eq!(combat["off_pending"], false);
+    }
 }
 
 fn first(rig: &mut Rig) -> (Instant, WorldPosition) {

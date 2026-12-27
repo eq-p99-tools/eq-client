@@ -1,4 +1,5 @@
 //! The SDK feeds the same admission, player and camp reducer as the graphical host.
+mod attack;
 mod motion;
 mod target;
 mod zone;
@@ -12,7 +13,7 @@ use eq_client_script::{
     ExpectedWorld,
     control::{
         files::Writer,
-        protocol::{self, Envelope, Operation},
+        protocol::{self, Combat, Envelope, Operation},
     },
 };
 use eq_network::client::{ClientEvent, ConnectionStage, ConnectionState, Wake};
@@ -31,6 +32,7 @@ struct Published {
     at: Instant,
     actors: Vec<(u16, u64)>,
     movement: Option<motion::Permit>,
+    target: Option<(u16, u64)>,
 }
 
 pub(crate) struct Host {
@@ -208,6 +210,9 @@ impl Host {
             && let Some(scope) = current
         {
             self.admission = Some(scope.admission_id);
+            // This process owns one admission. It has no previous zone's
+            // toggle to carry over or an Attack On Assist preference.
+            self.world.follow_attack(false, false, now);
             self.until = now + self.duration;
             self.zone.start(scope, &self.world);
             self.phase("world");
@@ -220,6 +225,7 @@ impl Host {
         }
         self.zone.poll(&self.world);
         self.expire_target(now);
+        self.tick_attack(now);
         self.advance_motion(now);
         if let Some(start) = self.camping {
             if now.duration_since(start) >= Duration::from_secs(60) {
@@ -321,6 +327,17 @@ impl Host {
         if action.is_camp() {
             return self.camp(now);
         }
+        if let Some(Combat::Attack(enabled)) = action.combat() {
+            return self.attack(
+                enabled,
+                entry.target,
+                action.required_target(),
+                Stamp {
+                    session_id: scope.admission_id,
+                    created: now,
+                },
+            );
+        }
         if let Some(text) = action.speech() {
             use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
             if !self.world.can(eq_client_core::Capability::Talking) {
@@ -379,7 +396,9 @@ impl Host {
                     "id": id, "origin": "agent", "phase": "running",
                     "expected_world": request.expected_world.as_ref().map(scope_json), "scope_refused": false
                 });
-                if matches!(&request.operation,Operation::Act(action) if action.speech().is_some())
+                if let Operation::Act(action) = &request.operation
+                    && (action.speech().is_some()
+                        || matches!(action.combat(), Some(Combat::Attack(_))))
                 {
                     // Only the local queue is proven here. No server echo is implied.
                     self.run["phase"] = json!("completed");
@@ -400,7 +419,7 @@ impl Host {
     ) -> Vec<u8> {
         self.revision += 1;
         let scope = self.scope();
-        let snapshot = scope
+        let mut snapshot = scope
             .as_ref()
             .map(|_| observe::snapshot(&self.world, self.connection, actors));
         let mut capabilities = Vec::new();
@@ -424,6 +443,9 @@ impl Host {
         }
         if !self.moving() && self.offers_target() {
             capabilities.push("target");
+        }
+        if let Some(agent) = &mut snapshot {
+            agent["combat"] = self.attack_status(&mut capabilities);
         }
         let camp = self.completion.map(|done| {
             let evidence = match done.outcome {
@@ -457,6 +479,7 @@ impl Host {
         let mut actors = Vec::new();
         let movement = self.movement_permit();
         let status = self.status(false, now, movement.is_some(), &mut actors);
+        let target = observe::target(&self.world);
         let request = writer
             .exchange(&status)
             .map_err(|_| "control exchange failed")?;
@@ -476,6 +499,7 @@ impl Host {
                 at: now,
                 actors,
                 movement,
+                target,
             });
         }
         Ok(())

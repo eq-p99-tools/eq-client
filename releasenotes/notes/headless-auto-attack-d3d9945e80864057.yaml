@@ -1,0 +1,5 @@
+---
+features:
+  - >
+    On a private test server, the windowless client can now start auto
+    attack on the selected target and stop it even after the target clears.
