@@ -110,7 +110,11 @@ fn decode(
         return Some(());
     }
     let mut slots = vec![None; requests.len()];
-    let mut jobs: Vec<_> = requests.iter().zip(&mut slots).collect();
+    let mut jobs: Vec<_> = if *budget.lock().ok()? == 0 {
+        Vec::new()
+    } else {
+        requests.iter().zip(&mut slots).collect()
+    };
     // Spread the largest members across the workers. Each job writes only
     // its own slot, so completion order cannot change material indices.
     jobs.sort_unstable_by_key(|((_, size), _)| std::cmp::Reverse(*size));
@@ -120,7 +124,7 @@ fn decode(
         shares[index % count].push(job);
     }
     // Other formats may expand much more than a DDS of the same size.
-    // Still inflate them once, but only run one such decoder at a time.
+    // Only run one such decoder at a time.
     let other_formats = Mutex::new(());
     thread::scope(|scope| {
         let mut handles = Vec::new();
@@ -131,7 +135,7 @@ fn decode(
                     let mut archive = open(source).ok()?;
                     let result = share.into_iter().try_for_each(|((name, _), slot)| {
                         if *budget.lock().ok()? == 0 {
-                            return None;
+                            return Some(());
                         }
                         let bytes = archive.get(name).ok()??;
                         let _guard = if dds::is_dds(&bytes) {
@@ -142,7 +146,11 @@ fn decode(
                         let charge = dds::pixel_bytes(&bytes)?;
                         {
                             let mut remaining = budget.lock().ok()?;
-                            *remaining = remaining.checked_sub(charge)?;
+                            if charge > *remaining {
+                                *remaining = 0;
+                                return Some(());
+                            }
+                            *remaining -= charge;
                         }
                         *slot = Some(decode_texture(name, &bytes, true).ok()?);
                         Some(())
@@ -161,8 +169,20 @@ fn decode(
         }
         Some(())
     })?;
-    for slot in slots {
-        images.push(slot?);
+    // After a successful join, only deferred slots are empty. Fill them
+    // in material order from the same snapshot, keeping every finished image.
+    let mut serial = None;
+    for ((name, _), slot) in requests.iter().zip(slots) {
+        let image = if let Some(image) = slot {
+            image
+        } else {
+            if serial.is_none() {
+                serial = Some(open(source).ok()?);
+            }
+            let bytes = serial.as_mut()?.get(name).ok()??;
+            decode_texture(name, &bytes, true).ok()?
+        };
+        images.push(image);
     }
     Some(())
 }
@@ -180,8 +200,49 @@ mod tests {
         let mut images = Vec::new();
         decode(source, &jobs, 2, &mut images, &budget).unwrap();
         assert_eq!(images.len(), 1);
-        assert!(decode(source, &jobs, 2, &mut images, &budget).is_none());
-        assert_eq!(images.len(), 1);
+        assert_eq!(*budget.lock().unwrap(), 63);
+        decode(source, &jobs, 2, &mut images, &budget).unwrap();
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].rgba8, images[1].rgba8);
         assert_eq!(*budget.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn deferred_images_keep_their_slots_when_a_later_member_fits_first() {
+        let small = crate::tests::synthetic_dds(31);
+        let mut large = crate::tests::synthetic_dds(0xf800);
+        large.push(0);
+        let first = decode_texture("a.bmp", &small, true).unwrap();
+        let second = decode_texture("b.bmp", &large, true).unwrap();
+        let bytes = crate::test_world::archive(&[("a.bmp", small), ("b.bmp", large)]);
+        let source = (Path::new("test.s3d"), bytes.as_slice());
+        let jobs = [("a.bmp".to_owned(), 136), ("b.bmp".to_owned(), 137)];
+        // One worker takes the larger file first. Both images need 64 bytes.
+        for limit in [0, 64, 127, 128] {
+            let mut images = Vec::new();
+            let budget = Mutex::new(limit);
+            decode(source, &jobs, 1, &mut images, &budget).unwrap();
+            assert_eq!(images.len(), 2);
+            for (actual, expected) in images.iter().zip([&first, &second]) {
+                assert_eq!(actual.name, expected.name);
+                assert_eq!(actual.rgba8, expected.rgba8);
+                assert_eq!(actual.compressed, expected.compressed);
+            }
+            assert_eq!(*budget.lock().unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn a_corrupt_deferred_image_still_rejects_the_batch() {
+        let bytes = crate::test_world::archive(&[
+            ("good.bmp", crate::tests::synthetic_dds(31)),
+            ("bad.bmp", b"DDS ".to_vec()),
+        ]);
+        let source = (Path::new("test.s3d"), bytes.as_slice());
+        let jobs = [("good.bmp".to_owned(), 136), ("bad.bmp".to_owned(), 4)];
+        let mut images = Vec::new();
+        assert!(decode(source, &jobs, 2, &mut images, &Mutex::new(0)).is_none());
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].name, "good.bmp");
     }
 }

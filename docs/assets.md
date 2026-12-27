@@ -20,10 +20,13 @@ images in their original order, including shared textures and animation
 frames. A failed batch falls back to the ordinary reader.
 
 Each batch uses up to six workers and accepts up to 256 MiB of requested
-files measured after archive decompression. It also limits decoded RGBA
-pixels to 256 MiB across both archives. Larger batches or individual
-members over 8 MiB take the ordinary path. These limits exclude block
-copies, scratch space and GPU memory.
+files measured after archive decompression. Larger batches or individual
+members over 8 MiB take the ordinary path. Workers can decode up to 256 MiB
+of RGBA pixels across both archives. When the next image would exceed that
+budget, the client keeps the completed images and decodes the rest one at
+a time in material order from the same snapshots. The final images can
+exceed the worker budget. These limits exclude block copies, scratch space
+and GPU memory.
 
 When a WLD texture uses DXT1, DXT3 or DXT5 and both dimensions are multiples
 of four, the client flips the compressed blocks in place. This keeps the same
