@@ -111,7 +111,10 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "operation",
             "group_invite",
             "group_accept",
-            "wait_group"
+            "wait_group",
+            "session_state",
+            "enter_world",
+            "camp"
         ]
     );
     for tool in tools {
@@ -181,6 +184,9 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
         tool("group_accept", &json!({"invitation_id":41})),
         tool("wait_group", &json!({})),
         tool("wait_group", &json!({"wait_ms":1000})),
+        tool("session_state", &json!({})),
+        tool("camp", &json!({})),
+        tool("enter_world", &json!({"slot":0})),
         tool("stop", &json!({"run_id":u64::MAX})),
         tool("operation", &json!({})),
         tool("operation", &json!({"wait_ms":0})),
@@ -258,6 +264,10 @@ fn invalid_arguments_never_reach_the_controller() {
         tool("operation", &json!({"wait_ms":1001})),
         tool("operation", &json!({"wait_ms":null})),
         tool("wait_group", &json!({"wait_ms":1001})),
+        tool("session_state", &json!({"account":"x"})),
+        tool("camp", &json!({"force":true})),
+        tool("enter_world", &json!({"slot":256})),
+        tool("enter_world", &json!({"slot":1,"password":"x"})),
         tool("wait_group", &json!({"wait_ms":-1})),
         tool("wait_group", &json!({"inviter":"Rin"})),
     ]);

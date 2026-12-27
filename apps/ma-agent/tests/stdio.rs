@@ -17,6 +17,7 @@ fn the_stdio_binary_reads_an_existing_client_and_prints_only_replies() {
         "world": {"zone": "example", "admission_id": 7},
         "agent": {"version": 1, "connection_revision": 3, "nearby": [], "player": {
             "position": {"x": 0, "y": 0, "z": 1}, "heading": 21, "private": "PRIVATE"}},
+        "session":{"version":1,"host":"graphical","phase":"world","connection_revision":3,"capabilities":["camp","enter_world"],"private":"PRIVATE"},
         "message": "PRIVATE"
     });
     assert!(
@@ -40,6 +41,7 @@ fn the_stdio_binary_reads_an_existing_client_and_prints_only_replies() {
         json!({"jsonrpc":"2.0","id":2,"method":"ping"}),
         json!({"jsonrpc":"2.0","id":3,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"observe"}}),
+        json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"session_state"}}),
     ] {
         writeln!(stream, "{message}").unwrap();
     }
@@ -53,10 +55,11 @@ fn the_stdio_binary_reads_an_existing_client_and_prints_only_replies() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(replies.len(), 4);
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[4]["result"]["structuredContent"]["phase"], "world");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ma-agent");
     assert_eq!(replies[1]["result"], json!({}));
-    assert_eq!(replies[2]["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(replies[2]["result"]["tools"].as_array().unwrap().len(), 13);
     assert_eq!(
         replies[3]["result"]["structuredContent"]["world"],
         status["world"]
