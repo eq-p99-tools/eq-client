@@ -12,12 +12,13 @@ use eq_client_core::{
 use eq_client_script::{
     ExpectedWorld,
     control::{
+        events::Journal,
         files::Writer,
         party, play,
         protocol::{self, Combat, Envelope, Operation},
     },
 };
-use eq_network::client::{ClientEvent, ConnectionStage, ConnectionState, Wake};
+use eq_network::client::{ClientEvent, ConnectionStage, ConnectionState, RecordEvent, Wake};
 use eq_network_game::stamp::Stamp;
 use serde_json::{Value, json};
 use std::{
@@ -55,6 +56,7 @@ pub(crate) struct Host {
     revision: u64,
     seen: VecDeque<Published>,
     groups: party::Ledger,
+    events: Journal,
     pending: Option<target::Pending>,
     processed: u64,
     receipt: Value,
@@ -88,6 +90,7 @@ impl Host {
             revision: 0,
             seen: VecDeque::new(),
             groups: party::Ledger::default(),
+            events: Journal::default(),
             pending: None,
             processed: 0,
             receipt: Value::Null,
@@ -168,9 +171,22 @@ impl Host {
             ClientEvent::Reconnecting { .. } | ClientEvent::CommandDropped { .. } => {
                 return self.finish(Err("session interrupted"));
             }
+            ClientEvent::Record(record) => {
+                match record.event {
+                    RecordEvent::Chat(event) => {
+                        if let Some(update) = observe::chat(event) {
+                            self.events.record(&self.world, self.connection, &update);
+                        }
+                    }
+                    // A lost communication is specific. Periodic SDK gap
+                    // diagnostics also cover unused packets and may repeat.
+                    RecordEvent::DecodeError(_) => self.events.gap(),
+                    _ => {}
+                }
+                return;
+            }
             ClientEvent::MovementPacketSnapshot { .. }
             | ClientEvent::Diagnostic(_)
-            | ClientEvent::Record(_)
             | ClientEvent::Gap(_)
             | ClientEvent::FilesChecking(_)
             | ClientEvent::FilesOutdated { .. } => return,
@@ -222,6 +238,12 @@ impl Host {
             self.until = now + self.duration;
             self.zone.start(scope, &self.world);
             self.phase("world");
+        }
+        if !changes.ignored() {
+            if changes.entered {
+                self.events = Journal::default();
+            }
+            self.events.record(&self.world, self.connection, &update);
         }
     }
 
@@ -476,6 +498,7 @@ impl Host {
             .collect::<Vec<_>>();
         if let Some(agent) = &mut snapshot {
             agent["combat"] = self.attack_status(idle && play::can_attack(&self.world));
+            agent["events"] = self.events.snapshot(&self.world, self.connection);
         }
         let camp = self.completion.map(eq_client_script::control::play::camp);
         json!({

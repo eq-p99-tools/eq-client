@@ -26,6 +26,37 @@ fn status() -> Value {
 }
 
 #[test]
+fn perception_is_optional_scoped_to_this_roster_and_projected_without_diagnostics() {
+    let mut doc = status();
+    assert!(observation(&doc).unwrap().get("perception").is_none());
+    doc["agent"]["group"] = json!({"members":["Rin"],"truncated":false,"leader":null});
+    doc["agent"]["perception"] = json!({
+        "admission_id":23,"mana":25,"endurance":null,"selection_revision":null,
+        "group_hp_percent":[30],"buffs":null,"buffs_truncated":false,
+        "ground":[{"drop_id":7,"revision":5,"distance":3.0,"position":{"x":3.0,"y":0.0,"z":0.0},
+            "internal":"private"}],"ground_truncated":false,"notes":"private"
+    });
+    let view = observation(&doc).unwrap();
+    assert!(!view.to_string().contains("private"));
+    let perception = &view["perception"];
+    assert_eq!(perception["mana"], 25);
+    assert_eq!(perception["group_hp_percent"], json!([30]));
+    assert_eq!(perception["buffs"], Value::Null);
+    assert_eq!(perception["ground"][0]["revision"], 5);
+    for (path, value) in [
+        ("/admission_id", json!(24)),
+        ("/group_hp_percent", json!([])),
+        ("/group_hp_percent/0", json!(101)),
+        ("/ground/0/revision", json!(0)),
+        ("/mana", json!(-1)),
+    ] {
+        let mut invalid = doc.clone();
+        *invalid["agent"]["perception"].pointer_mut(path).unwrap() = value;
+        assert_eq!(observation(&invalid), Err("invalid_status"), "{path}");
+    }
+}
+
+#[test]
 fn observation_includes_only_the_public_fields_at_each_level() {
     let position = json!({"x": 1, "y": -1.25, "z": 0});
     assert_eq!(

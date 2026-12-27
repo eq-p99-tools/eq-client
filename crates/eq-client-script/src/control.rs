@@ -3,6 +3,7 @@
 //! checklist a harness reports. The receiver that drives the executor from
 //! them is the renderer's.
 mod action;
+pub mod events;
 pub mod files;
 #[cfg(feature = "testing")]
 pub mod nearby_cases;

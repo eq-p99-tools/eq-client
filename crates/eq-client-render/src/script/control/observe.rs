@@ -48,6 +48,12 @@ mod tests {
                 },
                 "target": null,
                 "group": null,
+                "perception": {
+                    "admission_id":1, "mana":0, "endurance":0,
+                    "group_hp_percent":[], "selection_revision":null,
+                    "buffs":null, "buffs_truncated":false,
+                    "ground":[], "ground_truncated":false
+                },
                 "inventory":{
                     "admission_id":1, "worker_revision":online.world().worker_inventory().revision(),
                     "inventory_capability":true, "moves_pending":false,
@@ -134,6 +140,7 @@ mod tests {
         );
         let revision = online.world().spawn(42).unwrap().revision;
         let status = snapshot(&online);
+        assert_eq!(status["perception"]["selection_revision"], 901);
         assert_eq!(
             status["nearby"],
             json!([{
@@ -167,6 +174,154 @@ mod tests {
         let replaced = snapshot(&online);
         assert_ne!(replaced["nearby"][0]["revision"], revision);
         assert!(replaced["target"].is_null());
+        assert!(replaced["perception"]["selection_revision"].is_null());
+    }
+
+    #[test]
+    fn group_health_needs_a_report_for_one_current_member() {
+        use eq_client_core::{SpawnKind, group::GroupUpdate};
+        let mut online = OnlineState::new(true);
+        session::admit(&mut online, 1, session::player(7));
+        let hp = |state: &OnlineState| snapshot(state)["perception"]["group_hp_percent"].clone();
+        session::news(
+            &mut online,
+            [WorldEvent::Group(GroupUpdate::Members {
+                leader: String::new(),
+                members: vec!["Example".into(), "Ivy".into(), "Rin".into()],
+            })],
+        );
+        assert_eq!(hp(&online), json!([null, null]));
+        let member = |id| {
+            let mut actor = session::pet(id, 99);
+            actor.kind = SpawnKind::Player;
+            actor.pet_owner = None;
+            actor.name = "Rin".into();
+            actor.hp_percent = Some(1);
+            actor
+        };
+        session::spawns(&mut online, vec![member(5)]);
+        assert_eq!(hp(&online), json!([null, null]));
+        session::news(
+            &mut online,
+            [WorldEvent::HealthPercent {
+                spawn_id: 5,
+                percent: 1,
+            }],
+        );
+        assert_eq!(hp(&online), json!([null, 1]));
+        session::spawns(&mut online, vec![member(6)]);
+        assert_eq!(hp(&online), json!([null, null]));
+        session::news(&mut online, [WorldEvent::Despawn(6)]);
+        assert_eq!(hp(&online), json!([null, 1]));
+        session::spawns(&mut online, vec![member(5)]);
+        assert_eq!(hp(&online), json!([null, null]));
+        session::news(
+            &mut online,
+            [WorldEvent::HealthPercent {
+                spawn_id: 5,
+                percent: 30,
+            }],
+        );
+        assert_eq!(hp(&online), json!([null, 30]));
+        session::news(&mut online, [WorldEvent::Despawn(5)]);
+        assert_eq!(hp(&online), json!([null, null]));
+    }
+
+    #[test]
+    fn received_slots_and_resources_survive_projection_without_a_duration_guess() {
+        let mut online = OnlineState::new(true);
+        session::admit(&mut online, 1, session::player(7));
+        let buff = eq_client_core::Buff {
+            spell_id: 42,
+            caster_level: 1,
+            effect_type: 2,
+            bard_modifier: 10,
+            duration_ticks: 100,
+            counters: 0,
+            caster_id: 7,
+        };
+        session::news(
+            &mut online,
+            [
+                WorldEvent::Resources {
+                    mana: 25,
+                    endurance: 80,
+                },
+                WorldEvent::BuffSnapshot(vec![None, Some(buff.clone())]),
+            ],
+        );
+        let view = snapshot(&online);
+        let facts = &view["perception"];
+        assert_eq!(facts["mana"], 25);
+        assert_eq!(facts["endurance"], 80);
+        assert_eq!(facts["buffs"], json!([{"slot":1, "spell_id":42}]));
+        session::news(
+            &mut online,
+            [WorldEvent::BuffSnapshot(vec![Some(buff); 33])],
+        );
+        let view = snapshot(&online);
+        let facts = &view["perception"];
+        assert_eq!(facts["buffs"].as_array().unwrap().len(), 32);
+        assert_eq!(facts["buffs_truncated"], true);
+        session::news(&mut online, [WorldEvent::BuffSnapshot(Vec::new())]);
+        let view = snapshot(&online);
+        assert_eq!(view["perception"]["buffs"], json!([]));
+        assert_eq!(view["perception"]["buffs_truncated"], false);
+    }
+
+    #[test]
+    fn nearby_ground_items_expire_on_replacement_even_at_the_same_position() {
+        use eq_client_core::ground::{GroundObject, ObjectUpdate, Objects};
+        let mut online = OnlineState::new(true);
+        session::admit(&mut online, 1, session::player(7));
+        let item = |drop_id, x, model: &str| {
+            WorldEvent::Objects(ObjectUpdate::Spawn(GroundObject {
+                drop_id,
+                model: model.into(),
+                position: WorldPosition {
+                    x,
+                    ..WorldPosition::default()
+                },
+                object_type: 0,
+            }))
+        };
+        let ground = |state: &OnlineState| snapshot(state)["perception"]["ground"].clone();
+        session::news(
+            &mut online,
+            [
+                item(3, 1.0, "STATUE"),
+                item(4, Objects::USE_DISTANCE + 1.0, "IT63_ACTORDEF"),
+                item(8, 2.0, "IT63_ACTORDEF"),
+                item(7, 2.0, "IT63_ACTORDEF"),
+            ],
+        );
+        let before = ground(&online);
+        assert_eq!(before.as_array().unwrap().len(), 2);
+        assert_eq!(before[0]["drop_id"], 7);
+        assert_eq!(before[1]["drop_id"], 8);
+        session::news(
+            &mut online,
+            [WorldEvent::Objects(ObjectUpdate::Remove {
+                drop_id: 7,
+                taken_by: None,
+            })],
+        );
+        assert_eq!(ground(&online), json!([before[1]]));
+        session::news(&mut online, [item(7, 2.0, "IT63_ACTORDEF")]);
+        let after = ground(&online);
+        assert_ne!(after[0]["revision"], before[0]["revision"]);
+        assert_eq!(after[1], before[1]);
+        session::news(
+            &mut online,
+            (10..=21).map(|id| item(id, 1.0, "IT63_ACTORDEF")),
+        );
+        let view = snapshot(&online);
+        let facts = &view["perception"];
+        assert_eq!(facts["ground"].as_array().unwrap().len(), 12);
+        assert_eq!(facts["ground"][11]["drop_id"], 21);
+        assert_eq!(facts["ground_truncated"], true);
+        let projection = eq_client_script::control::observe::Perception::read(facts, 1, 0).unwrap();
+        assert_eq!(&projection.json(), facts);
     }
 
     #[test]

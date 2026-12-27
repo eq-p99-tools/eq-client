@@ -60,7 +60,8 @@ fn the_stdio_binary_reads_an_existing_client_and_prints_only_replies() {
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ma-agent");
     assert_eq!(replies[1]["result"], json!({}));
     let tools = replies[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 20);
+    assert!(tools.iter().any(|tool| tool["name"] == "changes_since"));
     assert!(tools.iter().any(|tool| tool["name"] == "nearby_page"));
     assert_eq!(
         replies[3]["result"]["structuredContent"]["world"],

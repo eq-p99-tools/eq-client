@@ -5,6 +5,11 @@ use eq_client_core::{SpawnKind, WorldPosition, entities, world::ClientWorld};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+mod perception;
+pub use perception::Perception;
+#[cfg(test)]
+mod tests;
+
 /// One page of nearby actors, in three-dimensional distance and spawn ID order.
 pub const PAGE_SIZE: usize = 12;
 
@@ -117,5 +122,8 @@ pub fn snapshot(world: &ClientWorld, connection: u64, actors: &mut Vec<(u16, u64
     });
     value["nearby"] = Value::Array(nearby);
     value["nearby_more"] = Value::Array(more);
+    if let Some(perception) = Perception::capture(world) {
+        value["perception"] = perception.json();
+    }
     value
 }
