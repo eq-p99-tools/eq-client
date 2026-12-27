@@ -110,6 +110,31 @@ fn text(app: &App, entity: Entity) -> &str {
 }
 
 #[test]
+fn hotbar_labels_skip_unrelated_text() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = words_app();
+    let world = app.world_mut();
+    let caption = world.spawn((Caption(0), Text::default())).id();
+    let words = world.spawn((Words(8), Text::default())).id();
+    let hint = world.spawn((Hint, Text::new("old"))).id();
+    let page = world.spawn((page::Number, Text::default())).id();
+    for _ in 0..2_000 {
+        world.spawn(Text::new("chat"));
+    }
+    app.update();
+    assert_eq!(text(&app, caption), "G1");
+    assert_eq!(text(&app, words), "Sit");
+    assert_eq!(text(&app, hint), "");
+    assert_eq!(text(&app, page), "1");
+    let visited = app
+        .world_mut()
+        .run_system_once(|labels: Labels| labels.iter().count())
+        .unwrap();
+    assert_eq!(visited, 4);
+}
+
+#[test]
 fn a_kind_without_a_picture_shows_its_words_centred_and_a_picture_its_corner_tag() {
     let mut app = words_app();
     app.world_mut().resource_mut::<Bindings>().0[3] = None;

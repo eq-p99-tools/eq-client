@@ -1280,10 +1280,20 @@ fn own_hp_tint(world: &eq_client_core::world::ClientWorld) -> Option<Color> {
     crate::unconscious::hp_tint(world)
 }
 
+type Labels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Text,
+        Option<&'static TargetName>,
+        Option<&'static TargetDetails>,
+    ),
+>;
+
 /// Shows server-supplied target identity and HP; unknown HP is never shown as full.
 pub(super) fn update(
     online: Res<OnlineState>,
-    mut texts: Query<(&mut Text, Option<&TargetName>, Option<&TargetDetails>)>,
+    mut texts: Labels,
     mut bars: Query<(&mut Node, Option<&mut BackgroundColor>), With<TargetHp>>,
 ) {
     let chosen = online.world().target();
