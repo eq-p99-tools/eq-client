@@ -347,7 +347,7 @@ pub(crate) mod testing {
             outbox,
             qol,
         };
-        match runner.command(&text, runner.commands.buttons, By::Button) {
+        match runner.command(&text, runner.commands.buttons, By::Button, false) {
             None => Err(format!("{line} is not a game command")),
             Some(Err(Unsent::Mistake(mistake))) => Err(mistake),
             Some(Err(Unsent::Refused(refusal))) => Err(refusal.text().into()),
@@ -369,7 +369,7 @@ pub(crate) mod testing {
             outbox: &Outbox::new(None),
             qol: &Settings::default(),
         }
-        .command(line, crate::slash_commands::all().typed, By::Typing)
+        .command(line, crate::slash_commands::all().typed, By::Typing, false)
         .map(|answer| match answer {
             Ok(_) => Ok(()),
             Err(Unsent::Mistake(mistake)) => Err(mistake),
