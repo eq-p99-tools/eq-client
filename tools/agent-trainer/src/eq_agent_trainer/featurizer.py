@@ -93,7 +93,23 @@ POSTURE_DIM: int = 3  # 0=NoOp, 1=Stand, 2=Sit
 
 COMBAT_GOAL_KINDS: frozenset[str] = frozenset({"HoldCamp", "EngageTarget", "AssistMember"})
 SELF_UTILITY_ABILITIES: frozenset[str] = frozenset({"Mend", "BindWound"})
-OFFENSIVE_MELEE_ABILITIES: frozenset[str] = frozenset(ABILITY_SLOTS) - SELF_UTILITY_ABILITIES
+# Strikes (Recovery::Strike) and Taunt (OP_Taunt / EQEmu CombatRange) both require a living
+# attackable target in melee range; Mend and BindWound do not.
+MELEE_STRIKE_ABILITIES: frozenset[str] = frozenset(
+    {
+        "Kick",
+        "Bash",
+        "Backstab",
+        "Frenzy",
+        "FlyingKick",
+        "RoundKick",
+        "TigerClaw",
+        "EagleStrike",
+        "DragonPunch",
+    }
+)
+TAUNT_ABILITIES: frozenset[str] = frozenset({"Taunt"})
+MELEE_RANGE_REQUIRED_ABILITIES: frozenset[str] = MELEE_STRIKE_ABILITIES | TAUNT_ABILITIES
 
 _POSTURE_INDEX: dict[str, int] = {k: i for i, k in enumerate(POSTURE_KINDS)}
 _ACTOR_KIND_INDEX: dict[str, int] = {k: i for i, k in enumerate(ACTOR_KINDS)}
@@ -127,6 +143,7 @@ class FeaturizerConfig:
     melee_reach_scale: float = 30.0
     ray_scale: float = 50.0
     cooldown_scale_ms: float = 10000.0
+    dmg_log_scale: float = 2.0
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -136,6 +153,9 @@ class FeaturizerConfig:
 
     def save_json(self, path: Path | str) -> None:
         Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
+
+
+DEFAULT_FEATURIZER_CONFIG = FeaturizerConfig()
 
 
 def _clip_finite(value: float, lo: float = -5.0, hi: float = 5.0) -> float:
@@ -180,9 +200,10 @@ def world_xy_to_egocentric(
 class EventRingAccumulator:
     """Tracks 1.0 s and 5.0 s decaying counters over `events` and `action_outcomes`."""
 
-    __slots__ = ("_counts", "_last_tick_ms")
+    __slots__ = ("_config", "_counts", "_last_tick_ms")
 
-    def __init__(self) -> None:
+    def __init__(self, config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG) -> None:
+        self._config = config
         self._counts = np.zeros((len(EVENT_TAUS_SEC), NUM_EVENT_SIGNALS), dtype=np.float64)
         self._last_tick_ms: int | None = None
 
@@ -238,8 +259,11 @@ class EventRingAccumulator:
                     inc[6] += 1.0
 
         self._counts += inc[None, :]
-        encoded = np.log1p(np.maximum(self._counts, 0.0)).reshape(-1)
-        return np.clip(encoded, -5.0, 5.0).astype(np.float32)
+        logged = np.log1p(np.maximum(self._counts, 0.0))
+        # Scale dmg_dealt (0) and dmg_taken (1) by 1 / dmg_log_scale so totals above 147 don't clip.
+        logged[:, 0:2] /= self._config.dmg_log_scale
+        encoded = logged.reshape(-1)
+        return np.clip(encoded, self._config.clip_min, self._config.clip_max).astype(np.float32)
 
 
 def select_ordered_entities(obs: AgentObservation) -> tuple[ActorObs, ...]:
@@ -451,7 +475,7 @@ def compute_action_masks(
             state = ab_by_name.get(name)
             if state is None or not state.has_skill or not state.ready:
                 continue
-            if name in OFFENSIVE_MELEE_ABILITIES and not target_in_melee:
+            if name in MELEE_RANGE_REQUIRED_ABILITIES and not target_in_melee:
                 continue
             ability_mask[1 + k] = True
 
@@ -482,17 +506,19 @@ def featurize_observation(
     event_ring: EventRingAccumulator | None = None,
     reset_event_ring: bool = False,
     target_changed: bool = False,
+    config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
 ) -> FeaturizedObservation:
     """Convert an `AgentObservation` into strictly egocentric, scale-normalized numpy tensors."""
     ordered_entities = select_ordered_entities(obs)
     ordered_group = select_ordered_group(obs)
 
     if event_ring is None:
-        ring = EventRingAccumulator()
+        ring = EventRingAccumulator(config=config)
         event_feats = ring.update(obs, reset=True)
     else:
         event_feats = event_ring.update(obs, reset=reset_event_ring)
 
+    lo, hi = config.clip_min, config.clip_max
     self_s = obs.self_state
     sx, sy, sz = self_s.pos
     svx, svy, svz = self_s.vel
@@ -503,9 +529,9 @@ def featurize_observation(
     off = 0
 
     # Vitals & status (7)
-    self_vec[off] = _clip_finite(self_s.hp_pct / 100.0, 0.0, 5.0)
+    self_vec[off] = _clip_finite(self_s.hp_pct / 100.0, 0.0, hi)
     if self_s.endurance_pct is not None:
-        self_vec[off + 1] = _clip_finite(self_s.endurance_pct / 100.0, 0.0, 5.0)
+        self_vec[off + 1] = _clip_finite(self_s.endurance_pct / 100.0, 0.0, hi)
         self_vec[off + 2] = 1.0
     self_vec[off + 3] = 1.0 if self_s.auto_attack_on else 0.0
     self_vec[off + 4] = 1.0 if self_s.stunned else 0.0
@@ -516,9 +542,9 @@ def featurize_observation(
     # Egocentric self velocity (3) — NO absolute heading
     local_fwd_vel = svx * fx + svy * fy
     local_right_vel = svx * rx + svy * ry
-    self_vec[off] = _clip_finite(local_fwd_vel / 50.0)
-    self_vec[off + 1] = _clip_finite(local_right_vel / 50.0)
-    self_vec[off + 2] = _clip_finite(svz / 50.0)
+    self_vec[off] = _clip_finite(local_fwd_vel / config.vel_scale, lo, hi)
+    self_vec[off + 1] = _clip_finite(local_right_vel / config.vel_scale, lo, hi)
+    self_vec[off + 2] = _clip_finite(svz / config.vel_scale, lo, hi)
     off += 3
 
     # Posture (5) + class_id (16)
@@ -551,20 +577,20 @@ def featurize_observation(
         gdx, gdy, gdz = gx - sx, gy - sy, gz - sz
         gdist = math.sqrt(gdx * gdx + gdy * gdy + gdz * gdz)
         _, _, gsin, gcos = world_xy_to_egocentric(gdx, gdy, self_s.heading)
-        self_vec[off + 1] = _clip_finite(gdist / 100.0)
+        self_vec[off + 1] = _clip_finite(gdist / config.dist_scale, lo, hi)
         self_vec[off + 2] = _clip_finite(gsin, -1.0, 1.0)
         self_vec[off + 3] = _clip_finite(gcos, -1.0, 1.0)
-        self_vec[off + 4] = _clip_finite(gdz / 20.0)
+        self_vec[off + 4] = _clip_finite(gdz / config.dz_scale, lo, hi)
 
     if goal.kind == "HoldCamp":
-        self_vec[off + 5] = _clip_finite(goal.radius / 50.0)
+        self_vec[off + 5] = _clip_finite(goal.radius / config.radius_scale, lo, hi)
         self_vec[off + 7] = 1.0 if goal.camp_filter.allow_neutral else 0.0
     elif goal.kind == "MoveTo":
-        self_vec[off + 5] = _clip_finite(goal.stop_radius / 50.0)
+        self_vec[off + 5] = _clip_finite(goal.stop_radius / config.radius_scale, lo, hi)
     elif goal.kind == "FollowMember":
-        self_vec[off + 5] = _clip_finite(goal.distance / 50.0)
+        self_vec[off + 5] = _clip_finite(goal.distance / config.radius_scale, lo, hi)
     elif goal.kind == "Rest":
-        self_vec[off + 6] = _clip_finite(goal.target_hp_pct / 100.0, 0.0, 5.0)
+        self_vec[off + 6] = _clip_finite(goal.target_hp_pct / 100.0, 0.0, hi)
     off += 8
 
     # Fixed 12-slot melee abilities (36)
@@ -575,7 +601,9 @@ def featurize_observation(
         if state is not None:
             self_vec[base] = 1.0 if state.has_skill else 0.0
             self_vec[base + 1] = 1.0 if state.ready else 0.0
-            self_vec[base + 2] = _clip_finite(state.remaining_ms / 10000.0, 0.0, 1.0)
+            self_vec[base + 2] = _clip_finite(
+                state.remaining_ms / config.cooldown_scale_ms, 0.0, 1.0
+            )
     off += len(ABILITY_SLOTS) * 3
 
     # Local nav hints (5 + 8 = 13)
@@ -590,7 +618,7 @@ def featurize_observation(
     off += 5
 
     for i, ray in enumerate(nav.clearance_rays):
-        self_vec[off + i] = _clip_finite(ray / 50.0, 0.0, 5.0)
+        self_vec[off + i] = _clip_finite(ray / config.ray_scale, 0.0, hi)
     off += 8
 
     # Rolling EventRing + outcomes (16)
@@ -616,7 +644,7 @@ def featurize_observation(
     group_hp_by_spawn: dict[int, float] = {}
     for member in ordered_group:
         if member.spawn_id is not None and member.hp_pct is not None:
-            group_hp_by_spawn[member.spawn_id] = _clip_finite(member.hp_pct / 100.0, 0.0, 5.0)
+            group_hp_by_spawn[member.spawn_id] = _clip_finite(member.hp_pct / 100.0, 0.0, hi)
 
     members_being_hit: set[int] = set()
     for j, actor in enumerate(ordered_entities):
@@ -648,9 +676,9 @@ def featurize_observation(
         dz = actor.pos[2] - sz
         rel_b = actor.rel_bearing if math.isfinite(actor.rel_bearing) else 0.0
         tf_rel = actor.target_facing_rel if math.isfinite(actor.target_facing_rel) else 0.0
-        row[c] = _clip_finite(dist / 100.0)
-        row[c + 1] = _clip_finite(math.log1p(dist) / 5.0)
-        row[c + 2] = _clip_finite(dz / 20.0)
+        row[c] = _clip_finite(dist / config.dist_scale, lo, hi)
+        row[c + 1] = _clip_finite(math.log1p(dist) / 5.0, lo, hi)
+        row[c + 2] = _clip_finite(dz / config.dz_scale, lo, hi)
         row[c + 3] = _clip_finite(math.sin(rel_b), -1.0, 1.0)
         row[c + 4] = _clip_finite(math.cos(rel_b), -1.0, 1.0)
         row[c + 5] = _clip_finite(math.sin(tf_rel), -1.0, 1.0)
@@ -673,21 +701,21 @@ def featurize_observation(
             rel_approach = 0.0
             rel_lateral = 0.0
 
-        row[c] = _clip_finite(actor.body_radius / 20.0)
+        row[c] = _clip_finite(actor.body_radius / config.body_radius_scale, lo, hi)
         row[c + 1] = 1.0 if actor.in_melee_range else 0.0
-        row[c + 2] = _clip_finite(actor.melee_reach / 30.0)
-        row[c + 3] = _clip_finite(rel_approach / 50.0)
-        row[c + 4] = _clip_finite(rel_lateral / 50.0)
+        row[c + 2] = _clip_finite(actor.melee_reach / config.melee_reach_scale, lo, hi)
+        row[c + 3] = _clip_finite(rel_approach / config.vel_scale, lo, hi)
+        row[c + 4] = _clip_finite(rel_lateral / config.vel_scale, lo, hi)
         c += 5
 
         # Combat state (2 + 2 + 1 + 8 + 5 = 18)
         if actor.hp_pct is not None:
-            row[c] = _clip_finite(actor.hp_pct / 100.0, 0.0, 5.0)
+            row[c] = _clip_finite(actor.hp_pct / 100.0, 0.0, hi)
             row[c + 1] = 1.0
         c += 2
 
         if actor.level is not None:
-            row[c] = _clip_finite((actor.level - self_s.level) / 10.0)
+            row[c] = _clip_finite((actor.level - self_s.level) / 10.0, lo, hi)
             row[c + 1] = 1.0
         c += 2
 
@@ -733,13 +761,15 @@ def featurize_observation(
         row[0] = 1.0 if in_zone else 0.0
         row[1] = 1.0 if member.is_leader else 0.0
         if member.hp_pct is not None:
-            row[2] = _clip_finite(member.hp_pct / 100.0, 0.0, 5.0)
+            row[2] = _clip_finite(member.hp_pct / 100.0, 0.0, hi)
             row[3] = 1.0
         if member.distance is not None:
-            row[4] = _clip_finite(member.distance / 100.0)
+            row[4] = _clip_finite(member.distance / config.dist_scale, lo, hi)
         elif member.pos is not None:
             mdx, mdy, mdz = member.pos[0] - sx, member.pos[1] - sy, member.pos[2] - sz
-            row[4] = _clip_finite(math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz) / 100.0)
+            row[4] = _clip_finite(
+                math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz) / config.dist_scale, lo, hi
+            )
         if member.pos is not None:
             _, _, msin, mcos = world_xy_to_egocentric(
                 member.pos[0] - sx, member.pos[1] - sy, self_s.heading
@@ -816,17 +846,25 @@ def encode_frame_to_labels(
 
     combat = frame.intent.combat
     target_ptr = TARGET_PTR_NO_CHANGE
+    target_changed = False
     if combat.target is not None:
         t = combat.target
         if t.kind == "Clear":
             target_ptr = TARGET_PTR_CLEAR
+            target_changed = True
         elif t.kind == "Assist":
+            target_changed = True
             target_ptr = -1
             for i, member in enumerate(ordered_group):
                 if member.spawn_id == t.member_spawn_id and member.revision == t.member_revision:
                     target_ptr = TARGET_PTR_ASSIST_OFFSET + i
                     break
         elif t.kind == "Select":
+            cur_target = frame.obs.target
+            target_changed = cur_target is None or (t.spawn_id, t.revision) != (
+                cur_target.spawn_id,
+                cur_target.revision,
+            )
             target_ptr = -1
             for j, actor in enumerate(ordered_entities):
                 if actor.spawn_id == t.spawn_id and actor.revision == t.revision:
@@ -835,10 +873,7 @@ def encode_frame_to_labels(
         elif t.kind == "Consider":
             # Consider is run automatically by Rust host in Phase 1; does not change target.
             target_ptr = TARGET_PTR_NO_CHANGE
-
-    target_changed = target_ptr >= 0 and target_ptr_changes_target(
-        frame.obs, target_ptr, ordered_entities
-    )
+            target_changed = False
 
     if combat.auto_attack is None:
         auto_attack = 0

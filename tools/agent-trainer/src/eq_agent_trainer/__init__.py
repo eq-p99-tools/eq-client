@@ -48,9 +48,11 @@ from eq_agent_trainer.contract import (
     TrajectorySource,
 )
 from eq_agent_trainer.dataset import (
+    EqtrajReadResult,
     group_episodes,
     iter_eqtraj,
     read_eqtraj,
+    read_eqtraj_checked,
     split_episodes_by_id,
     write_eqtraj,
 )
@@ -113,6 +115,7 @@ __all__ = [
     "CombatIntent",
     "CombatOverflowAction",
     "ConColorValue",
+    "EqtrajReadResult",
     "EventRingAccumulator",
     "FeaturizedObservation",
     "FeaturizerConfig",
@@ -142,6 +145,7 @@ __all__ = [
     "load_policy_weights",
     "masked_logits",
     "read_eqtraj",
+    "read_eqtraj_checked",
     "save_policy_weights",
     "split_episodes_by_id",
     "target_ptr_changes_target",

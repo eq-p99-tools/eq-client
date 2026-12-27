@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import io
+import logging
 import random
+import struct
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+import msgpack
 import zstandard as zstd
 
-from eq_agent_trainer.constants import EQTRAJ_MAGIC
+from eq_agent_trainer.constants import EQTRAJ_MAGIC, MAX_IPC_FRAME_BYTES
 from eq_agent_trainer.contract import (
     TrajectoryFileHeader,
     TrajectoryFrame,
@@ -22,7 +26,20 @@ from eq_agent_trainer.contract import (
     read_length_prefixed,
 )
 
+LOGGER = logging.getLogger(__name__)
 EpisodeKey = tuple[int, int, int]  # (agent_id, session_id, episode_id)
+_FRAME_HEADER = struct.Struct(">I")
+_ZSTD_READ_CHUNK_BYTES = 65_536
+
+
+@dataclass(frozen=True, slots=True)
+class EqtrajReadResult:
+    """Result of reading an `.eqtraj` file, preserving all complete frames even if truncated."""
+
+    header: TrajectoryFileHeader
+    frames: list[TrajectoryFrame]
+    truncated: bool = False
+    truncation_reason: str | None = None
 
 
 def write_eqtraj(
@@ -31,9 +48,12 @@ def write_eqtraj(
     frames: Iterable[TrajectoryFrame],
     *,
     single_float: bool = False,
+    zstd_flush_every: int = 50,
 ) -> int:
     """Write an `EQTRJ001` trajectory file (raw or zstd-compressed frames).
 
+    When `header.zstd_compressed` is True, flushes a zstd block every `zstd_flush_every` frames
+    (default 50 = ~5 s at 10 Hz) so crash-truncated files preserve earlier complete frames.
     Returns the number of frames written.
     """
     owns_stream = isinstance(target, (str, Path))
@@ -51,6 +71,8 @@ def write_eqtraj(
                         pack_length_prefixed(encode_msgpack(frame, single_float=single_float))
                     )
                     count += 1
+                    if zstd_flush_every > 0 and count % zstd_flush_every == 0:
+                        zout.flush(zstd.FLUSH_BLOCK)
         else:
             for frame in frames:
                 stream.write(pack_length_prefixed(encode_msgpack(frame, single_float=single_float)))
@@ -76,10 +98,93 @@ def read_eqtraj_header(stream: BinaryIO) -> TrajectoryFileHeader:
     return TrajectoryFileHeader.from_wire(decode_msgpack(header_payload))
 
 
+def _iter_zstd_frames(
+    stream: BinaryIO,
+    truncation_out: list[str],
+) -> Iterator[TrajectoryFrame]:
+    """Stream-decompress length-prefixed frames, yielding all complete frames even on truncation."""
+    dctx = zstd.ZstdDecompressor()
+    decomp = dctx.decompressobj()
+    buf = bytearray()
+    eof = False
+    zstd_error: str | None = None
+
+    while True:
+        # Drain every complete length-prefixed frame currently available in `buf`.
+        while len(buf) >= _FRAME_HEADER.size:
+            (frame_len,) = _FRAME_HEADER.unpack_from(buf, 0)
+            if frame_len > MAX_IPC_FRAME_BYTES:
+                raise ValueError(
+                    f"Frame length {frame_len} exceeds MAX_IPC_FRAME_BYTES ({MAX_IPC_FRAME_BYTES})"
+                )
+            total = _FRAME_HEADER.size + frame_len
+            if len(buf) < total:
+                break
+            payload = bytes(buf[_FRAME_HEADER.size : total])
+            del buf[:total]
+            yield TrajectoryFrame.from_wire(decode_msgpack(payload))
+
+        if eof or zstd_error is not None:
+            if zstd_error is not None:
+                truncation_out.append(zstd_error)
+            elif buf:
+                truncation_out.append(f"truncated trailing zstd frame ({len(buf)} leftover bytes)")
+            elif not decomp.eof:
+                truncation_out.append("zstd stream ended before frame epilogue (truncated file)")
+            break
+
+        chunk = stream.read(_ZSTD_READ_CHUNK_BYTES)
+        if not chunk:
+            eof = True
+            try:
+                tail = decomp.flush()
+                if tail:
+                    buf.extend(tail)
+            except zstd.ZstdError as exc:
+                zstd_error = f"truncated zstd stream: {exc}"
+            continue
+
+        try:
+            decompressed = decomp.decompress(chunk)
+        except zstd.ZstdError as exc:
+            zstd_error = f"truncated or corrupt zstd stream: {exc}"
+            continue
+        if decompressed:
+            buf.extend(decompressed)
+
+
+def _iter_raw_frames(
+    stream: BinaryIO,
+    truncation_out: list[str],
+) -> Iterator[TrajectoryFrame]:
+    """Yield every complete uncompressed frame, recording truncation on premature EOF."""
+    while True:
+        try:
+            payload = read_length_prefixed(stream)
+        except EOFError as exc:
+            truncation_out.append(f"truncated uncompressed frame: {exc}")
+            break
+        if payload is None:
+            break
+        try:
+            raw = decode_msgpack(payload)
+        except (msgpack.OutOfData, msgpack.ExtraData, msgpack.UnpackException, ValueError) as exc:
+            truncation_out.append(f"truncated or corrupt MessagePack frame: {exc}")
+            break
+        yield TrajectoryFrame.from_wire(raw)
+
+
 def iter_eqtraj(
     source: Path | str | BinaryIO | bytes,
+    *,
+    strict: bool = False,
 ) -> tuple[TrajectoryFileHeader, Iterator[TrajectoryFrame]]:
-    """Open an `.eqtraj` file/buffer and return `(header, frame_iterator)`."""
+    """Open an `.eqtraj` file/buffer and return `(header, frame_iterator)`.
+
+    By default (`strict=False`), yields every complete frame from a truncated raw or zstd
+    recording and logs a warning describing the truncation. Pass `strict=True` to raise
+    `EOFError` after yielding the complete frames when truncation is detected.
+    """
     if isinstance(source, (bytes, bytearray, memoryview)):
         stream: BinaryIO = io.BytesIO(source)
         owns_stream = True
@@ -98,21 +203,26 @@ def iter_eqtraj(
         raise
 
     def _frame_gen() -> Iterator[TrajectoryFrame]:
+        truncation_reasons: list[str] = []
+        yielded = 0
         try:
-            if header.zstd_compressed:
-                dctx = zstd.ZstdDecompressor()
-                with dctx.stream_reader(stream, closefd=False) as zin:
-                    while True:
-                        payload = read_length_prefixed(zin)
-                        if payload is None:
-                            break
-                        yield TrajectoryFrame.from_wire(decode_msgpack(payload))
-            else:
-                while True:
-                    payload = read_length_prefixed(stream)
-                    if payload is None:
-                        break
-                    yield TrajectoryFrame.from_wire(decode_msgpack(payload))
+            inner = (
+                _iter_zstd_frames(stream, truncation_reasons)
+                if header.zstd_compressed
+                else _iter_raw_frames(stream, truncation_reasons)
+            )
+            for frame in inner:
+                yielded += 1
+                yield frame
+            if truncation_reasons:
+                reason = truncation_reasons[0]
+                LOGGER.warning(
+                    "Truncated .eqtraj file after %d complete frames: %s", yielded, reason
+                )
+                if strict:
+                    raise EOFError(
+                        f"Truncated .eqtraj file after {yielded} complete frames: {reason}"
+                    )
         finally:
             if owns_stream:
                 stream.close()
@@ -120,22 +230,73 @@ def iter_eqtraj(
     return header, _frame_gen()
 
 
+def read_eqtraj_checked(source: Path | str | BinaryIO | bytes) -> EqtrajReadResult:
+    """Read an `.eqtraj` file, returning all complete frames plus explicit truncation status."""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        stream: BinaryIO = io.BytesIO(source)
+        owns_stream = True
+    elif isinstance(source, (str, Path)):
+        stream = open(source, "rb")  # noqa: SIM115
+        owns_stream = True
+    else:
+        stream = source
+        owns_stream = False
+
+    truncation_reasons: list[str] = []
+    try:
+        header = read_eqtraj_header(stream)
+        inner = (
+            _iter_zstd_frames(stream, truncation_reasons)
+            if header.zstd_compressed
+            else _iter_raw_frames(stream, truncation_reasons)
+        )
+        frames = list(inner)
+    finally:
+        if owns_stream:
+            stream.close()
+
+    if truncation_reasons:
+        reason = truncation_reasons[0]
+        LOGGER.warning("Truncated .eqtraj file after %d complete frames: %s", len(frames), reason)
+        return EqtrajReadResult(
+            header=header, frames=frames, truncated=True, truncation_reason=reason
+        )
+    return EqtrajReadResult(header=header, frames=frames, truncated=False, truncation_reason=None)
+
+
 def read_eqtraj(
     source: Path | str | BinaryIO | bytes,
+    *,
+    strict: bool = False,
 ) -> tuple[TrajectoryFileHeader, list[TrajectoryFrame]]:
-    """Read an entire `.eqtraj` file or byte buffer into memory."""
-    header, it = iter_eqtraj(source)
-    return header, list(it)
+    """Read an entire `.eqtraj` file or byte buffer into memory, preserving complete frames."""
+    result = read_eqtraj_checked(source)
+    if strict and result.truncated:
+        raise EOFError(
+            f"Truncated .eqtraj file after {len(result.frames)} complete frames: "
+            f"{result.truncation_reason}"
+        )
+    return result.header, result.frames
 
 
 def group_episodes(frames: Iterable[TrajectoryFrame]) -> dict[EpisodeKey, list[TrajectoryFrame]]:
-    """Group trajectory frames by `(agent_id, session_id, episode_id)` in tick order."""
+    """Group trajectory frames by `(agent_id, session_id, episode_id)` in tick order.
+
+    Raises `ValueError` if duplicate `tick_id` values appear inside the same episode key
+    (e.g., if two recordings with a colliding `session_id` were merged).
+    """
     grouped: dict[EpisodeKey, list[TrajectoryFrame]] = defaultdict(list)
     for frame in frames:
         key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
         grouped[key].append(frame)
-    for ep_frames in grouped.values():
+    for key, ep_frames in grouped.items():
         ep_frames.sort(key=lambda f: f.tick_id)
+        for prev, curr in zip(ep_frames, ep_frames[1:], strict=False):
+            if prev.tick_id == curr.tick_id:
+                raise ValueError(
+                    f"Duplicate tick_id={curr.tick_id} in episode {key} "
+                    "(check for merged files with a colliding session_id)"
+                )
     return dict(grouped)
 
 

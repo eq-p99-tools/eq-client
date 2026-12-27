@@ -20,7 +20,6 @@ from typing import Any, BinaryIO, Literal
 import msgpack
 
 from eq_agent_trainer.constants import (
-    ABILITY_SLOTS,
     ACTOR_KINDS,
     COMBAT_ROLES,
     CON_COLOR_SLOTS,
@@ -108,24 +107,34 @@ REJECTION_REASONS: frozenset[str] = frozenset(
         "QueueFull",
     }
 )
-ALL_ABILITIES: frozenset[str] = frozenset(
-    {
-        *ABILITY_SLOTS,
-        "Hide",
-        "Sneak",
-        "Forage",
-        "Fishing",
-        "FeignDeath",
-        "SenseHeading",
-        "PickPockets",
-        "Begging",
-        "SenseTraps",
-        "DisarmTraps",
-        "PickLock",
-        "ApplyPoison",
-        "Intimidation",
-    }
+# Exact 24 variants of eq_network_game::abilities::Ability::ALL.
+ALL_ABILITIES_TUPLE: tuple[str, ...] = (
+    "Kick",
+    "Bash",
+    "Backstab",
+    "Frenzy",
+    "FlyingKick",
+    "RoundKick",
+    "TigerClaw",
+    "EagleStrike",
+    "DragonPunch",
+    "Taunt",
+    "Hide",
+    "Sneak",
+    "Forage",
+    "Mend",
+    "FeignDeath",
+    "SenseHeading",
+    "PickPockets",
+    "Begging",
+    "SenseTraps",
+    "DisarmTraps",
+    "PickLock",
+    "Tracking",
+    "BindWound",
+    "Fishing",
 )
+ALL_ABILITIES: frozenset[str] = frozenset(ALL_ABILITIES_TUPLE)
 UNIT_CON_COLORS: frozenset[str] = frozenset(c for c in CON_COLOR_SLOTS if c != "Other")
 
 _FRAME_HEADER = struct.Struct(">I")
@@ -1653,11 +1662,18 @@ def read_exact(stream: BinaryIO, n: int) -> bytes:
 
 def read_length_prefixed(stream: BinaryIO) -> bytes | None:
     """Read one `[u32 BE len][payload]` frame; returns `None` on clean EOF before the header."""
-    header = stream.read(_FRAME_HEADER.size)
-    if not header:
-        return None
-    if len(header) < _FRAME_HEADER.size:
-        raise EOFError(f"Truncated frame length header: got {len(header)} bytes")
+    chunks: list[bytes] = []
+    remaining = _FRAME_HEADER.size
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            if not chunks:
+                return None
+            got = _FRAME_HEADER.size - remaining
+            raise EOFError(f"Truncated frame length header: got {got} bytes")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    header = b"".join(chunks) if len(chunks) > 1 else chunks[0]
     (length,) = _FRAME_HEADER.unpack(header)
     if length > MAX_IPC_FRAME_BYTES:
         raise ValueError(

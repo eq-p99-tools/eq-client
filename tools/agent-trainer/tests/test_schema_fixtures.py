@@ -8,6 +8,8 @@ golden `.msgpack` fixture in `crates/eq-client-agent/fixtures/v1/` as soon as
 from __future__ import annotations
 
 import io
+import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,8 @@ import pytest
 
 from eq_agent_trainer.constants import EQTRAJ_MAGIC, MAX_IPC_FRAME_BYTES, OBS_SCHEMA_VERSION
 from eq_agent_trainer.contract import (
+    ALL_ABILITIES_TUPLE,
+    AbilityState,
     ActionBatch,
     AgentIntent,
     AgentObservation,
@@ -37,6 +41,7 @@ from eq_agent_trainer.contract import (
 from eq_agent_trainer.dataset import (
     group_episodes,
     read_eqtraj,
+    read_eqtraj_checked,
     split_episodes_by_id,
     write_eqtraj,
 )
@@ -253,42 +258,198 @@ def test_episode_grouping_and_disjoint_split() -> None:
     assert set(train_keys).isdisjoint(set(val_keys))
 
 
-def test_golden_v1_fixtures_when_present() -> None:
-    """Round-trip every `.msgpack` / `.eqtraj` file in `crates/eq-client-agent/fixtures/v1/`."""
-    if not GOLDEN_V1_DIR.exists():
-        pytest.skip("crates/eq-client-agent/fixtures/v1/ not yet merged from #1718")
+def test_golden_v1_fixtures() -> None:
+    """Round-trip every golden `.msgpack` and `.eqtraj` fixture and compare with its `.json`."""
+    assert GOLDEN_V1_DIR.is_dir(), f"Missing golden fixtures directory: {GOLDEN_V1_DIR}"
 
     msgpack_files = sorted(GOLDEN_V1_DIR.glob("*.msgpack"))
     eqtraj_files = sorted(GOLDEN_V1_DIR.glob("*.eqtraj"))
-    assert msgpack_files or eqtraj_files, "fixtures/v1/ exists but contains no golden fixtures"
+    assert msgpack_files, "No .msgpack fixtures found in fixtures/v1/"
+    assert eqtraj_files, "No .eqtraj fixtures found in fixtures/v1/"
+
+    msgpack_decoders: dict[str, Any] = {
+        "observation_solo": AgentObservation,
+        "observation_group": AgentObservation,
+        "intent_concurrent": AgentIntent,
+        "intent_steer": AgentIntent,
+        "intent_stick": AgentIntent,
+        "intent_navigate": AgentIntent,
+        "intent_face": AgentIntent,
+        "intent_clear": AgentIntent,
+        "ipc_tick_batch": TickBatch,
+        "ipc_action_batch": ActionBatch,
+    }
 
     for path in msgpack_files:
+        decoder = msgpack_decoders.get(path.stem)
+        if decoder is None:
+            pytest.fail(f"Unknown golden .msgpack fixture filename: {path.name}")
         raw = decode_msgpack(path.read_bytes())
-        name = path.stem.lower()
-        if "tick_batch" in name or "tickbatch" in name:
-            decoded = TickBatch.from_wire(raw)
-        elif "action_batch" in name or "actionbatch" in name:
-            decoded = ActionBatch.from_wire(raw)
-        elif "intent" in name:
-            decoded = AgentIntent.from_wire(raw)
-        elif "frame" in name or "trajectory" in name:
-            decoded = TrajectoryFrame.from_wire(raw)
-        else:
-            decoded = AgentObservation.from_wire(raw)
+        decoded = decoder.from_wire(raw)
         repacked = decode_msgpack(encode_msgpack(decoded))
         assert_wire_approx(repacked, raw, rel=1e-5)
 
+        json_mirror = path.with_suffix(".json")
+        assert json_mirror.is_file(), f"Missing JSON mirror for {path.name}"
+        expected_json = json.loads(json_mirror.read_text(encoding="utf-8"))
+        assert_wire_approx(repacked, expected_json, rel=1e-5)
+
+    known_eqtraj = {"trajectory_human_takeover"}
     for path in eqtraj_files:
-        header, frames = read_eqtraj(path)
-        assert header.schema_version == OBS_SCHEMA_VERSION
-        assert len(frames) > 0
+        if path.stem not in known_eqtraj:
+            pytest.fail(f"Unknown golden .eqtraj fixture filename: {path.name}")
+        result = read_eqtraj_checked(path)
+        assert not result.truncated
+        assert result.header.schema_version == OBS_SCHEMA_VERSION
+        assert len(result.frames) > 0
+
         buf = io.BytesIO()
-        write_eqtraj(buf, header, frames)
+        write_eqtraj(buf, result.header, result.frames)
         header2, frames2 = read_eqtraj(buf.getvalue())
-        assert header2 == header
-        assert len(frames2) == len(frames)
-        for f1, f2 in zip(frames, frames2, strict=True):
+        assert header2 == result.header
+        assert len(frames2) == len(result.frames)
+        for f1, f2 in zip(result.frames, frames2, strict=True):
             assert_wire_approx(f2.to_wire(), f1.to_wire(), rel=1e-5)
+
+        json_mirror = path.with_suffix(".json")
+        assert json_mirror.is_file(), f"Missing JSON mirror for {path.name}"
+        expected_json = json.loads(json_mirror.read_text(encoding="utf-8"))
+        assert_wire_approx(result.header.to_wire(), expected_json["header"], rel=1e-5)
+        assert len(result.frames) == len(expected_json["frames"])
+        for f_rec, f_json in zip(result.frames, expected_json["frames"], strict=True):
+            assert_wire_approx(f_rec.to_wire(), f_json, rel=1e-5)
+
+
+def test_all_24_eq_network_abilities_roundtrip_and_nonexistent_rejected() -> None:
+    """All 24 `eq_network_game::abilities::Ability::ALL` variants decode; invalid ones fail."""
+    assert len(ALL_ABILITIES_TUPLE) == 24
+    assert "Tracking" in ALL_ABILITIES_TUPLE
+
+    for ability_name in ALL_ABILITIES_TUPLE:
+        st = AbilityState(ability=ability_name, has_skill=True, ready=True, remaining_ms=0)
+        decoded = AbilityState.from_wire(decode_msgpack(encode_msgpack(st)))
+        assert decoded == st
+        ci = CombatIntent(ability=ability_name)
+        assert CombatIntent.from_wire(decode_msgpack(encode_msgpack(ci))) == ci
+
+    for invalid in ("ApplyPoison", "Intimidation", "NotARealAbility"):
+        with pytest.raises(ValueError, match="Invalid Ability"):
+            AbilityState.from_wire(
+                {"ability": invalid, "has_skill": True, "ready": True, "remaining_ms": 0}
+            )
+
+
+def test_truncated_eqtraj_recovers_complete_frames_raw_and_zstd(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Truncated uncompressed and zstd recordings recover all complete frames and warn."""
+    base_header, base_frames = make_trajectory_frames()
+    template = base_frames[0]
+
+    # 1. Uncompressed: 100 frames cut in the middle of the last frame -> 99 recovered
+    raw_frames = [
+        TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=0,
+            session_id=10,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=i,
+            episode_reset=(i == 0),
+            recurrent_reset=(i == 0),
+            fallback_tick=False,
+            source=template.source,
+            obs=template.obs,
+            intent=template.intent,
+            applied_steer=template.applied_steer,
+        )
+        for i in range(100)
+    ]
+    raw_path = tmp_path / "raw_100.eqtraj"
+    write_eqtraj(raw_path, base_header, raw_frames)
+    raw_data = raw_path.read_bytes()
+    cut_raw = raw_data[:-20]  # slice inside frame 99
+
+    with caplog.at_level(logging.WARNING):
+        res_raw = read_eqtraj_checked(cut_raw)
+    assert res_raw.truncated is True
+    assert res_raw.truncation_reason is not None
+    assert len(res_raw.frames) == 99
+    assert res_raw.frames[-1].tick_id == 98
+    with pytest.raises(EOFError, match="Truncated .eqtraj"):
+        read_eqtraj(cut_raw, strict=True)
+
+    # 2. Zstd-compressed: 600 frames flushed every 50, cut at 60% -> hundreds of frames recovered
+    zstd_header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=base_header.created_unix_ms,
+        zstd_compressed=True,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    zstd_frames = [
+        TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=0,
+            session_id=11,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=i,
+            episode_reset=(i == 0),
+            recurrent_reset=(i == 0),
+            fallback_tick=False,
+            source=template.source,
+            obs=template.obs,
+            intent=template.intent,
+            applied_steer=template.applied_steer,
+        )
+        for i in range(600)
+    ]
+    zstd_path = tmp_path / "zstd_600.eqtraj"
+    write_eqtraj(zstd_path, zstd_header, zstd_frames, zstd_flush_every=50)
+    zstd_data = zstd_path.read_bytes()
+    cut_zstd = zstd_data[: int(len(zstd_data) * 0.6)]
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        res_zstd = read_eqtraj_checked(cut_zstd)
+    assert res_zstd.truncated is True
+    assert res_zstd.truncation_reason is not None
+    assert len(res_zstd.frames) >= 200
+    assert [f.tick_id for f in res_zstd.frames] == list(range(len(res_zstd.frames)))
+    assert any("Truncated .eqtraj" in rec.message for rec in caplog.records)
+    with pytest.raises(EOFError, match="Truncated .eqtraj"):
+        read_eqtraj(cut_zstd, strict=True)
+
+
+def test_group_episodes_rejects_duplicate_tick_id() -> None:
+    """Merging frames with colliding `(agent_id, session_id, episode_id, tick_id)` fails fast."""
+    _, frames = make_trajectory_frames()
+    duplicate = [*frames, frames[1]]
+    with pytest.raises(ValueError, match="Duplicate tick_id"):
+        group_episodes(duplicate)
+
+
+def test_read_length_prefixed_handles_short_reads_byte_by_byte() -> None:
+    """A stream returning 1 byte per `.read()` still decodes 4-byte length headers cleanly."""
+
+    class OneByteStream(io.RawIOBase):
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+            self._pos = 0
+
+        def read(self, size: int = -1) -> bytes:
+            if self._pos >= len(self._data) or size == 0:
+                return b""
+            out = self._data[self._pos : self._pos + 1]
+            self._pos += 1
+            return out
+
+    framed = pack_length_prefixed(b"hello") + pack_length_prefixed(b"world!")
+    stream = OneByteStream(framed)
+    assert read_length_prefixed(stream) == b"hello"  # type: ignore[arg-type]
+    assert read_length_prefixed(stream) == b"world!"  # type: ignore[arg-type]
+    assert read_length_prefixed(stream) is None  # type: ignore[arg-type]
 
 
 def test_make_group_obs_roundtrip_smoke() -> None:
