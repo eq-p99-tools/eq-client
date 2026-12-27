@@ -1614,6 +1614,20 @@ pub fn displacement(direction: Vec3, speed: f32, seconds: f32) -> Vec3 {
 mod characterization_tests;
 
 #[cfg(test)]
+fn plane(y: f32, up: bool) -> Vec<[[f32; 3]; 3]> {
+    let mut faces = vec![
+        [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
+        [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
+    ];
+    if !up {
+        for face in &mut faces {
+            face.swap(1, 2);
+        }
+    }
+    faces
+}
+
+#[cfg(test)]
 mod floor_support_tests;
 
 #[cfg(test)]
