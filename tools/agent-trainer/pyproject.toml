@@ -37,6 +37,7 @@ torch = { index = "pytorch-cu132" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "gpu: tests requiring a CUDA-capable GPU (Blackwell sm_120 BF16 verification)",
 ]

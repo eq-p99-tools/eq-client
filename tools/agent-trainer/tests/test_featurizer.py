@@ -1,0 +1,552 @@
+"""Unit tests for egocentric featurization, invariance, deterministic ordering, and action masks."""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import random
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from eq_agent_trainer.constants import ABILITY_SLOTS, MAX_GROUP_MEMBERS, MAX_NEARBY_ACTORS
+from eq_agent_trainer.contract import (
+    ActionOutcome,
+    ActionOutcomeStage,
+    ActorObs,
+    AgentEvent,
+    AgentIntent,
+    AgentObservation,
+    CombatIntent,
+    ConColorValue,
+    GoalDirective,
+    GroupMemberObs,
+    LocomotionIntent,
+    NavHintObs,
+    PendingInviteObs,
+    SelfObs,
+    TargetAction,
+    TrajectoryFrame,
+    TrajectorySource,
+)
+from eq_agent_trainer.featurizer import (
+    ENTITY_DIM,
+    EQ_FULL_TURN,
+    GROUP_DIM,
+    SELF_DIM,
+    TARGET_PTR_ASSIST_OFFSET,
+    TARGET_PTR_CLEAR,
+    TARGET_PTR_ENTITY_OFFSET,
+    TARGET_PTR_NO_CHANGE,
+    EventRingAccumulator,
+    FeaturizerConfig,
+    compute_action_masks,
+    decode_actions_to_intent,
+    encode_frame_to_labels,
+    featurize_observation,
+    target_ptr_changes_target,
+)
+from tests.synthetic_fixtures import (
+    make_abilities,
+    make_actor,
+    make_group_obs,
+    make_solo_obs,
+    make_trajectory_frames,
+)
+
+
+def _rotate_xy_eq(x: float, y: float, delta_heading: float) -> tuple[float, float]:
+    """Rotate EQ world XY coordinates by `delta_heading` (in [0, 512) heading units).
+
+    Matches `heading_direction(h) = (sin θ, cos θ)`:
+    `fwd(θ + φ) = (x cos φ + y sin φ, -x sin φ + y cos φ)`.
+    """
+    phi = (delta_heading / EQ_FULL_TURN) * math.tau
+    c = math.cos(phi)
+    s = math.sin(phi)
+    return (x * c + y * s, -x * s + y * c)
+
+
+def _transform_obs_rigid(
+    obs: AgentObservation,
+    *,
+    translation: tuple[float, float, float],
+    delta_heading: float,
+) -> AgentObservation:
+    """Apply a rigid 3D translation + EQ yaw rotation to every world-frame field of `obs`."""
+    tx, ty, tz = translation
+
+    def xform_pos(p: tuple[float, float, float]) -> tuple[float, float, float]:
+        rx, ry = _rotate_xy_eq(p[0], p[1], delta_heading)
+        return (rx + tx, ry + ty, p[2] + tz)
+
+    def xform_vel(v: tuple[float, float, float]) -> tuple[float, float, float]:
+        rx, ry = _rotate_xy_eq(v[0], v[1], delta_heading)
+        return (rx, ry, v[2])
+
+    def xform_heading(h: float) -> float:
+        return (h + delta_heading) % EQ_FULL_TURN
+
+    def xform_actor(a: ActorObs) -> ActorObs:
+        return dataclasses.replace(
+            a,
+            pos=xform_pos(a.pos),
+            vel=xform_vel(a.vel),
+            heading=xform_heading(a.heading),
+        )
+
+    def xform_group(m: GroupMemberObs) -> GroupMemberObs:
+        return dataclasses.replace(m, pos=None if m.pos is None else xform_pos(m.pos))
+
+    goal = obs.goal
+    if goal.kind in ("HoldCamp", "MoveTo"):
+        gx, gy, gz = xform_pos((goal.x, goal.y, goal.z))
+        goal = dataclasses.replace(goal, x=gx, y=gy, z=gz)
+
+    self_s = dataclasses.replace(
+        obs.self_state,
+        pos=xform_pos(obs.self_state.pos),
+        vel=xform_vel(obs.self_state.vel),
+        heading=xform_heading(obs.self_state.heading),
+    )
+    return dataclasses.replace(
+        obs,
+        goal=goal,
+        self_state=self_s,
+        target=None if obs.target is None else xform_actor(obs.target),
+        nearby=tuple(xform_actor(a) for a in obs.nearby),
+        group=tuple(xform_group(m) for m in obs.group),
+    )
+
+
+def test_zero_nans_and_exact_shapes_on_normal_empty_and_corrupted_inputs() -> None:
+    """Verify zero NaNs/Infs and exact shapes across normal, empty, and non-finite inputs."""
+    solo_f = featurize_observation(make_solo_obs())
+    assert solo_f.self_vec.shape == (SELF_DIM,)
+    assert solo_f.entities.shape == (MAX_NEARBY_ACTORS, ENTITY_DIM)
+    assert solo_f.entity_mask.shape == (MAX_NEARBY_ACTORS,)
+    assert solo_f.group.shape == (MAX_GROUP_MEMBERS, GROUP_DIM)
+    assert solo_f.group_mask.shape == (MAX_GROUP_MEMBERS,)
+    assert np.isfinite(solo_f.self_vec).all()
+    assert np.isfinite(solo_f.entities).all()
+    assert np.isfinite(solo_f.group).all()
+
+    # Empty observation with all Optionals None and NaN/Inf floats injected
+    corrupt_actor = make_actor(
+        pos=(float("nan"), float("inf"), float("-inf")),
+        vel=(float("nan"), 1e9, -1e9),
+        distance=float("nan"),
+        rel_bearing=float("nan"),
+        target_facing_rel=float("inf"),
+        body_radius=float("nan"),
+        melee_reach=float("inf"),
+        hp_pct=None,
+        level=None,
+        con_known=False,
+        con_color=None,
+    )
+    empty_obs = AgentObservation(
+        schema_version=1,
+        tick_ms=0,
+        admission_id=1,
+        zone="",
+        goal=GoalDirective(kind="Idle"),
+        goal_has_live_target=False,
+        self_state=SelfObs(
+            spawn_id=1,
+            level=1,
+            class_id=0,
+            pos=(0.0, 0.0, 0.0),
+            vel=(float("nan"), float("inf"), float("-inf")),
+            heading=0.0,
+            posture="Standing",
+            stunned=False,
+            unconscious=False,
+            stuck=False,
+            hp_pct=100,
+            hp_cur=None,
+            hp_max=None,
+            endurance_pct=None,
+            auto_attack_on=False,
+            abilities=(),
+            buff_ids=(),
+        ),
+        target=None,
+        nearby=(corrupt_actor,),
+        group=(),
+        pending_invite=None,
+        nav_hint=NavHintObs(
+            navmesh_ready=False,
+            target_reachable=None,
+            target_los=None,
+            clearance_rays=(float("nan"), float("inf"), -5.0, 0.0, 10.0, 20.0, 30.0, 50.0),
+        ),
+        events=(),
+        action_outcomes=(),
+    )
+    empty_f = featurize_observation(empty_obs)
+    assert np.isfinite(empty_f.self_vec).all()
+    assert np.isfinite(empty_f.entities).all()
+    assert np.isfinite(empty_f.group).all()
+
+
+@pytest.mark.parametrize("delta_heading", [37.5, 128.0, 256.0, 384.0, 477.25])
+@pytest.mark.parametrize("translation", [(0.0, 0.0, 0.0), (500.0, -1250.0, 75.0)])
+def test_exact_translation_and_yaw_rotation_invariance(
+    delta_heading: float, translation: tuple[float, float, float]
+) -> None:
+    """Features must be strictly invariant to arbitrary 3D translation and yaw rotation."""
+    for base_obs in (
+        make_solo_obs(),
+        make_group_obs(),
+        dataclasses.replace(
+            make_solo_obs(),
+            goal=GoalDirective(kind="MoveTo", x=-40.0, y=85.0, z=12.0, stop_radius=5.0),
+        ),
+    ):
+        transformed = _transform_obs_rigid(
+            base_obs, translation=translation, delta_heading=delta_heading
+        )
+        f0 = featurize_observation(base_obs)
+        f1 = featurize_observation(transformed)
+
+        np.testing.assert_allclose(f1.self_vec, f0.self_vec, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(f1.entities, f0.entities, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(f1.group, f0.group, rtol=1e-5, atol=1e-5)
+        np.testing.assert_array_equal(f1.entity_mask, f0.entity_mask)
+        np.testing.assert_array_equal(f1.group_mask, f0.group_mask)
+
+
+def test_no_absolute_heading_or_strings_enter_features() -> None:
+    """Changing absolute heading (when stationary, no spatial goal) or strings changes nothing."""
+    base = dataclasses.replace(
+        make_solo_obs(heading=10.0),
+        goal=GoalDirective(kind="Idle"),
+        self_state=dataclasses.replace(
+            make_solo_obs().self_state, vel=(0.0, 0.0, 0.0), heading=10.0
+        ),
+        group=(),
+    )
+    rotated_heading_only = dataclasses.replace(
+        base,
+        zone="different_zone_name",
+        self_state=dataclasses.replace(base.self_state, heading=311.5),
+        target=dataclasses.replace(base.target, name="SomeMobName") if base.target else None,
+        nearby=tuple(dataclasses.replace(a, name=f"Actor_{i}") for i, a in enumerate(base.nearby)),
+        pending_invite=PendingInviteObs(invitation_id=1, inviter="SomePlayer"),
+        events=(
+            *base.events,
+            AgentEvent(kind="Chat", channel="Say", sender="Alice", text="hello"),
+        ),
+    )
+    f0 = featurize_observation(base)
+    f1 = featurize_observation(rotated_heading_only)
+    np.testing.assert_array_equal(f0.self_vec, f1.self_vec)
+    np.testing.assert_array_equal(f0.entities, f1.entities)
+    np.testing.assert_array_equal(f0.group, f1.group)
+
+
+def test_deterministic_group_order_by_leader_spawn_id_and_roster_index() -> None:
+    """Group order is invariant to input permutation: leader, in-zone spawn_id, out-of-zone."""
+    base = make_group_obs()
+    expected_ids = [(101, 2), (102, 4), (105, 1), (None, 0), (None, 3)]
+
+    f_ref = featurize_observation(base)
+    assert [(m.spawn_id, m.roster_index) for m in f_ref.ordered_group] == expected_ids
+
+    rng = random.Random(123)
+    members = list(base.group)
+    for _ in range(20):
+        rng.shuffle(members)
+        shuffled_obs = dataclasses.replace(base, group=tuple(members))
+        f_shuf = featurize_observation(shuffled_obs)
+        assert [(m.spawn_id, m.roster_index) for m in f_shuf.ordered_group] == expected_ids
+        np.testing.assert_array_equal(f_shuf.group, f_ref.group)
+        np.testing.assert_array_equal(f_shuf.group_mask, f_ref.group_mask)
+
+
+def test_target_always_included_when_more_than_24_nearby_actors() -> None:
+    """Even when 30 nearby actors exist and target is farthest, target stays in the 24 slots."""
+    nearby = tuple(
+        make_actor(spawn_id=500 + i, distance=float(i + 1), pos=(float(i + 1), 0.0, 0.0))
+        for i in range(30)
+    )
+    far_target = make_actor(spawn_id=999, revision=7, distance=95.0, pos=(95.0, 0.0, 0.0))
+    obs = dataclasses.replace(make_solo_obs(), target=far_target, nearby=nearby)
+
+    feat = featurize_observation(obs)
+    assert len(feat.ordered_entities) == MAX_NEARBY_ACTORS
+    keys = [(a.spawn_id, a.revision) for a in feat.ordered_entities]
+    assert (999, 7) in keys
+    t_slot = keys.index((999, 7))
+    # is_current_target is at offset 4 (kind) + 4 (hostility) + 2 (attackable, goal_authorized) = 10
+    assert feat.entities[t_slot, 10] == 1.0
+    assert float(feat.entities[:, 10].sum()) == 1.0
+
+
+def test_con_known_gates_con_color_and_ability_slots_are_canonical() -> None:
+    """`con_color` one-hot is zeroed when `con_known=False`; abilities map to canonical slots."""
+    stale_con_actor = make_actor(
+        spawn_id=250, con_known=False, con_color=ConColorValue("Red"), distance=5.0
+    )
+    other_con_actor = make_actor(
+        spawn_id=251, con_known=True, con_color=ConColorValue("Other", 77), distance=8.0
+    )
+    reversed_abilities = tuple(reversed(make_abilities(ready=("Taunt",))))
+    obs = dataclasses.replace(
+        make_solo_obs(),
+        self_state=dataclasses.replace(make_solo_obs().self_state, abilities=reversed_abilities),
+        target=stale_con_actor,
+        nearby=(stale_con_actor, other_con_actor),
+    )
+    feat = featurize_observation(obs)
+
+    # con_known is at offset 13 + 7 + 5 + 2 + 2 = 29; con_color one-hot is [30..38)
+    assert feat.entities[0, 29] == 0.0
+    assert float(feat.entities[0, 30:38].sum()) == 0.0
+    assert feat.entities[1, 29] == 1.0
+    assert feat.entities[1, 37] == 1.0  # slot 7 == "Other"
+
+    # Taunt is slot 9 in ABILITY_SLOTS; abilities start at offset 7+3+5+16+18 = 49
+    taunt_slot = ABILITY_SLOTS.index("Taunt")
+    ab_off = 49 + taunt_slot * 3
+    assert feat.self_vec[ab_off] == 1.0  # has_skill
+    assert feat.self_vec[ab_off + 1] == 1.0  # ready
+    assert feat.self_vec[ab_off + 2] == 0.0  # remaining_ms
+
+
+def test_event_ring_accumulator_decay_and_reset() -> None:
+    """Short (1 s) counters decay faster than long (5 s) counters and zero on reset."""
+    ring = EventRingAccumulator()
+    obs0 = dataclasses.replace(
+        make_solo_obs(tick_ms=1000),
+        events=(
+            AgentEvent(
+                kind="CombatHit", attacker_id=100, defender_id=201, damage=100, is_melee=True
+            ),
+            AgentEvent(kind="ActorDied", spawn_id=201, was_target=True),
+        ),
+        action_outcomes=(
+            ActionOutcome(
+                origin_tick_id=1,
+                head="AutoAttack",
+                stage=ActionOutcomeStage(kind="Rejected", reason="TargetPendingConfirmation"),
+            ),
+        ),
+    )
+    v0 = ring.update(obs0, reset=True)
+    # 1.0 s and 5.0 s start equal on the same tick
+    assert v0[0] == pytest.approx(v0[8])
+    assert v0[6] > 0.0  # target_pending_rejects
+    assert v0[7] > 0.0  # killed_target_recent
+
+    # 1 second later with no new events: short decays by exp(-1), long by exp(-0.2)
+    obs1 = dataclasses.replace(obs0, tick_ms=2000, events=(), action_outcomes=())
+    v1 = ring.update(obs1)
+    assert 0.0 < v1[0] < v1[8]
+    assert 0.0 < v1[7] < v1[15]
+
+    # Reset zeroes history
+    v2 = ring.update(obs1, reset=True)
+    assert float(v2.sum()) == 0.0
+
+
+def test_hard_action_masks_and_attack_off_always_unmasked_across_target_changes() -> None:
+    """Verify every head mask rule, especially `AttackOff` staying unmasked on target change."""
+    obs_atk_on = make_solo_obs(auto_attack_on=True)
+    feat_no_change = featurize_observation(obs_atk_on, target_changed=False)
+    feat_changed = featurize_observation(obs_atk_on, target_changed=True)
+
+    # Every head always has index 0 unmasked (never all-False)
+    for m in (
+        feat_changed.masks.locomotion_mode,
+        feat_changed.masks.target_ptr,
+        feat_changed.masks.auto_attack,
+        feat_changed.masks.ability,
+        feat_changed.masks.posture,
+    ):
+        assert bool(m[0]) is True
+
+    # Target-mutation barrier: AttackOn masked, ALL abilities masked, AttackOff STILL UNMASKED!
+    assert bool(feat_changed.masks.auto_attack[1]) is False  # AttackOn blocked
+    assert bool(feat_changed.masks.auto_attack[2]) is True  # AttackOff ALWAYS unmasked when on!
+    assert not bool(feat_changed.masks.ability[1:].any())  # all abilities blocked on target change
+
+    # Without target change, ready offensive abilities (Kick, Bash, Taunt) are unmasked
+    assert bool(feat_no_change.masks.ability[1 + ABILITY_SLOTS.index("Kick")]) is True
+    assert bool(feat_no_change.masks.ability[1 + ABILITY_SLOTS.index("Bash")]) is True
+    assert bool(feat_no_change.masks.ability[1 + ABILITY_SLOTS.index("FlyingKick")]) is False
+
+    # When auto_attack_on=False, AttackOff is masked; AttackOn allowed without target change
+    obs_atk_off = make_solo_obs(auto_attack_on=False)
+    m_off_same = featurize_observation(obs_atk_off, target_changed=False).masks
+    m_off_changed = featurize_observation(obs_atk_off, target_changed=True).masks
+    assert bool(m_off_same.auto_attack[1]) is True
+    assert bool(m_off_same.auto_attack[2]) is False
+    assert bool(m_off_changed.auto_attack[1]) is False
+    assert bool(m_off_changed.auto_attack[2]) is False
+
+    # Combat goal masks !goal_authorized entity (neutral_npc is slot 1)
+    assert bool(m_off_same.target_ptr[TARGET_PTR_ENTITY_OFFSET + 0]) is True
+    assert bool(m_off_same.target_ptr[TARGET_PTR_ENTITY_OFFSET + 1]) is False
+
+    # Sit is masked when is_hitting_me is True or auto_attack_on is True
+    assert bool(m_off_same.posture[2]) is False  # mob_target has is_hitting_me=True
+    calm_mob = dataclasses.replace(obs_atk_off.nearby[0], is_hitting_me=False)
+    calm_obs = dataclasses.replace(
+        obs_atk_off, target=calm_mob, nearby=(calm_mob, obs_atk_off.nearby[1])
+    )
+    calm_masks = featurize_observation(calm_obs).masks
+    assert bool(calm_masks.posture[1]) is False  # already Standing
+    assert bool(calm_masks.posture[2]) is True  # safe to Sit
+
+    # Sitting masks Steer/StickTarget/Navigate/AttackOn/abilities/Sit; allows Stand
+    sitting_obs = dataclasses.replace(
+        calm_obs, self_state=dataclasses.replace(calm_obs.self_state, posture="Sitting")
+    )
+    sit_masks = featurize_observation(sitting_obs).masks
+    assert sit_masks.steer_active is False
+    assert bool(sit_masks.locomotion_mode[2]) is False
+    assert bool(sit_masks.locomotion_mode[3]) is False
+    assert bool(sit_masks.auto_attack[1]) is False
+    assert not bool(sit_masks.ability[1:].any())
+    assert bool(sit_masks.posture[1]) is True
+    assert bool(sit_masks.posture[2]) is False
+
+    # Out-of-melee-range masks offensive melee abilities but keeps self-utility Mend unmasked
+    far_mob = dataclasses.replace(calm_mob, in_melee_range=False)
+    mend_obs = dataclasses.replace(
+        calm_obs,
+        target=far_mob,
+        nearby=(far_mob,),
+        self_state=dataclasses.replace(
+            calm_obs.self_state, abilities=make_abilities(ready=("Kick", "Mend"))
+        ),
+    )
+    mend_masks = featurize_observation(mend_obs).masks
+    assert bool(mend_masks.ability[1 + ABILITY_SLOTS.index("Kick")]) is False
+    assert bool(mend_masks.ability[1 + ABILITY_SLOTS.index("Mend")]) is True
+
+
+def test_group_assist_masks_and_target_mutation_detection() -> None:
+    """In-zone members with revision are unmasked for Assist; out-of-zone are masked."""
+    obs = make_group_obs()
+    feat = featurize_observation(obs)
+    # Ordered group: 3 in-zone (indices 0,1,2) + 2 out-of-zone (indices 3,4) + 1 padding (5)
+    assert list(feat.masks.target_ptr[TARGET_PTR_ASSIST_OFFSET : TARGET_PTR_ASSIST_OFFSET + 6]) == [
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert target_ptr_changes_target(obs, TARGET_PTR_NO_CHANGE, feat.ordered_entities) is False
+    assert target_ptr_changes_target(obs, TARGET_PTR_CLEAR, feat.ordered_entities) is True
+    assert (
+        target_ptr_changes_target(obs, TARGET_PTR_ASSIST_OFFSET + 0, feat.ordered_entities) is True
+    )
+    # Selecting the already-targeted entity (add_mob at slot 1) does NOT trigger target change
+    add_slot = [a.spawn_id for a in feat.ordered_entities].index(301)
+    assert (
+        target_ptr_changes_target(obs, TARGET_PTR_ENTITY_OFFSET + add_slot, feat.ordered_entities)
+        is False
+    )
+    # Selecting a different entity DOES trigger target change
+    other_slot = 1 - add_slot
+    assert (
+        target_ptr_changes_target(obs, TARGET_PTR_ENTITY_OFFSET + other_slot, feat.ordered_entities)
+        is True
+    )
+
+
+def test_label_encoding_and_intent_decoding_roundtrip(tmp_path: Path) -> None:
+    """Verify `FaceHeading` -> `Steer` mapping, `StickTarget` role behind-flag, and config JSON."""
+    _, frames = make_trajectory_frames()
+    face_frame = frames[2]  # FaceHeading + Clear + AttackOff
+    feat = featurize_observation(face_frame.obs)
+    labels = encode_frame_to_labels(face_frame, feat.ordered_entities, feat.ordered_group)
+    assert labels.locomotion_mode == 1  # FaceHeading -> Steer
+    assert labels.steer == pytest.approx((0.0, 0.0, 0.6))
+    assert labels.target_ptr == TARGET_PTR_CLEAR
+    assert labels.auto_attack == 2  # AttackOff
+    assert labels.target_changed is True
+
+    # Decoding StickTarget sets behind=True for MeleeDps and behind=False for Solo
+    dps_intent = decode_actions_to_intent(
+        face_frame.obs,
+        feat.ordered_entities,
+        feat.ordered_group,
+        locomotion_mode=2,
+        steer=(0.0, 0.0, 0.0),
+        target_ptr=TARGET_PTR_NO_CHANGE,
+        auto_attack=1,
+        ability=1 + ABILITY_SLOTS.index("Backstab"),
+        posture=0,
+    )
+    assert dps_intent.locomotion.kind == "StickTarget"
+    assert dps_intent.locomotion.behind is True
+    assert dps_intent.combat.auto_attack is True
+    assert dps_intent.combat.ability == "Backstab"
+
+    solo_obs = make_solo_obs()
+    solo_feat = featurize_observation(solo_obs)
+    solo_intent = decode_actions_to_intent(
+        solo_obs,
+        solo_feat.ordered_entities,
+        solo_feat.ordered_group,
+        locomotion_mode=2,
+        steer=(0.0, 0.0, 0.0),
+        target_ptr=TARGET_PTR_NO_CHANGE,
+        auto_attack=0,
+        ability=0,
+        posture=0,
+    )
+    assert solo_intent.locomotion.kind == "StickTarget"
+    assert solo_intent.locomotion.behind is False
+    assert solo_intent.locomotion.desired_range == pytest.approx(14.0 * 0.8)
+
+    # Config serialization
+    cfg_path = tmp_path / "featurizer_config.json"
+    FeaturizerConfig().save_json(cfg_path)
+    assert cfg_path.exists()
+    assert '"self_dim": 114' in cfg_path.read_text(encoding="utf-8")
+
+
+def test_compute_action_masks_navmesh_off_masks_navigate_to_goal() -> None:
+    """`NavigateToGoal` is masked whenever `navmesh_ready == False`."""
+    obs = make_solo_obs(navmesh_ready=False)
+    feat = featurize_observation(obs)
+    masks = compute_action_masks(obs, feat.ordered_entities, feat.ordered_group)
+    assert bool(masks.locomotion_mode[3]) is False
+    assert bool(masks.locomotion_mode[0]) is True
+
+
+def test_encode_labels_handles_unknown_select_and_non_phase1_ability() -> None:
+    """Missing target select or non-Phase-1 ability encodes cleanly to -1 without crashing."""
+    obs = make_solo_obs()
+    feat = featurize_observation(obs)
+    frame = TrajectoryFrame(
+        schema_version=1,
+        agent_id=0,
+        session_id=1,
+        control_epoch=1,
+        episode_id=1,
+        tick_id=0,
+        episode_reset=True,
+        recurrent_reset=True,
+        fallback_tick=False,
+        source=TrajectorySource(kind="Human"),
+        obs=obs,
+        intent=AgentIntent(
+            locomotion=LocomotionIntent(kind="Idle"),
+            combat=CombatIntent(
+                target=TargetAction(kind="Select", spawn_id=9999, revision=99),
+                ability="Forage",
+            ),
+        ),
+    )
+    labels = encode_frame_to_labels(frame, feat.ordered_entities, feat.ordered_group)
+    assert labels.target_ptr == -1
+    assert labels.ability == -1
