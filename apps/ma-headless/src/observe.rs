@@ -67,6 +67,7 @@ pub(crate) fn snapshot(
         Some(json!({"spawn_id":id,"revision":actor.revision,"hp_percent":hp}))
     });
     json!({"version":1,"connection_revision":connection,
+        "inventory":eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
         "player_input_revision":0,"player_active":false,
         "player":{"position":position(from),"heading":from.heading,"hp_percent":world.observed_player_health()},
         "target":target, "nearby":nearby})

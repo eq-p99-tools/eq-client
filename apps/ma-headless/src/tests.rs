@@ -448,3 +448,36 @@ fn saying_uses_only_this_admission_and_never_replays_an_old_request() {
     );
     assert!(other.sent.try_recv().is_err());
 }
+
+#[test]
+fn read_only_pack_status_waits_for_received_contents_and_hides_stale_slots() {
+    use eq_client_core::inventory::InventoryUpdate;
+    let mut rig = Rig::new();
+    let before = rig.ready();
+    let unknown = &before["agent"]["inventory"];
+    assert_eq!(unknown["admission_id"], 7);
+    assert_eq!(unknown["received"], false);
+    assert!(unknown["contents"].is_null());
+    assert_eq!(unknown["inventory_capability"], false);
+    rig.host.receive(
+        ClientEvent::World(WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![]))),
+        rig.now,
+    );
+    let reported = rig.poll();
+    let inventory = &reported["agent"]["inventory"];
+    assert_eq!(inventory["received"], true);
+    assert_eq!(inventory["predicted"], false);
+    assert_eq!(inventory["moves_pending"], false);
+    assert_eq!(inventory["contents"]["packs"].as_array().unwrap().len(), 8);
+    assert_eq!(inventory["contents"]["cursor_item"], false);
+    assert_eq!(inventory["cursor_coins"], Value::Null);
+    assert!(reported.to_string().len() + 16 * 1024 < files::MAX_STATUS_BYTES);
+    rig.host.receive(
+        ClientEvent::World(WorldEvent::Inventory(InventoryUpdate::Invalidated)),
+        rig.now,
+    );
+    let stale = rig.poll();
+    assert_eq!(stale["agent"]["inventory"]["stale"], true);
+    assert!(stale["agent"]["inventory"]["contents"].is_null());
+    assert!(rig.sent.try_recv().is_err());
+}
