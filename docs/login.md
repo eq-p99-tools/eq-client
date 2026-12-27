@@ -111,6 +111,12 @@ the controls sit on a plain background. Scripts and screenshots that do not
 request the live scene keep the chosen skin's original picture, even when it is
 blank.
 
+The live scene picks a random starting point in a list of 15 creatures,
+then tries them in order until it finds one the installation can draw,
+move and show falling in that zone. It skips the last creature when
+another is available. The zone and the hunter's size can also rule out
+a creature, so some appear more often than others.
+
 In the live scene, the creature walks and your character runs to catch up.
 They keep moving between blows. Larger creatures have the same room to roam
 as smaller ones and can pass partly beyond the edge of the picture.

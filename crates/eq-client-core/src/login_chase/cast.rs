@@ -28,7 +28,6 @@ pub const CREATURES: &[Creature] = &[
     beast(40, "goblin"),
     beast(48, "kobold"),
     beast(26, "froglok"),
-    beast(36, "giant rat"),
     beast(42, "wolf"),
     beast(43, "bear"),
     Creature {
