@@ -1,0 +1,2 @@
+features:
+  - "On a private local test server, `ma-headless --sessions` runs several characters together. Each character can move and fight at the same time and keep playing after a zone change."

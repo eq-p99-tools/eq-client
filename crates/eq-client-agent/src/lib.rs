@@ -28,6 +28,7 @@ mod record;
 mod resources;
 mod selector;
 mod sensing;
+mod steering;
 mod store;
 mod timeline;
 
@@ -56,6 +57,7 @@ pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading
 pub use resources::*;
 pub use selector::*;
 pub use sensing::*;
+pub use steering::*;
 pub use store::*;
 pub use timeline::*;
 

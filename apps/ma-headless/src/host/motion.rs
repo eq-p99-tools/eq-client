@@ -1,421 +1,210 @@
-//! One explicitly requested dry, static movement action at a time.
+//! Admission-local movement state. Both clients share the same controller,
+//! permission gates, route planner and applied-input measurement.
 mod frame;
-use super::{
-    Host, Outcome,
-    zone::{Ground, Zone},
+use super::zone::{Ground, Zone, ZoneCache};
+use eq_client_agent::{
+    AgentMovement, NavHintObs, ObservationInput, PositionHistory, clearance, target_sight,
 };
 use eq_client_core::{
-    Capability, ClientCommand, PostureState, SpeedInputState, SpeedInputs, WorldPosition,
-    movement::{MotionCommand, keys::Act},
+    ClientCommand, Posture, PostureState, SpeedInputState,
+    movement::{CollisionWorld, MotionCommand},
+    outbox::Sender,
     qol::Settings,
-    stamp::Stamp,
-    world::{Changes, ClientWorld, Reply},
+    world::{Changes, ClientWorld, Reply, Spawn},
 };
-use eq_client_movement::{Controls, Placements, melee::InputTrace, speed};
-use eq_client_script::parse::MoveCommand;
-use frame::Queue;
-use serde_json::{Value, json};
-use std::{
-    collections::BTreeSet,
-    time::{Duration, Instant},
-};
+use eq_client_movement::{Controls, Placements, melee::InputTrace, speed, stance};
+use glam::Vec3;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct Motion {
+    pub(super) spells: super::spells::Spells,
     placements: Placements,
     controls: Controls,
     settings: Settings,
     told_wait: Option<u64>,
     trace: InputTrace,
     next: u64,
-    posted: Option<(u64, SpeedInputs)>,
-    run: Option<Run>,
-    stopped: bool,
-}
-
-/// Revalidate the actual basis that the controller saw, including a later
-/// replacement report with numerically identical speed inputs.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct Permit {
-    report_id: u64,
-    placement: u64,
-    position: WorldPosition,
-}
-
-enum Progress {
-    Aligned,
-    Pending,
-    Completed,
-    Stopped,
-    Blocked,
-}
-
-#[derive(Clone, Copy)]
-enum Input {
-    Key(Act),
-    Face(f32),
-}
-
-// Match the graphical FaceHeading step's deadline and half-unit tolerance.
-const FACE_LIMIT: Duration = Duration::from_secs(5);
-
-fn aligned(at: f32, goal: f32) -> bool {
-    eq_client_core::movement::frame::arc(at, goal).abs() <= 0.5
-}
-
-struct Run {
-    // The shared turn controller identifies a guidance source by pointer.
-    owner: std::sync::Arc<()>,
-    input: Input,
-    start: WorldPosition,
-    release: Instant,
-    previous: Instant,
-    pending: BTreeSet<Instant>,
-    progressed: bool,
-    stopping: bool,
-    failed: Option<&'static str>,
-}
-
-impl Run {
-    fn reply(&mut self, created: Instant, accepted: Option<WorldPosition>, now: Instant) {
-        if !self.pending.remove(&created) {
-            return;
-        }
-        let Some(position) = accepted else {
-            self.failed = Some("worker refused movement");
-            return;
-        };
-        match self.input {
-            Input::Face(goal) => {
-                // An intermediate turn is not arrival. Check the last reply
-                // as well as the current player heading before completion.
-                self.progressed =
-                    (self.progressed || now < self.release) && aligned(position.heading, goal);
-                if self.progressed {
-                    self.release = self.release.min(now);
-                }
-            }
-            Input::Key(Act::TurnLeft | Act::TurnRight) => {
-                self.progressed |= position.heading.to_bits() != self.start.heading.to_bits();
-            }
-            Input::Key(_) => {
-                self.progressed |=
-                    (position.x - self.start.x).hypot(position.y - self.start.y) > 0.;
-            }
-        }
-    }
-}
-
-fn exact(world: &ClientWorld) -> Option<(u64, SpeedInputs)> {
-    if !world.in_world()
-        || !world.can(Capability::Moving)
-        || world.is_dead()
-        || world.is_unconscious()
-        || world.is_stunned()
-        || world.casting().holds_actions()
-        || world.posture(world.player()?.spawn_id) != Some(PostureState::Standing)
-        || world.buffs().spells().next().is_some()
-        || super::observe::empty_cursor(world).is_err()
-    {
-        return None;
-    }
-    let terms = speed::calculate(world, |_| None).ok()?;
-    terms
-        .exact
-        .then_some((world.speed_input_revision()?, terms.inputs))
+    posted: Option<(u64, SpeedInputState)>,
+    prior: Option<speed::Remembered>,
+    zone: Zone,
+    ground: Option<Ground>,
+    driver: AgentMovement,
+    history: PositionHistory,
+    measured: Option<[f32; 3]>,
+    start: Option<Instant>,
+    previous: Option<Instant>,
 }
 
 impl Motion {
+    #[cfg(test)]
+    pub(super) fn test_clock(&mut self, now: Instant) {
+        self.controls.test.now = Some(now);
+    }
+
+    /// Preserve the installed collision view across the death reset only.
+    pub(super) fn terminal_collision(&self, world: &ClientWorld) -> Option<CollisionWorld> {
+        if !world.is_dead() || !self.zone.matches(world) {
+            return None;
+        }
+        Some(self.ground.as_ref()?.collision.clone())
+    }
+
     pub(super) fn receive(&mut self, world: &ClientWorld, changes: &Changes, now: Instant) {
+        if changes.entered || changes.reset.is_some() {
+            *self = Self {
+                spells: self.spells.clone(),
+                settings: Settings::default().without_dangerous(),
+                ..Self::default()
+            };
+        }
         self.placements.observe(world, changes);
         if changes.motion
             && let Some(grant) = world.motion()
         {
             self.controls.grant(grant, world.generation().root());
         }
-        let Some(run) = self.run.as_mut() else { return };
         if let Some(moved) = changes.moved.as_ref() {
             self.controls
                 .answered(world.session_id(), moved, None, world.carriers());
-            run.reply(
-                moved.created,
-                moved.refused.is_none().then_some(moved.position),
-                now,
-            );
         }
         for reply in &changes.replies {
             if let Reply::MotionRefused { created, reason } = reply {
                 self.controls.refuse_move(world, *created, reason);
-                run.reply(*created, None, now);
             }
         }
         if changes.placed.is_some()
             || changes.same_zone_relocation
             || changes.underworld_return.is_some()
         {
-            run.failed = Some("placement changed");
+            self.history = PositionHistory::default();
+            self.measured = None;
+            self.driver.clear();
+            self.previous = None;
+            self.start = Some(now);
+            self.ground = None;
         }
     }
 
-    fn authorized<'a>(&self, world: &ClientWorld, zone: &'a Zone) -> Option<Ground<'a>> {
-        let (revision, inputs) = self.posted?;
-        let accepted = world.accepted_speed_inputs()?;
-        if self.stopped
-            || !accepted.granted
-            || Some(accepted.session_id) != world.session_id()
-            || (accepted.revision, accepted.report_id, accepted.inputs)
-                != (revision, self.next, inputs)
-            || self.posted != exact(world)
-            || !world
-                .motion()?
-                .units_per_second
-                .is_some_and(|v| v.is_finite() && v > 0.)
-        {
-            return None;
-        }
-        zone.ground(world)
-    }
-
-    fn prepare(&mut self, world: &ClientWorld, zone: &Zone, queue: Queue<'_>, now: Instant) {
-        let Some((revision, inputs)) = exact(world).filter(|_| zone.ground(world).is_some()) else {
+    pub(super) fn prepare(
+        &mut self,
+        cache: &mut ZoneCache,
+        world: &ClientWorld,
+        sender: &dyn Sender,
+        now: Instant,
+    ) {
+        self.ground = self.zone.sample(cache, world, now);
+        self.measured = self
+            .history
+            .sample(world, *self.start.get_or_insert(now), now);
+        let Some((stamp, revision)) = sender.peek(world).zip(world.speed_input_revision()) else {
             self.posted = None;
             return;
         };
-        if self.stopped || self.posted == Some((revision, inputs)) {
+        let terms = speed::reported(world, |id| self.spells.effects(id), self.prior);
+        if self.posted == Some((revision, terms.state)) {
             return;
         }
-        let Some(session_id) = world.session_id() else {
-            return;
-        };
         let report_id = self.next.wrapping_add(1);
-        let command = ClientCommand::Motion(
-            Stamp {
-                session_id,
-                created: now,
-            }
-            .on(MotionCommand::SpeedInputs {
-                revision,
-                report_id,
-                state: SpeedInputState::Ready(inputs),
-            }),
-        );
-        let ready = eq_client_core::outbox::Ready {
-            spell_data: false,
-            cursor_drop_pending: false,
-        };
-        if eq_client_core::outbox::check(world, &command, ready).is_ok()
-            && queue.commands.try_send(command).is_ok()
-        {
-            self.next = report_id;
-            self.posted = Some((revision, inputs));
-            queue.wake.wake();
-        }
-    }
-
-    fn tick(
-        &mut self,
-        world: &ClientWorld,
-        zone: &Zone,
-        queue: Queue<'_>,
-        now: Instant,
-    ) -> Result<Progress, &'static str> {
-        let Some(mut run) = self.run.take() else {
-            self.prepare(world, zone, queue, now);
-            return Ok(Progress::Pending);
-        };
-        if let Some(reason) = run.failed {
-            return Err(reason);
-        }
-        let floor = self
-            .authorized(world, zone)
-            .ok_or("movement prerequisites changed")?;
-        if now >= run.release + Duration::from_secs(2) {
-            return Err("movement unconfirmed");
-        }
-        if let Input::Face(goal) = run.input
-            && !run.stopping
-        {
-            let at = world.player().ok_or("player unavailable")?.position.heading;
-            if aligned(run.start.heading, goal) {
-                return Ok(if aligned(at, goal) {
-                    Progress::Aligned
-                } else {
-                    Progress::Blocked
-                });
-            }
-            if now >= run.release && !(run.progressed && aligned(at, goal)) {
-                return Err("heading not confirmed");
-            }
-        }
-        self.frame(world, &floor, queue, now, &mut run)?;
-        if now >= run.release + Duration::from_millis(250)
-            && run.pending.is_empty()
-            && !self.controls.moving()
-            && !self.controls.waiting()
-        {
-            return Ok(if run.stopping {
-                Progress::Stopped
-            } else if run.progressed {
-                Progress::Completed
-            } else {
-                Progress::Blocked
-            });
-        }
-        self.run = Some(run);
-        Ok(Progress::Pending)
-    }
-}
-
-impl Host {
-    pub(crate) fn enable_movement(&mut self) {
-        self.motion = Some(Box::new(Motion {
-            settings: Settings::default().without_dangerous(),
-            ..Motion::default()
+        let command = ClientCommand::Motion(stamp.on(MotionCommand::SpeedInputs {
+            revision,
+            report_id,
+            state: terms.state,
         }));
+        if sender.deliver(world, command).is_ok() {
+            self.next = report_id;
+            self.posted = Some((revision, terms.state));
+            self.prior = terms.remember.or(self.prior);
+        }
     }
 
-    pub(super) fn moving(&self) -> bool {
-        self.motion.as_ref().is_some_and(|m| m.run.is_some())
+    fn granted(&self, world: &ClientWorld) -> bool {
+        let Some((
+            revision,
+            SpeedInputState::Ready(inputs) | SpeedInputState::Bounded { inputs, .. },
+        )) = self.posted
+        else {
+            return false;
+        };
+        world.speed_input_revision() == Some(revision)
+            && world.accepted_speed_inputs().is_some_and(|grant| {
+                grant.granted
+                    && Some(grant.session_id) == world.session_id()
+                    && (grant.revision, grant.report_id, grant.inputs)
+                        == (revision, self.next, inputs)
+            })
     }
 
-    pub(super) fn movement_permit(&self) -> Option<Permit> {
-        if self.camping.is_some() || self.pending.is_some() || self.moving() {
+    pub(super) fn tick(
+        &self,
+        world: &ClientWorld,
+        now: Instant,
+        elapsed: Duration,
+    ) -> Option<ObservationInput> {
+        let at = world.player()?.position;
+        let floor = self.ground.as_ref()?;
+        let origin = Vec3::from_array(eq_client_core::render_position(at));
+        if !world.in_world() || origin != floor.drawn.translation {
             return None;
         }
-        let m = self.motion.as_ref()?;
-        m.authorized(&self.world, &self.zone)?;
-        Some(Permit {
-            report_id: m.next,
-            placement: m.placements.revision(),
-            position: self.world.player()?.position,
+        let recent = self.controls.sample.recent.last_second(now);
+        let sight = target_sight(world, &floor.collision, now);
+        Some(ObservationInput {
+            now,
+            elapsed,
+            velocity: self.measured?,
+            stuck: self.driver.blocked()
+                || (recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON),
+            in_combat: world.attack_off_waits(),
+            assisted: None,
+            nav_hint: NavHintObs {
+                navmesh_ready: floor.mesh.is_some(),
+                target_los: sight.map(|(_, clear)| clear),
+                target_reachable: None,
+                clearance_rays: clearance(&floor.collision, origin, at.heading),
+            },
+            nav_target: sight.map(|(key, _)| key),
         })
     }
 
-    pub(super) fn movement_status(&self, ready: bool) -> Value {
-        let state = match self.motion.as_ref() {
-            None => "disabled",
-            Some(m) if m.stopped => "interrupted",
-            Some(m) if m.run.is_some() => "running",
-            Some(_) if ready => "ready",
-            Some(_) => "unavailable",
+    pub(super) fn radius(&self, spawn: &Spawn) -> Option<f32> {
+        self.ground.as_ref()?.radius(spawn)
+    }
+    pub(super) fn velocity(&self) -> [f32; 3] {
+        self.measured.unwrap_or([0.; 3])
+    }
+    pub(super) fn in_liquid(&self, world: &ClientWorld) -> bool {
+        self.ground
+            .as_ref()
+            .zip(world.player())
+            .is_some_and(|(g, p)| {
+                let origin = Vec3::from_array(eq_client_core::render_position(p.position));
+                g.collision.in_liquid(origin - Vec3::Y * g.body.feet_offset)
+            })
+    }
+    pub(super) fn posture_allowed(&self, world: &ClientWorld, posture: Posture) -> bool {
+        let Some(player) = world.player() else {
+            return false;
         };
-        json!({"state":state})
-    }
-    pub(super) fn start_move(
-        &mut self,
-        observed: Permit,
-        direction: MoveCommand,
-        duration: Duration,
-        now: Instant,
-    ) -> Outcome {
-        let act = match direction {
-            MoveCommand::Forward => Act::Forward,
-            MoveCommand::Back => Act::Back,
-            MoveCommand::StrafeLeft => Act::StrafeLeft,
-            MoveCommand::StrafeRight => Act::StrafeRight,
-            MoveCommand::TurnLeft => Act::TurnLeft,
-            MoveCommand::TurnRight => Act::TurnRight,
-            _ => return Err("unsupported_headless_action"),
-        };
-        self.start_input(observed, Input::Key(act), duration, now)
-    }
-
-    pub(super) fn start_face(&mut self, observed: Permit, goal: f32, now: Instant) -> Outcome {
-        self.start_input(observed, Input::Face(goal), FACE_LIMIT, now)
-    }
-
-    fn start_input(
-        &mut self,
-        observed: Permit,
-        input: Input,
-        duration: Duration,
-        now: Instant,
-    ) -> Outcome {
-        if self.movement_permit() != Some(observed)
-            || now + duration + Duration::from_secs(2) >= self.until
-        {
-            return Err("movement_unavailable");
+        if !matches!(posture, Posture::Standing | Posture::Sitting) {
+            return false;
         }
-        let start = self.world.player().ok_or("movement_unavailable")?.position;
-        self.motion.as_mut().ok_or("movement_unavailable")?.run = Some(Run {
-            owner: std::sync::Arc::new(()),
-            input,
-            start,
-            release: now + duration,
-            previous: now,
-            pending: BTreeSet::new(),
-            progressed: false,
-            stopping: false,
-            failed: None,
-        });
-        Ok(())
-    }
-
-    pub(super) fn stop_movement(&mut self, run_id: u64, now: Instant) -> Outcome {
-        if self.run["id"].as_u64() != Some(run_id) {
-            return Err("run_changed");
+        if world.posture(player.spawn_id) != Some(PostureState::Ducking) {
+            return true;
         }
-        let run = self
-            .motion
-            .as_mut()
-            .and_then(|m| m.run.as_mut())
-            .ok_or("not_running")?;
-        run.stopping = true;
-        run.release = run.release.min(now);
-        Ok(())
-    }
-
-    pub(super) fn advance_motion(&mut self, now: Instant) {
-        let Some(motion) = self.motion.as_mut() else {
-            return;
+        let Some(g) = self.ground.as_ref() else {
+            return false;
         };
-        if self.camping.is_some()
-            || self.pending.is_some()
-            || self.admission.is_none()
-            || motion.stopped
-        {
-            return;
-        }
-        let queue = Queue {
-            commands: &self.commands,
-            wake: &self.wake,
+        let Some(rule) = g.client.headroom() else {
+            return true;
         };
-        let result = if now >= self.until {
-            if motion.run.is_none() {
-                return;
-            }
-            Err("movement interrupted")
-        } else {
-            motion.tick(&self.world, &self.zone, queue, now)
-        };
-        match result {
-            Ok(Progress::Aligned) => {
-                self.run["phase"] = json!("completed");
-                self.run["evidence"] = json!("observed_heading");
-            }
-            Ok(Progress::Completed) => {
-                self.run["phase"] = json!("completed");
-                self.run["evidence"] = json!("local_worker_motion");
-            }
-            Ok(Progress::Pending) => {}
-            Ok(Progress::Stopped) => self.run["phase"] = json!("stopped"),
-            Ok(Progress::Blocked) => {
-                self.run["phase"] = json!("failed");
-                self.run["message"] = json!("no confirmed motion");
-            }
-            Err(reason) => {
-                motion.stopped = true;
-                motion.run = None;
-                self.run["phase"] = json!("failed");
-                self.run["message"] = json!(reason);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-impl Host {
-    pub(crate) fn test_clock(&mut self, now: Instant) {
-        self.motion.as_mut().unwrap().controls.test.now = Some(now);
+        let stand = stance::stand_height(g.client, world, &g.body);
+        let origin = Vec3::from_array(eq_client_core::render_position(player.position));
+        let probe = stance::headroom_probe(g.client, world, stand);
+        let bounds = g.collision.probe_headroom(origin, probe);
+        probe.fits(bounds, rule.needed(stand, false, false), rule.margin)
+            && bounds
+                .ceiling
+                .is_none_or(|ceiling| ceiling - origin.y >= stand)
     }
 }

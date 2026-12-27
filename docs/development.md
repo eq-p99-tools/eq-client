@@ -68,9 +68,9 @@ only the application receives the stamp, with no new library dependency.
 | `eq-client-axes` | None of ours |
 | `eq-client-crash` | None of ours |
 | `eq-client-core` | `eq-client-axes`, `eq-network-game` |
-| `eq-client-agent` | `eq-network-game` for abilities, consideration replies and difficulty comparisons |
 | `eq-client-assets` | `eq-client-axes`, `libeq` |
 | `eq-client-movement` | `eq-client-core`, `eq-client-assets`, and of Bevy only `bevy_ecs` for three derives, behind the `bevy` feature that `eq-client-world` and `eq-client-render` turn on |
+| `eq-client-agent` | `eq-client-core`, `eq-client-movement` without Bevy, `eq-network-game` for typed actions and `eq-network` for private session configuration |
 | `eq-client-script` | `eq-client-core`, and of Bevy only `bevy_ecs`, `bevy_input` and `bevy_math` |
 | `eq-client-state` | The crates above except `eq-client-crash`, and Bevy. Generic over the scene type, which `eq-client-world` names |
 | `eq-client-world` | The crates above except `eq-client-crash` and `eq-client-script`, and Bevy |
@@ -78,6 +78,7 @@ only the application receives the stamp, with no new library dependency.
 | `apps/eq-client` | All of the above, and `eq-network` |
 | `apps/eq-visual-check` | None of ours: it launches the built client |
 | [`apps/ma-agent`](../apps/ma-agent/README.md) | `eq-client-script` for the local file protocol and request validation |
+| [`apps/ma-headless`](../apps/ma-headless/README.md) | `eq-client-agent`, `eq-client-assets`, `eq-client-core`, `eq-client-movement`, `eq-network` and `eq-network-game` |
 
 A crate never depends on one below it in this table, and the six crates without an engine (`eq-client-axes`, `eq-client-crash`, `eq-client-core`, `eq-client-agent`, `eq-client-assets`, `eq-client-movement`) stay that way. `eq-client-state` names no window, skin or scene part, and `eq-client-world` no window, skin or HUD; the renderer re-exports their modules under their old names (`crate::generations`, `crate::zone_navmesh`), so code moved there keeps its paths. `eq-client-script` must
 not gain a window, render or UI dependency: a script names windows by key

@@ -1,0 +1,96 @@
+//! One bounded SDK command channel per session. The command stamp and local
+//! posture checks belong to the current simulation sample, never an IPC row.
+use super::motion::Motion;
+use eq_client_core::{
+    ClientCommand, Posture, PostureCommand,
+    outbox::{self, Ready, Refusal, Sender},
+    stamp::Stamp,
+    world::ClientWorld,
+};
+use eq_network::client::Wake;
+use std::{
+    sync::mpsc::{SyncSender, TrySendError},
+    time::Instant,
+};
+
+pub(super) const READY: Ready = Ready {
+    spell_data: false,
+    cursor_drop_pending: false,
+};
+
+pub(super) struct Queue {
+    tx: SyncSender<ClientCommand>,
+    wake: Wake,
+    stamp: Option<Stamp>,
+    stand: bool,
+    sit: bool,
+}
+
+impl Queue {
+    pub(super) fn new(tx: SyncSender<ClientCommand>, wake: Wake) -> Self {
+        Self {
+            tx,
+            wake,
+            stamp: None,
+            stand: false,
+            sit: false,
+        }
+    }
+
+    pub(super) fn sample(&mut self, world: &ClientWorld, motion: &Motion, now: Instant) {
+        self.stamp = world.session_id().map(|session_id| Stamp {
+            session_id,
+            created: now,
+        });
+        self.stand = motion.posture_allowed(world, Posture::Standing);
+        self.sit = motion.posture_allowed(world, Posture::Sitting);
+    }
+}
+
+impl Sender for Queue {
+    fn peek(&self, world: &ClientWorld) -> Option<Stamp> {
+        self.stamp
+            .filter(|s| world.in_world() && world.session_id() == Some(s.session_id))
+    }
+
+    fn stamp_now(&self, world: &ClientWorld) -> Result<Stamp, Refusal> {
+        self.peek(world).ok_or(Refusal::Away)
+    }
+
+    fn deliver(&self, world: &ClientWorld, command: ClientCommand) -> Result<(), Refusal> {
+        self.check_command(world, &command)?;
+        self.tx.try_send(command).map_err(|err| match err {
+            TrySendError::Full(_) => Refusal::Busy,
+            TrySendError::Disconnected(_) => Refusal::Ended,
+        })?;
+        self.wake.wake();
+        Ok(())
+    }
+
+    fn refused(&self, _refusal: Refusal) {
+        // The controller reports its own rejection. No native chat window.
+    }
+
+    fn check_command(&self, world: &ClientWorld, command: &ClientCommand) -> Result<(), Refusal> {
+        let stamp = self.stamp_now(world)?;
+        if command.session_id() != Some(stamp.session_id) {
+            return Err(Refusal::Away);
+        }
+        outbox::check(world, command, READY)?;
+        if let ClientCommand::Posture(request) = command
+            && let PostureCommand::Set { posture, spawn_id } = &request.command
+            && (!world.is_player(*spawn_id) || !self.posture_allowed(world, *posture))
+        {
+            return Err(Refusal::Away);
+        }
+        Ok(())
+    }
+
+    fn posture_allowed(&self, _world: &ClientWorld, posture: Posture) -> bool {
+        match posture {
+            Posture::Standing => self.stand,
+            Posture::Sitting => self.sit,
+            Posture::Ducking => false,
+        }
+    }
+}

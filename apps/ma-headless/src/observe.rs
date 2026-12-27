@@ -1,19 +1,24 @@
-//! Windowless control has no native player input source.
+//! Convert SDK chat to the same world updates consumed by the graphical host.
 use eq_client_core::{
     WorldUpdate,
     chat::{ChatLine, Source, Spoken, spoken},
     tongues::Heard,
-    world::ClientWorld,
 };
-use serde_json::Value;
-
-pub(crate) use eq_client_script::control::play::{empty_cursor, target};
 
 /// Match the graphical session's channel and language metadata. String-table
 /// lines need presentation data and are not literal player speech.
 pub(crate) fn chat(event: eq_network::chat::ChatEvent) -> Option<WorldUpdate> {
-    if event.string_id.is_some() {
-        return None;
+    if let Some(string_id) = event.string_id {
+        return Some(WorldUpdate::ServerMessage {
+            string_id,
+            arguments: event
+                .arguments
+                .unwrap_or_default()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            message_type: event.message_type,
+        });
     }
     let channel = match spoken(event.speak_mode, event.language, event.sender.as_deref()) {
         Some(Spoken::String(_)) => return None,
@@ -38,17 +43,4 @@ pub(crate) fn chat(event: eq_network::chat::ChatEvent) -> Option<WorldUpdate> {
         message_type: event.message_type,
         tongue,
     }))
-}
-
-pub(crate) fn snapshot(
-    world: &ClientWorld,
-    connection: u64,
-    actors: &mut Vec<(u16, u64)>,
-) -> Value {
-    let mut value = eq_client_script::control::observe::snapshot(world, connection, actors);
-    if !value.is_null() {
-        value["player_input_revision"] = 0.into();
-        value["player_active"] = false.into();
-    }
-    value
 }

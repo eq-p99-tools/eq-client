@@ -1,0 +1,166 @@
+use super::*;
+use crate::host::{tests::entered, zone::Zone};
+use eq_client_assets::regions::Liquid;
+use eq_client_core::{
+    PostureState, WorldEvent, WorldPosition, WorldUpdate,
+    doors::{Door, DoorUpdate},
+    world::{Link, NoSpells},
+    zones::{WeatherOdds, ZoneDescription},
+};
+use eq_client_movement::fixtures::solid_box;
+use eq_network::client::ClientEvent;
+use glam::Vec3;
+use std::time::Instant;
+
+fn wet_zone() -> Arc<ZoneAssets> {
+    let client = InstalledClient::Titanium;
+    let (requests, _rx) = sync_channel(1);
+    let zone = eq_client_assets::ZoneAsset {
+        collision: vec![[[-120., 0., -120.], [0., 0., 120.], [120., 0., -120.]]],
+        regions: ZoneRegions::test_liquid_surface(0., Liquid::Water),
+        ..Default::default()
+    };
+    Arc::new(ZoneAssets {
+        client,
+        collision: build_collision(&zone).unwrap(),
+        models: BTreeMap::from([(
+            "GATE".into(),
+            solid_box(Vec3::new(-1., -1., -1.), Vec3::new(1., 7., 1.)),
+        )]),
+        regions: zone.regions,
+        settings: clearance::settings(
+            client,
+            ZoneScale {
+                classic_reduced: false,
+            },
+        ),
+        meshes: OnceLock::new(),
+        parameters: String::new(),
+        requests,
+        definitions: Mutex::new(BTreeMap::from([(
+            "HUM",
+            Arc::new(OnceLock::from(DefinitionRadius::for_testing(3.))),
+        )])),
+    })
+}
+
+pub(in crate::host) fn entry() -> [WorldUpdate; 4] {
+    let ClientEvent::World(mut event) = entered(7) else {
+        unreachable!()
+    };
+    let WorldEvent::Entered {
+        player, zone_id, ..
+    } = &mut event
+    else {
+        unreachable!()
+    };
+    *zone_id = 4;
+    player.size = 6.;
+    player.position.z = 4.;
+    player.posture = Some(PostureState::Standing);
+    let header = ZoneDescription {
+        long_name: "Test".into(),
+        zone_type: 0,
+        gravity: 0.4,
+        safe_point: [0.; 3],
+        max_z: 1000.,
+        underworld: -100.,
+        min_clip: 50.,
+        max_clip: 800.,
+        experience_multiplier: 1.,
+        weather: [WeatherOdds::default(); 4],
+        music: None,
+        sky_lock: None,
+        graveyard_minutes: None,
+        classic_model_scale_flag: Some(0),
+    };
+    [
+        WorldUpdate::Game(event),
+        WorldUpdate::Connection(Link::Connected),
+        WorldUpdate::Game(WorldEvent::ZoneDescription(header)),
+        WorldUpdate::Game(WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        }),
+    ]
+}
+
+pub(in crate::host) fn ready_zone() -> ZoneCache {
+    let mut cache = ZoneCache::new(PathBuf::new());
+    cache.zones.insert(
+        ("qeytoqrg".into(), false),
+        Arc::new(OnceLock::from(Some(wet_zone()))),
+    );
+    cache
+}
+
+fn admission(now: Instant, gate: bool) -> ClientWorld {
+    let mut world = ClientWorld::default();
+    for update in entry() {
+        world.apply(&update, now, &NoSpells);
+    }
+    if gate {
+        let door = Door {
+            id: 4,
+            model: "GATE".into(),
+            position: WorldPosition {
+                y: 5.,
+                ..WorldPosition::default()
+            },
+            incline: 0,
+            size: 100,
+            open_type: 0,
+            state_at_spawn: 0,
+            invert_state: 0,
+            parameter: 0,
+            action: None,
+        };
+        world.apply(
+            &WorldUpdate::Game(WorldEvent::Doors(DoorUpdate::Spawn(vec![door]))),
+            now,
+            &NoSpells,
+        );
+    }
+    world
+}
+
+#[test]
+fn six_sessions_share_the_zone_but_only_see_their_own_doors() {
+    let now = Instant::now();
+    let mut cache = ZoneCache::new(PathBuf::new());
+    let assets = wet_zone();
+    cache.zones.insert(
+        ("qeytoqrg".into(), false),
+        Arc::new(OnceLock::from(Some(assets.clone()))),
+    );
+    let mut zones: [Zone; 6] = std::array::from_fn(|_| Zone::default());
+    for (i, zone) in zones.iter_mut().enumerate() {
+        // Intentionally use the same session and spawn number in every worker.
+        let with_gate = i % 2 == 0;
+        let world = admission(now, with_gate);
+        assert!(world.in_world());
+        assert_eq!(world.classic_model_scale_flag(), Some(0));
+        assert_eq!(world.zone(), "qeytoqrg");
+        assert_eq!(world.posture(9), Some(PostureState::Standing));
+        assert_eq!(eq_client_core::races::model(1, 0), Some("HUM"));
+        assert!(assets.regions.body_kind_at([0., 4., 0.]).is_some());
+        let scene = zone.sample(&mut cache, &world, now).unwrap();
+        assert!(Arc::ptr_eq(&assets, &scene.assets));
+        assert_eq!(zone.obstacles.contains_key(&4), with_gate);
+        assert!(scene.collision.in_liquid(-Vec3::Y));
+        assert!(!scene.collision.in_liquid(Vec3::Y));
+        let hit = scene.collision.ray_distance(Vec3::Y * 3., Vec3::X, 10.);
+        assert_eq!(hit.is_some(), with_gate);
+    }
+    assert_eq!(cache.zones.len(), 1);
+    let after = zones[0]
+        .sample(&mut cache, &admission(now, false), now)
+        .unwrap();
+    assert!(
+        after
+            .collision
+            .ray_distance(Vec3::Y * 3., Vec3::X, 10.)
+            .is_none()
+    );
+    assert!(zones[2].obstacles.contains_key(&4));
+}

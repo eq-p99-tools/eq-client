@@ -1,0 +1,276 @@
+//! One 20 Hz simulation and one 10 Hz batch. Only SDK workers and the
+//! trajectory writer can block on their own queues.
+use crate::{
+    Outcome,
+    config::{Args, Launch},
+    host::zone::ZoneCache,
+    session::Session,
+};
+use eq_client_agent::{
+    HostKind, InferenceLink, IpcError, LocalAgentOptions, OBS_SCHEMA_VERSION, PROTOCOL_VERSION,
+    PolicyChoice, PolicyEvent, TickBatch, TrajectoryFileHeader, TrajectoryFrame, TrajectoryWriter,
+};
+use std::{
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+
+const FRAME: Duration = Duration::from_millis(50);
+const POLL: Duration = Duration::from_millis(4);
+const MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct Output {
+    writer: Option<TrajectoryWriter>,
+    missed: u64,
+}
+
+impl Output {
+    fn open(options: &LocalAgentOptions) -> Result<Self, &'static str> {
+        let Some(path) = &options.record_trajectories else {
+            return Ok(Self::default());
+        };
+        let started = SystemTime::UNIX_EPOCH
+            .elapsed()
+            .ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+            .ok_or("invalid capture clock")?;
+        let mut header = TrajectoryFileHeader::new(HostKind::Headless, started);
+        header.debug_text_included = options.record_debug_text;
+        let writer = TrajectoryWriter::create(path, header, MAX_BYTES)
+            .map_err(|_| "cannot create new trajectory file")?;
+        Ok(Self {
+            writer: Some(writer),
+            missed: 0,
+        })
+    }
+
+    pub fn record(&mut self, frame: Option<TrajectoryFrame>) {
+        if let (Some(writer), Some(frame)) = (&mut self.writer, frame) {
+            // The writer accounts for every refused submission and stops
+            // on a gap. Report the final count after all simulations stop.
+            let _ = writer.submit(frame);
+        }
+    }
+
+    pub fn missing_terminal(&mut self) {
+        if self.writer.is_some() {
+            self.missed += 1;
+        }
+    }
+
+    fn finish(self) -> Outcome {
+        let Some(writer) = self.writer else {
+            return Ok(());
+        };
+        let report = writer.finish();
+        eprintln!(
+            "recorded {} frames, lost {} frames and {} terminal observations",
+            report.frames, report.lost, self.missed
+        );
+        if report.error.is_some() || report.lost != 0 || self.missed != 0 || report.frames == 0 {
+            return Err("trajectory recording incomplete");
+        }
+        Ok(())
+    }
+}
+
+struct Clock {
+    next: Instant,
+    phase: u64,
+}
+
+impl Clock {
+    /// Skip missed frames. Never replay the same world to fill an interval.
+    fn due(&mut self, now: Instant) -> Option<bool> {
+        if now < self.next {
+            return None;
+        }
+        let beat = self.phase.is_multiple_of(2);
+        self.phase += 1;
+        self.next += FRAME;
+        if self.next <= now {
+            self.next = now + FRAME;
+        }
+        Some(beat)
+    }
+}
+
+pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
+    let options = &launches.first().ok_or("no sessions")?.options;
+    let mut cache = args.eq_dir.clone().map(ZoneCache::new);
+    let mut link = match options.policy {
+        Some(PolicyChoice::Ipc(address)) => {
+            Some(InferenceLink::new(address).map_err(|_| "cannot start inference transport")?)
+        }
+        _ => None,
+    };
+    let mut output = Output::open(options)?;
+    let mut sessions = Vec::new();
+    let mut result = Ok(());
+    for launch in launches {
+        match Session::launch(launch, Duration::from_secs(args.seconds), Instant::now()) {
+            Ok(mut session) => {
+                if let Some(cache) = &cache {
+                    session.host.installation(cache);
+                }
+                sessions.push(session);
+            }
+            Err(reason) => {
+                result = Err(reason);
+                break;
+            }
+        }
+    }
+    if result.is_ok() {
+        drive(&mut sessions, &mut cache, &mut link, &mut output);
+    }
+    for session in &mut sessions {
+        session.stop();
+    }
+    for session in sessions {
+        let id = session.host.slot;
+        if let Err(reason) = session.finish() {
+            eprintln!("slot {id} ended ({reason})");
+            result = result.and(Err("one or more sessions failed"));
+        }
+    }
+    result.and(output.finish())
+}
+
+fn drive(
+    sessions: &mut [Session],
+    cache: &mut Option<ZoneCache>,
+    link: &mut Option<InferenceLink>,
+    output: &mut Output,
+) {
+    let mut clock = Clock {
+        next: Instant::now(),
+        phase: 0,
+    };
+    let mut batch_id = 0;
+    loop {
+        let frame = clock.due(Instant::now());
+        for session in &mut *sessions {
+            session.drain(Instant::now(), output);
+            if frame.is_some() {
+                session.host.prepare(cache.as_mut(), Instant::now(), output);
+            }
+            if session.host.done() {
+                session.host.close(output);
+                session.stop();
+            }
+        }
+        if sessions.iter().all(|s| s.host.done()) {
+            return;
+        }
+        if let Some(service) = link {
+            poll(service, sessions, output);
+        }
+        if frame == Some(true) {
+            batch_id += 1;
+            submit(batch_id, sessions, link.as_mut(), output);
+        }
+        let mut wake = clock.next;
+        for session in &mut *sessions {
+            let now = Instant::now();
+            if let Some(stop) = session.host.motion_wake(now, frame.map(|_| clock.next)) {
+                wake = wake.min(stop);
+            }
+            if frame.is_some() {
+                session.host.advance(now);
+            }
+        }
+        thread::park_timeout(wake.saturating_duration_since(Instant::now()).min(POLL));
+    }
+}
+
+fn submit(
+    id: u64,
+    sessions: &mut [Session],
+    link: Option<&mut InferenceLink>,
+    output: &mut Output,
+) {
+    let steps = sessions
+        .iter_mut()
+        .filter_map(|s| s.host.decide(Instant::now(), None, output))
+        .collect();
+    let Some(link) = link.filter(|link| link.ready()) else {
+        return;
+    };
+    let batch = TickBatch {
+        protocol_version: PROTOCOL_VERSION,
+        schema_version: OBS_SCHEMA_VERSION,
+        batch_tick_id: id,
+        steps,
+    };
+    if let Err(reason) = link.send(Instant::now(), &batch) {
+        for step in &batch.steps {
+            if let Some(session) = sessions.iter_mut().find(|s| s.host.slot == step.agent_id) {
+                session.host.send_failed(step);
+            }
+        }
+        if !matches!(reason, IpcError::Busy) {
+            disconnect(sessions, Instant::now());
+        }
+    }
+}
+
+fn disconnect(sessions: &mut [Session], now: Instant) {
+    for session in sessions {
+        session.host.disconnected(now);
+    }
+}
+
+fn poll(link: &mut InferenceLink, sessions: &mut [Session], output: &mut Output) {
+    for _ in 0..8 {
+        let now = Instant::now();
+        match link.poll(now) {
+            None => break,
+            Some(PolicyEvent::Disconnected(_)) => {
+                disconnect(sessions, now);
+                break;
+            }
+            Some(PolicyEvent::Connected) => {
+                for session in &mut *sessions {
+                    session.host.connected();
+                }
+            }
+            Some(PolicyEvent::Replies(batch)) => {
+                for reply in batch.actions {
+                    if let Some(slot) = sessions.iter_mut().find(|s| s.host.slot == reply.agent_id)
+                    {
+                        slot.drain(Instant::now(), output);
+                        let _ = slot.host.decide(Instant::now(), Some(reply), output);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_runs_twice_per_decision_without_catching_up_after_a_stall() {
+        let now = Instant::now();
+        let mut clock = Clock {
+            next: now,
+            phase: 0,
+        };
+        for (ms, want) in [
+            (0, Some(true)),
+            (49, None),
+            (50, Some(false)),
+            (99, None),
+            (100, Some(true)),
+            (710, Some(false)),
+            (710, None),
+            (760, Some(true)),
+        ] {
+            assert_eq!(clock.due(now + Duration::from_millis(ms)), want);
+        }
+    }
+}

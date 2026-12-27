@@ -1,149 +1,190 @@
-//! The SDK feeds the same admission, player and camp reducer as the graphical host.
-mod attack;
+//! A single character and its ordered SDK stream. Session identities stay
+//! distinct even when different workers assign the same admission number.
 mod motion;
-mod target;
-mod zone;
-use crate::observe;
+mod queue;
+mod spells;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
+pub(crate) mod zone;
+use crate::{Outcome, observe, run::Output};
+use eq_client_agent::{
+    AgentActionReply, AgentController, AgentStepInput, CommandContext, LocalAgentOptions,
+    ObservationGap, PolicyChoice, RejectionReason, SimulationFrame, UpdateFrame,
+};
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
-    camp::{CampOutcome, CampTo, Completion},
-    world::{ClientWorld, Link, NoSpells},
-};
-use eq_client_script::{
-    ExpectedWorld,
-    control::{
-        events::Journal,
-        files::Writer,
-        party, play,
-        protocol::{self, Combat, Envelope, Operation},
-    },
+    camp::{CampOutcome, CampTo},
+    combat::CombatCommand,
+    outbox::{Refusal, Sender},
+    stamp::Stamp,
+    world::{ClientWorld, Link, Reset},
 };
 use eq_network::client::{ClientEvent, ConnectionStage, ConnectionState, RecordEvent, Wake};
-use eq_network_game::stamp::Stamp;
-use serde_json::{Value, json};
+use motion::Motion;
+use queue::Queue;
 use std::{
-    collections::VecDeque,
     sync::mpsc::SyncSender,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
+use zone::ZoneCache;
 
-type Outcome = Result<(), &'static str>;
-
-struct Published {
-    revision: u64,
-    at: Instant,
-    actors: Vec<(u16, u64)>,
-    movement: Option<motion::Permit>,
-    party: party::Observed,
-    target: Option<(u16, u64)>,
-}
+// The private EQEmu launch uses the Titanium command tick. Attack on Assist
+// stays disabled so the controller can verify the selection before attacking.
+const COMBAT_TICKS: bool = true;
+const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
+const ENTRY_TIMEOUT: Duration = Duration::from_secs(120);
+// A short park on Windows can take a complete timer quantum (~16 ms).
+// Leave time for the scheduler to revisit every slot before steering expires.
+const WAKE_MARGIN: Duration = Duration::from_millis(20);
 
 pub(crate) struct Host {
+    pub slot: u32,
+    options: LocalAgentOptions,
     world: ClientWorld,
-    zone: zone::Zone,
-    motion: Option<Box<motion::Motion>>,
-    commands: SyncSender<ClientCommand>,
-    wake: Wake,
-    phase: &'static str,
-    connection: u64,
-    completion: Option<Completion>,
-    admission: Option<u64>,
-    until: Instant,
+    queue: Queue,
+    motion: Motion,
+    controller: Option<AgentController>,
+    terminal: Option<AgentStepInput>,
+    started: Instant,
     duration: Duration,
+    until: Option<Instant>,
+    admission: Option<u64>,
+    goal_bound: bool,
+    outage: Option<Instant>,
     camping: Option<Instant>,
-    terminal: Option<Outcome>,
-    instance: String,
-    revision: u64,
-    seen: VecDeque<Published>,
-    groups: party::Ledger,
-    events: Journal,
-    pending: Option<target::Pending>,
-    processed: u64,
-    receipt: Value,
-    run: Value,
-}
-
-fn scope_json(scope: &ExpectedWorld) -> Value {
-    json!({"admission_id":scope.admission_id,"zone":scope.zone})
+    outcome: Option<Outcome>,
+    gap: Option<ObservationGap>,
 }
 
 impl Host {
-    pub fn new(duration: Duration, commands: SyncSender<ClientCommand>, wake: Wake) -> Self {
-        let start = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default();
+    pub fn installation(&mut self, cache: &ZoneCache) {
+        self.motion.spells = cache.spells.clone();
+    }
+
+    pub fn new(
+        slot: u32,
+        options: LocalAgentOptions,
+        duration: Duration,
+        commands: SyncSender<ClientCommand>,
+        wake: Wake,
+        now: Instant,
+    ) -> Self {
+        let outage = matches!(options.policy, Some(PolicyChoice::Ipc(_))).then_some(now);
         Self {
+            slot,
+            options,
             world: ClientWorld::default(),
-            zone: zone::Zone::Disabled,
-            motion: None,
-            commands,
-            wake,
-            phase: "login",
-            connection: 1,
-            completion: None,
-            admission: None,
-            until: Instant::now() + Duration::from_secs(120),
-            duration,
-            camping: None,
+            queue: Queue::new(commands, wake),
+            motion: Motion::default(),
+            controller: None,
             terminal: None,
-            instance: format!("headless-{}-{}", std::process::id(), start.as_nanos()),
-            revision: 0,
-            seen: VecDeque::new(),
-            groups: party::Ledger::default(),
-            events: Journal::default(),
-            pending: None,
-            processed: 0,
-            receipt: Value::Null,
-            run: Value::Null,
+            started: now,
+            duration,
+            until: None,
+            admission: None,
+            goal_bound: false,
+            outage,
+            camping: None,
+            outcome: None,
+            gap: None,
         }
     }
 
-    fn scope(&self) -> Option<ExpectedWorld> {
-        if !self.world.in_world() || self.world.player().is_none() || self.terminal.is_some() {
-            return None;
+    pub fn done(&self) -> bool {
+        self.outcome.is_some()
+    }
+    pub fn outcome(&self) -> Outcome {
+        self.outcome.unwrap_or(Err("unconfirmed session exit"))
+    }
+    pub fn fail(&mut self, why: &'static str) {
+        self.outcome.get_or_insert(Err(why));
+    }
+
+    pub fn connected(&mut self) {
+        self.outage = None;
+        if let Some(agent) = &mut self.controller {
+            agent.reconnect();
         }
-        Some(ExpectedWorld {
-            admission_id: self.world.session_id()?,
-            zone: self.world.zone().to_owned(),
+    }
+
+    pub fn disconnected(&mut self, now: Instant) {
+        self.terminal = None;
+        self.outage.get_or_insert(now);
+        if let Some(agent) = &mut self.controller {
+            agent.disconnect();
+        }
+    }
+
+    pub fn send_failed(&mut self, step: &AgentStepInput) {
+        if step.is_terminal() {
+            // Busy means no bytes from this batch were accepted. Keep only
+            // the observation, never an old decision, until send or disconnect.
+            self.terminal = Some(step.clone());
+        } else if let Some(agent) = &mut self.controller {
+            agent.send_failed(step);
+        }
+    }
+
+    pub fn close(&mut self, output: &mut Output) {
+        if let Some(mut agent) = self.controller.take() {
+            output.record(agent.close());
+        }
+    }
+
+    fn elapsed(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.started)
+    }
+
+    fn commands(&self, now: Instant) -> Option<CommandContext> {
+        Some(CommandContext {
+            stamp: Stamp {
+                session_id: self.world.session_id().or(self.admission)?,
+                created: now,
+            },
+            ready: queue::READY,
+            velocity: self.motion.velocity(),
+            in_liquid: self.motion.in_liquid(&self.world),
+            attack_on_assist: false,
         })
     }
 
-    pub fn finished(&self) -> Outcome {
-        self.terminal
-            .unwrap_or(Err("session ended without confirmed camp"))
+    fn enter(&mut self, now: Instant, output: &mut Output) -> Outcome {
+        let admission = self.world.session_id().ok_or("missing world admission")?;
+        if self.admission == Some(admission) || self.camping.is_some() {
+            return Err("unexpected world admission");
+        }
+        if self.until.is_none() {
+            self.until = Some(now + self.duration);
+            if self.outage.is_some() {
+                self.outage = Some(now);
+            }
+        }
+        self.admission = Some(admission);
+        self.gap = None;
+        self.goal_bound = false;
+        if let Some(agent) = &mut self.controller {
+            output.record(agent.new_episode());
+        } else if self.options.policy.is_some() || self.options.record_trajectories.is_some() {
+            let mut agent = AgentController::start(
+                self.slot,
+                admission,
+                self.options.policy,
+                eq_client_movement::TURN_RATE,
+                self.options.waiting_goal(),
+            )
+            .map_err(|_| "cannot allocate independent session identity")?
+            .ok_or("invalid movement rate")?;
+            if self.outage.is_some() {
+                agent.disconnect();
+            }
+            self.controller = Some(agent);
+        }
+        Ok(())
     }
 
-    fn finish(&mut self, result: Outcome) {
-        if self.terminal.is_some() {
-            return;
-        }
-        if self.run["phase"] == "running" {
-            self.run["phase"] = json!(if result.is_ok() {
-                "completed"
-            } else {
-                "failed"
-            });
-            self.run["uncertain"] =
-                json!(result.is_err() && result != Err("camp refused or interrupted"));
-            self.run["message"] = json!(result.err());
-        }
-        self.seen.clear();
-        self.zone = zone::Zone::Disabled;
-        self.motion = None;
-        self.terminal = Some(result);
-        self.phase("disconnected");
-    }
-
-    fn phase(&mut self, phase: &'static str) {
-        if self.phase != phase {
-            self.phase = phase;
-            self.connection += 1;
-            self.seen.clear();
-        }
-    }
-
-    pub fn receive(&mut self, event: ClientEvent, now: Instant) {
-        if self.terminal.is_some() {
+    pub fn receive(&mut self, event: ClientEvent, now: Instant, output: &mut Output) {
+        if self.done() {
             return;
         }
         let update = match event {
@@ -154,405 +195,333 @@ impl Host {
                 ConnectionState::Disconnected | ConnectionState::Stopped => Link::Ended,
                 _ => Link::LoggingIn,
             }),
-            ClientEvent::Progress(stage) => {
-                let (phase, link) = match stage {
-                    ConnectionStage::Ready => ("world", Link::Connected),
-                    ConnectionStage::SelectingServer => ("servers", Link::LoggingIn),
-                    ConnectionStage::SelectingCharacter => ("characters", Link::LoggingIn),
-                    ConnectionStage::ConnectingZone
-                    | ConnectionStage::LoadingCharacter
-                    | ConnectionStage::EnteringWorld
-                    | ConnectionStage::Recording => ("entering", Link::Entering),
-                    _ => ("login", Link::LoggingIn),
-                };
-                self.phase(phase);
-                WorldUpdate::Connection(link)
+            ClientEvent::Progress(stage) => WorldUpdate::Connection(match stage {
+                ConnectionStage::Ready => Link::Connected,
+                ConnectionStage::ConnectingZone
+                | ConnectionStage::LoadingCharacter
+                | ConnectionStage::EnteringWorld
+                | ConnectionStage::Recording => Link::Entering,
+                _ => Link::LoggingIn,
+            }),
+            ClientEvent::Reconnecting { .. } => return self.fail("unexpected game reconnection"),
+            ClientEvent::CommandDropped { .. } => {
+                return self.fail("game session dropped a command");
             }
-            ClientEvent::Reconnecting { .. } | ClientEvent::CommandDropped { .. } => {
-                return self.finish(Err("session interrupted"));
-            }
-            ClientEvent::Record(record) => {
-                match record.event {
-                    RecordEvent::Chat(event) => {
-                        if let Some(update) = observe::chat(event) {
-                            self.events.record(&self.world, self.connection, &update);
-                        }
-                    }
-                    // A lost communication is specific. Periodic SDK gap
-                    // diagnostics also cover unused packets and may repeat.
-                    RecordEvent::DecodeError(_) => self.events.gap(),
-                    _ => {}
+            ClientEvent::Record(record) => match record.event {
+                RecordEvent::Chat(event) => {
+                    let Some(update) = observe::chat(event) else {
+                        return;
+                    };
+                    update
                 }
-                return;
-            }
+                RecordEvent::DecodeError(_) => {
+                    return self.interrupt(ObservationGap::Events(1), output);
+                }
+                _ => return,
+            },
             ClientEvent::MovementPacketSnapshot { .. }
             | ClientEvent::Diagnostic(_)
             | ClientEvent::Gap(_)
             | ClientEvent::FilesChecking(_)
             | ClientEvent::FilesOutdated { .. } => return,
         };
+        self.apply(&update, now, output);
+    }
 
-        let prior = self.scope();
-        let changes = self.world.apply(&update, now, &NoSpells);
-        if let Some(motion) = self.motion.as_mut() {
-            motion.receive(&self.world, &changes, now);
+    fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
+        let changes = self.world.apply(update, now, &self.motion.spells);
+        if changes.entered
+            && let Err(reason) = self.enter(now, output)
+        {
+            return self.fail(reason);
         }
-        self.target_update(&update, now);
+        let collision = if changes.reset == Some(Reset::Died) {
+            self.motion.terminal_collision(&self.world)
+        } else {
+            None
+        };
+        self.motion.receive(&self.world, &changes, now);
+        if self.controller.is_some()
+            && let Some(commands) = self.commands(now)
+        {
+            self.queue.sample(&self.world, &self.motion, now);
+            let elapsed = self.elapsed(now);
+            if let Some(agent) = &mut self.controller {
+                // Updates can arrive before prepare(). Expire an old assist
+                // before its answer can enqueue a follow-up target selection.
+                agent.expire(now, RECEIPT_LIMIT);
+                let frame = UpdateFrame {
+                    world: &mut self.world,
+                    sender: &self.queue,
+                    commands,
+                    elapsed,
+                    combat_ticks: COMBAT_TICKS,
+                };
+                if agent.applied(frame, update, &changes).is_err() {
+                    output.record(agent.gap());
+                }
+                if changes.reset == Some(Reset::Died) {
+                    self.goal_bound = false;
+                    output.record(agent.close());
+                    match agent.terminal(&self.world, collision.as_ref(), now, elapsed) {
+                        Ok(record) => {
+                            if let Some(step) = agent.terminal_input(&record) {
+                                self.terminal = Some(step);
+                            }
+                            output.record(Some(record));
+                        }
+                        Err(_) => output.missing_terminal(),
+                    }
+                }
+            }
+        }
         if let Some(done) = self.world.camp_completion() {
-            self.completion = Some(done);
-            let confirmed = self.camping.is_some()
-                && done.admission_id == self.admission
-                && done.outcome == CampOutcome::LogoutReply;
-            return self.finish(if confirmed {
-                Ok(())
-            } else {
-                Err("camp unconfirmed")
-            });
-        }
-        if matches!(
+            self.outcome = Some(
+                if self.camping.is_some()
+                    && done.admission_id == self.admission
+                    && done.outcome == CampOutcome::LogoutReply
+                {
+                    Ok(())
+                } else {
+                    Err("camp unconfirmed")
+                },
+            );
+        } else if matches!(
             update,
             WorldUpdate::Game(WorldEvent::Camp(
                 CampStatus::Rejected(_) | CampStatus::Abandoned { .. }
             ))
         ) {
-            return self.finish(Err("camp refused or interrupted"));
-        }
-        if matches!(update, WorldUpdate::Connection(Link::Ended | Link::Zoning)) {
-            return self.finish(Err("session left the original connection"));
-        }
-        let current = self.scope();
-        if prior != current {
-            self.seen.clear();
-            self.connection += 1;
-            if self.admission.is_some() {
-                return self.finish(Err("original admission lost"));
-            }
-        }
-        if self.admission.is_none()
-            && let Some(scope) = current
+            self.fail("camp refused or interrupted");
+        } else if matches!(update, WorldUpdate::Connection(Link::Ended)) {
+            self.fail("game session ended before logout reply");
+        } else if !self.world.in_world()
+            && self.goal_bound
+            && let Some(agent) = &mut self.controller
         {
-            self.admission = Some(scope.admission_id);
-            // This process owns one admission. It has no previous zone's
-            // toggle to carry over or an Attack On Assist preference.
-            self.world.follow_attack(false, false, now);
-            self.until = now + self.duration;
-            self.zone.start(scope, &self.world);
-            self.phase("world");
+            // A pending transfer may be refused. Revoke the prior decision,
+            // but keep the pinned goal until a real admission replaces it.
+            output.record(agent.gap());
         }
-        if !changes.ignored() {
-            if changes.entered {
-                self.events = Journal::default();
+    }
+
+    fn interrupt(&mut self, gap: ObservationGap, output: &mut Output) {
+        if let Some(agent) = &mut self.controller {
+            output.record(agent.gap());
+            if self.gap != Some(gap) {
+                eprintln!(
+                    "slot {} paused for missing observation evidence ({gap:?})",
+                    self.slot
+                );
             }
-            self.events.record(&self.world, self.connection, &update);
+            self.gap = Some(gap);
         }
     }
 
-    pub fn tick(&mut self, now: Instant) -> Option<Outcome> {
-        if self.terminal.is_some() {
-            return self.terminal;
-        }
-        self.zone.poll(&self.world);
-        self.expire_target(now);
-        self.tick_attack(now);
-        self.advance_motion(now);
-        if let Some(start) = self.camping {
-            if now.duration_since(start) >= Duration::from_secs(60) {
-                self.finish(Err("camp response timed out"));
-            }
-        } else if now >= self.until {
-            if self.admission.is_none() {
-                self.finish(Err("world entry timed out"));
-            } else if self.camp(now).is_err() {
-                self.finish(Err("could not request camp"));
-            }
-        }
-        self.terminal
-    }
-
-    fn check(&self, command: &ClientCommand) -> Outcome {
-        // No spell catalog or local inventory commands in this host.
-        eq_client_core::outbox::check(
-            &self.world,
-            command,
-            eq_client_core::outbox::Ready {
-                spell_data: false,
-                cursor_drop_pending: false,
-            },
-        )
-        .map_err(|_| "command_unavailable")
-    }
-
-    fn enqueue(&self, command: ClientCommand) -> Outcome {
-        self.check(&command)?;
-        self.commands
-            .try_send(command)
-            .map_err(|_| "command_unavailable")?;
-        self.wake.wake();
-        Ok(())
-    }
-
-    fn camp_pair(&self, now: Instant) -> Result<[ClientCommand; 2], &'static str> {
-        let admission = self.scope().ok_or("character_unavailable")?.admission_id;
-        let spawn_id = self.world.player().ok_or("character_unavailable")?.spawn_id;
-        let stamp = Stamp {
-            session_id: admission,
-            created: now,
+    fn bind(&mut self, now: Instant, output: &mut Output) {
+        let elapsed = self.elapsed(now).as_millis();
+        let Some(agent) = &mut self.controller else {
+            return;
         };
-        // This is the only producer. As for a normal /camp, sit first and
-        // request Camp, never AtOnce. A partial submission must not replay.
-        let sit = PostureCommand::Set {
-            spawn_id,
-            posture: Posture::Sitting,
+        let goals = match self.options.refresh(&self.world, agent.base_goal()) {
+            Ok(Some(goals)) => goals,
+            Ok(None) => return,
+            Err(_) => {
+                if self.goal_bound {
+                    output.record(agent.gap());
+                    agent.admission_goal(self.options.waiting_goal());
+                    self.goal_bound = false;
+                }
+                return;
+            }
         };
+        if self.goal_bound {
+            output.record(agent.gap());
+        }
+        agent.admission_goal(goals);
+        if self.options.policy.is_some() {
+            agent.arm(u64::try_from(elapsed).unwrap_or(u64::MAX));
+        }
+        self.goal_bound = true;
+    }
+
+    fn attack_tick(&mut self, now: Instant, halt: bool) {
+        self.world.follow_attack(COMBAT_TICKS, false, now);
+        self.world.end_attack();
+        if !(self.world.attack_off_waits() || halt && self.world.attack().on()) {
+            return;
+        }
+        let Some(stamp) = self.queue.peek(&self.world) else {
+            return;
+        };
+        let command = ClientCommand::Combat(stamp.on(CombatCommand::AutoAttack { enabled: false }));
+        match self.queue.deliver(&self.world, command.clone()) {
+            Ok(()) => {
+                if let Some(agent) = &mut self.controller {
+                    agent.external_sent(&self.world, &command);
+                }
+                self.world.attack_sent(false);
+                if self.world.attack_off_waits() {
+                    self.world.attack_off_left();
+                }
+            }
+            Err(Refusal::Busy) => {}
+            Err(_) => self.world.attack_off_void(),
+        }
+    }
+
+    /// Check both requests first. Never repeat a partially submitted camp.
+    fn camp(&mut self, now: Instant, output: &mut Output) -> Outcome {
+        self.close(output);
+        self.attack_tick(now, true);
+        let stamp = self.queue.peek(&self.world).ok_or("camp unavailable")?;
+        let spawn_id = self.world.player().ok_or("camp unavailable")?.spawn_id;
         let pair = [
-            ClientCommand::Posture(stamp.on(sit)),
+            ClientCommand::Posture(stamp.on(PostureCommand::Set {
+                spawn_id,
+                posture: Posture::Sitting,
+            })),
             ClientCommand::Leave(stamp.on(LeaveCommand::Camp)),
         ];
         for command in &pair {
-            self.check(command)?;
+            self.queue
+                .check_command(&self.world, command)
+                .map_err(|_| "camp unavailable")?;
         }
-        Ok(pair)
-    }
-
-    fn camp(&mut self, now: Instant) -> Outcome {
-        for (index, command) in self.camp_pair(now)?.into_iter().enumerate() {
-            if self.commands.try_send(command).is_err() {
-                self.finish(Err("camp submission interrupted"));
-                if index > 0 {
-                    self.wake.wake();
-                    return Err("camp_partial_submission");
-                }
-                return Err("command_unavailable");
-            }
+        for command in pair {
+            self.queue
+                .deliver(&self.world, command)
+                .map_err(|_| "camp submission interrupted")?;
         }
         self.world.camp_to(CampTo::Desktop);
-        self.wake.wake();
         self.camping = Some(now);
-        self.phase("camping");
         Ok(())
     }
 
-    fn submit(&mut self, request: &Envelope, now: Instant) -> Outcome {
-        let Operation::Act(action) = &request.operation else {
-            return Err("unsupported_headless_operation");
-        };
-        if self.moving() {
-            return Err("movement_pending");
-        }
-        if now >= self.until {
-            return Err("session_expired");
-        }
-        if self.pending.is_some() {
-            return Err("target_pending");
-        }
-        if self.camping.is_some() {
-            return Err("camp_pending");
-        }
-        let scope = self.scope().ok_or("character_unavailable")?;
-        if request.expected_world.as_ref() != Some(&scope) {
-            return Err("world_changed");
-        }
-        let entry = self
-            .seen
-            .iter()
-            .find(|item| {
-                item.revision == action.observed_revision()
-                    && now
-                        .checked_duration_since(item.at)
-                        .is_some_and(|d| d <= Duration::from_secs(2))
-            })
-            .ok_or("observation_expired")?;
-        if request.require_empty_cursor == Some(true) || action.requires_empty_cursor() {
-            observe::empty_cursor(&self.world)?;
-        }
-        if action.is_camp() {
-            if !play::offered(&self.world, "camp") {
-                return Err("command_unavailable");
-            }
-            return self.camp(now);
-        }
-        let stamp = Stamp {
-            session_id: scope.admission_id,
-            created: now,
-        };
-        if let Some(Combat::Attack(enabled)) = action.combat() {
-            return self.attack(enabled, entry.target, action.required_target(), stamp);
-        }
-        if let Some(group) = action.group_request() {
-            if self.groups.pending(&self.world) {
-                return Err("group_pending");
-            }
-            let command = group.command(&self.world, entry.party)?;
-            self.enqueue(ClientCommand::Group(stamp.on(command)))?;
-            self.groups
-                .prepare(&self.world, request.id, group)
-                .submitted(&self.world, now);
-            return Ok(());
-        }
-        if let Some(text) = action.speech() {
-            use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
-            if !play::offered(&self.world, "say") {
-                return Err("command_unavailable");
-            }
-            return self.enqueue(ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
-                message: OutboundChat::Say(text.to_owned()),
-                tongue: Tongue::COMMON,
-            })));
-        }
-        if let Ok(steps) = action.program().into_steps()
-            && let [step] = steps.as_slice()
-        {
-            use eq_client_script::Step;
-            let permit = || entry.movement.ok_or("movement_not_observed");
-            match step {
-                Step::Move(direction, duration) => {
-                    return self.start_move(permit()?, *direction, *duration, now);
-                }
-                Step::FaceHeading(goal) if self.motion.is_some() => {
-                    return self.start_face(permit()?, *goal, now);
-                }
-                _ => {}
-            }
-        }
-        let actors = entry.actors.clone();
-        self.select(action, &actors, stamp)
-    }
-
-    fn handle(&mut self, request: &Envelope, now: Instant) {
-        if request.instance != self.instance || request.id <= self.processed {
-            return;
-        }
-        let id = request.id;
-        self.processed = id;
-        if let Operation::Stop(run_id) = request.operation {
-            self.receipt = match self.stop_movement(run_id, now) {
-                Ok(()) => {
-                    json!({"id":id,"run_id":run_id,"outcome":"stop_requested","code":"stop_requested"})
-                }
-                Err(reason) => json!({"id":id,"outcome":"rejected","code":reason}),
-            };
-            return;
-        }
-        self.receipt = match self.submit(request, now) {
-            Ok(()) => {
-                self.run = json!({
-                    "id": id, "origin": "agent", "phase": "running",
-                    "expected_world": request.expected_world.as_ref().map(scope_json), "scope_refused": false
-                });
-                if let Operation::Act(action) = &request.operation
-                    && (action.speech().is_some()
-                        || action.group_request().is_some()
-                        || matches!(action.combat(), Some(Combat::Attack(_))))
-                {
-                    // Only the local queue is proven here. No server echo is implied.
-                    self.run["phase"] = json!("completed");
-                    self.run["evidence"] = json!("local_queue");
-                }
-                json!({"id":id,"run_id":id,"outcome":"accepted","code":"start_queued"})
-            }
-            Err("camp_partial_submission") => {
-                self.run = json!({"id":id,"origin":"agent","phase":"failed","evidence":"partial_submission",
-                    "expected_world":request.expected_world.as_ref().map(scope_json),"scope_refused":false,"uncertain":true});
-                json!({"id":id,"run_id":id,"outcome":"accepted","code":"start_queued"})
-            }
-            Err(reason) => json!({"id":id,"outcome":"rejected","code":reason}),
-        }
-    }
-
-    fn status(
-        &mut self,
-        closed: bool,
-        now: Instant,
-        ready: bool,
-        actors: &mut Vec<(u16, u64)>,
-    ) -> Vec<u8> {
-        self.revision += 1;
-        let scope = self.scope();
-        let mut snapshot = scope
-            .as_ref()
-            .map(|_| observe::snapshot(&self.world, self.connection, actors));
-        if let Some(agent) = &mut snapshot
-            && let Some(report) = self.groups.report(&self.world, now)
-        {
-            agent["group_operation"] = report;
-        }
-        let idle = scope.is_some()
-            && !closed
-            && now < self.until
-            && !self.moving()
-            && self.pending.is_none()
-            && self.camping.is_none();
-        let capabilities = play::WINDOWLESS
-            .iter()
-            .copied()
-            .filter(|name| {
-                idle && play::offered(&self.world, name)
-                    && match *name {
-                        "camp" => self.camp_pair(now).is_ok(),
-                        "target" => !actors.is_empty(),
-                        "move" | "face" => ready,
-                        "group_invite" | "group_accept" => !self.groups.pending(&self.world),
-                        _ => true,
-                    }
-            })
-            .collect::<Vec<_>>();
-        if let Some(agent) = &mut snapshot {
-            agent["combat"] = self.attack_status(idle && play::can_attack(&self.world));
-            agent["events"] = self.events.snapshot(&self.world, self.connection);
-        }
-        let camp = self.completion.map(eq_client_script::control::play::camp);
-        json!({
-            "version":protocol::VERSION, "instance":self.instance, "revision":self.revision,
-            "client_state":if closed {"closed"} else {"open"},
-            "control_health":if self.terminal.is_some() {"closed"} else {"ready"},
-            "last_processed_id":self.processed,"last_request":self.receipt,"run":self.run,
-            "admission_id":scope.as_ref().map(|s|s.admission_id),
-            "world":scope.as_ref().map(scope_json),"agent":snapshot,
-            "session":{"version":1, "host":"headless","supported":play::WINDOWLESS,"target_method":"nearest_name", "phase":self.phase,
-                "connection_revision":self.connection, "selection":null, "camp":camp,
-                "movement":self.movement_status(idle && ready), "zone":self.zone.status(&self.world), "capabilities":capabilities},
+    fn camp_due(&self, now: Instant) -> bool {
+        self.until.is_some_and(|end| {
+            now >= end
+                || self
+                    .outage
+                    .zip(self.options.disconnect_camp_secs)
+                    .is_some_and(|(lost, delay)| {
+                        now.duration_since(lost) >= Duration::from_secs(delay.get())
+                    })
         })
-        .to_string()
-        .into_bytes()
     }
 
-    pub fn exchange(&mut self, writer: &Writer, mut clock: impl FnMut() -> Instant) -> Outcome {
-        let now = clock();
-        let mut actors = Vec::new();
-        let movement = self.movement_permit();
-        let status = self.status(false, now, movement.is_some(), &mut actors);
-        let target = observe::target(&self.world);
-        let party = party::Observed::capture(&self.world);
-        let request = writer
-            .exchange(&status)
-            .map_err(|_| "control exchange failed")?;
-        // A request can only refer to a previously published observation.
-        if let Some(bytes) = request
-            && let Ok(request) = protocol::parse(&bytes)
-        {
-            // Check age at dispatch, including time spent on filesystem I/O.
-            self.handle(&request, clock());
+    /// The deadline runs from first admission across transfers and respawns.
+    pub fn prepare(&mut self, cache: Option<&mut ZoneCache>, now: Instant, output: &mut Output) {
+        if self.done() {
+            return;
         }
-        if self.scope().is_some() && self.camping.is_none() {
-            while self.seen.len() >= 41 {
-                self.seen.pop_front();
+        if let Some(sent) = self.camping {
+            if now.duration_since(sent) >= Duration::from_secs(60) {
+                self.fail("camp reply timed out");
             }
-            self.seen.push_back(Published {
-                revision: self.revision,
-                at: now,
-                actors,
-                movement,
-                party,
-                target,
-            });
+            return;
         }
-        Ok(())
+        if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
+            return self.fail("world entry timed out");
+        }
+        if !self.world.in_world() {
+            if self.camp_due(now) {
+                self.fail("unable to camp outside a live admission");
+            }
+            return;
+        }
+        self.queue.sample(&self.world, &self.motion, now);
+        if self.camp_due(now) {
+            if let Err(reason) = self.camp(now, output) {
+                self.fail(reason);
+            }
+            return;
+        }
+        self.bind(now, output);
+        if let Some(agent) = &mut self.controller {
+            agent.expire(now, RECEIPT_LIMIT);
+        }
+        let halt = self.options.policy.is_some()
+            && (self.outage.is_some() || self.gap.is_some() || !self.goal_bound);
+        self.attack_tick(now, halt);
+        if let Some(cache) = cache {
+            self.motion.prepare(cache, &self.world, &self.queue, now);
+        }
     }
 
-    pub fn close(&mut self, writer: &Writer) -> Outcome {
-        self.finish(self.finished());
-        writer
-            .close(&self.status(true, Instant::now(), false, &mut Vec::new()))
-            .map_err(|_| "cannot publish final status")
+    /// Both synchronous and asynchronous decisions use a new local sample.
+    pub fn decide(
+        &mut self,
+        now: Instant,
+        reply: Option<AgentActionReply>,
+        output: &mut Output,
+    ) -> Option<AgentStepInput> {
+        // The old episode closes on its next batch even if the character
+        // is already back in the world. Polling a reply cannot consume it.
+        if self.terminal.is_some() {
+            return if reply.is_none() {
+                self.terminal.take()
+            } else {
+                None
+            };
+        }
+        if self.done()
+            || self.camping.is_some()
+            || !self.goal_bound
+            || !self.world.in_world()
+            || self.outage.is_some()
+        {
+            return None;
+        }
+        let Some(observation) = self.motion.tick(&self.world, now, self.elapsed(now)) else {
+            self.interrupt(ObservationGap::Navigation, output);
+            return None;
+        };
+        let commands = self.commands(now)?;
+        self.queue.sample(&self.world, &self.motion, now);
+        let agent = self.controller.as_mut()?;
+        let frame = SimulationFrame {
+            world: &mut self.world,
+            sender: &self.queue,
+            commands,
+            observation,
+            radius: &|spawn| self.motion.radius(spawn),
+            combat_ticks: COMBAT_TICKS,
+        };
+        if let Some(reply) = reply {
+            if agent.reply(frame, reply) == Err(RejectionReason::ControlRevoked) {
+                output.record(agent.gap());
+            }
+            return None;
+        }
+        match agent.beat(frame) {
+            Ok(beat) => {
+                self.gap = None;
+                output.record(beat.completed);
+                beat.request
+            }
+            Err(gap) => {
+                self.interrupt(gap, output);
+                None
+            }
+        }
+    }
+
+    /// Revalidate after polling replies. A wake between frames may retire
+    /// steering but must never advance simulation or send an extra command.
+    pub fn motion_wake(&mut self, now: Instant, next_frame: Option<Instant>) -> Option<Instant> {
+        let through = next_frame.unwrap_or(now).max(now + WAKE_MARGIN);
+        let deadline = self.controller.as_mut()?.guard_motion(through)?;
+        deadline.checked_sub(WAKE_MARGIN)
+    }
+
+    pub fn advance(&mut self, now: Instant) {
+        if self.done() || self.camping.is_some() || !self.world.in_world() {
+            return;
+        }
+        if let Some(agent) = &mut self.controller {
+            self.queue.sample(&self.world, &self.motion, now);
+            self.motion.advance(&self.world, &self.queue, now, agent);
+        }
     }
 }
