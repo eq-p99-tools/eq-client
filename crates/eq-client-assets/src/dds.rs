@@ -135,44 +135,36 @@ pub(crate) fn flip_blocks(texture: &mut crate::CompressedTexture, width: u32, he
     };
     let row_bytes = (width / 4) as usize * block;
     let rows = (height / 4) as usize;
-    let mut flipped = Vec::with_capacity(texture.blocks.len());
-    for row in (0..rows).rev() {
-        let start = row * row_bytes;
-        for bytes in texture.blocks[start..start + row_bytes].chunks_exact(block) {
-            let mut bytes = bytes.to_vec();
-            let colour = bytes.len() - 8;
-            // Colour indices: one byte per row of four texels.
-            bytes[colour + 4..colour + 8].reverse();
-            match texture.format {
-                crate::BlockFormat::Bc1 => {}
-                // Explicit alpha: two bytes per row.
-                crate::BlockFormat::Bc2 => {
-                    let mut rows = [[0_u8; 2]; 4];
-                    for (row, pair) in rows
-                        .iter_mut()
-                        .zip(bytes[..8].as_chunks::<2>().0.iter().rev())
-                    {
-                        *row = *pair;
-                    }
-                    bytes[..8].copy_from_slice(rows.as_flattened());
+    // Swap whole rows in the original buffer. An unpaired middle row
+    // still needs its texels turned along with all the other blocks.
+    let (top, bottom) = texture.blocks.split_at_mut(rows / 2 * row_bytes);
+    for (first, last) in top
+        .chunks_exact_mut(row_bytes)
+        .zip(bottom.rchunks_exact_mut(row_bytes))
+    {
+        first.swap_with_slice(last);
+    }
+    for bytes in texture.blocks.chunks_exact_mut(block) {
+        // Colour indices: one byte per row of four texels.
+        bytes[block - 4..].reverse();
+        match texture.format {
+            crate::BlockFormat::Bc1 => {}
+            // Explicit alpha: two bytes per row.
+            crate::BlockFormat::Bc2 => bytes[..8].as_chunks_mut::<2>().0.reverse(),
+            // Interpolated alpha: twelve bits of indices per row.
+            crate::BlockFormat::Bc3 => {
+                let mut bits = [0_u8; 8];
+                bits[..6].copy_from_slice(&bytes[2..8]);
+                let bits = u64::from_le_bytes(bits);
+                let mut turned = 0_u64;
+                for row in 0..4 {
+                    let line = (bits >> (row * 12)) & 0xfff;
+                    turned |= line << ((3 - row) * 12);
                 }
-                // Interpolated alpha: twelve bits of indices per row.
-                crate::BlockFormat::Bc3 => {
-                    let mut bits = [0_u8; 8];
-                    bits[..6].copy_from_slice(&bytes[2..8]);
-                    let bits = u64::from_le_bytes(bits);
-                    let mut turned = 0_u64;
-                    for row in 0..4 {
-                        let line = (bits >> (row * 12)) & 0xfff;
-                        turned |= line << ((3 - row) * 12);
-                    }
-                    bytes[2..8].copy_from_slice(&turned.to_le_bytes()[..6]);
-                }
+                bytes[2..8].copy_from_slice(&turned.to_le_bytes()[..6]);
             }
-            flipped.extend_from_slice(&bytes);
         }
     }
-    texture.blocks = flipped;
 }
 
 /// Decodes the top level of a DDS file to RGBA.
