@@ -20,6 +20,7 @@ const READY_LIMIT: Duration = Duration::from_secs(180);
 #[derive(Resource)]
 struct Bench {
     config: BenchConfig,
+    first_update: Option<Duration>,
     /// Real time since the app began, when the run gave up waiting.
     deadline: Duration,
     phase: Phase,
@@ -33,6 +34,7 @@ enum Phase {
     /// Measuring since this real time, from this camera yaw.
     Measuring {
         started: Duration,
+        ready_at: Duration,
         yaw: f32,
         frames: Vec<Duration>,
     },
@@ -46,11 +48,18 @@ pub(crate) fn install(app: &mut App, config: BenchConfig, window: &mut Window) {
     app.insert_resource(bevy::winit::WinitSettings::continuous())
         .insert_resource(Bench {
             config,
+            first_update: None,
             deadline: READY_LIMIT,
             phase: Phase::Waiting,
         })
         .add_systems(Update, turn_camera)
         .add_systems(Last, step);
+}
+
+/// A quiet frame can arrive before the preview sends the crowd, or while
+/// the renderer is still adding actors. Do not time a partial population.
+fn populated(requested: Option<u16>, rendered: usize, settled: bool) -> bool {
+    requested.is_none_or(|count| rendered == usize::from(count) && settled)
 }
 
 /// Advances the run each frame: waits for the scene, warms up, records
@@ -63,7 +72,12 @@ fn step(
         Res<crate::login::FrontEnd>,
         Option<Res<crate::loading::Loading>>,
     ),
-    (settings, scene): (Res<super::ViewerSettings>, Res<super::SceneInfo>),
+    (settings, scene, nearby, actors): (
+        Res<super::ViewerSettings>,
+        Res<super::SceneInfo>,
+        Res<crate::entities::NearbyEntities>,
+        Query<&crate::entities::RemoteEntity>,
+    ),
     cameras: Query<&crate::camera::OrbitCamera>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
@@ -73,11 +87,34 @@ fn step(
     let ready = super::capture_request::screenshot_ready(&front, &online, covered);
     let Bench {
         config,
+        first_update,
         deadline,
         phase,
     } = &mut *bench;
+    let first_update = first_update.get_or_insert_with(|| config.launched.elapsed());
+    let complete = populated(config.crowd, nearby.rendered.len(), nearby.settled());
+    if matches!(phase, Phase::WarmingUp { .. } | Phase::Measuring { .. }) && !complete {
+        error!("Bench: the crowd changed during the run");
+        *phase = Phase::Done;
+        exit.write(AppExit::error());
+        return;
+    }
     match phase {
-        Phase::Waiting if ready => *phase = Phase::WarmingUp { ready: now },
+        Phase::Waiting if ready && complete => {
+            if config.crowd.is_some()
+                && nearby
+                    .rendered
+                    .values()
+                    .any(|&root| actors.get(root).ok().and_then(|actor| actor.feet).is_none())
+            {
+                error!("Bench: at least one actor has no model");
+                *phase = Phase::Done;
+                exit.write(AppExit::error());
+                return;
+            }
+            info!("Bench: ready with {} nearby actors", nearby.rendered.len());
+            *phase = Phase::WarmingUp { ready: now };
+        }
         Phase::Waiting if now >= *deadline => {
             error!("Bench: the scene was not ready in time");
             *phase = Phase::Done;
@@ -87,12 +124,16 @@ fn step(
             info!("Bench: measuring for {:?}", config.measure);
             *phase = Phase::Measuring {
                 started: now,
+                ready_at: *ready,
                 yaw: cameras.iter().next().map_or(0.0, |camera| camera.yaw),
                 frames: Vec::new(),
             };
         }
         Phase::Measuring {
-            started, frames, ..
+            started,
+            frames,
+            ready_at,
+            ..
         } => {
             frames.push(time.delta());
             if now.saturating_sub(*started) < config.measure {
@@ -102,7 +143,13 @@ fn step(
                 (window.physical_width(), window.physical_height())
             });
             let written = Figures::of(frames)
-                .map(|figures| figures.json(&scene.zone_name, settings.0.build_identity, size))
+                .map(|figures| {
+                    let mut value = figures.json(&scene.zone_name, settings.0.build_identity, size);
+                    value["first_update_ms"] = (first_update.as_secs_f64() * 1000.0).into();
+                    value["population_ms"] = (ready_at.as_secs_f64() * 1000.0).into();
+                    value["nearby"] = nearby.rendered.len().into();
+                    value
+                })
                 .ok_or_else(|| "no frames were drawn".to_owned())
                 .and_then(|value| {
                     serde_json::to_string_pretty(&value).map_err(|error| error.to_string())
@@ -140,5 +187,20 @@ fn turn_camera(
     let turned = (time.elapsed().saturating_sub(started).as_secs_f32() / measure).min(1.0);
     for mut camera in &mut cameras {
         camera.yaw = yaw + std::f32::consts::TAU * turned;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::populated;
+
+    #[test]
+    fn bench_crowd_waits_for_exactly_the_requested_number_to_settle() {
+        assert!(populated(None, 0, false));
+        assert!(!populated(Some(120), 0, true));
+        assert!(!populated(Some(120), 119, true));
+        assert!(!populated(Some(120), 120, false));
+        assert!(populated(Some(120), 120, true));
+        assert!(!populated(Some(120), 121, true));
     }
 }

@@ -177,7 +177,7 @@ function Measure-Scene([string]$exe, $scene, [int]$index, [string]$tag = '') {
     $result = [ordered]@{ scene = $scene.name; run = $index; ok = $false; exit = $process.ExitCode; killed = $killed }
     if (-not $killed -and $process.ExitCode -eq 0 -and (Test-Path -LiteralPath $json)) {
         $figures = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
-        foreach ($field in 'fps', 'mean_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'max_ms', 'hitches', 'frames') {
+        foreach ($field in 'fps', 'mean_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'max_ms', 'hitches', 'frames', 'first_update_ms', 'population_ms', 'nearby') {
             $result[$field] = Get-Field $figures $field
         }
         $result.ok = $true
@@ -364,7 +364,7 @@ function Get-Median([double[]]$values) {
     if ($sorted.Count % 2) { [double]$sorted[$middle] } else { ([double]$sorted[$middle - 1] + [double]$sorted[$middle]) / 2 }
 }
 
-$script:BenchFields = 'fps', 'mean_ms', 'p95_ms', 'p99_ms', 'max_ms', 'hitches', 'peak_private_mb', 'peak_working_set_mb', 'startup_s'
+$script:BenchFields = 'fps', 'mean_ms', 'p95_ms', 'p99_ms', 'max_ms', 'hitches', 'peak_private_mb', 'peak_working_set_mb', 'startup_s', 'first_update_ms', 'population_ms', 'nearby'
 
 # The scene's figures: the median of its good runs, field by field.
 function Join-Scene($scene, $runs) {
