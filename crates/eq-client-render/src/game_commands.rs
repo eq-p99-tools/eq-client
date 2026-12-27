@@ -35,26 +35,6 @@ fn send(line: &mut Line, commands: Result<Vec<ClientCommand>, String>) -> Handle
     Ok(Ran::Done)
 }
 
-/// The name of the player the player targets, themself included; empty
-/// when the target is no player.
-fn targeted_player(online: &crate::online::OnlineState) -> String {
-    let world = online.world();
-    let Some(id) = world.target().selected else {
-        return String::new();
-    };
-    if world.is_player(id) {
-        return world
-            .player()
-            .map(|player| player.name.clone())
-            .unwrap_or_default();
-    }
-    world
-        .spawn(id)
-        .filter(|spawn| spawn.state.kind == eq_client_core::SpawnKind::Player)
-        .map(|spawn| spawn.state.name.clone())
-        .unwrap_or_default()
-}
-
 /// A group command by its name: an invitation for the player named, or else
 /// the targeted player, which the session refuses when it names no one,
 /// unless an invitation waits, which `/invite` alone accepts;
@@ -67,19 +47,9 @@ pub(crate) fn group_command(
     session_id: u64,
 ) -> ClientCommand {
     match name {
-        // With an invitation waiting, `/invite` alone accepts it, as the
-        // program's handler does (0x49d3cc, which joins through 0x49d7b6).
-        "invite" if words.trim().is_empty() && online.world().group_invitation().is_some() => {
-            crate::group::joining(online.world(), session_id)
+        "invite" => {
+            ClientCommand::Group(Stamp::now(session_id).on(online.world().group_invite(words)))
         }
-        "invite" => ClientCommand::Group(
-            Stamp::now(session_id).on(GroupCommand::Invite {
-                name: words
-                    .split_whitespace()
-                    .next()
-                    .map_or_else(|| targeted_player(online), str::to_owned),
-            }),
-        ),
         _ => match online.world().group_invitation() {
             Some(inviter) => {
                 ClientCommand::Group(Stamp::now(session_id).on(GroupCommand::Decline {
@@ -269,7 +239,7 @@ fn social_commands(
                     name: words
                         .split_whitespace()
                         .next()
-                        .map_or_else(|| targeted_player(online), str::to_owned),
+                        .map_or_else(|| online.world().targeted_player(), str::to_owned),
                 }),
             )]
         }),
@@ -280,7 +250,7 @@ fn social_commands(
                     name: words
                         .split_whitespace()
                         .next()
-                        .map_or_else(|| targeted_player(online), str::to_owned),
+                        .map_or_else(|| online.world().targeted_player(), str::to_owned),
                 }),
             )]
         }),

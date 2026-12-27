@@ -72,6 +72,48 @@ pub(super) fn party(player: Option<&PlayerState>, name: &str) -> Party {
 }
 
 impl ClientWorld {
+    /// The name of the player the player targets, themself included; empty
+    /// when the target is no player.
+    #[must_use]
+    pub fn targeted_player(&self) -> String {
+        let Some(id) = self.target().selected else {
+            return String::new();
+        };
+        if self.is_player(id) {
+            return self
+                .player()
+                .map(|player| player.name.clone())
+                .unwrap_or_default();
+        }
+        self.spawn(id)
+            .filter(|spawn| spawn.state.kind == crate::SpawnKind::Player)
+            .map(|spawn| spawn.state.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// What a bare or named `/invite` means. With an invitation waiting,
+    /// only the bare command accepts it (Titanium 0x49d3cc, 0x49d7b6).
+    /// The worker checks the final name and invitation identity.
+    #[must_use]
+    pub fn group_invite(&self, words: &str) -> crate::group::GroupCommand {
+        use crate::group::GroupCommand;
+        match (words.split_whitespace().next(), self.group_invitation()) {
+            (None, Some(_)) => self.group_follow(),
+            (name, _) => GroupCommand::Invite {
+                name: name.map_or_else(|| self.targeted_player(), str::to_owned),
+            },
+        }
+    }
+
+    /// Follow answers only the current invitation, never a selected player.
+    #[must_use]
+    pub fn group_follow(&self) -> crate::group::GroupCommand {
+        crate::group::GroupCommand::Follow {
+            inviter: self.group_invitation().unwrap_or_default().to_owned(),
+            invitation_id: self.group_invitation_id(),
+        }
+    }
+
     /// Whether the corresponding leadership ability can open the target's
     /// target window. Neither receiving a target nor hiding the window needs
     /// this grant.

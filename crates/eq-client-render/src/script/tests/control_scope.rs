@@ -775,6 +775,45 @@ fn direct_targeting_never_stores_an_item_or_clicks_through_an_unknown_cursor() {
 }
 
 #[test]
+fn party_contract_rechecks_the_observed_invitation_in_the_graphical_host() {
+    for case in eq_client_script::control::party::testing::cases("Example") {
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(4);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.before,
+        );
+        observe_agent(&mut app);
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.after,
+        );
+        let receipt = request(&mut app, 1, direct(case.action));
+        match case.expected {
+            Ok(command) => {
+                assert_eq!(receipt.code, "start_queued", "{}", case.name);
+                let Ok(eq_client_core::ClientCommand::Group(sent)) = received.try_recv() else {
+                    panic!("{} did not queue a group command", case.name);
+                };
+                assert_eq!(sent.stamp.session_id, 7);
+                assert_eq!(sent.command, command, "{}", case.name);
+            }
+            Err(reason) => assert_eq!(receipt.code, reason, "{}", case.name),
+        }
+        frame(&mut app, 10);
+        assert!(received.try_recv().is_err(), "{}", case.name);
+        assert!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .group()
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn direct_group_accept_cannot_join_a_replacement_invitation_from_the_same_player() {
     use eq_client_core::{
         ClientCommand,

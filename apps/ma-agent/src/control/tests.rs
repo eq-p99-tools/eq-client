@@ -324,7 +324,7 @@ fn move_consumes_one_observation_and_stop_needs_a_terminal_update() {
     assert_eq!(
         bridge.client.request(),
         json!({
-            "version": 1, "instance": "test", "id": 9, "op": "act", "observed_revision": 10,
+            "version": 1, "instance": "test", "id": 9, "op": "act", "observed_revision": 9,
             "expected_world": {"zone": "example", "admission_id": 23},
             "action": {"kind": "move", "direction": "forward", "duration_ms": 50}
         })
@@ -1041,7 +1041,7 @@ fn attack_cast_and_interrupt_only_submit_the_observed_request_once() {
         action["kind"] = json!(kind);
         assert_eq!(request["action"], action);
         assert_eq!(request["expected_world"], view["world"]);
-        assert_eq!(request["observed_revision"], 10);
+        assert_eq!(request["observed_revision"], view["revision"]);
         b.refused(kind, &args, "observe_first");
     }
 }

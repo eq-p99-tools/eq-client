@@ -222,12 +222,13 @@ impl Control {
         let seen = self.seen.as_ref().ok_or("observe_first")?;
         guard(&status, &current)?;
         let action = checked_action(name, args, seen, &current)?;
+        let revision = seen["revision"].clone();
         self.watched = self.seen.take();
         self.publish(
             &status,
             json!({
                 "op":"act","action":action,"expected_world":current["world"],
-                "observed_revision":current["revision"]
+                "observed_revision":revision
             }),
             tick,
         )

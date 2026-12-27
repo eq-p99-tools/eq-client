@@ -4,7 +4,13 @@
 use super::lifecycle::{self, List};
 use super::{Duration, Instant, Value, VecDeque, protocol};
 use crate::online::OnlineState;
-use eq_client_script::ExpectedWorld;
+use eq_client_script::{ExpectedWorld, control::party};
+
+struct Published {
+    revision: u64,
+    at: Instant,
+    party: party::Observed,
+}
 
 pub(super) const POLL: Duration = Duration::from_millis(50);
 const MAX_AGE: Duration = Duration::from_secs(2);
@@ -16,7 +22,7 @@ const LIMIT: Duration = Duration::from_secs(7);
 
 #[derive(Default)]
 pub(super) struct Observations {
-    published: VecDeque<(u64, Instant)>,
+    published: VecDeque<Published>,
     connection: u64,
     world: Option<ExpectedWorld>,
     pub(super) latest: Value,
@@ -34,7 +40,7 @@ impl Observations {
     pub(super) fn input(&mut self, active: bool) {
         if active && !self.player_active {
             self.player_input_revision = self.player_input_revision.saturating_add(1);
-            if let Some(&(revision, _)) = self.published.back() {
+            if let Some(&Published { revision, .. }) = self.published.back() {
                 self.reclaimed_through = Some(revision);
             }
             self.published.clear();
@@ -93,18 +99,22 @@ impl Observations {
             || self
                 .published
                 .front()
-                .is_some_and(|(_, at)| now.saturating_duration_since(*at) > MAX_AGE)
+                .is_some_and(|item| now.saturating_duration_since(item.at) > MAX_AGE)
         {
             self.published.pop_front();
         }
-        self.published.push_back((revision, now));
+        self.published.push_back(Published {
+            revision,
+            at: now,
+            party: party::Observed::capture(online.world()),
+        });
     }
 
-    fn fresh(&self, revision: u64, now: Instant) -> bool {
-        self.published.iter().any(|(id, at)| {
-            *id == revision
+    fn observation(&self, revision: u64, now: Instant) -> Option<&Published> {
+        self.published.iter().find(|item| {
+            item.revision == revision
                 && now
-                    .checked_duration_since(*at)
+                    .checked_duration_since(item.at)
                     .is_some_and(|age| age <= MAX_AGE)
         })
     }
@@ -122,7 +132,7 @@ impl Observations {
         {
             return Err("player_takeover");
         }
-        if !self.fresh(request.observed_revision, now) {
+        if self.observation(request.observed_revision, now).is_none() {
             return Err("observation_expired");
         }
         let list = self
@@ -140,8 +150,7 @@ impl Observations {
             connection: self.connection,
             started: now,
             target: None,
-            inviting: false,
-            accepting: None,
+            party: None,
             empty_cursor: false,
             battle: None,
             camp: false,
@@ -180,9 +189,9 @@ impl Observations {
         {
             return Err("player_takeover");
         }
-        if !self.fresh(action.observed_revision(), now) {
-            return Err("observation_expired");
-        }
+        let observed = self
+            .observation(action.observed_revision(), now)
+            .ok_or("observation_expired")?;
         let guard = Guard {
             connection: self.connection,
             started: now,
@@ -193,8 +202,9 @@ impl Observations {
                 .map(|command| self.history.guard(command))
                 .transpose()?,
             camp: action.is_camp(),
-            inviting: action.invites_target(),
-            accepting: action.accepted_invitation(),
+            party: action
+                .group_request()
+                .map(|request| (request, observed.party)),
             empty_cursor: action.requires_empty_cursor(),
         };
         if guard.battle.is_some()
@@ -217,8 +227,7 @@ pub(in crate::script) struct Guard {
     entry: Option<Entry>,
     camp: bool,
     target: Option<(u16, u64)>,
-    inviting: bool,
-    accepting: Option<u64>,
+    party: Option<(party::GroupRequest, party::Observed)>,
     pub(in crate::script) empty_cursor: bool,
 }
 
@@ -226,43 +235,17 @@ impl Guard {
     // Once submitted, a cleared invitation or a camp in progress can
     // be the response. Keep checking the connection and deadline.
     pub(in crate::script) fn slash_submitted(&mut self) {
-        if self.inviting {
+        if self.party.take().is_some() {
             self.target = None;
-            self.inviting = false;
         }
-        self.accepting = None;
         self.camp = false;
     }
 
     // The same typed command invites a target or accepts an invitation.
     // Check both at receipt and again before it reaches the command owner.
     fn group_refusal(&self, online: &OnlineState) -> Option<&'static str> {
-        let world = online.world();
-        if let Some(expected) = self.accepting {
-            if world
-                .group_invitation_id()
-                .map(eq_client_core::group::InvitationId::get)
-                != Some(expected)
-            {
-                return Some("invitation_changed");
-            }
-        } else if self.inviting {
-            if world.group_invitation().is_some() {
-                return Some("invitation_changed");
-            }
-            let selected = world.target_intent().and_then(|target| target.spawn_id);
-            if !self.target.is_some_and(|(id, revision)| {
-                selected == Some(id)
-                    && !world.is_player(id)
-                    && world.spawn(id).is_some_and(|actor| {
-                        actor.revision == revision
-                            && actor.state.kind == eq_client_core::SpawnKind::Player
-                    })
-            }) {
-                return Some("target_changed");
-            }
-        }
-        None
+        let (request, seen) = self.party?;
+        request.check(online.world(), seen).err()
     }
 
     pub(in crate::script) fn refusal(
@@ -291,7 +274,7 @@ impl Guard {
         if self.camp && online.world().camp().is_some() {
             return Some("Already camping");
         }
-        if self.inviting || self.accepting.is_some() {
+        if self.party.is_some() {
             return self.group_refusal(online);
         }
         if let Some((id, revision)) = self.target {

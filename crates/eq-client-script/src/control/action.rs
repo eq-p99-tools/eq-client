@@ -275,6 +275,17 @@ impl Action {
         }
     }
 
+    /// The observed group intent, before the shared slash command can change meaning.
+    #[must_use]
+    pub const fn group_request(&self) -> Option<super::party::GroupRequest> {
+        use super::party::GroupRequest;
+        match self.command {
+            Command::GroupInvite(spawn) => Some(GroupRequest::Invite(spawn.id, spawn.revision)),
+            Command::GroupAccept(id) => Some(GroupRequest::Accept(id)),
+            _ => None,
+        }
+    }
+
     /// Whether the ordinary invite command must address the selected player.
     #[must_use]
     pub const fn invites_target(&self) -> bool {
