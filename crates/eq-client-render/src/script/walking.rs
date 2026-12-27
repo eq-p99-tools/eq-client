@@ -14,7 +14,7 @@ use eq_client_assets::{
 use eq_client_core::{
     WorldPosition,
     movement::{
-        CollisionWorld, Ducked, GridNavigator, Leap, Ledges, Navigator, PathProgress, Route,
+        CollisionWorld, Ducked, GridNavigator, Leap, Ledges, Navigator, PathProgress,
         Scope as SearchScope, SearchRequest,
         navmesh::{MeshNavigator, NavMesh},
         water::WetCaps,
@@ -26,10 +26,11 @@ use std::sync::{
 };
 
 mod carried;
-use carried::Ways;
+pub(super) use carried::Carried;
 #[cfg(test)]
 pub(crate) use carried::find as zone_pads;
-pub(super) use carried::{Carried, Moves};
+use eq_client_movement::walking::{Finish, Plan, Ways, landing, ledges, reached};
+pub(super) use eq_client_movement::walking::{Generation, Moves};
 #[cfg(test)]
 mod beside_tests;
 #[cfg(test)]
@@ -56,13 +57,6 @@ const NO_FLOOR: &str = "no floor there can be reached from where you stand";
 pub(super) struct Scope {
     admission: u64,
     zone: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Generation {
-    mesh: Option<u64>,
-    /// What the server said of the zone's lines: where they lead and land.
-    lines: Option<u64>,
 }
 
 impl Scope {
@@ -137,8 +131,6 @@ const EXIT_REACH: f32 = 1.0;
 const EXIT_TRIES: usize = 4;
 /// How many are tried in all.
 const EXIT_POINTS: usize = 64;
-/// How far down the floor under a walker in the air is looked for.
-const FALL: f32 = 1000.0;
 /// How long a walker stands in a zone line for the server to take them on.
 pub(super) const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -219,7 +211,7 @@ pub(super) fn taken(script: &Script, online: &OnlineState, exit: PlaceDestinatio
     let (Some(began), Some(old)) = (&script.walk_scope, script.walk_moves) else {
         return Taken::No;
     };
-    let moves = Moves::of(online);
+    let moves = Moves::of(online.world());
     let entry = world.last_local_pad().filter(|_| old.pad != moves.pad);
     if entry.is_some_and(|pad| in_line(online, exit, pad.entry)) {
         return Taken::On;
@@ -263,29 +255,14 @@ pub(super) fn prepare(
     swims: Option<f32>,
     range: f32,
 ) -> Result<bool, String> {
-    // How far down it may step off a ledge. One that hurts would be held back
-    // at the edge, so without leave for that no way takes it.
-    let ledges = if falls {
-        let down = if script.allow_drops {
-            eq_client_core::movement::DEEPEST_DROP
-        } else {
-            eq_client_movement::harmless_drop(client, online.world())
-        };
-        // With leave to take harm, whatever gap it may fall into.
-        let leap = leap.map(|leap| {
-            if script.allow_drops {
-                leap.over_any_gap()
-            } else {
-                leap
-            }
-        });
-        Ledges {
-            leap,
-            ..eq_client_movement::ledges(client, online.world(), &body, down)
-        }
-    } else {
-        Ledges::default()
-    };
+    let ledges = ledges(
+        client,
+        online.world(),
+        &body,
+        falls,
+        script.allow_drops,
+        leap,
+    );
     let ducks = crate::motion::stance::ducked(client, online.world(), &body);
     // A zone line is walked into, not up to.
     let range = exit_of(step).map_or(range, |_| range.min(EXIT_REACH));
@@ -305,14 +282,12 @@ pub(super) fn prepare(
         }
     );
     let takes_ways = !matches!(step, Step::Chase(..));
-    let generation = Generation {
-        mesh: meshes.map(ZoneNavMesh::generation),
-        lines: (to_zone || takes_ways && meshes.is_some())
-            .then(|| online.world().zone_line_zones_revision()),
-    };
-    // With neither there is nothing to invalidate a route against.
-    let generation =
-        (generation.mesh.is_some() || generation.lines.is_some()).then_some(generation);
+    let generation = Generation::for_walk(
+        online.world(),
+        meshes.map(ZoneNavMesh::generation),
+        takes_ways,
+        to_zone,
+    );
     if script.walk_generation != generation {
         script.route = None;
         script.place_lookup = None;
@@ -332,7 +307,7 @@ pub(super) fn prepare(
     }
     // A pad or the server moved the player: the way on starts where they
     // are now, for the same destination.
-    let moves = Moves::of(online);
+    let moves = Moves::of(online.world());
     if script
         .walk_moves
         .replace(moves)
@@ -525,32 +500,30 @@ pub(super) fn prepare(
             return Err("walk destination has no supported floor at the requested height".into());
         }
     }
-    // Who hangs on a ladder goes on up it, if it leads there.
-    let hangs = mesh
-        .as_ref()
-        .is_some_and(|mesh| mesh.climbs_from(feet, goal, ledges));
-    let feet = if hangs {
-        feet
+    let finish = if exit_of(step).is_some() {
+        Finish::Exit
+    } else if script.place.is_some() || matches!(step, Step::Chase(..)) {
+        Finish::Floor
     } else {
-        landing(world, &ways, feet, body)
+        Finish::Radius
     };
-    let standing = ways.lifts.standing(world, feet, body.height);
-    let mut route = Route::new(feet, goal, range, body.height)
-        .with_ledges(ledges)
-        .with_doors(openable_doors(online))
-        .with_pads(ways.pads)
-        .with_lifts(ways.lifts)
-        .with_background(Arc::new(crate::background::ComputePool));
-    if script.place.is_some() || matches!(step, Step::Chase(..)) {
-        route = route.with_exact_height();
-    }
-    if exit_of(step).is_some() {
-        route = route.with_walk_to_goal();
-    }
-    if let Some(breath) = swims {
-        route = route.with_swimming(breath);
-    }
-    route = route.with_ducking(ducks);
+    let plan = Plan {
+        body,
+        ledges,
+        doors: openable_doors(online),
+        ways,
+        mesh: mesh.clone(),
+        finish,
+        ducks,
+        swims,
+    };
+    let (route, standing) = plan.build(
+        world,
+        feet,
+        goal,
+        range,
+        Some(Arc::new(crate::background::ComputePool)),
+    );
     if let Some(mesh) = mesh {
         if mesh.locate(standing).is_none() {
             script.progress.event(
@@ -569,7 +542,6 @@ pub(super) fn prepare(
                     .to_owned(),
             );
         }
-        route = route.with_navigator(Box::new(MeshNavigator::new(mesh)));
     } else if let Some(reason) = grid {
         script
             .progress
@@ -677,10 +649,7 @@ pub(super) fn end(
     arrived: bool,
     out_of_time: bool,
 ) -> Result<bool, String> {
-    let flat = bevy::prelude::Vec2::new(feet.x - goal.x, feet.z - goal.z).length();
-    let right_floor =
-        (feet.y - goal.y).abs() <= range.min(eq_client_core::movement::MAX_GROUNDED_STEP);
-    if flat <= range && right_floor {
+    if reached(feet, goal, range) {
         Ok(true)
     } else if arrived {
         Err("no walkable route reaches the requested place and floor".into())
@@ -689,27 +658,6 @@ pub(super) fn end(
     } else {
         Ok(false)
     }
-}
-
-/// Where a walk by someone at `feet` starts: there, or on the floor under them
-/// if they hang in the air, as they may on entering a zone until they move. A
-/// pad may put the origin at a floor's own height, with the feet a stand under
-/// it: the body then stands on that floor with its next step, so it is looked
-/// for from over the origin, as the program does. A lift that carries them is
-/// no part of `world`, and the way off it is the route's to find.
-fn landing(world: &CollisionWorld, ways: &Ways, feet: Vec3, body: PlayerBody) -> Vec3 {
-    if world.support(feet).is_some()
-        || world.in_swimmable_water(feet, body.height)
-        || ways.lifts.standing(world, feet, body.height) != feet
-    {
-        return feet;
-    }
-    let origin = feet + Vec3::Y * body.feet_offset;
-    world
-        .pad_arrival(origin, body.feet_offset)
-        .and_then(|arrival| arrival.floor())
-        .filter(|floor| feet.y - floor <= FALL)
-        .map_or(feet, |floor| feet.with_y(floor))
 }
 
 /// The places of the mesh in the zone lines `keep` takes. A line can lie over

@@ -148,6 +148,14 @@ renderer's `motion/engine.rs` reads the engine once a frame into plain values
 (`InputReads`) and draws the frame that was decided; nothing in it decides a
 move.
 
+[`eq-client-movement::walking`](crates/eq-client-movement/src/walking.rs) turns
+a destination and the player's movement limits into a route. The core
+[`Route`](crates/eq-client-core/src/movement/route.rs) keeps the waypoints,
+tracks progress and retries a stalled search. The walker feeds it the current
+feet, posture and steering clock and decides when to turn, jump or advance.
+The renderer supplies the scene, runs searches in the background, operates
+doors and lifts and applies the result through the usual movement controls.
+
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position
 updates or gravity. Zone/session changes reset the view. `keys::bindings` owns
