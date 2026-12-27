@@ -865,6 +865,23 @@ fn early_picture(mode: Mode, args: &Arguments) -> bool {
         && args.crash_test.is_none()
 }
 
+#[cfg(windows)]
+fn begin_picture(
+    entered: std::time::Instant,
+    mode: Mode,
+    arguments: &Arguments,
+    settings: Option<&Path>,
+) {
+    if early_picture(mode, arguments) {
+        eq_client_render::begin_login_picture(
+            entered,
+            settings,
+            arguments.window_position,
+            arguments.window_size,
+        );
+    }
+}
+
 /// Startup problems print to stderr before the viewer exists; once it
 /// runs, the session logs through `tracing` like the viewer.
 fn main() {
@@ -894,14 +911,7 @@ fn main() {
         .clone()
         .or_else(default_settings_directory);
     #[cfg(windows)]
-    if early_picture(mode, &arguments) {
-        eq_client_render::begin_login_picture(
-            entered,
-            settings.as_deref(),
-            arguments.window_position,
-            arguments.window_size,
-        );
-    }
+    begin_picture(entered, mode, &arguments, settings.as_deref());
     crash_reports(settings.as_deref(), arguments.crash_test);
     let start = (mode != Mode::Offline).then(|| {
         start_point(
