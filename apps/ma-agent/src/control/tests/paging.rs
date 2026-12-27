@@ -1,7 +1,7 @@
 use super::{Bridge, Value, json};
 use std::time::Duration;
 
-fn paged() -> Bridge {
+pub(super) fn paged() -> Bridge {
     let mut bridge = Bridge::new();
     let agent = &mut bridge.client.status["agent"];
     let actor = |id: u16| {

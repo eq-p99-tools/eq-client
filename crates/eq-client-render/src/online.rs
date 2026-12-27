@@ -36,6 +36,10 @@ const SPELL_DATA_UNAVAILABLE_NOTICE: &str =
 #[derive(Resource)]
 pub(super) struct Updates(pub Mutex<Option<Receiver<WorldUpdate>>>);
 
+/// Installed only for a private session with agent control enabled.
+#[derive(Resource, Default)]
+pub(crate) struct AgentEvents(pub(crate) eq_client_script::control::events::Journal);
+
 pub(super) use eq_client_state::online::world;
 /// What the server has told the client, with the zone scene it loads
 /// ([`eq_client_state::online::OnlineState`]).
@@ -643,6 +647,7 @@ type ReceiveContext<'w, 's> = (
     Local<'s, u64>,
     Local<'s, ZoneHint>,
     Option<ResMut<'w, super::ui_replay::Tape>>,
+    Option<ResMut<'w, AgentEvents>>,
 );
 
 /// Applies the session's news to the world and shows what it changed. The
@@ -654,7 +659,7 @@ type ReceiveContext<'w, 's> = (
 )]
 pub(super) fn receive(
     mut commands: Commands,
-    (updates, front, outbox, mut damage_trace_ordinal, mut hint, mut tape): ReceiveContext<'_, '_>,
+    (updates, front, outbox, mut damage_trace_ordinal, mut hint, mut tape, mut events): ReceiveContext<'_, '_>,
     definitions: Definitions<'_>,
     mut state: ResMut<OnlineState>,
     mut panels: Panels,
@@ -783,6 +788,19 @@ pub(super) fn receive(
             let death_voice = super::sounds::Sounds::death_voice(&state.world, &update, now);
             let (mut changes, before, old_gems) =
                 apply(&mut state.world, &update, now, spells, outbox.as_deref());
+            if let Some(events) = events.as_deref_mut()
+                && !changes.ignored()
+            {
+                if matches!(
+                    changes.reset,
+                    Some(Reset::Entered | Reset::Lost { .. } | Reset::Camped)
+                ) {
+                    events.0 = eq_client_script::control::events::Journal::default();
+                }
+                events
+                    .0
+                    .record(&state.world, state.connection_revision, &update);
+            }
             if let (Some(inbox), Some(reply)) =
                 (panels.find_pc.as_deref_mut(), changes.find_geometry.take())
             {

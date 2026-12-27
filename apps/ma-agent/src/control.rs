@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     exchange::Exchange,
-    observation::{observation, paged_observation, session_state},
+    observation::{Snapshot, observation, paged_observation, session_state, snapshot},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -37,6 +37,25 @@ struct Continuation {
     delivered: bool,
 }
 
+// Consumption of an action or a group wait cannot move the event cursor.
+// Remember its original admission and control state independently.
+struct ChangeCursor {
+    cursor: u64,
+    scope: Value,
+}
+
+impl ChangeCursor {
+    fn from_view(view: &Value) -> Option<Self> {
+        Some(Self {
+            cursor: view["event_cursor"].as_u64()?,
+            scope: json!({
+                "world":view["world"], "connection_revision":view["connection_revision"],
+                "player_input_revision":view["player_input_revision"], "player_active":view["player_active"]
+            }),
+        })
+    }
+}
+
 pub(super) struct Control {
     files: Exchange,
     instance: Option<String>,
@@ -45,6 +64,7 @@ pub(super) struct Control {
     session: Option<Value>,
     seen: Option<Value>,
     continuation: Option<Continuation>,
+    stream: Option<ChangeCursor>,
     // A comparison survives dispatch. It cannot authorize another action.
     watched: Option<Value>,
     pending: Option<(Value, Option<u64>)>,
@@ -61,6 +81,7 @@ impl Control {
             session: None,
             seen: None,
             continuation: None,
+            stream: None,
             watched: None,
             pending: None,
             owned: None,
@@ -135,15 +156,18 @@ impl Control {
             "session_state" => {
                 self.session = None;
                 self.seen = None;
+                self.stream = None;
                 let view = session_state(&self.status_for(true)?)?;
                 self.session = Some(view.clone());
                 Ok(view)
             }
             "observe" => {
                 self.session = None;
+                self.stream = None;
                 self.seen = None;
                 self.watched = None;
                 let (view, page) = paged_observation(&self.status()?)?;
+                self.stream = ChangeCursor::from_view(&view);
                 // Reopening a stalled status cannot refresh its page. The
                 // revision counter is monotonic for the attached process.
                 self.continuation = page.map(|page| {
@@ -165,6 +189,9 @@ impl Control {
                 args["revision"].as_u64().ok_or("invalid_arguments")?,
                 tick.now,
             ),
+            "changes_since" => {
+                self.changes_since(args["cursor"].as_u64().ok_or("invalid_arguments")?)
+            }
             "operation" if self.pending.is_some() => self.receipt(tick),
             "operation" => self.operation(args["wait_ms"].as_u64().unwrap_or(0), tick),
             _ if self.pending.is_some() => Err("check_pending_receipt".into()),
@@ -187,11 +214,55 @@ impl Control {
         }
     }
 
+    fn checked_snapshot(&mut self, status: &Value) -> Result<Snapshot, &'static str> {
+        let Some(stream) = &self.stream else {
+            return snapshot(status, None);
+        };
+        let result = snapshot(status, Some(stream.cursor)).and_then(|current| {
+            same_control(&stream.scope, &current.view)?;
+            Ok(current)
+        });
+        if result.is_err() {
+            // Only a fresh observation may authorize another action or page.
+            // Preserve the page's original clock, run ownership and receipts.
+            self.seen = None;
+            self.watched = None;
+            self.stream = None;
+        }
+        result
+    }
+
+    fn changes_since(&mut self, cursor: u64) -> Reply {
+        let Some(stream) = &self.stream else {
+            return Err(if self.seen.is_some() {
+                "changes_unavailable"
+            } else {
+                "observe_first"
+            }
+            .into());
+        };
+        if stream.cursor != cursor {
+            return Err("cursor_changed".into());
+        }
+        let status = self.status()?;
+        let changes = self
+            .checked_snapshot(&status)?
+            .changes
+            .ok_or("resync_required")?;
+        self.stream.as_mut().ok_or("observe_first")?.cursor =
+            changes["cursor"].as_u64().ok_or("invalid_status")?;
+        Ok(changes)
+    }
+
     // The cursor names a frozen page from this attachment. Checking a
     // heartbeat must never extend its age or splice in newer actors.
     fn nearby_page(&mut self, revision: u64, now: &dyn Fn() -> Duration) -> Reply {
         let status = self.status()?;
-        let (current, more) = paged_observation(&status)?;
+        let Snapshot {
+            view: current,
+            page: more,
+            ..
+        } = self.checked_snapshot(&status)?;
         let seen = self.seen.as_ref().ok_or("observe_first")?;
         let continuation = self.continuation.as_mut().ok_or("page_unavailable")?;
         let page = &continuation.page;
@@ -274,7 +345,11 @@ impl Control {
                 Ok(doc["revision"].as_u64() > Some(previous))
             })?
             .ok_or("stale_status")?;
-        let (current, more) = paged_observation(&status)?;
+        let Snapshot {
+            view: current,
+            page: more,
+            ..
+        } = self.checked_snapshot(&status)?;
         let seen = self.seen.as_ref().ok_or("observe_first")?;
         guard(&status, &current)?;
         let action = checked_action(name, args, seen, &current)?;
@@ -329,6 +404,7 @@ impl Control {
     /// A watcher must see a heartbeat after attaching and between decisions.
     pub(super) fn next_view(&mut self, tick: &mut Tick<'_>) -> Reply {
         self.continuation = None;
+        self.stream = None;
         self.seen = None;
         let revision = self.revision;
         let status = self
@@ -341,6 +417,7 @@ impl Control {
             return Err("control_busy".into());
         }
         let view = observation(&status)?;
+        self.stream = ChangeCursor::from_view(&view);
         self.seen = Some(view.clone());
         Ok(view)
     }

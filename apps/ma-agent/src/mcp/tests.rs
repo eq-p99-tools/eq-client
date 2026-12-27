@@ -120,7 +120,8 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "attack_off",
             "cast",
             "interrupt",
-            "nearby_page"
+            "nearby_page",
+            "changes_since"
         ]
     );
     for tool in tools {
@@ -163,6 +164,10 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
         properties(18),
         &json!({"revision":{"type":"integer","minimum":1,"maximum":u64::MAX}})
     );
+    assert_eq!(
+        properties(19),
+        &json!({"cursor":{"type":"integer","minimum":0,"maximum":u64::MAX}})
+    );
 }
 
 #[test]
@@ -188,6 +193,8 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
     input.extend([
         tool("nearby_page", &json!({"revision":1})),
         tool("nearby_page", &json!({"revision":u64::MAX})),
+        tool("changes_since", &json!({"cursor":0})),
+        tool("changes_since", &json!({"cursor":u64::MAX})),
         tool("face", &json!({"heading":0})),
         tool("face", &json!({"heading":511})),
         tool("target", &json!({"spawn_id":65535, "revision":u64::MAX})),
@@ -262,6 +269,11 @@ fn invalid_arguments_never_reach_the_controller() {
         tool("nearby_page", &json!({"revision":1.5})),
         tool("nearby_page", &json!({"revision":"1"})),
         tool("nearby_page", &json!({"revision":1,"offset":12})),
+        tool("changes_since", &json!({})),
+        tool("changes_since", &json!({"cursor":-1})),
+        tool("changes_since", &json!({"cursor":0.5})),
+        tool("changes_since", &json!({"cursor":"0"})),
+        tool("changes_since", &json!({"cursor":0,"channel":"say"})),
         tool("move", &json!({"direction":"forward"})),
         tool("move", &json!({"direction":"forward","duration_ms":0})),
         tool("move", &json!({"direction":"back","duration_ms":5001})),
@@ -369,7 +381,7 @@ fn oversized_input_drains_one_line_then_resumes_at_the_next_request() {
 }
 
 #[test]
-fn full_packs_and_two_actor_pages_fit_status_and_separate_mcp_replies() {
+fn full_packs_actor_pages_perception_and_events_fit_status_and_separate_replies() {
     use eq_client_script::{
         control::files,
         language::{BAG_CELLS, PACKS},
@@ -392,9 +404,25 @@ fn full_packs_and_two_actor_pages_fit_status_and_separate_mcp_replies() {
                 "position":position,"distance":3})
         })
         .collect();
+    let entries: Vec<_> = (1..=16)
+        .map(|seq| {
+            json!({"seq":seq,"kind":"chat","channel":"say","sender":"Rin",
+            "text":"\\".repeat(100),"truncated":false})
+        })
+        .collect();
+    let buffs: Vec<_> = (0..32)
+        .map(|slot| json!({"slot":slot,"spell_id":u32::MAX}))
+        .collect();
+    let ground: Vec<_> = (1..=12)
+        .map(|id| json!({"drop_id":id,"revision":u64::MAX,"position":position,"distance":3}))
+        .collect();
     let status = json!({
         "admission_id":u64::MAX,"revision":1,"world":{"zone":"fixture","admission_id":u64::MAX},
         "agent":{"version":1,"connection_revision":0,"inventory":inventory,
+            "events":{"cursor":16,"entries":entries},
+            "perception":{"admission_id":u64::MAX,"mana":25,"endurance":null,
+                "group_hp_percent":[],"selection_revision":null,
+                "buffs":buffs,"buffs_truncated":true,"ground":ground,"ground_truncated":true},
             "player":{"position":position,"heading":0,"hp_percent":null},
             "target":null,"nearby":&actors[..12],
             "nearby_more":&actors[12..],"nearby_truncated":true}
@@ -402,16 +430,22 @@ fn full_packs_and_two_actor_pages_fit_status_and_separate_mcp_replies() {
     assert!(status.to_string().len() + files::MAX_EXPORT_BYTES < files::MAX_STATUS_BYTES);
     let (observed, page) = crate::observation::paged_observation(&status).unwrap();
     let page = page.unwrap();
+    let changes = crate::observation::snapshot(&status, Some(0))
+        .unwrap()
+        .changes
+        .unwrap();
     let responses = run(
         &[
             hello(PROTOCOL),
             ready(),
             tool("observe", &json!({})),
             tool("nearby_page", &json!({"revision":1})),
+            tool("changes_since", &json!({"cursor":0})),
         ],
         |name, _| match name {
             "observe" => Ok(observed.clone()),
             "nearby_page" => Ok(page.clone()),
+            "changes_since" => Ok(changes.clone()),
             _ => panic!("unexpected call to {name}"),
         },
     );
@@ -421,6 +455,13 @@ fn full_packs_and_two_actor_pages_fit_status_and_separate_mcp_replies() {
     assert_eq!(view["nearby_next"], 1);
     assert!(view.get("nearby_more").is_none());
     assert!(view.get("nearby_truncated").is_none());
+    assert!(view.get("events").is_none());
+    assert_eq!(view["event_cursor"], 16);
+    assert_eq!(view["perception"]["ground"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        responses[3]["result"]["structuredContent"],
+        json!({"cursor":16,"entries":entries})
+    );
     assert_eq!(
         responses[2]["result"]["structuredContent"],
         json!({"revision":1,"nearby":&actors[12..],"truncated":true})
@@ -441,7 +482,13 @@ fn every_tool_has_a_host_row_and_each_action_has_a_tool() {
         assert!(documented.contains(&tool.name), "{}", tool.name);
         let query_or_stop = matches!(
             tool.name,
-            "session_state" | "observe" | "nearby_page" | "operation" | "wait_group" | "stop"
+            "session_state"
+                | "observe"
+                | "nearby_page"
+                | "changes_since"
+                | "operation"
+                | "wait_group"
+                | "stop"
         );
         assert_eq!(
             eq_client_script::control::protocol::DIRECT_ACTIONS.contains(&tool.name),
