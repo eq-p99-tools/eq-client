@@ -1,2 +1,3 @@
 fixes:
   - "The client now reads your installed fonts while graphics start up, which can shorten the wait for the login screen."
+  - "The login logo stays centred for two seconds before sliding aside if the live scene fails to load or the server list arrives early."

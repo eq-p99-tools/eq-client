@@ -56,6 +56,8 @@ mod tests;
 const FIRST_FRAMES: u8 = 2;
 /// The opening shows the painting at full brightness for at least a second.
 const MINIMUM_COVER: Duration = Duration::from_secs(1);
+/// Give the logo time to settle before sliding aside on the still lake.
+const LAKE_HOLD: Duration = Duration::from_secs(2);
 /// A slow first picture gives way to the still lake for this visit.
 const FALLBACK_AFTER: Duration = Duration::from_secs(15);
 /// Fade the whole title together, taking at least twenty frames even under load.
@@ -344,9 +346,10 @@ impl LoginScene {
         matches!(self.phase, Phase::Dressing(..)) || (self.shown() && self.reveal.elapsed < 4.0)
     }
 
-    /// Whether the centred art has completed its minimum display time.
+    /// Count rendered frames through the longer hold, even if the scene
+    /// is still loading when the server list arrives.
     pub(crate) fn held(&self) -> bool {
-        self.displayed.is_some_and(|time| time >= MINIMUM_COVER)
+        self.displayed.is_some_and(|time| time >= LAKE_HOLD)
     }
 
     /// The first cover frame starts the timeout. Keep counting while
@@ -367,10 +370,7 @@ impl LoginScene {
                 Some(elapsed)
             };
             if self.displayed.is_none() && displayed.is_some() {
-                info!(
-                    ?elapsed,
-                    "Login painting ready, starting the centred second"
-                );
+                info!(?elapsed, "Login painting ready, starting the centred hold");
             }
             self.displayed = displayed;
         }
@@ -868,7 +868,12 @@ pub(crate) fn run(
         }
         return;
     }
-    let can_fade = covered.is_none() || live.held();
+    let can_slide = covered.is_none() || live.held();
+    // A ready live scene can still fade in after one second over the
+    // login form. A quick server list uses the longer hold above.
+    let can_fade = can_slide
+        || (front.screen(&online) == Screen::Login
+            && live.displayed.is_some_and(|time| time >= MINIMUM_COVER));
     match &mut live.phase {
         Phase::Away => live.open(&mut wanting),
         Phase::Opening(frames, _) if *frames < FIRST_FRAMES => *frames += 1,
@@ -876,7 +881,7 @@ pub(crate) fn run(
             let hunter = hunter.take().map(|hunter| *hunter);
             start(live, &wanting.settings, &scene, hunter);
         }
-        Phase::FallingBack if can_fade => {
+        Phase::FallingBack if can_slide => {
             live.strike(Phase::Lake);
         }
         Phase::FallingBack | Phase::Lake | Phase::Picture => (),
