@@ -12,6 +12,7 @@ mod lines;
 mod scribe;
 pub(crate) mod search;
 mod seat;
+pub(crate) fn meditation() {}
 pub(crate) mod sets;
 pub(crate) mod skinned;
 pub(super) use lines::say as say_book_lines;

@@ -4797,3 +4797,313 @@ fn wide_leader_names_keep_the_default_gauge_space_and_avoid_velious_key_labels()
         }
     }
 }
+
+mod meditation {
+    use super::{
+        task_offer_tests::{drawn_fixture, hear},
+        *,
+    };
+    use crate::{
+        clicks::testing::{click, press, release},
+        online::{OnlineState, testing},
+        spellbook,
+        windows::Shown,
+    };
+    use eq_client_core::{
+        ClientCommand, PostureState, WorldEvent, server_rules::Server, stamp::Stamped,
+    };
+    use std::sync::mpsc::Receiver;
+
+    const DRAW: &str = r#"<XML>
+    <Ui2DAnimation item="Idle"><Frames><Texture>book.tga</Texture><Location><X>0</X><Y>0</Y></Location><Size><CX>62</CX><CY>26</CY></Size></Frames></Ui2DAnimation>
+    <Ui2DAnimation item="Down"><Frames><Texture>book.tga</Texture><Location><X>62</X><Y>0</Y></Location><Size><CX>62</CX><CY>26</CY></Size></Frames></Ui2DAnimation>
+    </XML>"#;
+
+    fn setup(server: Server, size: Option<(u16, u16)>) -> (App, Receiver<ClientCommand>) {
+        let piece = size.map_or("", |_| "<Pieces>M</Pieces>");
+        let (w, h) = size.unwrap_or_default();
+        let xml = format!(
+            r#"<XML>
+        <Button item="M"><ScreenID>MeditateButton</ScreenID><Style_Checkbox>true</Style_Checkbox>
+        <ButtonDrawTemplate><Normal>Idle</Normal><Pressed>Down</Pressed></ButtonDrawTemplate>
+        <Location><X>191</X><Y>321</Y></Location><Size><CX>{w}</CX><CY>{h}</CY></Size></Button>
+        <Screen item="SpellBookWnd"><Size><CX>444</CX><CY>380</CY></Size>{piece}</Screen>
+        </XML>"#
+        );
+        let (mut app, sent) = drawn_fixture("SpellBookWnd", &xml, DRAW, true);
+        crate::sheets::testing::sheet(&mut app, "book.tga", image::RgbaImage::new(124, 26));
+        testing::admit_on(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            server,
+            9,
+            testing::player(7),
+        );
+        app.add_systems(Startup, |mut commands: Commands| {
+            spellbook::spawn(&mut commands)
+        })
+        .add_systems(Update, spellbook::seat.in_set(crate::Stage::Input))
+        .add_systems(
+            Update,
+            spellbook::meditation
+                .after(buttons)
+                .in_set(crate::Stage::Present),
+        );
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::Spellbook);
+        hear(&mut app, posture(PostureState::Sitting));
+        assert!(app.world().resource::<Skinned>().has(WindowId::Spellbook));
+        (app, sent)
+    }
+
+    fn posture(posture: PostureState) -> WorldEvent {
+        WorldEvent::Posture {
+            spawn_id: 7,
+            posture,
+        }
+    }
+
+    fn visible(app: &mut App) -> Vec<Entity> {
+        let world = app.world_mut();
+        world
+            .query::<(Entity, &SkinId, &Node)>()
+            .iter(world)
+            .filter(|(_, id, node)| {
+                id.window == WindowId::Spellbook
+                    && id.id == "MeditateButton"
+                    && node.display != Display::None
+            })
+            .map(|(e, _, _)| e)
+            .collect()
+    }
+
+    fn expect(sent: &Receiver<ClientCommand>, enabled: bool) -> u64 {
+        let ClientCommand::Spellbook(Stamped {
+            stamp,
+            command:
+                SpellbookCommand::Meditate {
+                    request_id,
+                    enabled: got,
+                },
+        }) = sent.try_recv().unwrap()
+        else {
+            panic!("expected only a Meditate command")
+        };
+        assert_eq!(stamp.session_id, 9);
+        assert_eq!(got, enabled);
+        assert!(sent.try_recv().is_err());
+        request_id
+    }
+
+    #[test]
+    fn meditate_uses_authored_art_or_the_footer_on_release_and_resets_on_close() {
+        for size in [Some((62, 26)), Some((1, 1)), None] {
+            let (mut app, sent) = setup(Server::Project1999, size);
+            let [toggle]: [_; 1] = visible(&mut app).try_into().unwrap();
+            let authored = size == Some((62, 26));
+            assert_eq!(app.world().get::<SkinButton>(toggle).is_some(), authored);
+            let picture = |app: &App| {
+                app.world()
+                    .get::<ImageNode>(toggle)
+                    .and_then(|image| image.rect)
+            };
+            let color = |app: &App| app.world().get::<BackgroundColor>(toggle).map(|bg| bg.0);
+            let (up, down) = (Rect::new(0., 0., 62., 26.), Rect::new(62., 0., 124., 26.));
+            let idle = color(&app);
+            if authored {
+                assert_eq!(picture(&app), Some(up));
+            }
+            press(&mut app, Some(toggle));
+            assert!(sent.try_recv().is_err());
+            release(&mut app, Some(toggle));
+            let id = expect(&sent, true);
+            hear(
+                &mut app,
+                WorldEvent::SpellbookAnswer(Admitted {
+                    session_id: 9,
+                    event: eq_client_core::SpellbookAnswer::MeditationReported {
+                        request_id: Some(id),
+                        enabled: true,
+                    },
+                }),
+            );
+            hear(
+                &mut app,
+                WorldEvent::BookAction(eq_client_core::BookActionStatus::Preparing),
+            );
+            hear(
+                &mut app,
+                WorldEvent::SpellBook(eq_client_core::SpellBook::default()),
+            );
+            if authored {
+                assert_eq!(picture(&app), Some(down));
+            } else {
+                assert_ne!(color(&app), idle);
+            }
+            assert!(sent.try_recv().is_err());
+            click(&mut app, toggle);
+            expect(&sent, false);
+            click(&mut app, toggle);
+            expect(&sent, true);
+            app.world_mut()
+                .resource_mut::<Shown>()
+                .close(WindowId::Spellbook);
+            app.update();
+            expect(&sent, false);
+            app.world_mut()
+                .resource_mut::<Shown>()
+                .open(WindowId::Spellbook);
+            app.update();
+            app.update();
+            if authored {
+                assert_eq!(picture(&app), Some(up));
+            } else {
+                assert_eq!(color(&app), idle);
+            }
+            assert!(sent.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn meditate_needs_the_server_rule_even_with_every_capability() {
+        for size in [Some((62, 26)), None] {
+            let (mut app, sent) = setup(Server::EqEmu, size);
+            assert!(visible(&mut app).is_empty());
+            assert!(sent.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn meditate_stops_when_reading_standing_and_requires_a_seat_to_restart() {
+        use crate::{chat::ChatState, options::OptionsState};
+        use eq_client_core::{chat::ChatTab, qol::Fix};
+        let (mut app, sent) = setup(Server::Project1999, None);
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .qol
+            .set(Fix::ReadWhileStanding, true);
+        let toggle = visible(&mut app)[0];
+        click(&mut app, toggle);
+        expect(&sent, true);
+        hear(&mut app, posture(PostureState::Standing));
+        assert!(app.world().resource::<Shown>().is_open(WindowId::Spellbook));
+        expect(&sent, false);
+        click(&mut app, toggle);
+        let chat = app.world().resource::<ChatState>();
+        assert_eq!(
+            chat.history
+                .lines(ChatTab::All)
+                .iter()
+                .filter(|(_, line)| line.message.text == "You must be sitting to meditate.")
+                .count(),
+            1
+        );
+        hear(&mut app, posture(PostureState::Sitting));
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn meditate_forgets_death_and_new_admission_and_releases_during_camp() {
+        for died in [true, false] {
+            let (mut app, sent) = setup(Server::Project1999, None);
+            let toggle = visible(&mut app)[0];
+            click(&mut app, toggle);
+            expect(&sent, true);
+            if died {
+                hear(
+                    &mut app,
+                    WorldEvent::Death(eq_client_core::Death {
+                        spawn_id: 7,
+                        killer_id: 0,
+                        corpse_id: 0,
+                        bind_zone_id: 0,
+                        killing_blow: None,
+                        corpse_name: None,
+                    }),
+                );
+                assert!(visible(&mut app).is_empty());
+            }
+            testing::admit_on(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                Server::Project1999,
+                10,
+                testing::player(7),
+            );
+            hear(&mut app, posture(PostureState::Sitting));
+            assert!(!app.world().resource::<Shown>().is_open(WindowId::Spellbook));
+            app.world_mut()
+                .resource_mut::<Shown>()
+                .open(WindowId::Spellbook);
+            app.update();
+            assert!(sent.try_recv().is_err());
+            click(&mut app, toggle);
+            hear(
+                &mut app,
+                WorldEvent::Camp(eq_client_core::CampStatus::Preparing),
+            );
+            for enabled in [true, false] {
+                let ClientCommand::Spellbook(Stamped {
+                    stamp,
+                    command: SpellbookCommand::Meditate { enabled: got, .. },
+                }) = sent.try_recv().unwrap()
+                else {
+                    panic!("expected Meditate")
+                };
+                assert_eq!(stamp.session_id, 10);
+                assert_eq!(got, enabled);
+            }
+            assert!(sent.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn meditate_ignores_replaced_and_stale_refusals_and_releases_on_the_current_one() {
+        let (mut app, sent) = setup(Server::Project1999, None);
+        let toggle = visible(&mut app)[0];
+        click(&mut app, toggle);
+        let first = expect(&sent, true);
+        click(&mut app, toggle);
+        expect(&sent, false);
+        click(&mut app, toggle);
+        let next = expect(&sent, true);
+        assert_ne!(first, next);
+        let refused = |session_id, request_id| {
+            WorldEvent::SpellbookAnswer(Admitted {
+                session_id,
+                event: eq_client_core::SpellbookAnswer::MeditationRefused {
+                    request_id,
+                    enabled: true,
+                    reason: "Held".into(),
+                },
+            })
+        };
+        let color = |app: &App| app.world().get::<BackgroundColor>(toggle).unwrap().0;
+        app.update();
+        let down = color(&app);
+        hear(&mut app, refused(9, first));
+        hear(&mut app, refused(8, next));
+        assert_eq!(color(&app), down);
+        hear(&mut app, refused(9, next));
+        assert_ne!(color(&app), down);
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn meditate_retries_only_unsent_closes_while_the_admission_survives() {
+        let (mut app, _) = setup(Server::Project1999, None);
+        let (queue, sent) = std::sync::mpsc::sync_channel(1);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        let toggle = visible(&mut app)[0];
+        click(&mut app, toggle);
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .close(WindowId::Spellbook);
+        app.update();
+        app.update();
+        expect(&sent, true);
+        app.update();
+        app.update();
+        expect(&sent, false);
+    }
+}

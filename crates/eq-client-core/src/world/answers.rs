@@ -977,6 +977,8 @@ impl ClientWorld {
             return;
         };
         let (id, result) = match event {
+            SpellbookAnswer::MeditationReported { .. }
+            | SpellbookAnswer::MeditationRefused { .. } => return,
             SpellbookAnswer::OptionsApplied {
                 request_id,
                 options,
