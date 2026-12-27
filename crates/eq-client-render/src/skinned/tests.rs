@@ -5131,6 +5131,90 @@ mod meditation {
         assert!(sent.try_recv().is_err());
     }
 
+    fn transfer() -> WorldEvent {
+        WorldEvent::ZoneTransfer(eq_client_core::ZoneOffer {
+            zone_id: 2,
+            instance_id: 0,
+            position: eq_client_core::WorldPosition::default(),
+            reason: 0,
+            to_bind: false,
+            solicited: true,
+        })
+    }
+
+    fn rejected(session_id: u64) -> WorldEvent {
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id,
+            event: eq_client_core::ZoningAnswer::TransferRejected {
+                reason: eq_client_core::ZoneRejection::Cancelled,
+            },
+        })
+    }
+
+    #[test]
+    fn meditate_stops_once_after_a_rejected_transfer_and_paints_before_an_answer() {
+        let (mut app, sent) = setup(Server::Project1999, Some((62, 26)));
+        let toggle = visible(&mut app)[0];
+        click(&mut app, toggle);
+        let id = expect(&sent, true);
+        let pressed = |app: &App| {
+            assert_eq!(
+                app.world().get::<ImageNode>(toggle).unwrap().rect,
+                Some(Rect::new(62., 0., 124., 26.))
+            );
+        };
+        pressed(&app);
+        hear(
+            &mut app,
+            WorldEvent::SpellbookAnswer(Admitted {
+                session_id: 9,
+                event: eq_client_core::SpellbookAnswer::MeditationReported {
+                    request_id: Some(id),
+                    enabled: true,
+                },
+            }),
+        );
+        hear(&mut app, transfer());
+        assert!(!app.world().resource::<Shown>().is_open(WindowId::Spellbook));
+        hear(&mut app, rejected(8));
+        assert!(sent.try_recv().is_err());
+        hear(&mut app, rejected(9));
+        let stop = expect(&sent, false);
+        assert!(stop > id);
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::Spellbook);
+        app.update();
+        click(&mut app, toggle);
+        assert!(expect(&sent, true) > stop);
+        pressed(&app);
+    }
+
+    #[test]
+    fn meditate_never_stops_an_idle_book_or_carries_a_stop_into_a_new_zone() {
+        for started in [false, true] {
+            let (mut app, sent) = setup(Server::Project1999, None);
+            if started {
+                let toggle = visible(&mut app)[0];
+                click(&mut app, toggle);
+                expect(&sent, true);
+            }
+            hear(&mut app, transfer());
+            assert!(sent.try_recv().is_err());
+            if started {
+                testing::admit_on(
+                    &mut app.world_mut().resource_mut::<OnlineState>(),
+                    Server::Project1999,
+                    10,
+                    testing::player(7),
+                );
+                hear(&mut app, posture(PostureState::Sitting));
+            }
+            hear(&mut app, rejected(9));
+            assert!(sent.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn meditate_retries_only_unsent_closes_while_the_admission_survives() {
         let (mut app, _) = setup(Server::Project1999, None);
