@@ -375,11 +375,7 @@ fn names_take_the_installed_clients_colours() {
     );
 }
 
-#[test]
-fn a_name_behind_zone_geometry_hides_with_its_body() {
-    let mut app = app();
-    // A camera looking down -Z from behind everyone, onto an 800 by 600
-    // window.
+fn perspective_camera() -> Camera {
     let mut camera = Camera::default();
     camera.computed.clip_from_view =
         bevy::math::proj::perspective_infinite_reverse(std::f32::consts::FRAC_PI_4, 4.0 / 3.0, 0.1);
@@ -387,8 +383,41 @@ fn a_name_behind_zone_geometry_hides_with_its_body() {
         physical_size: UVec2::new(800, 600),
         scale_factor: 1.0,
     });
+    camera
+}
+
+#[test]
+fn only_projected_names_test_line_of_sight_even_at_the_edge() {
+    let mut camera = perspective_camera();
+    let view = GlobalTransform::IDENTITY;
+    let mut rays = 0;
+    let mut place = |camera: &Camera, head, wall| {
+        name_position(camera, &view, head, 1.0, || {
+            rays += 1;
+            wall
+        })
+    };
+    // Behind the camera, inside the near plane, or in a hidden viewport.
+    assert_eq!(place(&camera, Vec3::Z, false), None);
+    assert_eq!(place(&camera, -Vec3::Z * 0.05, false), None);
+    camera.is_active = false;
+    assert_eq!(place(&camera, -Vec3::Z, false), None);
+    camera.is_active = true;
+    // The centre is just beyond the right edge, but part of the name can show.
+    let edge = Vec3::new(11.05, 0.0, -20.0);
+    let open = place(&camera, edge, false).unwrap();
+    assert!((800.0..801.0).contains(&open.x));
+    assert_eq!(place(&camera, edge, true), None);
+    assert_eq!(rays, 2);
+}
+
+#[test]
+fn a_name_behind_zone_geometry_hides_with_its_body() {
+    let mut app = app();
+    // A camera looking down -Z from behind everyone, onto an 800 by 600
+    // window.
     app.world_mut().spawn((
-        camera,
+        perspective_camera(),
         Transform::from_xyz(0.0, 3.6, 20.0).looking_at(Vec3::new(0.0, 3.6, 0.0), Vec3::Y),
         crate::OrbitCamera {
             focus: Vec3::ZERO,
@@ -431,6 +460,19 @@ fn a_name_behind_zone_geometry_hides_with_its_body() {
     };
     app.update();
     check(&mut app, false);
+    // Moving behind the camera hides the name even with no wall in the way.
+    app.world_mut()
+        .get_mut::<Transform>(gnoll)
+        .unwrap()
+        .translation
+        .z = 30.0;
+    app.update();
+    check(&mut app, false);
+    app.world_mut()
+        .get_mut::<Transform>(gnoll)
+        .unwrap()
+        .translation
+        .z = -10.0;
     // Without the zone's geometry, nothing stands in the way.
     app.insert_resource(crate::Collision(None));
     app.update();

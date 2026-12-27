@@ -80,6 +80,23 @@ fn visible_head(
         .then(|| transform.transform_point(Vec3::Y * *top) + Vec3::Y * ABOVE_HEAD)
 }
 
+/// Where a name belongs on the world overlay, if nothing hides it.
+fn name_position(
+    camera: &Camera,
+    view: &GlobalTransform,
+    above: Vec3,
+    factor: f32,
+    blocked: impl FnOnce() -> bool,
+) -> Option<Vec2> {
+    if blocked() {
+        return None;
+    }
+    let at = camera.world_to_viewport(view, above).ok()?;
+    let size = camera.logical_viewport_size()?;
+    let local = crate::viewport::local(camera, at, factor)?;
+    Some(Vec2::new(local.x, size.y / factor - local.y))
+}
+
 /// Draws a name over the player's head and every drawn spawn's, and takes
 /// away those of spawns gone or hidden by the options.
 #[allow(clippy::too_many_arguments)] // Bevy system parameters.
@@ -169,16 +186,12 @@ pub(crate) fn update(
         let place = camera.and_then(|(camera, view, projection)| {
             let above = visible_head(roots.get(root).ok()?)?;
             if projection.is_some_and(|projection| crate::camera::past_far(projection, view, above))
-                || behind_geometry(geometry, view.translation, above)
             {
                 return None;
             }
-            let at = camera
-                .world_to_viewport(&GlobalTransform::from(*view), above)
-                .ok()?;
-            let size = camera.logical_viewport_size()?;
-            let local = crate::viewport::local(camera, at, factor)?;
-            Some(Vec2::new(local.x, size.y / factor - local.y))
+            name_position(camera, &GlobalTransform::from(*view), above, factor, || {
+                behind_geometry(geometry, view.translation, above)
+            })
         });
         let Some(&tag) = drawn.0.get(&root) else {
             drawn
