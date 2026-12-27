@@ -1,33 +1,7 @@
 use super::*;
-use crate::online::{OnlineState, testing};
+use crate::online::{OnlineState, admitted, admitted_on, testing};
 use eq_client_core::WorldEvent;
 use eq_client_core::stamp::{Stamp, Stamped};
-
-fn admitted(capabilities: Vec<Capability>) -> OnlineState {
-    admitted_on(eq_client_core::server_rules::Server::EqEmu, capabilities)
-}
-
-fn admitted_on(
-    server: eq_client_core::server_rules::Server,
-    capabilities: Vec<Capability>,
-) -> OnlineState {
-    let mut online = OnlineState::new(true);
-    testing::news(
-        &mut online,
-        [WorldEvent::Entered {
-            capabilities,
-            choices: Vec::new(),
-            session_id: 5,
-            zone: "qeytoqrg".into(),
-            player: Box::new(testing::player(7)),
-            far_clip: None,
-            server,
-            zone_id: 0,
-        }],
-    );
-    testing::connect(&mut online, true);
-    online
-}
 
 #[test]
 fn each_command_goes_as_the_program_sends_it() {

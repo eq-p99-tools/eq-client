@@ -235,6 +235,7 @@ requests an observation.
 | `recent_runs` | At most 16 terminal run snapshots, oldest first |
 | `admission_id` | Current connected online admission outside a zone transfer, or null |
 | `world` | The same admission plus its server-reported zone short name, or null; copy both into `expected_world` |
+| `camp_completion` | Last completed camp, including its departing admission and evidence, or null |
 | `control_health` | State of the local file exchange. See [Control health](#control-health) |
 | `runbook` | Current test checklist or null. See [Runbook checklist](#runbook-checklist) |
 | `runbook_export`, `runbook_ui_export` | Latest harness and window export attempts, respectively, or null. See [Export a checklist](#export-a-checklist) |
@@ -270,6 +271,15 @@ After the process exits, stop polling. Check the exit code and require a closed
 status for the same instance. Treat a missing or stale final status as an
 unconfirmed shutdown. Check the requested run's result separately. A closed
 client does not guarantee a clean logout, script completion or server acceptance.
+
+The final status retains the last observed camp until another camp or
+admission replaces it. Compare `camp_completion.admission_id` with the
+admission before the request. An unknown or different admission cannot
+confirm that request. Check the destination (`character_select` or `desktop`)
+and evidence. Only `logout_reply` records a reply. A
+`local_deadline_without_reply` or `server_closed_without_reply` ends the
+local wait without one. These are world observations, independent of the
+script receipt and run ID.
 
 ## Control health
 

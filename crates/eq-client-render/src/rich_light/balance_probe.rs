@@ -1,48 +1,13 @@
 //! Opt-in comparison of real LDR/HDR material pixels, without a game or window.
 use super::*;
+use crate::pixel_probe::{Captured, finish_plugins, pixel};
 use crate::{camera::OrbitCamera, online::OnlineState, options::OptionsState};
-use bevy::{
-    app::PluginsState,
-    render::{
-        RenderPlugin,
-        render_resource::{TextureFormat, TextureUsages},
-        view::{
-            ColorGrading,
-            screenshot::{Screenshot, ScreenshotCaptured},
-        },
-    },
+use bevy::render::{
+    RenderPlugin,
+    render_resource::{TextureFormat, TextureUsages},
+    view::ColorGrading,
 };
 use bevy::{camera::Hdr, core_pipeline::tonemapping::Tonemapping, post_process::bloom::Bloom};
-use std::time::{Duration, Instant};
-
-#[derive(Default, Resource)]
-struct Captured(Option<[u8; 4]>);
-
-fn pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
-    for _ in 0..12 {
-        app.update();
-    }
-    app.world_mut()
-        .spawn(Screenshot::image(image.clone()))
-        .observe(
-            |event: On<ScreenshotCaptured>, mut pixels: ResMut<Captured>| {
-                let width: usize = event.image.width().try_into().unwrap();
-                let height: usize = event.image.height().try_into().unwrap();
-                let middle = (width * (height / 2) + width / 2) * 4;
-                let bytes = event.image.data.as_ref().expect("pixel data");
-                pixels.0 = Some(bytes[middle..middle + 4].try_into().unwrap());
-            },
-        );
-    let deadline = Instant::now() + Duration::from_secs(12);
-    loop {
-        app.update();
-        if let Some(value) = app.world_mut().resource_mut::<Captured>().0.take() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "GPU screenshot did not arrive");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
 
 fn grade(minute: u16) -> ColorGrading {
     let sky = eq_client_core::clock::ZoneSky {
@@ -103,13 +68,7 @@ fn offscreen_materials_match_ldr_grading_at_noon_dusk_and_night() {
     .insert_resource(ClearColor(Color::BLACK));
     register(&mut app);
     crate::display_options::install(&mut app);
-    let deadline = Instant::now() + Duration::from_secs(12);
-    while app.plugins_state() == PluginsState::Adding {
-        assert!(Instant::now() < deadline, "GPU plugin did not initialize");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    app.finish();
-    app.cleanup();
+    finish_plugins(&mut app);
     let mut target = Image::new_target_texture(128, 64, TextureFormat::Rgba8UnormSrgb, None);
     target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let image = app.world_mut().resource_mut::<Assets<Image>>().add(target);

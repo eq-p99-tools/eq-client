@@ -527,27 +527,7 @@ impl CollisionWorld {
     /// geometry, as if they stood open.
     #[must_use]
     pub fn without_doors(&self, doors: &[u8]) -> Self {
-        Self {
-            terrain: self.terrain.clone(),
-            obstacles: self
-                .obstacles
-                .iter()
-                .filter(|(door, ..)| door.is_none_or(|door| !doors.contains(&door)))
-                .cloned()
-                .collect(),
-            bridges: self.bridges.clone(),
-            ladders: self.ladders.clone(),
-            spawn_obstacles: self.spawn_obstacles.clone(),
-            liquids: self.liquids.clone(),
-            own_liquids: self.own_liquids.clone(),
-            body_regions: self.body_regions.clone(),
-            liquid_support: self.liquid_support,
-            swim_origin: self.swim_origin,
-            body: self.body,
-            titanium_walking_origin: self.titanium_walking_origin,
-            observation: self.observation.clone(),
-            route_exit: self.route_exit.clone(),
-        }
+        self.filter_obstacles(|(door, ..)| door.is_none_or(|door| !doors.contains(&door)))
     }
 
     /// The same world keeping only the obstacles that come within `reach` of
@@ -556,18 +536,22 @@ impl CollisionWorld {
     /// whole world.
     #[must_use]
     pub fn near(&self, center: Vec3, reach: f32) -> Self {
+        self.filter_obstacles(|(_, mesh, _)| {
+            let bounds = mesh.mesh.local_aabb();
+            center.x >= bounds.mins.x - reach
+                && center.x <= bounds.maxs.x + reach
+                && center.z >= bounds.mins.z - reach
+                && center.z <= bounds.maxs.z + reach
+        })
+    }
+
+    fn filter_obstacles(&self, keep: impl Fn(&Obstruction) -> bool) -> Self {
         Self {
             terrain: self.terrain.clone(),
             obstacles: self
                 .obstacles
                 .iter()
-                .filter(|(_, mesh, _)| {
-                    let bounds = mesh.mesh.local_aabb();
-                    center.x >= bounds.mins.x - reach
-                        && center.x <= bounds.maxs.x + reach
-                        && center.z >= bounds.mins.z - reach
-                        && center.z <= bounds.maxs.z + reach
-                })
+                .filter(|&obstacle| keep(obstacle))
                 .cloned()
                 .collect(),
             bridges: self.bridges.clone(),
@@ -1628,6 +1612,20 @@ pub fn displacement(direction: Vec3, speed: f32, seconds: f32) -> Vec3 {
 
 #[cfg(test)]
 mod characterization_tests;
+
+#[cfg(test)]
+fn plane(y: f32, up: bool) -> Vec<[[f32; 3]; 3]> {
+    let mut faces = vec![
+        [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
+        [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
+    ];
+    if !up {
+        for face in &mut faces {
+            face.swap(1, 2);
+        }
+    }
+    faces
+}
 
 #[cfg(test)]
 mod floor_support_tests;

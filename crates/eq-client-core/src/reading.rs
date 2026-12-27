@@ -65,14 +65,10 @@ pub fn pages(text: &str, columns: usize, lines: usize) -> Vec<String> {
         }
         wrapped.push(line);
     }
-    let mut pages: Vec<String> = wrapped
+    wrapped
         .chunks(lines)
         .map(|page| page.join("\n").trim_end().to_owned())
-        .collect();
-    if pages.is_empty() {
-        pages.push(String::new());
-    }
-    pages
+        .collect()
 }
 
 #[cfg(test)]

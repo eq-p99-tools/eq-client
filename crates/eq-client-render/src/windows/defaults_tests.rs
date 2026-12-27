@@ -1,10 +1,66 @@
 //! First-run defaults through actual skin loading and retained layout restoration.
 use super::*;
 use bevy::ecs::system::RunSystemOnce;
+use bevy::{
+    app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
+    camera::{ComputedCameraValues, RenderTargetInfo},
+    ui::{ui_layout_system, ui_surface::UiSurface, update::propagate_ui_target_cameras},
+};
 
 mod actions;
 mod scaled;
 mod songs;
+
+fn install_layout(app: &mut App) {
+    app.add_plugins(TaskPoolPlugin::default())
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+            PostUpdate,
+        ))
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
+            PostUpdate,
+        ))
+        .init_resource::<UiSurface>()
+        .init_resource::<bevy::text::RemSize>()
+        .init_resource::<bevy::text::TextPipeline>()
+        .init_resource::<bevy::text::FontCx>()
+        .init_resource::<bevy::text::ScaleCx>()
+        .add_systems(
+            PostUpdate,
+            (
+                propagate_ui_target_cameras,
+                ui_layout_system.in_set(bevy::ui::UiSystems::Layout),
+            )
+                .chain(),
+        )
+        .configure_sets(
+            PostUpdate,
+            PropagateSet::<ComputedUiTargetCamera>::default()
+                .after(propagate_ui_target_cameras)
+                .before(ui_layout_system),
+        )
+        .configure_sets(
+            PostUpdate,
+            PropagateSet::<ComputedUiRenderTargetInfo>::default()
+                .after(propagate_ui_target_cameras)
+                .before(ui_layout_system),
+        );
+}
+
+fn spawn_camera(app: &mut App, screen: UVec2, desktop: f32) {
+    app.world_mut().spawn((
+        Camera2d,
+        Camera {
+            computed: ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: screen,
+                    scale_factor: desktop,
+                }),
+                ..default()
+            },
+            ..default()
+        },
+    ));
+}
 
 #[test]
 fn first_run_defaults_precede_skin_and_arrangement_but_saved_layouts_win() {

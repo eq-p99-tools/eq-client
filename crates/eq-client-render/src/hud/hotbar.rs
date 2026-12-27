@@ -925,7 +925,7 @@ pub(crate) fn item_actions(
     if bound_item(online.world().inventory(), (slot, id), &options.options.qol).is_none() {
         chat.refuse("Bound item unavailable; rebind after moving it");
     } else {
-        let moved = inventory.activate_shortcut(
+        let moved = inventory.use_slot(
             slot,
             (&online, &spells, &options.options.qol),
             &sender,

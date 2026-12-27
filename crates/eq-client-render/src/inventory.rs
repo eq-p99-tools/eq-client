@@ -161,23 +161,6 @@ impl InventoryState {
             || self.ground_drop.selecting()
     }
 
-    /// Uses the same item controller for action-bar and inventory activation,
-    /// and gives the same target for [`crate::target::after_cast`].
-    #[must_use]
-    pub(crate) fn activate_shortcut(
-        &mut self,
-        slot: InventorySlot,
-        online: (
-            &super::online::OnlineState,
-            &crate::spellbook::SpellNames,
-            &eq_client_core::qol::Settings,
-        ),
-        sender: &crate::outbox::Outbox,
-        target: Option<u16>,
-        before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
-    ) -> Option<eq_client_core::world::TargetMove> {
-        self.use_slot(slot, online, sender, target, before)
-    }
     /// Ends the split, and the bank's tab with the bank, as the bank opens or
     /// closes.
     fn follow_bank(&mut self, world: &ClientWorld) {

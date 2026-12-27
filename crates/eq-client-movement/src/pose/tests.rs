@@ -1,80 +1,10 @@
 use super::*;
-use crate::{
-    Controls, DisplayControls, SampleControls, fall_step_observed, fall_step_with_water, physics,
-};
+use crate::fixtures::{floor, running_jump};
+use crate::{Controls, DisplayControls, SampleControls, fall_step_observed, physics};
 use eq_client_assets::ui::InstalledClient;
-use eq_client_core::movement::{AirborneController, CollisionWorld};
+use eq_client_core::movement::AirborneController;
 use glam::{Vec2, Vec3};
 use std::time::Instant;
-
-fn floor() -> CollisionWorld {
-    CollisionWorld::new([
-        // Wound to face up, so the floor stays support once downward
-        // faces stop counting as floor (6.651).
-        [
-            [-100.0, 0.0, -100.0],
-            [100.0, 0.0, 100.0],
-            [100.0, 0.0, -100.0],
-        ],
-        [
-            [-100.0, 0.0, -100.0],
-            [-100.0, 0.0, 100.0],
-            [100.0, 0.0, 100.0],
-        ],
-    ])
-    .unwrap()
-}
-
-/// A jump taken while running, in samples `span` long: each sample's path,
-/// endpoint and span, and the highest the feet came. The physics' step
-/// clock stands `off_step` seconds into a step when the jump starts, as it
-/// runs on the ground too.
-fn running_jump(span: f32, off_step: f32) -> (Vec<(Path, Vec3, f32)>, f32) {
-    let world = floor();
-    let physics = physics(InstalledClient::Titanium, None);
-    let mut controller = AirborneController::default();
-    if off_step > 0.0 {
-        // Only the clock is wanted: the jump starts where the model stands.
-        let _ = fall_step_with_water(
-            &mut controller,
-            &world,
-            physics,
-            None,
-            Vec3::ZERO,
-            Vec3::ZERO,
-            off_step,
-            6.0,
-            false,
-            false,
-        );
-    }
-    let mut feet = Vec3::ZERO;
-    let mut peak = 0.0_f32;
-    let mut samples = Vec::new();
-    for sample in 0..10 {
-        let mut path = Path::default();
-        let next = fall_step_observed(
-            &mut controller,
-            &world,
-            physics,
-            None,
-            feet,
-            Vec3::X * 30.0 * span,
-            span,
-            6.0,
-            sample == 0,
-            false,
-            Some(&mut path),
-        );
-        peak = path.positions.iter().map(|(_, p)| p.y).fold(peak, f32::max);
-        path.origins(0.0, feet, next, span);
-        let _ = controller.take_jump();
-        let _ = controller.take_landing();
-        samples.push((path, next, span));
-        feet = next;
-    }
-    (samples, peak)
-}
 
 #[test]
 fn a_running_jump_fed_sample_by_sample_is_drawn_without_flat_frames() {
@@ -84,7 +14,7 @@ fn a_running_jump_fed_sample_by_sample_is_drawn_without_flat_frames() {
     // endpoint. One a little longer is still playing, and the next waits
     // its turn.
     for (span, restarts) in [(0.1166_f32, true), (0.1168, false)] {
-        let (samples, physical_peak) = running_jump(span, 0.024);
+        let (samples, physical_peak) = running_jump(InstalledClient::Titanium, span, 0.024);
         let end = samples.last().unwrap().1;
         let mut samples = samples.into_iter();
         let mut controls = Controls::default();
@@ -148,7 +78,7 @@ fn a_running_jump_fed_sample_by_sample_is_drawn_without_flat_frames() {
 
 #[test]
 fn clearing_the_poses_drops_the_step_heights_still_being_drawn() {
-    let (mut samples, _) = running_jump(7.0 / 60.0, 0.024);
+    let (mut samples, _) = running_jump(InstalledClient::Titanium, 7.0 / 60.0, 0.024);
     let (path, to, span) = samples.remove(0);
     let mut controls = Controls::default();
     let mut shown = crate::Drawn::IDENTITY;

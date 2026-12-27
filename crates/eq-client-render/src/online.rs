@@ -1322,4 +1322,32 @@ fn echoed(
 pub(crate) use eq_client_state::online::testing;
 
 #[cfg(test)]
+pub(crate) fn admitted(capabilities: Vec<eq_client_core::Capability>) -> OnlineState {
+    admitted_on(eq_client_core::server_rules::Server::EqEmu, capabilities)
+}
+
+#[cfg(test)]
+pub(crate) fn admitted_on(
+    server: eq_client_core::server_rules::Server,
+    capabilities: Vec<eq_client_core::Capability>,
+) -> OnlineState {
+    let mut online = OnlineState::new(true);
+    testing::news(
+        &mut online,
+        [WorldEvent::Entered {
+            capabilities,
+            choices: Vec::new(),
+            session_id: 5,
+            zone: "qeytoqrg".into(),
+            player: Box::new(testing::player(7)),
+            far_clip: None,
+            server,
+            zone_id: 0,
+        }],
+    );
+    testing::connect(&mut online, true);
+    online
+}
+
+#[cfg(test)]
 mod tests;

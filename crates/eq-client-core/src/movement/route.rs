@@ -820,7 +820,7 @@ impl Route {
     /// searches again as for a [refused](Self::refused) door.
     pub fn refused_lift(&mut self, id: u8, feet: Vec3, goal: Vec3) {
         Arc::make_mut(&mut self.lifts).refuse(id);
-        if self.spend_replan(self.left(feet, goal)) {
+        if self.spend_replan(self.distance_left(feet, goal)) {
             self.replan(feet, goal);
         } else {
             self.replan = Replan::Stalled;
@@ -1051,13 +1051,6 @@ impl Route {
         self.reached
     }
 
-    /// Flat distance still to cover from `feet`: the measure a stall is
-    /// judged by.
-    #[must_use]
-    pub fn distance_left(&self, feet: Vec3, goal: Vec3) -> f32 {
-        self.left(feet, goal)
-    }
-
     /// Advances the search by up to `budget` positions, then says where to head
     /// from `feet`. `goal` is the target's current position; the route ends as
     /// soon as it is within reach, even before the last waypoint. `now` is any
@@ -1132,7 +1125,7 @@ impl Route {
             return RouteStep::OpenDoor(door);
         }
         self.steering += tick;
-        let left = self.left(feet, goal);
+        let left = self.distance_left(feet, goal);
         match self.best {
             Some((best, since)) if left > best - PROGRESS => {
                 let climbs = self.crossings.front() == Some(&Some(Passage::Ladder));
@@ -1245,11 +1238,12 @@ impl Route {
             .position(|passage| passage.is_some_and(Passage::whole))
     }
 
-    /// Flat distance still to cover along the waypoints, then on to the goal
-    /// unless the route ends short of it. A pad's own step is no distance,
-    /// nor is a ride; and the place on a lift to step off from is passed by
-    /// wherever the way off holds sooner.
-    fn left(&self, feet: Vec3, goal: Vec3) -> f32 {
+    /// Distance still to cover for the stall check. Swimming and ladder legs
+    /// include height. Walking and the final leg to the goal are horizontal.
+    /// A partial route stops at its last waypoint. Pads and rides add no
+    /// distance, and a lift exit is skipped once the way off holds.
+    #[must_use]
+    pub fn distance_left(&self, feet: Vec3, goal: Vec3) -> f32 {
         let (mut total, mut at) = (0.0, feet);
         let skipped = usize::from(self.stepping_off().is_some());
         let ahead = self.waypoints.iter().zip(&self.crossings).skip(skipped);

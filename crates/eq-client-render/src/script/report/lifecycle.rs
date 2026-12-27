@@ -96,19 +96,7 @@ fn snapshot(world: &ClientWorld, view: Option<View>, online_enabled: bool) -> St
         "has_player": world.player().is_some(), "in_world": world.in_world(),
         "dead": world.is_dead(), "transfer_pending": world.pending_transfer().is_some(),
         "active_world_scope": null, "last_link": null,
-        "camp_completion": world.camp_completion().map(|completion| json!({
-            "currency": "last_completed_camp",
-            "admission_id": completion.admission_id,
-            "destination": match completion.destination {
-                eq_client_core::camp::CampTo::CharacterSelect => "character_select",
-                eq_client_core::camp::CampTo::Desktop => "desktop",
-            },
-            "evidence": match completion.outcome {
-                eq_client_core::camp::CampOutcome::LogoutReply => "logout_reply",
-                eq_client_core::camp::CampOutcome::LocalDeadline => "local_deadline_without_reply",
-                eq_client_core::camp::CampOutcome::ServerClosedWithoutReply => "server_closed_without_reply",
-            },
-        })),
+        "camp_completion": world.camp_completion().map(camp_completion),
     });
     report["selection"] = json!({
         "state": selection_state, "snapshot": offered,
@@ -117,6 +105,23 @@ fn snapshot(world: &ClientWorld, view: Option<View>, online_enabled: bool) -> St
     report["creation_answer"] = creation.unwrap_or(Value::Null);
     report["player"] = player.unwrap_or(Value::Null);
     bounded(&report)
+}
+
+/// The last recorded outcome, including which admission ended and how.
+pub(in crate::script) fn camp_completion(completion: eq_client_core::camp::Completion) -> Value {
+    json!({
+        "currency": "last_completed_camp",
+        "admission_id": completion.admission_id,
+        "destination": match completion.destination {
+            eq_client_core::camp::CampTo::CharacterSelect => "character_select",
+            eq_client_core::camp::CampTo::Desktop => "desktop",
+        },
+        "evidence": match completion.outcome {
+            eq_client_core::camp::CampOutcome::LogoutReply => "logout_reply",
+            eq_client_core::camp::CampOutcome::LocalDeadline => "local_deadline_without_reply",
+            eq_client_core::camp::CampOutcome::ServerClosedWithoutReply => "server_closed_without_reply",
+        },
+    })
 }
 
 fn validate(world: &ClientWorld) -> Result<(), &'static str> {

@@ -13,9 +13,7 @@ mod guard;
 pub(crate) use guard::Bounds;
 
 /// Windows surface admission also covers launches without an asked size.
-pub(crate) fn protect(app: &mut App) {
-    guard::install(app);
-}
+pub(crate) use guard::install as protect;
 
 #[derive(Resource)]
 enum Asked {

@@ -291,11 +291,8 @@ pub(super) fn input(
     for action in actions {
         act(form, action, request_id, &online, &outbox, &mut preview);
         if form.pending.is_some() {
-            break;
+            return;
         }
-    }
-    if form.pending.is_some() {
-        return;
     }
     if keys.input.just_pressed(KeyCode::Tab) {
         form.typing = form.page == 0 && !form.typing;

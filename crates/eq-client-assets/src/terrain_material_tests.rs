@@ -132,11 +132,14 @@ fn material_flags_frames_and_intervals_survive_the_zone_load() {
 #[test]
 fn explicitly_two_sided_materials_stay_two_sided() {
     let zone = load("sided", 1, Some(120), false, false, false);
-    assert!(
-        zone.terrain_materials
-            .iter()
-            .all(|value| value.double_sided)
-    );
+    assert_eq!(zone.terrain_materials.len(), 2);
+    for (material, delay) in zone.terrain_materials.iter().zip([120, 70]) {
+        assert_eq!(
+            material.animation.as_ref().unwrap().frame_millis.get(),
+            delay
+        );
+        assert!(material.double_sided);
+    }
 }
 
 #[test]

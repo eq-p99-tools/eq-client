@@ -4,80 +4,13 @@
 //! the one that draws it.
 use super::*;
 use crate::Pointer;
+pub(super) use crate::fixtures::Water;
+use eq_client_core::movement::SurfaceRegion;
 use eq_client_core::movement::physics::Physics;
-use eq_client_core::movement::{Liquid, Liquids, SurfaceRegion};
 use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::MotionSession;
 use serde_json::{Value, json};
 use std::sync::mpsc;
-
-pub(super) struct Water;
-
-impl Liquids for Water {
-    fn surface_water_identity(&self, point: Vec3) -> Option<usize> {
-        (self.liquid_at(point) == Some(Liquid::Water)).then_some(0)
-    }
-    fn surface_water_below(
-        &self,
-        origin: Vec3,
-        bottom: f32,
-        water: SurfaceRegion,
-        region: usize,
-    ) -> Option<f32> {
-        (origin.is_finite()
-            && bottom.is_finite()
-            && origin.y > 0.
-            && bottom < 0.
-            && water == SurfaceRegion::Water
-            && region == 0)
-            .then_some(0.)
-    }
-    fn surface_region(&self, p: Vec3) -> Option<SurfaceRegion> {
-        if !p.is_finite() || p.y == 0. {
-            None
-        } else {
-            Some(if p.y < 0. {
-                SurfaceRegion::Water
-            } else {
-                SurfaceRegion::Air
-            })
-        }
-    }
-    fn surface_segment(&self, a: Vec3, b: Vec3, k: SurfaceRegion) -> bool {
-        a.is_finite()
-            && b.is_finite()
-            && k == SurfaceRegion::Water
-            && self.surface_region(a).is_some()
-            && self.surface_region(b).is_some()
-    }
-    fn liquid_at(&self, p: Vec3) -> Option<Liquid> {
-        (p.y < 0.).then_some(Liquid::Water)
-    }
-    fn passes_through(&self, a: Vec3, b: Vec3, k: Liquid) -> bool {
-        k == Liquid::Water && (a.y < 0. || b.y < 0.)
-    }
-    fn region_known(&self, p: Vec3) -> bool {
-        self.surface_region(p).is_some()
-    }
-    fn segment_known(&self, a: Vec3, b: Vec3) -> bool {
-        a.is_finite() && b.is_finite()
-    }
-    fn first_outside(&self, a: Vec3, b: Vec3, _: Liquid) -> Option<std::ops::Range<f64>> {
-        if a.y < 0. && b.y < 0. {
-            None
-        } else if a.y < 0. && b.y > 0. {
-            Some(f64::from(-a.y / (b.y - a.y))..1.)
-        } else {
-            Some(0.0..1.0)
-        }
-    }
-    fn water_surface_exit(&self, a: Vec3, b: Vec3) -> bool {
-        a.y < 0. && b.y > 0.
-    }
-    fn within(&self, _: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
-        None
-    }
-}
 
 struct Native {
     bench: Bench,

@@ -11,11 +11,11 @@
 //! file learns stays in that file: a helper there, such as the parked pointer,
 //! is not a way for other code to ask whether the window is in front.
 
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+#[path = "../test_support/sources.rs"]
+mod sources;
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Files that may read the window's focus, how many times, and why. Look at
 /// a new read before raising a number: feature code should not need one.
@@ -169,17 +169,6 @@ fn names(line: &str, name: &str) -> usize {
         .count()
 }
 
-fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(directory).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            sources(&path, into);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            into.push(path);
-        }
-    }
-}
-
 #[test]
 fn the_scanner_counts_reads_of_the_window_and_nothing_else() {
     assert_eq!(reads("if window.focused { a() }"), 1);
@@ -218,27 +207,20 @@ fn only_the_listed_places_read_the_window_focus() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let mut files = Vec::new();
-    for directory in SEARCHED {
-        sources(&root.join(directory), &mut files);
-    }
-    assert!(files.len() > 100, "only {} sources found", files.len());
-    let found: BTreeMap<String, usize> = files
-        .iter()
-        .filter_map(|file| {
-            let path = file
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            if test_only(&path) {
-                return None;
+    let mut files = 0;
+    let mut found = BTreeMap::new();
+    sources::visit(&root, &SEARCHED, |file, source| {
+        files += 1;
+        let path = file.to_string_lossy().replace('\\', "/");
+        if !test_only(&path) {
+            let count = reads(&source.replace("\r\n", "\n"));
+            if count > 0 {
+                found.insert(path, count);
             }
-            let source = fs::read_to_string(file).unwrap().replace("\r\n", "\n");
-            let count = reads(&source);
-            (count > 0).then_some((path, count))
-        })
-        .collect();
+        }
+    })
+    .unwrap();
+    assert!(files > 100, "only {files} sources found");
     let allowed: BTreeMap<String, usize> = ALLOWED
         .iter()
         .map(|(path, count, _)| ((*path).to_owned(), *count))

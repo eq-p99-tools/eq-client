@@ -1,9 +1,4 @@
 use super::*;
-use bevy::{
-    app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
-    camera::{ComputedCameraValues, RenderTargetInfo},
-    ui::{ui_layout_system, ui_surface::UiSurface, update::propagate_ui_target_cameras},
-};
 
 pub(super) struct Install(pub(super) std::path::PathBuf);
 
@@ -111,7 +106,8 @@ impl Scene {
             PostUpdate,
             layout::remember.before(bevy::ui::UiSystems::Layout),
         );
-        measure(&mut app, screen, desktop);
+        install_layout(&mut app);
+        spawn_camera(&mut app, screen, desktop);
         Self {
             app,
             actions,
@@ -226,54 +222,6 @@ fn launcher(app: &mut App) -> Entity {
             (skin.window == WindowId::Selector && skin.id == "EQButton").then_some(entity)
         })
         .unwrap()
-}
-
-fn measure(app: &mut App, screen: UVec2, desktop: f32) {
-    app.add_plugins(TaskPoolPlugin::default())
-        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
-            PostUpdate,
-        ))
-        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
-            PostUpdate,
-        ))
-        .init_resource::<UiSurface>()
-        .init_resource::<bevy::text::RemSize>()
-        .init_resource::<bevy::text::TextPipeline>()
-        .init_resource::<bevy::text::FontCx>()
-        .init_resource::<bevy::text::ScaleCx>()
-        .add_systems(
-            PostUpdate,
-            (
-                propagate_ui_target_cameras,
-                ui_layout_system.in_set(bevy::ui::UiSystems::Layout),
-            )
-                .chain(),
-        )
-        .configure_sets(
-            PostUpdate,
-            PropagateSet::<ComputedUiTargetCamera>::default()
-                .after(propagate_ui_target_cameras)
-                .before(ui_layout_system),
-        )
-        .configure_sets(
-            PostUpdate,
-            PropagateSet::<ComputedUiRenderTargetInfo>::default()
-                .after(propagate_ui_target_cameras)
-                .before(ui_layout_system),
-        );
-    app.world_mut().spawn((
-        Camera2d,
-        Camera {
-            computed: ComputedCameraValues {
-                target_info: Some(RenderTargetInfo {
-                    physical_size: screen,
-                    scale_factor: desktop,
-                }),
-                ..default()
-            },
-            ..default()
-        },
-    ));
 }
 
 pub(super) fn overlaps(a: Rect, b: Rect) -> bool {

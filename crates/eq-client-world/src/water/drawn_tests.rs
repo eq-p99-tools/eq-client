@@ -11,10 +11,15 @@ use bevy::{
 use std::time::{Duration, Instant};
 
 #[derive(Resource, Default)]
-struct Captured(Option<[u8; 3]>);
+struct Captured(Option<Picture>);
 
-/// The middle pixel, once what was just spawned has had time to load.
-fn middle(app: &mut App, target: &Handle<Image>) -> [u8; 3] {
+struct Picture {
+    middle: [u8; 3],
+    brightest_red: u8,
+}
+
+/// Read the frame once what was just spawned has had time to load.
+fn picture(app: &mut App, target: &Handle<Image>) -> Picture {
     for _ in 0..12 {
         app.update();
     }
@@ -24,7 +29,10 @@ fn middle(app: &mut App, target: &Handle<Image>) -> [u8; 3] {
             |event: On<ScreenshotCaptured>, mut pixel: ResMut<Captured>| {
                 let bytes = event.image.data.as_ref().expect("pixel data");
                 let at = bytes.len() / 2 + usize::try_from(event.image.width()).unwrap() * 2;
-                pixel.0 = Some(bytes[at..at + 3].try_into().unwrap());
+                pixel.0 = Some(Picture {
+                    middle: bytes[at..at + 3].try_into().unwrap(),
+                    brightest_red: bytes.iter().step_by(4).copied().max().unwrap(),
+                });
             },
         );
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -42,6 +50,7 @@ fn middle(app: &mut App, target: &Handle<Image>) -> [u8; 3] {
 fn water_and_lava_draw_over_the_ground_below() {
     let mut app = crate::testing::gpu_app(|app| {
         material(app);
+        crate::underwater::register(app);
         app.init_resource::<eq_client_state::options::OptionsState>()
             .init_resource::<Captured>()
             .add_systems(Update, depth);
@@ -67,28 +76,31 @@ fn water_and_lava_draw_over_the_ground_below() {
         .world_mut()
         .resource_mut::<Assets<StandardMaterial>>()
         .add(ground);
-    app.world_mut().spawn((
-        crate::camera::OrbitCamera {
-            focus: Vec3::ZERO,
-            radius: 10.0,
-            yaw: 0.0,
-            pitch: 0.0,
-            pulled: None,
-            view: default(),
-            look: 0.0,
-        },
-        bevy::camera::RenderTarget::from(target.clone()),
-        Tonemapping::Linear,
-        Msaa::Off,
-        Transform::from_xyz(0.0, 8.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
-        Camera3d::default(),
-    ));
+    let camera = app
+        .world_mut()
+        .spawn((
+            crate::camera::OrbitCamera {
+                focus: Vec3::ZERO,
+                radius: 10.0,
+                yaw: 0.0,
+                pitch: 0.0,
+                pulled: None,
+                view: default(),
+                look: 0.0,
+            },
+            bevy::camera::RenderTarget::from(target.clone()),
+            Tonemapping::Linear,
+            Msaa::Off,
+            Transform::from_xyz(0.0, 8.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+            Camera3d::default(),
+        ))
+        .id();
     app.world_mut().spawn((
         Mesh3d(mesh.clone()),
         MeshMaterial3d(ground),
         Transform::from_xyz(0.0, -6.0, 0.0),
     ));
-    let bare = middle(&mut app, &target);
+    let bare = picture(&mut app, &target).middle;
     assert!(bare[1] > 150 && bare[2] < 60, "the ground: {bare:?}");
     for liquid in [Liquid::Water, Liquid::Lava] {
         let look = new_look(&WaterSurface::new(liquid, vec![frame.clone()], None), None);
@@ -100,11 +112,29 @@ fn water_and_lava_draw_over_the_ground_below() {
             .world_mut()
             .spawn((Mesh3d(mesh.clone()), MeshMaterial3d(look)))
             .id();
-        let drawn = middle(&mut app, &target);
+        let drawn = picture(&mut app, &target).middle;
         assert!(
             drawn[2] > bare[2] + 60,
             "{liquid:?} is {drawn:?} over {bare:?}"
         );
         app.world_mut().despawn(surface);
+    }
+
+    // Shafts fall in narrow patches, so the middle pixel alone can miss
+    // them. Look for red light anywhere on the otherwise green ground.
+    for samples in [Msaa::Off, Msaa::Sample4] {
+        let mut view = UnderwaterView {
+            light: Vec4::new(0.0, -1.0, 0.0, 2.0),
+            ..default()
+        };
+        app.world_mut().entity_mut(camera).insert((samples, view));
+        let dark = picture(&mut app, &target).brightest_red;
+        view.shafts = Vec4::new(1.0, 0.0, 0.0, 1.0);
+        app.world_mut().entity_mut(camera).insert(view);
+        let lit = picture(&mut app, &target).brightest_red;
+        assert!(
+            lit.saturating_sub(dark) > 60,
+            "{samples:?}: red {dark} to {lit}"
+        );
     }
 }

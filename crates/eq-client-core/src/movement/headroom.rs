@@ -297,6 +297,7 @@ fn ceiling_contacts(
 
 #[cfg(test)]
 mod tests {
+    use super::super::plane;
     use super::*;
 
     fn probe() -> HeadroomProbe {
@@ -309,19 +310,6 @@ mod tests {
             permits_missing_floor: false,
             permits_missing_ceiling: true,
         }
-    }
-
-    fn plane(y: f32, up: bool) -> Vec<[[f32; 3]; 3]> {
-        let mut faces = vec![
-            [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
-            [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
-        ];
-        if !up {
-            for face in &mut faces {
-                face.swap(1, 2);
-            }
-        }
-        faces
     }
 
     /// The library's search asserted on these numbers, from a walk down a 45

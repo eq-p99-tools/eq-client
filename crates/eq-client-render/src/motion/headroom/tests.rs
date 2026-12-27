@@ -15,6 +15,7 @@ use eq_client_core::{
 };
 use eq_client_core::{PostureCommand, stamp::Stamped};
 use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
+use eq_client_movement::fixtures::{plane, room};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -72,23 +73,6 @@ fn headroom_gallery_held_forward_stays_ducked_after_the_deadline() {
             .posture(7),
         Some(PostureState::Ducking)
     );
-}
-
-fn plane(y: f32, up: bool) -> Vec<[[f32; 3]; 3]> {
-    let mut faces = vec![
-        [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
-        [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
-    ];
-    if !up {
-        for face in &mut faces {
-            face.swap(1, 2);
-        }
-    }
-    faces
-}
-
-fn room(ceiling: f32) -> CollisionWorld {
-    CollisionWorld::new(plane(0.0, true).into_iter().chain(plane(ceiling, false))).unwrap()
 }
 
 fn app(client: InstalledClient, ceiling: f32) -> (App, mpsc::Receiver<ClientCommand>) {
