@@ -174,6 +174,9 @@ flowchart TB
 **Core rule:** **Rust always enforces all gameplay rules at dispatch**, even when Python masks invalid actions.
 
 ### A. Channel Ordering, Auto-Attack Safety & Target-Mutation Barrier
+
+The [heuristic melee policy](../crates/eq-client-agent/src/heuristic.rs) makes one decision from the observation. The [action arbiter](../crates/eq-client-agent/src/arbitrate.rs) checks that decision against a fresh observation before handing each request to a host. Both observations must belong to the same character and admission. Even an idle decision stops a running attack if the selected actor changes or loses authorization. A failed safety stop blocks retargeting. An assist or target change holds target-dependent attacks until the host supplies a matching receipt and the policy makes another decision. A timeout keeps that hold until an explicit selection or clear reconciles. [Outcome tracking](../crates/eq-client-agent/src/outcomes.rs) attributes each receipt to its original tick and command sequence.
+
 Every tick, Rust validates and dispatches `AgentIntent` (`locomotion`, structured `CombatIntent`, `social`) in this deterministic order:
 
 1. **Explicit `AttackOff` (`combat.auto_attack == Some(false)`):**

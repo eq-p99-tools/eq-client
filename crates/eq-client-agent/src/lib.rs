@@ -5,31 +5,37 @@
 
 mod action;
 mod actors;
+mod arbitrate;
 mod capture;
 mod decision;
 mod events;
 mod frame;
 mod goal;
+mod heuristic;
 mod ipc;
 mod link;
 mod obs;
 mod observe;
+mod outcomes;
 mod record;
 mod resources;
 mod store;
 
 pub use action::*;
 pub use actors::*;
+pub use arbitrate::*;
 pub use capture::CaptureInterval;
 pub use decision::*;
 pub use eq_network_game::{abilities::Ability, combat::ConColor};
 pub use events::*;
 pub use frame::{Frame, FrameError, MAX_FRAME_BYTES, decode_frame, encode_frame};
 pub use goal::*;
+pub use heuristic::HeuristicMeleePolicy;
 pub use ipc::*;
 pub use link::*;
 pub use obs::*;
 pub use observe::*;
+pub use outcomes::CommandEvidence;
 pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading_delta};
 pub use resources::*;
 pub use store::*;
