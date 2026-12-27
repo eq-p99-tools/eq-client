@@ -2672,6 +2672,7 @@ dependencies = [
  "bevy_input",
  "bevy_math",
  "eq-client-core",
+ "serde",
  "serde_json",
 ]
 

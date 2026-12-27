@@ -16,6 +16,19 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
 /// Validate the continuation together with the first page. Only return the
 /// projected fields, even if a host publishes extra diagnostics.
 pub(super) fn paged_observation(status: &Value) -> Checked<(Value, Option<Value>)> {
+    let snapshot = snapshot(status, None)?;
+    Ok((snapshot.view, snapshot.page))
+}
+
+pub(super) struct Snapshot {
+    pub(super) view: Value,
+    pub(super) page: Option<Value>,
+    pub(super) changes: Option<Value>,
+}
+
+/// Read the cursor and observation from the same publication. Only the
+/// changes tool may release the event rows to the controller's caller.
+pub(super) fn snapshot(status: &Value, after: Option<u64>) -> Checked<Snapshot> {
     let world = world_of(status)?;
     let agent = &status["agent"];
     if agent["version"].as_u64() != Some(1) {
@@ -67,6 +80,16 @@ pub(super) fn paged_observation(status: &Value) -> Checked<(Value, Option<Value>
     if let Some(value) = agent.get("group") {
         observed["group"] = group(value)?;
     }
+    if let Some(value) = agent.get("perception") {
+        let count = observed["group"]["members"].as_array().map_or(0, Vec::len);
+        observed["perception"] = eq_client_script::control::observe::Perception::read(
+            value,
+            id(&world["admission_id"])?,
+            count,
+        )
+        .ok_or(INVALID)?
+        .json();
+    }
     if let Some(inventory) = agent.get("inventory") {
         let admission = id(&world["admission_id"])?;
         observed["inventory"] =
@@ -84,6 +107,53 @@ pub(super) fn paged_observation(status: &Value) -> Checked<(Value, Option<Value>
     if let Some(state) = agent.get("combat") {
         observed["combat"] = combat(state)?;
     }
+    let page = second_page(agent, candidates, &mut observed)?;
+    let changes = match agent.get("events") {
+        Some(value) => {
+            let news = change_list(value, after)?;
+            observed["event_cursor"] = value["cursor"].clone();
+            news
+        }
+        None if after.is_some() => return Err("resync_required"),
+        None => None,
+    };
+    Ok(Snapshot {
+        view: observed,
+        page,
+        changes,
+    })
+}
+
+// Event completeness and the validity of an observed action are different.
+// If only combat reports fell off a full ring, validate the retained suffix
+// without returning it as a complete answer to changes_since. Every other
+// observation and command guard still runs, including the original expiry.
+fn change_list(value: &Value, after: Option<u64>) -> Checked<Option<Value>> {
+    use eq_client_script::control::events::{LIMIT, read};
+    match read(value, after) {
+        Ok(news) => Ok(Some(news)),
+        Err("resync_required")
+            if let (Some(after), Some(floor), Some(prefix)) = (
+                after,
+                value["decision_floor"].as_u64(),
+                value["cursor"]
+                    .as_u64()
+                    .and_then(|n| n.checked_sub(LIMIT as u64)),
+            ) && floor <= after
+                && after < prefix =>
+        {
+            read(value, Some(prefix))?;
+            Ok(None)
+        }
+        Err(reason) => Err(reason),
+    }
+}
+
+fn second_page(
+    agent: &Value,
+    candidates: &[Value],
+    observed: &mut Value,
+) -> Checked<Option<Value>> {
     let page = match (agent.get("nearby_more"), agent.get("nearby_truncated")) {
         (None, None) => None,
         (Some(more), Some(truncated)) => {
@@ -115,7 +185,7 @@ pub(super) fn paged_observation(status: &Value) -> Checked<(Value, Option<Value>
         }
         _ => return Err(INVALID),
     };
-    Ok((observed, page))
+    Ok(page)
 }
 
 pub(super) fn group_operation(agent: &Value) -> Checked<Option<Value>> {

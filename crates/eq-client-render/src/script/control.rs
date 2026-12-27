@@ -539,6 +539,7 @@ pub(crate) fn install(app: &mut App) -> std::io::Result<Option<std::sync::mpsc::
     let settings = &app.world().resource::<crate::ViewerSettings>().0;
     if settings.local_session && std::env::var_os("EQ_AGENT_CONTROL").is_some_and(|v| v == "1") {
         bridge.agent = Some(agent::Observations::default());
+        app.init_resource::<crate::online::AgentEvents>();
     }
     let flag = std::env::var_os("EQ_TEST_EMPTY_CURSOR");
     bridge.store_cursor_items = flag.as_deref().is_some_and(|v| v == "store");
@@ -825,6 +826,7 @@ type Display<'w> = (
     Option<Res<'w, crate::inventory::InventoryState>>,
     Option<Res<'w, crate::login::FrontEnd>>,
     Option<Res<'w, crate::character_create::Editor>>,
+    Option<Res<'w, crate::online::AgentEvents>>,
 );
 
 fn publish(
@@ -833,7 +835,7 @@ fn publish(
     script: Option<Res<Script>>,
     status: Res<RunStatus>,
     online: Res<crate::online::OnlineState>,
-    (names, inventory, front, editor): Display<'_>,
+    (names, inventory, front, editor, events): Display<'_>,
     mut bridge: ResMut<Bridge>,
 ) {
     observe_run(&mut bridge, script.as_deref(), &status);
@@ -853,6 +855,13 @@ fn publish(
             .filter(|_| !editor.is_some_and(|editor| editor.active()))
             .map(|front| front.screen(&online));
         view.record(&online, revision, real.now(), screen, names.as_deref());
+        if let Some(events) = events
+            && !view.latest.is_null()
+        {
+            view.latest["events"] = events
+                .0
+                .snapshot(online.world(), online.connection_revision);
+        }
         if let Some(actions) = view.session["capabilities"].as_array_mut() {
             actions.retain(|action| !(busy || blocked && action == "target"));
         }

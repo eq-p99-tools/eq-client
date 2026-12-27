@@ -11,7 +11,10 @@ use crate::{
     ground::Objects,
     outfit::{Features, WearChange},
 };
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 /// One admission's received exit mapping and pads, and their publication state.
 #[derive(Default)]
@@ -95,6 +98,8 @@ pub(super) struct Zone {
     /// The titles and suffixes the latest list in this zone offered.
     pub(super) titles: Option<Vec<eq_network_game::names::TitleChoice>>,
     pub(super) spawns: BTreeMap<u16, Spawn>,
+    // Explicit health reports for these incarnations, separate from spawn defaults.
+    health_reports: BTreeSet<u16>,
     /// Resolved on receipt. Replacing or removing that actor clears it.
     pub(super) target_of_target: Option<u16>,
     pub(super) boat_control: crate::boats::ControlState,
@@ -115,6 +120,9 @@ pub(super) struct Zone {
     /// Received destination zones by authored reference and their admission state.
     pub(super) line_zones: LineZones,
     pub(super) objects: Objects,
+    // A new object report can reuse a drop ID, even with the same model and position.
+    object_sequence: u64,
+    object_revisions: BTreeMap<u32, u64>,
     /// The corpse and the merchant are the zone's.
     pub(super) trade: Trade,
     /// How the zone's sky and fog look, once the zone says.
@@ -158,6 +166,38 @@ pub(super) struct Zone {
 }
 
 impl Zone {
+    fn record_objects(&mut self, update: &crate::ground::ObjectUpdate) {
+        use crate::ground::ObjectUpdate;
+        let id = match update {
+            ObjectUpdate::Snapshot(_) => None,
+            ObjectUpdate::Spawn(object) => Some(object.drop_id),
+            ObjectUpdate::Remove { drop_id, .. } => {
+                self.object_revisions.remove(drop_id);
+                return;
+            }
+            _ => return,
+        };
+        let Some(next) = self.object_sequence.checked_add(1) else {
+            self.object_revisions.clear();
+            return;
+        };
+        self.object_sequence = next;
+        if let Some(id) = id {
+            if self.objects.entries().contains_key(&id) {
+                self.object_revisions.insert(id, next);
+            } else {
+                self.object_revisions.remove(&id);
+            }
+        } else {
+            self.object_revisions = self
+                .objects
+                .entries()
+                .keys()
+                .map(|&id| (id, next))
+                .collect();
+        }
+    }
+
     /// Spawns appear, or replace what had their IDs; each is drawn anew.
     pub(super) fn appear(&mut self, spawns: &[SpawnState], revision: &mut u64, now: Instant) {
         for spawn in spawns {
@@ -217,6 +257,7 @@ impl Zone {
             self.target_of_target = None;
         }
         self.spawns.remove(&id);
+        self.health_reports.remove(&id);
         self.considered.remove(&id);
         self.motions.remove(&id);
         self.casts.remove(&id);
@@ -311,6 +352,7 @@ impl Zone {
     pub(super) fn health(&mut self, id: u16, percent: u8) {
         if let Some(spawn) = self.spawns.get_mut(&id) {
             spawn.health = Some(percent);
+            self.health_reports.insert(id);
         }
     }
 
@@ -395,6 +437,7 @@ impl Zone {
         if let Some(spawn) = self.spawns.get_mut(&id) {
             *revision = revision.wrapping_add(1);
             spawn.health = Some(0);
+            self.health_reports.remove(&id);
             let kind = spawn.state.kind.corpse();
             if kind != spawn.state.kind {
                 self.deaths.insert(id, now);
@@ -730,6 +773,27 @@ impl super::ClientWorld {
         }
     }
 
+    /// The group window can start with a spawn default. Return health only after
+    /// an update for one unambiguous player in the current roster and zone.
+    #[must_use]
+    pub fn observed_group_health(&self, place: usize) -> Option<u8> {
+        let name = self.group_place(place)?;
+        let mut matches = self.zone.spawns.values().filter(|actor| {
+            actor.state.kind == SpawnKind::Player && actor.state.name.eq_ignore_ascii_case(name)
+        });
+        let member = matches.next()?;
+        let id = member.state.spawn_id;
+        if matches.next().is_some()
+            || self.is_player(id)
+            || !self.zone.health_reports.contains(&id)
+            || !self.can_see(&member.state)
+            || self.hides_by_body(&member.state)
+        {
+            return None;
+        }
+        member.health.filter(|hp| *hp <= 100)
+    }
+
     /// A spawn's health; the player's own too, when it is theirs.
     pub(super) fn health_percent(&mut self, spawn_id: u16, percent: u8) {
         // The player's health follows their HP report once there is one:
@@ -938,6 +1002,13 @@ impl super::ClientWorld {
         }
     }
 
+    /// Current object identity within this admission. A new snapshot supersedes
+    /// all previous entries. A single new placement supersedes only its drop ID.
+    #[must_use]
+    pub fn object_revision(&self, drop_id: u32) -> Option<u64> {
+        self.zone.object_revisions.get(&drop_id).copied()
+    }
+
     /// The server's word on the zone's objects: a container the player asked
     /// for opens, or is in use by someone else; one opened unasked the
     /// session closes again, and it never shows. One the session closed
@@ -983,6 +1054,7 @@ impl super::ClientWorld {
             _ => (),
         }
         self.zone.objects.apply(update);
+        self.zone.record_objects(update);
         if let crate::ground::ObjectUpdate::Closed { drop_id } = update {
             if self
                 .zone
