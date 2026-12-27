@@ -6,6 +6,7 @@
 //! follows their news itself.
 use super::{ClientWorld, Party};
 use crate::{PlayerState, group::GroupUpdate};
+use std::collections::VecDeque;
 
 /// The player's group, as the server described it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub enum GroupNotice {
     Disbanded,
 }
 
+const RECENT_DECLINES: usize = 8;
+
 /// What the world keeps of groups: the player's group, the invitation that
 /// waits for their answer, and a join on the way.
 #[derive(Default)]
@@ -55,6 +58,8 @@ pub(super) struct Groups {
     invitation: Option<(String, crate::group::InvitationId)>,
     /// The player agreed to join a group, and its list has not come yet.
     joining: bool,
+    decline_revision: u64,
+    declines: VecDeque<(u64, String)>,
 }
 
 /// Whether a name is the player's.
@@ -194,6 +199,23 @@ impl ClientWorld {
         self.groups.invitation.as_ref().map(|(_, id)| *id)
     }
 
+    /// Admission-local sequence of the most recent named group decline.
+    /// Capture this at dispatch, not when the target is first selected.
+    #[must_use]
+    pub const fn group_decline_revision(&self) -> u64 {
+        self.groups.decline_revision
+    }
+
+    /// Whether a retained decline after this admission's marker names this peer.
+    /// A missing or evicted decline provides no positive evidence.
+    #[must_use]
+    pub fn group_declined_since(&self, revision: u64, peer: &str) -> bool {
+        self.groups
+            .declines
+            .iter()
+            .any(|(at, member)| *at > revision && member.eq_ignore_ascii_case(peer))
+    }
+
     /// Whether the player leads their group.
     #[must_use]
     pub fn leads_group(&self) -> bool {
@@ -258,6 +280,16 @@ fn listed(leader: &str, members: &[String], player: Option<&PlayerState>) -> Opt
 }
 
 impl Groups {
+    fn declined(&mut self, member: &str) -> GroupNotice {
+        if self.declines.len() == RECENT_DECLINES {
+            self.declines.pop_front();
+        }
+        self.decline_revision = self.decline_revision.saturating_add(1);
+        self.declines
+            .push_back((self.decline_revision, member.to_owned()));
+        GroupNotice::Declined(member.to_owned())
+    }
+
     fn withdraw_replaced_rank(&mut self, update: &GroupUpdate) {
         // The replacement rank follows these roster updates separately.
         // An input frame between the two must not use the previous bank.
@@ -315,7 +347,7 @@ impl Groups {
             // An invitation needs an identity; an accepted member's preceding
             // join already supplies its update.
             GroupUpdate::Invited { id: None, .. } | GroupUpdate::Accepted { .. } => None,
-            GroupUpdate::Declined { member, .. } => Some(GroupNotice::Declined(member.clone())),
+            GroupUpdate::Declined { member, .. } => Some(self.declined(member)),
             GroupUpdate::Formed { leader } => {
                 self.group.get_or_insert_with(Group::default).leader =
                     (!leader.is_empty()).then(|| leader.clone());
@@ -426,6 +458,30 @@ mod tests {
 
     fn group(world: &mut ClientWorld, update: GroupUpdate) {
         game(world, WorldEvent::Group(update));
+    }
+
+    #[test]
+    fn named_declines_keep_their_notice_and_only_recent_admission_local_evidence() {
+        let mut world = ClientWorld::default();
+        enter(&mut world, 1, None);
+        let decline = |member: &str| GroupUpdate::Declined {
+            member: member.into(),
+            reason: 0,
+        };
+        let before = world.group_decline_revision();
+        let news = game(&mut world, WorldEvent::Group(decline("Rin")));
+        assert!(matches!(news.notices.as_slice(),
+            [crate::world::Notice::Group(GroupNotice::Declined(member))] if member == "Rin"));
+        assert!(world.group_declined_since(before, "rIN"));
+        assert!(!world.group_declined_since(world.group_decline_revision(), "Rin"));
+        for _ in 0..RECENT_DECLINES {
+            group(&mut world, decline("Else"));
+        }
+        assert!(!world.group_declined_since(before, "Rin"));
+        assert!(world.group_declined_since(before, "Else"));
+        enter(&mut world, 2, None);
+        assert!(!world.group_declined_since(before, "Else"));
+        assert_eq!(world.group_decline_revision(), 0);
     }
 
     fn raid(world: &mut ClientWorld, update: RaidUpdate) {

@@ -2,10 +2,10 @@
 //! core name resolver. It cannot claim a click, mesh hit or terrain sight.
 use super::{Host, Outcome, Stamp};
 use eq_client_core::{
-    Capability, ClientCommand, WorldEvent, WorldUpdate, entities, targeting,
+    ClientCommand, WorldEvent, WorldUpdate, entities, targeting,
     targets::{TargetAnswer, TargetCommand},
 };
-use eq_client_script::{ClickTarget, Step, control::protocol::Action};
+use eq_client_script::control::protocol::Action;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,7 @@ impl Host {
         self.scope().is_some()
             && self.camping.is_none()
             && self.pending.is_none()
-            && self.world.can(Capability::Targeting)
-            && super::observe::empty_cursor(&self.world).is_ok()
+            && eq_client_script::control::play::offered(&self.world, "target")
     }
 
     pub(super) fn select(
@@ -30,20 +29,8 @@ impl Host {
         actors: &[(u16, u64)],
         stamp: Stamp,
     ) -> Outcome {
-        let steps = action
-            .program()
-            .into_steps()
-            .map_err(|_| "unsupported_headless_action")?;
-        let [
-            Step::Click(ClickTarget::Spawn {
-                admission,
-                id,
-                revision,
-            }),
-        ] = steps.as_slice()
-        else {
-            return Err("unsupported_headless_action");
-        };
+        let selection = action.selection().ok_or("unsupported_headless_action")?;
+        let (admission, id, revision) = &selection;
         let actor = (*id, *revision);
         if *admission != stamp.session_id || !actors.contains(&actor) {
             return Err("actor_not_observed");
@@ -139,6 +126,7 @@ impl Host {
                 self.run["evidence"] = json!("transport_submission");
             }
             Err(message) => {
+                self.run["uncertain"] = json!(message != "target refused");
                 self.run["phase"] = json!("failed");
                 self.run["message"] = json!(message);
             }

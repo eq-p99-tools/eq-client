@@ -66,18 +66,14 @@ fn position(point: WorldPosition) -> Value {
 }
 
 fn target(world: &ClientWorld) -> Option<Value> {
-    let id = world.target_intent()?.spawn_id?;
-    let actor = world.spawn(id)?;
-    if actor.state.invisible || world.hides_by_body(&actor.state) {
-        return None;
-    }
+    let (id, revision) = eq_client_script::control::play::target(world)?;
     let hp = if world.is_player(id) {
         world.observed_player_health()
     } else {
         world.health(id)
     };
     // A click addresses the actor revision, not the selection receipt.
-    Some(json!({"spawn_id": id, "revision": actor.revision, "hp_percent": hp}))
+    Some(json!({"spawn_id": id, "revision": revision, "hp_percent": hp}))
 }
 
 #[cfg(test)]

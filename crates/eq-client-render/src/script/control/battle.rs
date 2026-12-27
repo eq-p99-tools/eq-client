@@ -3,8 +3,9 @@
 use super::{Instant, Script, Value, protocol::Combat};
 use crate::{online::OnlineState, outbox::Stamp, spellbook::SpellNames};
 use eq_client_core::{Capability, world::ClientWorld};
+use eq_client_script::control::play;
 use serde_json::json;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Default)]
 pub(super) struct History {
@@ -47,7 +48,7 @@ impl History {
             })
             .collect::<Vec<_>>();
         json!({
-            "can_attack":world.can(Capability::Combat),"attack_on":world.attack().on(),"off_pending":world.attack_off_waits(),
+            "can_attack":play::can_attack(world),"attack_on":world.attack().on(),"off_pending":world.attack_off_waits(),
             "can_cast":world.can(Capability::Casting),"can_interrupt":world.can(Capability::StoppingCasts),
             "gems":gems,"cast_held":casting.holds_item_use(),"pending_spell":casting.pending,
             "active":self.active.map(|(spell,_,id)|json!({"spell_id":spell,"cast_revision":id})),
@@ -75,7 +76,7 @@ impl History {
             command,
             began,
             stamp: None,
-            result: OnceLock::new(),
+            result: Arc::default(),
         })
     }
 }
@@ -84,7 +85,7 @@ pub(in crate::script) struct Battle {
     command: Combat,
     began: Option<Instant>,
     pub(in crate::script) stamp: Option<Stamp>,
-    result: OnceLock<bool>,
+    pub(super) result: Arc<OnceLock<bool>>,
 }
 
 impl Battle {
@@ -93,7 +94,7 @@ impl Battle {
             return (!sent).then_some("combat_refused");
         }
         let capability = match self.command {
-            Combat::Attack(_) => Capability::Combat,
+            Combat::Attack(enabled) => return play::attack(world, enabled).err(),
             Combat::Cast { .. } => Capability::Casting,
             Combat::Interrupt { .. } => Capability::StoppingCasts,
         };
@@ -102,14 +103,6 @@ impl Battle {
         }
         let casting = world.casting();
         match self.command {
-            Combat::Attack(true)
-                if world
-                    .target()
-                    .selected
-                    .is_some_and(|id| world.is_player(id)) =>
-            {
-                Some("self_attack")
-            }
             Combat::Cast { gem, spell_id } if world.gem(usize::from(gem)) != Some(spell_id) => {
                 Some("gem_changed")
             }

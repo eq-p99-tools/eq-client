@@ -1,4 +1,6 @@
 //! The same status history and typed requests as a running local controller.
+#[path = "party_evidence.rs"]
+mod evidence;
 use super::{Rig, attack::selected, camp, entered, target::spawn};
 use eq_client_core::{
     Capability, ClientCommand, SpawnKind, WorldEvent,
@@ -170,15 +172,54 @@ fn joining_clears_the_offer_on_following_and_waits_for_a_received_roster() {
 }
 
 #[test]
+fn discovery_requires_a_fresh_player_or_offer_and_expires_with_the_visit() {
+    let mut rig = ready(true);
+    player(&mut rig, 5);
+    let initial = rig.poll();
+    let offered = |status: &Value, name: &str| {
+        status["session"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == name)
+    };
+    assert!(!offered(&initial, "group_invite"));
+    assert!(!offered(&initial, "group_accept"));
+    assert!(!offered(&initial, "target"));
+    super::target::empty_cursor(&mut rig);
+    selected(&mut rig, Some(5), 1);
+    let selected_player = rig.poll();
+    assert!(offered(&selected_player, "group_invite"));
+    assert!(!offered(&selected_player, "group_accept"));
+    player(&mut rig, 5);
+    let replaced = rig.poll();
+    assert!(!offered(&replaced, "group_invite"));
+    assert!(offered(&replaced, "target"));
+    offer(&mut rig, 4);
+    assert!(offered(&rig.poll(), "group_accept"));
+    rig.now += Duration::from_secs(20);
+    let expired = rig.poll();
+    assert_eq!(expired["session"]["capabilities"], json!([]));
+    assert_eq!(
+        expired["session"]["supported"],
+        initial["session"]["supported"]
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
 fn party_support_follows_the_admitted_capability_and_stands_down_during_camp() {
     for supported in [false, true] {
         let mut rig = ready(supported);
         offer(&mut rig, 4);
         let observed = rig.poll();
+        assert_eq!(observed["session"]["target_method"], "nearest_name");
+        let implemented = observed["session"]["supported"].as_array().unwrap();
+        assert!(implemented.contains(&json!("group_accept")));
+        assert!(!implemented.contains(&json!("cast")));
         let actions = observed["session"]["capabilities"].as_array().unwrap();
-        for action in ["group_accept", "group_invite"] {
-            assert_eq!(actions.contains(&json!(action)), supported);
-        }
+        assert_eq!(actions.contains(&json!("group_accept")), supported);
+        assert!(!actions.contains(&json!("group_invite")));
         if !supported {
             let mut doc = camp(&observed, 1);
             doc["action"] = json!({"kind":"group_accept","invitation_id":4});
@@ -305,26 +346,79 @@ fn a_full_queue_refuses_either_request_without_a_delayed_send() {
         }
         rig.now += Duration::from_millis(100);
         assert!(rig.host.tick(rig.now).is_none());
-        rig.request(&doc);
+        let replay = rig.request(&doc);
         assert!(rig.sent.try_recv().is_err());
+        doc["id"] = json!(10);
+        doc["observed_revision"] = replay["revision"].clone();
+        let retried = rig.request(&doc);
+        let expected = if accept {
+            GroupCommand::Follow {
+                inviter: "Rin".into(),
+                invitation_id: InvitationId::new(4),
+            }
+        } else {
+            GroupCommand::Invite { name: "Rin".into() }
+        };
+        queued(&rig, &retried, &expected);
     }
+}
+
+#[test]
+fn stopping_and_restarting_cannot_replay_an_issued_offer() {
+    let mut rig = ready(true);
+    player(&mut rig, 5);
+    selected(&mut rig, Some(5), 1);
+    let view = rig.poll();
+    let doc = invite(&view, 1);
+    let submitted = rig.request(&doc);
+    queued(
+        &rig,
+        &submitted,
+        &GroupCommand::Invite { name: "Rin".into() },
+    );
+    let stop = json!({"version":1,"op":"stop","instance":view["instance"],"id":2,"run_id":1});
+    let stopped = rig.request(&stop);
+    assert_eq!(stopped["last_request"]["code"], "not_running");
+    assert_eq!(
+        stopped["agent"]["group_operation"],
+        json!({"run_id":1,"outcome":"submitted"})
+    );
+    assert!(rig.sent.try_recv().is_err());
+
+    // A new client can reuse every admission, spawn and request number.
+    // Only its own instance can drive it, even with an identical observation.
+    drop(rig);
+    let mut restarted = ready(true);
+    player(&mut restarted, 5);
+    selected(&mut restarted, Some(5), 1);
+    let fresh = restarted.poll();
+    assert_ne!(fresh["instance"], view["instance"]);
+    assert_eq!(fresh["revision"], view["revision"]);
+    assert_eq!(fresh["agent"]["target"], view["agent"]["target"]);
+    let ignored = restarted.request(&doc);
+    assert!(ignored["run"].is_null());
+    assert!(ignored["agent"]["group_operation"].is_null());
+    assert!(restarted.sent.try_recv().is_err());
 }
 
 #[test]
 fn incoming_party_requests_match_the_shared_host_cases() {
     let cases = eq_client_script::control::party::testing::cases("Example");
     assert!(!cases.is_empty());
-    for case in cases {
+    for mut case in cases {
         let mut rig = ready(true);
-        for event in case.before {
+        for event in case.before.drain(..) {
             receive(&mut rig, event);
         }
-        let mut doc = camp(&rig.poll(), 1);
-        doc["action"] = case.action;
+        let view = rig.poll();
+        let mut doc = camp(&view, 1);
+        case.prepare(&mut doc, &view["agent"]);
+        rig.now += case.age;
         for event in case.after {
             receive(&mut rig, event);
         }
         let result = rig.request(&doc);
+        let submitted = case.expected.is_ok();
         match case.expected {
             Ok(command) => {
                 assert_eq!(
@@ -344,7 +438,18 @@ fn incoming_party_requests_match_the_shared_host_cases() {
                 assert!(result["run"].is_null());
             }
         }
-        rig.request(&doc);
+        assert_eq!(result["agent"].get("group"), Some(&Value::Null));
+        assert_eq!(rig.request(&doc)["last_request"], result["last_request"]);
+        if submitted {
+            doc["id"] = json!(2);
+            let blocked = rig.request(&doc);
+            assert_eq!(
+                blocked["last_request"]["code"], "group_pending",
+                "{}",
+                case.name
+            );
+            assert_eq!(blocked["run"]["id"], 1);
+        }
         assert!(rig.sent.try_recv().is_err(), "{}", case.name);
     }
 }

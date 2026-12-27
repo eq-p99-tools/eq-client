@@ -2,6 +2,8 @@
 #[cfg(feature = "testing")]
 pub mod testing;
 use eq_client_core::{Capability, SpawnKind, group::GroupCommand, world::ClientWorld};
+mod ledger;
+pub use ledger::{Ledger, Ticket};
 use serde_json::{Value, json};
 
 /// Identities exposed in one observation. A bare invitation without an ID
@@ -9,30 +11,37 @@ use serde_json::{Value, json};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Observed {
     offered: bool,
+    member: bool,
     invitation: Option<u64>,
     selected: Option<(u16, u64)>,
 }
 
 impl Observed {
+    /// Whether this observation supplies the subject of the given action.
+    #[must_use]
+    pub fn available(&self, action: &str) -> bool {
+        match action {
+            "group_invite" => !self.offered && self.selected.is_some() && !self.member,
+            "group_accept" => self.invitation.is_some(),
+            _ => false,
+        }
+    }
+
     /// Retain only the facts needed to check an invitation later.
     #[must_use]
     pub fn capture(world: &ClientWorld) -> Self {
         Self {
+            member: member(world, &world.targeted_player()),
             offered: world.group_invitation().is_some(),
             invitation: world
                 .group_invitation_id()
                 .map(eq_client_core::group::InvitationId::get),
-            selected: world
-                .target_intent()
-                .and_then(|t| t.spawn_id)
-                .and_then(|id| {
-                    let actor = world.spawn(id)?;
-                    (!world.is_player(id)
-                        && actor.state.kind == SpawnKind::Player
-                        && !actor.state.invisible
-                        && !world.hides_by_body(&actor.state))
-                    .then_some((id, actor.revision))
-                }),
+            selected: super::play::target(world).filter(|(id, _)| {
+                !world.is_player(*id)
+                    && world
+                        .spawn(*id)
+                        .is_some_and(|actor| actor.state.kind == SpawnKind::Player)
+            }),
         }
     }
 }
@@ -62,6 +71,7 @@ impl GroupRequest {
                 Self::Invite(id, revision) if at.selected != Some((id, revision)) => {
                     return Err("target_changed");
                 }
+                Self::Invite(..) if at.member => return Err("already_grouped"),
                 _ => {}
             }
         }
@@ -117,4 +127,14 @@ pub fn roster(world: &ClientWorld) -> Option<Value> {
         "truncated": roster.members.len() > OTHER_MEMBERS,
         "leader": leader
     }))
+}
+
+fn member(world: &ClientWorld, peer: &str) -> bool {
+    !peer.is_empty()
+        && world.group().is_some_and(|roster| {
+            roster
+                .members
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(peer))
+        })
 }
