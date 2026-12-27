@@ -93,7 +93,6 @@ mod tests {
 
     #[test]
     fn figures_use_nearest_rank_percentiles_and_count_hitches() {
-        // 100 frames: 1..=100 ms.
         let frames: Vec<Duration> = (1..=100).map(Duration::from_millis).collect();
         let figures = Figures::of(&frames).expect("frames");
         assert_eq!(figures.frames, 100);

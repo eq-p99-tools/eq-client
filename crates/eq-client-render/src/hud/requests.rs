@@ -170,17 +170,14 @@ pub(super) fn check(
         .copied()
         .flatten()
         .ok_or_else(|| empty_feedback(world, request, map))?;
+    if world.casting().pending.is_some() || world.book_request_pending() {
+        return Err(None);
+    }
     // A right click forgets a filled gem at once, with no confirm, while no
     // request is pending, even mid-cast; while one is, it does nothing and
     // says nothing (0x4eccc6, read R49-34 d).
     if forgetting {
-        if world.casting().pending.is_some() || world.book_request_pending() {
-            return Err(None);
-        }
         return Ok(pass(spell_id, Ok(0)));
-    }
-    if world.casting().pending.is_some() || world.book_request_pending() {
-        return Err(None);
     }
     // While a Bard sings and no other cast is under way, a gem press stops
     // the song whatever its timers, and casts nothing (0x4ecb56, read
