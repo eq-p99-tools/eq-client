@@ -263,8 +263,16 @@ pub(crate) fn font_caption(font: &UiFont) -> &str {
     }
 }
 
-pub(crate) fn install_font_options(app: &mut App) {
-    let mut fonts = app.world_mut().resource_mut::<bevy::text::FontCx>();
+type FontScan = std::io::Result<std::thread::JoinHandle<bevy::text::FontCx>>;
+
+pub(crate) fn start_font_scan() -> FontScan {
+    std::thread::Builder::new()
+        .name("font discovery".into())
+        .spawn(system_fonts)
+}
+
+fn system_fonts() -> bevy::text::FontCx {
+    let mut fonts = bevy::text::FontCx::default();
     let system = std::env::var_os("SystemRoot")
         .or_else(|| std::env::var_os("windir"))
         .map(|directory| PathBuf::from(directory).join("Fonts"));
@@ -273,6 +281,26 @@ pub(crate) fn install_font_options(app: &mut App) {
     fonts
         .collection
         .load_fonts_from_paths(system.into_iter().chain(user));
+    fonts
+}
+
+fn finish_scan(scan: FontScan) -> bevy::text::FontCx {
+    match scan {
+        Ok(worker) => {
+            if let Ok(fonts) = worker.join() {
+                return fonts;
+            }
+            warn!("Font discovery stopped early. Reading fonts on the main thread.");
+        }
+        Err(error) => {
+            warn!("Could not start font discovery ({error}). Reading fonts on the main thread.");
+        }
+    }
+    system_fonts()
+}
+
+pub(crate) fn install_font_options(app: &mut App, scan: FontScan) {
+    let mut fonts = finish_scan(scan);
     let mut families: Vec<_> = fonts
         .collection
         .family_names()
@@ -282,6 +310,7 @@ pub(crate) fn install_font_options(app: &mut App) {
     families.sort_unstable();
     families.dedup();
     families.insert(0, DEFAULT_FONT_CAPTION.to_owned());
+    app.insert_resource(fonts);
     app.insert_resource(FontChoice {
         families,
         pending: None,
@@ -428,6 +457,34 @@ pub(crate) fn centered_line(parent: &mut ChildSpawnerCommands, bounds: Node, tex
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_choices_are_ready_before_the_first_frame_even_when_the_worker_cannot_start() {
+        fn choices(scan: FontScan) -> Vec<String> {
+            let mut app = App::new();
+            app.init_resource::<bevy::text::FontCx>();
+            install_font_options(&mut app, scan);
+            let choice = app.world().resource::<FontChoice>();
+            assert!(choice.pending.is_none());
+            let families = choice.families.clone();
+            assert_eq!(families[0], DEFAULT_FONT_CAPTION);
+            assert!(families[1..].windows(2).all(|pair| pair[0] < pair[1]));
+            let mut fonts = app.world_mut().resource_mut::<bevy::text::FontCx>();
+            let installed: std::collections::BTreeSet<_> = fonts
+                .collection
+                .family_names()
+                .filter(|name| !name.is_empty() && UiFont::named(name).is_some())
+                .collect();
+            assert!(families[1..].iter().map(String::as_str).eq(installed));
+            families
+        }
+
+        let worker = start_font_scan().expect("start font discovery");
+        assert_ne!(worker.thread().id(), std::thread::current().id());
+        let background = choices(Ok(worker));
+        let fallback = choices(Err(std::io::Error::other("no worker available")));
+        assert_eq!(fallback, background);
+    }
 
     #[test]
     fn buttons_light_unusable_then_on_then_hovered() {

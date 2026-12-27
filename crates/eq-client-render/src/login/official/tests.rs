@@ -2266,6 +2266,8 @@ fn early_list(install: PathBuf, skin: bool) {
     assert_centred(&mut app);
     advance_login(&mut app, 799);
     assert_centred(&mut app);
+    advance_login(&mut app, 1000);
+    assert_centred(&mut app);
     advance_login(&mut app, 1);
     assert!((logo_width(&mut app) - initial).abs() < 0.01);
     for _ in 0..10 {
@@ -2280,7 +2282,7 @@ fn early_list(install: PathBuf, skin: bool) {
     assert_eq!(activity_alpha(&mut app), None);
     assert_eq!(lake_layers(&mut app), layers);
     assert!(app.world().resource::<LoginScene>().opening());
-    advance_login(&mut app, 12959);
+    advance_login(&mut app, 11959);
     assert!(app.world().resource::<LoginScene>().opening());
     advance_login(&mut app, 1);
     assert!(app.world().resource::<LoginScene>().lake());
@@ -2290,7 +2292,7 @@ fn early_list(install: PathBuf, skin: bool) {
 }
 
 #[test]
-fn an_early_server_list_uses_the_same_second_and_slide_as_the_login_form() {
+fn an_early_server_list_waits_two_seconds_for_the_slide_without_moving_the_deadline() {
     early_list(pictured("early-list"), true);
     early_list(installation("early-plain-list", &[]), false);
 }
