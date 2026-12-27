@@ -210,7 +210,7 @@ fn missing_line(id: u32, args: &[String]) -> Option<String> {
         (9191, []) => "You can cast this spell only in combat.".into(),
         (9192, []) => "You can use this ability only out of combat.".into(),
         (9194, []) => "You can use this ability only in combat.".into(),
-        (13004, []) => "You need a higher level to learn this discipline.".into(),
+        (13004, []) => "You need a higher level to use this discipline.".into(),
         (11004, [new, known]) => format!("You already know {known}, a higher rank of {new}."),
         (11015, [actor]) => format!("{actor} rampages in all directions!"),
         // Mob::CommonDamage sends different arguments to the victim and observers.
@@ -344,7 +344,7 @@ mod tests {
             (9191, "You can cast this spell only in combat."),
             (9192, "You can use this ability only out of combat."),
             (9194, "You can use this ability only in combat."),
-            (13004, "You need a higher level to learn this discipline."),
+            (13004, "You need a higher level to use this discipline."),
         ] {
             assert_eq!(table.linked(id, &[]), Said::own(expected), "{id}");
         }
