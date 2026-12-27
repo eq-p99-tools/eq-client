@@ -1,4 +1,5 @@
 //! The SDK feeds the same admission, player and camp reducer as the graphical host.
+mod motion;
 mod target;
 mod zone;
 use crate::observe;
@@ -29,11 +30,13 @@ struct Published {
     revision: u64,
     at: Instant,
     actors: Vec<(u16, u64)>,
+    movement: Option<motion::Permit>,
 }
 
 pub(crate) struct Host {
     world: ClientWorld,
     zone: zone::Zone,
+    motion: Option<Box<motion::Motion>>,
     commands: SyncSender<ClientCommand>,
     wake: Wake,
     phase: &'static str,
@@ -65,6 +68,7 @@ impl Host {
         Self {
             world: ClientWorld::default(),
             zone: zone::Zone::Disabled,
+            motion: None,
             commands,
             wake,
             phase: "login",
@@ -114,6 +118,7 @@ impl Host {
         }
         self.seen.clear();
         self.zone = zone::Zone::Disabled;
+        self.motion = None;
         self.terminal = Some(result);
         self.phase("disconnected");
     }
@@ -164,7 +169,10 @@ impl Host {
         };
 
         let prior = self.scope();
-        self.world.apply(&update, now, &NoSpells);
+        let changes = self.world.apply(&update, now, &NoSpells);
+        if let Some(motion) = self.motion.as_mut() {
+            motion.receive(&self.world, &changes);
+        }
         self.target_update(&update, now);
         if let Some(done) = self.world.camp_completion() {
             self.completion = Some(done);
@@ -212,6 +220,7 @@ impl Host {
         }
         self.zone.poll(&self.world);
         self.expire_target(now);
+        self.advance_motion(now);
         if let Some(start) = self.camping {
             if now.duration_since(start) >= Duration::from_secs(60) {
                 self.finish(Err("camp response timed out"));
@@ -280,6 +289,9 @@ impl Host {
         let Operation::Act(action) = &request.operation else {
             return Err("unsupported_headless_operation");
         };
+        if self.moving() {
+            return Err("movement_pending");
+        }
         if now >= self.until {
             return Err("session_expired");
         }
@@ -329,6 +341,12 @@ impl Host {
             self.wake.wake();
             return Ok(());
         }
+        if let Ok(steps) = action.program().into_steps()
+            && let [eq_client_script::Step::Move(direction, duration)] = steps.as_slice()
+        {
+            let permit = entry.movement.ok_or("movement_not_observed")?;
+            return self.start_move(permit, *direction, *duration, now);
+        }
         let actors = entry.actors.clone();
         self.select(
             action,
@@ -346,6 +364,15 @@ impl Host {
         }
         let id = request.id;
         self.processed = id;
+        if let Operation::Stop(run_id) = request.operation {
+            self.receipt = match self.stop_movement(run_id, now) {
+                Ok(()) => {
+                    json!({"id":id,"run_id":run_id,"outcome":"stop_requested","code":"stop_requested"})
+                }
+                Err(reason) => json!({"id":id,"outcome":"rejected","code":reason}),
+            };
+            return;
+        }
         self.receipt = match self.submit(request, now) {
             Ok(()) => {
                 self.run = json!({
@@ -364,24 +391,38 @@ impl Host {
         }
     }
 
-    fn status(&mut self, closed: bool, now: Instant, actors: &mut Vec<(u16, u64)>) -> Vec<u8> {
+    fn status(
+        &mut self,
+        closed: bool,
+        now: Instant,
+        ready: bool,
+        actors: &mut Vec<(u16, u64)>,
+    ) -> Vec<u8> {
         self.revision += 1;
         let scope = self.scope();
         let snapshot = scope
             .as_ref()
             .map(|_| observe::snapshot(&self.world, self.connection, actors));
         let mut capabilities = Vec::new();
-        if self.pending.is_none() && self.camping.is_none() && self.camp_pair(now).is_ok() {
+        if !self.moving()
+            && self.pending.is_none()
+            && self.camping.is_none()
+            && self.camp_pair(now).is_ok()
+        {
             capabilities.push("camp");
         }
         if scope.is_some()
+            && !self.moving()
             && self.pending.is_none()
             && self.camping.is_none()
             && self.world.can(eq_client_core::Capability::Talking)
         {
             capabilities.push("say");
         }
-        if self.offers_target() {
+        if ready {
+            capabilities.push("move");
+        }
+        if !self.moving() && self.offers_target() {
             capabilities.push("target");
         }
         let camp = self.completion.map(|done| {
@@ -405,7 +446,7 @@ impl Host {
             "world":scope.as_ref().map(scope_json),"agent":snapshot,
             "session":{"version":1, "host":"headless", "phase":self.phase,
                 "connection_revision":self.connection, "selection":null, "camp":camp,
-                "zone":self.zone.status(&self.world), "capabilities":capabilities},
+                "movement":self.movement_status(ready), "zone":self.zone.status(&self.world), "capabilities":capabilities},
         })
         .to_string()
         .into_bytes()
@@ -414,7 +455,8 @@ impl Host {
     pub fn exchange(&mut self, writer: &Writer, mut clock: impl FnMut() -> Instant) -> Outcome {
         let now = clock();
         let mut actors = Vec::new();
-        let status = self.status(false, now, &mut actors);
+        let movement = self.movement_permit();
+        let status = self.status(false, now, movement.is_some(), &mut actors);
         let request = writer
             .exchange(&status)
             .map_err(|_| "control exchange failed")?;
@@ -433,6 +475,7 @@ impl Host {
                 revision: self.revision,
                 at: now,
                 actors,
+                movement,
             });
         }
         Ok(())
@@ -441,7 +484,7 @@ impl Host {
     pub fn close(&mut self, writer: &Writer) -> Outcome {
         self.finish(self.finished());
         writer
-            .close(&self.status(true, Instant::now(), &mut Vec::new()))
+            .close(&self.status(true, Instant::now(), false, &mut Vec::new()))
             .map_err(|_| "cannot publish final status")
     }
 }
