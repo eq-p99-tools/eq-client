@@ -85,7 +85,7 @@ impl FrameCheck {
         {
             return false;
         }
-        let Ok(reference) = cover.0.reference.lock() else {
+        let Ok(reference) = cover.signal.reference.lock() else {
             return false;
         };
         if reference.as_ref().is_none_or(|r| r.size != size) {
@@ -115,14 +115,14 @@ fn observed(
         return;
     }
     check.pending = None;
-    if let Ok(reference) = cover.0.reference.lock()
+    if let Ok(reference) = cover.signal.reference.lock()
         && reference.as_ref().is_some_and(|r| r.matches(&event.image))
         && let Ok(mut painting) = paintings.single_mut()
     {
         check.matched = Some(event.image.size());
         // Count the overlap only on normal frames rendered after the match.
         painting.restart();
-        if let Some((start, ..)) = cover.0.launched.get() {
+        if let Some((start, ..)) = cover.signal.launched.get() {
             info!(elapsed=?start.elapsed(),"Opening painting matched in the game window");
         }
     }
@@ -135,7 +135,7 @@ impl Cover {
             size: UVec2::new(40, 24),
             bytes: [131, 90, 37, 255].repeat(40 * 24),
         };
-        *self.0.reference.lock().unwrap() = Some(Reference::new(&frame, size));
+        *self.signal.reference.lock().unwrap() = Some(Reference::new(&frame, size));
     }
 }
 

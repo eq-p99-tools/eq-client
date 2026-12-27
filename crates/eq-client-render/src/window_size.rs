@@ -328,6 +328,7 @@ fn settle(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut bounds: Bounds,
     mut geometry: Option<ResMut<Geometry>>,
+    #[cfg(windows)] mut cover: Option<ResMut<crate::first_paint::Cover>>,
 ) {
     for created in created.read() {
         if let Ok(mut window) = windows.get_mut(created.window) {
@@ -348,6 +349,10 @@ fn settle(
                     geometry.last = Some(Saved::normal(&window));
                 }
                 window.set_maximized(true);
+                #[cfg(windows)]
+                if let Some(cover) = cover.as_deref_mut() {
+                    cover.maximizing();
+                }
             }
         }
     }
@@ -629,6 +634,25 @@ mod tests {
             app.world().get::<Window>(id).unwrap().position,
             WindowPosition::At(IVec2::new(0, 5))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_cover_waits_for_the_window_backend_to_process_the_maximize_request() {
+        use crate::first_paint::Cover;
+        let folder = Folder(crate::profile_files::Scratch::new());
+        std::fs::write(folder.0.0.join(FILE), "1111 777 -1720 42 maximized\n").unwrap();
+        let (mut app, id) = folder.opening(1.5, true, None);
+        app.init_resource::<Cover>();
+        app.world().resource::<Cover>().after_window_changes();
+        assert!(!app.world().resource::<Cover>().placed());
+        app.update();
+        assert!(!app.world().resource::<Cover>().placed());
+        let mut window = app.world_mut().get_mut::<Window>(id).unwrap();
+        assert_eq!(window.internal.take_maximize_request(), Some(true));
+        let cover = app.world().resource::<Cover>();
+        cover.after_window_changes();
+        assert!(cover.placed());
     }
 
     #[test]

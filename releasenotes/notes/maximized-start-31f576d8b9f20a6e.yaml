@@ -1,0 +1,2 @@
+fixes:
+  - "On Windows, the opening picture no longer shrinks briefly and shows the desktop when the game starts maximized."

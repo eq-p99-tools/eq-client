@@ -14,8 +14,69 @@ use winsafe::{self as w, co, gui, prelude::*};
 
 #[derive(Clone, Copy)]
 pub(super) struct Plan {
-    pub(super) picture: Area,
+    pub(super) surface: Surface,
     outer: IVec2,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Surface {
+    picture: Area,
+    // Windows can still be drawing the title bar after reporting maximized.
+    // Keep it covered until the handoff or a real restore.
+    work: Option<Area>,
+}
+
+impl Surface {
+    fn bounds(self) -> Area {
+        self.work.unwrap_or(self.picture)
+    }
+
+    fn track(self, picture: Area, maximized: bool, placed: bool) -> Self {
+        if self.work.is_some() && !placed {
+            return self;
+        }
+        // Never stretch a strip back to the old monitor if the player
+        // moved the window. Only the title inset can change in place.
+        let work = self.work.filter(|work| {
+            maximized
+                && work.origin.x == picture.origin.x
+                && work.size.x == picture.size.x
+                && work.origin.y <= picture.origin.y
+                && i64::from(work.origin.y) + i64::from(work.size.y)
+                    == i64::from(picture.origin.y) + i64::from(picture.size.y)
+        });
+        Self { picture, work }
+    }
+
+    fn top(self) -> i32 {
+        self.picture.origin.y - self.bounds().origin.y
+    }
+
+    fn copy(self, dc: &w::HDC, mem: &w::HDC, source: w::SIZE) -> w::AnyResult<()> {
+        // Extend the top row into the title strip. The painting and its
+        // reference samples keep the game viewport's size and alignment.
+        let top = self.top();
+        let width = self.picture.size.x.cast_signed();
+        if top > 0 {
+            dc.StretchBlt(
+                w::POINT::default(),
+                w::SIZE::with(width, top),
+                mem,
+                w::POINT::default(),
+                w::SIZE::with(source.cx, 1),
+                co::ROP::SRCCOPY,
+            )?;
+        }
+        dc.StretchBlt(
+            w::POINT::with(0, top),
+            w::SIZE::with(width, self.picture.size.y.cast_signed()),
+            mem,
+            w::POINT::default(),
+            source,
+            co::ROP::SRCCOPY,
+        )?;
+        Ok(())
+    }
 }
 
 impl Plan {
@@ -23,9 +84,11 @@ impl Plan {
         window.position = bevy::window::WindowPosition::At(self.outer);
         // A scale override asks winit for physical pixels at creation.
         // Remove it before the first layout, when the desktop scale is known.
-        window.resolution =
-            bevy::window::WindowResolution::new(self.picture.size.x, self.picture.size.y)
-                .with_scale_factor_override(1.0);
+        window.resolution = bevy::window::WindowResolution::new(
+            self.surface.picture.size.x,
+            self.surface.picture.size.y,
+        )
+        .with_scale_factor_override(1.0);
     }
 }
 
@@ -91,7 +154,13 @@ fn plan(
     };
     Plan {
         outer: picture.origin - inset,
-        picture,
+        surface: Surface {
+            picture,
+            work: maximized.then_some(Area {
+                origin,
+                size: available,
+            }),
+        },
     }
 }
 
@@ -147,17 +216,17 @@ fn popup(initial: Area) -> gui::WindowMain {
 
 pub(super) fn show(
     signal: &Arc<Signal>,
-    initial: Area,
+    initial: Surface,
     start: Instant,
     art: Art,
 ) -> w::AnyResult<()> {
     let seen = Cell::new(false);
     let area = std::rc::Rc::new(Cell::new(initial));
-    let frame = RefCell::new(art.draw(initial.size));
+    let frame = RefCell::new(art.draw(initial.picture.size));
     if signal.stop.load(Ordering::Acquire) || start.elapsed() >= LIMIT {
         return Ok(());
     }
-    let wnd = popup(initial);
+    let wnd = popup(initial.bounds());
     let create = wnd.clone();
     wnd.on().wm_create(move |_| {
         // Layered and transparent together let clicks fall through,
@@ -165,18 +234,19 @@ pub(super) fn show(
         create
             .hwnd()
             .SetLayeredWindowAttributes(w::COLORREF::default(), 255, co::LWA::ALPHA)?;
-        place(create.hwnd(), initial)?;
+        place(create.hwnd(), initial.bounds())?;
         create.hwnd().SetTimer(1, 32, None)?;
         Ok(0)
     });
     wnd.on().wm_erase_bkgnd(|_| Ok(1));
     let paint = wnd.clone();
     let bounds = area.clone();
-    let extent = Cell::new(initial.size);
+    let extent = Cell::new(initial.picture.size);
     let first = Cell::new(true);
     let timing = signal.clone();
     wnd.on().wm_paint(move || {
-        let size = bounds.get().size;
+        let surface = bounds.get();
+        let size = surface.picture.size;
         let dc = paint.hwnd().BeginPaint()?;
         let mut frame = frame.borrow_mut();
         if first.get() || extent.get() != size {
@@ -188,7 +258,6 @@ pub(super) fn show(
             }
         }
         let source = w::SIZE::with(frame.size.x.cast_signed(), frame.size.y.cast_signed());
-        let target = w::SIZE::with(size.x.cast_signed(), size.y.cast_signed());
         super::START.get_or_init(Instant::now);
         // Restore just the pixels under the spinner once GDI has copied them.
         // A full copy per tick would allocate up to 8 MiB every 32 ms.
@@ -200,14 +269,7 @@ pub(super) fn show(
         }
         let mem = dc.CreateCompatibleDC()?;
         let _selected = mem.SelectObject(&*bitmap)?;
-        dc.StretchBlt(
-            w::POINT::default(),
-            target,
-            &mem,
-            w::POINT::default(),
-            source,
-            co::ROP::SRCCOPY,
-        )?;
+        surface.copy(&dc, &mem, source)?;
         if first.replace(false) {
             let _ = timing.drawn.set(start.elapsed());
             info!(elapsed=?start.elapsed(),?size,"First CPU painting drawn");
@@ -233,11 +295,17 @@ pub(super) fn show(
                 tick.close();
                 return Ok(());
             }
+            // Check the state before reading the rectangle so an old
+            // restore rectangle cannot be paired with a later maximize.
+            let placed = signal.placed.load(Ordering::Acquire);
+            let maximized = front.IsZoomed();
             if let Ok(next) = current(&front)
                 && next.size.min_element() > 0
-                && area.replace(next) != next
             {
-                place(tick.hwnd(), next)?;
+                let next = area.get().track(next, maximized, placed);
+                if area.replace(next).bounds() != next.bounds() {
+                    place(tick.hwnd(), next.bounds())?;
+                }
             }
         }
         tick.hwnd().InvalidateRect(None, false)?;
@@ -295,6 +363,104 @@ mod tests {
     }
 
     #[test]
+    fn a_maximized_cover_keeps_the_title_strip_until_handoff() {
+        for (start, inset) in [
+            (IVec2::ZERO, IVec2::new(8, 31)),
+            (IVec2::new(-2560, 42), IVec2::new(12, 47)),
+        ] {
+            let work = Area {
+                origin: start,
+                size: UVec2::new(2560, 1392),
+            };
+            let initial = plan(
+                None,
+                UVec2::new(1280, 720),
+                true,
+                start,
+                start + work.size.as_ivec2(),
+                inset,
+            )
+            .surface;
+            assert_eq!(initial.bounds(), work);
+            let title = inset.y - inset.x;
+            assert_eq!(initial.top(), title);
+            assert_eq!(initial.picture.origin, start + IVec2::new(0, title));
+            assert_eq!(initial.picture.size.y, work.size.y - title.cast_unsigned());
+            let mut current = initial;
+            for placed in [false, true, true] {
+                current = current.track(initial.picture, true, placed);
+                assert_eq!(current.bounds(), work);
+                assert_eq!(current.top(), title);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_maximized_start_ignores_the_temporary_restore_bounds() {
+        let corner = IVec2::new(400, 200);
+        let size = UVec2::new(1280, 720);
+        let opening = |maximized| {
+            plan(
+                Some(corner),
+                size,
+                maximized,
+                IVec2::ZERO,
+                IVec2::new(2560, 1392),
+                IVec2::new(8, 31),
+            )
+            .surface
+        };
+        let restored = opening(false).picture;
+        let initial = opening(true);
+        let mut current = initial;
+        for actual in [initial.picture, restored, restored] {
+            current = current.track(actual, false, false);
+            assert_eq!(current, initial);
+        }
+        // The desktop can correct the inset. Once maximized, follow even
+        // a return to the very bounds that were ignored during startup.
+        let actual = Area {
+            origin: IVec2::new(0, 24),
+            size: UVec2::new(2560, 1368),
+        };
+        let settled = current.track(actual, true, true);
+        assert_eq!(settled.picture, actual);
+        assert_eq!(settled.bounds(), initial.bounds());
+        assert_eq!(settled.top(), 24);
+        let other = Area {
+            origin: IVec2::new(-2560, 24),
+            ..actual
+        };
+        assert_eq!(settled.track(other, true, true).bounds(), other);
+        assert_eq!(settled.track(restored, false, true), opening(false));
+        assert_eq!(opening(false).track(actual, false, false).bounds(), actual);
+    }
+
+    #[test]
+    fn restore_before_the_first_maximized_timer_tick_follows_the_player() {
+        let initial = plan(
+            None,
+            UVec2::new(1280, 720),
+            true,
+            IVec2::ZERO,
+            IVec2::new(2560, 1392),
+            IVec2::new(8, 31),
+        )
+        .surface;
+        let restored = Area {
+            origin: IVec2::new(408, 231),
+            size: UVec2::new(1280, 720),
+        };
+        let before = initial.track(restored, false, false);
+        assert_eq!(before, initial);
+        // The game has maximized and the player has restored between ticks.
+        let after = before.track(restored, false, true);
+        assert_eq!(after.bounds(), restored);
+        assert_eq!(after.picture, restored);
+        assert_eq!(after.top(), 0);
+    }
+
+    #[test]
     fn the_primary_window_starts_under_the_picture_in_physical_pixels() {
         let start = IVec2::new(-1920, 0);
         let end = IVec2::new(0, 1040);
@@ -327,7 +493,7 @@ mod tests {
             let mut window = Window::default();
             plan.place(&mut window);
             assert_eq!(
-                plan.picture,
+                plan.surface.picture,
                 Area {
                     origin,
                     size: extent

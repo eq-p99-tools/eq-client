@@ -159,6 +159,10 @@ fn collect(
     materials: Extract<Res<Assets<StandardMaterial>>>,
     mut picture: ResMut<Picture>,
 ) {
+    #[cfg(windows)]
+    if let Some(opening) = first.as_ref() {
+        opening.after_window_changes();
+    }
     picture.painting = cover.iter().find_map(|(place, art)| {
         #[cfg(windows)]
         if first.is_some() {

@@ -62,7 +62,7 @@ pub fn begin_login_picture(
     let selected = start.elapsed();
     let cover = Cover::default();
     let (tx, rx) = mpsc::sync_channel(1);
-    let clock = cover.0.clone();
+    let clock = cover.signal.clone();
     let look = crate::login::LoginLook::preparing(move |images| {
         let _ = clock.decoded.set(start.elapsed());
         if !clock.stop.load(Ordering::Acquire)
@@ -78,14 +78,17 @@ pub fn begin_login_picture(
     let Ok(plan) = native::initial(initial) else {
         return;
     };
-    let _ = cover.0.launched.set((start, selected, start.elapsed()));
+    let _ = cover
+        .signal
+        .launched
+        .set((start, selected, start.elapsed()));
     let (done, closed) = mpsc::sync_channel(1);
-    let guard = Guard(cover.0.clone());
+    let guard = Guard(cover.signal.clone());
     let result = std::thread::Builder::new()
         .name("Opening picture".into())
         .spawn(move || {
             if let Ok(art) = rx.recv_timeout(LIMIT)
-                && let Err(error) = native::show(&guard.0, plan.picture, start, art)
+                && let Err(error) = native::show(&guard.0, plan.surface, start, art)
             {
                 eprintln!("Could not draw the opening picture: {error}");
             }
@@ -108,7 +111,7 @@ pub fn begin_login_picture(
 /// An installation or settings error must never have a cover in front of it.
 pub fn cancel_login_picture() {
     if let Some(opening) = Opening::take() {
-        opening.cover.0.stop();
+        opening.cover.signal.stop();
         let _ = opening.closed.recv_timeout(Duration::from_millis(250));
     }
 }
@@ -147,6 +150,7 @@ struct Signal {
     decoded: std::sync::OnceLock<Duration>,
     drawn: std::sync::OnceLock<Duration>,
     reference: Mutex<Option<matching::Reference>>,
+    placed: AtomicBool,
     stop: AtomicBool,
     closed: AtomicBool,
 }
@@ -170,11 +174,34 @@ impl Drop for Guard {
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct Cover(Arc<Signal>);
+pub(crate) struct Cover {
+    signal: Arc<Signal>,
+    maximizing: bool,
+}
+
+impl Cover {
+    pub(crate) fn maximizing(&mut self) {
+        self.maximizing = true;
+    }
+
+    // Extraction follows Last, where bevy_winit applies the saved normal
+    // bounds and then maximizes on the window thread. The timer need not
+    // witness that intermediate state before respecting a player's Restore.
+    pub(crate) fn after_window_changes(&self) {
+        if self.maximizing {
+            self.signal.placed.store(true, Ordering::Release);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn placed(&self) -> bool {
+        self.signal.placed.load(Ordering::Acquire)
+    }
+}
 
 impl Drop for Cover {
     fn drop(&mut self) {
-        self.0.stop();
+        self.signal.stop();
     }
 }
 
@@ -210,37 +237,37 @@ fn handoff(
     _main: NonSendMarker,
 ) {
     let mut painting = painted.single_mut().ok();
-    if cover.0.finished() {
+    if cover.signal.finished() {
         // Old render callbacks hold their own copy of the receipt.
         if let Some(ref mut art) = painting {
             art.restart();
         }
         commands.remove_resource::<Cover>();
         commands.remove_resource::<FrameCheck>();
-        if let Some((start, arguments, placement)) = cover.0.launched.get() {
+        if let Some((start, arguments, placement)) = cover.signal.launched.get() {
             info!(
-                ?arguments, ?placement, decoded=?cover.0.decoded.get(),
-                first_cpu_draw=?cover.0.drawn.get(),
-                first_gpu_observed=?cover.0.first_render.get(), handoff=?start.elapsed(),
+                ?arguments, ?placement, decoded=?cover.signal.decoded.get(),
+                first_cpu_draw=?cover.signal.drawn.get(),
+                first_gpu_observed=?cover.signal.first_render.get(), handoff=?start.elapsed(),
                 "Opening times since entering main"
             );
         }
         return;
     }
     let Ok((entity, window)) = windows.single() else {
-        cover.0.stop();
+        cover.signal.stop();
         return;
     };
     let size = area(entity).map_or_else(|| window.resolution.physical_size(), |bounds| bounds.size);
     if size.min_element() == 0 {
-        cover.0.stop();
+        cover.signal.stop();
         return;
     }
     let presented = painting.and_then(|art| art.displayed());
     if presented.is_some()
-        && let Some((start, ..)) = cover.0.launched.get()
+        && let Some((start, ..)) = cover.signal.launched.get()
     {
-        cover.0.first_render.get_or_init(|| start.elapsed());
+        cover.signal.first_render.get_or_init(|| start.elapsed());
     }
     if unavailable.is_some()
         || (!scene.opening() && !scene.lake())
@@ -251,17 +278,17 @@ fn handoff(
                 && elapsed >= OVERLAP
         })
     {
-        cover.0.stop();
+        cover.signal.stop();
     }
 }
 
 #[cfg(test)]
 impl Cover {
     pub(crate) fn stopped(&self) -> bool {
-        self.0.stop.load(Ordering::Acquire)
+        self.signal.stop.load(Ordering::Acquire)
     }
     pub(crate) fn closed(&self) {
-        self.0.closed.store(true, Ordering::Release);
+        self.signal.closed.store(true, Ordering::Release);
     }
 }
 
@@ -272,7 +299,7 @@ mod tests {
     #[test]
     fn closing_either_side_of_the_first_window_does_not_need_another_update() {
         let cover = Cover::default();
-        let signal = cover.0.clone();
+        let signal = cover.signal.clone();
         let guard = Guard(signal.clone());
         assert!(!signal.finished());
         drop(cover);
