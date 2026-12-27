@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import logging
 import socket
@@ -25,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import msgpack
 import numpy as np
 import torch
 from torch import Tensor
@@ -54,6 +56,8 @@ from eq_agent_trainer.model import (
     ModelConfig,
     TacticalPolicyNet,
     masked_logits,
+    unpack_policy_checkpoint,
+    validate_policy_state_dict,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -92,6 +96,7 @@ class _AgentRuntimeState:
     hidden: Tensor  # [1, 1, gru_hidden]
     event_ring: EventRingAccumulator
     last_session_id: int
+    ticks_since_swap: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,21 +201,16 @@ class PolicyServerEngine:
         self.rollout_horizon = rollout_horizon
         self.step_callback = step_callback
 
-        self.model = (
-            (model or TacticalPolicyNet()).to(device=self.device, dtype=self.infer_dtype).eval()
-        )
+        # Deep-copy any caller-provided model so BF16 conversion never mutates a shared learner.
+        base_model = copy.deepcopy(model) if model is not None else TacticalPolicyNet()
+        self.model = base_model.to(device=self.device, dtype=self.infer_dtype).eval()
         if self.device.type == "cuda":
             self.model.gru.flatten_parameters()
 
         self._policy_version = int(policy_version)
-        self._ticks_since_swap = 0
         self._staged_weights: tuple[int, dict[str, Tensor]] | None = None
         self._watch_path: Path | None = None if watch_checkpoint is None else Path(watch_checkpoint)
-        self._last_watch_mtime_ns: int | None = (
-            self._watch_path.stat().st_mtime_ns
-            if self._watch_path is not None and self._watch_path.exists()
-            else None
-        )
+        self._last_watch_sig: tuple[int, int] | None = self._stat_sig(self._watch_path)
 
         self._agents: dict[tuple[int, int], _AgentRuntimeState] = {}
         self._generator: torch.Generator | None = None
@@ -225,8 +225,20 @@ class PolicyServerEngine:
 
     @property
     def ticks_since_swap(self) -> int:
-        """Number of batches processed since the last rollout boundary."""
-        return self._ticks_since_swap
+        """Maximum ticks processed by any active agent since the last rollout boundary."""
+        if not self._agents:
+            return 0
+        return max(st.ticks_since_swap for st in self._agents.values())
+
+    @staticmethod
+    def _stat_sig(path: Path | None) -> tuple[int, int] | None:
+        if path is None or not path.exists():
+            return None
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
 
     @property
     def active_agent_count(self) -> int:
@@ -247,61 +259,94 @@ class PolicyServerEngine:
     def stage_weights(
         self,
         weights: dict[str, Tensor] | Path | str,
-        new_version: int,
+        new_version: int | None = None,
         *,
         immediate: bool = False,
-    ) -> None:
-        """Stage new `state_dict` weights to activate at the next rollout boundary.
+    ) -> bool:
+        """Validate and stage new weights to activate at the next rollout boundary.
 
-        When `weights` is a path, it is strictly loaded via `torch.load(..., weights_only=True)`.
+        Checks parameter names, shapes, and finiteness before staging or applying so an invalid
+        checkpoint never half-loads into the live model. When `weights` is a file path, it is
+        loaded strictly with `torch.load(..., weights_only=True)` and uses its embedded
+        `policy_version` when `new_version` is omitted. Returns `True` if accepted.
         """
-        if new_version <= self._policy_version:
-            return
-        if isinstance(weights, (str, Path)):
-            sd: dict[str, Tensor] = torch.load(Path(weights), map_location="cpu", weights_only=True)
-        else:
-            sd = {k: v.detach().cpu().clone() for k, v in weights.items()}
+        try:
+            if isinstance(weights, (str, Path)):
+                raw = torch.load(Path(weights), map_location="cpu", weights_only=True)
+                sd_raw, file_ver = unpack_policy_checkpoint(raw)
+                resolved_ver = file_ver if new_version is None else int(new_version)
+            else:
+                sd_raw, embedded_ver = unpack_policy_checkpoint(weights)
+                resolved_ver = embedded_ver if new_version is None else int(new_version)
+
+            if resolved_ver is None:
+                raise ValueError(
+                    "Checkpoint has no embedded policy_version and new_version was not provided"
+                )
+            if resolved_ver <= self._policy_version:
+                return False
+            if self._staged_weights is not None and resolved_ver <= self._staged_weights[0]:
+                return False
+
+            validated = validate_policy_state_dict(self.model, sd_raw)
+        except Exception as exc:
+            LOGGER.warning("Refusing invalid policy checkpoint (%s): %s", weights, exc)
+            return False
 
         if immediate:
-            self._apply_weights(new_version, sd)
+            self._apply_weights(resolved_ver, validated)
         else:
-            self._staged_weights = (int(new_version), sd)
+            self._staged_weights = (int(resolved_ver), validated)
+        return True
 
     def _poll_watch_checkpoint(self) -> None:
-        if self._watch_path is None or not self._watch_path.exists():
+        sig = self._stat_sig(self._watch_path)
+        if sig is None or sig == self._last_watch_sig:
             return
+        assert self._watch_path is not None
+        self._last_watch_sig = sig
         try:
-            mtime_ns = self._watch_path.stat().st_mtime_ns
-        except OSError:
+            raw = torch.load(self._watch_path, map_location="cpu", weights_only=True)
+            sd_raw, file_ver = unpack_policy_checkpoint(raw)
+            if file_ver is None:
+                raise ValueError("Watched checkpoint must store an explicit integer policy_version")
+            if file_ver <= self._policy_version:
+                return
+            if self._staged_weights is not None and file_ver <= self._staged_weights[0]:
+                return
+            validated = validate_policy_state_dict(self.model, sd_raw)
+        except Exception as exc:
+            LOGGER.warning(
+                "Refusing updated checkpoint %s (keeping policy_version=%d): %s",
+                self._watch_path,
+                self._policy_version,
+                exc,
+            )
             return
-        if self._last_watch_mtime_ns is not None and mtime_ns <= self._last_watch_mtime_ns:
-            return
-        try:
-            sd = torch.load(self._watch_path, map_location="cpu", weights_only=True)
-        except Exception:
-            LOGGER.warning("Failed to stage updated checkpoint from %s", self._watch_path)
-            return
-        self._last_watch_mtime_ns = mtime_ns
-        next_version = (
-            self._staged_weights[0] + 1
-            if self._staged_weights is not None
-            else self._policy_version + 1
-        )
-        self._staged_weights = (next_version, sd)
+        self._staged_weights = (int(file_ver), validated)
 
     def _apply_weights(self, new_version: int, state_dict: dict[str, Tensor]) -> None:
-        self.model.load_state_dict(state_dict)
-        self.model.to(device=self.device, dtype=self.infer_dtype).eval()
+        validated = validate_policy_state_dict(self.model, state_dict)
+        converted = {
+            k: v.to(
+                device=self.device,
+                dtype=self.infer_dtype if v.dtype.is_floating_point else v.dtype,
+            )
+            for k, v in validated.items()
+        }
+        self.model.load_state_dict(converted)
+        self.model.eval()
         if self.device.type == "cuda":
             self.model.gru.flatten_parameters()
         self._policy_version = int(new_version)
         self._staged_weights = None
         LOGGER.info("Hot-swapped policy weights to policy_version=%d", self._policy_version)
 
-    def _maybe_swap_at_rollout_boundary(self) -> None:
+    def _maybe_swap_at_rollout_boundary(self, batch_states: list[_AgentRuntimeState]) -> None:
         self._poll_watch_checkpoint()
-        if self._ticks_since_swap >= self.rollout_horizon:
-            self._ticks_since_swap = 0
+        if any(st.ticks_since_swap >= self.rollout_horizon for st in batch_states):
+            for st in self._agents.values():
+                st.ticks_since_swap = 0
             if self._staged_weights is not None:
                 new_ver, sd = self._staged_weights
                 self._apply_weights(new_ver, sd)
@@ -309,10 +354,7 @@ class PolicyServerEngine:
     @torch.inference_mode()
     def step_batch(self, conn_id: int, tick_batch: TickBatch) -> ActionBatch:
         """Run one batched inference tick for all agents in `tick_batch`."""
-        self._maybe_swap_at_rollout_boundary()
-
         if not tick_batch.steps:
-            self._ticks_since_swap += 1
             return ActionBatch(
                 protocol_version=PROTOCOL_VERSION,
                 schema_version=OBS_SCHEMA_VERSION,
@@ -351,6 +393,8 @@ class PolicyServerEngine:
             feats.append(feat)
             h_list.append(st.hidden)
             states.append(st)
+
+        self._maybe_swap_at_rollout_boundary(states)
 
         self_t = torch.from_numpy(np.stack([f.self_vec for f in feats])).to(
             device=self.device, dtype=self.infer_dtype
@@ -508,7 +552,8 @@ class PolicyServerEngine:
         if self.step_callback is not None and records:
             self.step_callback(records)
 
-        self._ticks_since_swap += 1
+        for st in states:
+            st.ticks_since_swap += 1
         return ActionBatch(
             protocol_version=PROTOCOL_VERSION,
             schema_version=OBS_SCHEMA_VERSION,
@@ -657,8 +702,17 @@ class AsyncIpcServer:
 
                 if fault.disconnect_after_n > 0 and conn_batches >= fault.disconnect_after_n:
                     break
-        except (ValueError, EOFError) as exc:
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            EOFError,
+            msgpack.ExtraData,
+            msgpack.UnpackException,
+        ) as exc:
             LOGGER.warning("Closing IPC connection %d due to protocol error: %s", conn_id, exc)
+        except ConnectionError as exc:
+            LOGGER.info("IPC connection %d closed by peer: %s", conn_id, exc)
         finally:
             self._client_writers.discard(writer)
             self.engine.clear_connection(conn_id)
@@ -716,16 +770,27 @@ def load_engine_from_checkpoint(
     rollout_horizon: int = 512,
     watch: bool = False,
 ) -> PolicyServerEngine:
-    """Build a `PolicyServerEngine`, loading `state_dict` safely with `weights_only=True`."""
-    resolved_device = "cuda" if (device == "cuda" and torch.cuda.is_available()) else "cpu"
+    """Build a `PolicyServerEngine`, loading checkpoints safely with `weights_only=True`."""
+    if device == "cuda" and not torch.cuda.is_available():
+        LOGGER.warning("Requested --device cuda but CUDA is unavailable; falling back to CPU.")
+        resolved_device = "cpu"
+    else:
+        resolved_device = device
+
     model_cfg = ModelConfig.load_json(config_path) if config_path is not None else ModelConfig()
     model = TacticalPolicyNet(model_cfg)
 
     version = 0
-    if checkpoint_path is not None:
-        sd = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=True)
-        model.load_state_dict(sd)
-        version = 1
+    if checkpoint_path is None:
+        LOGGER.warning(
+            "No --checkpoint provided; serving randomly initialized weights (policy_version=0)."
+        )
+    else:
+        raw = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=True)
+        sd_raw, file_ver = unpack_policy_checkpoint(raw)
+        validated = validate_policy_state_dict(model, sd_raw)
+        model.load_state_dict(validated)
+        version = file_ver if file_ver is not None else 1
 
     return PolicyServerEngine(
         model,

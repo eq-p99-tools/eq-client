@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
+import os
+import socket
+import struct
 import time
 from pathlib import Path
 
@@ -23,6 +27,7 @@ from eq_agent_trainer.ipc_server import (
     FaultInjectionConfig,
     PolicyServerEngine,
     StepInferenceRecord,
+    load_engine_from_checkpoint,
 )
 from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights
 from tests.synthetic_fixtures import make_group_obs, make_solo_obs
@@ -360,3 +365,209 @@ def test_stochastic_mode_emits_finite_log_probs_and_serve_cli_parser() -> None:
     assert args.rollout_horizon == 256
     assert args.fault_delay_ms == 95.0
     assert args.stochastic is True
+
+
+def test_refused_bad_checkpoint_leaves_weights_outputs_and_connection_untouched(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Wrong-shape or NaN checkpoints are refused whole; weights, outputs, and socket stay live."""
+
+    async def _run() -> None:
+        torch.manual_seed(10)
+        m1 = TacticalPolicyNet()
+        with torch.no_grad():
+            m1.locomotion_mode_head.bias.copy_(torch.tensor([0.0, 5.0, 0.0, 0.0]))
+            m1.steer_mean_head.bias.copy_(torch.tensor([-2.0, 0.5, 0.0]))
+
+        engine = PolicyServerEngine(
+            m1, device="cpu", deterministic=True, policy_version=1, rollout_horizon=2
+        )
+        before_sd = {k: v.detach().clone() for k, v in engine.model.state_dict().items()}
+
+        # Build a checkpoint with different weights + ONE wrong value_head shape
+        torch.manual_seed(99)
+        bad_shape_sd = TacticalPolicyNet().state_dict()
+        bad_shape_sd["value_head.2.weight"] = torch.zeros((2, 128))
+        bad_shape_path = tmp_path / "bad_shape.pt"
+        torch.save({"policy_version": 2, "state_dict": bad_shape_sd}, bad_shape_path)
+
+        # Build a checkpoint with a NaN tensor
+        bad_nan_sd = TacticalPolicyNet().state_dict()
+        bad_nan_sd["value_head.2.bias"] = torch.tensor([float("nan")])
+        bad_nan_path = tmp_path / "bad_nan.pt"
+        torch.save({"policy_version": 3, "state_dict": bad_nan_sd}, bad_nan_path)
+
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            cli = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli.connect()
+            b = _make_batch(tick_id=1, agent_ids=(0,), recurrent_reset=True)
+            ref_reply = await cli.step(b)
+            assert ref_reply is not None
+            assert ref_reply.actions[0].policy_version == 1
+
+            with caplog.at_level(logging.WARNING):
+                assert engine.stage_weights(bad_shape_path) is False
+                assert engine.stage_weights(bad_nan_path) is False
+
+            # Step across multiple rollout boundaries: connection stays open, weights & output equal
+            for tid in (2, 3, 4):
+                rep = await cli.step(_make_batch(tick_id=tid, agent_ids=(0,), recurrent_reset=True))
+                assert rep is not None
+                assert rep.actions[0].policy_version == 1
+                assert rep.actions[0].intent == ref_reply.actions[0].intent
+
+            for k, orig_v in before_sd.items():
+                assert torch.equal(engine.model.state_dict()[k], orig_v), f"Tensor {k} mutated!"
+            await cli.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_watch_checkpoint_reads_explicit_policy_version_and_persists_across_restart(
+    tmp_path: Path,
+) -> None:
+    """`--watch-checkpoint` uses the learner's stored `policy_version` and keeps it on restart."""
+    torch.manual_seed(3)
+    m1 = TacticalPolicyNet()
+    ckpt = tmp_path / "latest.pt"
+    save_policy_weights(m1, ckpt, policy_version=1)
+
+    engine = load_engine_from_checkpoint(ckpt, device="cpu", rollout_horizon=2, watch=True)
+    assert engine.policy_version == 1
+
+    # Tick 1 & 2 on version 1
+    r1 = engine.step_batch(1, _make_batch(tick_id=1, agent_ids=(0,)))
+    assert r1.actions[0].policy_version == 1
+
+    # Learner writes versions 2, 3, 4 rapidly before server polls once
+    for ver in (2, 3, 4):
+        m_next = TacticalPolicyNet()
+        save_policy_weights(m_next, ckpt, policy_version=ver)
+        # Ensure mtime advances reliably across coarse filesystem clocks
+        bump_ns = ckpt.stat().st_mtime_ns + ver * 1_000_000
+        os.utime(ckpt, ns=(bump_ns, bump_ns))
+
+    r2 = engine.step_batch(1, _make_batch(tick_id=2, agent_ids=(0,)))
+    assert r2.actions[0].policy_version == 1  # still inside rollout 1
+
+    # Tick 3 crosses rollout boundary -> jumps straight to learner version 4 (not 2!)
+    r3 = engine.step_batch(1, _make_batch(tick_id=3, agent_ids=(0,)))
+    assert r3.actions[0].policy_version == 4
+
+    # Restarting server from the same checkpoint starts at version 4 (not 1!)
+    restarted = load_engine_from_checkpoint(ckpt, device="cpu", rollout_horizon=2, watch=True)
+    assert restarted.policy_version == 4
+
+
+def test_rollout_horizon_counts_per_agent_ticks_across_two_connections() -> None:
+    """With two connections and horizon=4, each agent runs 4 ticks on v1 before swapping to v2."""
+
+    async def _run() -> None:
+        m1 = TacticalPolicyNet()
+        m2 = TacticalPolicyNet()
+        engine = PolicyServerEngine(m1, device="cpu", policy_version=1, rollout_horizon=4)
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            c1 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            c2 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await c1.connect()
+            await c2.connect()
+
+            assert engine.stage_weights(m2.state_dict(), new_version=2) is True
+
+            # 4 ticks on EACH connection (8 batches total): must stay on policy_version=1!
+            for tid in (1, 2, 3, 4):
+                r1 = await c1.step(_make_batch(tick_id=tid, agent_ids=(0,), session_id=100))
+                r2 = await c2.step(_make_batch(tick_id=tid, agent_ids=(0,), session_id=200))
+                assert r1 is not None and r2 is not None
+                assert r1.actions[0].policy_version == 1
+                assert r2.actions[0].policy_version == 1
+
+            # Tick 5 hits horizon=4 -> BOTH connections switch to policy_version=2!
+            r1_5 = await c1.step(_make_batch(tick_id=5, agent_ids=(0,), session_id=100))
+            r2_5 = await c2.step(_make_batch(tick_id=5, agent_ids=(0,), session_id=200))
+            assert r1_5 is not None and r2_5 is not None
+            assert r1_5.actions[0].policy_version == 2
+            assert r2_5.actions[0].policy_version == 2
+            await c1.close()
+            await c2.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_null_steps_and_connection_reset_handled_cleanly() -> None:
+    """`steps: null` and abrupt TCP RST close cleanly without disrupting healthy clients."""
+
+    async def _run() -> None:
+        engine = PolicyServerEngine(device="cpu", policy_version=1)
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            healthy = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await healthy.connect()
+
+            # 1. Send steps: None (null) -> server closes cleanly with protocol warning
+            r_null, w_null = await asyncio.open_connection("127.0.0.1", server.bound_port)
+            bad_msg = {
+                "protocol_version": PROTOCOL_VERSION,
+                "schema_version": OBS_SCHEMA_VERSION,
+                "batch_tick_id": 1,
+                "steps": None,
+            }
+            w_null.write(pack_length_prefixed(encode_msgpack(bad_msg)))
+            await w_null.drain()
+            assert await asyncio.wait_for(r_null.read(16), timeout=1.0) == b""
+            w_null.close()
+            await w_null.wait_closed()
+
+            # 2. Abrupt TCP RST via SO_LINGER (1, 0)
+            rst_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            rst_sock.connect(("127.0.0.1", server.bound_port))
+            rst_sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            rst_sock.close()
+            await asyncio.sleep(0.05)
+
+            # Healthy client continues unaffected
+            rep = await healthy.step(_make_batch(tick_id=1, agent_ids=(0,)))
+            assert rep is not None and rep.batch_tick_id == 1
+            await healthy.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_load_engine_warns_on_cuda_fallback_and_missing_checkpoint(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fallback to CPU and random initial weights both emit clear warnings."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with caplog.at_level(logging.WARNING):
+        engine = load_engine_from_checkpoint(None, device="cuda")
+    assert engine.device.type == "cpu"
+    assert engine.policy_version == 0
+    assert any("falling back to CPU" in rec.message for rec in caplog.records)
+    assert any("randomly initialized weights" in rec.message for rec in caplog.records)
+
+
+def test_engine_deep_copies_caller_model_without_in_place_mutation() -> None:
+    """Passing a model to `PolicyServerEngine` never mutates its dtype or weights in place."""
+    caller_model = TacticalPolicyNet()
+    orig_sd = {k: v.detach().clone() for k, v in caller_model.state_dict().items()}
+    target_device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    engine = PolicyServerEngine(caller_model, device=target_device, use_bf16=True, policy_version=1)
+    assert engine.stage_weights(TacticalPolicyNet().state_dict(), new_version=2, immediate=True)
+
+    for k, orig_v in orig_sd.items():
+        p = caller_model.state_dict()[k]
+        assert p.device.type == "cpu"
+        assert p.dtype == torch.float32
+        assert torch.equal(p, orig_v)

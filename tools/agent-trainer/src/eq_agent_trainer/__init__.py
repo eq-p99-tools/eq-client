@@ -84,6 +84,8 @@ from eq_agent_trainer.model import (
     load_policy_weights,
     masked_logits,
     save_policy_weights,
+    unpack_policy_checkpoint,
+    validate_policy_state_dict,
 )
 
 __all__ = [
@@ -159,5 +161,7 @@ __all__ = [
     "save_policy_weights",
     "split_episodes_by_id",
     "target_ptr_changes_target",
+    "unpack_policy_checkpoint",
+    "validate_policy_state_dict",
     "write_eqtraj",
 ]

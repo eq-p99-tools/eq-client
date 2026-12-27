@@ -157,6 +157,12 @@ def _require_enum_str(value: Any, valid: frozenset[str] | tuple[str, ...], name:
     return value
 
 
+def _require_seq(value: Any, name: str) -> list[Any] | tuple[Any, ...]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"Expected sequence for {name}, got {type(value).__name__}")
+    return value
+
+
 def _require_vec3(value: Any, name: str) -> tuple[float, float, float]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise ValueError(f"Expected 3-element array for {name}, got {value!r}")
@@ -1406,7 +1412,10 @@ class TickBatch:
             protocol_version=pv,
             schema_version=sv,
             batch_tick_id=int(_require_key(m, "batch_tick_id", "TickBatch")),
-            steps=tuple(AgentStepInput.from_wire(s) for s in _require_key(m, "steps", "TickBatch")),
+            steps=tuple(
+                AgentStepInput.from_wire(s)
+                for s in _require_seq(_require_key(m, "steps", "TickBatch"), "TickBatch.steps")
+            ),
         )
 
 
@@ -1479,7 +1488,10 @@ class ActionBatch:
             schema_version=sv,
             batch_tick_id=int(_require_key(m, "batch_tick_id", "ActionBatch")),
             actions=tuple(
-                AgentActionReply.from_wire(a) for a in _require_key(m, "actions", "ActionBatch")
+                AgentActionReply.from_wire(a)
+                for a in _require_seq(
+                    _require_key(m, "actions", "ActionBatch"), "ActionBatch.actions"
+                )
             ),
         )
 

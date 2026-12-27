@@ -20,7 +20,6 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 import torch
-from torch import Tensor
 
 from eq_agent_trainer.constants import ABILITY_SLOTS, OBS_SCHEMA_VERSION, PROTOCOL_VERSION
 from eq_agent_trainer.contract import (
@@ -45,13 +44,9 @@ from eq_agent_trainer.contract import (
     pack_length_prefixed,
     read_length_prefixed,
 )
-from eq_agent_trainer.featurizer import (
-    compute_action_masks,
-    decode_actions_to_intent,
-    featurize_observation,
-    target_ptr_changes_target,
-)
-from eq_agent_trainer.model import TacticalPolicyNet, masked_logits
+from eq_agent_trainer.featurizer import featurize_observation
+from eq_agent_trainer.ipc_server import PolicyServerEngine
+from eq_agent_trainer.model import TacticalPolicyNet
 
 DEFAULT_BATCH_SIZES: tuple[int, ...] = (1, 6, 32, 64, 128)
 
@@ -248,86 +243,6 @@ def _make_dummy_action_batch(batch_size: int) -> ActionBatch:
     )
 
 
-@torch.inference_mode()
-def _featurize_and_infer(
-    model: TacticalPolicyNet,
-    tick_batch: TickBatch,
-    h_in: Tensor,
-    device: torch.device,
-    infer_dtype: torch.dtype,
-) -> tuple[ActionBatch, Tensor]:
-    feats = [featurize_observation(step.obs) for step in tick_batch.steps]
-    self_t = torch.from_numpy(np.stack([f.self_vec for f in feats])).to(
-        device=device, dtype=infer_dtype, non_blocking=True
-    )
-    ent_t = torch.from_numpy(np.stack([f.entities for f in feats])).to(
-        device=device, dtype=infer_dtype, non_blocking=True
-    )
-    ent_m = torch.from_numpy(np.stack([f.entity_mask for f in feats])).to(device, non_blocking=True)
-    grp_t = torch.from_numpy(np.stack([f.group for f in feats])).to(
-        device=device, dtype=infer_dtype, non_blocking=True
-    )
-    grp_m = torch.from_numpy(np.stack([f.group_mask for f in feats])).to(device, non_blocking=True)
-
-    loco_m = torch.from_numpy(np.stack([f.masks.locomotion_mode for f in feats])).to(device)
-    ptr_m = torch.from_numpy(np.stack([f.masks.target_ptr for f in feats])).to(device)
-    pos_m = torch.from_numpy(np.stack([f.masks.posture for f in feats])).to(device)
-
-    out, h_out = model.forward_step(self_t, ent_t, ent_m, grp_t, grp_m, h_in)
-
-    loco_idx = masked_logits(out.locomotion_logits, loco_m).argmax(dim=-1).cpu().tolist()
-    ptr_idx = masked_logits(out.target_logits, ptr_m).argmax(dim=-1).cpu().tolist()
-    pos_idx = masked_logits(out.posture_logits, pos_m).argmax(dim=-1).cpu().tolist()
-    steer_np = out.steer_mean.float().cpu().numpy()
-
-    atk_logits_cpu = out.auto_attack_logits.float().cpu().numpy()
-    ab_logits_cpu = out.ability_logits.float().cpu().numpy()
-
-    replies: list[AgentActionReply] = []
-    for i, (step, feat) in enumerate(zip(tick_batch.steps, feats, strict=True)):
-        t_changed = target_ptr_changes_target(step.obs, ptr_idx[i], feat.ordered_entities)
-        masks = (
-            compute_action_masks(
-                step.obs, feat.ordered_entities, feat.ordered_group, target_changed=True
-            )
-            if t_changed
-            else feat.masks
-        )
-        atk_scores = np.where(masks.auto_attack, atk_logits_cpu[i], -1e9)
-        ab_scores = np.where(masks.ability, ab_logits_cpu[i], -1e9)
-        intent = decode_actions_to_intent(
-            step.obs,
-            feat.ordered_entities,
-            feat.ordered_group,
-            locomotion_mode=loco_idx[i],
-            steer=(float(steer_np[i, 0]), float(steer_np[i, 1]), float(steer_np[i, 2])),
-            target_ptr=ptr_idx[i],
-            auto_attack=int(np.argmax(atk_scores)),
-            ability=int(np.argmax(ab_scores)),
-            posture=pos_idx[i],
-        )
-        replies.append(
-            AgentActionReply(
-                agent_id=step.agent_id,
-                session_id=step.session_id,
-                control_epoch=step.control_epoch,
-                tick_id=step.tick_id,
-                policy_version=1,
-                intent=intent,
-            )
-        )
-
-    return (
-        ActionBatch(
-            protocol_version=PROTOCOL_VERSION,
-            schema_version=OBS_SCHEMA_VERSION,
-            batch_tick_id=tick_batch.batch_tick_id,
-            actions=tuple(replies),
-        ),
-        h_out,
-    )
-
-
 def _measure_loopback_tcp(
     req_frame: bytes, rep_frame: bytes, warmup: int, iters: int
 ) -> list[float]:
@@ -377,14 +292,12 @@ def _measure_loopback_tcp(
 
 
 def _measure_end_to_end(
-    model: TacticalPolicyNet,
+    engine: PolicyServerEngine,
     tick_batch: TickBatch,
-    device: torch.device,
-    infer_dtype: torch.dtype,
     warmup: int,
     iters: int,
 ) -> list[float]:
-    """Measure full client->TCP->decode->featurize->GPU->encode->TCP->decode latency."""
+    """Measure full client->TCP->decode->PolicyServerEngine.step_batch->encode->TCP->decode."""
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", 0))
@@ -395,16 +308,16 @@ def _measure_end_to_end(
         conn, _ = srv.accept()
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         rfile = conn.makefile("rb")
-        h = model.initial_hidden(len(tick_batch.steps), device=device, dtype=infer_dtype)
         try:
             for _ in range(warmup + iters):
                 payload = read_length_prefixed(rfile)
                 if payload is None:
                     break
                 tb = TickBatch.from_wire(decode_msgpack(payload))
-                ab, h = _featurize_and_infer(model, tb, h, device, infer_dtype)
+                ab = engine.step_batch(1, tb)
                 conn.sendall(pack_length_prefixed(encode_msgpack(ab)))
         finally:
+            engine.clear_connection(1)
             rfile.close()
             conn.close()
             srv.close()
@@ -448,9 +361,14 @@ def run_benchmark(
     use_bf16 = use_cuda and bool(torch.cuda.is_bf16_supported())
     infer_dtype = torch.bfloat16 if use_bf16 else torch.float32
 
-    model = TacticalPolicyNet().to(device=device, dtype=infer_dtype).eval()
-    if use_cuda:
-        model.gru.flatten_parameters()
+    engine = PolicyServerEngine(
+        TacticalPolicyNet(),
+        device=device,
+        use_bf16=use_bf16,
+        deterministic=True,
+        policy_version=1,
+    )
+    model = engine.model
     results: list[BatchLatencyResult] = []
 
     for bsz in batch_sizes:
@@ -501,20 +419,21 @@ def run_benchmark(
             if i >= warmup:
                 gpu_samples.append(dt_ms)
 
-        # 3b. Python featurization + GPU inference + post-target barrier decode
-        h = model.initial_hidden(bsz, device=device, dtype=infer_dtype)
+        # 3b. Production PolicyServerEngine.step_batch (featurize + GPU inference + barrier decode)
+        engine.clear_connection(1)
         feat_inf_samples: list[float] = []
         for i in range(warmup + iters):
             t0 = time.perf_counter()
-            _, h = _featurize_and_infer(model, tick_batch, h, device, infer_dtype)
+            _ = engine.step_batch(1, tick_batch)
             if use_cuda:
                 torch.cuda.synchronize(device)
             dt_ms = (time.perf_counter() - t0) * 1000.0
             if i >= warmup:
                 feat_inf_samples.append(dt_ms)
+        engine.clear_connection(1)
 
-        # 4. End-to-end decision latency over loopback TCP
-        e2e_samples = _measure_end_to_end(model, tick_batch, device, infer_dtype, warmup, iters)
+        # 4. End-to-end decision latency over loopback TCP using PolicyServerEngine.step_batch
+        e2e_samples = _measure_end_to_end(engine, tick_batch, warmup, iters)
 
         results.append(
             BatchLatencyResult(
