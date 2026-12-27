@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import math
 import queue
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 
-from eq_agent_trainer.constants import MAX_GROUP_MEMBERS, MAX_NEARBY_ACTORS
-from eq_agent_trainer.contract import AgentEvent
+from eq_agent_trainer.constants import (
+    MAX_GROUP_MEMBERS,
+    MAX_NEARBY_ACTORS,
+    OBS_SCHEMA_VERSION,
+    PROTOCOL_VERSION,
+)
+from eq_agent_trainer.contract import AgentEvent, AgentStepInput, GoalDirective, TickBatch
 from eq_agent_trainer.featurizer import (
     ABILITY_DIM,
     AUTO_ATTACK_DIM,
@@ -25,14 +32,21 @@ from eq_agent_trainer.featurizer import (
     TARGET_PTR_DIM,
     featurize_observation,
 )
-from eq_agent_trainer.ipc_server import StepInferenceRecord, TerminalStepRecord
-from eq_agent_trainer.model import TacticalPolicyNet, unpack_policy_checkpoint
+from eq_agent_trainer.ipc_server import (
+    AsyncIpcServer,
+    PolicyServerEngine,
+    StepInferenceRecord,
+    TerminalStepRecord,
+)
+from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights, unpack_policy_checkpoint
 from eq_agent_trainer.train_ppo import (
     AsyncPPOLearner,
     PPOConfig,
     RolloutCollector,
     RolloutSegment,
     compute_gae_with_fallback_mask,
+    drain_rollout_batch,
+    run_ppo_server_and_learner,
 )
 from tests.synthetic_fixtures import make_solo_obs
 
@@ -348,3 +362,345 @@ def test_slice_into_chunks_preserves_saved_hidden_state_per_chunk() -> None:
     assert stacked["h_start"].shape == (2, 256)
     assert np.allclose(stacked["h_start"][0], 0.25)
     assert np.allclose(stacked["h_start"][1], -0.75)
+
+
+def test_12_characters_over_6_rollout_boundaries_drop_zero_segments(tmp_path: Path) -> None:
+    """With 12 characters finishing simultaneously, all 72 segments across 6 boundaries are used."""
+    n_chars = 12
+    horizon = 4
+    n_boundaries = 6
+    ckpt_path = tmp_path / "live_ppo.pt"
+
+    base_model = TacticalPolicyNet()
+    cfg = PPOConfig(
+        rollout_horizon=horizon,
+        chunk_len=4,
+        ppo_epochs=1,
+        minibatch_chunks=16,
+        device="cpu",
+        enable_tensorboard=False,
+    )
+    learner = AsyncPPOLearner(
+        base_model,
+        cfg,
+        initial_policy_version=1,
+        checkpoint_path=ckpt_path,
+        run_dir=tmp_path / "run",
+    )
+    save_policy_weights(learner.policy, ckpt_path, policy_version=learner.policy_version)
+
+    rollout_q: queue.Queue[RolloutSegment] = queue.Queue()
+    collector = RolloutCollector(rollout_q, rollout_horizon=horizon)
+    engine = PolicyServerEngine(
+        learner.policy,
+        device="cpu",
+        deterministic=False,
+        policy_version=learner.policy_version,
+        rollout_horizon=horizon,
+        watch_checkpoint=ckpt_path,
+        step_callback=collector.on_steps,
+        terminal_callback=collector.on_terminal,
+        disconnect_callback=collector.on_disconnect,
+    )
+
+    stop_event = threading.Event()
+    total_accepted = 0
+    total_updates = 0
+    obs_template = make_solo_obs(tick_ms=1000)
+
+    # Step 12 characters through 6 rollout boundaries (+1 tick per boundary to close transition)
+    total_ticks = n_boundaries * horizon + 1
+    for t in range(total_ticks):
+        steps = tuple(
+            AgentStepInput(
+                agent_id=aid,
+                session_id=100 + aid,
+                control_epoch=1,
+                episode_id=1,
+                tick_id=t,
+                episode_reset=(t == 0),
+                recurrent_reset=(t == 0),
+                prev_tick_fallback=False,
+                obs=dataclasses.replace(obs_template, tick_ms=1000 + t * 100),
+            )
+            for aid in range(n_chars)
+        )
+        batch_msg = TickBatch(
+            protocol_version=PROTOCOL_VERSION,
+            schema_version=OBS_SCHEMA_VERSION,
+            batch_tick_id=t,
+            steps=steps,
+        )
+        engine.step_batch(conn_id=1, tick_batch=batch_msg)
+
+        if not rollout_q.empty():
+            drained = drain_rollout_batch(
+                rollout_q,
+                min_rollouts=4,
+                stop_event=stop_event,
+                poll_timeout_s=0.05,
+                coalesce_s=0.0,
+            )
+            assert len(drained) == n_chars
+            stats = learner.update_from_rollouts(drained)
+            assert stats is not None
+            assert stats.accepted_rollouts == n_chars
+            assert stats.dropped_stale_rollouts == 0
+            total_accepted += stats.accepted_rollouts
+            total_updates += 1
+
+    assert total_updates == n_boundaries
+    assert total_accepted == n_chars * n_boundaries
+    assert learner.dropped_stale_rollouts == 0
+    assert learner.policy_version == 1 + n_boundaries
+
+
+def test_human_takeover_and_discontinuities_do_not_reward_policy_across_gap() -> None:
+    """Takeover, session/epoch/episode change, recurrent_reset, or tick gap split cleanly."""
+    q: queue.Queue[RolloutSegment] = queue.Queue()
+    collector = RolloutCollector(q, rollout_horizon=64)
+    obs_base = make_solo_obs(tick_ms=1000)
+    obs_base = dataclasses.replace(
+        obs_base,
+        self_state=dataclasses.replace(obs_base.self_state, pos=(0.0, 0.0, 0.0)),
+        goal=GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, radius=30.0),
+    )
+
+    def _rec(
+        tid: int,
+        obs,
+        val: float,
+        *,
+        session_id: int = 10,
+        control_epoch: int = 1,
+        episode_id: int = 1,
+        episode_reset: bool = False,
+        recurrent_reset: bool = False,
+        steer: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> StepInferenceRecord:
+        return StepInferenceRecord(
+            conn_id=1,
+            agent_id=0,
+            session_id=session_id,
+            control_epoch=control_epoch,
+            episode_id=episode_id,
+            tick_id=tid,
+            episode_reset=episode_reset,
+            recurrent_reset=recurrent_reset,
+            prev_tick_fallback=False,
+            policy_version=1,
+            obs=obs,
+            featurized=featurize_observation(obs),
+            h_in=torch.zeros(1, 1, 256),
+            locomotion_mode=1,
+            steer=steer,
+            target_ptr=0,
+            auto_attack=0,
+            ability=0,
+            posture=0,
+            log_prob=-1.0,
+            value=val,
+        )
+
+    # Policy drives ticks 0..3 with strong forward steer=(1,0,0)
+    for t in range(4):
+        collector.on_steps(
+            [
+                _rec(
+                    t,
+                    dataclasses.replace(obs_base, tick_ms=1000 + t * 100),
+                    val=1.0 + 0.5 * t,  # tick 3 value = 2.5
+                    episode_reset=(t == 0),
+                    recurrent_reset=(t == 0),
+                    steer=(1.0, 0.0, 0.0),
+                )
+            ]
+        )
+
+    # Human takes over for 60 s, kills the target (ActorDied), and hands back in SAME episode_id=1
+    # with new control_epoch=2, recurrent_reset=True, and tick_id=604.
+    obs_handback = dataclasses.replace(
+        obs_base,
+        tick_ms=61400,
+        events=(AgentEvent(kind="ActorDied", spawn_id=201, was_target=True),),
+        goal_has_live_target=False,
+    )
+    collector.on_steps(
+        [
+            _rec(
+                604,
+                obs_handback,
+                val=99.0,
+                control_epoch=2,
+                episode_id=1,
+                episode_reset=False,
+                recurrent_reset=True,
+                steer=(-1.0, 0.0, 0.0),
+            )
+        ]
+    )
+
+    seg = q.get_nowait()
+    # Segment ended at transitions 0->1, 1->2, 2->3 and bootstrapped with tick 3's own value (2.5)
+    assert len(seg.rewards) == 3
+    assert bool(seg.done_terminal[-1]) is False
+    assert bool(seg.done_truncated[-1]) is True
+    assert seg.bootstrap_value == pytest.approx(2.5)
+    # Policy must NOT receive the human's +2.0 kill reward
+    assert float(seg.rewards.max()) < 0.1
+
+    # Reward engine's _prev_steer must have been reset across the takeover boundary:
+    # next post-handback tick with steer=(-1,0,0) must not incur smoothness jerk from (1,0,0).
+    obs_post_idle = dataclasses.replace(obs_handback, tick_ms=61400, events=())
+    collector.on_steps(
+        [
+            _rec(
+                605,
+                dataclasses.replace(obs_post_idle, tick_ms=61500),
+                val=3.0,
+                control_epoch=2,
+                episode_id=1,
+                steer=(-1.0, 0.0, 0.0),
+            )
+        ]
+    )
+    # Also verify a tick_id gap alone (605 -> 608) closes the segment cleanly
+    collector.on_steps(
+        [
+            _rec(
+                608,
+                dataclasses.replace(obs_post_idle, tick_ms=61800),
+                val=7.0,
+                control_epoch=2,
+                episode_id=1,
+                steer=(0.0, 0.0, 0.0),
+            )
+        ]
+    )
+    seg_gap = q.get_nowait()
+    assert len(seg_gap.rewards) == 1
+    assert seg_gap.bootstrap_value == pytest.approx(3.0)
+    # First post-handback step had _prev_steer reset to None, so smoothness_penalty == 0.0!
+    assert float(seg_gap.rewards[0]) == pytest.approx(0.0, abs=1e-6)
+
+    # Verify session_id change, episode_id change, and recurrent_reset alone each split segments
+    for label, overrides in (
+        ("session_id", {"session_id": 11}),
+        ("episode_id", {"episode_id": 2}),
+        ("recurrent_reset", {"recurrent_reset": True}),
+    ):
+        q2: queue.Queue[RolloutSegment] = queue.Queue()
+        c2 = RolloutCollector(q2, rollout_horizon=64)
+        c2.on_steps([_rec(0, obs_post_idle, val=1.0, episode_reset=True, recurrent_reset=True)])
+        c2.on_steps([_rec(1, dataclasses.replace(obs_post_idle, tick_ms=61500), val=4.2)])
+        c2.on_steps(
+            [
+                _rec(
+                    2,
+                    dataclasses.replace(
+                        obs_post_idle,
+                        tick_ms=61600,
+                        events=(AgentEvent(kind="ActorDied", spawn_id=201, was_target=True),),
+                    ),
+                    val=88.0,
+                    **overrides,
+                )
+            ]
+        )
+        s_split = q2.get_nowait()
+        assert len(s_split.rewards) == 1, label
+        assert s_split.bootstrap_value == pytest.approx(4.2), label
+        assert float(s_split.rewards[0]) == pytest.approx(0.0, abs=1e-6), label
+
+
+def test_disconnect_flushes_open_rollout_and_clears_buffer() -> None:
+    """Disconnecting after 300 ticks emits truncated segment with V(s_{t-1}) and clears `_bufs`."""
+    q: queue.Queue[RolloutSegment] = queue.Queue()
+    collector = RolloutCollector(q, rollout_horizon=512)
+    engine = PolicyServerEngine(
+        TacticalPolicyNet(),
+        device="cpu",
+        deterministic=False,
+        policy_version=1,
+        rollout_horizon=512,
+        step_callback=collector.on_steps,
+        terminal_callback=collector.on_terminal,
+        disconnect_callback=collector.on_disconnect,
+    )
+
+    obs_base = make_solo_obs(tick_ms=1000)
+    obs_base = dataclasses.replace(
+        obs_base,
+        self_state=dataclasses.replace(obs_base.self_state, pos=(0.0, 0.0, 0.0)),
+        goal=GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, radius=30.0),
+    )
+    for t in range(300):
+        batch = TickBatch(
+            protocol_version=PROTOCOL_VERSION,
+            schema_version=OBS_SCHEMA_VERSION,
+            batch_tick_id=t,
+            steps=(
+                AgentStepInput(
+                    agent_id=7,
+                    session_id=42,
+                    control_epoch=1,
+                    episode_id=1,
+                    tick_id=t,
+                    episode_reset=(t == 0),
+                    recurrent_reset=(t == 0),
+                    prev_tick_fallback=False,
+                    obs=dataclasses.replace(obs_base, tick_ms=1000 + t * 100),
+                ),
+            ),
+        )
+        engine.step_batch(conn_id=9, tick_batch=batch)
+
+    assert q.empty()
+    assert (9, 7) in collector._bufs
+    expected_bootstrap = collector._bufs[(9, 7)].last_record.value  # type: ignore[union-attr]
+
+    engine.clear_connection(9)
+
+    assert (9, 7) not in collector._bufs
+    assert len(collector._bufs) == 0
+    seg = q.get_nowait()
+    assert len(seg.rewards) == 299
+    assert bool(seg.done_terminal[-1]) is False
+    assert bool(seg.done_truncated[-1]) is True
+    assert seg.bootstrap_value == pytest.approx(expected_bootstrap)
+
+
+def test_learner_thread_error_stops_server_and_propagates_exception() -> None:
+    """An unhandled error in the learner thread stops the IPC server and raises out of the loop."""
+    learner = AsyncPPOLearner(
+        TacticalPolicyNet(),
+        PPOConfig(device="cpu", enable_tensorboard=False),
+        initial_policy_version=1,
+    )
+
+    def _boom(_segments):
+        raise RuntimeError("simulated checkpoint save failure")
+
+    learner.update_from_rollouts = _boom  # type: ignore[method-assign]
+
+    rollout_q: queue.Queue[RolloutSegment] = queue.Queue()
+    rollout_q.put(_make_synthetic_segment(length=4, policy_version=1))
+
+    engine = PolicyServerEngine(TacticalPolicyNet(), device="cpu")
+    server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+
+    async def _run() -> None:
+        await asyncio.wait_for(
+            run_ppo_server_and_learner(
+                server,
+                learner,
+                rollout_q,
+                min_rollouts_per_update=1,
+                coalesce_s=0.0,
+            ),
+            timeout=5.0,
+        )
+
+    with pytest.raises(RuntimeError, match="simulated checkpoint save failure"):
+        asyncio.run(_run())
+    assert server._server is None

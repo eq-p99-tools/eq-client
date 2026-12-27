@@ -173,6 +173,51 @@ def test_steer_log_std_init_clamping_and_safe_checkpoint_roundtrip(tmp_path: Pat
         torch.testing.assert_close(p1, p2)
 
 
+def test_save_policy_weights_retries_windows_permission_error_and_cleans_tmp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`save_policy_weights` retries transient `PermissionError` on replace and cleans `.tmp`."""
+    import os
+
+    model = TacticalPolicyNet()
+    ckpt = tmp_path / "watched.pt"
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def _flaky_replace(src: Path | str, dst: Path | str) -> None:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise PermissionError("file temporarily locked by reader")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _flaky_replace)
+    save_policy_weights(
+        model,
+        ckpt,
+        policy_version=3,
+        replace_retries=5,
+        replace_retry_delay_s=0.0,
+    )
+    assert calls["n"] == 3
+    assert ckpt.is_file()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    # Exhausted retries still clean up temp file and re-raise PermissionError
+    def _always_locked(_src: Path | str, _dst: Path | str) -> None:
+        raise PermissionError("permanently locked")
+
+    monkeypatch.setattr(os, "replace", _always_locked)
+    with pytest.raises(PermissionError, match="permanently locked"):
+        save_policy_weights(
+            model,
+            ckpt,
+            policy_version=4,
+            replace_retries=3,
+            replace_retry_delay_s=0.0,
+        )
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 def test_masked_logits_prevents_nan_softmax_in_bf16() -> None:
     """Masked softmax in FP32 via `masked_logits` never produces NaN even on BF16 logits."""
     logits = torch.randn(4, 13, dtype=torch.bfloat16)

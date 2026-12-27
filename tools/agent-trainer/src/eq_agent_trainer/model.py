@@ -19,6 +19,7 @@ import json
 import math
 import os
 import tempfile
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -553,10 +554,13 @@ def save_policy_weights(
     *,
     policy_version: int | None = None,
     featurizer_config: FeaturizerConfig | None = None,
+    replace_retries: int = 20,
+    replace_retry_delay_s: float = 0.02,
 ) -> None:
     """Atomically save `state_dict` (+ optional `policy_version`/`featurizer_config`).
 
-    Writes to a sibling temporary file, fsyncs, and renames via `os.replace` so a watching
+    Writes to a sibling temporary file, fsyncs, and renames via `os.replace` (retrying briefly
+    on Windows `PermissionError` while a watching server has the file open) so a watching
     inference server never observes a half-written file. Always loadable with `weights_only=True`.
     """
     target = Path(path)
@@ -583,7 +587,17 @@ def save_policy_weights(
             torch.save(payload, f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_path, target)
+        attempts = max(1, int(replace_retries))
+        base_delay = max(0.0, float(replace_retry_delay_s))
+        for attempt in range(attempts):
+            try:
+                os.replace(tmp_path, target)
+                break
+            except PermissionError:
+                if attempt + 1 >= attempts:
+                    raise
+                if base_delay > 0.0:
+                    time.sleep(min(0.1, base_delay * (attempt + 1)))
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)

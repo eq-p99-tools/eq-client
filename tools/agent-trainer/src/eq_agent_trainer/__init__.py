@@ -83,6 +83,7 @@ from eq_agent_trainer.featurizer import (
 from eq_agent_trainer.ipc_server import (
     AsyncIpcClient,
     AsyncIpcServer,
+    DisconnectCallback,
     FaultInjectionConfig,
     PolicyServerEngine,
     StepInferenceRecord,
@@ -113,6 +114,8 @@ from eq_agent_trainer.train_ppo import (
     RolloutCollector,
     RolloutSegment,
     compute_gae_with_fallback_mask,
+    drain_rollout_batch,
+    run_ppo_server_and_learner,
 )
 
 __all__ = [
@@ -158,6 +161,7 @@ __all__ = [
     "CombatIntent",
     "CombatOverflowAction",
     "ConColorValue",
+    "DisconnectCallback",
     "EqtrajReadResult",
     "EventRingAccumulator",
     "FaultInjectionConfig",
@@ -196,6 +200,7 @@ __all__ = [
     "compute_gae_with_fallback_mask",
     "compute_trial_kpis",
     "decode_actions_to_intent",
+    "drain_rollout_batch",
     "encode_frame_to_labels",
     "evaluate_trial_files",
     "export_policy_to_onnx",
@@ -207,6 +212,7 @@ __all__ = [
     "masked_logits",
     "read_eqtraj",
     "read_eqtraj_checked",
+    "run_ppo_server_and_learner",
     "save_policy_weights",
     "split_episodes_by_id",
     "target_ptr_changes_target",

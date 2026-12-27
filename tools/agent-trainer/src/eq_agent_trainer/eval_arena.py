@@ -87,7 +87,7 @@ class TrialKpis:
 
     duration_sec: float
     kills_per_hour: float
-    mean_ttk_sec: float
+    mean_ttk_sec: float | None
     deaths_per_hour: float
     dmg_taken_per_kill: float
     goal_compliance_pct: float
@@ -101,7 +101,7 @@ class TrialKpis:
     dps_rear_arc_pct: float
     steer_jerk_l2: float
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, float | None]:
         return asdict(self)
 
 
@@ -116,7 +116,7 @@ def _is_goal_compliant(frame: TrajectoryFrame) -> bool:
         return dist is None or dist <= goal.stop_radius
     if goal.kind == "FollowMember":
         dist = _dist_to_goal(obs, goal)
-        return dist is None or dist <= goal.distance + 10.0
+        return dist is not None and dist <= goal.distance + 10.0
     if goal.kind == "Rest":
         return obs.self_state.hp_pct >= goal.target_hp_pct or obs.self_state.posture == "Sitting"
     if goal.kind == "EngageTarget":
@@ -223,7 +223,11 @@ def compute_trial_kpis(frames: Sequence[TrajectoryFrame]) -> TrialKpis:
                 assist_latencies_ms.append(float(obs.tick_ms - pending_assist_ms))
                 pending_assist_ms = None
 
-        if frame.intent.combat.target is not None and frame.intent.combat.target.kind == "Assist":
+        if (
+            frame.intent.combat.target is not None
+            and frame.intent.combat.target.kind == "Assist"
+            and pending_assist_ms is None
+        ):
             pending_assist_ms = obs.tick_ms
 
         if role == "MainTank":
@@ -248,7 +252,7 @@ def compute_trial_kpis(frames: Sequence[TrajectoryFrame]) -> TrialKpis:
     return TrialKpis(
         duration_sec=duration_sec,
         kills_per_hour=kills / duration_hours,
-        mean_ttk_sec=float(np.mean(ttk_samples_sec)) if ttk_samples_sec else 0.0,
+        mean_ttk_sec=float(np.mean(ttk_samples_sec)) if ttk_samples_sec else None,
         deaths_per_hour=deaths / duration_hours,
         dmg_taken_per_kill=(total_dmg_taken / kills) if kills > 0 else total_dmg_taken,
         goal_compliance_pct=100.0 * compliant_ticks / n,
@@ -323,8 +327,8 @@ class BenchmarkComparison:
 
     benchmark: str
     primary_kpi: str
-    candidate: dict[str, MetricSummary]
-    baseline: dict[str, MetricSummary]
+    candidate: dict[str, MetricSummary | None]
+    baseline: dict[str, MetricSummary | None]
     candidate_significantly_better: bool
     reason: str
 
@@ -332,11 +336,18 @@ class BenchmarkComparison:
         return {
             "benchmark": self.benchmark,
             "primary_kpi": self.primary_kpi,
-            "candidate": {k: v.to_dict() for k, v in self.candidate.items()},
-            "baseline": {k: v.to_dict() for k, v in self.baseline.items()},
+            "candidate": {k: None if v is None else v.to_dict() for k, v in self.candidate.items()},
+            "baseline": {k: None if v is None else v.to_dict() for k, v in self.baseline.items()},
             "candidate_significantly_better": self.candidate_significantly_better,
             "reason": self.reason,
         }
+
+
+def _summarize_optional(values: Sequence[float | None], *, seed: int) -> MetricSummary | None:
+    present = [v for v in values if v is not None]
+    if not present:
+        return None
+    return summarize_metric(present, seed=seed)
 
 
 def compare_candidate_vs_baseline(
@@ -354,10 +365,11 @@ def compare_candidate_vs_baseline(
 
     kpi_keys = list(candidate_trials[0].to_dict().keys())
     cand_summary = {
-        k: summarize_metric([getattr(t, k) for t in candidate_trials], seed=seed) for k in kpi_keys
+        k: _summarize_optional([getattr(t, k) for t in candidate_trials], seed=seed)
+        for k in kpi_keys
     }
     base_summary = {
-        k: summarize_metric([getattr(t, k) for t in baseline_trials], seed=seed + 1)
+        k: _summarize_optional([getattr(t, k) for t in baseline_trials], seed=seed + 1)
         for k in kpi_keys
     }
 
@@ -376,6 +388,15 @@ def compare_candidate_vs_baseline(
 
     c_stat = cand_summary[primary_kpi]
     b_stat = base_summary[primary_kpi]
+    if c_stat is None or b_stat is None:
+        return BenchmarkComparison(
+            benchmark=benchmark_name,
+            primary_kpi=primary_kpi,
+            candidate=cand_summary,
+            baseline=base_summary,
+            candidate_significantly_better=False,
+            reason=f"Insufficient valid samples for primary KPI {primary_kpi}",
+        )
     if higher_is_better:
         better = c_stat.ci95_low > b_stat.ci95_high
     else:

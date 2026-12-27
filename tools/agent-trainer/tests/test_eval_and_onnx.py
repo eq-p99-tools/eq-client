@@ -6,14 +6,19 @@ import dataclasses
 import json
 from pathlib import Path
 
+import pytest
 import torch
 
 from eq_agent_trainer.constants import OBS_SCHEMA_VERSION
 from eq_agent_trainer.contract import (
+    ActionOutcome,
+    ActionOutcomeStage,
     AgentEvent,
     AgentIntent,
     CombatIntent,
+    GoalDirective,
     LocomotionIntent,
+    TargetAction,
     TrajectoryFileHeader,
     TrajectoryFrame,
     TrajectorySource,
@@ -140,3 +145,83 @@ def test_onnx_export_parity_under_1e_4_and_single_agent_cpu_latency(tmp_path: Pa
     assert report.max_abs_diff < 1e-4
     assert report.cpu_b1_p50_ms > 0.0
     assert report.cpu_b1_p99_ms >= report.cpu_b1_p50_ms
+
+
+def test_eval_arena_unseen_leader_assist_latency_from_first_and_empty_ttk() -> None:
+    """Unseen FollowMember leader is non-compliant; assist from 1st req; 0 kills -> None."""
+    base = make_solo_obs(tick_ms=0)
+    follow_goal = GoalDirective(
+        kind="FollowMember", member_spawn_id=501, member_revision=1, distance=15.0
+    )
+    frames: list[TrajectoryFrame] = []
+    # Ticks 0..9: leader unseen, DPS repeatedly requests Assist every tick (0..900 ms)
+    for t in range(10):
+        obs = dataclasses.replace(
+            base,
+            tick_ms=t * 100,
+            goal=follow_goal,
+            goal_has_live_target=False,
+            target=None,
+            nearby=(),
+            group=(),
+            events=(),
+            action_outcomes=(),
+        )
+        frames.append(
+            TrajectoryFrame(
+                schema_version=OBS_SCHEMA_VERSION,
+                agent_id=0,
+                session_id=1,
+                control_epoch=1,
+                episode_id=1,
+                tick_id=t,
+                episode_reset=(t == 0),
+                recurrent_reset=(t == 0),
+                fallback_tick=False,
+                source=TrajectorySource(kind="Model", model_id="cand"),
+                obs=obs,
+                intent=AgentIntent(
+                    locomotion=LocomotionIntent(kind="Idle"),
+                    combat=CombatIntent(
+                        target=TargetAction(kind="Assist", spawn_id=501, revision=1)
+                    ),
+                ),
+                applied_steer=(0.0, 0.0, 0.0),
+            )
+        )
+    # Tick 10 (1000 ms): TargetChanged confirms; still 0 kills and leader unseen
+    confirm_obs = dataclasses.replace(
+        frames[-1].obs,
+        tick_ms=1000,
+        action_outcomes=(
+            ActionOutcome(
+                origin_tick_id=0,
+                head="Target",
+                stage=ActionOutcomeStage(kind="Confirmed", confirmation="TargetChanged"),
+            ),
+        ),
+    )
+    frames.append(
+        dataclasses.replace(
+            frames[-1],
+            tick_id=10,
+            episode_reset=False,
+            recurrent_reset=False,
+            obs=confirm_obs,
+            intent=AgentIntent(
+                locomotion=LocomotionIntent(kind="Idle"),
+                combat=CombatIntent(),
+            ),
+            action_outcomes=confirm_obs.action_outcomes,
+        )
+    )
+
+    kpis = compute_trial_kpis(frames)
+    assert kpis.goal_compliance_pct == pytest.approx(0.0)
+    assert kpis.dps_assist_latency_ms == pytest.approx(1000.0)
+    assert kpis.mean_ttk_sec is None
+
+    # Comparing trials with 0 kills (mean_ttk_sec=None) serializes cleanly without claiming 0.0 TTK
+    comp = compare_candidate_vs_baseline("nav_follow_and_moveto", [kpis] * 5, [kpis] * 5)
+    assert comp.candidate["mean_ttk_sec"] is None
+    assert comp.to_dict()["candidate"]["mean_ttk_sec"] is None

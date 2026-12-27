@@ -23,6 +23,7 @@ import logging
 import math
 import queue
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -752,7 +753,7 @@ class RolloutCollector:
         self.rollout_queue.put(seg)
 
     def on_steps(self, records: list[StepInferenceRecord]) -> None:
-        """Ingest live action steps and emit completed segments at truncation or `T = 512`."""
+        """Ingest live action steps and emit completed segments at boundaries or `T = 512`."""
         for rec in records:
             key = (rec.conn_id, rec.agent_id)
             obs = rec.obs
@@ -766,16 +767,25 @@ class RolloutCollector:
                 self._bufs[key] = buf
 
             if buf.last_record is not None and buf.last_obs is not None:
-                if rec.episode_reset:
-                    # Previous episode ended without SelfDied (e.g. arena reset / disconnect):
-                    # never compute cross-episode reward; flush collected transitions as truncated
-                    # using the previous episode's final observation value for bootstrap.
+                prev_rec = buf.last_record
+                discontinuity = (
+                    rec.episode_reset
+                    or rec.recurrent_reset
+                    or rec.session_id != prev_rec.session_id
+                    or rec.control_epoch != prev_rec.control_epoch
+                    or rec.episode_id != prev_rec.episode_id
+                    or rec.tick_id != prev_rec.tick_id + 1
+                )
+                if discontinuity:
+                    # Human takeover/handback, session/epoch/episode change, recurrent reset,
+                    # or tick gap: never compute reward across the unowned gap. End the open
+                    # segment at the last step before the break and bootstrap with its own value.
                     if buf.records:
                         buf.done_truncated[-1] = True
                         self._emit_segment(
                             buf,
-                            bootstrap_value=buf.last_record.value,
-                            terminal_prev_tick_fallback=buf.last_record.prev_tick_fallback,
+                            bootstrap_value=prev_rec.value,
+                            terminal_prev_tick_fallback=prev_rec.prev_tick_fallback,
                         )
                     buf.reward_engine.reset()
                     buf = _AgentRolloutBuf(
@@ -785,25 +795,25 @@ class RolloutCollector:
                     )
                     self._bufs[key] = buf
                 else:
-                    # Close previous transition (last_obs -> obs) within the same episode
+                    # Close previous transition (last_obs -> obs) within the same owned run
                     zone_changed = any(ev.kind == "ZoneChanged" for ev in obs.events)
                     rb = buf.reward_engine.step(
                         buf.last_obs,
                         obs,
-                        steer=buf.last_record.steer,
-                        is_moving_intent=(buf.last_record.locomotion_mode != 0),
+                        steer=prev_rec.steer,
+                        is_moving_intent=(prev_rec.locomotion_mode != 0),
                     )
                     should_emit = (
                         zone_changed
                         or rec.policy_version != buf.policy_version
                         or (len(buf.records) + 1) >= self.rollout_horizon
                     )
-                    buf.records.append(buf.last_record)
+                    buf.records.append(prev_rec)
                     buf.masks_list.append(buf.last_masks)
                     buf.rewards.append(rb.total)
                     buf.done_terminal.append(False)
                     buf.done_truncated.append(should_emit)
-                    buf.prev_tick_fallback.append(buf.last_record.prev_tick_fallback)
+                    buf.prev_tick_fallback.append(prev_rec.prev_tick_fallback)
 
                     if should_emit:
                         self._emit_segment(
@@ -862,6 +872,138 @@ class RolloutCollector:
                 terminal_prev_tick_fallback=term.prev_tick_fallback,
             )
 
+    def on_disconnect(self, conn_id: int) -> None:
+        """Close and drop all open rollout buffers belonging to a disconnected client."""
+        keys = [key for key in self._bufs if key[0] == conn_id]
+        for key in keys:
+            buf = self._bufs.pop(key)
+            if buf.records and buf.last_record is not None:
+                buf.done_truncated[-1] = True
+                self._emit_segment(
+                    buf,
+                    bootstrap_value=buf.last_record.value,
+                    terminal_prev_tick_fallback=buf.last_record.prev_tick_fallback,
+                )
+
+
+def drain_rollout_batch(
+    rollout_q: queue.Queue[RolloutSegment],
+    *,
+    min_rollouts: int,
+    stop_event: threading.Event,
+    poll_timeout_s: float = 0.2,
+    coalesce_s: float = 0.05,
+) -> list[RolloutSegment]:
+    """Collect at least `min_rollouts` and drain all queued/co-arriving segments into one batch.
+
+    Ensures all characters finishing on the same rollout boundary are consumed in a single
+    `AsyncPPOLearner.update_from_rollouts` call (bumping `policy_version` once per boundary)
+    rather than splitting a large fleet into multiple version bumps that drop later agents.
+    """
+    batch: list[RolloutSegment] = []
+    target_min = max(1, int(min_rollouts))
+    while len(batch) < target_min and not stop_event.is_set():
+        try:
+            batch.append(rollout_q.get(timeout=poll_timeout_s))
+        except queue.Empty:
+            continue
+
+    if not batch or (stop_event.is_set() and len(batch) < target_min):
+        return []
+
+    # Drain everything already waiting in the queue immediately.
+    while True:
+        try:
+            batch.append(rollout_q.get_nowait())
+        except queue.Empty:
+            break
+
+    # Briefly coalesce co-arriving segments from sibling connections at the same rollout boundary.
+    if coalesce_s > 0.0 and not stop_event.is_set():
+        deadline = time.monotonic() + coalesce_s
+        while not stop_event.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
+            try:
+                batch.append(rollout_q.get(timeout=min(remaining, 0.01)))
+                # Extend slightly while sibling connections are actively draining
+                while True:
+                    try:
+                        batch.append(rollout_q.get_nowait())
+                    except queue.Empty:
+                        break
+            except queue.Empty:
+                break
+    return batch
+
+
+async def run_ppo_server_and_learner(
+    server: AsyncIpcServer,
+    learner: AsyncPPOLearner,
+    rollout_q: queue.Queue[RolloutSegment],
+    *,
+    min_rollouts_per_update: int = 4,
+    coalesce_s: float = 0.05,
+    on_update: Any = None,
+) -> None:
+    """Run the async Actor IPC server alongside the background PPO learner thread.
+
+    If the learner thread raises an unhandled exception, logs the failure, shuts down the
+    IPC server cleanly, and re-raises the exception so training never stalls silently.
+    """
+    loop = asyncio.get_running_loop()
+    stop_event = threading.Event()
+    learner_error: list[BaseException] = []
+    server_task = asyncio.create_task(server.serve_forever())
+
+    def _learner_loop() -> None:
+        try:
+            while not stop_event.is_set():
+                batch = drain_rollout_batch(
+                    rollout_q,
+                    min_rollouts=min_rollouts_per_update,
+                    stop_event=stop_event,
+                    coalesce_s=coalesce_s,
+                )
+                if not batch:
+                    continue
+                st = learner.update_from_rollouts(batch)
+                if st is not None:
+                    LOGGER.info(
+                        "PPO v%d: accepted=%d dropped=%d pg=%.4f vf=%.4f ent=%.4f kl=%.4f",
+                        st.policy_version,
+                        st.accepted_rollouts,
+                        st.dropped_stale_rollouts,
+                        st.policy_loss,
+                        st.value_loss,
+                        st.entropy,
+                        st.bc_kl,
+                    )
+                    if on_update is not None:
+                        on_update(st)
+        except BaseException as exc:
+            LOGGER.exception("PPO learner thread failed; stopping Actor IPC server.")
+            learner_error.append(exc)
+            stop_event.set()
+            loop.call_soon_threadsafe(server_task.cancel)
+
+    worker = threading.Thread(target=_learner_loop, daemon=True)
+    worker.start()
+
+    try:
+        await server_task
+    except asyncio.CancelledError:
+        if not learner_error:
+            raise
+    finally:
+        stop_event.set()
+        await server.stop()
+        worker.join(timeout=5.0)
+
+    if learner_error:
+        raise learner_error[0]
+
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -873,6 +1015,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=7777)
     parser.add_argument("--rollout-horizon", type=int, default=512)
     parser.add_argument("--min-rollouts-per-update", type=int, default=4)
+    parser.add_argument("--coalesce-ms", type=float, default=50.0)
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
     parser.add_argument("--seed", type=int, default=42)
     return parser
@@ -933,43 +1076,23 @@ def main(argv: list[str] | None = None) -> None:
         featurizer_config=featurizer_cfg,
         step_callback=collector.on_steps,
         terminal_callback=collector.on_terminal,
+        disconnect_callback=collector.on_disconnect,
     )
-
-    stop_event = threading.Event()
-
-    def _learner_loop() -> None:
-        batch: list[RolloutSegment] = []
-        while not stop_event.is_set():
-            try:
-                seg = rollout_q.get(timeout=0.5)
-                batch.append(seg)
-            except queue.Empty:
-                continue
-            if len(batch) >= args.min_rollouts_per_update:
-                st = learner.update_from_rollouts(batch)
-                batch.clear()
-                if st is not None:
-                    LOGGER.info(
-                        "PPO v%d: pg=%.4f vf=%.4f ent=%.4f kl=%.4f dropped=%d",
-                        st.policy_version,
-                        st.policy_loss,
-                        st.value_loss,
-                        st.entropy,
-                        st.bc_kl,
-                        st.dropped_stale_rollouts,
-                    )
-
-    worker = threading.Thread(target=_learner_loop, daemon=True)
-    worker.start()
 
     server = AsyncIpcServer(actor_engine, host=args.host, port=args.port)
     try:
-        asyncio.run(server.serve_forever())
+        asyncio.run(
+            run_ppo_server_and_learner(
+                server,
+                learner,
+                rollout_q,
+                min_rollouts_per_update=args.min_rollouts_per_update,
+                coalesce_s=max(0.0, float(args.coalesce_ms) / 1000.0),
+            )
+        )
     except KeyboardInterrupt:
         pass
     finally:
-        stop_event.set()
-        worker.join(timeout=5.0)
         learner.close()
 
 

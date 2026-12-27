@@ -271,3 +271,106 @@ def test_rest_regen_cannot_farm_self_damage() -> None:
     assert r_heal.rest_reward == pytest.approx(0.3, rel=1e-5)
     assert r_dmg.total + r_heal.total < 0.0
     assert math.isfinite(r_dmg.total + r_heal.total)
+
+
+def test_group_est_target_max_hp_counts_all_attackers_and_updates_ema_once_per_tick() -> None:
+    """Group hits update `est_target_max_hp` 1x/tick; self is paid only for its own hits."""
+    engine = RewardEngine(hp_ema_alpha=0.25)
+    base = make_solo_obs(tick_ms=1000)
+    self_id = base.self_state.spawn_id
+    ally_id = 301
+    mob = dataclasses.replace(base.target, hp_pct=100, level=10, goal_authorized=True)  # type: ignore[arg-type]
+
+    obs0 = dataclasses.replace(
+        base,
+        tick_ms=1000,
+        target=mob,
+        nearby=(mob,),
+        events=(),
+        action_outcomes=(),
+    )
+    # 1,000 HP target takes 250 from self and 750 from ally, dropping from 100% -> 0%
+    mob_dead = dataclasses.replace(mob, hp_pct=0)
+    obs1 = dataclasses.replace(
+        obs0,
+        tick_ms=1100,
+        target=mob_dead,
+        nearby=(mob_dead,),
+        events=(
+            AgentEvent(kind="CombatHit", attacker_id=self_id, defender_id=mob.spawn_id, damage=250),
+            AgentEvent(kind="CombatHit", attacker_id=ally_id, defender_id=mob.spawn_id, damage=750),
+        ),
+    )
+    r1 = engine.step(obs0, obs1)
+    assert engine.estimate_target_max_hp(mob_dead, self_level=10) == pytest.approx(1000.0, rel=1e-5)
+    assert r1.damage_dealt == pytest.approx(0.25, rel=1e-5)
+
+    # Verify EMA updates strictly ONCE per tick even with multiple hits in a single tick
+    engine2 = RewardEngine(hp_ema_alpha=0.25)
+    mob2 = dataclasses.replace(mob, spawn_id=202, hp_pct=100)
+    t0 = dataclasses.replace(obs0, target=mob2, nearby=(mob2,))
+    # Tick 1: 100 dmg for 10% drop -> initializes ema_max_hp = 1000.0
+    t1 = dataclasses.replace(
+        t0,
+        tick_ms=1100,
+        target=dataclasses.replace(mob2, hp_pct=90),
+        nearby=(dataclasses.replace(mob2, hp_pct=90),),
+        events=(
+            AgentEvent(
+                kind="CombatHit", attacker_id=self_id, defender_id=mob2.spawn_id, damage=100
+            ),
+        ),
+    )
+    engine2.step(t0, t1)
+    assert engine2.estimate_target_max_hp(mob2, self_level=10) == pytest.approx(1000.0, rel=1e-5)
+
+    # Tick 2: 5 hits totalling 300 more dmg (cum_dmg=400) for 20% total drop -> raw est = 2000.0.
+    # Exactly ONE EMA step: 0.75 * 1000.0 + 0.25 * 2000.0 = 1250.0.
+    t2 = dataclasses.replace(
+        t1,
+        tick_ms=1200,
+        target=dataclasses.replace(mob2, hp_pct=80),
+        nearby=(dataclasses.replace(mob2, hp_pct=80),),
+        events=tuple(
+            AgentEvent(kind="CombatHit", attacker_id=self_id, defender_id=mob2.spawn_id, damage=60)
+            for _ in range(5)
+        ),
+    )
+    engine2.step(t1, t2)
+    assert engine2.estimate_target_max_hp(mob2, self_level=10) == pytest.approx(1250.0, rel=1e-5)
+
+
+def test_follow_member_losing_and_regaining_sight_gives_zero_goal_shaping() -> None:
+    """Losing sight of the group leader (or regaining sight) never grants/penalizes shaping."""
+    engine = RewardEngine(gamma=1.0)
+    base = make_solo_obs(tick_ms=1000)
+    leader_goal = GoalDirective(
+        kind="FollowMember", member_spawn_id=501, member_revision=1, distance=15.0
+    )
+    leader_actor = dataclasses.replace(
+        base.target,  # type: ignore[arg-type]
+        spawn_id=501,
+        revision=1,
+        pos=(80.0, 0.0, 0.0),
+    )
+    self_origin = dataclasses.replace(base.self_state, pos=(0.0, 0.0, 0.0))
+
+    obs_seen = dataclasses.replace(
+        base,
+        tick_ms=1000,
+        self_state=self_origin,
+        goal=leader_goal,
+        goal_has_live_target=False,
+        target=None,
+        nearby=(leader_actor,),
+        group=(),
+        events=(),
+        action_outcomes=(),
+    )
+    obs_lost = dataclasses.replace(obs_seen, tick_ms=1100, nearby=())
+    obs_regained = dataclasses.replace(obs_seen, tick_ms=1200)
+
+    r_lost = engine.step(obs_seen, obs_lost)
+    r_regained = engine.step(obs_lost, obs_regained)
+    assert r_lost.goal_shaping == pytest.approx(0.0, abs=1e-6)
+    assert r_regained.goal_shaping == pytest.approx(0.0, abs=1e-6)

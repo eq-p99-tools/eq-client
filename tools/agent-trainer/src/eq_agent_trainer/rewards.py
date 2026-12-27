@@ -116,13 +116,13 @@ def _dist_to_goal(obs: AgentObservation, goal: GoalDirective) -> float | None:
     return None
 
 
-def goal_potential(obs: AgentObservation, goal: GoalDirective) -> float:
-    """Potential `Phi(s) = -0.02 * clamp(dist_to_goal, 0, 100)` for spatial goals."""
+def goal_potential(obs: AgentObservation, goal: GoalDirective) -> float | None:
+    """Potential `Phi(s) = -0.02 * clamp(dist_to_goal, 0, 100)`, or `None` when unknown."""
     if goal.kind not in ("MoveTo", "HoldCamp", "FollowMember"):
-        return 0.0
+        return None
     dist = _dist_to_goal(obs, goal)
     if dist is None or not math.isfinite(dist):
-        return 0.0
+        return None
     return -0.02 * max(0.0, min(100.0, dist))
 
 
@@ -154,7 +154,8 @@ class RewardEngine:
             return tr.ema_max_hp
         return level_hp_prior(actor.level, fallback_level=self_level)
 
-    def _observe_actors(self, obs: AgentObservation) -> None:
+    def _register_actors(self, obs: AgentObservation) -> None:
+        """Record newly observed actors' initial HP% and authorization without updating EMA."""
         for actor in _all_actors(obs):
             key = (actor.spawn_id, actor.revision)
             if actor.goal_authorized:
@@ -162,24 +163,40 @@ class RewardEngine:
                 self._authorized_spawns.add(actor.spawn_id)
             tr = self._target_hp.get(key)
             if tr is None:
-                tr = _TargetHpTracker(initial_hp_pct=actor.hp_pct)
-                self._target_hp[key] = tr
+                self._target_hp[key] = _TargetHpTracker(initial_hp_pct=actor.hp_pct)
             elif tr.initial_hp_pct is None and actor.hp_pct is not None:
                 tr.initial_hp_pct = actor.hp_pct
-            elif (
-                tr.initial_hp_pct is not None
-                and actor.hp_pct is not None
-                and tr.cum_dmg > 0.0
-                and (tr.initial_hp_pct - actor.hp_pct) >= 5
-            ):
-                delta_pct = tr.initial_hp_pct - actor.hp_pct
-                est = max(20.0, tr.cum_dmg / (delta_pct / 100.0))
-                if tr.ema_max_hp is None:
-                    tr.ema_max_hp = est
-                else:
-                    tr.ema_max_hp = (
-                        1.0 - self.hp_ema_alpha
-                    ) * tr.ema_max_hp + self.hp_ema_alpha * est
+
+    def _update_hp_estimates(self, prev_obs: AgentObservation, curr_obs: AgentObservation) -> None:
+        """Update per-target `ema_max_hp` at most once per tick using cumulative seen damage."""
+        self._register_actors(curr_obs)
+        updated: set[tuple[int, int]] = set()
+
+        def _apply_once(key: tuple[int, int], hp_pct: int | None) -> None:
+            if key in updated or hp_pct is None:
+                return
+            tr = self._target_hp.get(key)
+            if tr is None or tr.initial_hp_pct is None or tr.cum_dmg <= 0.0:
+                return
+            delta_pct = tr.initial_hp_pct - hp_pct
+            if delta_pct < 5:
+                return
+            est = max(20.0, tr.cum_dmg / (delta_pct / 100.0))
+            if tr.ema_max_hp is None:
+                tr.ema_max_hp = est
+            else:
+                tr.ema_max_hp = (1.0 - self.hp_ema_alpha) * tr.ema_max_hp + self.hp_ema_alpha * est
+            updated.add(key)
+
+        for actor in _all_actors(curr_obs):
+            _apply_once((actor.spawn_id, actor.revision), actor.hp_pct)
+
+        # If a target died and despawned on the same tick, treat its final HP% as 0 once.
+        for ev in curr_obs.events:
+            if ev.kind == "ActorDied" and ev.spawn_id is not None:
+                prev_actor = _find_actor_by_spawn(prev_obs, ev.spawn_id)
+                if prev_actor is not None:
+                    _apply_once((prev_actor.spawn_id, prev_actor.revision), 0)
 
     def step(
         self,
@@ -190,7 +207,7 @@ class RewardEngine:
         is_moving_intent: bool = False,
     ) -> RewardBreakdown:
         """Compute shaped reward for transition `(prev_obs -> curr_obs)`."""
-        self._observe_actors(prev_obs)
+        self._register_actors(prev_obs)
 
         self_id = curr_obs.self_state.spawn_id
         self_level = curr_obs.self_state.level
@@ -201,7 +218,23 @@ class RewardEngine:
         )
         role = curr_obs.goal.role
 
-        # Record damage dealt into per-target trackers before updating EMA with curr_obs HP%
+        # Pass 1: accumulate cumulative damage seen on every target from ALL attackers (including
+        # groupmates), then update each target's dynamic `est_target_max_hp` EMA once for this tick.
+        for ev in curr_obs.events:
+            if ev.kind == "CombatHit" and ev.damage > 0 and ev.defender_id is not None:
+                actor = _find_actor_by_spawn(curr_obs, ev.defender_id) or _find_actor_by_spawn(
+                    prev_obs, ev.defender_id
+                )
+                if actor is not None:
+                    key = (actor.spawn_id, actor.revision)
+                    tr = self._target_hp.setdefault(
+                        key, _TargetHpTracker(initial_hp_pct=actor.hp_pct)
+                    )
+                    tr.cum_dmg += float(ev.damage)
+
+        self._update_hp_estimates(prev_obs, curr_obs)
+
+        # Pass 2: compute rewards strictly from the character's own hits and events.
         dmg_dealt_r = 0.0
         rear_arc_r = 0.0
         kill_r = 0.0
@@ -217,26 +250,6 @@ class RewardEngine:
                     )
                     if actor is not None:
                         key = (actor.spawn_id, actor.revision)
-                        tr = self._target_hp.setdefault(
-                            key, _TargetHpTracker(initial_hp_pct=actor.hp_pct)
-                        )
-                        tr.cum_dmg += float(ev.damage)
-                        # Update estimate immediately if curr_obs already shows >= 5% drop
-                        curr_actor = _find_actor_by_spawn(curr_obs, ev.defender_id)
-                        if (
-                            curr_actor is not None
-                            and tr.initial_hp_pct is not None
-                            and curr_actor.hp_pct is not None
-                            and (tr.initial_hp_pct - curr_actor.hp_pct) >= 5
-                        ):
-                            delta_pct = tr.initial_hp_pct - curr_actor.hp_pct
-                            est = max(20.0, tr.cum_dmg / (delta_pct / 100.0))
-                            tr.ema_max_hp = (
-                                est
-                                if tr.ema_max_hp is None
-                                else (1.0 - self.hp_ema_alpha) * tr.ema_max_hp
-                                + self.hp_ema_alpha * est
-                            )
                         authorized = actor.goal_authorized or (key in self._authorized_keys)
                         if authorized:
                             est_max = self.estimate_target_max_hp(actor, self_level)
@@ -269,8 +282,6 @@ class RewardEngine:
             if outcome.stage.kind == "Rejected" and outcome.stage.reason in ERROR_REJECTIONS:
                 err_r -= 0.04
 
-        self._observe_actors(curr_obs)
-
         # Per-tick target time cost whenever goal_has_live_target == True (engaged or not!)
         time_cost_r = -0.004 if curr_obs.goal_has_live_target else 0.0
 
@@ -290,7 +301,7 @@ class RewardEngine:
 
         # Potential-based goal shaping: ALWAYS evaluate both Phi(s_t) and Phi(s_{t-1}) on the
         # OLD goal whenever goal switches so switching goals never causes unearned reward spikes.
-        # Skip shaping across ZoneChanged since coordinates belong to different zones.
+        # Give zero shaping across ZoneChanged or whenever either distance is unknown.
         zone_changed = any(ev.kind == "ZoneChanged" for ev in curr_obs.events)
         if zone_changed:
             goal_shaping_r = 0.0
@@ -298,7 +309,10 @@ class RewardEngine:
             eval_goal = prev_obs.goal if curr_obs.goal != prev_obs.goal else curr_obs.goal
             phi_prev = goal_potential(prev_obs, eval_goal)
             phi_curr = goal_potential(curr_obs, eval_goal)
-            goal_shaping_r = self.gamma * phi_curr - phi_prev
+            if phi_prev is None or phi_curr is None:
+                goal_shaping_r = 0.0
+            else:
+                goal_shaping_r = self.gamma * phi_curr - phi_prev
 
         # Camp radius / FollowMember leash penalties & one-time MoveTo arrival bonus
         goal_penalty_r = 0.0
