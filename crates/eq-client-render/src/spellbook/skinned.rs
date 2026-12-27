@@ -705,8 +705,8 @@ pub(crate) fn memorize(
 /// How the spellbook binds its skin's buttons: its places show the open
 /// pages' spells, each the spell's picture where the skin puts its sample
 /// and the mark that shows a right click chose it ([`present`]); its arrows
-/// turn the pages. Its Mem. This Page and Meditate buttons, which the skin
-/// parks at a pixel's size, are left out.
+/// turn the pages. The Mem. This Page buttons are left out. A parked
+/// Meditate button leaves the same room for a footer toggle as a missing one.
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
@@ -732,6 +732,10 @@ impl crate::skinned::SkinWindow for Skin {
                 screen.area.width,
                 crate::spellbook::search::FOOTER_HEIGHT,
             ),
+            !screen
+                .pieces
+                .iter()
+                .any(|(_, piece)| super::meditate::usable(piece) == Some(true)),
         );
         crate::spellbook::sets::ui::spawn(window, Some((frame, screen.area.width, base_height)));
     }
@@ -756,6 +760,7 @@ impl crate::skinned::SkinWindow for Skin {
     fn button(&self, id: &str, _owner: WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, Look, SkinButton, at};
         Some(match id {
+            super::meditate::ID => Bound::carries(super::meditate::Meditate),
             "SBW_PageUp_Button" => Bound::carries(TurnsPages(true)),
             "SBW_PageDown_Button" => Bound::carries(TurnsPages(false)),
             _ => {
@@ -799,11 +804,12 @@ impl crate::skinned::SkinWindow for Skin {
         })
     }
 
+    fn leaves_out_piece(&self, _name: &str, element: &eq_client_assets::sidl::Element) -> bool {
+        super::meditate::usable(element) == Some(false)
+    }
+
     fn leaves_out(&self, id: &str) -> bool {
-        matches!(
-            id,
-            "SBW_MemPage0_Button" | "SBW_MemPage1_Button" | "MeditateButton"
-        )
+        matches!(id, "SBW_MemPage0_Button" | "SBW_MemPage1_Button")
     }
 }
 

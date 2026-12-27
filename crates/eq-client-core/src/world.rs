@@ -2034,7 +2034,11 @@ impl ClientWorld {
     fn drop_actions(&mut self) {
         self.buffs.clear_cancellation();
         self.casting.drop_actions();
-        self.spellbook.drop_action();
+        if self.transfers.pending() {
+            self.spellbook.suspend_for_transfer();
+        } else {
+            self.spellbook.drop_action();
+        }
     }
 
     /// Forgets the admission and its zone.

@@ -977,6 +977,27 @@ impl ClientWorld {
             return;
         };
         let (id, result) = match event {
+            SpellbookAnswer::MeditationReported {
+                request_id,
+                enabled,
+            } => {
+                self.spellbook.reported(*request_id, *enabled);
+                return;
+            }
+            SpellbookAnswer::MeditationRefused {
+                request_id,
+                enabled,
+                reason,
+            } => {
+                if let Some(why) = self.out_of_phase() {
+                    news.ignore(why);
+                } else if self.spellbook.refused(*request_id, *enabled) {
+                    news.notices.push(Notice::MeditationRefused(reason.clone()));
+                } else {
+                    news.ignore(Ignored::Unexpected);
+                }
+                return;
+            }
             SpellbookAnswer::OptionsApplied {
                 request_id,
                 options,

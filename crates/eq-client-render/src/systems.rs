@@ -620,7 +620,7 @@ pub(super) fn schedule(app: &mut App) {
                     // Each fills its own window, so none waits for another's
                     // commands.
                     .chain_ignore_deferred(),
-                (skinned::close, spellbook::cadence).chain(),
+                (skinned::close, spellbook::meditation, spellbook::cadence).chain(),
             )
                 .chain(),
             (

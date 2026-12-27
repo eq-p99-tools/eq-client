@@ -9,9 +9,11 @@ use anyhow::Context as ContextExt;
 use bevy::prelude::*;
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 mod lines;
+mod meditate;
 mod scribe;
 pub(crate) mod search;
 mod seat;
+pub(crate) use meditate::update as meditation;
 pub(crate) mod sets;
 pub(crate) mod skinned;
 pub(super) use lines::say as say_book_lines;
@@ -172,7 +174,7 @@ pub(super) fn spawn(commands: &mut Commands) {
 
 /// Keeps refreshed rows inside one collapsible container beneath the title bar.
 fn spawn_body(parent: &mut ChildSpawnerCommands) {
-    search::spawn(parent, Node::default());
+    search::spawn(parent, Node::default(), true);
     sets::ui::spawn(parent, None);
     super::book_delete::spawn(parent);
     parent.spawn((

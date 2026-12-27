@@ -745,6 +745,8 @@ pub enum Notice {
     AutoSplit(bool),
     /// Why the worker refused a point purchase or its catalog request.
     PointPurchaseRefused(String),
+    /// Why the session could not report the player's meditation.
+    MeditationRefused(String),
     /// The network worker sent an unacknowledged corpse auto-consent change.
     CorpseAutoConsentRequested {
         /// The selected membership scope.
