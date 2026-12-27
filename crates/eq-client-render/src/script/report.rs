@@ -6,6 +6,7 @@ mod economy;
 mod guild;
 mod lifecycle;
 mod movement;
+pub(super) use lifecycle::camp_completion;
 pub(super) use movement::report as movement_state;
 
 use bevy::prelude::*;

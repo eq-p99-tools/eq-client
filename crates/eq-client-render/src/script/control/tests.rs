@@ -665,6 +665,59 @@ fn drop_and_wait_for_status(mut app: App) {
 }
 
 #[test]
+fn closed_status_keeps_the_camp_outcome_and_departing_admission() {
+    use crate::online::OnlineState;
+    use eq_client_core::{CampStatus, WorldEvent};
+
+    for (outcome, evidence) in [
+        (CampStatus::Camped, "logout_reply"),
+        (
+            CampStatus::ClosedWithoutReply,
+            "local_deadline_without_reply",
+        ),
+        (
+            CampStatus::ServerClosedWithoutReply,
+            "server_closed_without_reply",
+        ),
+    ] {
+        let root = temporary();
+        files::prepare(&root).unwrap();
+        let mut app = app();
+        app.insert_resource(Bridge::new(root.clone(), "test-1".into()))
+            .add_systems(Last, publish);
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            online.enabled = true;
+            session::admit(&mut online, 7, session::player(9));
+        }
+        frame(&mut app, 0);
+        let before: Value =
+            serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+        assert_eq!(before["admission_id"], 7);
+        assert_eq!(before.get("camp_completion"), Some(&Value::Null));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Camp(outcome)],
+        );
+        // The final frame can land before the next regular status publication.
+        frame(&mut app, 1);
+        drop_and_wait_for_status(app);
+        let after: Value =
+            serde_json::from_slice(&fs::read(root.join("status.json")).unwrap()).unwrap();
+        clean(&root);
+        assert_eq!(after["client_state"], "closed");
+        assert!(after["admission_id"].is_null());
+        assert_eq!(
+            after["camp_completion"],
+            json!({
+                "currency": "last_completed_camp", "admission_id": 7,
+                "destination": "character_select", "evidence": evidence,
+            })
+        );
+    }
+}
+
+#[test]
 fn file_control_publishes_receipts_and_shutdown_without_claiming_run_completion() {
     let root = temporary();
     files::prepare(&root).unwrap();

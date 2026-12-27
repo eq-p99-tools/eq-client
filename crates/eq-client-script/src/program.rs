@@ -89,21 +89,13 @@ impl Program {
     /// # Errors
     /// Returns the first malformed line or a source/step limit violation.
     pub fn parse(text: &str, base: &Path) -> Result<Self, ParseError> {
-        Self::compile(text, base).map_err(|errors| errors[0].clone())
-    }
-
-    /// The program, or every error the parser finds in the source.
-    ///
-    /// # Errors
-    /// Every malformed line in source order, or one source/step limit violation.
-    pub fn check(text: &str, base: &Path) -> Result<Self, Vec<ParseError>> {
-        Self::compile(text, base)
+        Self::check(text, base).map_err(|errors| errors[0].clone())
     }
 
     /// Check every source line with the executor's parser, without running it.
     #[must_use]
     pub fn diagnostics(text: &str, base: &Path) -> Vec<ParseError> {
-        Self::compile(text, base).err().unwrap_or_default()
+        Self::check(text, base).err().unwrap_or_default()
     }
 
     /// Parses complete lines appended to a followed script: actions only.
@@ -122,11 +114,15 @@ impl Program {
             .map_err(|error| AppendError::Structured(error.line))
     }
 
+    /// The program, or every error the parser finds in the source.
+    ///
+    /// # Errors
+    /// Every malformed line in source order, or one source/step limit violation.
     #[allow(
         clippy::too_many_lines,
         reason = "one pass over the lines: owners, then each owner's statements"
     )]
-    fn compile(text: &str, base: &Path) -> Result<Self, Vec<ParseError>> {
+    pub fn check(text: &str, base: &Path) -> Result<Self, Vec<ParseError>> {
         #[cfg(test)]
         COMPILES.set(COMPILES.get() + 1);
         if text.len() > MAX_SOURCE_BYTES {

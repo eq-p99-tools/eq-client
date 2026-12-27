@@ -215,6 +215,7 @@ pub(crate) struct Bridge {
     runbook: Option<runbook::Run>,
     admission_id: Option<u64>,
     world: Option<super::ExpectedWorld>,
+    camp_completion: Option<eq_client_core::camp::Completion>,
     require_empty_cursor: bool,
     store_cursor_items: bool,
     cursor: CursorSetup,
@@ -270,6 +271,7 @@ impl Bridge {
             runbook: None,
             admission_id: None,
             world: None,
+            camp_completion: None,
             require_empty_cursor: false,
             store_cursor_items: false,
             cursor: CursorSetup::unknown("cursor_unavailable"),
@@ -434,6 +436,7 @@ impl Bridge {
             "run":self.current.as_ref().map(|run| run.snapshot.json()),
             "admission_id":self.admission_id,"control_health":self.channel_health(),
             "world":world_json(self.world.as_ref()),
+            "camp_completion":self.camp_completion.map(super::report::camp_completion),
             "agent":self.agent.as_ref().map(|view| &view.latest),
             "cursor_setup":{
                 "state":self.cursor.blocked.unwrap_or("empty"),
@@ -768,6 +771,7 @@ fn publish(
     observe_run(&mut bridge, script.as_deref(), &status);
     bridge.admission_id = runbook::admission_id(&online);
     bridge.world = online.script_world();
+    bridge.camp_completion = online.world().camp_completion();
     bridge.cursor = cursor_setup(&online, inventory.as_deref());
     if bridge.job.pending(Some(0)) || time.elapsed() < bridge.next_poll {
         return;

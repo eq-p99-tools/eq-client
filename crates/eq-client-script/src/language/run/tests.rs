@@ -16,7 +16,7 @@ fn reports(source: &str) -> Result<Vec<String>, String> {
     let mut now = Duration::ZERO;
     while !run.done() {
         now += Duration::from_secs(1);
-        if let Tick::Action(queued) = run.execute(&|_| Value::Unknown, &mut status, now)?
+        if let Tick::Action(queued) = run.tick(&|_| Value::Unknown, &mut status, now)?
             && let Step::Report(text) = queued.step
         {
             reports.push(text);
@@ -37,9 +37,26 @@ fn finished(source: &str) -> Result<FlowStatus, String> {
     let mut now = Duration::ZERO;
     while !run.done() {
         now += Duration::from_secs(1);
-        run.execute(&|_| Value::Unknown, &mut status, now)?;
+        run.tick(&|_| Value::Unknown, &mut status, now)?;
     }
     Ok(status.flow.unwrap())
+}
+
+#[test]
+fn tick_initializes_flow_once_for_public_run_status_constructors() {
+    let text = "n: int = 1\nn = n + 1\nreport(\"done\")\n";
+    for mut status in [RunStatus::default(), RunStatus::queued(0, text.into())] {
+        let program = Program::parse(text, Path::new(".")).unwrap();
+        let (_, actions, code) = program.into_parts();
+        let mut run = Run::new(code.unwrap(), actions);
+        assert!(status.flow.is_none());
+        for count in 1..=3 {
+            run.tick(&|_| Value::Unknown, &mut status, Duration::ZERO)
+                .unwrap();
+            assert_eq!(status.flow.as_ref().unwrap().statements, count);
+        }
+        assert!(run.done());
+    }
 }
 
 #[test]
@@ -233,7 +250,7 @@ fn lengthened(
             break;
         }
         now += Duration::from_secs(1);
-        match run.execute(&|_| Value::Unknown, &mut status, now) {
+        match run.tick(&|_| Value::Unknown, &mut status, now) {
             Ok(Tick::Action(_)) => reports += 1,
             Ok(Tick::Logic) => (),
             Err(error) => return (Err(error), status, reports, false),
@@ -301,11 +318,11 @@ fn a_longer_length_keeps_the_action_pace() {
         let start = Duration::from_secs(1);
         // The declaration is logic; the first report is the action.
         assert!(matches!(
-            run.execute(&|_| Value::Unknown, &mut status, start),
+            run.tick(&|_| Value::Unknown, &mut status, start),
             Ok(Tick::Logic)
         ));
         assert!(matches!(
-            run.execute(&|_| Value::Unknown, &mut status, start),
+            run.tick(&|_| Value::Unknown, &mut status, start),
             Ok(Tick::Action(_))
         ));
         // The next action waits the same 100 ms under any length.
@@ -327,7 +344,7 @@ fn steps_reading(source: &str, read: &impl crate::language::Observe) -> Result<V
     let mut now = Duration::ZERO;
     while !run.done() {
         now += Duration::from_secs(1);
-        if let Tick::Action(queued) = run.execute(read, &mut status, now)? {
+        if let Tick::Action(queued) = run.tick(read, &mut status, now)? {
             steps.push(queued.step);
         }
     }

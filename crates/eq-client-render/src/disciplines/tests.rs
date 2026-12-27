@@ -44,15 +44,11 @@ fn warrior(level: u8, known: &[u32]) -> OnlineState {
     online
 }
 
-fn messages() -> Messages {
-    Messages::default()
-}
-
 fn typed(online: &OnlineState, words: &str, now: Instant) -> Outcome {
     decide(
         online.world(),
         &names(),
-        &messages(),
+        &Messages::default(),
         &Asked::Typed(words.into()),
         now,
     )
@@ -62,7 +58,7 @@ fn used(online: &OnlineState, spell: u32, now: Instant) -> Outcome {
     decide(
         online.world(),
         &names(),
-        &messages(),
+        &Messages::default(),
         &Asked::Use(spell),
         now,
     )
@@ -306,7 +302,7 @@ fn the_cast_carries_the_current_target_or_none() {
 #[test]
 fn a_part_second_left_counts_as_a_whole_one() {
     let line = time_line(
-        &messages(),
+        &Messages::default(),
         "Evasive Discipline",
         Duration::from_millis(500),
     );

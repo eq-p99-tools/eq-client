@@ -59,7 +59,7 @@ impl History {
 
 struct ExtentPlugin;
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     if !app.is_plugin_added::<ExtentPlugin>() {
         app.add_plugins(ExtentPlugin);
     }

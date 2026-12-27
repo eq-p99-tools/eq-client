@@ -1,4 +1,7 @@
 //! Keep the expensive test kinds visible as the workspace grows.
+#[path = "../test_support/sources.rs"]
+mod sources;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,8 +14,8 @@ struct Counts {
 }
 
 const CEILINGS: Counts = Counts {
-    apps: 270,
-    sleeps: 16,
+    apps: 272,
+    sleeps: 14,
     // Includes the opt-in Windows card count, which needs real hardware.
     ignored: 123,
     deep: 0,
@@ -70,11 +73,8 @@ impl Counts {
                     || part.contains("probe")
                     || part.contains("capture")
             });
-        // Some files keep their tests inline or use a topic name without "tests".
-        // The renderer's shared start builds an App too.
-        let builds = ["App::new()", "testing::app()"];
-        if (test_path || text.contains("#[test]")) && builds.iter().any(|call| text.contains(call))
-        {
+        // A test can build its App in a helper with no test attribute or test path.
+        if text.contains("App::new()") || text.contains("testing::app()") {
             self.apps += 1;
         }
         self.sleeps += if test_path {
@@ -97,49 +97,20 @@ impl Counts {
     }
 }
 
-/// Every Rust source under `directory`, outside build output.
-fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            // Cargo's package output is separate from source modules named target.
-            let build_output = path.file_name().is_some_and(|name| name == "target")
-                && directory.join("Cargo.toml").is_file();
-            if !build_output {
-                sources(&path, into);
-            }
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            into.push(path);
-        }
-    }
-}
-
 #[test]
 fn slow_test_kinds_stay_within_their_ceilings() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut files = Vec::new();
-    sources(&root.join("crates"), &mut files);
-    sources(&root.join("apps"), &mut files);
-    assert!(
-        !files.is_empty(),
-        "no sources found under {}",
-        root.display()
-    );
     let mut counts = Counts::default();
-    let this = root.join("crates/eq-client-assets/tests/test_kinds.rs");
-    for path in files {
-        if path != this {
-            let source = fs::read_to_string(&path).unwrap();
-            counts.add(path.strip_prefix(&root).unwrap(), &source);
+    sources::visit(&root, &["crates", "apps"], |path, source| {
+        if path != Path::new("crates/eq-client-assets/tests/test_kinds.rs") {
+            counts.add(path, source);
         }
-    }
+    })
+    .unwrap();
     let mut over = Vec::new();
     let mut under = Vec::new();
     for (name, actual, ceiling) in [
-        ("test files building an App", counts.apps, CEILINGS.apps),
+        ("source files building an App", counts.apps, CEILINGS.apps),
         ("test and probe sleeps", counts.sleeps, CEILINGS.sleeps),
         ("ignored tests", counts.ignored, CEILINGS.ignored),
         ("deep test files", counts.deep, CEILINGS.deep),
@@ -193,10 +164,15 @@ fn counts_test_kinds_with_both_line_endings() {
             Path::new("crates/a/src/chat/tests.rs"),
             "let mut app = crate::testing::app();",
         );
+        counts.add(
+            Path::new("crates/a/src/lib.rs"),
+            "#[cfg(test)]\nmod testing { fn app() { App::new(); } }",
+        );
+        counts.add(Path::new("crates/a/src/replay/stage.rs"), "App::new();");
         assert_eq!(
             counts,
             Counts {
-                apps: 3,
+                apps: 6,
                 sleeps: 4,
                 ignored: 2,
                 deep: 2
@@ -235,13 +211,16 @@ fn walks_source_target_modules_but_skips_package_build_outputs() {
         "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\n",
     )
     .unwrap();
-    let mut files = Vec::new();
-    sources(&root, &mut files);
-    let mut actual: Vec<_> = files
-        .iter()
-        .map(|path| path.strip_prefix(&root).unwrap().to_path_buf())
-        .collect();
+    let mut actual = Vec::new();
+    sources::visit(&root, &[""], |path, _| actual.push(path.to_path_buf())).unwrap();
+
+    // One good subtree cannot mask a missing root or an unreadable source.
+    let missing = sources::visit(&root, &["apps", "missing"], |_, _| {});
+    fs::write(root.join(expected[0]), [0xff]).unwrap();
+    let invalid = sources::visit(&root, &["apps"], |_, _| {});
     actual.sort();
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(actual, expected.map(PathBuf::from));
+    assert_eq!(missing.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(invalid.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
 }

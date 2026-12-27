@@ -1,19 +1,6 @@
 use super::*;
 use glam::Quat;
 
-fn plane(y: f32, up: bool) -> Vec<[[f32; 3]; 3]> {
-    let mut faces = vec![
-        [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
-        [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
-    ];
-    if !up {
-        for face in &mut faces {
-            face.swap(1, 2);
-        }
-    }
-    faces
-}
-
 #[test]
 fn floor_support_culls_down_faces_without_losing_walls_or_ceilings() {
     let world = CollisionWorld::new(plane(0.0, true).into_iter().chain(plane(1.0, false))).unwrap();

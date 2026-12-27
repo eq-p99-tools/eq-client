@@ -225,6 +225,11 @@ values. For movement, follow the [movement bench](../crates/eq-client-movement/s
 - Keep test files at most one folder below the module they test, for example
   `feature/tests/<topic>.rs`.
 
+The `test_kinds` guard counts each Rust source file in `apps` and `crates`
+containing `App::new()` or `testing::app()` once, including shared helpers and
+production files. A helper can live outside a test directory and have no
+test attribute of its own. This count does not measure how many Apps run.
+
 ## Lint allowances
 
 Clippy's pedantic group is on for the workspace. An `#[allow(..)]` is a last

@@ -208,6 +208,36 @@ function Read-ControlStatus([string]$control) {
     try { Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
 }
 
+# A successful exit alone only proves that the process closed. Match the start receipt,
+# script and departing admission before interpreting the last camp observed by this client.
+function Get-SmokeCamp($before, $request, $status) {
+    $admission = $before.world.admission_id
+    if ($null -eq $admission -or $before.instance -cne $request.instance -or (Get-Field $before 'camp_completion')) { return 'uncertain starting admission' }
+    if (-not $status -or $status.instance -cne $request.instance -or $status.revision -le $before.revision) {
+        return 'no fresh status for this launch'
+    }
+    $receipt = $status.last_request
+    if (-not $receipt -or $receipt.id -ne $request.id -or $receipt.outcome -cne 'accepted' -or $receipt.code -cne 'start_queued') {
+        return 'camp script acceptance unconfirmed'
+    }
+    $run = $status.run
+    if (-not $receipt.run_id -or -not $run -or $run.id -ne $receipt.run_id -or $run.origin -cne 'control') {
+        return 'camp script identity unconfirmed'
+    }
+    $camp = Get-Field $status 'camp_completion'
+    if (-not $camp -or $camp.admission_id -ne $admission -or $camp.destination -cne 'character_select') {
+        return 'no camp result for this admission'
+    }
+    if ($camp.evidence -ceq 'local_deadline_without_reply' -or $camp.evidence -ceq 'server_closed_without_reply') {
+        return $camp.evidence
+    }
+    if ($camp.evidence -cne 'logout_reply') { return 'no logout reply' }
+    # Quit stops the script rather than completing a fourth step.
+    if ($run.total_steps -ne 4 -or $run.completed_steps -ne 3) { return 'logout reply received but character selection unconfirmed' }
+    if ($status.client_state -cne 'closed') { return 'shutdown unconfirmed' }
+    'logout_reply'
+}
+
 # Logs in to the configured local EQEmu test server with the release client, in the background and
 # with its own settings folder, waits for the world, then has the client camp out and close by a
 # --script-control script. Never prints or logs the account file's values: they go only into the
@@ -288,35 +318,21 @@ function Invoke-SmokeLogin([string]$exe, $smoke, [int]$attempt = 1) {
         $result.zone = $status.world.zone
 
         # Camp out and close, by script. The request goes in by a rename, as the control docs ask.
-        $source = "report(`"in_world`")`nwait(5000)`nslash(`"camp`")`nwait(35000)`nreport(`"camped`")`nquit()`n"
+        $source = 'wait(5000)', 'slash("camp")', 'wait_select()', 'quit()' -join [Environment]::NewLine
         $request = [ordered]@{ version = 1; instance = $status.instance; id = [int64]$status.last_processed_id + 1; op = 'start'; source = $source }
         $temp = Join-Path $control 'request.tmp'
         Set-Content -LiteralPath $temp -Value ($request | ConvertTo-Json -Compress) -Encoding ASCII
         Move-Item -LiteralPath $temp -Destination (Join-Path $control 'request.json') -Force
-        # The script's steps before quit(): report, wait, camp, wait, report. The camp is done once the
-        # last report has run; quit() then closes the client mid-run, so the run's phase says nothing.
-        $campSteps = 5
-        $campLimit = $watch.Elapsed.TotalSeconds + 120
-        $done = 0
-        do {
-            $status = Read-ControlStatus $control
-            $run = Get-Field $status 'run'
-            if ($run -and (Get-Field $run 'id') -and (Get-Field $run 'origin') -ne 'other') {
-                $steps = [int](Get-Field $run 'completed_steps' 0)
-                if ($steps -gt $done) { $done = $steps }
-            }
-            if ($process.HasExited) { break }
-            Start-Sleep -Milliseconds 500
-        } while ($watch.Elapsed.TotalSeconds -lt $campLimit)
-        $result.camp = if ($done -ge $campSteps) { 'done' } else { "stopped after $done of $campSteps steps" }
-        if (-not $process.HasExited) {
+        $exited = $process.WaitForExit(120000)
+        $result.camp = Get-SmokeCamp $status $request (Read-ControlStatus $control)
+        if (-not $exited) {
             $process.Kill(); $result.killed = $true
-            $result.message = 'the client did not close within 2 minutes of the camp script'
+            $result.message = "the client did not close within 2 minutes of the camp script ($($result.camp))"
             return $result
         }
         $result.exit = $process.ExitCode
         if ($process.ExitCode -ne 0) { $result.message = "the client exited $($process.ExitCode) after the camp script"; return $result }
-        if ($done -lt $campSteps) { $result.message = "the client closed before the camp-out finished ($($result.camp))"; return $result }
+        if ($result.camp -cne 'logout_reply') { $result.message = "camp check failed ($($result.camp))"; return $result }
         $result.ok = $true
         $result
     } finally {
@@ -334,9 +350,9 @@ function Invoke-SmokeLogin([string]$exe, $smoke, [int]$attempt = 1) {
 function Format-Smoke($smoke) {
     if ($smoke.ok) {
         $second = if ($smoke.attempt -gt 1) { ', on the second try' } else { '' }
-        return ('ok: in {0} on {1} after {2} s, camped out and closed ({3} s in all){4}' -f $smoke.zone, $smoke.server, $smoke.world_s, $smoke.seconds, $second)
+        return ('ok: in {0} on {1} after {2} s, received the logout reply, returned to character selection and closed ({3} s in all){4}' -f $smoke.zone, $smoke.server, $smoke.world_s, $smoke.seconds, $second)
     }
-    $where = if ($smoke.zone) { " (reached $($smoke.zone) after $($smoke.world_s) s)" } else { '' }
+    $where = if ($smoke['zone']) { " (reached $($smoke.zone) after $($smoke.world_s) s)" } else { '' }
     'FAILED: {0}{1}' -f $smoke.message, $where
 }
 

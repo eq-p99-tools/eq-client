@@ -1,15 +1,14 @@
 //! Opt-in GPU pixel readback without a native window, login or session.
 use super::*;
+use crate::pixel_probe::{Captured, finish_plugins, pixel, read_pixel, warm};
 use bevy::camera::Hdr;
 use bevy::render::view::ColorGrading;
 use bevy::{
-    app::PluginsState,
     core_pipeline::tonemapping::Tonemapping,
     render::{
         RenderPlugin,
         render_resource::{TextureFormat, TextureUsages},
         renderer::RenderAdapterInfo,
-        view::screenshot::{Screenshot, ScreenshotCaptured},
     },
 };
 use eq_client_core::{
@@ -21,7 +20,6 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, Instant};
 
 /// Supply just the window formats, without a window handle or a surface.
 /// Observe the real cache without asking it to create the missing pipelines.
@@ -79,43 +77,6 @@ fn first_screenshot(app: &mut App) -> Arc<AtomicBool> {
 
 const CLEAR: Color = Color::srgb(0.25, 0.25, 0.25);
 
-#[derive(Default, Resource)]
-struct Captured(Option<[u8; 4]>);
-
-fn warm(app: &mut App) {
-    for _ in 0..12 {
-        app.update();
-    }
-}
-
-fn pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
-    warm(app);
-    read_pixel(app, image)
-}
-
-fn read_pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
-    app.world_mut()
-        .spawn(Screenshot::image(image.clone()))
-        .observe(
-            |event: On<ScreenshotCaptured>, mut pixels: ResMut<Captured>| {
-                let width: usize = event.image.width().try_into().unwrap();
-                let height: usize = event.image.height().try_into().unwrap();
-                let middle = (width * (height / 2) + width / 2) * 4;
-                let bytes = event.image.data.as_ref().expect("pixel data");
-                pixels.0 = Some(bytes[middle..middle + 4].try_into().unwrap());
-            },
-        );
-    let deadline = Instant::now() + Duration::from_secs(12);
-    loop {
-        app.update();
-        if let Some(value) = app.world_mut().resource_mut::<Captured>().0.take() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "GPU screenshot did not arrive");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
 #[test]
 #[ignore = "requires a GPU adapter, but no desktop window or game session"]
 fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
@@ -156,13 +117,7 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
     eq_client_world::sky::install(&mut app);
     install_gamma(&mut app);
     let screen_ready = first_screenshot(&mut app);
-    let deadline = Instant::now() + Duration::from_secs(12);
-    while app.plugins_state() == PluginsState::Adding {
-        assert!(Instant::now() < deadline, "GPU plugin did not initialize");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    app.finish();
-    app.cleanup();
+    finish_plugins(&mut app);
     let info = app.world().resource::<RenderAdapterInfo>();
     println!("Display GPU adapter {} ({:?})", info.name, info.backend);
     let mut target = Image::new_target_texture(128, 64, TextureFormat::Rgba8UnormSrgb, None);

@@ -88,7 +88,7 @@ fn waves(p: vec2<f32>, t: f32) -> vec3<f32> {
         height += (n.x - 0.5) * amplitude;
         // The noise's slope is per unit of q; bring it back to world units.
         // Turned back to world axes, the stretch undone in the slope.
-        let stretched = n.yz * amplitude * select(vec2(0.11, 0.035), vec2(scale), i > 0);
+        let stretched = n.yz * amplitude * vec2(0.11, 0.035);
         slope += select(s1 * stretched.x + across * stretched.y, n.yz * amplitude * scale, i > 0) * 1.25;
         q = select(turn * q * 2.03 + vec2(3.7, 1.3), turn * (p * 0.09 * 2.03) + vec2(3.7, 1.3), i == 0);
         scale *= 2.03;
@@ -403,11 +403,10 @@ fn behind_scene(point: vec3<f32>) -> vec3<f32> {
 fn trace(start: vec3<f32>, direction: vec3<f32>, distance: f32) -> vec4<f32> {
     let steps = 24;
     let reach = clamp(distance * 1.5, 40.0, 400.0);
-    var before = 0.5;
     var travelled = 0.5;
     var step = reach / f32(steps) * 0.25;
     for (var i = 0; i < steps; i++) {
-        before = travelled;
+        let before = travelled;
         travelled += step;
         step *= 1.12;
         let probe = behind_scene(start + direction * travelled);

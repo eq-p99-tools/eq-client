@@ -67,17 +67,18 @@ fn app() -> App {
     app
 }
 
+const EVERYONE: [&str; 5] = [
+    "Examplar\n<Example Guild>",
+    "Examplar's corpse",
+    "Example\n<Example Guild>",
+    "a gnoll",
+    "a gnoll pup",
+];
+
 #[test]
 fn names_follow_the_drawn_spawns_and_the_options() {
     let mut app = app();
-    let everyone = [
-        "Examplar\n<Example Guild>",
-        "Examplar's corpse",
-        "Example\n<Example Guild>",
-        "a gnoll",
-        "a gnoll pup",
-    ];
-    assert_eq!(shown(&mut app), everyone);
+    assert_eq!(shown(&mut app), EVERYONE);
     // Without a camera to place them by, none shows yet.
     let mut visible = app
         .world_mut()
@@ -102,10 +103,10 @@ fn names_follow_the_drawn_spawns_and_the_options() {
     assert_eq!(shown(&mut app), ["a gnoll", "a gnoll pup"]);
     set(&mut app, true, false);
     app.update();
-    assert_eq!(shown(&mut app), everyone[..3]);
+    assert_eq!(shown(&mut app), EVERYONE[..3]);
     set(&mut app, true, true);
     app.update();
-    assert_eq!(shown(&mut app), everyone);
+    assert_eq!(shown(&mut app), EVERYONE);
 
     // A spawn no longer drawn loses its name.
     app.world_mut()
@@ -115,7 +116,7 @@ fn names_follow_the_drawn_spawns_and_the_options() {
     app.update();
     assert_eq!(
         shown(&mut app),
-        [everyone[0], everyone[1], everyone[2], everyone[4]]
+        [EVERYONE[0], EVERYONE[1], EVERYONE[2], EVERYONE[4]]
     );
 }
 
@@ -415,7 +416,7 @@ fn a_name_behind_zone_geometry_hides_with_its_body() {
     app.insert_resource(crate::Collision(Some(
         eq_client_core::movement::CollisionWorld::new(wall(-5.0)).unwrap(),
     )));
-    let visible = |app: &mut App| {
+    let check = |app: &mut App, gnoll_visible: bool| {
         let mut tags: Vec<(String, bool)> = app
             .world_mut()
             .query_filtered::<(&Text, &Visibility), With<NameTag>>()
@@ -423,21 +424,17 @@ fn a_name_behind_zone_geometry_hides_with_its_body() {
             .map(|(text, visibility)| (text.0.clone(), *visibility == Visibility::Inherited))
             .collect();
         tags.sort();
-        tags
+        assert_eq!(
+            tags,
+            EVERYONE.map(|name| (name.to_owned(), name != "a gnoll" || gnoll_visible))
+        );
     };
     app.update();
-    let shown = visible(&mut app);
-    assert!(
-        shown
-            .iter()
-            .all(|(words, shown)| *shown == (words != "a gnoll")),
-        "{shown:?}"
-    );
+    check(&mut app, false);
     // Without the zone's geometry, nothing stands in the way.
     app.insert_resource(crate::Collision(None));
     app.update();
-    let shown = visible(&mut app);
-    assert!(shown.iter().all(|(_, shown)| *shown), "{shown:?}");
+    check(&mut app, true);
     // With the far plane 25 deep, the gnoll 30 deep is past it, where
     // its model is left out, and so is its name; the rest, 20 deep, show.
     let camera = app
@@ -452,13 +449,7 @@ fn a_name_behind_zone_geometry_hides_with_its_body() {
             ..default()
         }));
     app.update();
-    let shown = visible(&mut app);
-    assert!(
-        shown
-            .iter()
-            .all(|(words, shown)| *shown == (words != "a gnoll")),
-        "{shown:?}"
-    );
+    check(&mut app, false);
 }
 
 #[test]

@@ -165,6 +165,8 @@ mod outfit;
 mod paperdoll;
 mod pet;
 mod piloting;
+#[cfg(test)]
+mod pixel_probe;
 mod poison_wait;
 mod posture;
 mod preview;

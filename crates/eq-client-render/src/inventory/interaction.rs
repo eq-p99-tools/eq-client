@@ -258,7 +258,7 @@ impl InventoryState {
     /// Gives the target a cast leaves chosen once it came to its target, sent
     /// or refused, where it moves that, for [`crate::target::after_cast`].
     #[must_use]
-    pub(super) fn use_slot(
+    pub(crate) fn use_slot(
         &mut self,
         slot: InventorySlot,
         (online, spells, qol): (

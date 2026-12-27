@@ -1,4 +1,5 @@
 use crate::keys::Act;
+use eq_client_movement::fixtures::solid_box;
 #[path = "levitation_tests.rs"]
 mod levitation_tests;
 #[path = "sit_tests.rs"]
@@ -326,63 +327,6 @@ const HUMAN: super::PlayerBody = super::PlayerBody {
     height: 6.0,
     size: 6.0,
 };
-
-/// The twelve triangles of an axis-aligned box from `low` to `high`.
-fn solid_box(low: Vec3, high: Vec3) -> Vec<[[f32; 3]; 3]> {
-    let corner = |x: bool, y: bool, z: bool| {
-        [
-            if x { high.x } else { low.x },
-            if y { high.y } else { low.y },
-            if z { high.z } else { low.z },
-        ]
-    };
-    let face = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| [[a, b, c], [a, c, d]];
-    let mut triangles = Vec::new();
-    for (a, b, c, d) in [
-        // Top and bottom.
-        (
-            (false, true, false),
-            (false, true, true),
-            (true, true, true),
-            (true, true, false),
-        ),
-        (
-            (false, false, false),
-            (true, false, false),
-            (true, false, true),
-            (false, false, true),
-        ),
-        // The four sides.
-        (
-            (false, false, false),
-            (false, true, false),
-            (true, true, false),
-            (true, false, false),
-        ),
-        (
-            (false, false, true),
-            (true, false, true),
-            (true, true, true),
-            (false, true, true),
-        ),
-        (
-            (false, false, false),
-            (false, false, true),
-            (false, true, true),
-            (false, true, false),
-        ),
-        (
-            (true, false, false),
-            (true, true, false),
-            (true, true, true),
-            (true, false, true),
-        ),
-    ] {
-        let pick = |(x, y, z): (bool, bool, bool)| corner(x, y, z);
-        triangles.extend(face(pick(a), pick(b), pick(c), pick(d)));
-    }
-    triangles
-}
 
 use super::*;
 

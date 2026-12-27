@@ -53,6 +53,7 @@ fn skin_app(directory: &std::path::Path) -> App {
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
 fn installed_loot_skins_keep_effective_first_open_and_cached_reopen_positions() {
+    use crate::skinned::SkinWindow;
     use eq_client_assets::{sidl::Library, ui::InstalledClient};
     let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     crate::compass::installed_tracked_compass(&directory);
@@ -85,11 +86,14 @@ fn installed_loot_skins_keep_effective_first_open_and_cached_reopen_positions() 
         // and the production screen/art caches after the first open.
         let mut entity = loot_frame(&mut app);
         for skin in ["default", "velious", "default"] {
-            let authored = Library::read(&directory, skin)
+            let mut loot = Library::read(&directory, skin)
                 .unwrap()
                 .window(&directory, skin, "EQUI_LootWnd.xml", "LootWnd")
-                .unwrap()
-                .area;
+                .unwrap();
+            // Loot all can add a row to a non-scrolling list. Compare every
+            // cached frame with a fresh layout, including that row.
+            assert!(crate::trade::Skin.adapt(&mut loot));
+            let area = loot.area;
             let viewport = app
                 .world_mut()
                 .query_filtered::<&Window, With<PrimaryWindow>>()
@@ -102,13 +106,13 @@ fn installed_loot_skins_keep_effective_first_open_and_cached_reopen_positions() 
                 defaults
                     .as_ref()
                     .and_then(|defaults| {
-                        defaults.position("LootWnd", (viewport.x, viewport.y), authored)
+                        defaults.position("LootWnd", (viewport.x, viewport.y), area)
                     })
-                    .unwrap_or((authored.x, authored.y))
+                    .unwrap_or((area.x, area.y))
             };
             app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = skin.into();
             app.update();
-            let expected = [px(left), px(top), px(authored.width), px(authored.height)];
+            let expected = [px(left), px(top), px(area.width), px(area.height)];
             assert_eq!(
                 rectangle(&app, entity),
                 expected,
