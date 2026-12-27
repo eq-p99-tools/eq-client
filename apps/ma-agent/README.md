@@ -5,6 +5,10 @@ It uses the [local control directory](../../docs/scripts/control.md)
 and opens no network listener. Use one private directory per launch and
 one writer per directory.
 
+For a private session without a window or audio, see the
+[headless test client](../ma-headless/README.md). Its capabilities differ
+from the graphical client. Check `session_state` before choosing a tool.
+
 ```console
 cargo +1.99.0 build --locked --release -p ma-agent
 ```

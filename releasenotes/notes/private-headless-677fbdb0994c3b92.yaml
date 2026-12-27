@@ -1,0 +1,2 @@
+features:
+  - You can run one character on a private test server without a window or sound. Use `ma-headless` to enter the world, inspect nearby actors, target one and camp.
