@@ -134,9 +134,11 @@ eq-client --offline --zone ecommons --start-x -1485 --start-y 9 --start-z -51 --
 
 Warm-up begins once all requested nearby actors have settled. Allow time
 for the renderer to add them. If the scene is still incomplete after 180
-seconds, the run fails. The JSON includes the final nearby count (`nearby`)
-and elapsed app time to warm-up (`ready_ms`), including population. That
-clock starts with the app's frames and excludes earlier process startup.
+seconds, a model is missing or the crowd stops being complete, the run fails.
+The JSON includes the final nearby count (`nearby`), time from entering main
+to the end of the first app update (`first_update_ms`, including zone reads,
+before presentation), and time on the app clock until warm-up begins
+(`population_ms`). The latter includes deliberate pacing as actors appear.
 
 `--start-x` and `--start-y` must be paired; optional `--start-z` selects the floor
 below that EQ location rather than the highest surface. These are offline initial

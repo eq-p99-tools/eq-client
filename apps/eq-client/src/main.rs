@@ -857,6 +857,7 @@ fn restore_packs(arguments: &mut Arguments, directory: &Path, settings: Option<&
 /// Startup problems print to stderr before the viewer exists; once it
 /// runs, the session logs through `tracing` like the viewer.
 fn main() {
+    let launched = std::time::Instant::now();
     // Before anything prints or opens a file.
     #[cfg(windows)]
     console::close_own();
@@ -947,6 +948,7 @@ fn main() {
     };
     println!("Controls: WASD moves; right-drag orbits; the wheel zooms.");
     let config = viewer_config(
+        launched,
         arguments,
         client,
         (eq_directory, zone_layout, settings),
@@ -1201,6 +1203,7 @@ fn launch_session(launcher: &logins::Launcher, preset: usize) -> eq_client_rende
 /// Viewer settings from the command line and the validated script, for a
 /// run reading its installation as `client`'s, none offline.
 fn viewer_config(
+    launched: std::time::Instant,
     arguments: Arguments,
     client: Option<InstalledClient>,
     (eq_directory, zone_layout, settings_directory): (
@@ -1278,6 +1281,7 @@ fn viewer_config(
             .bench
             .map(|output| eq_client_render::bench::BenchConfig {
                 crowd: arguments.bench_crowd,
+                launched,
                 output,
                 warmup: std::time::Duration::from_secs_f32(arguments.bench_warmup),
                 measure: std::time::Duration::from_secs_f32(arguments.bench_seconds),

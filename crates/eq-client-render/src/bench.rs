@@ -20,6 +20,7 @@ const READY_LIMIT: Duration = Duration::from_secs(180);
 #[derive(Resource)]
 struct Bench {
     config: BenchConfig,
+    first_update: Option<Duration>,
     /// Real time since the app began, when the run gave up waiting.
     deadline: Duration,
     phase: Phase,
@@ -47,6 +48,7 @@ pub(crate) fn install(app: &mut App, config: BenchConfig, window: &mut Window) {
     app.insert_resource(bevy::winit::WinitSettings::continuous())
         .insert_resource(Bench {
             config,
+            first_update: None,
             deadline: READY_LIMIT,
             phase: Phase::Waiting,
         })
@@ -70,10 +72,11 @@ fn step(
         Res<crate::login::FrontEnd>,
         Option<Res<crate::loading::Loading>>,
     ),
-    (settings, scene, nearby): (
+    (settings, scene, nearby, actors): (
         Res<super::ViewerSettings>,
         Res<super::SceneInfo>,
         Res<crate::entities::NearbyEntities>,
+        Query<&crate::entities::RemoteEntity>,
     ),
     cameras: Query<&crate::camera::OrbitCamera>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -84,13 +87,31 @@ fn step(
     let ready = super::capture_request::screenshot_ready(&front, &online, covered);
     let Bench {
         config,
+        first_update,
         deadline,
         phase,
     } = &mut *bench;
+    let first_update = first_update.get_or_insert_with(|| config.launched.elapsed());
+    let complete = populated(config.crowd, nearby.rendered.len(), nearby.settled());
+    if matches!(phase, Phase::WarmingUp { .. } | Phase::Measuring { .. }) && !complete {
+        error!("Bench: the crowd changed during the run");
+        *phase = Phase::Done;
+        exit.write(AppExit::error());
+        return;
+    }
     match phase {
-        Phase::Waiting
-            if ready && populated(config.crowd, nearby.rendered.len(), nearby.settled()) =>
-        {
+        Phase::Waiting if ready && complete => {
+            if config.crowd.is_some()
+                && nearby
+                    .rendered
+                    .values()
+                    .any(|&root| actors.get(root).ok().and_then(|actor| actor.feet).is_none())
+            {
+                error!("Bench: at least one actor has no model");
+                *phase = Phase::Done;
+                exit.write(AppExit::error());
+                return;
+            }
             info!("Bench: ready with {} nearby actors", nearby.rendered.len());
             *phase = Phase::WarmingUp { ready: now };
         }
@@ -124,7 +145,8 @@ fn step(
             let written = Figures::of(frames)
                 .map(|figures| {
                     let mut value = figures.json(&scene.zone_name, settings.0.build_identity, size);
-                    value["ready_ms"] = (ready_at.as_secs_f64() * 1000.0).into();
+                    value["first_update_ms"] = (first_update.as_secs_f64() * 1000.0).into();
+                    value["population_ms"] = (ready_at.as_secs_f64() * 1000.0).into();
                     value["nearby"] = nearby.rendered.len().into();
                     value
                 })

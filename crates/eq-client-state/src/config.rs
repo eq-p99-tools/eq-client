@@ -161,6 +161,8 @@ pub struct ViewerSettings(pub ViewerConfig);
 /// What a bench run measures and where it writes the result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BenchConfig {
+    /// Entry to main, before reading the zone.
+    pub launched: std::time::Instant,
     /// Number of nearby synthetic actors to wait for in a crowded run.
     pub crowd: Option<u16>,
     /// The JSON file the figures are written to.

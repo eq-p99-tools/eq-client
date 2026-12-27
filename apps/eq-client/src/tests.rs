@@ -579,6 +579,7 @@ fn map_pack_flags_preserve_selection_order_and_do_not_select_by_default() {
 fn graphics_startup_preserves_texture_order_separately_from_maps_and_ui() {
     let config = |arguments| {
         super::viewer_config(
+            std::time::Instant::now(),
             arguments,
             None,
             (
@@ -673,6 +674,7 @@ fn startup_restores_pack_orders_before_reading_overlapping_layers_and_textures()
         args.eq_dir = Some(root.clone());
         let (path, _) = super::eq_directory(&mut args, Some(&settings), None, Mode::Offline);
         super::viewer_config(
+            std::time::Instant::now(),
             args,
             None,
             (
