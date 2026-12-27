@@ -68,9 +68,15 @@ pub struct Driver {
     seen: Option<(WorldPosition, Duration)>,
     route: Option<Route>,
     edges: Edges,
+    blocked: Option<(Vec3, Duration)>,
 }
 
 impl Driver {
+    /// The last search failed. A search still in progress is not blocked.
+    pub fn blocked(&self) -> bool {
+        self.blocked.is_some()
+    }
+
     /// Release all pending geometry and carry on idle or loss of authority.
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -90,6 +96,36 @@ impl Driver {
 pub struct Step<'a> {
     driver: &'a mut Driver,
     frame: Frame<'a>,
+}
+
+fn visible(collision: &CollisionWorld, from: Vec3, to: Vec3, height: f32) -> bool {
+    let sight = to - from;
+    let distance = sight.length();
+    distance.is_finite()
+        && (distance <= f32::EPSILON
+            || collision
+                .ray_distance(from + Vec3::Y * height, sight / distance, distance)
+                .is_none_or(|hit| hit >= distance))
+}
+
+// A reachable waypoint on the wrong side of a wall is not a melee position.
+// Shorten the rear offset on the actor's floor before falling back to range.
+fn rear_point(
+    collision: &CollisionWorld,
+    actor: Vec3,
+    yaw: f32,
+    range: f32,
+    height: f32,
+) -> Option<(Vec3, f32)> {
+    let direction = Vec3::new(yaw.sin(), 0., yaw.cos());
+    [0.8, 0.6, 0.4, 0.2, 0.1].into_iter().find_map(|part| {
+        let distance = range * part;
+        let point = actor - direction * distance;
+        let floor = collision.ground(point, 0.5, 0.5)?;
+        let rear = point.with_y(floor);
+        let tolerance = distance * 0.25;
+        visible(collision, actor, rear - direction * tolerance, height).then_some((rear, tolerance))
+    })
 }
 
 impl<'a> Step<'a> {
@@ -184,11 +220,15 @@ impl<'a> Step<'a> {
             size,
         );
         let (goal, range) = if behind && desired_range > 0. {
-            // Keep a fifth of the separation as arrival tolerance. Within
-            // that circle the player is behind and within desired_range.
             let yaw = eq_client_core::render_heading(carried.heading);
-            let rear = actor - Vec3::new(yaw.sin(), 0., yaw.cos()) * (desired_range * 0.8);
-            (rear, desired_range * 0.2)
+            rear_point(
+                &ground.collision,
+                actor,
+                yaw,
+                desired_range,
+                self.frame.body.feet_offset,
+            )
+            .unwrap_or((actor, desired_range))
         } else {
             (actor, desired_range)
         };
@@ -231,12 +271,14 @@ impl<'a> Step<'a> {
             self.driver.clear();
             return None;
         }
-        let arrived = if face.is_some() {
+        let arrived = if let Some(actor) = face {
             ground.reached(goal, range)
+                && visible(&ground.collision, feet, actor, self.frame.body.feet_offset)
         } else {
             walking::reached(feet, goal, range)
         };
         if arrived {
+            self.driver.blocked = None;
             self.driver.route = None;
             self.driver.edges = Edges::Grounded;
             return Some(Guidance {
@@ -252,6 +294,7 @@ impl<'a> Step<'a> {
             && feet.distance(goal) <= 200.
             && ground.direct(goal, range).is_ok();
         let (toward, stop) = if direct {
+            self.driver.blocked = None;
             (goal, range)
         } else {
             (self.waypoint(ground, goal, range)?, 0.)
@@ -267,6 +310,12 @@ impl<'a> Step<'a> {
     fn waypoint(&mut self, ground: &Ground<'_>, goal: Vec3, range: f32) -> Option<Vec3> {
         let edges = self.driver.edges;
         let frame = &self.frame;
+        if let Some((old, retry)) = self.driver.blocked {
+            if old == goal && frame.now < retry {
+                return None;
+            }
+            self.driver.blocked = None;
+        }
         let route = self.driver.route.get_or_insert_with(|| {
             let plan = Plan {
                 body: frame.body,
@@ -295,7 +344,14 @@ impl<'a> Step<'a> {
                 self.driver.route = None;
                 None
             }
-            Ok(Leg::Searching | Leg::Blocked) | Err(_) => None,
+            Ok(Leg::Searching) => None,
+            Ok(Leg::Blocked) | Err(_) => {
+                self.driver.route = None;
+                self.driver.edges = Edges::Grounded;
+                self.driver.blocked =
+                    Some((goal, frame.now.saturating_add(Duration::from_millis(500))));
+                None
+            }
         }
     }
 }
@@ -430,6 +486,86 @@ mod tests {
             .navigate(0., -12., 0., 1.)
             .unwrap();
         assert!(walk.advance && driver.route.is_none());
+    }
+
+    #[test]
+    fn a_stall_releases_the_route_and_a_clear_approach_resumes_at_once() {
+        let (session, revision) = actor();
+        let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+        faces.extend(solid_box(Vec3::new(8., 0., -5.), Vec3::new(10., 12., 5.)));
+        let wall = CollisionWorld::new(faces).unwrap();
+        let open = floor();
+        for chase in [false, true] {
+            let mut driver = Driver::default();
+            let mut advance = |collision: &CollisionWorld, tick| {
+                let mut input = frame(&session, collision);
+                input.now = Duration::from_millis(tick * 50_u64);
+                let guidance = if chase {
+                    driver.frame(input).stick(2, revision, 1., false)
+                } else {
+                    driver.frame(input).navigate(0., 20., 0., 1.)
+                };
+                (guidance, driver.blocked())
+            };
+            let mut walked = false;
+            let mut retried = false;
+            let mut blocked = None;
+            for tick in 0..400 {
+                let (guidance, waiting) = advance(&wall, tick);
+                if waiting {
+                    assert!(guidance.is_none());
+                    if retried {
+                        blocked = Some(tick);
+                        break;
+                    }
+                    blocked.get_or_insert(tick);
+                }
+                if guidance.is_some_and(|g| g.advance) {
+                    walked = true;
+                    retried |= blocked.is_some();
+                }
+            }
+            assert!(walked && retried);
+            let (guidance, blocked) = advance(&open, blocked.unwrap() + 1);
+            assert!(!blocked && guidance.is_some_and(|g| g.advance && g.remaining > 18.9));
+        }
+    }
+
+    #[test]
+    fn a_rear_approach_cannot_end_across_a_thin_wall() {
+        let (mut session, revision) = actor();
+        let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+        faces.extend(solid_box(
+            Vec3::new(17.8, 0., -30.),
+            Vec3::new(18., 12., 30.),
+        ));
+        let wall = CollisionWorld::new(faces).unwrap();
+        let mut driver = Driver::default();
+        session.place(at(12.));
+        let behind_wall = driver
+            .frame(frame(&session, &wall))
+            .stick(2, revision, 10., true);
+        assert!(behind_wall.is_none_or(|g| g.advance));
+        session.place(at(19.));
+        let close = driver
+            .frame(frame(&session, &wall))
+            .stick(2, revision, 10., true);
+        assert!(close.is_some_and(|g| !g.advance));
+    }
+
+    #[test]
+    fn a_rear_point_needs_support_on_the_targets_floor() {
+        let mut faces = solid_box(Vec3::new(-30., -15., -10.), Vec3::new(30., -10., 10.));
+        faces.extend(solid_box(
+            Vec3::new(17., -1., -10.),
+            Vec3::new(30., 0., 10.),
+        ));
+        let collision = CollisionWorld::new(faces).unwrap();
+        let actor = Vec3::X * 20.;
+        let yaw = std::f32::consts::FRAC_PI_2;
+        let (point, stop) = rear_point(&collision, actor, yaw, 10., BODY.feet_offset).unwrap();
+        assert!((point.x - 18.).abs() < 1e-4 && point.y.abs() < 1e-4 && stop < 1.);
+        assert!(rear_point(&collision, actor, yaw, 40., BODY.feet_offset).is_none());
     }
 
     #[test]
