@@ -522,3 +522,58 @@ fn moving_ipc_replies_survive_earlier_step_acknowledgements() {
     assert_eq!(resets, [0]);
     assert!(moving >= 10, "only {moving} requests saw forward progress");
 }
+
+#[test]
+fn poll_time_step_preserves_prepared_request_velocity() {
+    let mut rig = Rig::new(
+        16,
+        &[
+            "--policy",
+            "ipc://127.0.0.1:5000",
+            "--eq-dir",
+            "fixture",
+            "--goal",
+            "hold-camp:0,0,4,20,solo",
+        ],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed(&mut rig, true);
+
+    let first = rig.now + Duration::from_millis(50);
+    rig.now = first;
+    rig.host.motion.test_clock(first);
+    rig.host.prepare(Some(&mut cache), first, &mut rig.output);
+    attack_and_walk(&mut rig);
+    rig.host.advance(first);
+    assert!(acknowledge_steps(&mut rig, first));
+
+    let walking = first + Duration::from_millis(50);
+    rig.now = walking;
+    rig.host.motion.test_clock(walking);
+    rig.host.prepare(Some(&mut cache), walking, &mut rig.output);
+    rig.host.advance(walking);
+
+    // The worker's answer misses the initial drain. The next frame samples
+    // no displacement, then poll() drains a whole step just before submit().
+    rig.now += Duration::from_millis(50);
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    let prepared = rig.host.motion.velocity()[1];
+    assert!(prepared.abs() < f32::EPSILON);
+    rig.now += Duration::from_millis(3);
+    assert!(acknowledge_steps(&mut rig, walking));
+    let row = rig
+        .host
+        .decide(rig.now, None, &mut rig.output)
+        .expect("next IPC request");
+    // Stationary-only actions must still see that the character moved.
+    assert!(rig.host.motion.velocity()[1] > 0.);
+    let observed = row.obs.self_state.vel[1];
+    assert!(
+        (observed - prepared).abs() < f32::EPSILON,
+        "prepared {prepared}, request reported {observed}"
+    );
+}

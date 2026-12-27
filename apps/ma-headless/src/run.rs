@@ -106,25 +106,15 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
         _ => None,
     };
     let mut output = Output::open(options)?;
-    let mut sessions = Vec::new();
-    let mut result = Ok(());
-    for launch in launches {
-        match Session::launch(launch, Duration::from_secs(args.seconds), Instant::now()) {
-            Ok(mut session) => {
-                if let Some(cache) = &cache {
-                    session.host.installation(cache);
-                }
-                sessions.push(session);
-            }
-            Err(reason) => {
-                result = Err(reason);
-                break;
-            }
-        }
-    }
-    if result.is_ok() {
-        drive(&mut sessions, &mut cache, &mut link, &mut output);
-    }
+    let mut sessions = Vec::with_capacity(launches.len());
+    let mut result = drive(
+        &mut sessions,
+        launches.into_iter(),
+        Duration::from_secs(args.seconds),
+        &mut cache,
+        &mut link,
+        &mut output,
+    );
     for session in &mut sessions {
         session.stop();
     }
@@ -138,20 +128,51 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
     result.and(output.finish())
 }
 
+/// Advance the queue only after the last worker reached a live admission
+/// or ended. A pending login never parks the other sessions.
+pub(crate) fn next_login(
+    pending: &mut std::vec::IntoIter<Launch>,
+    last: Option<&crate::host::Host>,
+) -> Option<Launch> {
+    if last.is_some_and(|host| !host.login_finished()) {
+        return None;
+    }
+    pending.next()
+}
+
 fn drive(
-    sessions: &mut [Session],
+    sessions: &mut Vec<Session>,
+    mut pending: std::vec::IntoIter<Launch>,
+    duration: Duration,
     cache: &mut Option<ZoneCache>,
     link: &mut Option<InferenceLink>,
     output: &mut Output,
-) {
+) -> Outcome {
+    let mut result = Ok(());
     let mut clock = Clock {
         next: Instant::now(),
         phase: 0,
     };
     let mut batch_id = 0;
     loop {
+        if let Some(launch) = next_login(&mut pending, sessions.last().map(|s| &s.host)) {
+            let id = launch.slot;
+            match Session::launch(launch, duration, Instant::now()) {
+                Ok(mut session) => {
+                    session.host.attach(
+                        cache.as_ref(),
+                        link.as_ref().is_some_and(InferenceLink::ready),
+                    );
+                    sessions.push(session);
+                }
+                Err(reason) => {
+                    eprintln!("slot {id} ended before login ({reason})");
+                    result = Err("one or more sessions failed");
+                }
+            }
+        }
         let frame = clock.due(Instant::now());
-        for session in &mut *sessions {
+        for session in sessions.iter_mut() {
             session.drain(Instant::now(), output);
             if frame.is_some() {
                 session.host.prepare(cache.as_mut(), Instant::now(), output);
@@ -161,8 +182,8 @@ fn drive(
                 session.stop();
             }
         }
-        if sessions.iter().all(|s| s.host.done()) {
-            return;
+        if pending.len() == 0 && sessions.iter().all(|s| s.host.done()) {
+            return result;
         }
         if let Some(service) = link {
             poll(service, sessions, output);
@@ -172,7 +193,7 @@ fn drive(
             submit(batch_id, sessions, link.as_mut(), output);
         }
         let mut wake = clock.next;
-        for session in &mut *sessions {
+        for session in sessions.iter_mut() {
             let now = Instant::now();
             if let Some(stop) = session.host.motion_wake(now, frame.map(|_| clock.next)) {
                 wake = wake.min(stop);
@@ -232,7 +253,7 @@ fn poll(link: &mut InferenceLink, sessions: &mut [Session], output: &mut Output)
                 break;
             }
             Some(PolicyEvent::Connected) => {
-                for session in &mut *sessions {
+                for session in sessions.iter_mut() {
                     session.host.connected();
                 }
             }

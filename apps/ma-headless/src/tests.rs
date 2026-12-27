@@ -303,7 +303,12 @@ fn ipc_peers() -> ([Rig; 2], Vec<AgentStepInput>) {
     let mut peers = [1, 2].map(|slot| Rig::for_slot(slot, options.clone(), 4));
     let mut rows = Vec::new();
     for rig in &mut peers {
-        rig.host.connected();
+        if rig.host.slot == 1 {
+            rig.host.connected();
+        } else {
+            // This slot launches after the shared IPC link is already up.
+            rig.host.attach(Some(&cache), true);
+        }
         for update in entry() {
             rig.host.apply(&update, rig.now, &mut rig.output);
         }
@@ -600,4 +605,78 @@ fn ipc_outage_arms_only_the_configured_camp_deadline() {
     assert!(rig.sent.try_recv().is_err());
     rig.tick(8);
     check_camp(&rig.sent);
+}
+
+#[test]
+fn pending_logins_wait_for_ready_or_failure_while_earlier_slots_keep_running() {
+    let next = crate::run::next_login;
+    for timeout in [true, false] {
+        let mut launches = args(&["--sessions", "3"])
+            .clients(|name| match name {
+                "EQ_CHARACTER_3" => Some("Third".into()),
+                "EQ_ACCOUNT_3" => Some("another".into()),
+                "EQ_PASSWORD_3" => Some("unused".into()),
+                _ => field(name),
+            })
+            .unwrap()
+            .into_iter();
+        let launch = next(&mut launches, None).unwrap();
+        assert_eq!(launch.slot, 1);
+        let mut first = Rig::for_slot(launch.slot, launch.options, 2);
+        assert!(next(&mut launches, Some(&first.host)).is_none());
+        first.receive(entered(7));
+        assert!(next(&mut launches, Some(&first.host)).is_none());
+        first.now += Duration::from_secs(12);
+        first.receive(ClientEvent::Progress(ConnectionStage::Ready));
+
+        let launch = next(&mut launches, Some(&first.host)).unwrap();
+        assert_eq!(launch.slot, 2);
+        let mut second = Rig::for_slot(launch.slot, launch.options, 2);
+        second.receive(if timeout {
+            entered(8)
+        } else {
+            ClientEvent::Progress(ConnectionStage::Ready)
+        });
+        assert!(next(&mut launches, Some(&second.host)).is_none());
+
+        // The earlier slot's own clock and logout continue during login.
+        first.tick(19);
+        assert!(first.sent.try_recv().is_err());
+        first.tick(20);
+        check_camp(&first.sent);
+        first.tick(21);
+        assert!(first.sent.try_recv().is_err());
+        first.now += Duration::from_secs(21);
+        for event in [
+            CampStatus::Preparing,
+            CampStatus::LoggingOut,
+            CampStatus::Camped,
+        ] {
+            first.receive(ClientEvent::World(WorldEvent::Camp(event)));
+        }
+        assert_eq!(first.host.outcome(), Ok(()));
+        second.tick(119);
+        assert!(next(&mut launches, Some(&second.host)).is_none());
+        if timeout {
+            second.tick(120);
+            assert_eq!(second.host.outcome(), Err("world entry timed out"));
+        } else {
+            second.host.fail("worker ended");
+        }
+        assert!(second.sent.try_recv().is_err());
+
+        let launch = next(&mut launches, Some(&second.host)).unwrap();
+        assert_eq!(launch.slot, 3);
+        let mut third = Rig::for_slot(launch.slot, launch.options, 2);
+        third.tick(119);
+        assert!(!third.host.done());
+        third.now += Duration::from_secs(119);
+        third.ready(7);
+        assert!(third.host.login_finished());
+        assert!(next(&mut launches, Some(&third.host)).is_none());
+        third.tick(19);
+        assert!(third.sent.try_recv().is_err());
+        third.tick(20);
+        check_camp(&third.sent);
+    }
 }

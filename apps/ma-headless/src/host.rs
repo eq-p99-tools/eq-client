@@ -58,8 +58,14 @@ pub(crate) struct Host {
 }
 
 impl Host {
-    pub fn installation(&mut self, cache: &ZoneCache) {
-        self.motion.spells = cache.spells.clone();
+    pub fn attach(&mut self, cache: Option<&ZoneCache>, link_ready: bool) {
+        if let Some(cache) = cache {
+            self.motion.spells = cache.spells.clone();
+        }
+        // Later slots can miss the shared inference link's Connected event.
+        if link_ready {
+            self.connected();
+        }
     }
 
     pub fn new(
@@ -94,6 +100,11 @@ impl Host {
     pub fn done(&self) -> bool {
         self.outcome.is_some()
     }
+    /// Remain released across transfers after the first complete admission.
+    pub fn login_finished(&self) -> bool {
+        self.until.is_some() || self.done()
+    }
+
     pub fn outcome(&self) -> Outcome {
         self.outcome.unwrap_or(Err("unconfirmed session exit"))
     }
@@ -149,16 +160,10 @@ impl Host {
         })
     }
 
-    fn enter(&mut self, now: Instant, output: &mut Output) -> Outcome {
+    fn enter(&mut self, output: &mut Output) -> Outcome {
         let admission = self.world.session_id().ok_or("missing world admission")?;
         if self.admission == Some(admission) || self.camping.is_some() {
             return Err("unexpected world admission");
-        }
-        if self.until.is_none() {
-            self.until = Some(now + self.duration);
-            if self.outage.is_some() {
-                self.outage = Some(now);
-            }
         }
         self.admission = Some(admission);
         self.gap = None;
@@ -231,9 +236,16 @@ impl Host {
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         let changes = self.world.apply(update, now, &self.motion.spells);
         if changes.entered
-            && let Err(reason) = self.enter(now, output)
+            && let Err(reason) = self.enter(output)
         {
             return self.fail(reason);
+        }
+        // Entered and Ready can arrive separately. Start the clock once both hold.
+        if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
+            self.until = Some(now + self.duration);
+            if self.outage.is_some() {
+                self.outage = Some(now);
+            }
         }
         let collision = if changes.reset == Some(Reset::Died) {
             self.motion.terminal_collision(&self.world)

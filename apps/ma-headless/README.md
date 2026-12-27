@@ -70,9 +70,20 @@ session stream. Names and chat are redacted by default. Treat recordings as
 private, especially with `--record-debug-text`. An incomplete, empty or
 overflowed recording causes a failed exit. The file limit is 512 MiB.
 
-Each slot allows two minutes for entry. Its `--seconds` deadline (1 to 3600)
-starts at first admission and continues across transfers. The host requests
-one seated camp and waits up to 60 seconds for the server's logout reply.
+Slots log in one at a time. The next login starts when the previous slot is
+in the world, fails, or reaches its two-minute entry timeout. Admitted slots
+continue moving and deciding while the next one logs in. Each slot starts
+its own `--seconds` clock (1 to 3600) when first admitted and ready. Time
+spent entering the world does not consume that duration. The clock keeps
+running across transfers. Choose enough time for later slots to join.
+
+If entry fails, look for the slot number, last connection stage and fixed
+failure category on standard error. Raw SDK errors may contain private
+details and are omitted. A connection or protocol failure alone does not
+identify a specific server refusal. No failed login is retried.
+
+The host requests one seated camp and waits up to 60 seconds for the
+server's logout reply.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.

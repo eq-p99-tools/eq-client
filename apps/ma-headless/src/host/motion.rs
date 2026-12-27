@@ -31,7 +31,8 @@ pub(super) struct Motion {
     ground: Option<Ground>,
     driver: AgentMovement,
     history: PositionHistory,
-    measured: Option<[f32; 3]>,
+    frame_velocity: Option<[f32; 3]>,
+    command_velocity: Option<[f32; 3]>,
     start: Option<Instant>,
     previous: Option<Instant>,
 }
@@ -78,7 +79,8 @@ impl Motion {
             || changes.underworld_return.is_some()
         {
             self.history = PositionHistory::default();
-            self.measured = None;
+            self.frame_velocity = None;
+            self.command_velocity = None;
             self.driver.clear();
             self.previous = None;
             self.start = Some(now);
@@ -94,9 +96,10 @@ impl Motion {
         now: Instant,
     ) {
         self.ground = self.zone.sample(cache, world, now);
-        self.measured = self
+        self.frame_velocity = self
             .history
             .sample(world, *self.start.get_or_insert(now), now);
+        self.command_velocity = self.frame_velocity;
         let Some((stamp, revision)) = sender.peek(world).zip(world.speed_input_revision()) else {
             self.posted = None;
             return;
@@ -147,11 +150,14 @@ impl Motion {
             return None;
         }
         // The worker may have accepted a step since prepare(), including
-        // while polling an IPC reply. Recheck velocity for stationary-only
-        // actions without advancing the simulation's measurement baseline.
+        // while polling an IPC reply.
         let floor = self.ground.as_ref()?;
         if origin != floor.drawn.translation {
-            self.measured = self.history.clone().sample(world, self.start?, now);
+            // A whole step may arrive milliseconds after prepare. Its apparent
+            // speed over that interval is only a movement guard. Keep it out
+            // of observations, recordings and the next frame's baseline.
+            self.command_velocity = self.history.clone().sample(world, self.start?, now);
+            self.command_velocity?;
             self.ground = self.zone.resample(floor, world, now);
         }
         let floor = self.ground.as_ref()?;
@@ -160,7 +166,7 @@ impl Motion {
         Some(ObservationInput {
             now,
             elapsed,
-            velocity: self.measured?,
+            velocity: self.frame_velocity?,
             stuck: self.driver.blocked()
                 || (recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON),
             in_combat: world.attack_off_waits(),
@@ -179,7 +185,7 @@ impl Motion {
         self.ground.as_ref()?.radius(spawn)
     }
     pub(super) fn velocity(&self) -> [f32; 3] {
-        self.measured.unwrap_or([0.; 3])
+        self.command_velocity.unwrap_or([0.; 3])
     }
     pub(super) fn in_liquid(&self, world: &ClientWorld) -> bool {
         self.ground

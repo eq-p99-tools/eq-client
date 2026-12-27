@@ -1,4 +1,5 @@
 //! SDK workers share no queues, cancellation tokens, or world state.
+mod diagnostics;
 use crate::{Outcome, config::Launch, host::Host};
 use eq_network::client::{CancellationToken, ClientEvent, RunOptions, Wake};
 use std::{
@@ -10,9 +11,10 @@ use std::{
 pub(crate) struct Session {
     pub host: Host,
     incoming: Option<Receiver<ClientEvent>>,
+    progress: diagnostics::Progress,
     cancel: CancellationToken,
     wake: Wake,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<Outcome>>,
 }
 
 impl Session {
@@ -22,23 +24,29 @@ impl Session {
         let wake = Wake::new();
         let cancel = CancellationToken::default();
         let client = launch.client.with_wake(wake.clone());
+        let slot = launch.slot;
         let stop = cancel.clone();
         let worker = thread::Builder::new()
             .name("game-session".into())
             .spawn(move || {
                 let mut options = RunOptions::default();
                 options.reconnect = false;
-                // No raw SDK diagnostics or login details leave the worker.
-                let _ = client.run_with_commands(&stop, options, &rx, |event| {
+                let mut progress = diagnostics::Progress::default();
+                let result = client.run_with_commands(&stop, options, &rx, |event| {
+                    progress.observe(&event);
                     events
                         .send(event)
                         .map_err(|_| anyhow::anyhow!("session host stopped"))
                 });
+                progress.finish(&result, stop.is_cancelled(), |stage, reason| {
+                    eprintln!("slot {slot} failed at {stage} ({reason})");
+                })
             })
             .map_err(|_| "cannot start session worker")?;
         Ok(Self {
             host: Host::new(launch.slot, launch.options, duration, tx, wake.clone(), now),
             incoming: Some(incoming),
+            progress: diagnostics::Progress::default(),
             cancel,
             wake,
             worker: Some(worker),
@@ -56,10 +64,13 @@ impl Session {
                 return;
             }
             match incoming.try_recv() {
-                Ok(event) => self.host.receive(event, now, output),
+                Ok(event) => {
+                    self.progress.observe(&event);
+                    self.host.receive(event, now, output);
+                }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    return self.host.fail("worker closed without logout evidence");
+                    return self.host.fail(diagnostics::CLOSED);
                 }
             }
         }
@@ -68,22 +79,26 @@ impl Session {
 
     /// Release a blocked event sender now. Join only after all peers stop.
     pub fn stop(&mut self) {
-        if self.incoming.take().is_some() {
+        if let Some(incoming) = self.incoming.take() {
             self.cancel.cancel();
+            drop(incoming);
             self.wake.wake();
+            if let Some((stage, reason)) = self.progress.stopped(self.host.outcome()) {
+                eprintln!("slot {} stopped at {stage} ({reason})", self.host.slot);
+            }
         }
     }
 
     pub fn finish(mut self) -> Outcome {
         self.stop();
-        if self
+        let worker = self
             .worker
             .take()
-            .is_some_and(|worker| worker.join().is_err())
-        {
-            return Err("session worker stopped unexpectedly");
-        }
-        self.host.outcome()
+            .map(JoinHandle::join)
+            .transpose()
+            .map_err(|_| "session worker stopped unexpectedly")?
+            .unwrap_or(Ok(()));
+        diagnostics::outcome(self.host.outcome(), worker)
     }
 }
 
