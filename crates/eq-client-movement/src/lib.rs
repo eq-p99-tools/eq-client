@@ -42,6 +42,8 @@ pub mod shoreline;
 pub mod speed;
 pub mod stance;
 pub mod steer;
+mod steering;
+pub use steering::{AppliedSteering, Steering};
 pub mod stride;
 pub mod surface;
 #[cfg(test)]
@@ -518,6 +520,8 @@ pub struct TestControls {
 #[derive(Default)]
 #[cfg_attr(feature = "bevy", derive(bevy_ecs::resource::Resource))]
 pub struct Controls {
+    /// Optional analog strengths set by [`Self::set_steering`] for this step.
+    pub steering: Option<Steering>,
     /// What the session grants: the speeds and rates, and a grant still
     /// coming into force.
     pub granted: GrantedControls,
@@ -1191,6 +1195,24 @@ impl Controls {
 
     /// The same at these speeds.
     pub(crate) fn intent_at(
+        &self,
+        granted: &GrantedControls,
+        keys: &Keyboard,
+        scripted: ActSet,
+        focused: bool,
+        (yaw, heading): (f32, f32),
+        look: Option<&Look>,
+    ) -> MotionInput {
+        if let Some(axes) = self.steering {
+            let acts = axes.keys(scripted);
+            let scaled = axes.scaled(granted, acts);
+            self.resolve_keys(&scaled, keys, acts, focused, (yaw, heading), look)
+        } else {
+            self.resolve_keys(granted, keys, scripted, focused, (yaw, heading), look)
+        }
+    }
+
+    fn resolve_keys(
         &self,
         granted: &GrantedControls,
         keys: &Keyboard,
@@ -3037,6 +3059,8 @@ pub(crate) struct InputWrites<'a> {
     pub(crate) controls: &'a mut Controls,
     /// The lines the frame says in the chat, in the order it says them.
     pub(crate) said: Vec<Notice>,
+    pub(crate) applied: AppliedSteering,
+    pub(crate) sent_facing: Option<f32>,
     /// A `/follow` the chat took, until the frame answers it.
     pub(crate) follow_asked: &'a mut Option<FollowAsked>,
     /// The session last told to wait for its movement settings.
@@ -3061,6 +3085,8 @@ pub struct StepState<'a> {
 /// What a frame of movement hands back beside what it changed and sent.
 #[derive(Debug, Default)]
 pub struct StepOutput {
+    /// The controls applied over this input frame.
+    pub applied: AppliedSteering,
     /// The lines the frame says in the chat, in the order it says them.
     pub said: Vec<Notice>,
 }
@@ -3074,7 +3100,14 @@ pub fn step(
     state: &mut StepState<'_>,
     sender: &dyn eq_client_core::outbox::Sender,
 ) -> StepOutput {
+    let player = inputs.online.world().player();
+    let start = player.map(|p| state.controls.steering_heading(p.position));
     let mut writes = InputWrites {
+        applied: AppliedSteering {
+            span: inputs.delta.unwrap_or_default(),
+            ..AppliedSteering::default()
+        },
+        sent_facing: None,
         outbox: sender,
         controls: &mut *state.controls,
         said: Vec::new(),
@@ -3083,7 +3116,17 @@ pub fn step(
         input_trace: &mut *state.input_trace,
     };
     phases(inputs, &mut writes);
-    StepOutput { said: writes.said }
+    writes.controls.steering = None;
+    if let (Some(start), Some(player)) = (start, player) {
+        let end = writes
+            .sent_facing
+            .unwrap_or_else(|| writes.controls.steering_heading(player.position));
+        writes.applied.heading_delta = end - start;
+    }
+    StepOutput {
+        said: writes.said,
+        applied: writes.applied,
+    }
 }
 
 /// One frame of the input system: its fourteen phases in order. A phase
@@ -3117,6 +3160,10 @@ fn travel(
     );
     if underworld {
         return;
+    }
+    if settled.swimming {
+        // The native swimming controls are discrete strokes.
+        writes.controls.steering = writes.controls.steering.map(Steering::stroke);
     }
     let steered = steer::steer(reads, writes, entered, settled);
     if place::cross(reads, writes, entered, settled).is_none() {

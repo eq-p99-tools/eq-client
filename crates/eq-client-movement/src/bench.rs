@@ -245,6 +245,7 @@ pub(crate) struct Bench {
     pub auto: AutoPosture,
     /// Every line the frames said.
     pub said: Vec<eq_client_core::chat::Notice>,
+    pub applied: crate::AppliedSteering,
     /// Whether a text field has the keyboard.
     pub typing: bool,
     /// What the player held as the chat line opened, for the next frame.
@@ -308,6 +309,7 @@ impl Bench {
             lifts: None,
             auto: AutoPosture::default(),
             said: Vec::new(),
+            applied: crate::AppliedSteering::default(),
             typing: false,
             taken: ActSet::NONE,
             resources: None,
@@ -503,7 +505,7 @@ impl Bench {
             levitating: crate::levitation::active(self.client, &self.online.world, None),
             rooted: false,
         };
-        let StepOutput { said } = step(
+        let StepOutput { said, applied } = step(
             &inputs,
             &mut StepState {
                 controls: &mut self.controls,
@@ -513,6 +515,7 @@ impl Bench {
             },
             &self.sent,
         );
+        self.applied = applied;
         self.said.extend(said);
     }
 

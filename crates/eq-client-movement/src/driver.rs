@@ -271,13 +271,16 @@ impl<'a> Step<'a> {
             self.driver.clear();
             return None;
         }
-        let arrived = if let Some(actor) = face {
+        let in_range = if face.is_some() {
             ground.reached(goal, range)
-                && visible(&ground.collision, feet, actor, self.frame.body.feet_offset)
         } else {
             walking::reached(feet, goal, range)
         };
-        if arrived {
+        if in_range
+            && face.is_none_or(|actor| {
+                visible(&ground.collision, feet, actor, self.frame.body.feet_offset)
+            })
+        {
             self.driver.blocked = None;
             self.driver.route = None;
             self.driver.edges = Edges::Grounded;
@@ -289,7 +292,8 @@ impl<'a> Step<'a> {
         }
         // Long legs belong to the bounded planner. Never run an unbounded
         // drop forecast on a policy-supplied coordinate.
-        let direct = self.driver.route.is_none()
+        let direct = !in_range
+            && self.driver.route.is_none()
             && self.driver.edges == Edges::Grounded
             && feet.distance(goal) <= 200.
             && ground.direct(goal, range).is_ok();
@@ -297,7 +301,10 @@ impl<'a> Step<'a> {
             self.driver.blocked = None;
             (goal, range)
         } else {
-            (self.waypoint(ground, goal, range)?, 0.)
+            // Within range but outside sight, the usual radius would let
+            // the planner finish here. Seek the point until sight clears.
+            let reach = if in_range { 0. } else { range };
+            (self.waypoint(ground, goal, reach)?, 0.)
         };
         let (heading, distance) = pursuit::direction(feet, toward);
         Some(Guidance {
@@ -315,6 +322,16 @@ impl<'a> Step<'a> {
                 return None;
             }
             self.driver.blocked = None;
+        }
+        // A route started farther away may still accept a wider radius.
+        // Keep the tighter search even when the detour takes us back out.
+        if self
+            .driver
+            .route
+            .as_ref()
+            .is_some_and(|route| route.reach() > range)
+        {
+            self.driver.route = None;
         }
         let route = self.driver.route.get_or_insert_with(|| {
             let plan = Plan {
@@ -529,6 +546,73 @@ mod tests {
             let (guidance, blocked) = advance(&open, blocked.unwrap() + 1);
             assert!(!blocked && guidance.is_some_and(|g| g.advance && g.remaining > 18.9));
         }
+    }
+
+    #[test]
+    fn a_nearby_actor_behind_a_wall_requires_a_detour_before_holding_range() {
+        let (mut session, revision) = actor();
+        let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+        faces.extend(solid_box(Vec3::new(16., 0., -4.), Vec3::new(16.2, 12., 4.)));
+        let wall = CollisionWorld::new(faces).unwrap();
+        let mut driver = Driver::default();
+        let mut feet = Vec3::X * 12.;
+        let target = Vec3::X * 20.;
+        let range = 9.;
+        assert!(!visible(&wall, feet, target, BODY.feet_offset));
+        for tick in 0..100 {
+            session.place(world_position([feet.x, BODY.feet_offset, feet.z], 0.));
+            let mut input = frame(&session, &wall);
+            input.now = Duration::from_millis(tick * 50);
+            let Some(leg) = driver.frame(input).stick(2, revision, range, false) else {
+                continue;
+            };
+            if !leg.advance {
+                assert!(
+                    visible(&wall, feet, target, BODY.feet_offset),
+                    "stopped behind the wall"
+                );
+                assert!(feet.distance(target) <= range);
+                assert!(leg.heading.is_some() && !driver.blocked());
+                return;
+            }
+            let yaw = eq_client_core::render_heading(leg.heading.unwrap());
+            let next = feet + Vec3::new(yaw.sin(), 0., yaw.cos()) * leg.remaining.min(0.5);
+            assert!(
+                visible(&wall, feet, next, BODY.feet_offset),
+                "crossed the wall"
+            );
+            feet = next;
+        }
+        panic!("never found a visible stopping point");
+    }
+
+    #[test]
+    fn entering_range_without_sight_replans_instead_of_finishing_an_old_route() {
+        let (mut session, revision) = actor();
+        let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+        faces.extend(solid_box(Vec3::new(5., 0., -4.), Vec3::new(5.2, 12., 4.)));
+        faces.extend(solid_box(Vec3::new(16., 0., -4.), Vec3::new(16.2, 12., 4.)));
+        let wall = CollisionWorld::new(faces).unwrap();
+        let mut driver = Driver::default();
+        let _ = driver
+            .frame(frame(&session, &wall))
+            .stick(2, revision, 9., false);
+        assert!(driver.route.is_some());
+        session.place(at(12.));
+        for tick in 1..=20 {
+            let mut input = frame(&session, &wall);
+            input.now = Duration::from_millis(tick * 50);
+            let guidance = driver.frame(input).stick(2, revision, 9., false);
+            assert!(
+                !driver.blocked(),
+                "an old radius accepted the obstructed position"
+            );
+            if let Some(leg) = guidance {
+                assert!(leg.advance && leg.heading.unwrap().abs() > 0.01);
+                return;
+            }
+        }
+        panic!("no detour after entering range");
     }
 
     #[test]
