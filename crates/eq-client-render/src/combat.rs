@@ -134,9 +134,12 @@ pub(super) fn input(
         Option<Res<crate::options::OptionsState>>,
     ),
     real: crate::real_clock::RealClock,
+    script: Option<Res<crate::script::Script>>,
 ) {
     use super::keys::Act;
+    use eq_client_script::control::protocol::Combat;
     let requests = asks.take_all::<Attack>();
+    let manual = !requests.is_empty();
     let considerations = asks.take_all::<Consider>();
     // AttackOnAssist, on a client that runs R46's forms (read R49-8 d).
     let on = options
@@ -225,7 +228,13 @@ pub(super) fn input(
             }
         }
     }
+    let direct = script
+        .as_deref()
+        .and_then(|run| run.pending_combat(&online, real.now()));
     if !live || !keys.has_keyboard() {
+        if let Some((Combat::Attack(_), _, result)) = direct {
+            let _ = result.set(false);
+        }
         return;
     }
     // The outbox shows why a request did not leave.
@@ -268,6 +277,21 @@ pub(super) fn input(
     let bar_attack = super::hud::hotbar::requested(world, &keys, &bindings, &bar_clicks)
         == Some(super::hud::hotbar::Action::Attack);
     let pressed = keys.pressed(Act::Attack) || attack_button.iter().next().is_some() || bar_attack;
+    if let Some((Combat::Attack(enabled), stamp, result)) = direct {
+        let allowed = !pressed && !manual;
+        if allowed {
+            set_attack(
+                enabled,
+                Some(stamp),
+                &mut online,
+                &outbox,
+                &mut chat,
+                &messages,
+                toggle,
+            );
+        }
+        let _ = result.set(allowed && online.world().attack().on() == enabled);
+    }
     if pressed {
         let enabled = !online.world().attack().on();
         set_attack(

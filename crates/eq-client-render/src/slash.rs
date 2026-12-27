@@ -315,10 +315,31 @@ pub(super) fn answers(
         Option<Res<super::spellbook::SpellNames>>,
         Option<Res<crate::ViewerSettings>>,
     ),
+    (script, real): (
+        Option<Res<crate::script::Script>>,
+        crate::real_clock::RealClock,
+    ),
 ) {
-    let Some(asked) = asks.take::<Asked>() else {
-        return;
+    use eq_client_script::control::protocol::Combat;
+    let mut bound = None;
+    let mut receipt = None;
+    let direct = script
+        .as_deref()
+        .and_then(|run| run.pending_combat(&online, real.now()));
+    let asked = match (asks.take::<Asked>(), direct) {
+        (Some(ask), Some((Combat::Interrupt { .. }, _, result))) => {
+            let _ = result.set(false);
+            ask
+        }
+        (Some(ask), _) => ask,
+        (None, Some((Combat::Interrupt { .. }, stamp, result))) => {
+            bound = Some(outbox.for_request(stamp));
+            receipt = Some(result);
+            Asked::StopCast
+        }
+        (None, _) => return,
     };
+    let outbox = bound.as_ref().unwrap_or(&outbox);
     let empty = Messages::default();
     let messages = messages.as_deref().unwrap_or(&empty);
     let target = online.world().target().selected;
@@ -349,7 +370,7 @@ pub(super) fn answers(
                 chat.history.push(super::chat::system_line(line));
             }
             if let Some(send) = send {
-                let _ = outbox.post(world, |stamp| match send {
+                let posted = outbox.post(world, |stamp| match send {
                     Sent::Yell => ClientCommand::Social(stamp.on(SocialCommand::YellForHelp)),
                     Sent::StopCast => ClientCommand::Casting(stamp.on(CastCommand::Stop)),
                     // The plain form's own test of a self target is unread
@@ -365,9 +386,17 @@ pub(super) fn answers(
                         ClientCommand::Setting(stamp.on(SettingCommand::LookForGroup { on }))
                     }
                 });
+                if let Some(result) = receipt {
+                    let _ = result.set(posted.is_ok());
+                }
             }
         }
-        Err(refusal) => chat.refuse(refusal),
+        Err(refusal) => {
+            if let Some(result) = receipt {
+                let _ = result.set(false);
+            }
+            chat.refuse(refusal);
+        }
     }
 }
 
