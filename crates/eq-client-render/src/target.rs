@@ -178,7 +178,6 @@ pub(super) fn input(
         world_drop.cancel();
         return;
     }
-    let ids = scene.cycle_ids(&online);
     let own_id = online.world().player().map(|player| player.spawn_id);
     // A target lasts until its spawn despawns, is replaced or turns invisible, however
     // far away it goes; drawing range only limits what can be clicked or cycled.
@@ -321,9 +320,6 @@ pub(super) fn input(
     };
     let door_release = door_clicks.track(online.world().session_id(), door_cursor, &mouse, now);
     if let Some(name) = requested {
-        let rule = settings.as_ref().map_or(TargetByName::Nearest, |s| {
-            s.0.installed_client.target_by_name()
-        });
         match rule {
             // Titanium (read R49-33 b): an empty name says 0x33d3; any other
             // looks over every known spawn, drawn or not, and a name that
@@ -338,12 +334,9 @@ pub(super) fn input(
                 );
                 chat.refuse(said.typed(EMPTY_TARGET_COLOUR));
             }
-            TargetByName::Nearest => {
-                let known = targetable(online.world().spawns().keys().copied(), &online);
-                proposal = Some(named(rule, &known, &online, &name));
-            }
+            TargetByName::Nearest => proposal = Some(named(rule, &online, &name)),
             TargetByName::Shortest if name.is_empty() => chat.refuse(EMPTY_TARGET_NAME.to_owned()),
-            TargetByName::Shortest => match named(rule, &ids, &online, &name) {
+            TargetByName::Shortest => match named(rule, &online, &name) {
                 Some(id) => proposal = Some(Some(id)),
                 None => chat.refuse(format!("No nearby target named {name}")),
             },
@@ -385,6 +378,7 @@ pub(super) fn input(
         native_keys.apply(action, &mut online, &outbox);
         return;
     } else if let Some(act) = keys.first([Act::TargetNext, Act::TargetPrevious]) {
+        let ids = scene.cycle_ids(&online);
         proposal = Some(cycle(&ids, current, act == Act::TargetPrevious));
     } else if keys.pressed(Act::Use)
         && super::interact::by_ray(&online, &super::interact::qol(options.as_deref()))
@@ -1242,10 +1236,11 @@ pub(crate) fn unavailable(online: &OnlineState, id: u16) -> Option<&'static str>
 
 /// The spawn `/target <query>` picks, by the installed generation's rule;
 /// underscores in the query already read as spaces.
-fn named(rule: TargetByName, ids: &[u16], online: &OnlineState, query: &str) -> Option<u16> {
+fn named(rule: TargetByName, online: &OnlineState, query: &str) -> Option<u16> {
     match rule {
         TargetByName::Nearest => {
-            targeting::nearest_named(online.world(), online.enabled, ids, query)
+            let known = targetable(online.world().spawns().keys().copied(), online);
+            targeting::nearest_named(online.world(), online.enabled, &known, query)
         }
         TargetByName::Shortest => targeting::shortest_named(online.world(), query),
     }
