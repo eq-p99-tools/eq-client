@@ -524,9 +524,9 @@ fn assemble(
     // The pinned winit reports absolute Windows mouse input as pixel deltas
     // for both the world and character select (labelled departure `absolute-mouse-look`).
     let presentation = began.elapsed();
-    let font_scan = std::thread::Builder::new()
-        .name("font discovery".into())
-        .spawn(theme::system_fonts);
+    // Read the font directories while the graphics backend starts. Font
+    // assets are registered with the collection on the first UI update.
+    let font_scan = theme::start_font_scan();
     app.add_plugins(platform(
         DefaultPlugins
             .set(WindowPlugin {
@@ -553,11 +553,7 @@ fn assemble(
         warn!("{warning}");
     }
     theme::install_font(&mut app, installed_client);
-    let fonts = font_scan
-        .ok()
-        .and_then(|scan| scan.join().ok())
-        .unwrap_or_else(theme::system_fonts);
-    theme::install_font_options(&mut app, fonts);
+    theme::install_font_options(&mut app, font_scan);
     let fonts = began.elapsed();
     app.add_systems(
         Startup,

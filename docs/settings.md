@@ -316,7 +316,7 @@ no names. Off by default.
 
 Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces, and the zone's light on characters. Rich Lighting has its own controls. The list of the card's features names the graphics card, the graphics library in use (Vulkan or Direct3D 12) and the driver's version.
 
-General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
+General → Font lists locally installed families. The client reads that list while graphics start up. If it cannot start a separate thread, it finishes reading the list before showing the first screen. Select a family and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
 The frame cap starts from the installed `eqclient.ini` `MaxFPS`, or 60 if absent;
 `--max-fps` overrides it, and the character's saved Options choice takes priority.
 Zero leaves pacing to vsync. `--camera-distance` sets the initial distance,

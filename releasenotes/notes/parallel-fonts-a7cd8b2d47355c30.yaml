@@ -1,0 +1,2 @@
+fixes:
+  - "The client now reads your installed fonts while graphics start up, which can shorten the wait for the login screen."
