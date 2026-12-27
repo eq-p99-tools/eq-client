@@ -1,0 +1,2 @@
+fixes:
+  - "The client now builds the list of nearby targets only when you use **Target Next** or **Target Previous**, saving work in crowded areas."
