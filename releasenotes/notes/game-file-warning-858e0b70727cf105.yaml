@@ -1,0 +1,2 @@
+fixes:
+  - You can now keep playing when the server warns that some game files differ but lets you in. If the server names the files, you can find them in chat.

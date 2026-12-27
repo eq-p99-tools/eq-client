@@ -183,6 +183,10 @@ waits; clearing one requires current local input acceptance and a positive grant
 not a server acknowledgement. See
 [movement limits and the deferred live matrix](docs/movement-input-readiness.md).
 
+When a Titanium server warns that game files differ but allows play, the
+client shows a notice and a line in chat. Chat lists up to eight file names
+if the server supplied them. A refusal still ends the login.
+
 P99 spell mechanics use effective definitions from the installed base and the
 current server registration/replay. Incomplete or invalid provider state keeps
 affected mechanics unavailable while chat remains usable. See [installed spell
