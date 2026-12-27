@@ -34,6 +34,11 @@ pub enum CombatRequest {
 
 /// Synchronous host boundary. Do not defer, retry or reinterpret a request.
 pub trait ActionDispatch {
+    /// Local attack flag for hosts that apply toggles synchronously.
+    fn attack_state(&self) -> Option<bool> {
+        None
+    }
+
     /// A confirmed assist for the current target, when one is still valid.
     fn assisted(&self) -> Option<crate::AssistSelection> {
         None
@@ -397,10 +402,20 @@ struct Turn<'a> {
 
 impl Turn<'_> {
     fn send(&mut self, head: Head, request: Result<CombatRequest, Why>) -> Result<u64, Why> {
+        let mut confirmed = None;
         let result = request.and_then(|command| {
             let expected = CommandEvidence::expected(&command);
+            let before = self.sink.attack_state();
             let seq = self.sink.submit(command)?;
-            if let Some(expected) = expected {
+            // The session never echoes attack toggles. Only a change of
+            // the local flag during this exact submission can settle one.
+            if let Some(CommandEvidence::Attack(on)) = expected
+                && let (Some(previous), Some(current)) = (before, self.sink.attack_state())
+            {
+                if previous != current && current == on {
+                    confirmed = Some(CommandEvidence::Attack(current).stage());
+                }
+            } else if let Some(expected) = expected {
                 self.outcomes.sent(self.tick, seq, head, expected);
             }
             Ok(seq)
@@ -411,6 +426,13 @@ impl Turn<'_> {
             head,
             stage,
         });
+        if let Some(stage) = confirmed {
+            self.out.push(ActionOutcome {
+                origin_tick_id: self.tick,
+                head,
+                stage,
+            });
+        }
         result
     }
 

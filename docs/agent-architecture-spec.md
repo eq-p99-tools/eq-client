@@ -177,6 +177,8 @@ flowchart TB
 
 The [heuristic melee policy](../crates/eq-client-agent/src/heuristic.rs) makes one decision from the observation. The [action arbiter](../crates/eq-client-agent/src/arbitrate.rs) checks that decision against a fresh observation before handing each request to a host. Both observations must belong to the same character and admission. Even an idle decision stops a running attack if the selected actor changes or loses authorization. A failed safety stop blocks retargeting. An assist or target change holds target-dependent attacks until the host supplies a matching receipt and the policy makes another decision. A timeout keeps that hold until an explicit selection or clear reconciles. [Outcome tracking](../crates/eq-client-agent/src/outcomes.rs) attributes each receipt to its original tick and command sequence.
 
+The [dispatch adapter](../crates/eq-client-agent/src/dispatch.rs) submits [ordinary client commands](../crates/eq-client-agent/src/commands.rs) through the outbox. The host reports every successful manual and scripted submission in order and supplies each world update immediately after applying it. The [receipt book](../crates/eq-client-agent/src/receipts.rs) uses those inputs to distinguish agent requests from human actions. When replies lack a request number, the adapter requires one ordered reply per request and withholds confirmation for ambiguous overlaps. An assist answer names a candidate. Only the matching follow-up selection can [establish the assisted target](../crates/eq-client-agent/src/evidence.rs).
+
 Every tick, Rust validates and dispatches `AgentIntent` (`locomotion`, structured `CombatIntent`, `social`) in this deterministic order:
 
 1. **Explicit `AttackOff` (`combat.auto_attack == Some(false)`):**
@@ -226,6 +228,25 @@ Every discrete action is tracked with `(origin_tick_id, head)` across four expli
 2. **`Accepted` / `Rejected(RejectionReason)`:** Immediate Rust validation verdict.
 3. **`Sent { command_seq }`:** Submitted to `eq-network` `Outbox` (still unconfirmed).
 4. **`Confirmed(ConfirmationKind)` / `Failed(FeedbackKind)` / `TimedOut`:** Subsequent evidence observed in `ClientWorld` / `EventRing`, emitted in `AgentObservation.action_outcomes` and `TrajectoryFrame.action_outcomes` with `origin_tick_id`.
+
+The session sends no reply to an auto-attack toggle. Both hosts read the
+client's attack flag immediately before and after submitting that command.
+When the flag changes to the requested value, `Confirmed(AttackChanged)`
+follows `Sent` on the same tick. It confirms only the local change. Server
+acceptance and hits require separate evidence. A redundant stop stays at
+`Sent` without a timeout. A refused toggle produces only a rejection.
+
+For posture, skill, assist and consideration replies without request IDs,
+an overlap or timeout suspends attribution. A new request can earn a receipt
+after two quiet timeout periods (at least four seconds). Late replies during
+that interval restart the wait. The client cannot distinguish an even later
+unnumbered reply from an identical reply to a new request. A redundant
+posture press while idle opens no request. An assist timeout still requires
+an explicit selection or clear before combat resumes.
+
+An unanswered outgoing group invitation blocks another invitation to that
+player only. Accepting or declining an incoming offer requires the current
+invitation ID. Worker submission alone never proves membership.
 
 ---
 
