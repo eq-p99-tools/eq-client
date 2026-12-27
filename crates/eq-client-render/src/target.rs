@@ -178,7 +178,7 @@ pub(super) fn input(
         world_drop.cancel();
         return;
     }
-    let ids = targetable(scene.nearby.rendered.keys().copied(), &online);
+    let ids = scene.cycle_ids(&online);
     let own_id = online.world().player().map(|player| player.spawn_id);
     // A target lasts until its spawn despawns, is replaced or turns invisible, however
     // far away it goes; drawing range only limits what can be clicked or cycled.
@@ -628,6 +628,8 @@ pub(super) struct Scene<'w, 's> {
     ground: Query<'w, 's, (&'static super::ground::GroundEntity, &'static Transform)>,
     collision: Option<Res<'w, super::Collision>>,
     nearby: Res<'w, NearbyEntities>,
+    #[cfg(test)]
+    cycle_lists: Option<Res<'w, tests::CycleLists>>,
 }
 
 /// What a click at one point of the view picks, and the spawns it weighed.
@@ -640,6 +642,15 @@ struct Picked {
 }
 
 impl Scene<'_, '_> {
+    /// Target Next and Target Previous follow the IDs of the drawn spawns.
+    fn cycle_ids(&self, online: &OnlineState) -> Vec<u16> {
+        #[cfg(test)]
+        if let Some(lists) = &self.cycle_lists {
+            lists.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        targetable(self.nearby.rendered.keys().copied(), online)
+    }
+
     fn in_view(&self, point: Vec2) -> bool {
         self.cameras
             .single()

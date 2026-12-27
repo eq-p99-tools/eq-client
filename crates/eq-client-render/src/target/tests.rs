@@ -6,6 +6,17 @@ use eq_client_core::{SpawnState, WorldPosition};
 use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
+/// How many times the target input system built the list for cycling.
+#[derive(Resource, Default)]
+pub(super) struct CycleLists(pub(super) std::sync::atomic::AtomicUsize);
+
+fn cycle_lists(app: &App) -> usize {
+    app.world()
+        .resource::<CycleLists>()
+        .0
+        .load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Submit a name as the chat line and script slash step do, then run the target
 /// system so the test observes the command actually sent and the local choice.
 fn type_target(app: &mut App, query: &str) {
@@ -21,6 +32,7 @@ fn a_typed_name_follows_the_installed_clients_rule() {
     // is the shortest once its digits are dropped.
     for (client, expected) in [(InstalledClient::Titanium, 8), (InstalledClient::EqMac, 9)] {
         let (mut app, commands, ..) = target_app();
+        app.init_resource::<CycleLists>();
         let mut settings = crate::ViewerSettings::default();
         settings.0.installed_client = client;
         app.insert_resource(settings);
@@ -36,6 +48,7 @@ fn a_typed_name_follows_the_installed_clients_rule() {
             testing::spawns(&mut online, vec![near, far]);
         }
         type_target(&mut app, "a bat");
+        assert_eq!(cycle_lists(&app), 0, "{client:?}");
         assert!(
             matches!(
                 commands.try_recv(),
@@ -297,6 +310,11 @@ fn keyboard_cycles_only_rendered_entities_and_keeps_targets_until_they_are_gone(
             .rendered
             .insert(id, entity);
     }
+    app.init_resource::<CycleLists>();
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(cycle_lists(&app), 0, "idle");
     let press = |app: &mut App, key, shift| {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.reset_all();
@@ -312,10 +330,12 @@ fn keyboard_cycles_only_rendered_entities_and_keeps_targets_until_they_are_gone(
             .selected
     };
     assert_eq!(press(&mut app, KeyCode::Tab, false), Some(2));
+    assert_eq!(cycle_lists(&app), 1);
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
         .composing = true;
     assert_eq!(press(&mut app, KeyCode::Tab, false), Some(2));
+    assert_eq!(cycle_lists(&app), 1, "typing owns the key");
     assert_eq!(press(&mut app, KeyCode::Escape, false), Some(2));
     {
         let mut typing = app.world_mut().resource_mut::<crate::keys::Typing>();
