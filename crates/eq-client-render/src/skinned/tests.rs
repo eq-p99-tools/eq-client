@@ -1670,7 +1670,7 @@ fn the_spellbooks_places_arrows_and_labels_are_its_open_pages() {
     // The skin parks these at a pixel's size.
     assert_eq!(does("SBW_MemPage0_Button", book), said("LeftOut"));
     // Its placement and the current server rule decide whether this one appears.
-    assert_eq!(does("MeditateButton", book), said("Meditate"));
+    assert_eq!(does("MeditateButton", book), "Meditate");
     assert_eq!(
         window_label(book, "SBW_SpellName7"),
         Some(said(Shows::BookName(7)))
@@ -4845,7 +4845,8 @@ mod meditation {
         .add_systems(Update, spellbook::seat.in_set(crate::Stage::Input))
         .add_systems(
             Update,
-            spellbook::meditation
+            (close, spellbook::meditation)
+                .chain()
                 .after(buttons)
                 .in_set(crate::Stage::Present),
         );
@@ -5087,6 +5088,45 @@ mod meditation {
         hear(&mut app, refused(8, next));
         assert_eq!(color(&app), down);
         hear(&mut app, refused(9, next));
+        assert_ne!(color(&app), down);
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn meditate_close_box_releases_once_and_a_session_stop_cannot_clear_a_later_press() {
+        let (mut app, sent) = setup(Server::Project1999, None);
+        let toggle = visible(&mut app)[0];
+        let close_box = app
+            .world_mut()
+            .spawn((crate::controls_base::Button, Closes(WindowId::Spellbook)))
+            .id();
+        click(&mut app, toggle);
+        let first = expect(&sent, true);
+        click(&mut app, close_box);
+        expect(&sent, false);
+        assert!(!app.world().resource::<Shown>().is_open(WindowId::Spellbook));
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::Spellbook);
+        app.update();
+        click(&mut app, toggle);
+        let next = expect(&sent, true);
+        let report = |request_id, enabled| {
+            WorldEvent::SpellbookAnswer(Admitted {
+                session_id: 9,
+                event: eq_client_core::SpellbookAnswer::MeditationReported {
+                    request_id,
+                    enabled,
+                },
+            })
+        };
+        let color = |app: &App| app.world().get::<BackgroundColor>(toggle).unwrap().0;
+        let down = color(&app);
+        hear(&mut app, report(Some(first), true));
+        hear(&mut app, report(None, false));
+        assert_eq!(color(&app), down);
+        hear(&mut app, report(Some(next), true));
+        hear(&mut app, report(None, false));
         assert_ne!(color(&app), down);
         assert!(sent.try_recv().is_err());
     }
