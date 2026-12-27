@@ -15,6 +15,8 @@ use crate::{
     programs::Painting,
 };
 
+mod matching;
+pub(crate) use matching::FrameCheck;
 mod native;
 mod picture;
 
@@ -58,7 +60,6 @@ pub fn begin_login_picture(
     size: Option<(u32, u32)>,
 ) {
     let selected = start.elapsed();
-    let foreground = native::foreground();
     let cover = Cover::default();
     let (tx, rx) = mpsc::sync_channel(1);
     let clock = cover.0.clone();
@@ -84,7 +85,7 @@ pub fn begin_login_picture(
         .name("Opening picture".into())
         .spawn(move || {
             if let Ok(art) = rx.recv_timeout(LIMIT)
-                && let Err(error) = native::show(&guard.0, plan.picture, start, art, foreground)
+                && let Err(error) = native::show(&guard.0, plan.picture, start, art)
             {
                 eprintln!("Could not draw the opening picture: {error}");
             }
@@ -119,7 +120,8 @@ pub(super) fn attach(app: &mut App, window: &mut Window) -> Option<crate::login:
     if let Some(placement) = opening.placement {
         app.insert_resource(placement);
     }
-    app.insert_resource(opening.cover);
+    app.insert_resource(opening.cover)
+        .init_resource::<FrameCheck>();
     install(app);
     Some(opening.look)
 }
@@ -144,7 +146,7 @@ struct Signal {
     first_render: std::sync::OnceLock<Duration>,
     decoded: std::sync::OnceLock<Duration>,
     drawn: std::sync::OnceLock<Duration>,
-    area: Mutex<Option<Area>>,
+    reference: Mutex<Option<matching::Reference>>,
     stop: AtomicBool,
     closed: AtomicBool,
 }
@@ -201,10 +203,10 @@ fn area(entity: Entity) -> Option<Area> {
 fn handoff(
     mut commands: Commands,
     cover: Res<Cover>,
-    scene: Res<LoginScene>,
-    windows: Query<Entity, With<PrimaryWindow>>,
+    (scene, unavailable): (Res<LoginScene>, Option<Res<CoverUnavailable>>),
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    mut check: Option<ResMut<FrameCheck>>,
     mut painted: Query<&mut Painting>,
-    unavailable: Option<Res<CoverUnavailable>>,
     _main: NonSendMarker,
 ) {
     let mut painting = painted.single_mut().ok();
@@ -214,6 +216,7 @@ fn handoff(
             art.restart();
         }
         commands.remove_resource::<Cover>();
+        commands.remove_resource::<FrameCheck>();
         if let Some((start, arguments, placement)) = cover.0.launched.get() {
             info!(
                 ?arguments, ?placement, decoded=?cover.0.decoded.get(),
@@ -224,18 +227,14 @@ fn handoff(
         }
         return;
     }
-    let Ok(entity) = windows.single() else {
+    let Ok((entity, window)) = windows.single() else {
         cover.0.stop();
         return;
     };
-    if let Some(bounds) = area(entity) {
-        if bounds.size.min_element() == 0 {
-            cover.0.stop();
-            return;
-        }
-        if let Ok(mut area) = cover.0.area.lock() {
-            *area = Some(bounds);
-        }
+    let size = area(entity).map_or_else(|| window.resolution.physical_size(), |bounds| bounds.size);
+    if size.min_element() == 0 {
+        cover.0.stop();
+        return;
     }
     let presented = painting.and_then(|art| art.displayed());
     if presented.is_some()
@@ -245,7 +244,12 @@ fn handoff(
     }
     if unavailable.is_some()
         || (!scene.opening() && !scene.lake())
-        || presented.is_some_and(|elapsed| elapsed >= OVERLAP)
+        || presented.is_some_and(|elapsed| {
+            check
+                .as_mut()
+                .is_none_or(|check| check.ready(&mut commands, &cover, size))
+                && elapsed >= OVERLAP
+        })
     {
         cover.0.stop();
     }

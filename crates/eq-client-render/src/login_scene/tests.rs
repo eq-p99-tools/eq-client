@@ -1599,3 +1599,65 @@ fn the_native_picture_cannot_spend_the_fade_hold_or_extend_the_deadline() {
     frame(&mut app, 0.002);
     assert!(live(&app).lake());
 }
+
+#[cfg(windows)]
+#[test]
+fn a_completed_gpu_batch_alone_cannot_dismiss_the_native_picture() {
+    use crate::first_paint::{Cover, FrameCheck};
+    let mut app = native_opening();
+    app.init_resource::<FrameCheck>();
+    ready_on_the_next_frame(&mut app);
+    painting_frames(&mut app, 1500);
+    frame(&mut app, 1.5);
+    assert!(live(&app).opening());
+    assert!(!app.world().resource::<Cover>().stopped());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_game_image_match_starts_a_fresh_overlap_before_the_picture_leaves() {
+    use crate::first_paint::{Cover, FrameCheck};
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    use bevy::window::PrimaryWindow;
+    let mut app = native_opening();
+    app.init_resource::<FrameCheck>();
+    ready_on_the_next_frame(&mut app);
+    let window = app
+        .world_mut()
+        .query_filtered::<&Window, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap();
+    let size = window.resolution.physical_size();
+    app.world().resource::<Cover>().example_frame(size);
+    painting_frames(&mut app, 500);
+    frame(&mut app, 0.5);
+    assert!(!app.world().resource::<Cover>().stopped());
+    let request = app
+        .world_mut()
+        .query_filtered::<Entity, With<Screenshot>>()
+        .single(app.world())
+        .unwrap();
+    frame(&mut app, 0.1);
+    assert_eq!(
+        app.world_mut()
+            .query_filtered::<Entity, With<Screenshot>>()
+            .single(app.world())
+            .unwrap(),
+        request
+    );
+    let image = crate::sheets::image(image::RgbaImage::from_pixel(
+        size.x,
+        size.y,
+        image::Rgba([37, 90, 131, 255]),
+    ));
+    app.world_mut().trigger(ScreenshotCaptured {
+        entity: request,
+        image,
+    });
+    painting_frames(&mut app, 99);
+    frame(&mut app, 0.099);
+    assert!(!app.world().resource::<Cover>().stopped());
+    painting_frames(&mut app, 100);
+    frame(&mut app, 0.001);
+    assert!(app.world().resource::<Cover>().stopped());
+}

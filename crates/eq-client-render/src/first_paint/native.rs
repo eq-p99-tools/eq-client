@@ -95,21 +95,28 @@ fn plan(
     }
 }
 
-// A launch may begin with Explorer or a launcher still in front. Once
-// the game takes focus even that original window counts as switching away.
-pub(super) fn foreground() -> Option<(u32, u32)> {
-    w::HWND::GetForegroundWindow().map(|hwnd| hwnd.GetWindowThreadProcessId())
-}
-
-fn yielded(initial: &Cell<Option<(u32, u32)>>, current: Option<(u32, u32)>, own: u32) -> bool {
+// A launcher can disappear before the game first takes focus. Only
+// yield on a switch away after the game has actually been in front.
+fn yielded(seen: &Cell<bool>, current: Option<(u32, u32)>, own: u32) -> bool {
     let Some((_, process)) = current else {
         return false;
     };
     if process == own {
-        initial.set(None);
+        seen.set(true);
         return false;
     }
-    initial.get() != current
+    seen.get()
+}
+
+// Read the current drawing bounds on the popup's own timer. Replaying
+// positions from a prior game frame briefly moved it back after a resize.
+fn current(window: &w::HWND) -> w::AnyResult<Area> {
+    let rect = window.GetClientRect()?;
+    let point = window.ClientToScreen(w::POINT::default())?;
+    Ok(Area {
+        origin: IVec2::new(point.x, point.y),
+        size: UVec2::new(rect.right.cast_unsigned(), rect.bottom.cast_unsigned()),
+    })
 }
 
 fn place(hwnd: &w::HWND, area: Area) -> w::AnyResult<()> {
@@ -123,23 +130,8 @@ fn place(hwnd: &w::HWND, area: Area) -> w::AnyResult<()> {
     Ok(())
 }
 
-pub(super) fn show(
-    signal: &Arc<Signal>,
-    initial: Area,
-    start: Instant,
-    art: Art,
-    previous: Option<(u32, u32)>,
-) -> w::AnyResult<()> {
-    let previous = Cell::new(previous);
-    let area = std::rc::Rc::new(Cell::new(initial));
-    let frame = RefCell::new(art.draw(initial.size));
-    if signal.stop.load(Ordering::Acquire)
-        || start.elapsed() >= LIMIT
-        || yielded(&previous, foreground(), std::process::id())
-    {
-        return Ok(());
-    }
-    let wnd = gui::WindowMain::new(gui::WindowMainOpts {
+fn popup(initial: Area) -> gui::WindowMain {
+    gui::WindowMain::new(gui::WindowMainOpts {
         class_name: "MAOpeningPainting",
         size: (initial.size.x.cast_signed(), initial.size.y.cast_signed()),
         class_bg_brush: gui::Brush::None,
@@ -150,7 +142,22 @@ pub(super) fn show(
             | co::WS_EX::LAYERED
             | co::WS_EX::TRANSPARENT,
         ..Default::default()
-    });
+    })
+}
+
+pub(super) fn show(
+    signal: &Arc<Signal>,
+    initial: Area,
+    start: Instant,
+    art: Art,
+) -> w::AnyResult<()> {
+    let seen = Cell::new(false);
+    let area = std::rc::Rc::new(Cell::new(initial));
+    let frame = RefCell::new(art.draw(initial.size));
+    if signal.stop.load(Ordering::Acquire) || start.elapsed() >= LIMIT {
+        return Ok(());
+    }
+    let wnd = popup(initial);
     let create = wnd.clone();
     wnd.on().wm_create(move |_| {
         // Layered and transparent together let clicks fall through,
@@ -172,8 +179,13 @@ pub(super) fn show(
         let size = bounds.get().size;
         let dc = paint.hwnd().BeginPaint()?;
         let mut frame = frame.borrow_mut();
-        if extent.replace(size) != size {
-            *frame = art.draw(size);
+        if first.get() || extent.get() != size {
+            if extent.replace(size) != size {
+                *frame = art.draw(size);
+            }
+            if let Ok(mut reference) = timing.reference.lock() {
+                *reference = Some(super::matching::Reference::new(&frame, size));
+            }
         }
         let source = w::SIZE::with(frame.size.x.cast_signed(), frame.size.y.cast_signed());
         let target = w::SIZE::with(size.x.cast_signed(), size.y.cast_signed());
@@ -205,21 +217,30 @@ pub(super) fn show(
     let tick = wnd.clone();
     let signal = signal.clone();
     wnd.on().wm_timer(1, move || {
+        let front = w::HWND::GetForegroundWindow();
+        let identity = front.as_ref().map(w::HWND::GetWindowThreadProcessId);
         if signal.stop.load(Ordering::Acquire)
             || start.elapsed() >= LIMIT
-            || yielded(&previous, foreground(), std::process::id())
+            || yielded(&seen, identity, std::process::id())
         {
             tick.close();
-        } else {
-            let next = signal.area.lock().ok().and_then(|area| *area);
-            if let Some(next) = next
+            return Ok(());
+        }
+        if seen.get()
+            && let Some(front) = front
+        {
+            if front.IsIconic() || !front.IsWindowVisible() {
+                tick.close();
+                return Ok(());
+            }
+            if let Ok(next) = current(&front)
                 && next.size.min_element() > 0
                 && area.replace(next) != next
             {
                 place(tick.hwnd(), next)?;
             }
-            tick.hwnd().InvalidateRect(None, false)?;
         }
+        tick.hwnd().InvalidateRect(None, false)?;
         Ok(())
     });
     wnd.run_main(Some(co::SW::SHOWNOACTIVATE))?;
@@ -265,10 +286,10 @@ mod tests {
     #[test]
     fn the_picture_yields_to_another_program_even_when_switching_back_to_the_launcher() {
         let launcher = Some((1, 2));
-        let previous = Cell::new(launcher);
+        let previous = Cell::new(false);
         assert!(!yielded(&previous, launcher, 42));
         assert!(!yielded(&previous, None, 42));
-        assert!(yielded(&previous, Some((3, 5)), 42));
+        assert!(!yielded(&previous, Some((3, 5)), 42));
         assert!(!yielded(&previous, Some((4, 42)), 42));
         assert!(yielded(&previous, launcher, 42));
     }
