@@ -187,7 +187,7 @@ and `Program::diagnostics`, which shares the executor's parser. `input` adapts
 the native path field's keyboard/clipboard events.
 The workbench clears text focus before injected
 input and uses the shared typing gate to keep editor input out of gameplay and
-login. The existing local-session restrictions and pointer ownership still apply.
+login. The existing local-test command restrictions and pointer ownership still apply; connecting to a previously protected server requires explicit human approval at all times.
 
 The frame stages (`Stage`, in `eq-client-state`) run begin, receive, settings,
 scene, typing, route, input, then present. Text entry must consume keys before

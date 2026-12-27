@@ -11,8 +11,8 @@
 
 ## 1. System Boundary, Server Rules & Hardware Targets
 
-### Strict Server, Privacy & Security Rules
-- **Private local EQEmu only:** All trajectory recording, offline evaluation, online PPO training, and live serving run **strictly against your own private EQEmu server on a local address** (`127.0.0.1` or private local LAN endpoint)—**never** against Project 1999, TAKP, Quarm, or any public EQEmu server.
+### Server Approval, Privacy & Security Rules
+- **Human-approved servers:** Project 1999, TAKP, Quarm, and public EQEmu servers are fine to support, develop for, and connect to; do not refuse work because it targets one of them. Connecting to one of these previously protected servers is allowed, but **requires explicit human approval at all times** for every connection and session. Development and synthetic tests need no approval; only the live connection does. Otherwise, trajectory recording, offline evaluation, online PPO training, and live serving may use your own private EQEmu server on a local address (`127.0.0.1` or private local LAN endpoint).
 - **No player names or chat in training files:** Tier 1 never reads strings. By default, `.eqtraj` recordings strip `ActorObs::name`, `GroupMemberObs::name`, `PendingInviteObs::inviter`, `AgentEvent::Chat`, and `SocialAction::Chat` ([Agent architecture spec](agent-architecture-spec.md) Section 3C). Never commit `.eqtraj` files, checkpoints (`.pt`, `.onnx`), logs, credentials, or local server configs.
 - **Safe checkpoint loading:** Always load PyTorch checkpoints with `torch.load(..., weights_only=True)` and store hyperparameters/featurizer metadata in separate JSON files.
 
@@ -131,7 +131,7 @@ group    [B, 6, D_grp]  ──► MLP(D_grp -> 128) ─────────�
 ### Stage 1 — Offline Behavior Cloning (`train_bc.py`)
 1. **Datasets (`.eqtraj`):**
    - **Bootstrap heuristic set:** 500k–2M frames from `HeuristicMeleePolicy` running 6–12 concurrent headless characters across diverse local EQEmu zones (solo + 3-person group).
-   - **Human demonstration set:** 20k–100k frames recorded via graphical `eq-client --record-trajectories` (local EQEmu only) during manual solo and group melee play (upweight human frames `3x–5x`).
+   - **Human demonstration set:** 20k–100k frames recorded via graphical `eq-client --record-trajectories` (local EQEmu or any human-approved server) during manual solo and group melee play (upweight human frames `3x–5x`).
 2. **Causal pairing, source filtering & mask hygiene:**
    - Every frame causally pairs `obs_t` with `intent` + `applied_steer` executed in `[t, t+1)`. Drop frames where `fallback_tick == true`.
    - **Never imitate `Model` frames:** In Stage 1 and Stage 2 DAgger, when a contiguous episode window crosses from `TrajectorySource::Model(_)` into `TrajectorySource::HumanTakeover`, **`Model` frames only warm up the GRU hidden state (zero loss weight)**; compute BC/DAgger loss **exclusively on `Human`, `HumanTakeover`, and `Heuristic` frames**.
@@ -154,7 +154,7 @@ group    [B, 6, D_grp]  ──► MLP(D_grp -> 128) ─────────�
 - During fine-tuning, `Model` frames preceding the takeover warm the GRU hidden state while **loss is applied only to the `HumanTakeover` (upweighted `5x`) and `Human`/`Heuristic` frames**.
 
 ### Stage 3 — Online Asynchronous Vectorized PPO (`train_ppo.py`)
-Fine-tune the Stage 1/2 checkpoint live against a private local EQEmu arena without stalling real-time gameplay:
+Fine-tune the Stage 1/2 checkpoint live against a local EQEmu arena or any human-approved server without stalling real-time gameplay:
 
 - **Decoupled Two-Process Actor / Learner & Rollout-Boundary Weight Swaps:**
   - **Actor process (`serve.py`):** Holds frozen weights `policy_vN`, answers every 10 Hz `TickBatch` within the 80 ms deadline (target `<2 ms` GPU forward pass), stamps `policy_version = N` on every reply/transition, and pushes completed `T = 512`-tick rollouts to the Learner.
@@ -211,11 +211,11 @@ Every role strictly prefers a fast clean kill over a slow bloody kill, **and str
 
 ---
 
-## 6. Local Private EQEmu Eval Arena & Multi-Run Protocol
+## 6. Local EQEmu / Human-Approved Eval Arena & Multi-Run Protocol
 
-Standardize `eval_arena.py` on fixed, repeatable private EQEmu fixtures:
+Standardize `eval_arena.py` on fixed, repeatable local EQEmu fixtures (or fixtures on a human-approved server):
 
-- **Fixed fixtures:** Fix exact character level, class, equipment, zone, `CampFilter`, and spawn table for each benchmark. Use a private EQEmu server-side Lua/Perl controller (never agent GM commands) to reset state cleanly between runs.
+- **Fixed fixtures:** Fix exact character level, class, equipment, zone, `CampFilter`, and spawn table for each benchmark. Use a local EQEmu server-side Lua/Perl controller (or the controller on a human-approved server; never agent GM commands) to reset state cleanly between runs.
 - **Multi-run statistical rigor:** Run **at least 5 independent trials** (distinct seeds / spawn timings) for **both** the candidate checkpoint and `HeuristicMeleePolicy`. Report **mean ± std** (and median / IQR). Call a checkpoint better **only when the gain clearly exceeds run-to-run spread** (e.g., non-overlapping 95% bootstrap confidence intervals across the >=5 runs).
 
 | Benchmark | Roster & Setup | Duration x Runs | What It Tests |
