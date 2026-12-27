@@ -885,6 +885,24 @@ mod tests {
     }
 
     #[test]
+    fn list_poll_help_distinguishes_plain_checks_from_numbered_checks() {
+        let fix = Fix::AnswerListPolls;
+        assert!(!Settings::default().on(fix));
+        assert_eq!(fix.needs(), Some(Capability::AnsweringListPolls));
+        let guide = include_str!("../../../docs/settings.md");
+        let row = guide
+            .lines()
+            .find(|line| line.starts_with("| Answer List Presence Polls |"))
+            .unwrap();
+        for text in [fix.tooltip(), row] {
+            for detail in ["P99", "plain", "numbered", "join", "original client"] {
+                assert!(text.contains(detail), "{detail} missing from {text}");
+            }
+            assert!(!text.contains("delay"));
+        }
+    }
+
+    #[test]
     fn fly_warns_about_visible_drops_without_levitation() {
         let warning =
             "Use Fly only while levitating. Otherwise, other players see you fall and snap back.";
