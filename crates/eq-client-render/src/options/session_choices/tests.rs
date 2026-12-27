@@ -176,7 +176,7 @@ fn the_saved_list_choice_is_sent_once_per_admission_that_offers_it() {
         let (mut app, receiver) = fixture(1);
         let text = format!("answer_list_polls = {enabled}\n");
         let (saved, unknown) = Options::read_keeping(&text, Options::default());
-        assert!(unknown.is_empty());
+        assert_eq!(unknown, [] as [String; 0]);
         let mut defaults = Options::default();
         defaults.qol.set(Fix::AnswerListPolls, !enabled);
         let loaded = Options::read(&saved.text(), defaults);
