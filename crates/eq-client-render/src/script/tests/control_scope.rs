@@ -2574,6 +2574,8 @@ mod selection;
 
 #[path = "control_camp.rs"]
 mod camp;
+#[path = "control_nearby.rs"]
+mod nearby;
 #[path = "control_play.rs"]
 mod play;
 

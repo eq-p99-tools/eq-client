@@ -1231,3 +1231,5 @@ fn a_later_manual_logout_cannot_confirm_an_unsent_or_rejected_camp() {
     bridge.client.publish();
     assert_eq!(bridge.operation()["outcome"], "observed");
 }
+
+mod paging;

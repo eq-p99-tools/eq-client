@@ -1,90 +1,32 @@
-//! A bounded status view for direct play. Nearby spawns are candidates.
-//! Scene clicks still check the current actor, view and hit at input time.
-
-use super::super::sight::kind_word;
+//! The graphical host also needs an active script admission. Nearby spawns
+//! are candidates. Scene clicks still check the actor, view and hit at input time.
 use crate::online::OnlineState;
-use eq_client_core::{WorldPosition, entities, world::ClientWorld};
-use eq_client_script::control::party;
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use serde_json::Value;
 
-/// Use the same admission boundary as commands. Positions are native EQ
-/// coordinates at the actor origin, with 512 heading units per revolution.
-pub(super) fn snapshot(online: &OnlineState) -> Value {
-    let world = online.world();
-    let (Some(_), Some(player)) = (online.script_world(), world.player()) else {
+pub(super) fn snapshot_with_actors(online: &OnlineState, actors: &mut Vec<(u16, u64)>) -> Value {
+    if online.script_world().is_none() {
+        actors.clear();
         return Value::Null;
-    };
-    let from = player.position;
-    // Like the script report, take the nearest twelve without relying on
-    // the draw radius. Exclude hidden body types before applying the cap.
-    let ids = entities::nearby(
-        world
-            .spawns()
-            .values()
-            .map(|actor| &actor.state)
-            .filter(|state| !world.hides_by_body(state)),
-        player.spawn_id,
-        from,
-        &BTreeSet::new(),
-        f32::MAX,
-        12,
-    );
-    let nearby: Vec<_> = ids
-        .into_iter()
-        .filter_map(|id| {
-            let actor = world.spawn(id)?;
-            let to = actor.state.position;
-            Some(json!({
-                "spawn_id": id,
-                "revision": actor.revision,
-                "name": entities::display_name(&actor.state.name),
-                "kind": kind_word(world.displayed_spawn_kind(&actor.state)),
-                "distance": (to.x - from.x).hypot(to.y - from.y).hypot(to.z - from.z),
-                "position": position(to)
-            }))
-        })
-        .collect();
-    json!({
-        "version": 1,
-        "connection_revision": online.connection_revision,
-        "player": {
-            "position": position(from),
-            "heading": from.heading,
-            "hp_percent": world.observed_player_health()
-        },
-        "inventory": eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
-        "target": target(world),
-        "group": party::roster(world),
-        "group_invitation": party::invitation(world),
-        "nearby": nearby
-    })
+    }
+    eq_client_script::control::observe::snapshot(online.world(), online.connection_revision, actors)
 }
 
-fn position(point: WorldPosition) -> Value {
-    json!({"x": point.x, "y": point.y, "z": point.z})
-}
-
-fn target(world: &ClientWorld) -> Option<Value> {
-    let (id, revision) = eq_client_script::control::play::target(world)?;
-    let hp = if world.is_player(id) {
-        world.observed_player_health()
-    } else {
-        world.health(id)
-    };
-    // A click addresses the actor revision, not the selection receipt.
-    Some(json!({"spawn_id": id, "revision": revision, "hp_percent": hp}))
+#[cfg(test)]
+fn snapshot(online: &OnlineState) -> Value {
+    snapshot_with_actors(online, &mut Vec::new())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{OnlineState, WorldPosition, json, snapshot};
+    use super::{OnlineState, snapshot};
     use crate::online::testing as session;
+    use eq_client_core::WorldPosition;
     use eq_client_core::{
         WorldEvent,
         stamp::Admitted,
         targets::{TargetAnswer, TargetState},
     };
+    use serde_json::json;
 
     #[test]
     fn observation_requires_admission_and_ignores_placeholder_health() {
@@ -114,7 +56,9 @@ mod tests {
                     "ground_drop_projected":false,"cursor_coins":null,"contents":null
                 },
                 "group_invitation": null,
-                "nearby": []
+                "nearby": [],
+                "nearby_more": [],
+                "nearby_truncated": false
             })
         );
         session::news(
@@ -152,6 +96,10 @@ mod tests {
             .map(|candidate| candidate["spawn_id"].as_u64().unwrap())
             .collect();
         assert_eq!(ids, [22, 23, 20, 21, 18, 19, 16, 17, 14, 15, 12, 13]);
+        assert_eq!(status["nearby_more"].as_array().unwrap().len(), 2);
+        assert_eq!(status["nearby_more"][0]["spawn_id"], 10);
+        assert_eq!(status["nearby_more"][1]["spawn_id"], 11);
+        assert_eq!(status["nearby_truncated"], false);
     }
 
     #[test]

@@ -119,7 +119,8 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
             "attack_on",
             "attack_off",
             "cast",
-            "interrupt"
+            "interrupt",
+            "nearby_page"
         ]
     );
     for tool in tools {
@@ -158,6 +159,10 @@ fn discovery_negotiates_versions_and_publishes_closed_schemas() {
     assert_eq!(properties(7), properties(3));
     assert_eq!(properties(8)["invitation_id"]["minimum"], 1);
     assert_eq!(properties(9), properties(6));
+    assert_eq!(
+        properties(18),
+        &json!({"revision":{"type":"integer","minimum":1,"maximum":u64::MAX}})
+    );
 }
 
 #[test]
@@ -181,6 +186,8 @@ fn valid_tools_reach_the_controller_once_and_errors_stay_structured() {
         ));
     }
     input.extend([
+        tool("nearby_page", &json!({"revision":1})),
+        tool("nearby_page", &json!({"revision":u64::MAX})),
         tool("face", &json!({"heading":0})),
         tool("face", &json!({"heading":511})),
         tool("target", &json!({"spawn_id":65535, "revision":u64::MAX})),
@@ -249,6 +256,12 @@ fn invalid_arguments_never_reach_the_controller() {
         ),
         tool("observe", &json!([])),
         tool("observe", &json!({"path":"elsewhere"})),
+        tool("nearby_page", &json!({})),
+        tool("nearby_page", &json!({"revision":0})),
+        tool("nearby_page", &json!({"revision":-1})),
+        tool("nearby_page", &json!({"revision":1.5})),
+        tool("nearby_page", &json!({"revision":"1"})),
+        tool("nearby_page", &json!({"revision":1,"offset":12})),
         tool("move", &json!({"direction":"forward"})),
         tool("move", &json!({"direction":"forward","duration_ms":0})),
         tool("move", &json!({"direction":"back","duration_ms":5001})),
@@ -356,7 +369,7 @@ fn oversized_input_drains_one_line_then_resumes_at_the_next_request() {
 }
 
 #[test]
-fn read_only_pack_status_fits_both_representations_in_a_synthetic_observe_reply() {
+fn full_packs_and_two_actor_pages_fit_status_and_separate_mcp_replies() {
     use eq_client_script::{
         control::files,
         language::{BAG_CELLS, PACKS},
@@ -373,29 +386,49 @@ fn read_only_pack_status_fits_both_representations_in_a_synthetic_observe_reply(
             "packs":vec![pack;usize::from(PACKS)]}
     });
     let position = json!({"x":1,"y":2,"z":3});
-    let candidate = json!({"spawn_id":7,"revision":1,"kind":"npc","name":"\\".repeat(128),
-        "position":position,"distance":3});
+    let actors: Vec<_> = (1..=24)
+        .map(|id| {
+            json!({"spawn_id":id,"revision":u64::MAX,"kind":"npc","name":"\\".repeat(128),
+                "position":position,"distance":3})
+        })
+        .collect();
     let status = json!({
         "admission_id":u64::MAX,"revision":1,"world":{"zone":"fixture","admission_id":u64::MAX},
         "agent":{"version":1,"connection_revision":0,"inventory":inventory,
             "player":{"position":position,"heading":0,"hp_percent":null},
-            "target":null,"nearby":vec![candidate;12]}
+            "target":null,"nearby":&actors[..12],
+            "nearby_more":&actors[12..],"nearby_truncated":true}
     });
     assert!(status.to_string().len() + files::MAX_EXPORT_BYTES < files::MAX_STATUS_BYTES);
+    let (observed, page) = crate::observation::paged_observation(&status).unwrap();
+    let page = page.unwrap();
     let responses = run(
-        &[hello(PROTOCOL), ready(), tool("observe", &json!({}))],
-        |name, _| {
-            assert_eq!(name, "observe");
-            crate::observation::observation(&status).map_err(str::to_owned)
+        &[
+            hello(PROTOCOL),
+            ready(),
+            tool("observe", &json!({})),
+            tool("nearby_page", &json!({"revision":1})),
+        ],
+        |name, _| match name {
+            "observe" => Ok(observed.clone()),
+            "nearby_page" => Ok(page.clone()),
+            _ => panic!("unexpected call to {name}"),
         },
     );
-    let response = responses.last().unwrap();
+    let view = &responses[1]["result"]["structuredContent"];
+    assert_eq!(view["inventory"], inventory);
+    assert_eq!(view["nearby"], json!(&actors[..12]));
+    assert_eq!(view["nearby_next"], 1);
+    assert!(view.get("nearby_more").is_none());
+    assert!(view.get("nearby_truncated").is_none());
     assert_eq!(
-        response["result"]["structuredContent"]["inventory"],
-        inventory
+        responses[2]["result"]["structuredContent"],
+        json!({"revision":1,"nearby":&actors[12..],"truncated":true})
     );
-    let bytes = response.to_string().len();
-    assert!(bytes < MAX_LINE, "{bytes}");
+    for response in &responses[1..] {
+        let bytes = response.to_string().len();
+        assert!(bytes < MAX_LINE, "{bytes}");
+    }
 }
 
 #[test]
@@ -408,7 +441,7 @@ fn every_tool_has_a_host_row_and_each_action_has_a_tool() {
         assert!(documented.contains(&tool.name), "{}", tool.name);
         let query_or_stop = matches!(
             tool.name,
-            "session_state" | "observe" | "operation" | "wait_group" | "stop"
+            "session_state" | "observe" | "nearby_page" | "operation" | "wait_group" | "stop"
         );
         assert_eq!(
             eq_client_script::control::protocol::DIRECT_ACTIONS.contains(&tool.name),
