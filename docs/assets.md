@@ -31,6 +31,11 @@ was worn all along. On other servers every helm shows (checklist 6.513).
 One-shot animations use the received playback rate when it is positive and
 finite, with the authored rate as the fallback.
 
+When building mipmaps, the client appends smaller levels to the original
+pixel or compressed block buffer. For BC textures it keeps the file's base
+blocks and encodes each smaller level as it goes. The triangle filter,
+block encoder and on-disk texture cache format are unchanged.
+
 Placed WLD objects also animate complete texture sequences with authored timing.
 Placements sharing a model material use one timer, including reflected copies
 and doors supplied by the same zone model. This shared phase is an inferred

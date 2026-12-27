@@ -85,7 +85,12 @@ fn a_compressed_texture_keeps_its_blocks_and_gains_encoded_mips() {
             blocks: vec![9; 16],
         }),
     };
-    let image = create_compressed_image(&texture, texture.compressed.as_ref().unwrap());
+    let image = create_compressed_image(
+        texture.width,
+        texture.height,
+        texture.rgba8,
+        texture.compressed.unwrap(),
+    );
     assert_eq!(
         image.texture_descriptor.format,
         TextureFormat::Bc1RgbaUnormSrgb
@@ -97,6 +102,78 @@ fn a_compressed_texture_keeps_its_blocks_and_gains_encoded_mips() {
     assert_eq!(&data[..16], &[9; 16]);
     // The encoded levels are the decoded red, not the file's bytes.
     assert_ne!(&data[16..24], &[9; 8]);
+}
+
+#[test]
+fn rgba_mips_append_to_the_original_pixels_when_they_fit() {
+    for (width, height) in [(1, 1), (1, 9), (7, 5)] {
+        let mut pixels = Vec::with_capacity(256);
+        pixels.extend((0..=255_u8).take((width * height * 4) as usize));
+        let original = pixels.as_ptr();
+        let mut expected = pixels.clone();
+        let mut level = RgbaImage::from_raw(width, height, pixels.clone()).unwrap();
+        for shift in 1..=width.max(height).ilog2() {
+            level = image::imageops::resize(
+                &level,
+                (width >> shift).max(1),
+                (height >> shift).max(1),
+                FilterType::Triangle,
+            );
+            expected.extend_from_slice(level.as_raw());
+        }
+        let image = create_image(width, height, pixels);
+        assert_eq!(
+            image.texture_descriptor.mip_level_count,
+            width.max(height).ilog2() + 1
+        );
+        let data = image.data.unwrap();
+        assert_eq!(data, expected);
+        assert_eq!(data.as_ptr(), original);
+    }
+}
+
+#[test]
+fn compressed_mips_append_only_encoded_levels_to_the_original_blocks() {
+    for (format, encoder) in [
+        (BlockFormat::Bc1, texpresso::Format::Bc1),
+        (BlockFormat::Bc2, texpresso::Format::Bc2),
+        (BlockFormat::Bc3, texpresso::Format::Bc3),
+    ] {
+        let mut blocks = Vec::with_capacity(128);
+        blocks.resize(encoder.compressed_size(12, 4), 17);
+        let original = blocks.as_ptr();
+        let mut expected = blocks.clone();
+        let texture = eq_client_assets::ZoneTexture {
+            name: "synthetic.dds".into(),
+            width: 12,
+            height: 4,
+            rgba8: (0..192_u8).collect(),
+            color_key: None,
+            compressed: Some(eq_client_assets::CompressedTexture { format, blocks }),
+        };
+        let mut level = RgbaImage::from_raw(12, 4, texture.rgba8.clone()).unwrap();
+        let params = texpresso::Params {
+            algorithm: texpresso::Algorithm::RangeFit,
+            ..texpresso::Params::default()
+        };
+        for (width, height) in [(6, 2), (3, 1), (1, 1)] {
+            level = image::imageops::resize(&level, width, height, FilterType::Triangle);
+            let (w, h) = (width as usize, height as usize);
+            let mut bytes = vec![0; encoder.compressed_size(w, h)];
+            encoder.compress(level.as_raw(), w, h, params, &mut bytes);
+            expected.extend(bytes);
+        }
+        let image = create_compressed_image(
+            texture.width,
+            texture.height,
+            texture.rgba8,
+            texture.compressed.unwrap(),
+        );
+        assert_eq!(image.texture_descriptor.mip_level_count, 4);
+        let data = image.data.unwrap();
+        assert_eq!(data, expected);
+        assert_eq!(data.as_ptr(), original);
+    }
 }
 
 #[test]
