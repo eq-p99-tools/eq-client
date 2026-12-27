@@ -859,6 +859,26 @@ fn target_app() -> (
     (app, rx, label, bar)
 }
 
+#[test]
+fn target_labels_skip_unrelated_text() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let (mut app, _, name, _) = target_app();
+    let world = app.world_mut();
+    let details = world.spawn((TargetDetails, Text::new("old"))).id();
+    for _ in 0..2_000 {
+        world.spawn(Text::new("chat"));
+    }
+    app.update();
+    assert_eq!(app.world().get::<Text>(name).unwrap().0, "No target");
+    assert!(app.world().get::<Text>(details).unwrap().is_empty());
+    let visited = app
+        .world_mut()
+        .run_system_once(|labels: Labels| labels.iter().count())
+        .unwrap();
+    assert_eq!(visited, 2);
+}
+
 fn scene_camera(app: &mut App) {
     let mut camera = Camera::default();
     camera.computed.clip_from_view =
