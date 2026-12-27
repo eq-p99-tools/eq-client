@@ -253,6 +253,9 @@ fn swim(
             intent,
         );
         if taken.is_ok() {
+            if controls.water.floor_swim.stepped(now) {
+                writes.applied.stroke(intent);
+            }
             controls.physics.observe(Choice::taken(Physics::Swim), now);
         }
         return taken.err();
@@ -460,6 +463,9 @@ fn ground(
         if let Err(why) = taken {
             return Some(why);
         }
+        writes
+            .applied
+            .ground(controls, now, intent, settled.scripted(&reads.keys));
         if settled.moves_ducked {
             stand_again(reads, controls, *outbox, now, client, (world, from));
         }

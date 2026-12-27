@@ -166,6 +166,21 @@ Its caller must stop on missing guidance and clear the route on manual
 takeover or a new connection. The ordinary movement controller still owns
 turns, speed, collision and submissions.
 
+An input host can give its scripted movement keys
+[analog strengths](crates/eq-client-movement/src/steering.rs) with
+`Controls::set_steering` for one `step`. Each axis ranges from −1 to 1.
+Positive means forward or right. The movement controller scales each
+granted ground speed independently, including both parts of a diagonal.
+Swimming keeps its discrete strokes. Human keys keep their usual rates.
+
+`StepOutput::applied` reports the resolved controls for that frame, including
+idle time. An input can push against a wall without changing position.
+Recorders weight the axes by frame duration and wrap each ending EQ heading
+minus its starting heading into [−256, 256) before summing. EQ headings
+increase to the left. The recorder reverses the sign for rightward turns.
+These measurements describe local input. The session still answers each
+movement request separately.
+
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position
 updates or gravity. Zone/session changes reset the view. `keys::bindings` owns

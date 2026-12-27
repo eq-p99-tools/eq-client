@@ -122,6 +122,12 @@ impl Control {
     pub fn active(&self) -> bool {
         self.current.is_some()
     }
+    /// Only a completed stroke counts, excluding reset and stalled frames.
+    pub(crate) fn stepped(&self, now: Instant) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|frame| frame.at == now && frame.seconds > 0.0)
+    }
     /// The heading of the latest observed frame.
     pub fn heading(&self) -> Option<f32> {
         self.current.as_ref().map(|f| f.position.heading)
