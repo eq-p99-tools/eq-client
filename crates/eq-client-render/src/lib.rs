@@ -491,8 +491,12 @@ fn assemble(
             #[cfg(windows)]
             let early = first_paint::attach(&mut app, &mut window);
             #[cfg(not(windows))]
-            let early: Option<login::LoginLook> = None;
-            app.insert_resource(early.unwrap_or_else(|| login::LoginLook::preparing(|_| {})));
+            let early = None::<login::LoginLook>;
+            let look = match early {
+                Some(look) => look,
+                None => login::LoginLook::preparing(|_| {}),
+            };
+            app.insert_resource(look);
         }
     }
     app.insert_resource(front);
