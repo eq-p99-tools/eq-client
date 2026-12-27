@@ -42,7 +42,7 @@ class FoldChangelog(unittest.TestCase):
             [sys.executable, str(self.script), *args], cwd=self.root, capture_output=True
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
-        return result.stdout
+        return result.stdout if success else result.stderr
 
     def test_archives_once_and_preserves_existing_entries(self):
         self.archive.mkdir()
@@ -87,25 +87,37 @@ class FoldChangelog(unittest.TestCase):
             self.assertFalse(self.archive.exists())
             extra.unlink()
 
-    def test_collision_or_uncommitted_changes_stop_before_writing(self):
-        original = self.log.read_bytes()
+    def assert_refused(self, message):
+        def snapshot():
+            files = {p.relative_to(self.root): p.read_bytes()
+                     for p in self.pending.rglob("*") if p.is_file()}
+            return self.git("ls-files", "--stage"), self.log.read_bytes(), files
+
+        before = snapshot()
+        self.assertIn(message, self.fold(success=False))
+        self.assertEqual(snapshot(), before)
+
+    def test_archive_collision_stops_before_writing(self):
         self.archive.mkdir()
-        prior = self.archive / self.note.name
-        prior.write_bytes(b"Keep me")
-        self.fold(success=False)
-        self.assertEqual(prior.read_bytes(), b"Keep me")
-        prior.unlink()
+        (self.archive / self.note.name).write_bytes(b"Keep me")
+        self.assert_refused(b"Duplicate Reno ID")
+
+    def test_untracked_note_stops_before_writing(self):
         extra = self.pending / "other-7337535752372743.yaml"
-        extra.write_bytes(b"- Another entry.\n")
-        self.fold(success=False)
-        extra.unlink()
-        self.note.write_bytes(b"- Uncommitted edit.\n")
-        self.fold(success=False)
-        self.git("add", ".")
-        self.fold(success=False)
-        self.assertEqual(self.note.read_bytes(), b"- Uncommitted edit.\n")
-        self.assertEqual(self.log.read_bytes(), original)
-        self.assertFalse(prior.exists())
+        extra.write_bytes(b"fixes: [Another entry.]\n")
+        self.assert_refused(b"Commit these fragments before folding")
+
+    def test_staged_and_unstaged_changes_stop_before_writing(self):
+        for path in (self.note, self.log):
+            with self.subTest(file=path.name):
+                original = path.read_bytes()
+                path.write_bytes(b"fixes: [Edited entry.]\n" if path == self.note
+                                 else original + b"- Local addition.\n")
+                self.assert_refused(b"Commit changelog changes before folding")
+                self.git("add", "--", path.relative_to(self.root))
+                self.assert_refused(b"Commit changelog changes before folding")
+                path.write_bytes(original)
+                self.git("add", "--", path.relative_to(self.root))
 
 
 if __name__ == "__main__":
