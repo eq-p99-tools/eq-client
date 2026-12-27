@@ -889,6 +889,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         // Local bookkeeping is diagnostic state, not a server message.
         Notice::EntryRefused { .. } => Vec::new(),
         Notice::Channel(line) => chat(channel_line(line)),
+        Notice::ItemList(reason) => chat(Said::own(reason.clone())),
         Notice::ChannelRefused { reason } => chat(Said::own(format!("{reason}."))),
         Notice::ConsentExpired(kind) => {
             use eq_client_core::confirmations::ConsentKind;

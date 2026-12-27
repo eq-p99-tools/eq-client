@@ -421,9 +421,82 @@ fn presence_answers_never_go_to_channels_even_if_the_zone_did_not_offer_lists() 
         app.update();
         assert!(received.try_recv().is_err(), "{line}");
     }
+    typed_in(&mut app, "/chat list").unwrap();
+    app.update();
+    assert!(matches!(received.try_recv().unwrap(),
+        ClientCommand::Chat(Stamped { command: ChatCommand::Channel { text }, .. }) if text == "/list"));
     let (mut app, received) = listing_app(Server::EqEmu, vec![Capability::ChatChannels]);
     typed_in(&mut app, "/list general").unwrap();
     app.update();
     assert!(matches!(received.try_recv().unwrap(),
         ClientCommand::Chat(Stamped { command: ChatCommand::Channel { text }, .. }) if text == "/list general"));
+}
+
+#[test]
+fn item_list_status_and_presence_input_use_the_zone_and_leave_ok_to_the_player() {
+    use crate::chat::commands::testing::{button_in, typed_in};
+    use eq_client_core::server_rules::Server;
+    use eq_network_game::{
+        item_list::{ItemListCommand, ItemListEvent},
+        stamp::Admitted,
+    };
+    let (mut app, received) = listing_app(
+        Server::Project1999,
+        vec![Capability::ChatChannels, Capability::ItemLists],
+    );
+    let next = || match received.try_recv().unwrap() {
+        ClientCommand::ItemList(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command,
+        }) => command,
+        other => panic!("{other:?}"),
+    };
+    typed_in(&mut app, "/LiSt").unwrap();
+    assert_eq!(next(), ItemListCommand::Status);
+    button_in(&mut app, "/LISTmore");
+    assert_eq!(next(), ItemListCommand::Status);
+    typed_in(&mut app, "/list afk 1234").unwrap();
+    app.update();
+    assert!(received.try_recv().is_err());
+    let check = WorldEvent::ItemList(Admitted {
+        session_id: 5,
+        event: ItemListEvent::Check {
+            prompt_id: 41,
+            number: Some(5678),
+        },
+    });
+    testing::news(&mut app.world_mut().resource_mut::<OnlineState>(), [check]);
+    let prompt = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .item_list_prompt()
+        .unwrap();
+    for text in [
+        "/list extra",
+        "/list afk",
+        "/list afk malformed",
+        "/List afk 4294967296",
+    ] {
+        typed_in(&mut app, text).unwrap();
+    }
+    app.update();
+    assert!(received.try_recv().is_err());
+    typed_in(&mut app, "/list AFK 5678").unwrap();
+    app.update();
+    assert_eq!(
+        next(),
+        ItemListCommand::Answer {
+            prompt_id: 41,
+            number: 5678
+        }
+    );
+    assert_eq!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .item_list_prompt(),
+        Some(prompt)
+    );
+    assert!(received.try_recv().is_err());
 }

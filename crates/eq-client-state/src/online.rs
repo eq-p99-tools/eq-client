@@ -221,6 +221,19 @@ impl<Scene: Send + Sync + 'static> OnlineState<Scene> {
         &self.world
     }
 
+    /// Submit the player's click on the current item-list dialog.
+    ///
+    /// # Errors
+    /// Gives the reason a stale or unavailable dialog could not be answered.
+    pub fn answer_item_list(
+        &mut self,
+        prompt: eq_client_core::world::ItemListPrompt,
+        accepted: bool,
+        outbox: &crate::outbox::Outbox,
+    ) -> Result<(), String> {
+        self.world.answer_item_list(prompt, accepted, outbox)
+    }
+
     /// The form and normal script input share this admission-stamped sender.
     ///
     /// # Errors

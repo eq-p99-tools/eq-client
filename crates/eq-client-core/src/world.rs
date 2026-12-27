@@ -33,6 +33,7 @@ mod group;
 mod guild;
 mod inventory_moves;
 mod item_choice;
+mod item_list;
 mod items;
 mod landings;
 mod link;
@@ -74,6 +75,7 @@ pub use changes::{Changes, Ignored, Moved, Reply, Reset};
 pub use group::{Group, GroupNotice};
 pub use guild::GuildInvitation;
 pub use item_choice::ItemChoice;
+pub use item_list::{ItemListKind, ItemListPrompt};
 pub use items::ItemCache;
 pub use landings::Landing;
 pub use link::Link;
@@ -348,6 +350,7 @@ pub struct ClientWorld {
     consents: consents::Consents,
     /// The server's dialog that is open, and the last one's serial.
     popup: popup::Popup,
+    item_lists: item_list::ItemLists,
     player_inspection: Option<crate::inspection::PlayerInspection>,
     /// The chat server's channels the character is on, and its link.
     channels: channels::Channels,
@@ -1198,6 +1201,7 @@ impl ClientWorld {
                 }
             }
             WorldEvent::ListingAnswer(answer) => self.listing_answer(answer, news),
+            WorldEvent::ItemList(answer) => self.item_list_event(answer, news),
             // The Options page shows the character's filters; the session
             // keeping them, or refusing a set this client fitted to the
             // generation first, is not news for the player.
@@ -1928,6 +1932,7 @@ impl ClientWorld {
         }
         self.consents.withdraw();
         self.popup.withdraw();
+        self.item_lists = item_list::ItemLists::default();
         self.player_inspection = None;
         self.reset_guild(reason);
         if reason != Reset::Died {

@@ -10067,3 +10067,89 @@ fn target_of_target_follows_only_the_current_projection_and_incarnation() {
     game(&mut world, target_changed(1, 0, 6, None, true));
     assert_eq!(world.target_of_target_health(), None);
 }
+
+#[test]
+fn list_notices_only_finish_the_matching_prompt_of_the_current_admission() {
+    use eq_network_game::item_list::ItemListEvent::{
+        Check, Population, Refused, Removed, Resolved,
+    };
+    let mut world = ClientWorld::default();
+    let mut entry = entered(1);
+    let WorldEvent::Entered {
+        ref mut server,
+        ref mut capabilities,
+        ..
+    } = entry
+    else {
+        unreachable!()
+    };
+    *server = crate::server_rules::Server::Project1999;
+    capabilities.push(crate::Capability::ItemLists);
+    game(&mut world, entry);
+    connection(&mut world, true, false);
+    let update = |session_id, event| WorldEvent::ItemList(Admitted { session_id, event });
+    game(
+        &mut world,
+        update(
+            1,
+            Population {
+                prompt_id: 21,
+                players: 0,
+            },
+        ),
+    );
+    let join = world.item_list_prompt().unwrap();
+    game(
+        &mut world,
+        update(
+            1,
+            Check {
+                prompt_id: 22,
+                number: None,
+            },
+        ),
+    );
+    game(
+        &mut world,
+        update(
+            1,
+            Check {
+                prompt_id: 23,
+                number: Some(1234),
+            },
+        ),
+    );
+    game(&mut world, update(1, Resolved { prompt_id: 22 }));
+    game(&mut world, update(2, Resolved { prompt_id: 23 }));
+    assert_eq!(world.item_list_prompt().unwrap().prompt_id, 23);
+    let refused = game(
+        &mut world,
+        update(
+            1,
+            Refused {
+                prompt_id: Some(23),
+                reason: "Try again.".into(),
+            },
+        ),
+    );
+    assert!(matches!(refused.notices.as_slice(),[Notice::ItemList(text)] if text=="Try again."));
+    assert_eq!(world.item_list_prompt().unwrap().prompt_id, 23);
+    let missed = game(&mut world, update(1, Removed { prompt_id: 23 }));
+    assert!(
+        matches!(missed.notices.as_slice(),[Notice::ItemList(text)] if text.contains("removed"))
+    );
+    assert_eq!(world.item_list_prompt(), Some(join));
+    game(&mut world, entered(2));
+    assert!(world.item_list_prompt().is_none());
+    game(
+        &mut world,
+        update(
+            1,
+            Population {
+                prompt_id: 99,
+                players: 2,
+            },
+        ),
+    );
+    assert!(world.item_list_prompt().is_none());
+}
