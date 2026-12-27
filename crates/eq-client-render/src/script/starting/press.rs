@@ -20,6 +20,21 @@ pub(super) fn started(frame: Frame<'_, '_, '_>, step: &Step) -> bool {
         ..
     } = frame;
     match step {
+        Step::PressTarget { previous } => {
+            if !online.world().in_world() {
+                script.stop(
+                    &mut *keys,
+                    &mut *mouse,
+                    "that targeting shortcut needs a character in the world",
+                );
+                return false;
+            }
+            script.shortcut = Some(if *previous {
+                Act::TargetPrevious
+            } else {
+                Act::TargetNext
+            });
+        }
         Step::PressWindow(name) => {
             let window = crate::windows::WindowId::named(name)
                 .filter(|window| window.describe().toggle != crate::windows::Toggle::Never);

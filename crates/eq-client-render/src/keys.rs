@@ -1459,7 +1459,11 @@ impl Keys<'_> {
             return false;
         }
         if self.has_keyboard() {
-            return self.map.just_pressed(&self.input, act, &self.presses);
+            return self
+                .script
+                .as_ref()
+                .is_some_and(|script| script.pressed(act))
+                || self.map.just_pressed(&self.input, act, &self.presses);
         }
         self.typing.only_chat_line()
             && !held_back_while_typing(act)

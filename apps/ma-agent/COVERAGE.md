@@ -128,7 +128,7 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 | `Select`, `Approach` | graphical only | Only a listed slot and a bounded approach to the selected actor. |
 | `WaitZone`, `CrossZone`, `Travel`, `WaitRelocation`, `WaitDead` | missing | Need transition and recovery observations. |
 | `AbortIf`, `RunbookMark`, `WaitText`, `ForgetText`, `Wait`, `Trace`, `Report` | unavailable | Harness controls only. |
-| `Slash`, `Social`, `Gm`, `Press`, `Hold`, `KeyDown`, `KeyUp`, `RightClick`, `ClickWith`, `HoldClick` | unavailable | No arbitrary commands, macros or input. Typed actions can still produce one guarded slash step. |
+| `Slash`, `Social`, `Gm`, `Press`, `PressTarget`, `Hold`, `KeyDown`, `KeyUp`, `RightClick`, `ClickWith`, `HoldClick` | unavailable | No arbitrary commands, macros or input. Typed actions can still produce one guarded slash step. |
 | `FaceHeading`, `Move`, `Chat` | shared | Limited to the directions, heading and local speech in the tool table. |
 | `Face`, `WithDrops`, `KeepAway`, `Chase`, `ApproachObject`, `Walk`, `WalkPlace`, `WalkObject` | missing | No unrestricted pursuit, movement policy or route navigation. |
 | `AlternateAdvancement`, `Task`, `Give`, `Interact`, `InspectPlayer`, `RaidText`, `InspectNote`, `InspectLink`, `ComposeLink`, `ComposeOwnedLink` | missing | Need scope, permissions and state after each change. |

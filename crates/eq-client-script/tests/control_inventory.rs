@@ -142,6 +142,7 @@ fn script_steps_are_classified() {
         Social,
         Gm,
         Press,
+        PressTarget,
         Hold,
         KeyDown,
         KeyUp,
