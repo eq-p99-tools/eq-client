@@ -1,0 +1,2 @@
+fixes:
+  - "Updating the target window and hotbar takes less work when the chat history is long."

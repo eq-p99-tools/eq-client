@@ -418,6 +418,7 @@ type Labels<'w, 's> = Query<
         Option<&'static Hint>,
         Option<&'static page::Number>,
     ),
+    Or<(With<Caption>, With<Words>, With<Hint>, With<page::Number>)>,
 >;
 
 /// Presents current bindings, spell identity and cooldowns independently of keyboard focus.

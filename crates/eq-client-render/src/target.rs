@@ -1288,6 +1288,7 @@ type Labels<'w, 's> = Query<
         Option<&'static TargetName>,
         Option<&'static TargetDetails>,
     ),
+    Or<(With<TargetName>, With<TargetDetails>)>,
 >;
 
 /// Shows server-supplied target identity and HP; unknown HP is never shown as full.
