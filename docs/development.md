@@ -190,6 +190,15 @@ pwsh -NoProfile -File contrib/check.ps1
 
 The automatic [Lint workflow](../.github/workflows/lint.yml) checks formatting
 and builds the API documentation on Windows for PRs and pushes to main.
+The Docs job also checks the [gameplay inventory](../apps/ma-agent/COVERAGE.md)
+against command families, input registries and agent discovery. To run just
+these checks locally, use the following commands.
+
+```powershell
+cargo +1.99.0 test --locked -p eq-client-script --test control_inventory
+cargo +1.99.0 test --locked -p ma-agent --bin ma-agent mcp::tests::coverage
+```
+
 For hosted Clippy and workspace tests, the manual [CI workflow](../.github/workflows/ci.yml)
 runs on one selected platform. Its defaults are Windows and Rust 1.99.0.
 Select Linux explicitly for a Linux run.
