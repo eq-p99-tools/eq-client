@@ -171,7 +171,8 @@ impl Run {
     }
 
     /// Runs logic until the next action, the turn's budget or the end,
-    /// reading client fields through `sight`.
+    /// reading client fields through `sight`. The first tick initializes flow
+    /// status if the caller has not already supplied it.
     ///
     /// # Errors
     /// The run error to stop with, such as a limit passed or a value of the
@@ -182,7 +183,9 @@ impl Run {
         progress: &mut RunStatus,
         now: Duration,
     ) -> Result<Tick, String> {
-        self.execute(sight, progress, now)
+        let result = self.step(sight, progress, now);
+        self.show(progress.flow.get_or_insert_default());
+        result.map_err(|message| self.located(message))
     }
 
     /// A run error inside a function names the function and its call.
@@ -223,21 +226,6 @@ impl Run {
         })
     }
 
-    fn execute(
-        &mut self,
-        read: &impl Observe,
-        progress: &mut RunStatus,
-        now: Duration,
-    ) -> Result<Tick, String> {
-        let result = self.step(read, progress, now);
-        let flow = progress
-            .flow
-            .as_mut()
-            .expect("structured run has flow status");
-        self.show(flow);
-        result.map_err(|message| self.located(message))
-    }
-
     #[allow(clippy::too_many_lines, reason = "one arm per op")]
     fn step(
         &mut self,
@@ -252,10 +240,7 @@ impl Run {
             return Ok(Tick::Logic);
         };
         progress.line = Some(located.line);
-        let flow = progress
-            .flow
-            .as_mut()
-            .expect("structured run has flow status");
+        let flow = progress.flow.get_or_insert_default();
         // A return is the end of a call, not a statement of its own.
         if !matches!(located.op, Op::Return { .. }) {
             if self.counted && flow.statements >= MAX_EXECUTED {
@@ -511,11 +496,7 @@ impl Run {
     }
 
     fn show_loops(&self, progress: &mut RunStatus) {
-        progress
-            .flow
-            .as_mut()
-            .expect("structured run has flow status")
-            .loops = self
+        progress.flow.get_or_insert_default().loops = self
             .loops
             .iter()
             .map(|entry| (self.code.ops[entry.header].line, entry.number, entry.limit))
