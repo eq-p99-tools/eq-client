@@ -1,0 +1,17 @@
+{
+  "locomotion": {
+    "StickTarget": {
+      "spawn_id": 91,
+      "revision": 12,
+      "desired_range": 4.0,
+      "behind": false
+    }
+  },
+  "combat": {
+    "target": null,
+    "auto_attack": true,
+    "ability": "Bash",
+    "posture": null
+  },
+  "social": []
+}

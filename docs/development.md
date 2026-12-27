@@ -68,6 +68,7 @@ only the application receives the stamp, with no new library dependency.
 | `eq-client-axes` | None of ours |
 | `eq-client-crash` | None of ours |
 | `eq-client-core` | `eq-client-axes`, `eq-network-game` |
+| `eq-client-agent` | `eq-network-game` for the canonical abilities |
 | `eq-client-assets` | `eq-client-axes`, `libeq` |
 | `eq-client-movement` | `eq-client-core`, `eq-client-assets`, and of Bevy only `bevy_ecs` for three derives, behind the `bevy` feature that `eq-client-world` and `eq-client-render` turn on |
 | `eq-client-script` | `eq-client-core`, and of Bevy only `bevy_ecs`, `bevy_input` and `bevy_math` |
@@ -78,7 +79,7 @@ only the application receives the stamp, with no new library dependency.
 | `apps/eq-visual-check` | None of ours: it launches the built client |
 | [`apps/ma-agent`](../apps/ma-agent/README.md) | `eq-client-script` for the local file protocol and request validation |
 
-A crate never depends on one below it in this table, and the five crates without an engine (`eq-client-axes`, `eq-client-crash`, `eq-client-core`, `eq-client-assets`, `eq-client-movement`) stay that way. `eq-client-state` names no window, skin or scene part, and `eq-client-world` no window, skin or HUD; the renderer re-exports their modules under their old names (`crate::generations`, `crate::zone_navmesh`), so code moved there keeps its paths. `eq-client-script` must
+A crate never depends on one below it in this table, and the six crates without an engine (`eq-client-axes`, `eq-client-crash`, `eq-client-core`, `eq-client-agent`, `eq-client-assets`, `eq-client-movement`) stay that way. `eq-client-state` names no window, skin or scene part, and `eq-client-world` no window, skin or HUD; the renderer re-exports their modules under their old names (`crate::generations`, `crate::zone_navmesh`), so code moved there keeps its paths. `eq-client-script` must
 not gain a window, render or UI dependency: a script names windows by key
 (`WINDOW_KEYS`, held equal to the window registry by a renderer test) and
 reads the client through the `language::Observe` trait, which the renderer

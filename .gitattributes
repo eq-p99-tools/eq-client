@@ -1,2 +1,4 @@
 /crates/eq-client-assets/data/skills/*.csv -text
 contrib/macos/*.sh text eol=lf
+/crates/eq-client-agent/fixtures/v1/*.msgpack binary
+/crates/eq-client-agent/fixtures/v1/*.eqtraj binary

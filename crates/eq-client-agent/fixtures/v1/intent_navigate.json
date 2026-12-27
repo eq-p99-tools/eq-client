@@ -1,0 +1,28 @@
+{
+  "locomotion": {
+    "NavigateTo": {
+      "x": 4.0,
+      "y": 12.0,
+      "z": 0.0,
+      "stop_radius": 1.5
+    }
+  },
+  "combat": {
+    "target": {
+      "Consider": {
+        "spawn_id": 91,
+        "revision": 12
+      }
+    },
+    "auto_attack": null,
+    "ability": null,
+    "posture": null
+  },
+  "social": [
+    {
+      "GroupDecline": {
+        "invitation_id": 37
+      }
+    }
+  ]
+}
