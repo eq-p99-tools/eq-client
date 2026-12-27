@@ -1,5 +1,6 @@
 //! A walk in progress: its route, doors, stalls and arrival.
 use crate::script::*;
+use eq_client_movement::walking::{Steering, Walk, reached};
 
 /// How long a walk may wait for the zone's floors and mesh, on top of its own
 /// time.
@@ -269,7 +270,6 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             let speed = observed.3.speeds().units_per_second;
             route.bridges_rising(rising_bridges(world, &*online, speed, real.now()));
             let searching = route.is_searching();
-            route.movement_height(height, feet, goal);
             let call = std::time::Instant::now();
             // Off the ground, the fall brings the walker to its waypoint.
             let falling = observed
@@ -278,19 +278,19 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 .airborne
                 .as_ref()
                 .is_some_and(|airborne| airborne.peak().is_some());
-            // A fresh player position can reach the destination while an older path is still in flight.
-            let step = if in_exit
+            let walk = Walk {
+                feet,
+                goal,
+                height,
+                falling,
+                now,
+            };
+            let arrived = in_exit
                 || !falling
                     && exit.is_none()
-                    && place_range.is_some_and(|range| {
-                        walking::end(feet, goal, range, false, false) == Ok(true)
-                    }) {
-                RouteStep::Arrived
-            } else {
-                route.next_with(world, (feet, falling), goal, SEARCH_BUDGET, now)
-            };
+                    && place_range.is_some_and(|range| reached(feet, goal, range));
+            let step = walk.next(route, world, arrived);
             let call = call.elapsed();
-            let stroke = route.stroke(world, feet, goal);
             if let RouteStep::Toward(toward) = step {
                 let traced = script.following.and_then(|following| following.traced);
                 let mut following = Following {
@@ -555,59 +555,37 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     let snaps = observed.8.as_deref().is_some_and(|options| {
                         eq_client_movement::snaps_to_route(&options.options.qol, online.world())
                     });
-                    let end = (!falling && stroke.is_none())
-                        .then(|| {
-                            let reach = snaps.then(|| controls.next_stride(real.now()));
-                            route.stride_end(world, feet, next, reach)
-                        })
-                        .flatten();
-                    let over = route.leaps().filter(|_| !falling);
-                    script.stride = eq_client_movement::RouteStride { end, snaps, over };
-                    // Snapped, the stride heads for its own end, past the corner.
-                    let to = end.filter(|_| snaps).unwrap_or(next) - feet;
-                    let heading = eq_client_core::world_heading(to.x.atan2(to.z));
-                    script.guidance = Some(heading);
-                    script.stroke = stroke;
-                    // A running jump, once it is sure to end over there.
-                    let leaps = over.map(|over| {
-                        controls.leaps_to(
-                            client,
-                            online.world(),
-                            body,
-                            world,
-                            (feet, over, script.allow_drops),
-                            real.now(),
-                        )
-                    });
+                    let steering = Steering {
+                        client,
+                        world: online.world(),
+                        controls,
+                        body,
+                        snaps,
+                        allow_drops: script.allow_drops,
+                    };
+                    let guide = walk.steer(
+                        route,
+                        world,
+                        next,
+                        steering,
+                        || {
+                            crate::scene_collision::player_view(
+                                world,
+                                bare_terrain.as_deref(),
+                                observed.8.as_deref(),
+                                &*online,
+                            )
+                        },
+                        || real.now(),
+                    );
+                    script.stride = guide.stride;
+                    script.guidance = Some(guide.heading);
+                    script.stroke = guide.stroke;
                     script.acts.retain(|act| *act != Act::Jump);
-                    if leaps == Some(true) {
+                    if guide.jump {
                         script.acts.push(Act::Jump);
                     }
-                    let advance = falling
-                        || leaps == Some(true)
-                        || leaps.is_none() && snaps && end.is_some()
-                        || leaps.is_none()
-                            && online.world().player().is_some_and(|player| {
-                                // The way the next sample goes: the way there, or
-                                // as far as the turn has come.
-                                let turned = controls.guided_heading().filter(|_| stroke.is_none());
-                                let facing = if snaps {
-                                    heading
-                                } else {
-                                    turned.unwrap_or(player.position.heading)
-                                };
-                                route.can_advance_facing(
-                                    &crate::scene_collision::player_view(
-                                        world,
-                                        bare_terrain.as_deref(),
-                                        observed.8.as_deref(),
-                                        &*online,
-                                    ),
-                                    feet,
-                                    next,
-                                    eq_client_core::render_heading(facing),
-                                )
-                            });
+                    let advance = guide.advance;
                     if advance && !script.acts.contains(&Act::Forward) {
                         script.acts.push(Act::Forward);
                     } else if !advance {

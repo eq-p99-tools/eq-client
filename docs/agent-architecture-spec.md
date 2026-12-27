@@ -64,10 +64,9 @@ Remove only the obsolete agent-control scaffolding (leaving `--script-control`, 
 - **Obsolete CI checks in [`.github/workflows/lint.yml`](../.github/workflows/lint.yml):** Remove the `control_inventory` and `mcp::tests::coverage` test steps in the same cleanup PR.
 - **Single-admission/file-bridge guards in `apps/ma-headless`:** The 4 Hz `status.json`/`request.json` file exchange, the blanket movement ban on zones with water/doors, refusing `attack_on` during movement, and terminating on zone transfer.
 
-### Open PRs on Hold (Technical Assessment)
-The maintainer decides when any of these four PRs is closed or merged; technically:
-- **`eq-client` `#1713` and `#1717`:** Have no place in the new design—both are heavily coupled to the retired MCP/`COVERAGE.md`/file-bridge layer (`#1713` also covers Phase 2+ spellcasting). Their Phase 1 goals (`StickTarget` and `/assist`) are built cleanly via the shared movement extraction and `eq-client-agent`.
-- **`eq-network` `#708` and `#709`:** Stand on their own as pure `eq-network` safety improvements (meal/merchant item rechecks and trade review) with zero coupling to `ma-agent`. Not required for Phase 1 melee.
+### Earlier work
+
+Client #1713 and #1717 closed without merging. The shared runtime will provide pursuit and assist. The SDK merged #708 and #709 for observed item and exchange checks.
 
 ---
 
@@ -76,7 +75,7 @@ The maintainer decides when any of these four PRs is closed or merged; technical
 ### A. Prerequisite 1: Small `eq-network` PR
 Before `crates/eq-client-agent` compiles, land one small `eq-network` PR and repin `eq-client` to it:
 1. Derive `Deserialize` on `eq_network_game::abilities::Ability` and `eq_network_game::combat::ConColor` (both currently derive `Serialize` only).
-2. Add `pub fn melee_reach(own: Body, target: Body) -> f32` in `eq_network_game::abilities` returning the ground reach distance in EQ units (`EQEmu`'s `Mob::CombatRange`), and have `in_melee_range(own, target)` call `melee_reach` so the rule stays in one place.
+2. Expose `abilities::melee_reach(own, target)` in EQ units. Share the squared ground reach calculation with `in_melee_range` so rounding the distance to a float cannot move the gameplay boundary.
 
 ### B. Prerequisite 2: Extract Route Walking & Target Pursuit Across Multiple PRs
 While `CollisionWorld` and `navmesh::SizedMeshes` are already engine-free in `eq-client-core::movement`, **the high-level route walker and target-chasing/approach code still lives inside `eq-client-render`** (~2,194 lines across four files), alongside **648 lines** of separate headless motion code:
@@ -104,6 +103,8 @@ Plan this ~2,842-line refactor across **several focused PRs** rather than one mo
   - **Required unit test:** Write a populated `TrajectoryFrame` containing player names, inviter name, incoming `AgentEvent::Chat`, and outgoing `SocialAction::Chat` to a `.eqtraj` buffer with default settings, and assert that **none** of those strings appear anywhere in the serialized bytes.
 
 ### D. Phase 1 Rule-Based Goal Source (`GoalSource` in `crates/eq-client-agent`)
+The [shared goal rules](../crates/eq-client-agent/src/goal.rs) take an already resolved directive and evidence for one admission. Project each NPC's latest victim before updating the goal, including attackers outside the nearest-actor limit. Use the active directive to check candidates and assess targets before removing names for a recording. The library makes no requests and adds no controls to either host on its own.
+
 Because the Tier 2 LLM planner is deferred to Phase 2+, **Phase 1 needs a lightweight, deterministic rule-based `GoalSource` in Rust** shared by both graphical `eq-client` and `ma-headless`:
 - **CLI initialization (both hosts):** Accepts an initial goal on launch, e.g.:
   - `--goal hold-camp:x,y,z,radius,role` (with optional `--camp-allow-neutral`, `--camp-max-con white`, `--camp-allow-name ...`, `--camp-exclude-name ...`)
@@ -205,10 +206,10 @@ Every tick, Rust validates and dispatches `AgentIntent` (`locomotion`, structure
 ### B. Canonical `attackable`, `goal_authorized`, and Latest-Victim Aggro Rules (One Rule in One Place)
 - **What the client actually knows for `attackable`:** The EQ server does **not** send a "guard" or "quest NPC" flag. Rust computes `ActorObs::attackable` strictly from known `ClientWorld` facts:
   - **Always `false`:** `ActorKind::{Player, NpcCorpse, PlayerCorpse}`, player pets (`world.pet_of` any player), merchants (identifiable by NPC class), and NPCs whose consider result is friendly (`Amiable`, `Warmly`, `Kindly`, `Ally`).
-  - **`true`:** Living non-merchant, non-pet NPCs that are **actively hitting self or a group member**, OR considered hostile (`Scowling`, `Threatening`, `Apprehensive`), OR considered neutral (`Indifferent`, `Dubious`) **when permitted by the active `GoalDirective::HoldCamp`'s `CampFilter` (`allow_neutral` and name filters)**.
-  - **Explicit caveat:** A city guard or quest NPC with an `Indifferent` consider result is excluded **only through `CampFilter`** (`allow_neutral = false`, `excluded_names`, or an explicit `allowed_names` allowlist), never through an assumed server flag.
-- **Canonical `ActorObs::goal_authorized` (computed once in Rust):**
-  - `HoldCamp { x, y, z, radius, filter, .. }`: `attackable && (within_camp_radius || is_hitting_self_or_group) && filter.matches(actor)` (checking `allow_neutral`, `max_con_color`, `allowed_names`, `excluded_names`).
+  - For other living NPCs, allow active attackers and hostile considerations. An indifferent or dubious NPC also qualifies when explicitly pinned by `EngageTarget`, confirmed as the assisted member's target, or permitted by the camp filter. Match actor revisions as well as IDs.
+  - Automatically consider prospective camp targets, the explicit engagement target and the confirmed assist target when their status is unknown. Keep the exclusions above even for deliberate targets. The server provides no general guard or quest-giver flag.
+- **Canonical `ActorObs::goal_authorized` (computed once in Rust)**
+  - `HoldCamp` uses `attackable && (is_hitting_self_or_group || (within_camp_radius && filter.matches(actor)))`. An add attacking the party bypasses pull restrictions. Difficulty increases from gray through green, light blue, blue, white, yellow and red. Use `ConColor::at_most`. Missing or unknown values on either side of a configured comparison never pass.
   - `EngageTarget { spawn_id, revision, .. }`: `attackable && actor == (spawn_id, revision)`.
   - `AssistMember { .. }`: `attackable && (is_assisted_members_current_target || is_hitting_self_or_group)`.
   - `Idle` / `Rest` / `FollowMember` / `MoveTo`: `attackable && is_hitting_self_or_group` (self-defense only).
@@ -234,7 +235,7 @@ Every discrete action is tracked with `(origin_tick_id, head)` across four expli
   - **Structs:** Named maps (`rmp_serde::to_vec_named`) with explicit snake_case keys.
   - **Enums:** `serde` default externally tagged maps for data variants (`{"Steer": {"forward": 1.0, ...}}`) and string names for unit variants (`"Idle"`, `"Kick"`, `"MainTank"`).
   - **Optionals:** Always serialized explicitly (`nil` for `None`).
-- **Shared golden fixtures (`crates/eq-client-agent/fixtures/v1/`):** Maintained by `#1718` (`.msgpack` + `.json` mirrors covering solo/group observations, concurrent `AgentIntent`, `TickBatch`/`ActionBatch`, and multi-frame `TrajectoryFrame` with `HumanTakeover` + privacy stripping). Rust tests compare structs; Python tests compare decoded values with float tolerance (`rel=1e-5`, since Python packs floats as 64-bit IEEE-754 unless told otherwise).
+- **Shared golden fixtures ([v1 examples](../crates/eq-client-agent/fixtures/v1/README.md)):** Maintained by `#1718` (single-map `.msgpack` files, a framed `.eqtraj` file and matching `.json` mirrors covering solo/group observations, concurrent `AgentIntent`, `TickBatch`/`ActionBatch`, and multi-frame `TrajectoryFrame` with `HumanTakeover` + privacy stripping). Rust tests compare structs; Python tests compare decoded values with float tolerance (`rel=1e-5`, since Python packs floats as 64-bit IEEE-754 unless told otherwise).
 
 ### B. Complete Supporting Enums & Types
 
@@ -425,7 +426,9 @@ pub enum GoalDirective {
 }
 ```
 
-### D. Observations & Events (`obs.rs`)
+### D. Observations & Events (obs.rs)
+
+Positions and velocities use server world axes. X increases west, Y north and Z up. Angles and clearance rays count clockwise from forward.
 
 ```rust
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -497,8 +500,8 @@ pub struct ActorObs {
     pub in_melee_range: bool,        // from eq_network_game::abilities::in_melee_range
     pub melee_reach: f32,            // from eq_network_game::abilities::melee_reach
     pub distance: f32,
-    pub rel_bearing: f32,            // radians [-pi, pi] relative to self heading (0 = straight ahead)
-    pub target_facing_rel: f32,      // radians [-pi, pi] (0 = actor faces us, pi = actor faces away)
+    pub rel_bearing: f32,           // radians [-pi, pi], positive right from self toward actor
+    pub target_facing_rel: f32,     // radians [-pi, pi], positive right from actor toward self
     pub posture: PostureKind,
     pub is_group_member: bool,
     /// True iff this actor's latest melee victim (within 5 s, cleared immediately on Taunt/victim switch) is self.
@@ -525,7 +528,7 @@ pub struct NavHintObs {
     pub navmesh_ready: bool,
     pub target_reachable: Option<bool>,
     pub target_los: Option<bool>,
-    pub clearance_rays: [f32; 8],    // 8 horizontal rays at 0°, 45°, ..., 315° relative to self heading, capped at 50
+    pub clearance_rays: [f32; 8],    // clockwise from forward in 45° steps, capped at 50
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -611,10 +614,12 @@ pub enum LocomotionIntent {
 }
 ```
 
-- **Exact `turn` unit & mouse steering:** `turn = 1.0` equals **`eq_client_movement::TURN_RATE` = `240.0` EQ heading units/sec** (`168.75°/sec`, or `24.0` heading units per 100 ms tick). When a human turns faster using right-drag mouse steering in graphical `eq-client`, the recorder computes `delta_heading / (TURN_RATE * dt)` over `[t, t+1)` and **clamps it to `[-1.0, 1.0]`**.
+- **Turn direction and mouse steering.** EQ headings increase to the left. Positive policy turns steer right. Wrap each substep's `end_heading - start_heading` into `[-256, 256)`, negate it and sum over the interval. Divide by `eq_client_movement::TURN_RATE * elapsed_seconds` and clamp to `[-1, 1]`. At 240 heading units per second, a turn from 10 to 500 over 100 ms records as `+22/24`. Both relative bearings are right-positive, measured from the observing actor's forward direction.
 - **Exact `applied_steer` definition:** **Time-weighted mean** of `(forward, strafe, turn)` actually executed by `eq-client-movement` across all sub-steps within `[t, t+1)` (2 sub-steps at 20 Hz in headless; all rendered frames during the 100 ms interval in graphical `eq-client`).
 
-### F. Batched IPC Envelope (`ipc.rs`)
+### F. Batched IPC Envelope (ipc.rs)
+
+Choose a fresh session ID for each new session, including after process restarts, so independent recordings cannot share an episode key.
 
 ```rust
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

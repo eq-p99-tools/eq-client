@@ -1,0 +1,28 @@
+{
+  "locomotion": {
+    "Steer": {
+      "forward": 0.5,
+      "strafe": -0.25,
+      "turn": 0.125
+    }
+  },
+  "combat": {
+    "target": {
+      "Select": {
+        "spawn_id": 91,
+        "revision": 12
+      }
+    },
+    "auto_attack": null,
+    "ability": null,
+    "posture": "Stand"
+  },
+  "social": [
+    {
+      "GroupInvite": {
+        "spawn_id": 8,
+        "revision": 3
+      }
+    }
+  ]
+}

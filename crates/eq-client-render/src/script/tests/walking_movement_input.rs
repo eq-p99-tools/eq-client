@@ -5,6 +5,7 @@ use bevy::input::{
     keyboard::{Key, KeyboardInput},
 };
 use bevy::window::PrimaryWindow;
+use eq_client_core::movement::Route;
 
 fn app() -> (App, Entity) {
     let mut app = pending_walk();

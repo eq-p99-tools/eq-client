@@ -45,6 +45,7 @@ pub mod surface;
 #[cfg(test)]
 mod tests;
 pub mod translation;
+pub mod walking;
 pub mod wet;
 pub mod zone;
 
@@ -3586,7 +3587,7 @@ pub fn carrier_walking_world(
 }
 
 /// Whether the player's walk is swept raised over the origin, so it climbs
-/// edges ([`walking`]): not while ducking or in posture 120 (0x78), nor in
+/// edges ([`walking()`]): not while ducking or in posture 120 (0x78), nor in
 /// deep liquid, where the program sweeps at the origin itself (L = 0 in
 /// 0x489a32 for +0xad of 5 or more: the origin's region is water or lava,
 /// every liquid kind; reads R33, R40 and R49-26; its dry hazard levels 3 and
@@ -3793,7 +3794,7 @@ fn fall_costing(client: InstalledClient, world: &ClientWorld, most: f32, damage:
 }
 
 /// How high an edge a route may lead the player's own stride up onto, on dry
-/// ground and upright: what their walk climbs ([`walking`]), less a little for
+/// ground and upright: what their walk climbs ([`walking()`]), less a little for
 /// a body wider than the estimate and for ground that isn't level before it.
 /// 0 for a program that doesn't lift the body over what it walks into, which
 /// climbs no more than a step.

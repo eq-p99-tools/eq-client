@@ -15,3 +15,6 @@ __pycache__/
 *.pak
 eqstr_*.txt
 spells_*.txt
+
+# Local agent recordings
+*.eqtraj

@@ -16,38 +16,11 @@ use eq_client_core::{
     doors::Door,
     movement::{CollisionWorld, Lift, Lifts, PadLink, navmesh::NavMesh},
 };
-use eq_client_movement::line_destination;
+use eq_client_movement::{line_destination, walking::Ways};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-
-/// The last pad and the last server placement that moved the player within
-/// the zone, by their counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::script) struct Moves {
-    pub(super) pad: Option<u64>,
-    pub(super) placed: Option<u64>,
-}
-
-impl Moves {
-    pub(super) fn of(online: &OnlineState) -> Self {
-        let world = online.world();
-        Self {
-            pad: world.last_local_pad().map(|pad| pad.revision),
-            placed: world
-                .last_same_zone_relocation()
-                .map(|(revision, _)| revision),
-        }
-    }
-}
-
-/// What carries a walker in the zone, for a route to take.
-#[derive(Clone, Default)]
-pub(super) struct Ways {
-    pub(super) pads: Arc<[PadLink]>,
-    pub(super) lifts: Arc<Lifts>,
-}
 
 /// The ways found for one walker in one zone visit, or the search for them.
 pub(in crate::script) struct Carried {

@@ -59,6 +59,7 @@ pub(crate) use walking::zone_pads;
 
 use eq_client_core::alternate_advancement::AdvancementCommand;
 use eq_client_core::{stamp::Stamp, targets::TargetCommand};
+use eq_client_movement::walking::SEARCH_BUDGET;
 use execution::RunMode;
 pub use execution::{Phase, RunEvent, RunStatus};
 pub(crate) use execution::{Request, RunControl};
@@ -107,8 +108,6 @@ const FACE_LIMIT: Duration = Duration::from_secs(5);
 const FACED: f32 = 0.5;
 const MAX_ONLINE_WAIT: Duration = Duration::from_mins(3);
 const FOLLOW_POLL: Duration = Duration::from_millis(250);
-/// Path positions searched per frame, keeping each frame short.
-const SEARCH_BUDGET: usize = 1500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DropResponse {

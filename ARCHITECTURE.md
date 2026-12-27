@@ -8,6 +8,7 @@
 | Layer | Owns | Must not own |
 | --- | --- | --- |
 | `eq-client-axes` | EQ/file/render coordinate conversions | Protocol or gameplay policy |
+| [`eq-client-agent`](docs/agent-architecture-spec.md) | Policy messages, trajectory frames, wire fixtures, goal selection and combat eligibility | Game connections, rendering or training |
 | `eq-network` (external) | Wire codecs, connection lifecycle, server policy, command validation | Bevy UI or assets |
 | `eq-client-core` | Reduced world state, calculations and renderer-independent rules | Socket I/O or widgets |
 | `eq-client-assets` | Owned decoded installation data | Bevy entities or session commands |
@@ -146,6 +147,14 @@ gather those facts and apply the verdicts are in `eq-client-movement`. The
 renderer's `motion/engine.rs` reads the engine once a frame into plain values
 (`InputReads`) and draws the frame that was decided; nothing in it decides a
 move.
+
+[`eq-client-movement::walking`](crates/eq-client-movement/src/walking.rs) turns
+a destination and the player's movement limits into a route. The core
+[`Route`](crates/eq-client-core/src/movement/route.rs) keeps the waypoints,
+tracks progress and retries a stalled search. The walker feeds it the current
+feet, posture and steering clock and decides when to turn, jump or advance.
+The renderer supplies the scene, runs searches in the background, operates
+doors and lifts and applies the result through the usual movement controls.
 
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position

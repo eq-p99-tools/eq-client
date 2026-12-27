@@ -432,7 +432,9 @@ fn asked_for(rx: &Receiver<ClientCommand>) -> Vec<(bool, i32, u32)> {
                 (true, i32::try_from(slot).unwrap(), quantity)
             }
             MerchantCommand::Sell { slot, quantity, .. } => (false, slot, quantity),
-            other @ MerchantCommand::Shop { .. } => panic!("a trade expected, got {other:?}"),
+            other @ (MerchantCommand::Shop { .. } | MerchantCommand::Observed(_)) => {
+                panic!("expected the player's buy or sell command, got {other:?}")
+            }
         })
         .collect()
 }

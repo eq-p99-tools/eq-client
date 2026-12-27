@@ -4,6 +4,7 @@ members = [
   "apps/eq-visual-check",
   "apps/ma-agent",
   "apps/ma-headless",
+  "crates/eq-client-agent",
   "crates/eq-client-assets",
   "crates/eq-client-axes",
   "crates/eq-client-crash",
@@ -27,6 +28,7 @@ rust-version = "1.99"
 find-msvc-tools = "0.1.12"
 encoding_rs = "0.8"
 serde_json = "1"
+rmp-serde = "1"
 same-file = "1"
 tempfile = { version = "3", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -74,6 +76,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
 ] }
 clap = { version = "4.5", features = ["derive", "env"] }
 eq-client-assets = { path = "crates/eq-client-assets" }
+eq-client-agent = { path = "crates/eq-client-agent" }
 eq-client-axes = { path = "crates/eq-client-axes" }
 eq-client-crash = { path = "crates/eq-client-crash" }
 eq-client-core = { path = "crates/eq-client-core" }
@@ -84,8 +87,8 @@ eq-client-state = { path = "crates/eq-client-state" }
 eq-client-world = { path = "crates/eq-client-world" }
 anyhow = "1"
 blake3 = "1"
-eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "2ec1c53c6cf65376e9654f6bc7f8d5e6f9088262" }
-eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "2ec1c53c6cf65376e9654f6bc7f8d5e6f9088262" }
+eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "4d08a6430cd2bdf7f8787a2681941c90e13b5647" }
+eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "4d08a6430cd2bdf7f8787a2681941c90e13b5647" }
 flate2 = "1"
 fs2 = "0.4.3"
 glam = "0.33"
