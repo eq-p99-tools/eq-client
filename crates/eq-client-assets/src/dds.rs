@@ -597,6 +597,43 @@ mod tests {
     }
 
     #[test]
+    fn flips_odd_block_rows_in_place_without_changing_endpoints() {
+        // Two blocks across and three down. The middle row stays where it
+        // is, but its colour and alpha indices must turn too.
+        for (four_cc, alpha, turned) in [
+            (*b"DXT1", None, None),
+            (
+                *b"DXT3",
+                Some([0, 1, 2, 3, 4, 5, 6, 7]),
+                Some([6, 7, 4, 5, 2, 3, 0, 1]),
+            ),
+            (
+                *b"DXT5",
+                Some([200, 40, 0x88, 0xc6, 0xfa, 0x05, 0x39, 0x77]),
+                Some([200, 40, 0x73, 0x57, 0x90, 0xac, 0x8f, 0x68]),
+            ),
+        ] {
+            let mut file = header(8, 12, 0x4, four_cc, [0; 5]);
+            for id in 0..6_u8 {
+                file.extend(alpha.into_iter().flatten());
+                file.extend([id, 1, 2, 3, 4, 5, 6, 7]);
+            }
+            let mut expected = Vec::new();
+            for id in [4_u8, 5, 2, 3, 0, 1] {
+                expected.extend(turned.into_iter().flatten());
+                expected.extend([id, 1, 2, 3, 7, 6, 5, 4]);
+            }
+            let mut texture = super::compressed(&file).unwrap();
+            let original = texture.blocks.as_ptr();
+            super::flip_blocks(&mut texture, 8, 12);
+            assert_eq!(texture.blocks, expected);
+            assert_eq!(texture.blocks.as_ptr(), original);
+            super::flip_blocks(&mut texture, 8, 12);
+            assert_eq!(texture.blocks, &file[super::DATA_OFFSET..]);
+        }
+    }
+
+    #[test]
     fn every_format_shares_one_size_limit() {
         use image::{ImageError, ImageFormat};
         let refused =
