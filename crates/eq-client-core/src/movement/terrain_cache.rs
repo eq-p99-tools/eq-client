@@ -6,6 +6,10 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 type Triangle = [[f32; 3]; 3];
+// Amortize starting one worker. Keep unusually large BVH scratch buffers
+// sequential: at the upper limit each triangle slice alone spans 18 MiB.
+const MIN_FACES: usize = 16 * 1024;
+const MAX_FACES: usize = 512 * 1024;
 const MAX_MESHES: usize = 24;
 // The Bazaar's three indices alone span about 157 MiB. Keep room for
 // neighbouring zones too, or returning would evict the next needed index.
@@ -20,12 +24,43 @@ pub struct TerrainCache {
 }
 
 impl TerrainCache {
+    /// Largest solid input worth retaining alongside the cover faces.
+    pub const MAX_PAIRED_FACES: usize = MAX_FACES;
+
     /// Builds a fresh world for this entry, sharing only the immutable index.
     ///
     /// # Errors
     /// Rejects the same invalid geometry as [`CollisionWorld::new`].
     pub fn world(&self, triangles: &[Triangle]) -> Result<CollisionWorld, String> {
         self.index(triangles).map(CollisionWorld::indexed)
+    }
+
+    /// Builds the solid and weather worlds in that cache order. Missing
+    /// weather geometry never prevents the player from walking.
+    pub fn worlds(
+        &self,
+        solid: &[Triangle],
+        cover: &[Triangle],
+    ) -> (Result<CollisionWorld, String>, Option<CollisionWorld>) {
+        // A hint can already have built either index. Keep hits serial,
+        // including the case where the solids are also the drawn faces.
+        let hit = find(&mut lock(&self.recent), solid);
+        if let Some(hit) = hit {
+            return (Ok(CollisionWorld::indexed(hit)), self.world(cover).ok());
+        }
+        if solid == cover || lock(&self.recent).iter().any(|mesh| matches(mesh, cover)) {
+            return (self.world(solid), self.world(cover).ok());
+        }
+        // Only build the second mesh on the worker. Publish it here after
+        // the first, retaining cache order regardless of which finished first.
+        let (walk, rain) = together(
+            super::navmesh::build_threads(),
+            [solid.len(), cover.len()],
+            || self.world(solid),
+            || CollisionMesh::new(cover.iter().copied()).ok(),
+        );
+        let rain = rain.map(|mesh| CollisionWorld::indexed(self.publish(cover, mesh)));
+        (walk, rain)
     }
 
     /// Prepares the terrain without the zone's placed objects.
@@ -44,28 +79,59 @@ impl TerrainCache {
             return Ok(hit);
         }
         // Never hold the lock during a build. Concurrent loads may both miss.
-        let mesh = Arc::new(CollisionMesh::new(triangles.iter().copied())?.mesh);
+        let mesh = CollisionMesh::new(triangles.iter().copied())?;
+        Ok(self.publish(triangles, mesh))
+    }
+
+    fn publish(&self, triangles: &[Triangle], mesh: CollisionMesh) -> Arc<TriMesh> {
+        let mesh = Arc::new(mesh.mesh);
         let mut recent = lock(&self.recent);
         if let Some(hit) = find(&mut recent, triangles) {
-            return Ok(hit);
+            return hit;
         }
         remember(&mut recent, &mesh, MAX_BYTES);
-        Ok(mesh)
+        mesh
     }
+}
+
+fn together<A, B: Send>(
+    workers: usize,
+    faces: [usize; 2],
+    first: impl FnOnce() -> A,
+    second: impl Fn() -> B + Sync,
+) -> (A, B) {
+    if workers < 2
+        || !faces
+            .into_iter()
+            .all(|n| (MIN_FACES..=MAX_FACES).contains(&n))
+    {
+        return (first(), second());
+    }
+    std::thread::scope(|scope| {
+        let Ok(worker) = std::thread::Builder::new().spawn_scoped(scope, &second) else {
+            return (first(), second());
+        };
+        (
+            first(),
+            worker.join().expect("a terrain index worker panicked"),
+        )
+    })
 }
 
 // CollisionMesh::new appends three vertices per face in order. Comparing all
 // their bits includes winding and face order (ladder ranges use face numbers).
-fn find(recent: &mut VecDeque<Arc<TriMesh>>, triangles: &[Triangle]) -> Option<Arc<TriMesh>> {
+fn matches(mesh: &TriMesh, triangles: &[Triangle]) -> bool {
     let points = triangles.as_flattened();
-    let index = recent.iter().position(|mesh| {
-        mesh.vertices().len() == points.len()
-            && mesh
-                .vertices()
-                .iter()
-                .zip(points)
-                .all(|(a, b)| a.to_array().map(f32::to_bits) == b.map(f32::to_bits))
-    })?;
+    mesh.vertices().len() == points.len()
+        && mesh
+            .vertices()
+            .iter()
+            .zip(points)
+            .all(|(a, b)| a.to_array().map(f32::to_bits) == b.map(f32::to_bits))
+}
+
+fn find(recent: &mut VecDeque<Arc<TriMesh>>, triangles: &[Triangle]) -> Option<Arc<TriMesh>> {
+    let index = recent.iter().position(|mesh| matches(mesh, triangles))?;
     let hit = recent.remove(index)?;
     recent.push_front(Arc::clone(&hit));
     Some(hit)
@@ -103,6 +169,50 @@ mod tests {
 
     fn mesh(world: &CollisionWorld) -> &Arc<TriMesh> {
         &world.terrain.as_ref().unwrap().mesh
+    }
+
+    #[test]
+    fn only_two_substantial_bounded_builds_use_an_available_worker() {
+        let current = || std::thread::current().id();
+        for (workers, counts, separate) in [
+            (1, [MIN_FACES, MAX_FACES], false),
+            (2, [MIN_FACES - 1, MAX_FACES], false),
+            (2, [MAX_FACES + 1, MIN_FACES], false),
+            (2, [MIN_FACES, MAX_FACES], true),
+        ] {
+            let (first, second) = together(workers, counts, current, current);
+            assert_eq!(first != second, separate);
+        }
+    }
+
+    #[test]
+    fn entry_keeps_solid_and_weather_faces_separate_and_in_cache_order() {
+        let cache = TerrainCache::default();
+        let floors = |base: f32| {
+            (0..8192u16)
+                .flat_map(|i| floor(base + 4.0 * f32::from(i)))
+                .collect::<Vec<_>>()
+        };
+        let solid = floors(0.0);
+        let cover = floors(3.0);
+        let (walk, rain) = cache.worlds(&solid, &cover);
+        let (walk, rain) = (walk.unwrap(), rain.unwrap());
+        assert_eq!(walk.terrain_triangles(), solid);
+        assert_eq!(rain.terrain_triangles(), cover);
+        {
+            let recent = lock(&cache.recent);
+            assert!(Arc::ptr_eq(&recent[0], mesh(&rain)));
+            assert!(Arc::ptr_eq(&recent[1], mesh(&walk)));
+        }
+        let (again, drops) = cache.worlds(&solid, &cover);
+        assert!(Arc::ptr_eq(mesh(&again.unwrap()), mesh(&walk)));
+        assert!(Arc::ptr_eq(mesh(&drops.unwrap()), mesh(&rain)));
+        let (same, also) = cache.worlds(&solid, &solid);
+        assert!(Arc::ptr_eq(mesh(&same.unwrap()), mesh(&also.unwrap())));
+        let (walk, rain) = cache.worlds(&solid, &floor(f32::NAN));
+        assert!(walk.is_ok() && rain.is_none());
+        let (walk, rain) = cache.worlds(&[], &cover);
+        assert!(walk.is_err() && rain.is_some());
     }
 
     #[test]

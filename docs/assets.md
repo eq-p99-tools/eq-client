@@ -76,6 +76,12 @@ complete coverage for every race, armor set, animation or custom UI atlas.
 Terrain, collision and zone regions share coordinate conversions in
 `eq-client-axes`.
 
+On entry, a single helper can build the weather cover index while the load
+thread builds the walking surface. This requires two distinct cache misses,
+16,384 to 524,288 faces in each input and at least four available logical
+processors. The two builds share no scratch space and can temporarily use
+more memory together. The cache still receives the solid index first.
+
 Spawned carriers keep every authored solid face from their posed actor,
 including faces excluded for the same model as a zone placement. This restores
 the collision geometry from before the placed-object no-hit split (inferred,
