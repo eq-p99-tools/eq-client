@@ -4840,7 +4840,7 @@ mod meditation {
             testing::player(7),
         );
         app.add_systems(Startup, |mut commands: Commands| {
-            spellbook::spawn(&mut commands)
+            spellbook::spawn(&mut commands);
         })
         .add_systems(Update, spellbook::seat.in_set(crate::Stage::Input))
         .add_systems(
@@ -4954,7 +4954,8 @@ mod meditation {
             app.world_mut()
                 .resource_mut::<Shown>()
                 .open(WindowId::Spellbook);
-            app.update();
+            // Compare both at rest, without hover ink on the reopened button.
+            release(&mut app, None);
             app.update();
             if authored {
                 assert_eq!(picture(&app), Some(up));
@@ -4969,7 +4970,7 @@ mod meditation {
     fn meditate_needs_the_server_rule_even_with_every_capability() {
         for size in [Some((62, 26)), None] {
             let (mut app, sent) = setup(Server::EqEmu, size);
-            assert!(visible(&mut app).is_empty());
+            assert_eq!(visible(&mut app), [] as [Entity; 0]);
             assert!(sent.try_recv().is_err());
         }
     }
@@ -5023,7 +5024,7 @@ mod meditation {
                         corpse_name: None,
                     }),
                 );
-                assert!(visible(&mut app).is_empty());
+                assert_eq!(visible(&mut app), [] as [Entity; 0]);
             }
             testing::admit_on(
                 &mut app.world_mut().resource_mut::<OnlineState>(),

@@ -15,7 +15,13 @@ use eq_client_assets::sidl::Element;
 pub(super) const ID: &str = "MeditateButton";
 
 #[derive(Component, Clone, Debug)]
-pub(super) struct Meditate;
+pub(crate) struct Meditate;
+type Paint = (
+    &'static mut Node,
+    &'static Interaction,
+    Option<&'static mut Standing>,
+    Option<&'static mut BackgroundColor>,
+);
 
 /// A skin can park a control at one pixel instead of leaving it out.
 pub(super) fn usable(piece: &Element) -> Option<bool> {
@@ -52,15 +58,7 @@ pub(crate) fn update(
     outbox: Res<Outbox>,
     clicks: Clicks<Meditate>,
     mut chat: ResMut<ChatState>,
-    mut controls: Query<
-        (
-            &mut Node,
-            &Interaction,
-            Option<&mut Standing>,
-            Option<&mut BackgroundColor>,
-        ),
-        With<Meditate>,
-    >,
+    mut controls: Query<Paint, With<Meditate>>,
 ) {
     let visible = online.world().offers_meditation();
     let open = shown.is_open(WindowId::Spellbook);
