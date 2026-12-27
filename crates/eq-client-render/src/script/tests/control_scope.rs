@@ -2571,6 +2571,8 @@ fn a_graphical_session_distinguishes_implemented_controls_from_current_capabilit
 mod attack;
 #[path = "control_selection.rs"]
 mod selection;
+#[path = "control_social.rs"]
+mod social;
 
 #[path = "control_camp.rs"]
 mod camp;

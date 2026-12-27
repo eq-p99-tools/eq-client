@@ -6,14 +6,23 @@ use super::{Duration, Instant, Value, VecDeque, protocol};
 use crate::online::OnlineState;
 use eq_client_script::{
     ExpectedWorld,
-    control::{party, play},
+    control::{party, play, social},
 };
 use std::sync::{Arc, OnceLock};
+
+/// The normal combat owner applies this setting when the server answers.
+pub(in crate::script) fn automatic_attack(
+    client: eq_client_assets::ui::InstalledClient,
+    options: Option<&crate::options::OptionsState>,
+) -> bool {
+    client.runs_r46_forms() && options.is_some_and(|o| o.options.attack_on_assist)
+}
 
 struct Published {
     revision: u64,
     at: Instant,
     target: Option<(u16, u64)>,
+    social: social::Observed,
     party: party::Observed,
     actors: Vec<(u16, u64)>,
 }
@@ -29,6 +38,7 @@ const LIMIT: Duration = Duration::from_secs(7);
 #[derive(Default)]
 pub(super) struct Observations {
     published: VecDeque<Published>,
+    pub(super) attack_on_assist: bool,
     pub(super) groups: party::Ledger,
     camp_submission: Option<Arc<OnceLock<&'static str>>>,
     connection: u64,
@@ -120,7 +130,11 @@ impl Observations {
                 !self.player_active
                     && match action.as_str() {
                         Some("camp") => !partial,
-                        Some("group_invite" | "group_accept") => !pending,
+                        Some("assist") => !self.attack_on_assist,
+                        Some(
+                            "group_invite" | "group_accept" | "group_decline" | "group_leave"
+                            | "group_disband" | "group_chat",
+                        ) => !pending,
                         Some("target") => !actors.is_empty(),
                         _ => true,
                     }
@@ -146,7 +160,12 @@ impl Observations {
         {
             self.published.pop_front();
         }
+        let mut social = social::Observed::capture(online.world());
+        if self.attack_on_assist {
+            social.disable_assist();
+        }
         self.published.push_back(Published {
+            social,
             revision,
             at: now,
             target: play::target(online.world()),
@@ -202,6 +221,7 @@ impl Observations {
             connection: self.connection,
             started: now,
             target: None,
+            social: None,
             party: None,
             ticket: None,
             submission: Arc::default(),
@@ -256,7 +276,18 @@ impl Observations {
         let observed = self
             .observation(action.observed_revision(), now)
             .ok_or("observation_expired")?;
-        if action.group_request().is_some() && self.groups.pending(online.world()) {
+        if let Some(request) = action.social() {
+            if request.kind() == "assist" && self.attack_on_assist {
+                return Err("attack_on_assist");
+            }
+            request.check(online.world(), &observed.social)?;
+        }
+        if (action.group_request().is_some()
+            || action
+                .social()
+                .is_some_and(|request| request.kind().starts_with("group_")))
+            && self.groups.pending(online.world())
+        {
             return Err("group_pending");
         }
         let guard = Guard {
@@ -273,6 +304,9 @@ impl Observations {
                 .transpose()?,
             camp: action.is_camp(),
             speaking: action.speech().is_some(),
+            social: action
+                .social()
+                .map(|request| (request.clone(), observed.social.clone())),
             party: action
                 .group_request()
                 .map(|request| (request, observed.party)),
@@ -305,6 +339,7 @@ pub(in crate::script) struct Guard {
     camp: bool,
     speaking: bool,
     target: Option<(u16, u64)>,
+    social: Option<(social::Social, social::Observed)>,
     party: Option<(party::GroupRequest, party::Observed)>,
     ticket: Option<party::Ticket>,
     pub(in crate::script) empty_cursor: bool,
@@ -319,6 +354,36 @@ impl Guard {
         }
     }
 
+    pub(in crate::script) fn chat_submitted(&mut self) {
+        self.social = None;
+        let _ = self.submission.set("local_queue");
+    }
+
+    // The player's plain slash is deferred and reads the selection when
+    // the slash system runs. This request already names its observed actor.
+    pub(in crate::script) fn submit_assist(
+        &mut self,
+        online: &OnlineState,
+        now: Instant,
+        outbox: &crate::outbox::Outbox,
+    ) -> Result<(), &'static str> {
+        if let Some(reason) = self.refusal(online, now) {
+            return Err(reason);
+        }
+        let (request, _) = self
+            .social
+            .as_ref()
+            .filter(|(request, _)| request.kind() == "assist")
+            .ok_or("command_unavailable")?;
+        let world = online.world();
+        let stamp = outbox.stamp(world).map_err(|_| "command_unavailable")?;
+        outbox
+            .send(world, request.command(world, stamp)?)
+            .map_err(|_| "command_unavailable")?;
+        self.slash_submitted(online, now);
+        Ok(())
+    }
+
     pub(in crate::script) fn slash_failed(&self, outbox: &crate::outbox::Outbox) {
         if self.camp && outbox.sent_sit() {
             let _ = self.submission.set("partial_submission");
@@ -331,7 +396,7 @@ impl Guard {
         if self.camp {
             let _ = self.camp_attempt.set(online.world().camp_attempts().0);
         }
-        if self.camp || self.party.is_some() {
+        if self.social.take().is_some() || self.camp || self.party.is_some() {
             let _ = self.submission.set("local_queue");
         }
         if let Some(ticket) = self.ticket.take() {
@@ -373,6 +438,9 @@ impl Guard {
             if reason.is_some() || battle.finished() {
                 return reason;
             }
+        }
+        if let Some((request, seen)) = &self.social {
+            return request.check(online.world(), seen).err();
         }
         if self.speaking && !play::offered(online.world(), "say") {
             return Some("command_unavailable");

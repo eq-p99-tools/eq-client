@@ -120,6 +120,14 @@ pub const WINDOWLESS: &[&str] = &[
     "interrupt",
     "group_invite",
     "group_accept",
+    "group_decline",
+    "group_leave",
+    "group_disband",
+    "assist",
+    "tell",
+    "group_chat",
+    "guild_chat",
+    "raid_chat",
     "attack_on",
     "attack_off",
 ];
@@ -133,6 +141,8 @@ pub fn offered(world: &ClientWorld, action: &str) -> bool {
     }
     match action {
         "say" => world.can(Capability::Talking),
+        "group_decline" | "group_leave" | "group_disband" | "assist" | "tell" | "group_chat"
+        | "guild_chat" | "raid_chat" => super::social::offered(world, action),
         "group_accept" | "group_invite" => {
             world.can(Capability::Grouping)
                 && super::party::Observed::capture(world).available(action)

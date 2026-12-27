@@ -1,4 +1,5 @@
 //! The SDK feeds the same admission, player and camp reducer as the graphical host.
+mod assist;
 mod attack;
 mod magic;
 mod motion;
@@ -17,6 +18,7 @@ use eq_client_script::{
         files::Writer,
         party, play,
         protocol::{self, Combat, Envelope, Operation},
+        social,
     },
 };
 use eq_network::client::{ClientEvent, ConnectionStage, ConnectionState, RecordEvent, Wake};
@@ -35,6 +37,7 @@ struct Published {
     at: Instant,
     actors: Vec<(u16, u64)>,
     movement: Option<motion::Permit>,
+    social: social::Observed,
     party: party::Observed,
     spells: magic::Observed,
     target: Option<(u16, u64)>,
@@ -58,6 +61,7 @@ pub(crate) struct Host {
     instance: String,
     revision: u64,
     seen: VecDeque<Published>,
+    assist: Option<assist::Pending>,
     groups: party::Ledger,
     events: Journal,
     pending: Option<target::Pending>,
@@ -93,6 +97,7 @@ impl Host {
             instance: format!("headless-{}-{}", std::process::id(), start.as_nanos()),
             revision: 0,
             seen: VecDeque::new(),
+            assist: None,
             groups: party::Ledger::default(),
             events: Journal::default(),
             pending: None,
@@ -146,6 +151,20 @@ impl Host {
         }
     }
 
+    fn communication(&mut self, event: RecordEvent) {
+        match event {
+            RecordEvent::Chat(event) => {
+                if let Some(update) = observe::chat(event) {
+                    self.events.record(&self.world, self.connection, &update);
+                }
+            }
+            // A lost communication is specific. Periodic SDK gap
+            // diagnostics also cover unused packets and may repeat.
+            RecordEvent::DecodeError(_) => self.events.gap(),
+            _ => {}
+        }
+    }
+
     pub fn receive(&mut self, event: ClientEvent, now: Instant) {
         if self.terminal.is_some() {
             return;
@@ -175,20 +194,7 @@ impl Host {
             ClientEvent::Reconnecting { .. } | ClientEvent::CommandDropped { .. } => {
                 return self.finish(Err("session interrupted"));
             }
-            ClientEvent::Record(record) => {
-                match record.event {
-                    RecordEvent::Chat(event) => {
-                        if let Some(update) = observe::chat(event) {
-                            self.events.record(&self.world, self.connection, &update);
-                        }
-                    }
-                    // A lost communication is specific. Periodic SDK gap
-                    // diagnostics also cover unused packets and may repeat.
-                    RecordEvent::DecodeError(_) => self.events.gap(),
-                    _ => {}
-                }
-                return;
-            }
+            ClientEvent::Record(record) => return self.communication(record.event),
             ClientEvent::MovementPacketSnapshot { .. }
             | ClientEvent::Diagnostic(_)
             | ClientEvent::Gap(_)
@@ -205,6 +211,9 @@ impl Host {
             motion.receive(&self.world, &changes, now);
         }
         self.target_update(&update, now);
+        if !changes.ignored() {
+            self.assist_update(&update, now);
+        }
         if let Some(done) = self.world.camp_completion() {
             self.completion = Some(done);
             let confirmed = self.camping.is_some()
@@ -261,6 +270,7 @@ impl Host {
         self.world.tick(now, &self.magic.catalog);
         self.zone.poll(&self.world);
         self.expire_target(now);
+        self.expire_assist(now);
         self.tick_attack(now);
         self.advance_motion(now);
         if let Some(start) = self.camping {
@@ -339,6 +349,17 @@ impl Host {
         Ok(())
     }
 
+    fn say(&self, text: &str, stamp: Stamp) -> Outcome {
+        use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
+        if !play::offered(&self.world, "say") {
+            return Err("command_unavailable");
+        }
+        self.enqueue(ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
+            message: OutboundChat::Say(text.to_owned()),
+            tongue: Tongue::COMMON,
+        })))
+    }
+
     fn submit(&mut self, request: &Envelope, now: Instant) -> Outcome {
         let Operation::Act(action) = &request.operation else {
             return Err("unsupported_headless_operation");
@@ -392,6 +413,16 @@ impl Host {
             }
             return self.spell_command(combat, entry.spells, target, stamp, request.id);
         }
+        if let Some(request) = action.social() {
+            if request.kind().starts_with("group_") && self.groups.pending(&self.world) {
+                return Err("group_pending");
+            }
+            request.check(&self.world, &entry.social)?;
+            if request.kind() == "assist" {
+                return self.start_assist(request, stamp);
+            }
+            return self.enqueue(request.command(&self.world, stamp)?);
+        }
         if let Some(group) = action.group_request() {
             if self.groups.pending(&self.world) {
                 return Err("group_pending");
@@ -404,20 +435,32 @@ impl Host {
             return Ok(());
         }
         if let Some(text) = action.speech() {
-            use eq_network_game::chat::{ChatCommand, OutboundChat, Tongue};
-            if !play::offered(&self.world, "say") {
-                return Err("command_unavailable");
-            }
-            return self.enqueue(ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
-                message: OutboundChat::Say(text.to_owned()),
-                tongue: Tongue::COMMON,
-            })));
+            return self.say(text, stamp);
         }
+        self.input(
+            action,
+            entry.movement,
+            entry.target,
+            &entry.actors.clone(),
+            stamp,
+            now,
+        )
+    }
+
+    fn input(
+        &mut self,
+        action: &protocol::Action,
+        movement: Option<motion::Permit>,
+        target: Option<(u16, u64)>,
+        actors: &[(u16, u64)],
+        stamp: Stamp,
+        now: Instant,
+    ) -> Outcome {
         if let Ok(steps) = action.program().into_steps()
             && let [step] = steps.as_slice()
         {
             use eq_client_script::Step;
-            let permit = || entry.movement.ok_or("movement_not_observed");
+            let permit = || movement.ok_or("movement_not_observed");
             match step {
                 Step::Move(direction, duration) => {
                     return self.start_move(permit()?, *direction, *duration, now);
@@ -425,7 +468,7 @@ impl Host {
                 Step::Approach(range, duration) => {
                     return self.start_approach(
                         permit()?,
-                        entry.target,
+                        target,
                         action.required_target(),
                         *range,
                         *duration,
@@ -438,8 +481,7 @@ impl Host {
                 _ => {}
             }
         }
-        let actors = entry.actors.clone();
-        self.select(action, &actors, stamp)
+        self.select(action, actors, stamp)
     }
 
     fn handle(&mut self, request: &Envelope, now: Instant) {
@@ -465,6 +507,7 @@ impl Host {
                 });
                 if let Operation::Act(action) = &request.operation
                     && (action.speech().is_some()
+                        || action.social().is_some()
                         || action.group_request().is_some()
                         || action.combat().is_some())
                 {
@@ -519,7 +562,9 @@ impl Host {
                         "interrupt" => spells.can_interrupt(),
                         "move" | "face" => ready,
                         "approach" => ready && self.can_approach(),
-                        "group_invite" | "group_accept" => !self.groups.pending(&self.world),
+                        "assist" => self.assist.is_none(),
+                        "group_invite" | "group_accept" | "group_decline" | "group_leave"
+                        | "group_disband" | "group_chat" => !self.groups.pending(&self.world),
                         _ => true,
                     }
             })
@@ -551,6 +596,7 @@ impl Host {
         let movement = self.movement_permit();
         let (status, spells) = self.status(false, now, movement.is_some(), &mut actors);
         let target = observe::target(&self.world);
+        let social = social::Observed::capture(&self.world);
         let party = party::Observed::capture(&self.world);
         let request = writer
             .exchange(&status)
@@ -571,6 +617,7 @@ impl Host {
                 at: now,
                 actors,
                 movement,
+                social,
                 party,
                 spells,
                 target,

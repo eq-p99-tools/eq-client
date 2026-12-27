@@ -61,6 +61,14 @@ for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file
 | `nearby_page` | Pass `revision` from `observe.nearby_next` for up to 12 more candidates from that same view. A missing or null cursor means there is no next page. If `truncated` is true, more than 24 actors were in range. |
 | `changes_since` | Pass `observe.event_cursor` as `cursor`, including zero. For the next poll, use the returned `cursor`. The ordered `entries` array is empty when there is no news. |
 | `say` | Speak one plain nearby line using `text`. See [speech limits](#speak-to-nearby-characters). |
+| `group_decline` | Refuse the current invitation using invitation_id from observe. |
+| `group_leave` | Leave the observed group as a member. Check the roster afterward. |
+| `group_disband` | Disband the observed group as its leader. Clear the selection first. |
+| `assist` | Ask for the selected player’s target. Copy spawn_id and revision. Observe again before attacking. |
+| `tell` | Send a plain line of text to a named recipient using ASCII letters for the name. |
+| `group_chat` | Send one plain line of text to the observed group. |
+| `guild_chat` | Send one plain line of text to the observed guild. |
+| `raid_chat` | Send one plain line of text to the observed raid. |
 | `attack_on` | Start auto attack on the observed target. Pass its `spawn_id` and `revision`. |
 | `attack_off` | Turn auto attack off in the observed world, even after losing a target. |
 | `cast` | Press `gem` 1 to 8 with the observed `spell_id`. Pass the selected target's `spawn_id` and `revision`. Normal spell rules choose the actual aim. |

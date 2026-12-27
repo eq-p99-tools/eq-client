@@ -129,16 +129,21 @@ fn parse(mut fields: Value) -> Operation {
 
 // Use the exposed argument names, bounds and directions. The bridge adds the
 // observed target to approach and supplies the selection ID for enter_world.
-fn check_program(name: &str, schema: &Value) {
+fn sample_arguments(name: &str, schema: &Value) -> Value {
     let mut args = json!({});
     for (field, spec) in schema["properties"].as_object().unwrap() {
         args[field] = match spec["type"].as_str() {
             Some("integer") => spec["minimum"].clone(),
-            Some("string") if field == "text" => json!("Hail"),
+            Some("string") if field == "text" || field == "recipient" => json!("Hail"),
             Some("string") => spec["enum"][0].clone(),
             _ => panic!("unclassified argument {name}.{field}"),
         };
     }
+    args
+}
+
+fn check_program(name: &str, schema: &Value) {
+    let mut args = sample_arguments(name, schema);
     if name == "enter_world" {
         let Operation::EnterWorld(entry) =
             parse(json!({"op":name,"observed_revision":1,"selection_id":1,"slot":args["slot"]}))
@@ -182,6 +187,17 @@ fn check_program(name: &str, schema: &Value) {
         panic!("expected one step for {name}")
     };
     let kind = match step {
+        Step::Chat(line) if action.social().is_some() => {
+            let social = action.social().unwrap();
+            assert_eq!(social.chat().as_ref(), Some(line));
+            social.kind()
+        }
+        Step::Slash(line) if action.social().is_some() => {
+            let social = action.social().unwrap();
+            assert_eq!(*line, social.slash());
+            social.kind()
+        }
+
         Step::Slash(line) if line == "/invite" => {
             use eq_client_script::control::party::GroupRequest;
             match action.group_request().unwrap() {

@@ -75,7 +75,7 @@ fn explicit_attack_queues_once_and_the_player_can_stop_after_target_clear() {
     let start = rig.poll();
     assert_eq!(
         start["session"]["capabilities"],
-        json!(["camp", "say", "attack_on"])
+        json!(["camp", "say", "tell", "attack_on"])
     );
     let on = attack(&start, 1, true);
     let reply = rig.request(&on);
@@ -89,7 +89,7 @@ fn explicit_attack_queues_once_and_the_player_can_stop_after_target_clear() {
     assert_eq!(state["can_interrupt"], false);
     assert_eq!(
         reply["session"]["capabilities"],
-        json!(["camp", "say", "attack_off"])
+        json!(["camp", "say", "tell", "attack_off"])
     );
     sent(&rig, true);
     rig.request(&on);

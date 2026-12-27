@@ -570,23 +570,28 @@ fn observe_run(bridge: &mut Bridge, script: Option<&Script>, status: &RunStatus)
     }
 }
 
+type ReceiveContext<'w> = (
+    Res<'w, crate::ViewerSettings>,
+    Res<'w, crate::online::OnlineState>,
+    Option<Res<'w, crate::inventory::InventoryState>>,
+    Option<Res<'w, crate::options::OptionsState>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn receive(
     mut commands: Commands,
     mut bridge: ResMut<Bridge>,
     script: Option<Res<Script>>,
     status: Res<RunStatus>,
-    (settings, online, inventory): (
-        Res<crate::ViewerSettings>,
-        Res<crate::online::OnlineState>,
-        Option<Res<crate::inventory::InventoryState>>,
-    ),
+    (settings, online, inventory, options): ReceiveContext<'_>,
     mut control: ResMut<RunControl>,
     mut focus: Option<ResMut<InputFocus>>,
     real: crate::real_clock::RealClock,
     player: Option<Res<super::input::BackgroundInput>>,
 ) {
     if let Some(view) = &mut bridge.agent {
+        view.attack_on_assist =
+            agent::automatic_attack(settings.0.installed_client, options.as_deref());
         view.input(player.is_some_and(|input| input.busy()));
     }
     observe_run(&mut bridge, script.as_deref(), &status);
@@ -827,6 +832,8 @@ type Display<'w> = (
     Option<Res<'w, crate::login::FrontEnd>>,
     Option<Res<'w, crate::character_create::Editor>>,
     Option<Res<'w, crate::online::AgentEvents>>,
+    Res<'w, crate::ViewerSettings>,
+    Option<Res<'w, crate::options::OptionsState>>,
 );
 
 fn publish(
@@ -835,7 +842,7 @@ fn publish(
     script: Option<Res<Script>>,
     status: Res<RunStatus>,
     online: Res<crate::online::OnlineState>,
-    (names, inventory, front, editor, events): Display<'_>,
+    (names, inventory, front, editor, events, settings, options): Display<'_>,
     mut bridge: ResMut<Bridge>,
 ) {
     observe_run(&mut bridge, script.as_deref(), &status);
@@ -854,6 +861,8 @@ fn publish(
         let screen = front
             .filter(|_| !editor.is_some_and(|editor| editor.active()))
             .map(|front| front.screen(&online));
+        view.attack_on_assist =
+            agent::automatic_attack(settings.0.installed_client, options.as_deref());
         view.record(&online, revision, real.now(), screen, names.as_deref());
         if let Some(events) = events
             && !view.latest.is_null()
@@ -863,7 +872,8 @@ fn publish(
                 .snapshot(online.world(), online.connection_revision);
         }
         if let Some(actions) = view.session["capabilities"].as_array_mut() {
-            actions.retain(|action| !(busy || blocked && action == "target"));
+            actions
+                .retain(|action| !(busy || blocked && (action == "target" || action == "assist")));
         }
         agent::POLL
     } else {

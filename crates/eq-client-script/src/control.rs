@@ -13,3 +13,4 @@ pub mod party;
 pub mod play;
 pub mod protocol;
 pub mod runbook;
+pub mod social;

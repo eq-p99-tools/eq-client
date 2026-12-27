@@ -75,6 +75,19 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
                 );
                 return;
             }
+            if script.direct.is_some() && command == "/assist" {
+                if crate::script::control::agent::automatic_attack(client, observed.8.as_deref()) {
+                    script.stop(&mut *keys, &mut *mouse, "attack_on_assist");
+                    return;
+                }
+                let outbox = observed.1.for_script(script.chat_admission());
+                if let Some(guard) = &mut script.direct
+                    && let Err(reason) = guard.submit_assist(online, real.now(), &outbox)
+                {
+                    script.stop(&mut *keys, &mut *mouse, reason);
+                }
+                return;
+            }
             // Direct camp requests only the ordinary sit and countdown.
             // Keep the player's exit choices for their own slash lines.
             let qol = if script.direct.is_some() && command == "/camp" {
@@ -310,8 +323,8 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
             match sent {
                 Err(error) => script.stop(&mut *keys, &mut *mouse, &error),
                 Ok(()) if chats => {
-                    if let Some(guard) = &script.direct {
-                        let _ = guard.submission.set("local_queue");
+                    if let Some(guard) = &mut script.direct {
+                        guard.chat_submitted();
                     }
                     script.chatted = Some((real.now(), script.progress.line()));
                 }

@@ -1,6 +1,7 @@
 //! A simulated client reads the real inbox and publishes a complete status
 //! on each poll. Returning false expires the wait without advancing time.
 
+mod social;
 use super::Control;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};

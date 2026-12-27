@@ -42,6 +42,14 @@ gameplay request. Other routes name the actual local request operation.
 | `attack_off` | act | shared | Explicit off in the observed world, also after target clear. | Queue a state change if combat is available and no automatic off waits. | Inspect the latch and `off_pending`. A full queue can refuse manual off. |
 | `cast` | act | shared | Require casting, matching selection and unchanged gem 1-8 and spell ID for `/cast`. Ordinary rules determine aim. | Require installed spell data, a ready gem and unchanged selection. Refuse automatic standing and unobserved pet redirects. | Compare pending spell, active cast and landing count. A press or landing record cannot establish healing, damage or lack of a resist. |
 | `interrupt` | act | shared | Require stop capability and the same active spell and cast revision for `/stopcast`. | Recheck the active cast, local spell definition and stop eligibility. | Check `interruption_revision` and cast state. An absent cast alone gives no cause. |
+| `group_decline` | act | shared | Recheck the observed invitation before declining. | Queue a decline bound to the same inviter and invitation. | Check the next roster and invitation. Submission alone proves neither delivery nor a roster change. |
+| `group_leave` | act | shared | Require unchanged membership under another leader. | Queue a leave only under the same roster and leader. | Check the next roster and invitation. Submission alone proves neither delivery nor a roster change. |
+| `group_disband` | act | shared | Require the same roster, leadership and empty selection. | Request disband only with observed leadership and a clear selection. | Check the next roster and invitation. Submission alone proves neither delivery nor a roster change. |
+| `assist` | act | shared | Recheck the selected player and refuse automatic attack on assist. | Bind the request to the observed player and a free cursor. | Check for a new selected actor. A response can clear the target. |
+| `tell` | act | shared | Send one typed tell. | Queue a literal named tell. | Only a separate recipient can confirm delivery. |
+| `group_chat` | act | shared | Check the observed group before sending. | Require the same group before queueing. | Only a separate recipient can confirm delivery. |
+| `guild_chat` | act | shared | Check the observed guild before sending. | Require the same guild before queueing. | Only a separate recipient can confirm delivery. |
+| `raid_chat` | act | shared | Check the observed raid before sending. | Require the same raid before queueing. | Only a separate recipient can confirm delivery. |
 
 Use `session_state` before entry or camp and `observe` before other actions.
 The bridge refreshes status before dispatch. An actor reference includes its
@@ -129,7 +137,7 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 | `WaitZone`, `CrossZone`, `Travel`, `WaitRelocation`, `WaitDead` | missing | Need transition and recovery observations. |
 | `AbortIf`, `RunbookMark`, `WaitText`, `ForgetText`, `Wait`, `Trace`, `Report` | unavailable | Harness controls only. |
 | `Slash`, `Social`, `Gm`, `Press`, `Hold`, `KeyDown`, `KeyUp`, `RightClick`, `ClickWith`, `HoldClick` | unavailable | No arbitrary commands, macros or input. Typed actions can still produce one guarded slash step. |
-| `FaceHeading`, `Move`, `Approach`, `Chat` | shared | Limited to the directions, heading, selected target approach and local speech in the tool table. |
+| `FaceHeading`, `Move`, `Approach`, `Chat` | shared | Limited to the directions, heading, selected target approach and guarded speech in the tool table. |
 | `Face`, `WithDrops`, `KeepAway`, `Chase`, `ApproachObject`, `Walk`, `WalkPlace`, `WalkObject` | missing | No unrestricted pursuit, movement policy or route navigation. |
 | `AlternateAdvancement`, `Task`, `Give`, `Interact`, `InspectPlayer`, `RaidText`, `InspectNote`, `InspectLink`, `ComposeLink`, `ComposeOwnedLink` | missing | Need scope, permissions and state after each change. |
 | `Click` | graphical only | Only the picker for `target`. The windowless host uses the selection identity directly. |
@@ -172,7 +180,7 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 
 | Handler | Status | Boundary |
 | --- | --- | --- |
-| `map::find`, `motion`, `tracking`, `piloting`, `target`, `slash`, `slash::assist_line` | missing | Need find, advanced movement, tracking, boat control, target shortcuts and assist. |
+| `map::find`, `motion`, `tracking`, `piloting`, `target`, `slash`, `slash::assist_line` | missing | Need find, advanced movement, tracking, boat control, target shortcuts and unselected assists. |
 | `combat`, `cast_loot`, `targeted`, `shield`, `abilities`, `disciplines`, `hud::melody`, `pet` | missing | No general combat, class actions, target interaction, song list or pet orders. See bounded attack, cast and interrupt above. |
 | `contacts`, `sharing`, `sharing::autosplit_line`, `raid::details`, `guild`, `surname`, `bandolier`, `languages`, `motd`, `player_notes`, `whereabouts`, `chat_channels`, `emotes`, `who`, `raid`, `names` | missing | Need contacts, split policy, raid, guild, name, equipment, location and channel state. |
 | `corpses`, `inventory::auto`, `spellbook::sets`, `trade::no_drop`, `bazaar` | missing | Need corpse and item custody, spell sets, trade and market evidence. |
@@ -204,12 +212,13 @@ entries are excluded. No tool accepts a raw slash command.
 | --- | --- | --- |
 | `say`, `'`, `target`, `attack`, `invite`, `camp` | shared | Only the guarded tools for nearby speech, selection, attack state, invitation and camp. |
 | `cast`, `stopcast` | shared | An observed gem and cast identity are required. |
-| `who`, `consider`, `played`, `ignore`, `anonymous`, `afk`, `assist`, `duel`, `decline`, `friends`, `pet`, `yell`, `motd`, `random`, `roleplay`, `lfg`, `whotarget`, `language`, `rtarget`, `findpc`, `inspect`, `inspectbuffs`, `toggleinspect`, `location` | missing | Queries, listing, targeting, pet commands, languages and social state. |
-| `tell`, `msg`, `send`, `ttell`, `gsay`, `shout`, `auction`, `ooc`, `reply`, `channel`, `rsay`, `chat`, `join`, `leave`, `leaveall`, `list`, `announce`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `autojoin` | missing | Tells, reply identity, subscriptions and channels. |
-| `guildsay`, `guildinvite`, `guildremove`, `guilddelete`, `guildstatus`, `guildleader`, `guildwar`, `guildpeace`, `guildmotd`, `getguildmotd` | missing | Guild speech, administration, status and permissions. |
+| `who`, `consider`, `played`, `ignore`, `anonymous`, `afk`, `duel`, `decline`, `friends`, `pet`, `yell`, `motd`, `random`, `roleplay`, `lfg`, `whotarget`, `language`, `rtarget`, `findpc`, `inspect`, `inspectbuffs`, `toggleinspect`, `location` | missing | Queries, listing, targeting, pet commands, languages and social state. |
+| `msg`, `send`, `ttell`, `shout`, `auction`, `ooc`, `reply`, `channel`, `chat`, `join`, `leave`, `leaveall`, `list`, `announce`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `autojoin` | missing | Aliases, reply identity, subscriptions and channels. |
+| `guildinvite`, `guildremove`, `guilddelete`, `guildstatus`, `guildleader`, `guildwar`, `guildpeace`, `guildmotd`, `getguildmotd` | missing | Guild administration, status and permissions. |
 | `consent`, `split`, `autosplit`, `corpse`, `corpsedrag`, `corpsedrop`, `deny`, `loot`, `lootnodrop`, `fastdrop`, `open`, `autoinventory`, `bandolier`, `potionbelt`, `claim`, `veteranReward`, `barter`, `buyer`, `bazaar`, `trader` | missing | Consent, item custody, currency and transactions. |
 | `stopsong`, `shield`, `discipline`, `follow`, `trackplayers`, `stoptracking`, `sit`, `stand`, `book`, `doability`, `tracksort`, `trackfilter`, `targetgroupbuff`, `tgb`, `dismount`, `memspellset`, `autofire`, `rewind`, `melody`, `spellscribe`, `alternateadv`, `sheathe`, `aggressive`, `boat`, `ranged`, `harmtouch`, `layonhands` | missing | Ability, spell, tracking, travel and posture controls. |
-| `disband`, `makeleader`, `gmarknpc`, `rmarknpc`, `marknpc`, `clearmarks`, `makeraidleader`, `raidinvite`, `raiddecline`, `raidaccept`, `raiddisband`, `setloottype`, `addraidlooter`, `removeraidlooter` | missing | Leadership, membership, marks and loot roles. |
+| `assist`, `disband`, `tell`, `gsay`, `rsay`, `guildsay` | shared | Assist a selected player, resolve an observed group decision or send a literal line to a checked audience. |
+| `makeleader`, `gmarknpc`, `rmarknpc`, `marknpc`, `clearmarks`, `makeraidleader`, `raidinvite`, `raiddecline`, `raidaccept`, `raiddisband`, `setloottype`, `addraidlooter`, `removeraidlooter` | missing | Leadership, membership, marks and loot roles. |
 | `dzlisttimers`, `dzaddplayer`, `dzremoveplayer`, `dzswapplayer`, `dzmakeleader`, `dzplayerlist`, `dzquit`, `taskaddplayer`, `taskremoveplayer`, `taskplayerlist`, `taskmakeleader`, `tasktimers`, `taskquit` | missing | Expeditions, task choices and group timers. |
 | `feedback`, `quit`, `petition`, `guidehelp`, `testbuffme`, `beta`, `betabuff`, `exit`, `report`, `log`, `movelog`, `bugreport`, `safelock`, `webupdate`, `viewpetition`, `deletepetition`, `system`, `url`, `www`, `outputfile`, `social`, `pause` | unavailable | Reports, environment, server utilities, external links, files, process exit and macros are outside agent authority. |
 | `surname`, `changename`, `setstartcity`, `resetaas`, `resetCreationServer` | unavailable | No character mutation or reset authority. |
@@ -242,8 +251,8 @@ A recognized slash spelling can be an alias or an unavailable operation.
 | Inventory, cursor, equipment and bandolier | Both hosts expose [carried slots](README.md#carried-inventory) in `observe`. Pending frontend moves, worker predictions and stale data differ. Missing unique item custody, cursor details, equipment, move, split, equip, swap, auto-store, drop, destroy, use, food, drink, poison and tint controls. Never infer ownership from a name. |
 | Loot, corpses, death and prompts | Missing loot open, take, distribution, consent, drag, summon, respawn, resurrection, sacrifice and dialog answers. Check exact corpse, item, prompt generation, full bags and inventory correction before declaring success. |
 | Movement, follow, doors and zoning | Missing navigation, dynamic collision, swimming, ladders, lifts, doors, boats, portals and zone lines. Check progress and support after blocked routes and transfers. A position change alone cannot prove a route is safe. |
-| Group, guild, raid and leadership | Need group member health, leadership, decline, leave, kick, disband, automatic consent settings, invites beyond groups, permissions, raid membership and notes. Compare rosters at both ends after late or replaced invitations. |
-| Chat, contacts and social settings | Missing tells, channel and guild speech, languages, emotes, friend and ignore lists, who, listing flags, links, notes, names and chat events. Distinguish local echo, worker submission and delivery. Reports, credentials and private logs stay outside agent access. |
+| Group, guild, raid and leadership | Need leadership transfer, kick, automatic consent settings, invites beyond groups, permissions, raid membership and notes. Compare rosters at both ends after late or replaced invitations. |
+| Chat, contacts and social settings | Missing additional channels, languages, emotes, friend and ignore lists, who, listing flags, links, notes, names and complete chat history. Distinguish local echo, worker submission and delivery. Reports, credentials and private logs stay outside agent access. |
 | Merchant, bazaar, bank and trade | Missing merchant lists, prices, buy, sell, trader actions, money, split, deposits, withdrawals, offers, acceptance and cancellation. Check item and coin changes, changed offers, disconnect and unresolved transactions. |
 | World interaction, training, tasks and crafting | Missing ground pickups, NPC dialogue, hand-ins, containers, stations, combine, training and quest choices. Bind exact object or slot identities and verify resulting items, currency, skill or task state. |
 

@@ -17,6 +17,7 @@ enum Command {
     Combat(Combat, Option<Spawn>),
     Camp,
     Say(String),
+    Social(super::social::Social),
     Move(MoveCommand, Duration),
     Face(u16),
     GroupInvite(Spawn),
@@ -161,6 +162,13 @@ impl Action {
                 combat(action, kind)?
             }
             Some("camp") => (Command::Camp, 1),
+            Some(
+                "group_decline" | "group_leave" | "group_disband" | "assist" | "tell"
+                | "group_chat" | "guild_chat" | "raid_chat",
+            ) => (
+                Command::Social(super::social::Social::parse(action)?),
+                fields.len(),
+            ),
             Some("say") => {
                 let text = action["text"]
                     .as_str()
@@ -227,6 +235,15 @@ impl Action {
             && text.bytes().all(|b| (32..=126).contains(&b))
     }
 
+    /// A typed social request, to be checked against its retained observation.
+    #[must_use]
+    pub const fn social(&self) -> Option<&super::social::Social> {
+        match &self.command {
+            Command::Social(request) => Some(request),
+            _ => None,
+        }
+    }
+
     /// Plain words validated at the direct action boundary.
     #[must_use]
     pub fn speech(&self) -> Option<&str> {
@@ -261,7 +278,10 @@ impl Action {
     /// Clicking a spawn with an item in hand could give it away.
     #[must_use]
     pub const fn requires_empty_cursor(&self) -> bool {
-        matches!(self.command, Command::Target { .. })
+        matches!(
+            self.command,
+            Command::Target { .. } | Command::Social(super::social::Social::Assist { .. })
+        )
     }
 
     /// The exact selected spawn the executor must still be approaching or inviting.
@@ -307,6 +327,9 @@ impl Action {
                 Combat::Interrupt { .. } => "/stopcast".into(),
             }),
             Command::Camp => Step::Slash("/camp".into()),
+            Command::Social(ref social) => social
+                .chat()
+                .map_or_else(|| Step::Slash(social.slash()), Step::Chat),
             Command::Say(ref text) => Step::Chat(eq_client_core::OutboundChat::Say(text.clone())),
             Command::Move(direction, duration) => Step::Move(direction, duration),
             // As at the keyboard, /invite with a pending invitation accepts

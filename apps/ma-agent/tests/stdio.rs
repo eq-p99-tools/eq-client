@@ -60,7 +60,9 @@ fn the_stdio_binary_reads_an_existing_client_and_prints_only_replies() {
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "ma-agent");
     assert_eq!(replies[1]["result"], json!({}));
     let tools = replies[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20);
+    for name in eq_client_script::control::protocol::DIRECT_ACTIONS {
+        assert!(tools.iter().any(|tool| tool["name"] == *name), "{name}");
+    }
     assert!(tools.iter().any(|tool| tool["name"] == "changes_since"));
     assert!(tools.iter().any(|tool| tool["name"] == "nearby_page"));
     assert_eq!(

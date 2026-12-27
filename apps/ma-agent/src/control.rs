@@ -206,8 +206,7 @@ impl Control {
                 }
                 self.publish(&status, json!({"op":"stop","run_id":id}), tick)
             }
-            "say" | "move" | "face" | "target" | "approach" | "group_invite" | "group_accept"
-            | "attack_on" | "attack_off" | "cast" | "interrupt" => {
+            kind if eq_client_script::control::protocol::DIRECT_ACTIONS.contains(&kind) => {
                 self.action(name, args, tick, |_, _| Ok(()))
             }
             _ => Err("invalid_arguments".into()),
@@ -759,13 +758,23 @@ fn checked_action(
     current: &Value,
 ) -> Result<Value, &'static str> {
     same_control(seen, current)?;
+    if name == "assist"
+        && (!same_actor(&seen["target"], args) || !same_actor(&current["target"], args))
+    {
+        return Err("target_changed");
+    }
+    if matches!(name, "group_leave" | "group_disband" | "group_chat")
+        && (seen["group"].is_null() || seen["group"] != current["group"])
+    {
+        return Err("group_changed");
+    }
     let mut action = args.clone();
     action["kind"] = json!(name);
     if matches!(name, "attack_on" | "attack_off" | "cast" | "interrupt") {
         for view in [seen, current] {
             check_combat(name, args, view)?;
         }
-    } else if name == "group_accept" {
+    } else if matches!(name, "group_accept" | "group_decline") {
         let offer = &seen["group_invitation"];
         if offer.is_null()
             || offer["id"] != args["invitation_id"]

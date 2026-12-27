@@ -1,3 +1,4 @@
+mod assist_tests;
 mod attack;
 mod events_tests;
 mod magic;
@@ -5,6 +6,7 @@ mod motion;
 mod nearby;
 mod party;
 mod play;
+mod social_tests;
 mod target;
 use super::{Host, config::Args};
 use clap::Parser;
