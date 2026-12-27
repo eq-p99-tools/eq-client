@@ -23,7 +23,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
+    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@d2bb02aed012611b3cc7de8c1ea42a2696e035db
 
   linux:
     needs: validate
@@ -132,7 +132,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath "unsigned/$env:WINDOWS_EXE" -Algorithm SHA256).Hash
           if ($hash -cne $env:EXPECTED) { throw 'Unsigned executable changed' }
       - name: Sign the Windows executable
-        uses: eq-p99-tools/release-workflows/actions/sign-windows@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
+        uses: eq-p99-tools/release-workflows/actions/sign-windows@d2bb02aed012611b3cc7de8c1ea42a2696e035db
         with:
           path: ${{ github.workspace }}/unsigned/${{ env.WINDOWS_EXE }}
         env:
@@ -262,7 +262,7 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
+    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@d2bb02aed012611b3cc7de8c1ea42a2696e035db
     with:
       title: Marginal Advantage {tag}
       artifacts: ma-release
@@ -286,7 +286,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/late-macos.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
+    uses: eq-p99-tools/release-workflows/.github/workflows/late-macos.yml@d2bb02aed012611b3cc7de8c1ea42a2696e035db
     with:
       release-id: ${{ needs.draft.outputs.release-id }}
       artifact-id: ${{ needs.macos.outputs.artifact-id }}
