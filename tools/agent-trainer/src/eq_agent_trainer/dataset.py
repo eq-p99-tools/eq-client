@@ -102,15 +102,16 @@ def _iter_zstd_frames(
     stream: BinaryIO,
     truncation_out: list[str],
 ) -> Iterator[TrajectoryFrame]:
-    """Stream-decompress length-prefixed frames, yielding all complete frames even on truncation."""
+    """Stream-decompress one or more concatenated zstd frames, recovering complete records."""
     dctx = zstd.ZstdDecompressor()
     decomp = dctx.decompressobj()
     buf = bytearray()
-    eof = False
+    pending = b""
+    stream_eof = False
     zstd_error: str | None = None
+    saw_any_input = False
 
-    while True:
-        # Drain every complete length-prefixed frame currently available in `buf`.
+    def _drain_complete() -> Iterator[TrajectoryFrame]:
         while len(buf) >= _FRAME_HEADER.size:
             (frame_len,) = _FRAME_HEADER.unpack_from(buf, 0)
             if frame_len > MAX_IPC_FRAME_BYTES:
@@ -124,26 +125,57 @@ def _iter_zstd_frames(
             del buf[:total]
             yield TrajectoryFrame.from_wire(decode_msgpack(payload))
 
-        if eof or zstd_error is not None:
-            if zstd_error is not None:
-                truncation_out.append(zstd_error)
-            elif buf:
-                truncation_out.append(f"truncated trailing zstd frame ({len(buf)} leftover bytes)")
-            elif not decomp.eof:
-                truncation_out.append("zstd stream ended before frame epilogue (truncated file)")
+    while True:
+        yield from _drain_complete()
+
+        if zstd_error is not None:
+            truncation_out.append(zstd_error)
             break
 
-        chunk = stream.read(_ZSTD_READ_CHUNK_BYTES)
-        if not chunk:
-            eof = True
-            try:
-                tail = decomp.flush()
-                if tail:
-                    buf.extend(tail)
-            except zstd.ZstdError as exc:
-                zstd_error = f"truncated zstd stream: {exc}"
-            continue
+        if decomp.eof:
+            if decomp.unused_data:
+                pending = decomp.unused_data + pending
+            if not pending and not stream_eof:
+                nxt = stream.read(_ZSTD_READ_CHUNK_BYTES)
+                if nxt:
+                    pending = nxt
+                else:
+                    stream_eof = True
+            if pending:
+                decomp = dctx.decompressobj()
+            else:
+                if buf:
+                    truncation_out.append(
+                        f"truncated trailing zstd frame ({len(buf)} leftover bytes)"
+                    )
+                break
 
+        if pending:
+            chunk = pending
+            pending = b""
+        else:
+            chunk = stream.read(_ZSTD_READ_CHUNK_BYTES)
+            if not chunk:
+                stream_eof = True
+                try:
+                    tail = decomp.flush()
+                    if tail:
+                        buf.extend(tail)
+                except zstd.ZstdError as exc:
+                    zstd_error = f"truncated zstd stream: {exc}"
+                    continue
+                yield from _drain_complete()
+                if buf:
+                    truncation_out.append(
+                        f"truncated trailing zstd frame ({len(buf)} leftover bytes)"
+                    )
+                elif saw_any_input and not decomp.eof:
+                    truncation_out.append(
+                        "zstd stream ended before frame epilogue (truncated file)"
+                    )
+                break
+
+        saw_any_input = True
         try:
             decompressed = decomp.decompress(chunk)
         except zstd.ZstdError as exc:

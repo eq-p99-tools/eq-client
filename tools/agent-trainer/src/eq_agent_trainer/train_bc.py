@@ -1,0 +1,1016 @@
+"""Stage 1 Offline Behavior Cloning and Stage 2 DAgger trainer (`train_bc.py`).
+
+Implements `docs/agent-training-spec.md` Sections 4, 5, 7, and 8:
+- Contiguous `burn_in + train_len` windows (`32 + 64 = 96` ticks default) strictly within one
+  `episode_id`, running the burn-in prefix under `torch.no_grad()` to warm the GRU hidden state
+  and resetting `h` on `recurrent_reset`.
+- Zero loss weight on `TrajectorySource::Model(_)` frames (warm-up only — never imitated) and on
+  `fallback_tick == true` frames.
+- Upweighting for `Human` (`3x`) and `HumanTakeover` (`5x`) demonstrations over `Heuristic` (`1x`).
+- Per-head masked-action hygiene: any recorded label falling on a masked-out action (or `-1`)
+  zeroes only that head's loss on that frame (preventing `-inf`/`NaN`) and increments
+  `masked_human_action_count[head]`.
+- Episode-level 90/10 train/val split, rare-event recall logging (`Taunt`, `Assist`, `Sit`, target
+  switches), TensorBoard summaries, and `weights_only=True` checkpoints.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+import random
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import Tensor
+from torch.utils.tensorboard import SummaryWriter
+
+from eq_agent_trainer.constants import ABILITY_SLOTS, MAX_GROUP_MEMBERS, MAX_NEARBY_ACTORS
+from eq_agent_trainer.contract import TrajectoryFrame
+from eq_agent_trainer.dataset import (
+    EpisodeKey,
+    group_episodes,
+    read_eqtraj_checked,
+    split_episodes_by_id,
+)
+from eq_agent_trainer.featurizer import (
+    ABILITY_DIM,
+    AUTO_ATTACK_DIM,
+    DEFAULT_FEATURIZER_CONFIG,
+    ENTITY_DIM,
+    GROUP_DIM,
+    LOCOMOTION_MODE_DIM,
+    POSTURE_DIM,
+    SELF_DIM,
+    STEER_DIM,
+    TARGET_PTR_ASSIST_OFFSET,
+    TARGET_PTR_DIM,
+    TARGET_PTR_ENTITY_OFFSET,
+    EventRingAccumulator,
+    FeaturizerConfig,
+    compute_action_masks,
+    encode_frame_to_labels,
+    featurize_observation,
+)
+from eq_agent_trainer.model import (
+    ModelConfig,
+    PolicyOutputs,
+    TacticalPolicyNet,
+    load_policy_weights,
+    masked_logits,
+    save_policy_weights,
+)
+
+LOGGER = logging.getLogger(__name__)
+HEAD_NAMES: tuple[str, ...] = ("locomotion_mode", "target_ptr", "auto_attack", "ability", "posture")
+TAUNT_ABILITY_LABEL: int = 1 + ABILITY_SLOTS.index("Taunt")
+
+
+@dataclass(frozen=True, slots=True)
+class BCTrainConfig:
+    """Hyperparameters for Stage 1 BC and Stage 2 DAgger fine-tuning."""
+
+    burn_in: int = 32
+    train_len: int = 64
+    window_stride: int = 32
+    batch_size: int = 32
+    epochs: int = 10
+    lr: float = 3e-4
+    weight_decay: float = 1e-4
+    grad_clip_norm: float = 1.0
+    val_fraction: float = 0.1
+    seed: int = 42
+    device: str = "cuda"
+    use_bf16: bool = True
+
+    # Source weights (Model is ALWAYS 0.0 and never configurable to > 0)
+    heuristic_weight: float = 1.0
+    human_weight: float = 3.0
+    human_takeover_weight: float = 5.0
+
+    # Per-head loss weights & rare-event non-NoOp weighting
+    w_mode: float = 1.0
+    w_steer: float = 2.0
+    w_ptr: float = 1.5
+    w_atk: float = 1.5
+    w_ab: float = 1.5
+    w_pos: float = 1.0
+    non_noop_weight: float = 4.0
+    huber_delta: float = 0.25
+
+    policy_version: int = 1
+    enable_tensorboard: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class PreparedEpisode:
+    """Pre-featurized tensors and labels for a single complete episode."""
+
+    key: EpisodeKey
+    length: int
+    self_vec: np.ndarray  # float32[L, SELF_DIM]
+    entities: np.ndarray  # float32[L, 24, ENTITY_DIM]
+    entity_mask: np.ndarray  # bool[L, 24]
+    group: np.ndarray  # float32[L, 6, GROUP_DIM]
+    group_mask: np.ndarray  # bool[L, 6]
+    recurrent_reset: np.ndarray  # bool[L]
+
+    # Action labels
+    locomotion_mode: np.ndarray  # int64[L]
+    steer: np.ndarray  # float32[L, 3]
+    target_ptr: np.ndarray  # int64[L]
+    auto_attack: np.ndarray  # int64[L]
+    ability: np.ndarray  # int64[L]
+    posture: np.ndarray  # int64[L]
+
+    # Hard masks (with target-mutation barrier applied to auto_attack & ability)
+    locomotion_mask: np.ndarray  # bool[L, 4]
+    steer_active: np.ndarray  # bool[L]
+    target_ptr_mask: np.ndarray  # bool[L, 32]
+    auto_attack_mask: np.ndarray  # bool[L, 3]
+    ability_mask: np.ndarray  # bool[L, 13]
+    posture_mask: np.ndarray  # bool[L, 3]
+
+    # Sample weighting & provenance
+    sample_weight: np.ndarray  # float32[L] (0.0 for Model and fallback_tick frames)
+    is_human: np.ndarray  # bool[L] (Human or HumanTakeover)
+
+
+@dataclass(slots=True)
+class BCChunkBatch:
+    """Collated `[B, burn_in + train_len, ...]` chunk batch strictly within episode boundaries."""
+
+    self_vec: Tensor
+    entities: Tensor
+    entity_mask: Tensor
+    group: Tensor
+    group_mask: Tensor
+    recurrent_reset: Tensor
+    locomotion_mode: Tensor
+    steer: Tensor
+    target_ptr: Tensor
+    auto_attack: Tensor
+    ability: Tensor
+    posture: Tensor
+    locomotion_mask: Tensor
+    steer_active: Tensor
+    target_ptr_mask: Tensor
+    auto_attack_mask: Tensor
+    ability_mask: Tensor
+    posture_mask: Tensor
+    sample_weight: Tensor
+    is_human: Tensor
+    valid_step: Tensor  # bool[B, W] (False on right-padded slots for short episodes)
+
+
+@dataclass(slots=True)
+class BCEvalMetrics:
+    """Loss, per-head accuracy, steer MSE, masked-human counters, and rare-event recall."""
+
+    loss: float = 0.0
+    supervised_steps: int = 0
+    head_accuracy: dict[str, float] = field(default_factory=dict)
+    steer_mse: float = 0.0
+    masked_human_action_count: dict[str, int] = field(
+        default_factory=lambda: {h: 0 for h in HEAD_NAMES}
+    )
+    masked_total_action_count: dict[str, int] = field(
+        default_factory=lambda: {h: 0 for h in HEAD_NAMES}
+    )
+    rare_recall: dict[str, float] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "loss": self.loss,
+            "supervised_steps": self.supervised_steps,
+            "head_accuracy": dict(self.head_accuracy),
+            "steer_mse": self.steer_mse,
+            "masked_human_action_count": dict(self.masked_human_action_count),
+            "masked_total_action_count": dict(self.masked_total_action_count),
+            "rare_recall": dict(self.rare_recall),
+        }
+
+
+def source_loss_weight(frame: TrajectoryFrame, cfg: BCTrainConfig) -> float:
+    """Return the BC/DAgger loss weight for `frame` (`0.0` for `Model` and `fallback_tick`)."""
+    if frame.fallback_tick:
+        return 0.0
+    kind = frame.source.kind
+    if kind == "Model":
+        return 0.0  # Never imitate Model frames — warm-up only!
+    if kind == "HumanTakeover":
+        return float(cfg.human_takeover_weight)
+    if kind == "Human":
+        return float(cfg.human_weight)
+    if kind == "Heuristic":
+        return float(cfg.heuristic_weight)
+    return 0.0
+
+
+def prepare_episode(
+    key: EpisodeKey,
+    frames: Sequence[TrajectoryFrame],
+    cfg: BCTrainConfig,
+    *,
+    featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
+) -> PreparedEpisode:
+    """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
+    n = len(frames)
+    if n == 0:
+        raise ValueError(f"Episode {key} has zero frames")
+
+    self_vec = np.zeros((n, SELF_DIM), dtype=np.float32)
+    entities = np.zeros((n, MAX_NEARBY_ACTORS, ENTITY_DIM), dtype=np.float32)
+    entity_mask = np.zeros((n, MAX_NEARBY_ACTORS), dtype=np.bool_)
+    group = np.zeros((n, MAX_GROUP_MEMBERS, GROUP_DIM), dtype=np.float32)
+    group_mask = np.zeros((n, MAX_GROUP_MEMBERS), dtype=np.bool_)
+    recurrent_reset = np.zeros(n, dtype=np.bool_)
+
+    locomotion_mode = np.zeros(n, dtype=np.int64)
+    steer = np.zeros((n, STEER_DIM), dtype=np.float32)
+    target_ptr = np.zeros(n, dtype=np.int64)
+    auto_attack = np.zeros(n, dtype=np.int64)
+    ability = np.zeros(n, dtype=np.int64)
+    posture = np.zeros(n, dtype=np.int64)
+
+    locomotion_mask = np.zeros((n, LOCOMOTION_MODE_DIM), dtype=np.bool_)
+    steer_active = np.zeros(n, dtype=np.bool_)
+    target_ptr_mask = np.zeros((n, TARGET_PTR_DIM), dtype=np.bool_)
+    auto_attack_mask = np.zeros((n, AUTO_ATTACK_DIM), dtype=np.bool_)
+    ability_mask = np.zeros((n, ABILITY_DIM), dtype=np.bool_)
+    posture_mask = np.zeros((n, POSTURE_DIM), dtype=np.bool_)
+
+    sample_weight = np.zeros(n, dtype=np.float32)
+    is_human = np.zeros(n, dtype=np.bool_)
+
+    ring = EventRingAccumulator(config=featurizer_config)
+    for t, frame in enumerate(frames):
+        reset = bool(t == 0 or frame.episode_reset or frame.recurrent_reset)
+        feat = featurize_observation(
+            frame.obs,
+            event_ring=ring,
+            reset_event_ring=reset,
+            config=featurizer_config,
+        )
+        labels = encode_frame_to_labels(frame, feat.ordered_entities, feat.ordered_group)
+        # Recompute combat masks with the recorded target-mutation barrier state.
+        masks = (
+            compute_action_masks(
+                frame.obs, feat.ordered_entities, feat.ordered_group, target_changed=True
+            )
+            if labels.target_changed
+            else feat.masks
+        )
+
+        self_vec[t] = feat.self_vec
+        entities[t] = feat.entities
+        entity_mask[t] = feat.entity_mask
+        group[t] = feat.group
+        group_mask[t] = feat.group_mask
+        recurrent_reset[t] = bool(frame.recurrent_reset or frame.episode_reset)
+
+        locomotion_mode[t] = labels.locomotion_mode
+        steer[t] = labels.steer
+        target_ptr[t] = labels.target_ptr
+        auto_attack[t] = labels.auto_attack
+        ability[t] = labels.ability
+        posture[t] = labels.posture
+
+        locomotion_mask[t] = masks.locomotion_mode
+        steer_active[t] = masks.steer_active
+        target_ptr_mask[t] = masks.target_ptr
+        auto_attack_mask[t] = masks.auto_attack
+        ability_mask[t] = masks.ability
+        posture_mask[t] = masks.posture
+
+        sample_weight[t] = source_loss_weight(frame, cfg)
+        is_human[t] = frame.source.kind in ("Human", "HumanTakeover")
+
+    return PreparedEpisode(
+        key=key,
+        length=n,
+        self_vec=self_vec,
+        entities=entities,
+        entity_mask=entity_mask,
+        group=group,
+        group_mask=group_mask,
+        recurrent_reset=recurrent_reset,
+        locomotion_mode=locomotion_mode,
+        steer=steer,
+        target_ptr=target_ptr,
+        auto_attack=auto_attack,
+        ability=ability,
+        posture=posture,
+        locomotion_mask=locomotion_mask,
+        steer_active=steer_active,
+        target_ptr_mask=target_ptr_mask,
+        auto_attack_mask=auto_attack_mask,
+        ability_mask=ability_mask,
+        posture_mask=posture_mask,
+        sample_weight=sample_weight,
+        is_human=is_human,
+    )
+
+
+def build_window_index(
+    episodes: Sequence[PreparedEpisode],
+    *,
+    burn_in: int,
+    train_len: int,
+    stride: int,
+) -> list[tuple[int, int]]:
+    """Build `(episode_idx, start_offset)` windows strictly within each episode.
+
+    Each window spans `[start - burn_in, start + train_len)` where `start` is the start of the
+    supervised suffix. When `start < burn_in`, the leading burn-in slots are zero-padded and
+    masked out via `valid_step = False`, so every supervised frame from tick 0 onward is covered
+    without ever crossing episode boundaries.
+    """
+    if burn_in < 0 or train_len <= 0 or stride <= 0:
+        raise ValueError(f"Invalid window params: burn_in={burn_in}, train_len={train_len}")
+    windows: list[tuple[int, int]] = []
+    for ep_idx, ep in enumerate(episodes):
+        if ep.length == 0:
+            continue
+        # Only include windows that contain at least one supervised tick (weight > 0) in suffix
+        starts = list(range(0, ep.length, stride))
+        if ep.length > train_len and starts[-1] + train_len < ep.length:
+            starts.append(ep.length - train_len)
+        for sup_start in starts:
+            sup_end = min(ep.length, sup_start + train_len)
+            if float(ep.sample_weight[sup_start:sup_end].sum()) > 0.0:
+                windows.append((ep_idx, sup_start))
+    return windows
+
+
+def collate_windows(
+    episodes: Sequence[PreparedEpisode],
+    window_specs: Sequence[tuple[int, int]],
+    *,
+    burn_in: int,
+    train_len: int,
+    device: torch.device | str = "cpu",
+) -> BCChunkBatch:
+    """Collate `(episode_idx, sup_start)` specs into a `[B, burn_in + train_len, ...]` tensor batch.
+
+    Left-pads missing burn-in prefix when `sup_start < burn_in` and right-pads missing suffix when
+    `sup_start + train_len > ep.length`, marking padded slots with `valid_step = False` and
+    `sample_weight = 0.0`.
+    """
+    bsz = len(window_specs)
+    win = burn_in + train_len
+
+    self_vec = np.zeros((bsz, win, SELF_DIM), dtype=np.float32)
+    entities = np.zeros((bsz, win, MAX_NEARBY_ACTORS, ENTITY_DIM), dtype=np.float32)
+    entity_mask = np.zeros((bsz, win, MAX_NEARBY_ACTORS), dtype=np.bool_)
+    group = np.zeros((bsz, win, MAX_GROUP_MEMBERS, GROUP_DIM), dtype=np.float32)
+    group_mask = np.zeros((bsz, win, MAX_GROUP_MEMBERS), dtype=np.bool_)
+    recurrent_reset = np.zeros((bsz, win), dtype=np.bool_)
+
+    loco_mode = np.zeros((bsz, win), dtype=np.int64)
+    steer = np.zeros((bsz, win, STEER_DIM), dtype=np.float32)
+    target_ptr = np.zeros((bsz, win), dtype=np.int64)
+    auto_attack = np.zeros((bsz, win), dtype=np.int64)
+    ability = np.zeros((bsz, win), dtype=np.int64)
+    posture = np.zeros((bsz, win), dtype=np.int64)
+
+    loco_mask = np.zeros((bsz, win, LOCOMOTION_MODE_DIM), dtype=np.bool_)
+    loco_mask[:, :, 0] = True
+    steer_active = np.zeros((bsz, win), dtype=np.bool_)
+    ptr_mask = np.zeros((bsz, win, TARGET_PTR_DIM), dtype=np.bool_)
+    ptr_mask[:, :, 0] = True
+    atk_mask = np.zeros((bsz, win, AUTO_ATTACK_DIM), dtype=np.bool_)
+    atk_mask[:, :, 0] = True
+    ab_mask = np.zeros((bsz, win, ABILITY_DIM), dtype=np.bool_)
+    ab_mask[:, :, 0] = True
+    pos_mask = np.zeros((bsz, win, POSTURE_DIM), dtype=np.bool_)
+    pos_mask[:, :, 0] = True
+
+    sample_weight = np.zeros((bsz, win), dtype=np.float32)
+    is_human = np.zeros((bsz, win), dtype=np.bool_)
+    valid_step = np.zeros((bsz, win), dtype=np.bool_)
+
+    for b, (ep_idx, sup_start) in enumerate(window_specs):
+        ep = episodes[ep_idx]
+        raw_start = sup_start - burn_in
+        ep_start = max(0, raw_start)
+        dst_start = ep_start - raw_start  # > 0 when left-padding burn-in
+        ep_end = min(ep.length, sup_start + train_len)
+        count = ep_end - ep_start
+        if count <= 0:
+            continue
+        dst_end = dst_start + count
+
+        self_vec[b, dst_start:dst_end] = ep.self_vec[ep_start:ep_end]
+        entities[b, dst_start:dst_end] = ep.entities[ep_start:ep_end]
+        entity_mask[b, dst_start:dst_end] = ep.entity_mask[ep_start:ep_end]
+        group[b, dst_start:dst_end] = ep.group[ep_start:ep_end]
+        group_mask[b, dst_start:dst_end] = ep.group_mask[ep_start:ep_end]
+        recurrent_reset[b, dst_start:dst_end] = ep.recurrent_reset[ep_start:ep_end]
+        # Force reset on first valid tick of a left-padded window so zero padding doesn't pollute h
+        if dst_start > 0:
+            recurrent_reset[b, dst_start] = True
+
+        loco_mode[b, dst_start:dst_end] = ep.locomotion_mode[ep_start:ep_end]
+        steer[b, dst_start:dst_end] = ep.steer[ep_start:ep_end]
+        target_ptr[b, dst_start:dst_end] = ep.target_ptr[ep_start:ep_end]
+        auto_attack[b, dst_start:dst_end] = ep.auto_attack[ep_start:ep_end]
+        ability[b, dst_start:dst_end] = ep.ability[ep_start:ep_end]
+        posture[b, dst_start:dst_end] = ep.posture[ep_start:ep_end]
+
+        loco_mask[b, dst_start:dst_end] = ep.locomotion_mask[ep_start:ep_end]
+        steer_active[b, dst_start:dst_end] = ep.steer_active[ep_start:ep_end]
+        ptr_mask[b, dst_start:dst_end] = ep.target_ptr_mask[ep_start:ep_end]
+        atk_mask[b, dst_start:dst_end] = ep.auto_attack_mask[ep_start:ep_end]
+        ab_mask[b, dst_start:dst_end] = ep.ability_mask[ep_start:ep_end]
+        pos_mask[b, dst_start:dst_end] = ep.posture_mask[ep_start:ep_end]
+
+        sample_weight[b, dst_start:dst_end] = ep.sample_weight[ep_start:ep_end]
+        is_human[b, dst_start:dst_end] = ep.is_human[ep_start:ep_end]
+        valid_step[b, dst_start:dst_end] = True
+
+    dev = torch.device(device)
+    return BCChunkBatch(
+        self_vec=torch.from_numpy(self_vec).to(dev),
+        entities=torch.from_numpy(entities).to(dev),
+        entity_mask=torch.from_numpy(entity_mask).to(dev),
+        group=torch.from_numpy(group).to(dev),
+        group_mask=torch.from_numpy(group_mask).to(dev),
+        recurrent_reset=torch.from_numpy(recurrent_reset).to(dev),
+        locomotion_mode=torch.from_numpy(loco_mode).to(dev),
+        steer=torch.from_numpy(steer).to(dev),
+        target_ptr=torch.from_numpy(target_ptr).to(dev),
+        auto_attack=torch.from_numpy(auto_attack).to(dev),
+        ability=torch.from_numpy(ability).to(dev),
+        posture=torch.from_numpy(posture).to(dev),
+        locomotion_mask=torch.from_numpy(loco_mask).to(dev),
+        steer_active=torch.from_numpy(steer_active).to(dev),
+        target_ptr_mask=torch.from_numpy(ptr_mask).to(dev),
+        auto_attack_mask=torch.from_numpy(atk_mask).to(dev),
+        ability_mask=torch.from_numpy(ab_mask).to(dev),
+        posture_mask=torch.from_numpy(pos_mask).to(dev),
+        sample_weight=torch.from_numpy(sample_weight).to(dev),
+        is_human=torch.from_numpy(is_human).to(dev),
+        valid_step=torch.from_numpy(valid_step).to(dev),
+    )
+
+
+def _masked_head_ce(
+    logits: Tensor,  # [B, T, C]
+    labels: Tensor,  # [B, T]
+    mask: Tensor,  # bool[B, T, C]
+    base_weight: Tensor,  # float[B, T] (already 0 on padded/Model/fallback steps)
+    is_human: Tensor,  # bool[B, T]
+    *,
+    non_noop_weight: float,
+) -> tuple[Tensor, int, int, int, int, Tensor, Tensor]:
+    """Compute masked weighted CE, dropping & counting mask-forbidden labels per head.
+
+    Returns `(loss_scalar, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds,
+    valid_mask)`.
+    """
+    num_classes = logits.shape[-1]
+    supervised = base_weight > 0.0
+    in_bounds = (labels >= 0) & (labels < num_classes)
+    safe_labels = labels.clamp(0, num_classes - 1)
+    label_allowed = mask.gather(-1, safe_labels.unsqueeze(-1)).squeeze(-1)
+
+    valid = supervised & in_bounds & label_allowed
+    forbidden = supervised & (~valid)
+    masked_total_cnt = int(forbidden.sum().item())
+    masked_human_cnt = int((forbidden & is_human).sum().item())
+
+    safe_logits = masked_logits(logits, mask)
+    log_probs = F.log_softmax(safe_logits, dim=-1)
+    nll = -log_probs.gather(-1, safe_labels.unsqueeze(-1)).squeeze(-1)
+
+    # Zero out forbidden/unsupervised frames BEFORE multiplying so NaN/Inf can never propagate.
+    nll = torch.where(valid, nll, torch.zeros_like(nll))
+    event_mult = torch.where(
+        safe_labels > 0,
+        torch.full_like(base_weight, float(non_noop_weight)),
+        torch.ones_like(base_weight),
+    )
+    eff_weight = torch.where(valid, base_weight * event_mult, torch.zeros_like(base_weight))
+    denom = eff_weight.sum()
+    if float(denom.item()) > 0.0:
+        loss = (nll * eff_weight).sum() / denom
+    else:
+        # Keep gradient graph attached with zero contribution so `.backward()` never fails
+        loss = safe_logits.sum() * 0.0
+
+    preds = safe_logits.argmax(dim=-1)
+    correct_cnt = int(((preds == safe_labels) & valid).sum().item())
+    valid_cnt = int(valid.sum().item())
+    return loss, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds, valid
+
+
+def compute_bc_chunk_loss(
+    model: TacticalPolicyNet,
+    batch: BCChunkBatch,
+    cfg: BCTrainConfig,
+) -> tuple[Tensor, dict[str, Any]]:
+    """Run `burn_in` (`no_grad`) + `train_len` (grad) forward pass and compute masked BC loss."""
+    bsz = batch.self_vec.shape[0]
+    burn_in = cfg.burn_in
+    device = batch.self_vec.device
+    use_bf16 = bool(cfg.use_bf16 and device.type == "cuda" and torch.cuda.is_bf16_supported())
+
+    h = model.initial_hidden(bsz, device=device)
+    if burn_in > 0:
+        with (
+            torch.no_grad(),
+            torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16),
+        ):
+            _, h = model.forward_sequence(
+                batch.self_vec[:, :burn_in],
+                batch.entities[:, :burn_in],
+                batch.entity_mask[:, :burn_in],
+                batch.group[:, :burn_in],
+                batch.group_mask[:, :burn_in],
+                h,
+                batch.recurrent_reset[:, :burn_in],
+            )
+        h = h.detach().float()
+
+    with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
+        out: PolicyOutputs
+        out, _ = model.forward_sequence(
+            batch.self_vec[:, burn_in:],
+            batch.entities[:, burn_in:],
+            batch.entity_mask[:, burn_in:],
+            batch.group[:, burn_in:],
+            batch.group_mask[:, burn_in:],
+            h,
+            batch.recurrent_reset[:, burn_in:],
+        )
+
+    # Slice labels/masks to the supervised suffix `[burn_in:]`
+    sup_valid = batch.valid_step[:, burn_in:]
+    base_w = torch.where(
+        sup_valid,
+        batch.sample_weight[:, burn_in:],
+        torch.zeros_like(batch.sample_weight[:, burn_in:]),
+    )
+    is_human = batch.is_human[:, burn_in:]
+
+    loco_labels = batch.locomotion_mode[:, burn_in:]
+    steer_targets = batch.steer[:, burn_in:]
+    steer_act = batch.steer_active[:, burn_in:]
+    ptr_labels = batch.target_ptr[:, burn_in:]
+    atk_labels = batch.auto_attack[:, burn_in:]
+    ab_labels = batch.ability[:, burn_in:]
+    pos_labels = batch.posture[:, burn_in:]
+
+    mode_loss, mh_mode, mt_mode, c_mode, n_mode, _, _ = _masked_head_ce(
+        out.locomotion_logits,
+        loco_labels,
+        batch.locomotion_mask[:, burn_in:],
+        base_w,
+        is_human,
+        non_noop_weight=1.0,
+    )
+    ptr_loss, mh_ptr, mt_ptr, c_ptr, n_ptr, ptr_preds, ptr_valid = _masked_head_ce(
+        out.target_logits,
+        ptr_labels,
+        batch.target_ptr_mask[:, burn_in:],
+        base_w,
+        is_human,
+        non_noop_weight=cfg.non_noop_weight,
+    )
+    atk_loss, mh_atk, mt_atk, c_atk, n_atk, _, _ = _masked_head_ce(
+        out.auto_attack_logits,
+        atk_labels,
+        batch.auto_attack_mask[:, burn_in:],
+        base_w,
+        is_human,
+        non_noop_weight=cfg.non_noop_weight,
+    )
+    ab_loss, mh_ab, mt_ab, c_ab, n_ab, ab_preds, ab_valid = _masked_head_ce(
+        out.ability_logits,
+        ab_labels,
+        batch.ability_mask[:, burn_in:],
+        base_w,
+        is_human,
+        non_noop_weight=cfg.non_noop_weight,
+    )
+    pos_loss, mh_pos, mt_pos, c_pos, n_pos, pos_preds, pos_valid = _masked_head_ce(
+        out.posture_logits,
+        pos_labels,
+        batch.posture_mask[:, burn_in:],
+        base_w,
+        is_human,
+        non_noop_weight=cfg.non_noop_weight,
+    )
+
+    # Continuous Steer Huber loss ONLY where mode == Steer (1) & steer_active & weight > 0
+    steer_mask = (base_w > 0.0) & (loco_labels == 1) & steer_act
+    steer_pred_f = out.steer_mean.float()
+    steer_err = F.huber_loss(
+        steer_pred_f, steer_targets.float(), reduction="none", delta=cfg.huber_delta
+    ).mean(dim=-1)
+    steer_w = torch.where(steer_mask, base_w, torch.zeros_like(base_w))
+    steer_denom = steer_w.sum()
+    if float(steer_denom.item()) > 0.0:
+        steer_loss = (steer_err * steer_w).sum() / steer_denom
+        steer_sq = (steer_pred_f - steer_targets.float()).pow(2).mean(dim=-1)
+        steer_mse_sum = float((steer_sq * steer_mask.float()).sum().item())
+        steer_cnt = int(steer_mask.sum().item())
+    else:
+        steer_loss = steer_pred_f.sum() * 0.0
+        steer_mse_sum = 0.0
+        steer_cnt = 0
+
+    total_loss = (
+        cfg.w_mode * mode_loss
+        + cfg.w_steer * steer_loss
+        + cfg.w_ptr * ptr_loss
+        + cfg.w_atk * atk_loss
+        + cfg.w_ab * ab_loss
+        + cfg.w_pos * pos_loss
+    )
+
+    # Rare-event recall counts: Taunt, Assist, Sit, target switch
+    taunt_pos = ab_valid & (ab_labels == TAUNT_ABILITY_LABEL)
+    assist_pos = (
+        ptr_valid
+        & (ptr_labels >= TARGET_PTR_ASSIST_OFFSET)
+        & (ptr_labels < TARGET_PTR_ENTITY_OFFSET)
+    )
+    sit_pos = pos_valid & (pos_labels == 2)
+    switch_pos = ptr_valid & (ptr_labels > 0)
+
+    stats: dict[str, Any] = {
+        "loss": float(total_loss.detach().item()),
+        "supervised_steps": int((base_w > 0.0).sum().item()),
+        "correct": {
+            "locomotion_mode": c_mode,
+            "target_ptr": c_ptr,
+            "auto_attack": c_atk,
+            "ability": c_ab,
+            "posture": c_pos,
+        },
+        "total": {
+            "locomotion_mode": n_mode,
+            "target_ptr": n_ptr,
+            "auto_attack": n_atk,
+            "ability": n_ab,
+            "posture": n_pos,
+        },
+        "masked_human": {
+            "locomotion_mode": mh_mode,
+            "target_ptr": mh_ptr,
+            "auto_attack": mh_atk,
+            "ability": mh_ab,
+            "posture": mh_pos,
+        },
+        "masked_total": {
+            "locomotion_mode": mt_mode,
+            "target_ptr": mt_ptr,
+            "auto_attack": mt_atk,
+            "ability": mt_ab,
+            "posture": mt_pos,
+        },
+        "steer_mse_sum": steer_mse_sum,
+        "steer_cnt": steer_cnt,
+        "rare_hits": {
+            "taunt": int((taunt_pos & (ab_preds == TAUNT_ABILITY_LABEL)).sum().item()),
+            "assist": int((assist_pos & (ptr_preds == ptr_labels)).sum().item()),
+            "sit": int((sit_pos & (pos_preds == 2)).sum().item()),
+            "target_switch": int((switch_pos & (ptr_preds == ptr_labels)).sum().item()),
+        },
+        "rare_total": {
+            "taunt": int(taunt_pos.sum().item()),
+            "assist": int(assist_pos.sum().item()),
+            "sit": int(sit_pos.sum().item()),
+            "target_switch": int(switch_pos.sum().item()),
+        },
+    }
+    return total_loss, stats
+
+
+def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
+    metrics = BCEvalMetrics()
+    if not chunk_stats:
+        return metrics
+
+    loss_sum = 0.0
+    total_batches = 0
+    correct = {h: 0 for h in HEAD_NAMES}
+    total = {h: 0 for h in HEAD_NAMES}
+    masked_human = {h: 0 for h in HEAD_NAMES}
+    masked_total = {h: 0 for h in HEAD_NAMES}
+    rare_hits = {"taunt": 0, "assist": 0, "sit": 0, "target_switch": 0}
+    rare_total = {"taunt": 0, "assist": 0, "sit": 0, "target_switch": 0}
+    steer_mse_sum = 0.0
+    steer_cnt = 0
+
+    for st in chunk_stats:
+        loss_sum += st["loss"]
+        total_batches += 1
+        metrics.supervised_steps += st["supervised_steps"]
+        steer_mse_sum += st["steer_mse_sum"]
+        steer_cnt += st["steer_cnt"]
+        for h in HEAD_NAMES:
+            correct[h] += st["correct"][h]
+            total[h] += st["total"][h]
+            masked_human[h] += st["masked_human"][h]
+            masked_total[h] += st["masked_total"][h]
+        for r in rare_hits:
+            rare_hits[r] += st["rare_hits"][r]
+            rare_total[r] += st["rare_total"][r]
+
+    metrics.loss = loss_sum / max(1, total_batches)
+    metrics.steer_mse = steer_mse_sum / steer_cnt if steer_cnt > 0 else 0.0
+    metrics.head_accuracy = {
+        h: (correct[h] / total[h] if total[h] > 0 else 0.0) for h in HEAD_NAMES
+    }
+    metrics.masked_human_action_count = masked_human
+    metrics.masked_total_action_count = masked_total
+    metrics.rare_recall = {
+        r: (rare_hits[r] / rare_total[r] if rare_total[r] > 0 else 0.0) for r in rare_hits
+    }
+    return metrics
+
+
+def load_episodes_from_paths(
+    paths: Sequence[Path | str],
+    cfg: BCTrainConfig,
+    *,
+    featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
+) -> list[PreparedEpisode]:
+    """Load all `.eqtraj` files (accepting files or directories) and prepare complete episodes."""
+    resolved: list[Path] = []
+    for p in paths:
+        path = Path(p)
+        if path.is_dir():
+            resolved.extend(sorted(path.rglob("*.eqtraj")))
+        elif path.is_file():
+            resolved.append(path)
+        else:
+            raise FileNotFoundError(f"Trajectory path does not exist: {path}")
+
+    all_frames: list[TrajectoryFrame] = []
+    for file_path in resolved:
+        res = read_eqtraj_checked(file_path)
+        if res.truncated:
+            LOGGER.warning(
+                "Loaded %d complete frames from truncated %s", len(res.frames), file_path
+            )
+        all_frames.extend(res.frames)
+
+    episodes = group_episodes(all_frames)
+    return [
+        prepare_episode(key, ep_frames, cfg, featurizer_config=featurizer_config)
+        for key, ep_frames in sorted(episodes.items())
+    ]
+
+
+@torch.no_grad()
+def evaluate_bc(
+    model: TacticalPolicyNet,
+    episodes: Sequence[PreparedEpisode],
+    windows: Sequence[tuple[int, int]],
+    cfg: BCTrainConfig,
+    device: torch.device,
+) -> BCEvalMetrics:
+    """Evaluate BC/DAgger model across all validation windows."""
+    was_training = model.training
+    model.eval()
+    chunk_stats: list[dict[str, Any]] = []
+    for start in range(0, len(windows), cfg.batch_size):
+        batch = collate_windows(
+            episodes,
+            windows[start : start + cfg.batch_size],
+            burn_in=cfg.burn_in,
+            train_len=cfg.train_len,
+            device=device,
+        )
+        _, st = compute_bc_chunk_loss(model, batch, cfg)
+        chunk_stats.append(st)
+    if was_training:
+        model.train()
+    return _aggregate_stats(chunk_stats)
+
+
+@dataclass(frozen=True, slots=True)
+class BCTrainResult:
+    """Summary returned by `train_bc`."""
+
+    run_dir: Path
+    best_checkpoint: Path
+    train_episodes: int
+    val_episodes: int
+    final_train_metrics: BCEvalMetrics
+    best_val_metrics: BCEvalMetrics
+
+
+def train_bc(
+    dataset_paths: Sequence[Path | str],
+    run_dir: Path | str,
+    cfg: BCTrainConfig | None = None,
+    *,
+    model_config: ModelConfig | None = None,
+    featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
+    init_checkpoint: Path | str | None = None,
+) -> BCTrainResult:
+    """Run Stage 1 BC or Stage 2 DAgger training and save artifacts to `run_dir`."""
+    cfg = cfg or BCTrainConfig()
+    model_cfg = model_config or ModelConfig()
+
+    random.seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    torch.manual_seed(cfg.seed)
+
+    use_cuda = cfg.device == "cuda" and torch.cuda.is_available()
+    if cfg.device == "cuda" and not use_cuda:
+        LOGGER.warning("Requested CUDA for BC training but CUDA is unavailable; using CPU.")
+    device = torch.device("cuda", 0) if use_cuda else torch.device("cpu")
+
+    prepared = load_episodes_from_paths(dataset_paths, cfg, featurizer_config=featurizer_config)
+    if not prepared:
+        raise ValueError("No episodes loaded from dataset_paths")
+
+    ep_map = {ep.key: [] for ep in prepared}
+    by_key = {ep.key: ep for ep in prepared}
+    train_keys, val_keys = split_episodes_by_id(
+        ep_map, val_fraction=cfg.val_fraction, seed=cfg.seed
+    )
+    train_eps = [by_key[k] for k in train_keys]
+    val_eps = [by_key[k] for k in val_keys]
+
+    train_windows = build_window_index(
+        train_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.window_stride
+    )
+    val_windows = build_window_index(
+        val_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.train_len
+    )
+    if not train_windows:
+        raise ValueError("No supervised training windows found (all frames were Model or fallback)")
+
+    model = TacticalPolicyNet(model_cfg).to(device)
+    if init_checkpoint is not None:
+        load_policy_weights(model, init_checkpoint, map_location=device)
+        LOGGER.info("Warm-started BC/DAgger from %s", init_checkpoint)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+
+    out_dir = Path(run_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    featurizer_config.save_json(out_dir / "featurizer_config.json")
+    (out_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "model": model_cfg.to_dict(),
+                "train": cfg.to_dict(),
+                "dataset_manifest": [str(Path(p).name) for p in dataset_paths],
+                "train_episodes": len(train_eps),
+                "val_episodes": len(val_eps),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    writer: SummaryWriter | None = (
+        SummaryWriter(log_dir=str(out_dir / "tb")) if cfg.enable_tensorboard else None
+    )
+
+    best_checkpoint = out_dir / "model_best.pt"
+    best_val_loss = math.inf
+    best_val_metrics = BCEvalMetrics()
+    final_train_metrics = BCEvalMetrics()
+    rng = random.Random(cfg.seed)
+
+    try:
+        for epoch in range(1, cfg.epochs + 1):
+            model.train()
+            shuffled = list(train_windows)
+            rng.shuffle(shuffled)
+            epoch_stats: list[dict[str, Any]] = []
+
+            for start in range(0, len(shuffled), cfg.batch_size):
+                batch = collate_windows(
+                    train_eps,
+                    shuffled[start : start + cfg.batch_size],
+                    burn_in=cfg.burn_in,
+                    train_len=cfg.train_len,
+                    device=device,
+                )
+                optimizer.zero_grad(set_to_none=True)
+                loss, st = compute_bc_chunk_loss(model, batch, cfg)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip_norm)
+                optimizer.step()
+                epoch_stats.append(st)
+
+            final_train_metrics = _aggregate_stats(epoch_stats)
+            if val_windows:
+                val_metrics = evaluate_bc(model, val_eps, val_windows, cfg, device)
+                score = val_metrics.loss
+            else:
+                val_metrics = final_train_metrics
+                score = final_train_metrics.loss
+
+            if score <= best_val_loss:
+                best_val_loss = score
+                best_val_metrics = val_metrics
+                save_policy_weights(
+                    model,
+                    best_checkpoint,
+                    policy_version=cfg.policy_version,
+                    featurizer_config=featurizer_config,
+                )
+
+            if writer is not None:
+                writer.add_scalar("bc/train_loss", final_train_metrics.loss, epoch)
+                writer.add_scalar("bc/val_loss", val_metrics.loss, epoch)
+                writer.add_scalar("bc/val_steer_mse", val_metrics.steer_mse, epoch)
+                for h, acc in val_metrics.head_accuracy.items():
+                    writer.add_scalar(f"bc/val_acc_{h}", acc, epoch)
+                for h, cnt in final_train_metrics.masked_human_action_count.items():
+                    writer.add_scalar(f"bc/masked_human_{h}", cnt, epoch)
+                for r, rec in val_metrics.rare_recall.items():
+                    writer.add_scalar(f"bc/val_recall_{r}", rec, epoch)
+    finally:
+        if writer is not None:
+            writer.close()
+
+    return BCTrainResult(
+        run_dir=out_dir,
+        best_checkpoint=best_checkpoint,
+        train_episodes=len(train_eps),
+        val_episodes=len(val_eps),
+        final_train_metrics=final_train_metrics,
+        best_val_metrics=best_val_metrics,
+    )
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Stage 1 Behavior Cloning / Stage 2 DAgger trainer for eq-client melee policy."
+    )
+    parser.add_argument(
+        "--dataset",
+        nargs="+",
+        required=True,
+        help="One or more .eqtraj files or directories containing .eqtraj files.",
+    )
+    parser.add_argument("--run-dir", required=True, help="Output directory under runs/<run_name>.")
+    parser.add_argument(
+        "--init-checkpoint",
+        default=None,
+        help="Optional Stage 1 checkpoint (.pt) to warm-start Stage 2 DAgger (weights_only=True).",
+    )
+    parser.add_argument("--burn-in", type=int, default=32)
+    parser.add_argument("--train-len", type=int, default=64)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--val-fraction", type=float, default=0.1)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
+    parser.add_argument("--policy-version", type=int, default=1)
+    parser.add_argument("--no-tensorboard", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    args = build_arg_parser().parse_args(argv)
+    cfg = BCTrainConfig(
+        burn_in=args.burn_in,
+        train_len=args.train_len,
+        batch_size=args.batch_size,
+        epochs=args.epochs,
+        lr=args.lr,
+        val_fraction=args.val_fraction,
+        seed=args.seed,
+        device=args.device,
+        policy_version=args.policy_version,
+        enable_tensorboard=not args.no_tensorboard,
+    )
+    res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
+    LOGGER.info(
+        "BC/DAgger complete: train_loss=%.4f val_loss=%.4f checkpoint=%s",
+        res.final_train_metrics.loss,
+        res.best_val_metrics.loss,
+        res.best_checkpoint,
+    )
+
+
+if __name__ == "__main__":
+    main()

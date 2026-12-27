@@ -39,14 +39,17 @@ from eq_agent_trainer.constants import (
 from eq_agent_trainer.contract import (
     ActionBatch,
     AgentActionReply,
+    AgentObservation,
     TickBatch,
     decode_msgpack,
     encode_msgpack,
     pack_length_prefixed,
 )
 from eq_agent_trainer.featurizer import (
+    DEFAULT_FEATURIZER_CONFIG,
     EventRingAccumulator,
     FeaturizedObservation,
+    FeaturizerConfig,
     compute_action_masks,
     decode_actions_to_intent,
     featurize_observation,
@@ -56,7 +59,7 @@ from eq_agent_trainer.model import (
     ModelConfig,
     TacticalPolicyNet,
     masked_logits,
-    unpack_policy_checkpoint,
+    unpack_policy_checkpoint_metadata,
     validate_policy_state_dict,
 )
 
@@ -125,7 +128,24 @@ class StepInferenceRecord:
     value: float
 
 
+@dataclass(frozen=True, slots=True)
+class TerminalStepRecord:
+    """Terminal closing observation (`SelfDied`) forwarded to the learner with no action reply."""
+
+    conn_id: int
+    agent_id: int
+    session_id: int
+    control_epoch: int
+    episode_id: int
+    tick_id: int
+    prev_tick_fallback: bool
+    policy_version: int
+    obs: AgentObservation
+    featurized: FeaturizedObservation
+
+
 StepCallback = Callable[[list[StepInferenceRecord]], None]
+TerminalCallback = Callable[[list[TerminalStepRecord]], None]
 
 
 def _sample_categorical(
@@ -187,8 +207,10 @@ class PolicyServerEngine:
         policy_version: int = 0,
         rollout_horizon: int = 512,
         watch_checkpoint: Path | str | None = None,
+        featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
         seed: int | None = None,
         step_callback: StepCallback | None = None,
+        terminal_callback: TerminalCallback | None = None,
     ) -> None:
         if rollout_horizon <= 0:
             raise ValueError(f"rollout_horizon must be positive, got {rollout_horizon}")
@@ -199,7 +221,9 @@ class PolicyServerEngine:
         self.infer_dtype = torch.bfloat16 if self.use_bf16 else torch.float32
         self.deterministic = deterministic
         self.rollout_horizon = rollout_horizon
+        self.featurizer_config = featurizer_config
         self.step_callback = step_callback
+        self.terminal_callback = terminal_callback
 
         # Deep-copy any caller-provided model so BF16 conversion never mutates a shared learner.
         base_model = copy.deepcopy(model) if model is not None else TacticalPolicyNet()
@@ -270,15 +294,24 @@ class PolicyServerEngine:
         loaded strictly with `torch.load(..., weights_only=True)` and uses its embedded
         `policy_version` when `new_version` is omitted. Returns `True` if accepted.
         """
+        source_desc = (
+            str(weights)
+            if isinstance(weights, (str, Path))
+            else f"in-memory checkpoint (version={new_version})"
+        )
         try:
             if isinstance(weights, (str, Path)):
                 raw = torch.load(Path(weights), map_location="cpu", weights_only=True)
-                sd_raw, file_ver = unpack_policy_checkpoint(raw)
+                sd_raw, file_ver, file_fcfg = unpack_policy_checkpoint_metadata(raw)
                 resolved_ver = file_ver if new_version is None else int(new_version)
             else:
-                sd_raw, embedded_ver = unpack_policy_checkpoint(weights)
+                sd_raw, embedded_ver, file_fcfg = unpack_policy_checkpoint_metadata(weights)
                 resolved_ver = embedded_ver if new_version is None else int(new_version)
 
+            if file_fcfg is not None and file_fcfg != self.featurizer_config:
+                raise ValueError(
+                    "Checkpoint featurizer_config does not match active server featurizer_config"
+                )
             if resolved_ver is None:
                 raise ValueError(
                     "Checkpoint has no embedded policy_version and new_version was not provided"
@@ -290,7 +323,7 @@ class PolicyServerEngine:
 
             validated = validate_policy_state_dict(self.model, sd_raw)
         except Exception as exc:
-            LOGGER.warning("Refusing invalid policy checkpoint (%s): %s", weights, exc)
+            LOGGER.warning("Refusing invalid policy checkpoint (%s): %s", source_desc, exc)
             return False
 
         if immediate:
@@ -307,7 +340,11 @@ class PolicyServerEngine:
         self._last_watch_sig = sig
         try:
             raw = torch.load(self._watch_path, map_location="cpu", weights_only=True)
-            sd_raw, file_ver = unpack_policy_checkpoint(raw)
+            sd_raw, file_ver, file_fcfg = unpack_policy_checkpoint_metadata(raw)
+            if file_fcfg is not None and file_fcfg != self.featurizer_config:
+                raise ValueError(
+                    "Watched checkpoint featurizer_config does not match active server config"
+                )
             if file_ver is None:
                 raise ValueError("Watched checkpoint must store an explicit integer policy_version")
             if file_ver <= self._policy_version:
@@ -365,6 +402,8 @@ class PolicyServerEngine:
         feats: list[FeaturizedObservation] = []
         h_list: list[Tensor] = []
         states: list[_AgentRuntimeState] = []
+        active_steps = []
+        terminal_records: list[TerminalStepRecord] = []
 
         for step in tick_batch.steps:
             key = (conn_id, step.agent_id)
@@ -378,7 +417,7 @@ class PolicyServerEngine:
             if st is None:
                 st = _AgentRuntimeState(
                     hidden=self.model.initial_hidden(1, device=self.device, dtype=self.infer_dtype),
-                    event_ring=EventRingAccumulator(),
+                    event_ring=EventRingAccumulator(config=self.featurizer_config),
                     last_session_id=step.session_id,
                 )
                 self._agents[key] = st
@@ -388,11 +427,49 @@ class PolicyServerEngine:
                 st.last_session_id = step.session_id
 
             feat = featurize_observation(
-                step.obs, event_ring=st.event_ring, reset_event_ring=need_reset
+                step.obs,
+                event_ring=st.event_ring,
+                reset_event_ring=need_reset,
+                config=self.featurizer_config,
             )
+
+            # A SelfDied row closes the last transition terminally: no action, no reply,
+            # and no action rollout step, while still delivering the terminal row to the learner.
+            if any(ev.kind == "SelfDied" for ev in step.obs.events):
+                st.hidden.zero_()
+                st.event_ring.reset()
+                if self.terminal_callback is not None:
+                    terminal_records.append(
+                        TerminalStepRecord(
+                            conn_id=conn_id,
+                            agent_id=step.agent_id,
+                            session_id=step.session_id,
+                            control_epoch=step.control_epoch,
+                            episode_id=step.episode_id,
+                            tick_id=step.tick_id,
+                            prev_tick_fallback=step.prev_tick_fallback,
+                            policy_version=self._policy_version,
+                            obs=step.obs,
+                            featurized=feat,
+                        )
+                    )
+                continue
+
+            active_steps.append(step)
             feats.append(feat)
             h_list.append(st.hidden)
             states.append(st)
+
+        if self.terminal_callback is not None and terminal_records:
+            self.terminal_callback(terminal_records)
+
+        if not active_steps:
+            return ActionBatch(
+                protocol_version=PROTOCOL_VERSION,
+                schema_version=OBS_SCHEMA_VERSION,
+                batch_tick_id=tick_batch.batch_tick_id,
+                actions=(),
+            )
 
         self._maybe_swap_at_rollout_boundary(states)
 
@@ -423,7 +500,7 @@ class PolicyServerEngine:
 
         # Recompute combat masks per agent respecting the target-mutation barrier
         post_masks = []
-        for i, (step, feat) in enumerate(zip(tick_batch.steps, feats, strict=True)):
+        for i, (step, feat) in enumerate(zip(active_steps, feats, strict=True)):
             t_changed = target_ptr_changes_target(step.obs, ptr_idx_list[i], feat.ordered_entities)
             if t_changed:
                 post_masks.append(
@@ -496,7 +573,7 @@ class PolicyServerEngine:
         records: list[StepInferenceRecord] = []
         active_ver = self._policy_version
 
-        for i, (step, feat) in enumerate(zip(tick_batch.steps, feats, strict=True)):
+        for i, (step, feat) in enumerate(zip(active_steps, feats, strict=True)):
             steer_tuple = (
                 float(steer_np[i, 0]),
                 float(steer_np[i, 1]),
@@ -765,6 +842,7 @@ def load_engine_from_checkpoint(
     checkpoint_path: Path | str | None,
     *,
     config_path: Path | str | None = None,
+    featurizer_config: FeaturizerConfig | None = None,
     device: str = "cuda",
     deterministic: bool = True,
     rollout_horizon: int = 512,
@@ -781,13 +859,24 @@ def load_engine_from_checkpoint(
     model = TacticalPolicyNet(model_cfg)
 
     version = 0
+    resolved_fcfg = featurizer_config or DEFAULT_FEATURIZER_CONFIG
     if checkpoint_path is None:
         LOGGER.warning(
             "No --checkpoint provided; serving randomly initialized weights (policy_version=0)."
         )
     else:
         raw = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=True)
-        sd_raw, file_ver = unpack_policy_checkpoint(raw)
+        sd_raw, file_ver, file_fcfg = unpack_policy_checkpoint_metadata(raw)
+        if (
+            featurizer_config is not None
+            and file_fcfg is not None
+            and file_fcfg != featurizer_config
+        ):
+            raise ValueError(
+                "Checkpoint featurizer_config does not match requested featurizer_config"
+            )
+        if file_fcfg is not None:
+            resolved_fcfg = file_fcfg
         validated = validate_policy_state_dict(model, sd_raw)
         model.load_state_dict(validated)
         version = file_ver if file_ver is not None else 1
@@ -799,4 +888,5 @@ def load_engine_from_checkpoint(
         policy_version=version,
         rollout_horizon=rollout_horizon,
         watch_checkpoint=checkpoint_path if watch else None,
+        featurizer_config=resolved_fcfg,
     )

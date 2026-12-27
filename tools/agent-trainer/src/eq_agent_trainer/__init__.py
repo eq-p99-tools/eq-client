@@ -77,6 +77,7 @@ from eq_agent_trainer.ipc_server import (
     FaultInjectionConfig,
     PolicyServerEngine,
     StepInferenceRecord,
+    TerminalStepRecord,
     load_engine_from_checkpoint,
 )
 from eq_agent_trainer.model import (
@@ -88,6 +89,12 @@ from eq_agent_trainer.model import (
     save_policy_weights,
     unpack_policy_checkpoint,
     validate_policy_state_dict,
+)
+from eq_agent_trainer.train_bc import (
+    BCEvalMetrics,
+    BCTrainConfig,
+    BCTrainResult,
+    train_bc,
 )
 
 __all__ = [
@@ -123,6 +130,9 @@ __all__ = [
     "AgentStepInput",
     "AsyncIpcClient",
     "AsyncIpcServer",
+    "BCEvalMetrics",
+    "BCTrainConfig",
+    "BCTrainResult",
     "CampFilter",
     "CombatIntent",
     "CombatOverflowAction",
@@ -147,6 +157,7 @@ __all__ = [
     "StepInferenceRecord",
     "TacticalPolicyNet",
     "TargetAction",
+    "TerminalStepRecord",
     "TickBatch",
     "TrajectoryFileHeader",
     "TrajectoryFrame",
@@ -165,6 +176,7 @@ __all__ = [
     "save_policy_weights",
     "split_episodes_by_id",
     "target_ptr_changes_target",
+    "train_bc",
     "unpack_policy_checkpoint",
     "validate_policy_state_dict",
     "write_eqtraj",
