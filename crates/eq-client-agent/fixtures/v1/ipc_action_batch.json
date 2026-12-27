@@ -1,0 +1,19 @@
+{
+  "protocol_version": 1, "schema_version": 1, "batch_tick_id": 905,
+  "actions": [
+    {
+      "agent_id": 1, "session_id": 4294967301, "control_epoch": 1, "tick_id": 1, "policy_version": 17,
+      "intent": {
+        "locomotion": {"Steer": {"forward": 0.5, "strafe": -0.25, "turn": 0.125}},
+        "combat": {"target": null, "auto_attack": null, "ability": null, "posture": null}, "social": []
+      }
+    },
+    {
+      "agent_id": 2, "session_id": 4294967302, "control_epoch": 5, "tick_id": 5, "policy_version": 17,
+      "intent": {
+        "locomotion": {"StickTarget": {"spawn_id": 91, "revision": 12, "desired_range": 4.0, "behind": false}},
+        "combat": {"target": null, "auto_attack": null, "ability": null, "posture": null}, "social": []
+      }
+    }
+  ]
+}

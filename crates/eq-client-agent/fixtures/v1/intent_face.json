@@ -1,0 +1,18 @@
+{
+  "locomotion": {
+    "FaceHeading": 128.0
+  },
+  "combat": {
+    "target": null,
+    "auto_attack": null,
+    "ability": null,
+    "posture": null
+  },
+  "social": [
+    {
+      "GroupAccept": {
+        "invitation_id": 37
+      }
+    }
+  ]
+}

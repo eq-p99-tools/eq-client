@@ -1,0 +1,12 @@
+{
+  "locomotion": "Idle",
+  "combat": {
+    "target": "Clear",
+    "auto_attack": false,
+    "ability": null,
+    "posture": "Sit"
+  },
+  "social": [
+    "GroupDisband"
+  ]
+}

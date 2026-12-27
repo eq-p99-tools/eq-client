@@ -1,0 +1,15 @@
+{
+  "locomotion": "Idle",
+  "combat": {
+    "target": {
+      "Assist": {
+        "member_spawn_id": 8,
+        "member_revision": 3
+      }
+    },
+    "auto_attack": true,
+    "ability": "Kick",
+    "posture": null
+  },
+  "social": []
+}

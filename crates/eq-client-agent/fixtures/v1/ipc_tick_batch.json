@@ -1,0 +1,139 @@
+{
+  "protocol_version": 1, "schema_version": 1, "batch_tick_id": 905,
+  "steps": [
+    {
+      "agent_id": 1, "session_id": 4294967301, "control_epoch": 1, "episode_id": 1, "tick_id": 1,
+      "episode_reset": true, "recurrent_reset": true, "prev_tick_fallback": false,
+      "obs": {
+        "schema_version": 1, "tick_ms": 100, "admission_id": 69, "zone": "arena",
+        "goal": {
+          "HoldCamp": {
+            "x": 4.0, "y": 12.0, "z": 0.0, "radius": 8.0, "role": "Solo",
+            "filter": {"allow_neutral": false, "max_con_color": "White", "allowed_names": [], "excluded_names": []}
+          }
+        },
+        "goal_has_live_target": false,
+        "self_state": {
+          "spawn_id": 21, "level": 25, "class_id": 1, "pos": [0.0, 0.0, 0.0], "vel": [0.0, 0.0, 0.0],
+          "heading": 0.0, "posture": "Standing", "stunned": false, "unconscious": false, "stuck": false,
+          "hp_pct": 90, "hp_cur": 450, "hp_max": 500, "endurance_pct": null, "auto_attack_on": false,
+          "abilities": [
+            {"ability": "Kick", "has_skill": true, "ready": true, "remaining_ms": 0},
+            {"ability": "Bash", "has_skill": true, "ready": true, "remaining_ms": 0},
+            {"ability": "Backstab", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "Frenzy", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "FlyingKick", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "RoundKick", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "TigerClaw", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "EagleStrike", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "DragonPunch", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "Taunt", "has_skill": true, "ready": true, "remaining_ms": 0},
+            {"ability": "Mend", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "BindWound", "has_skill": true, "ready": false, "remaining_ms": 0}
+          ],
+          "buff_ids": []
+        },
+        "target": null,
+        "nearby": [
+          {
+            "spawn_id": 8, "revision": 3, "kind": "Player", "name": "", "level": 25, "con_known": false,
+            "con_color": null, "hostility": "Friendly", "attackable": false, "goal_authorized": false,
+            "hp_pct": 100, "pos": [0.0, 2.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 256.0,
+            "body_radius": 2.0, "in_melee_range": true, "melee_reach": 8.0, "distance": 2.0,
+            "rel_bearing": 0.0, "target_facing_rel": 0.0, "posture": "Standing", "is_group_member": false,
+            "is_hitting_me": false, "hitting_group_member": null
+          }
+        ],
+        "group": [], "pending_invite": {"invitation_id": 37, "inviter": ""},
+        "nav_hint": {
+          "navmesh_ready": false, "target_reachable": null, "target_los": null,
+          "clearance_rays": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        },
+        "events": [], "action_outcomes": []
+      }
+    },
+    {
+      "agent_id": 2, "session_id": 4294967302, "control_epoch": 5, "episode_id": 9, "tick_id": 5,
+      "episode_reset": false, "recurrent_reset": false, "prev_tick_fallback": true,
+      "obs": {
+        "schema_version": 1, "tick_ms": 500, "admission_id": 67, "zone": "arena",
+        "goal": {"AssistMember": {"member_spawn_id": 8, "member_revision": 3, "role": "MeleeDps"}},
+        "goal_has_live_target": true,
+        "self_state": {
+          "spawn_id": 20, "level": 25, "class_id": 1, "pos": [0.0, 0.0, 0.0], "vel": [0.0, 0.0, 0.0],
+          "heading": 0.0, "posture": "Standing", "stunned": false, "unconscious": false, "stuck": false,
+          "hp_pct": 90, "hp_cur": 450, "hp_max": 500, "endurance_pct": 88, "auto_attack_on": true,
+          "abilities": [
+            {"ability": "Kick", "has_skill": true, "ready": false, "remaining_ms": 7700},
+            {"ability": "Bash", "has_skill": true, "ready": false, "remaining_ms": 7700},
+            {"ability": "Backstab", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "Frenzy", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "FlyingKick", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "RoundKick", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "TigerClaw", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "EagleStrike", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "DragonPunch", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "Taunt", "has_skill": true, "ready": true, "remaining_ms": 0},
+            {"ability": "Mend", "has_skill": false, "ready": false, "remaining_ms": 0},
+            {"ability": "BindWound", "has_skill": true, "ready": false, "remaining_ms": 0}
+          ],
+          "buff_ids": [[120, 60000]]
+        },
+        "target": {
+          "spawn_id": 91, "revision": 12, "kind": "Npc", "name": "", "level": 24, "con_known": true,
+          "con_color": "Blue", "hostility": "Hostile", "attackable": true, "goal_authorized": true,
+          "hp_pct": 74, "pos": [0.0, 4.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 256.0, "body_radius": 2.0,
+          "in_melee_range": true, "melee_reach": 8.0, "distance": 4.0, "rel_bearing": 0.0,
+          "target_facing_rel": 0.0, "posture": "Standing", "is_group_member": false, "is_hitting_me": false,
+          "hitting_group_member": 8
+        },
+        "nearby": [
+          {
+            "spawn_id": 8, "revision": 3, "kind": "Player", "name": "", "level": 25, "con_known": false,
+            "con_color": null, "hostility": "Friendly", "attackable": false, "goal_authorized": false,
+            "hp_pct": 100, "pos": [0.0, 2.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 256.0,
+            "body_radius": 2.0, "in_melee_range": true, "melee_reach": 8.0, "distance": 2.0,
+            "rel_bearing": 0.0, "target_facing_rel": 0.0, "posture": "Standing", "is_group_member": true,
+            "is_hitting_me": false, "hitting_group_member": null
+          },
+          {
+            "spawn_id": 91, "revision": 12, "kind": "Npc", "name": "", "level": 24, "con_known": true,
+            "con_color": "Blue", "hostility": "Hostile", "attackable": true, "goal_authorized": true,
+            "hp_pct": 74, "pos": [0.0, 4.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 256.0, "body_radius": 2.0,
+            "in_melee_range": true, "melee_reach": 8.0, "distance": 4.0, "rel_bearing": 0.0,
+            "target_facing_rel": 0.0, "posture": "Standing", "is_group_member": false, "is_hitting_me": false,
+            "hitting_group_member": 8
+          },
+          {
+            "spawn_id": 7, "revision": 6, "kind": "Player", "name": "", "level": 25, "con_known": false,
+            "con_color": null, "hostility": "Friendly", "attackable": false, "goal_authorized": false,
+            "hp_pct": 100, "pos": [0.0, 10.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 256.0,
+            "body_radius": 2.0, "in_melee_range": false, "melee_reach": 8.0, "distance": 10.0,
+            "rel_bearing": 0.0, "target_facing_rel": 0.0, "posture": "Standing", "is_group_member": true,
+            "is_hitting_me": false, "hitting_group_member": null
+          }
+        ],
+        "group": [
+          {
+            "roster_index": 1, "name": "", "spawn_id": 8, "revision": 3, "class_id": 1, "hp_pct": 100,
+            "pos": [0.0, 2.0, 0.0], "distance": 2.0, "is_leader": true
+          },
+          {
+            "roster_index": 0, "name": "", "spawn_id": 7, "revision": 6, "class_id": 1, "hp_pct": 100,
+            "pos": [0.0, 10.0, 0.0], "distance": 10.0, "is_leader": false
+          },
+          {
+            "roster_index": 2, "name": "", "spawn_id": null, "revision": null, "class_id": null,
+            "hp_pct": null, "pos": null, "distance": null, "is_leader": false
+          }
+        ],
+        "pending_invite": null,
+        "nav_hint": {
+          "navmesh_ready": true, "target_reachable": true, "target_los": true,
+          "clearance_rays": [50.0, 48.0, 12.0, 9.0, 10.0, 6.5, 8.0, 22.0]
+        },
+        "events": [], "action_outcomes": []
+      }
+    }
+  ]
+}

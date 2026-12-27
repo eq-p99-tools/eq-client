@@ -1,0 +1,47 @@
+{
+  "schema_version": 1, "tick_ms": 100, "admission_id": 69, "zone": "arena",
+  "goal": {
+    "HoldCamp": {
+      "x": 4.0, "y": 12.0, "z": 0.0, "radius": 8.0, "role": "Solo",
+      "filter": {"allow_neutral": false, "max_con_color": "White", "allowed_names": [], "excluded_names": []}
+    }
+  },
+  "goal_has_live_target": false,
+  "self_state": {
+    "spawn_id": 21, "level": 25, "class_id": 1, "pos": [0.0, 0.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 0.0,
+    "posture": "Standing", "stunned": false, "unconscious": false, "stuck": false, "hp_pct": 90, "hp_cur": 450,
+    "hp_max": 500, "endurance_pct": null, "auto_attack_on": false,
+    "abilities": [
+      {"ability": "Kick", "has_skill": true, "ready": true, "remaining_ms": 0},
+      {"ability": "Bash", "has_skill": true, "ready": true, "remaining_ms": 0},
+      {"ability": "Backstab", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "Frenzy", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "FlyingKick", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "RoundKick", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "TigerClaw", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "EagleStrike", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "DragonPunch", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "Taunt", "has_skill": true, "ready": true, "remaining_ms": 0},
+      {"ability": "Mend", "has_skill": false, "ready": false, "remaining_ms": 0},
+      {"ability": "BindWound", "has_skill": true, "ready": false, "remaining_ms": 0}
+    ],
+    "buff_ids": []
+  },
+  "target": null,
+  "nearby": [
+    {
+      "spawn_id": 8, "revision": 3, "kind": "Player", "name": "", "level": 25, "con_known": false,
+      "con_color": null, "hostility": "Friendly", "attackable": false, "goal_authorized": false, "hp_pct": 100,
+      "pos": [0.0, 2.0, 0.0], "vel": [0.0, 0.0, 0.0], "heading": 256.0, "body_radius": 2.0,
+      "in_melee_range": true, "melee_reach": 8.0, "distance": 2.0, "rel_bearing": 0.0,
+      "target_facing_rel": 0.0, "posture": "Standing", "is_group_member": false, "is_hitting_me": false,
+      "hitting_group_member": null
+    }
+  ],
+  "group": [], "pending_invite": {"invitation_id": 37, "inviter": ""},
+  "nav_hint": {
+    "navmesh_ready": false, "target_reachable": null, "target_los": null,
+    "clearance_rays": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  },
+  "events": [], "action_outcomes": []
+}
