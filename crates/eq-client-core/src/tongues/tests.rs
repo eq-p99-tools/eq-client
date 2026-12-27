@@ -1,6 +1,14 @@
 use super::*;
 use crate::chat::{ChannelName, Source};
 
+#[test]
+fn listener_alphabet_matches_the_connected_dialect() {
+    use crate::GameDialect;
+    assert_eq!(listener_letters(GameDialect::Titanium), Letters::Titanium);
+    assert_eq!(listener_letters(GameDialect::EqMac), Letters::EqMac);
+    assert_eq!(listener_letters(GameDialect::Rof2), Letters::Titanium);
+}
+
 fn said(text: &str, language: u8, skill: u8) -> ChatLine {
     ChatLine {
         channel: ChannelName::Say,

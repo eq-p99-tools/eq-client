@@ -488,5 +488,11 @@ pub fn listener_stage(message: &mut Message, skill: u8, kind: Letters, rolls: &m
         .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
 }
 
+/// The listener's alphabet for the connected dialect.
+#[must_use]
+pub fn listener_letters(dialect: crate::GameDialect) -> Letters {
+    crate::generations::dialect(dialect).letters
+}
+
 #[cfg(test)]
 mod tests;

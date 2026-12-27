@@ -1,29 +1,37 @@
-//! Versioned policy messages and goal rules for graphical and headless clients.
+//! Versioned policy messages, observations and goal rules for graphical and headless clients.
 //!
 //! A decoded action still requires live gameplay validation and a matching
 //! session, epoch and tick before dispatch.
 
 mod action;
+mod actors;
 mod capture;
 mod decision;
+mod events;
 mod frame;
 mod goal;
 mod ipc;
 mod link;
 mod obs;
+mod observe;
 mod record;
+mod resources;
 mod store;
 
 pub use action::*;
+pub use actors::*;
 pub use capture::CaptureInterval;
 pub use decision::*;
 pub use eq_network_game::{abilities::Ability, combat::ConColor};
+pub use events::*;
 pub use frame::{Frame, FrameError, MAX_FRAME_BYTES, decode_frame, encode_frame};
 pub use goal::*;
 pub use ipc::*;
 pub use link::*;
 pub use obs::*;
+pub use observe::*;
 pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading_delta};
+pub use resources::*;
 pub use store::*;
 
 use serde::{Deserialize, Serialize};

@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+eq-client-core.workspace = true
 eq-network-game.workspace = true
 rmp-serde.workspace = true
 serde.workspace = true
