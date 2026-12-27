@@ -452,6 +452,62 @@ def test_read_length_prefixed_handles_short_reads_byte_by_byte() -> None:
     assert read_length_prefixed(stream) is None  # type: ignore[arg-type]
 
 
+def test_concatenated_multi_frame_zstd_eqtraj_reads_all_600_frames() -> None:
+    """12 concatenated zstd frames of 50 rows each yield all 600 rows with `truncated=False`."""
+    import zstandard as zstd
+
+    base_header, base_frames = make_trajectory_frames()
+    template = base_frames[0]
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=base_header.created_unix_ms,
+        zstd_compressed=True,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    buf = io.BytesIO()
+    buf.write(EQTRAJ_MAGIC)
+    buf.write(pack_length_prefixed(encode_msgpack(header)))
+    cctx = zstd.ZstdCompressor()
+    tick = 0
+    for _ in range(12):
+        raw_chunk = bytearray()
+        for _ in range(50):
+            frame = TrajectoryFrame(
+                schema_version=OBS_SCHEMA_VERSION,
+                agent_id=0,
+                session_id=77,
+                control_epoch=1,
+                episode_id=1,
+                tick_id=tick,
+                episode_reset=(tick == 0),
+                recurrent_reset=(tick == 0),
+                fallback_tick=False,
+                source=template.source,
+                obs=template.obs,
+                intent=template.intent,
+                applied_steer=template.applied_steer,
+            )
+            raw_chunk.extend(pack_length_prefixed(encode_msgpack(frame)))
+            tick += 1
+        # Each 50-row group is its own complete, closed zstd frame concatenated back-to-back.
+        buf.write(cctx.compress(bytes(raw_chunk)))
+
+    full_bytes = buf.getvalue()
+    res = read_eqtraj_checked(full_bytes)
+    assert res.truncated is False
+    assert res.truncation_reason is None
+    assert len(res.frames) == 600
+    assert [f.tick_id for f in res.frames] == list(range(600))
+
+    # Cutting the concatenated multi-frame file at 60% recovers all earlier complete zstd frames
+    cut_res = read_eqtraj_checked(full_bytes[: int(len(full_bytes) * 0.6)])
+    assert cut_res.truncated is True
+    assert len(cut_res.frames) >= 300
+    assert [f.tick_id for f in cut_res.frames] == list(range(len(cut_res.frames)))
+
+
 def test_make_group_obs_roundtrip_smoke() -> None:
     """Ensure group observation with all ActionOutcomeStage variants round-trips cleanly."""
     obs = make_group_obs()

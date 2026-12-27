@@ -16,17 +16,20 @@ import torch
 
 from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, PROTOCOL_VERSION
 from eq_agent_trainer.contract import (
+    AgentEvent,
     AgentStepInput,
     TickBatch,
     encode_msgpack,
     pack_length_prefixed,
 )
+from eq_agent_trainer.featurizer import FeaturizerConfig
 from eq_agent_trainer.ipc_server import (
     AsyncIpcClient,
     AsyncIpcServer,
     FaultInjectionConfig,
     PolicyServerEngine,
     StepInferenceRecord,
+    TerminalStepRecord,
     load_engine_from_checkpoint,
 )
 from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights
@@ -571,3 +574,115 @@ def test_engine_deep_copies_caller_model_without_in_place_mutation() -> None:
         assert p.device.type == "cpu"
         assert p.dtype == torch.float32
         assert torch.equal(p, orig_v)
+
+
+def test_self_died_row_is_terminal_with_no_reply_while_other_rows_answer() -> None:
+    """`SelfDied` rows produce no action/reply, notify `terminal_callback`, and keep peers live."""
+    step_records: list[StepInferenceRecord] = []
+    terminal_records: list[TerminalStepRecord] = []
+    engine = PolicyServerEngine(
+        TacticalPolicyNet(),
+        device="cpu",
+        deterministic=True,
+        policy_version=2,
+        step_callback=step_records.extend,
+        terminal_callback=terminal_records.extend,
+    )
+
+    # First tick: both agents alive so agent 1 builds a non-zero hidden state
+    b1 = _make_batch(tick_id=1, agent_ids=(0, 1))
+    r1 = engine.step_batch(1, b1)
+    assert [a.agent_id for a in r1.actions] == [0, 1]
+    assert len(step_records) == 2
+    assert len(terminal_records) == 0
+
+    # Second tick: agent 1 carries SelfDied; agent 0 stays alive
+    dead_obs = dataclasses.replace(
+        b1.steps[1].obs,
+        events=(*b1.steps[1].obs.events, AgentEvent(kind="SelfDied")),
+    )
+    b2 = TickBatch(
+        protocol_version=PROTOCOL_VERSION,
+        schema_version=OBS_SCHEMA_VERSION,
+        batch_tick_id=2,
+        steps=(
+            dataclasses.replace(b1.steps[0], tick_id=2),
+            dataclasses.replace(b1.steps[1], tick_id=2, obs=dead_obs),
+        ),
+    )
+    step_records.clear()
+    r2 = engine.step_batch(1, b2)
+
+    # Agent 0 is answered normally; agent 1 gets NO reply and NO action rollout step
+    assert [a.agent_id for a in r2.actions] == [0]
+    assert [rec.agent_id for rec in step_records] == [0]
+    # Terminal callback receives agent 1's closing observation for the learner
+    assert len(terminal_records) == 1
+    assert terminal_records[0].agent_id == 1
+    assert terminal_records[0].tick_id == 2
+    # Agent 1's hidden state is zeroed
+    h1 = engine.get_agent_hidden(1, 1)
+    assert h1 is not None and torch.all(h1 == 0.0)
+
+    # Batch with ONLY a SelfDied row returns empty actions cleanly
+    b3 = TickBatch(
+        protocol_version=PROTOCOL_VERSION,
+        schema_version=OBS_SCHEMA_VERSION,
+        batch_tick_id=3,
+        steps=(dataclasses.replace(b1.steps[1], tick_id=3, obs=dead_obs),),
+    )
+    r3 = engine.step_batch(1, b3)
+    assert r3.actions == ()
+    assert len(terminal_records) == 2
+
+
+def test_featurizer_config_persists_in_checkpoint_and_mismatched_swap_is_refused(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Server loads checkpoint `FeaturizerConfig`, applies its scales, and refuses mismatches."""
+    custom_cfg = FeaturizerConfig(vel_scale=25.0, dist_scale=50.0, dmg_log_scale=3.0)
+    other_cfg = FeaturizerConfig(vel_scale=100.0)
+
+    ckpt_v1 = tmp_path / "model.pt"
+    save_policy_weights(
+        TacticalPolicyNet(), ckpt_v1, policy_version=1, featurizer_config=custom_cfg
+    )
+    # Atomic save leaves no leftover .tmp files
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    engine = load_engine_from_checkpoint(ckpt_v1, device="cpu", rollout_horizon=2, watch=True)
+    assert engine.featurizer_config == custom_cfg
+
+    # Verify engine passes custom_cfg into featurization (self velocity doubled vs default 50.0)
+    captured: list[StepInferenceRecord] = []
+    engine.step_callback = captured.extend
+    engine.step_batch(1, _make_batch(tick_id=1, agent_ids=(0,)))
+    default_engine = PolicyServerEngine(device="cpu", policy_version=1)
+    captured_default: list[StepInferenceRecord] = []
+    default_engine.step_callback = captured_default.extend
+    default_engine.step_batch(1, _make_batch(tick_id=1, agent_ids=(0,)))
+    torch.testing.assert_close(
+        torch.from_numpy(captured[0].featurized.self_vec[7:10]),
+        torch.from_numpy(captured_default[0].featurized.self_vec[7:10] * 2.0),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+
+    # Staging a checkpoint with mismatched FeaturizerConfig is refused with a warning
+    ckpt_bad_cfg = tmp_path / "mismatch.pt"
+    save_policy_weights(
+        TacticalPolicyNet(), ckpt_bad_cfg, policy_version=2, featurizer_config=other_cfg
+    )
+    with caplog.at_level(logging.WARNING):
+        assert engine.stage_weights(ckpt_bad_cfg) is False
+    assert any("featurizer_config" in rec.message for rec in caplog.records)
+
+    # Refused in-memory dict logs version only, NOT the full tensor dictionary
+    caplog.clear()
+    bad_sd = TacticalPolicyNet().state_dict()
+    bad_sd["value_head.2.weight"] = torch.zeros((9, 128))
+    with caplog.at_level(logging.WARNING):
+        assert engine.stage_weights(bad_sd, new_version=5) is False
+    joined = " ".join(rec.message for rec in caplog.records)
+    assert "version=5" in joined
+    assert "tensor(" not in joined

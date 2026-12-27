@@ -1,0 +1,277 @@
+"""Unit and integration tests for Stage 1 BC and Stage 2 DAgger (`train_bc.py`)."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+
+import torch
+
+from eq_agent_trainer.constants import OBS_SCHEMA_VERSION
+from eq_agent_trainer.contract import (
+    AgentIntent,
+    CombatIntent,
+    LocomotionIntent,
+    TargetAction,
+    TrajectoryFileHeader,
+    TrajectoryFrame,
+    TrajectorySource,
+)
+from eq_agent_trainer.dataset import write_eqtraj
+from eq_agent_trainer.model import TacticalPolicyNet, unpack_policy_checkpoint
+from eq_agent_trainer.train_bc import (
+    BCEvalMetrics,
+    BCTrainConfig,
+    build_window_index,
+    collate_windows,
+    compute_bc_chunk_loss,
+    prepare_episode,
+    source_loss_weight,
+    train_bc,
+)
+from tests.synthetic_fixtures import make_solo_obs
+
+
+def _make_episode_frames(
+    episode_id: int,
+    length: int,
+    *,
+    model_prefix: int = 0,
+    takeover_after_prefix: bool = False,
+    fallback_ticks: set[int] | None = None,
+) -> list[TrajectoryFrame]:
+    fb = fallback_ticks or set()
+    frames: list[TrajectoryFrame] = []
+    for t in range(length):
+        if t < model_prefix:
+            src = TrajectorySource(kind="Model", model_id="bc_v1")
+        elif takeover_after_prefix:
+            src = TrajectorySource(kind="HumanTakeover")
+        else:
+            src = TrajectorySource(kind="Heuristic" if episode_id % 2 == 0 else "Human")
+
+        obs = make_solo_obs(tick_ms=1000 + t * 100, auto_attack_on=(t % 2 == 1))
+        if t % 4 == 0:
+            intent = AgentIntent(
+                locomotion=LocomotionIntent(kind="Steer", forward=0.8, strafe=0.0, turn=0.1),
+                combat=CombatIntent(auto_attack=(t % 2 == 0), ability=None),
+            )
+            applied = (0.8, 0.0, 0.1)
+        elif t % 4 == 1:
+            intent = AgentIntent(
+                locomotion=LocomotionIntent(kind="FaceHeading", heading=64.0),
+                combat=CombatIntent(ability="Taunt"),
+            )
+            applied = (0.0, 0.0, -0.3)
+        else:
+            intent = AgentIntent(
+                locomotion=LocomotionIntent(kind="Idle"),
+                combat=CombatIntent(),
+            )
+            applied = (0.0, 0.0, 0.0)
+
+        frames.append(
+            TrajectoryFrame(
+                schema_version=OBS_SCHEMA_VERSION,
+                agent_id=0,
+                session_id=100 + episode_id,
+                control_epoch=1,
+                episode_id=episode_id,
+                tick_id=t,
+                episode_reset=(t == 0),
+                recurrent_reset=(t == 0),
+                fallback_tick=(t in fb),
+                source=src,
+                obs=obs,
+                intent=intent,
+                applied_steer=applied,
+            )
+        )
+    return frames
+
+
+def test_model_and_fallback_frames_have_zero_loss_and_model_prefix_warms_gru() -> None:
+    """`Model` frames never produce supervised loss, yet still warm GRU state before takeover."""
+    cfg = BCTrainConfig(burn_in=4, train_len=4, device="cpu", use_bf16=False)
+    model = TacticalPolicyNet()
+
+    # 1. Pure Model episode -> strictly 0.0 loss and zero gradients on every parameter
+    model_only_frames = _make_episode_frames(1, 8, model_prefix=8)
+    assert all(source_loss_weight(f, cfg) == 0.0 for f in model_only_frames)
+    ep_model_only = prepare_episode((0, 101, 1), model_only_frames, cfg)
+    batch_zero = collate_windows([ep_model_only], [(0, 4)], burn_in=4, train_len=4)
+    loss_zero, stats_zero = compute_bc_chunk_loss(model, batch_zero, cfg)
+    assert float(loss_zero.item()) == 0.0
+    assert stats_zero["supervised_steps"] == 0
+    loss_zero.backward()
+    for p in model.parameters():
+        if p.grad is not None:
+            assert float(p.grad.abs().max().item()) == 0.0
+
+    # 2. DAgger episode: 4 Model warm-up frames + 4 HumanTakeover frames
+    # Changing the Model prefix observations must alter the warmed GRU hidden state & suffix loss!
+    dagger_frames = _make_episode_frames(2, 8, model_prefix=4, takeover_after_prefix=True)
+    ep_dagger = prepare_episode((0, 102, 2), dagger_frames, cfg)
+
+    alt_frames = list(dagger_frames)
+    for t in range(4):
+        alt_obs = dataclasses.replace(
+            alt_frames[t].obs,
+            self_state=dataclasses.replace(
+                alt_frames[t].obs.self_state, hp_pct=15, stuck=True, vel=(25.0, -25.0, 0.0)
+            ),
+        )
+        alt_frames[t] = dataclasses.replace(alt_frames[t], obs=alt_obs)
+    ep_dagger_alt = prepare_episode((0, 102, 2), alt_frames, cfg)
+
+    model.zero_grad()
+    loss_a, st_a = compute_bc_chunk_loss(
+        model, collate_windows([ep_dagger], [(0, 4)], burn_in=4, train_len=4), cfg
+    )
+    loss_b, st_b = compute_bc_chunk_loss(
+        model, collate_windows([ep_dagger_alt], [(0, 4)], burn_in=4, train_len=4), cfg
+    )
+    assert st_a["supervised_steps"] == 4
+    assert st_b["supervised_steps"] == 4
+    assert float(loss_a.item()) > 0.0
+    assert not torch.isclose(loss_a, loss_b)
+
+    # 3. Fallback tick has strictly 0.0 loss weight
+    fb_frames = _make_episode_frames(3, 4, fallback_ticks={1, 3})
+    assert source_loss_weight(fb_frames[0], cfg) > 0.0
+    assert source_loss_weight(fb_frames[1], cfg) == 0.0
+    assert source_loss_weight(fb_frames[3], cfg) == 0.0
+
+
+def test_masked_human_actions_dropped_and_counted_per_head_without_nan() -> None:
+    """Mask-forbidden human labels produce zero NaN and increment per-head counters."""
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    obs_atk_on = make_solo_obs(tick_ms=1000, auto_attack_on=True)
+    # Deliberately trigger mask violations on 3 heads in Human frames:
+    # - posture="Sit" while auto_attack_on=True & is_hitting_me=True -> MASKED!
+    # - target=Clear + auto_attack=True -> AttackOn MASKED by target-mutation barrier!
+    # - ability="FlyingKick" (on cooldown, ready=False) -> MASKED!
+    bad_human_frame = TrajectoryFrame(
+        schema_version=OBS_SCHEMA_VERSION,
+        agent_id=0,
+        session_id=200,
+        control_epoch=1,
+        episode_id=1,
+        tick_id=0,
+        episode_reset=True,
+        recurrent_reset=True,
+        fallback_tick=False,
+        source=TrajectorySource(kind="Human"),
+        obs=obs_atk_on,
+        intent=AgentIntent(
+            locomotion=LocomotionIntent(kind="Idle"),
+            combat=CombatIntent(
+                target=TargetAction(kind="Clear"),
+                auto_attack=True,
+                ability="FlyingKick",
+                posture="Sit",
+            ),
+        ),
+        applied_steer=(0.0, 0.0, 0.0),
+    )
+    frames = [
+        dataclasses.replace(bad_human_frame, tick_id=t, episode_reset=(t == 0)) for t in range(4)
+    ]
+    ep = prepare_episode((0, 200, 1), frames, cfg)
+    batch = collate_windows([ep], [(0, 0)], burn_in=2, train_len=4)
+
+    model = TacticalPolicyNet()
+    loss, stats = compute_bc_chunk_loss(model, batch, cfg)
+    assert torch.isfinite(loss).item()
+    loss.backward()
+    assert all(
+        p.grad is None or bool(torch.isfinite(p.grad).all().item()) for p in model.parameters()
+    )
+    assert stats["masked_human"]["auto_attack"] == 4
+    assert stats["masked_human"]["ability"] == 4
+    assert stats["masked_human"]["posture"] == 4
+    assert stats["masked_human"]["target_ptr"] == 0
+    assert stats["masked_human"]["locomotion_mode"] == 0
+
+
+def test_windows_stay_strictly_within_episode_boundaries() -> None:
+    """`32 + 64` window builder never crosses episodes and skips pure-Model episodes."""
+    cfg = BCTrainConfig(burn_in=32, train_len=64, window_stride=32, device="cpu", use_bf16=False)
+    ep1 = prepare_episode((0, 1, 1), _make_episode_frames(1, 100), cfg)
+    ep2 = prepare_episode((0, 2, 2), _make_episode_frames(2, 100, model_prefix=100), cfg)
+    ep3 = prepare_episode((0, 3, 3), _make_episode_frames(3, 40), cfg)
+
+    windows = build_window_index([ep1, ep2, ep3], burn_in=32, train_len=64, stride=32)
+    ep_indices = {ep_idx for ep_idx, _ in windows}
+    assert 0 in ep_indices
+    assert 1 not in ep_indices  # pure-Model episode excluded from supervised windows
+    assert 2 in ep_indices
+
+    batch = collate_windows([ep1, ep2, ep3], windows, burn_in=32, train_len=64)
+    assert batch.self_vec.shape[1] == 32 + 64
+    # Short episode (len=40) right-pads slots [32+40 : 32+64] with valid_step=False & weight=0
+    short_b = [i for i, (ep_idx, _) in enumerate(windows) if ep_idx == 2][0]
+    assert not bool(batch.valid_step[short_b, 32 + 40 :].any().item())
+    assert float(batch.sample_weight[short_b, 32 + 40 :].sum().item()) == 0.0
+
+
+def test_end_to_end_bc_and_dagger_training_with_episode_split_and_safe_checkpoint(
+    tmp_path: Path,
+) -> None:
+    """Train Stage 1 BC + warm-start Stage 2 DAgger, verifying episode split and `weights_only`."""
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=True,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    all_frames: list[TrajectoryFrame] = []
+    for ep_id in range(1, 11):
+        all_frames.extend(
+            _make_episode_frames(ep_id, 24, model_prefix=4, takeover_after_prefix=(ep_id == 1))
+        )
+
+    traj_path = tmp_path / "train_mix.eqtraj"
+    write_eqtraj(traj_path, header, all_frames)
+
+    # Stage 1 BC (episode-level 90/10 split -> 9 train, 1 val)
+    bc_dir = tmp_path / "runs" / "stage1_bc"
+    cfg = BCTrainConfig(
+        burn_in=4,
+        train_len=8,
+        window_stride=8,
+        batch_size=8,
+        epochs=4,
+        lr=1e-3,
+        val_fraction=0.1,
+        device="cuda" if torch.cuda.is_available() else "cpu",
+        policy_version=1,
+        enable_tensorboard=True,
+    )
+    res1 = train_bc([traj_path], bc_dir, cfg)
+    assert res1.train_episodes == 9
+    assert res1.val_episodes == 1
+    assert res1.best_checkpoint.is_file()
+    assert (bc_dir / "config.json").is_file()
+    assert (bc_dir / "featurizer_config.json").is_file()
+    assert (bc_dir / "tb").is_dir()
+    assert isinstance(res1.best_val_metrics, BCEvalMetrics)
+    assert res1.final_train_metrics.loss > 0.0
+
+    # Verify checkpoint loads safely with weights_only=True and stores policy_version=1
+    raw_ckpt = torch.load(res1.best_checkpoint, map_location="cpu", weights_only=True)
+    _, ver = unpack_policy_checkpoint(raw_ckpt)
+    assert ver == 1
+
+    # Stage 2 DAgger warm-started from Stage 1 checkpoint
+    dagger_dir = tmp_path / "runs" / "stage2_dagger"
+    res2 = train_bc(
+        [traj_path],
+        dagger_dir,
+        dataclasses.replace(cfg, epochs=2, policy_version=2, enable_tensorboard=False),
+        init_checkpoint=res1.best_checkpoint,
+    )
+    raw_ckpt2 = torch.load(res2.best_checkpoint, map_location="cpu", weights_only=True)
+    _, ver2 = unpack_policy_checkpoint(raw_ckpt2)
+    assert ver2 == 2

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -29,12 +31,14 @@ from eq_agent_trainer.constants import MAX_GROUP_MEMBERS, MAX_NEARBY_ACTORS
 from eq_agent_trainer.featurizer import (
     ABILITY_DIM,
     AUTO_ATTACK_DIM,
+    DEFAULT_FEATURIZER_CONFIG,
     ENTITY_DIM,
     GROUP_DIM,
     LOCOMOTION_MODE_DIM,
     POSTURE_DIM,
     SELF_DIM,
     STEER_DIM,
+    FeaturizerConfig,
 )
 
 DEFAULT_STEER_STD: float = 0.25
@@ -481,12 +485,10 @@ def masked_logits(logits: Tensor, mask: Tensor) -> Tensor:
     return logits.float().masked_fill(~mask, MASK_NEG_INF)
 
 
-def unpack_policy_checkpoint(payload: Any) -> tuple[dict[str, Tensor], int | None]:
-    """Extract `(state_dict, policy_version)` from a `weights_only=True` checkpoint payload.
-
-    Accepts either a versioned envelope `{"policy_version": int, "state_dict": dict}` or a bare
-    `state_dict` mapping parameter names to tensors.
-    """
+def unpack_policy_checkpoint_metadata(
+    payload: Any,
+) -> tuple[dict[str, Tensor], int | None, FeaturizerConfig | None]:
+    """Extract `(state_dict, policy_version, featurizer_config)` from a `weights_only=True` file."""
     if not isinstance(payload, dict):
         raise ValueError(f"Expected checkpoint dict, got {type(payload).__name__}")
     if "state_dict" in payload and isinstance(payload["state_dict"], dict):
@@ -495,8 +497,20 @@ def unpack_policy_checkpoint(payload: Any) -> tuple[dict[str, Tensor], int | Non
             not isinstance(raw_ver, int) or isinstance(raw_ver, bool) or raw_ver < 0
         ):
             raise ValueError(f"Invalid checkpoint policy_version: {raw_ver!r}")
-        return payload["state_dict"], raw_ver
-    return payload, None
+        raw_fcfg = payload.get("featurizer_config")
+        fcfg = None if raw_fcfg is None else FeaturizerConfig.from_dict(raw_fcfg)
+        return payload["state_dict"], raw_ver, fcfg
+    return payload, None, None
+
+
+def unpack_policy_checkpoint(payload: Any) -> tuple[dict[str, Tensor], int | None]:
+    """Extract `(state_dict, policy_version)` from a `weights_only=True` checkpoint payload.
+
+    Accepts either a versioned envelope `{"policy_version": int, "state_dict": dict}` or a bare
+    `state_dict` mapping parameter names to tensors.
+    """
+    sd, ver, _ = unpack_policy_checkpoint_metadata(payload)
+    return sd, ver
 
 
 def validate_policy_state_dict(model: TacticalPolicyNet, state_dict: Any) -> dict[str, Tensor]:
@@ -538,15 +552,42 @@ def save_policy_weights(
     path: Path | str,
     *,
     policy_version: int | None = None,
+    featurizer_config: FeaturizerConfig | None = None,
 ) -> None:
-    """Save `state_dict` (and optional `policy_version`), loadable with `weights_only=True`."""
+    """Atomically save `state_dict` (+ optional `policy_version`/`featurizer_config`).
+
+    Writes to a sibling temporary file, fsyncs, and renames via `os.replace` so a watching
+    inference server never observes a half-written file. Always loadable with `weights_only=True`.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
     cpu_sd = {k: v.detach().cpu() for k, v in model.state_dict().items()}
-    if policy_version is None:
-        torch.save(cpu_sd, Path(path))
+    if policy_version is None and featurizer_config is None:
+        payload: Any = cpu_sd
     else:
-        if policy_version < 0:
+        if policy_version is not None and policy_version < 0:
             raise ValueError(f"policy_version must be non-negative, got {policy_version}")
-        torch.save({"policy_version": int(policy_version), "state_dict": cpu_sd}, Path(path))
+        fcfg = featurizer_config or DEFAULT_FEATURIZER_CONFIG
+        payload = {
+            "policy_version": None if policy_version is None else int(policy_version),
+            "featurizer_config": fcfg.to_dict(),
+            "state_dict": cpu_sd,
+        }
+
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            torch.save(payload, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def load_policy_weights(

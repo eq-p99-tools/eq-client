@@ -154,6 +154,21 @@ class FeaturizerConfig:
     def save_json(self, path: Path | str) -> None:
         Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FeaturizerConfig:
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected dict for FeaturizerConfig, got {type(data).__name__}")
+        kwargs = dict(data)
+        if "ability_slots" in kwargs:
+            kwargs["ability_slots"] = tuple(kwargs["ability_slots"])
+        if "con_color_slots" in kwargs:
+            kwargs["con_color_slots"] = tuple(kwargs["con_color_slots"])
+        return cls(**kwargs)
+
+    @classmethod
+    def load_json(cls, path: Path | str) -> FeaturizerConfig:
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
 
 DEFAULT_FEATURIZER_CONFIG = FeaturizerConfig()
 
