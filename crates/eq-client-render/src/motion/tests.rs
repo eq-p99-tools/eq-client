@@ -826,12 +826,12 @@ fn explicit_drop_consent_refuses_unknown_native_damage() {
     );
     let collision = app.world().resource::<Collision>().0.as_ref().unwrap();
     let online = app.world().resource::<online::OnlineState>();
-    let result = crate::script::drops::input(
+    let result = eq_client_movement::drops::input(
         collision,
         online.world(),
         InstalledClient::Titanium,
         None,
-        crate::script::drops::Probe {
+        eq_client_movement::drops::Probe {
             feet: start - Vec3::Y * body.feet_offset,
             delta: Vec3::Z * 1.5,
             seconds: 0.05,

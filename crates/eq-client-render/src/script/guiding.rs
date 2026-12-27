@@ -265,14 +265,7 @@ pub(super) fn spawn_goal(
     reported: Vec3,
     drawn: crate::entities::Drawn,
 ) -> Vec3 {
-    let soles = reported - Vec3::Y * drawn.feet();
-    floors.map_or(soles, |floors| {
-        Vec3::new(
-            soles.x,
-            eq_client_core::grounded_soles(floors, soles, drawn.size),
-            soles.z,
-        )
-    })
+    eq_client_movement::pursuit::spawn_goal(floors, reported, drawn.feet(), drawn.size)
 }
 
 /// The zone's nearest world container of a tradeskill kind to the player.
@@ -357,11 +350,9 @@ pub(super) fn guide_toward(
     players: &Query<&Transform, With<crate::Player>>,
 ) -> Option<f32> {
     let transform = players.single().ok()?;
-    let to = Vec3::from_array(eq_client_core::render_position(position)) - transform.translation;
-    let flat = Vec2::new(to.x, to.z);
-    script.guidance =
-        (flat.length() > f32::EPSILON).then(|| eq_client_core::world_heading(flat.x.atan2(flat.y)));
-    Some(flat.length())
+    let (heading, distance) = eq_client_movement::pursuit::guide(transform.translation, position);
+    script.guidance = heading;
+    Some(distance)
 }
 
 /// Points the camera from the player toward a position and returns the flat
@@ -422,54 +413,4 @@ pub(super) fn fallen(
     }
 }
 
-/// What a `chase` step does on one frame.
-#[derive(Debug, PartialEq)]
-pub(super) enum Chase {
-    /// The target died or left the zone: the chase is over.
-    Caught,
-    /// The time ran out with the target still alive: the chase is over.
-    OutOfTime,
-    /// Keep after the target, facing where it is drawn now.
-    Aim(eq_client_core::WorldPosition),
-}
-
-/// One frame of a `chase` step. A chase ends only on the target's death,
-/// its leaving the zone, or the time limit; otherwise it aims where the
-/// target is drawn: its last report carried on as the generation's program
-/// carries it, from when that report was first seen.
-pub(super) fn chase(
-    world: &eq_client_core::world::ClientWorld,
-    awaited: Option<u16>,
-    seen: &mut Option<(eq_client_core::WorldPosition, Duration)>,
-    elapsed: Duration,
-    limit: Duration,
-) -> Result<Chase, &'static str> {
-    let Some(id) = awaited else {
-        return Err("chase needs a target");
-    };
-    let spawn = match world.spawn(id) {
-        Some(spawn) if spawn.state.kind != eq_client_core::SpawnKind::NpcCorpse => &spawn.state,
-        _ => return Ok(Chase::Caught),
-    };
-    if elapsed >= limit {
-        return Ok(Chase::OutOfTime);
-    }
-    let since = match *seen {
-        Some((position, at)) if position == spawn.position => at,
-        _ => {
-            *seen = Some((spawn.position, elapsed));
-            elapsed
-        }
-    };
-    Ok(Chase::Aim(eq_client_core::entities::carried(
-        world.generation(),
-        spawn,
-        elapsed.saturating_sub(since),
-    )))
-}
-
-/// Whether a chase moves forward: only while its target is beyond the distance.
-/// Within it the player stands, auto-attack doing the rest.
-pub(super) fn runs(distance: Option<f32>, range: f32) -> bool {
-    distance.is_some_and(|distance| distance > range)
-}
+pub(super) use eq_client_movement::pursuit::{Chase, chase, runs};
