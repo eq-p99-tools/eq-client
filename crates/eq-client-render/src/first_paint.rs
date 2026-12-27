@@ -26,7 +26,7 @@ pub(crate) fn angle() -> Option<f32> {
         .map(|t| (t.elapsed().as_secs_f32() / 1.2).fract() * std::f32::consts::TAU)
 }
 
-const LIMIT: Duration = Duration::from_secs(6);
+const LIMIT: Duration = crate::login_scene::FALLBACK_AFTER;
 const OVERLAP: Duration = Duration::from_millis(100);
 
 // The CLI and the renderer run on the same thread. Hand the decoded images
@@ -37,6 +37,7 @@ thread_local! {
 
 struct Opening {
     cover: Cover,
+    plan: native::Plan,
     look: crate::login::LoginLook,
     placement: Option<crate::window_size::Placement>,
     closed: mpsc::Receiver<()>,
@@ -57,6 +58,7 @@ pub fn begin_login_picture(
     size: Option<(u32, u32)>,
 ) {
     let selected = start.elapsed();
+    let foreground = native::foreground();
     let cover = Cover::default();
     let (tx, rx) = mpsc::sync_channel(1);
     let clock = cover.0.clone();
@@ -72,6 +74,9 @@ pub fn begin_login_picture(
         .filter(|_| position.is_none() && size.is_none())
         .map(crate::window_size::Placement::read);
     let initial = crate::window_size::initial(placement.as_ref(), position, size);
+    let Ok(plan) = native::initial(initial) else {
+        return;
+    };
     let _ = cover.0.launched.set((start, selected, start.elapsed()));
     let (done, closed) = mpsc::sync_channel(1);
     let guard = Guard(cover.0.clone());
@@ -79,7 +84,7 @@ pub fn begin_login_picture(
         .name("Opening picture".into())
         .spawn(move || {
             if let Ok(art) = rx.recv_timeout(LIMIT)
-                && let Err(error) = native::show(&guard.0, initial, start, art)
+                && let Err(error) = native::show(&guard.0, plan.picture, start, art, foreground)
             {
                 eprintln!("Could not draw the opening picture: {error}");
             }
@@ -90,6 +95,7 @@ pub fn begin_login_picture(
         OPENING.with_borrow_mut(|slot| {
             *slot = Some(Opening {
                 cover,
+                plan,
                 look,
                 placement,
                 closed,
@@ -106,14 +112,24 @@ pub fn cancel_login_picture() {
     }
 }
 
-pub(super) fn attach(app: &mut App) -> Option<crate::login::LoginLook> {
+pub(super) fn attach(app: &mut App, window: &mut Window) -> Option<crate::login::LoginLook> {
     let opening = Opening::take()?;
+    opening.plan.place(window);
+    app.add_systems(PreStartup, desktop_scale);
     if let Some(placement) = opening.placement {
         app.insert_resource(placement);
     }
     app.insert_resource(opening.cover);
     install(app);
     Some(opening.look)
+}
+
+// Only creation needs a physical request. Use the actual desktop scale
+// for layout and all later resizes, including window_size::settle.
+fn desktop_scale(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    if let Ok(mut window) = windows.single_mut() {
+        window.resolution.set_scale_factor_override(None);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -167,6 +183,12 @@ pub(crate) fn install(app: &mut App) {
 fn area(entity: Entity) -> Option<Area> {
     bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
         let window = windows.get_window(entity)?;
+        if window.is_minimized() == Some(true) || window.is_visible() == Some(false) {
+            return Some(Area {
+                origin: IVec2::ZERO,
+                size: UVec2::ZERO,
+            });
+        }
         let p = window.inner_position().ok()?;
         let size = window.inner_size();
         Some(Area {
@@ -202,11 +224,18 @@ fn handoff(
         }
         return;
     }
-    if let Ok(entity) = windows.single()
-        && let Some(bounds) = area(entity)
-        && let Ok(mut area) = cover.0.area.lock()
-    {
-        *area = Some(bounds);
+    let Ok(entity) = windows.single() else {
+        cover.0.stop();
+        return;
+    };
+    if let Some(bounds) = area(entity) {
+        if bounds.size.min_element() == 0 {
+            cover.0.stop();
+            return;
+        }
+        if let Ok(mut area) = cover.0.area.lock() {
+            *area = Some(bounds);
+        }
     }
     let presented = painting.and_then(|art| art.displayed());
     if presented.is_some()

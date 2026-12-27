@@ -178,18 +178,32 @@ impl Saved {
                 continue;
             }
             size = Some(self.size);
-            if let Some(corner) = self.corner {
-                let offset = corner.as_i64vec2() - monitor.physical_position.as_i64vec2();
-                let room = (monitor.physical_size() - self.size).as_i64vec2();
-                let border = IVec2::splat(BORDER).as_i64vec2();
-                if offset.cmpge(-border).all() && offset.cmple(room + border).all() {
-                    window.position = WindowPosition::At(corner);
-                    break;
-                }
+            if let Some(corner) = self.corner
+                && fits(
+                    corner,
+                    self.size,
+                    monitor.physical_position,
+                    monitor.physical_size(),
+                )
+            {
+                window.position = WindowPosition::At(corner);
+                break;
             }
         }
         size
     }
+}
+
+// Check the same physical bounds before creation and on WindowCreated.
+// Saved corners may include the invisible Windows resize border.
+pub(super) fn fits(corner: IVec2, size: UVec2, position: IVec2, screen: UVec2) -> bool {
+    if !size.cmple(screen).all() {
+        return false;
+    }
+    let offset = corner.as_i64vec2() - position.as_i64vec2();
+    let room = (screen - size).as_i64vec2();
+    let border = IVec2::splat(BORDER).as_i64vec2();
+    offset.cmpge(-border).all() && offset.cmple(room + border).all()
 }
 
 #[derive(Clone, Copy)]

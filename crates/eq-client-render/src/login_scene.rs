@@ -59,7 +59,7 @@ const MINIMUM_COVER: Duration = Duration::from_secs(1);
 /// Give the logo time to settle before sliding aside on the still lake.
 const LAKE_HOLD: Duration = Duration::from_secs(2);
 /// A slow first picture gives way to the still lake for this visit.
-const FALLBACK_AFTER: Duration = Duration::from_secs(15);
+pub(super) const FALLBACK_AFTER: Duration = Duration::from_secs(15);
 /// Fade the whole title together, taking at least twenty frames even under load.
 pub(crate) const FADE_SECONDS: f32 = 1.0;
 pub(crate) const MAX_FADE_STEP: f32 = 0.05;

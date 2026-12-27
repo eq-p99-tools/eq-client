@@ -489,7 +489,7 @@ fn assemble(
         app.insert_resource(ClearColor(login::LOADING_CLEAR));
         if !login_scene::comparison(&config) {
             #[cfg(windows)]
-            let early = first_paint::attach(&mut app);
+            let early = first_paint::attach(&mut app, &mut window);
             #[cfg(not(windows))]
             let early: Option<login::LoginLook> = None;
             app.insert_resource(early.unwrap_or_else(|| login::LoginLook::preparing(|_| {})));

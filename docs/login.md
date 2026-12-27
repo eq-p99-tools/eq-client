@@ -59,9 +59,11 @@ You can type with **Shift**, **AltGr** or, on macOS, **Option**.
 On Windows an ordinary login starts drawing the lake and gold logo while
 the client checks the installation and starts the graphics device. A
 temporary picture covers the game window until the game draws both layers.
-It follows the actual window once its position is known, so the picture
-can shift slightly. The picture closes after six seconds even if the game
-is still starting. Screenshots, scripts, benchmarks and `--online` skip it.
+The game opens under the picture. Once Windows reports the actual
+borders and scale, the picture follows any correction. Switching to another
+program or minimizing the game dismisses the picture. It cannot take clicks
+and closes after 15 seconds even if the game is still starting.
+Screenshots, scripts, benchmarks and `--online` skip it.
 
 The **Marginal Advantage** painting stays centred for at least one second
 of rendered frames before the live scene can fade in behind the login form.
