@@ -77,6 +77,17 @@ impl Spellbook {
         self.memorization = None;
     }
 
+    /// The book closes while the session cannot accept a stop. A new
+    /// admission clears this state and sends its own stop. Only a refusal
+    /// brings this same admission back to accept the delayed release.
+    pub(super) fn suspend_for_transfer(&mut self) {
+        let stop = !matches!(self.meditation, Meditation::Up);
+        self.drop_action();
+        if stop {
+            self.meditation = Meditation::StopOnReturn;
+        }
+    }
+
     /// The book is the character's, and goes with it.
     pub(super) fn forget_book(&mut self) {
         self.book = None;
@@ -93,7 +104,8 @@ impl Spellbook {
 }
 
 /// Local button intent, never an assertion about mana or a server reply.
-/// Releasing keeps a stop only while the local queue is full.
+/// A stop gets its stamp once the admission can take it. A full local
+/// queue keeps the same stamp for the next attempt.
 #[derive(Default)]
 enum Meditation {
     #[default]
@@ -101,6 +113,7 @@ enum Meditation {
     Down {
         reported: bool,
     },
+    StopOnReturn,
     Releasing(Stamp),
 }
 
@@ -151,6 +164,9 @@ impl ClientWorld {
         clicked: bool,
         outbox: &dyn Sender,
     ) -> Result<bool, &'static str> {
+        if self.pending_transfer().is_some() {
+            return Ok(false);
+        }
         if !self.offers_meditation() {
             self.spellbook.meditation = Meditation::Up;
             return Ok(false);
@@ -158,8 +174,9 @@ impl ClientWorld {
         let available = open && self.camp().is_none();
         let sitting =
             self.player().and_then(|p| self.posture(p.spawn_id)) == Some(PostureState::Sitting);
-        if matches!(self.spellbook.meditation, Meditation::Down { .. })
-            && (!available || !sitting || clicked)
+        if matches!(self.spellbook.meditation, Meditation::StopOnReturn)
+            || (matches!(self.spellbook.meditation, Meditation::Down { .. })
+                && (!available || !sitting || clicked))
         {
             self.spellbook.meditation_id = self.spellbook.meditation_id.wrapping_add(1);
             self.spellbook.meditation = outbox
