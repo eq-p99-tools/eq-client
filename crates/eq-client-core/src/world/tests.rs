@@ -10183,7 +10183,7 @@ fn a_plain_confirmation_closes_only_its_own_or_an_older_check_and_reports_once()
         assert!(
             matches!(changes.notices.as_slice(), [Notice::ItemList(line)] if line.contains("automatically"))
         );
-        assert!(game(&mut world, confirmed(id)).notices.is_empty());
+        assert_eq!(game(&mut world, confirmed(id)).notices, [] as [Notice; 0]);
         assert_eq!(world.item_list_prompt(), Some(offer));
     }
     game(
@@ -10203,7 +10203,7 @@ fn a_plain_confirmation_closes_only_its_own_or_an_older_check_and_reports_once()
             number: Some(2375),
         }),
     );
-    assert!(game(&mut world, confirmed(5)).notices.is_empty());
+    assert_eq!(game(&mut world, confirmed(5)).notices, [] as [Notice; 0]);
     assert_eq!(world.item_list_prompt().unwrap().prompt_id, 6);
     assert_eq!(game(&mut world, confirmed(7)).notices.len(), 1);
     assert_eq!(world.item_list_prompt(), Some(offer));
