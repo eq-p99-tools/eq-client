@@ -286,12 +286,14 @@ fn system_fonts() -> bevy::text::FontCx {
 
 fn finish_scan(scan: FontScan) -> bevy::text::FontCx {
     match scan {
-        Ok(worker) => match worker.join() {
-            Ok(fonts) => return fonts,
-            Err(_) => warn!("Font discovery stopped early. Reading fonts on the main thread."),
-        },
+        Ok(worker) => {
+            if let Ok(fonts) = worker.join() {
+                return fonts;
+            }
+            warn!("Font discovery stopped early. Reading fonts on the main thread.");
+        }
         Err(error) => {
-            warn!("Could not start font discovery ({error}). Reading fonts on the main thread.")
+            warn!("Could not start font discovery ({error}). Reading fonts on the main thread.");
         }
     }
     system_fonts()
