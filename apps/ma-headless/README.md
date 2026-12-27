@@ -1,130 +1,89 @@
-# Windowless private test client
+# Windowless private test sessions
 
-`ma-headless` runs one preselected character with the normal Rust SDK and
-client world state. It has no window, renderer or sound device. Only use it
-on an operator-authorized private EQEmu test server.
+`ma-headless` runs one to 32 independent characters on an operator-authorized
+private EQEmu test server. Each has its own SDK worker, world and command queue.
+A shared simulation runs at 20 Hz and requests one batch of decisions at 10 Hz.
 
-## Start a session
+## Configure the process
 
-Build with `cargo +1.99.0 build --locked -p ma-headless`. In the host process
-environment set `EQ_AGENT_CONTROL=1`, `EQ_PROTOCOL=eqemu`, `EQ_LOGIN_HOST`,
-`EQ_LOGIN_PORT`, `EQ_SERVER` and `EQ_CHARACTER`. Supply `EQ_ACCOUNT` and
-`EQ_PASSWORD` only to this process. Keep credentials out of commands, scripts,
-the control directory and the [agent bridge](../ma-agent/README.md).
+Build with `cargo +1.99.0 build --locked -p ma-headless`. Supply the following
+environment variables privately to the host process. Keep credentials out
+of command lines, source files, logs and the policy service.
 
-Use a private, user-only parent directory. The last component must not exist.
-A launch also needs the explicit local-test flag.
+| Variables | Meaning |
+| --- | --- |
+| `EQ_PROTOCOL` | Must be `eqemu` |
+| `EQ_LOGIN_HOST`, `EQ_LOGIN_PORT` | Numeric private or loopback address and nonzero port |
+| `EQ_SERVER` | Private server selection |
+| `EQ_ACCOUNT`, `EQ_PASSWORD`, `EQ_CHARACTER` | Login and preselected character for a single session |
+
+For `--sessions 2`, replace the final three variables with two complete sets
+suffixed `_1` and `_2`, such as `EQ_CHARACTER_1`. Continue numbering through
+the requested count. Use distinct accounts and characters. The host validates
+all slots before starting any game worker and locks SDK endpoints to local
+addresses.
+
+## Run
+
+A standalone launch stays idle until camp. The default duration is 300 seconds.
 
 ```text
-ma-headless --local-test --script-control <new-directory> --seconds 300
+ma-headless --seconds 300
 ```
 
-The SDK enforces local endpoints. Reconnect is off. The host allows two
-minutes to enter, runs for 1 to 3600 seconds after admission (default 300),
-then requests a normal seated camp once. It stops on loss of its original
-admission. Use a new process and directory for another session.
+Selecting a policy authorizes unattended control. Supply the installation
+directory for zone geometry. The default goal is `idle`. Use `--goal` for a
+shared directive and repeat `--session-goal SLOT=GOAL` for overrides.
 
-## Optional CPU zone data
+```text
+ma-headless --eq-dir <installation> --sessions 2 --policy heuristic --goal idle --session-goal 2=follow:Leader,12
+```
 
-Add `--eq-dir <installation>` to read the admitted zone on a background thread.
-Without it the host reads no game assets. In `status.json`, `session.zone.state`
-advances from `waiting` to `loading`, then `ready` or `unavailable`. A ready zone
-contains static terrain and placed solids from the default layout. The optional
-`static_floor_z` samples up to 16 units below the received player origin.
-It does not move the character or establish a walkable route.
+A named assist or follow goal waits for one matching live member of the
+existing in-zone group. A changed spawn requires a new roster binding.
+Camp and movement coordinates expire when the zone changes. EQEmu clears
+group membership at login from character select. This version does not
+form groups. Run multiple solo goals until the group setup follow-up lands.
+Check `--help` for roles, camp filters and rest
+thresholds. Camp filters require a hold-camp goal in every affected slot.
+Missing geometry or incomplete observations pause decisions for that slot.
 
-`body` requires a matching installed model, current character form, posture
-and region. `movement_inputs` reports whether the shared speed calculation
-can resolve the current inputs without a spell catalog. Neither is a movement
-grant. This host does not load dynamic obstacles or navigation data.
+To use a local inference service, select a loopback IPC endpoint instead
+of `heuristic`. The service can reconnect while game sessions remain active.
+Use `--disconnect-camp-secs` to shorten the camp deadline during an outage.
 
-## Control
+Steering expires 300 ms after the last accepted movement decision. The host
+allows 20 ms for timer jitter and checks again before each 50 ms simulation
+step. It releases steering early if the next planned step would reach the
+deadline. This check neither runs an extra simulation step nor replays a
+combat action. An OS stall can still delay the process beyond its wake time.
 
-Attach one controller to the new directory. The same version 1
-`status.json` and `request.json` exchange reports admission, player position,
-health when known, current target and up to two pages of twelve nearby
-actors. Call `nearby_page` with the revision in `observe.nearby_next`
-when present. Both pages describe one observation. These are
-received positions, with no screen or terrain visibility test.
+```text
+ma-headless --eq-dir <installation> --policy ipc://127.0.0.1:5000 --disconnect-camp-secs 30
+```
 
-Read `session.capabilities` before acting. Every typed action must match the
-current world and a published observation from the last two seconds.
+## Recording and shutdown
 
-For `target`, select one of the observed nearby actors. The host requires a
-settled empty cursor and checks that the same actor is still available with
-the same revision. The normal name lookup must also choose that actor. This
-is name selection without a screen click. A completed selection records
-`transport_submission`. Server acceptance remains unknown.
+`--record-trajectories <new-file>` requires `--eq-dir`. Recording by itself
+grants no control. Choose a new file in a private directory for the combined
+session stream. Names and chat are redacted by default. Treat recordings as
+private, especially with `--record-debug-text`. An incomplete, empty or
+overflowed recording causes a failed exit. The file limit is 512 MiB.
 
-For `group_invite`, pass the selected player's `spawn_id` and `revision`.
-For `group_accept`, pass the `id` from `group_invitation` as `invitation_id`.
-Both commands use the observed and current state. An incoming offer cannot
-turn an invitation into an acceptance. A replacement offer needs a new
-observation even when the same player sent it.
+Slots log in one at a time. The next login starts when the previous slot is
+in the world, fails, or reaches its two-minute entry timeout. Admitted slots
+continue moving and deciding while the next one logs in. Each slot starts
+its own `--seconds` clock (1 to 3600) when first admitted and ready. Time
+spent entering the world does not consume that duration. The clock keeps
+running across transfers. Choose enough time for later slots to join.
 
-A completed group request reports `local_queue`. Check `group` for the
-received roster before proceeding. The invitation can clear before the
-roster arrives, and the leader can still be unknown.
+If entry fails, look for the slot number, last connection stage and fixed
+failure category on standard error. Raw SDK errors may contain private
+details and are omitted. A connection or protocol failure alone does not
+identify a specific server refusal. No failed login is retried.
 
-For `say`, read the [nearby speech limits](../ma-agent/README.md#speak-to-nearby-characters).
-The action uses common speech in the current zone. Local queueing is all the
-reported completion establishes.
-
-For `attack_on`, pass the `spawn_id` and `revision` from the selected target
-in `observe`. The same actor must still be selected at dispatch. Use
-`attack_off` with no arguments, even if the target has cleared. A clear
-alone leaves auto attack on. Both actions report `local_queue` only when
-the command enters the queue. Asking for the current state returns
-`attack_unchanged` and sends nothing.
-
-Read `combat.attack_on` for local intent. If a selected actor dies or
-despawns, the client turns attack off and queues a stop. When the queue
-is full, only this automatic stop waits for space. Check `off_pending`
-before making another request. While a move is running, the host refuses
-manual attack requests. An automatic stop still goes through while
-a move awaits its worker reply. These fields cannot confirm a server
-toggle or a hit. Spell timers and cast results are unavailable here.
-
-For `camp`, the initial receipt only means the requests entered the queue. The final file keeps the run result
-and `session.camp` evidence. Only a logout reply to the requested camp
-produces success. Refusal, loss of the worker, a local close or a minute
-without a reply fails the session. Check server state separately if in doubt.
-
-## Optional movement on dry terrain
-
-For a known static test area, add both `--eq-dir <installation>` and
-`--allow-movement`. This enables speed reports. Wait for `move` in
-`session.capabilities` before requesting a move. Use a fresh observation
-after each action. The observed position, placement and accepted speed
-report must still match at dispatch.
-
-The host loads the default installed player model and requires a known
-standing posture, empty cursor, no active buffs, complete speed
-inputs and the worker's matching positive grant. It withholds movement on
-zones containing liquid regions or with any received doors or carriers.
-Use only areas known to be free of dynamic obstacles. An empty door list
-cannot prove the server has finished describing the zone.
-
-The typed `move` action supports forward, back, strafe and turn. The typed
-`face` action takes an integer heading from 0 to 511 under the same guards.
-It turns in place for up to five seconds and needs a matching worker result
-within half a heading unit of the goal. If already aligned, it reports
-`observed_heading` without sending a turn.
-
-The host uses the normal movement controller, with a virtual view aligned to the
-received heading. A stop request for either run releases its input.
-Other actions must wait for release and outstanding local replies. A stop receipt means
-release was requested. Wait for the terminal run result.
-
-Allow time for the 50 ms host tick and the movement sampling interval.
-Very short requests may expire without taking a step. A completed run
-records `local_worker_motion` when all posted steps received local replies
-and the player changed position or heading. This does not establish server
-acceptance, distance or arrival. An interruption, worker refusal or missing
-reply disables further motion in that session. Read `session.movement.state` and the run
-result before continuing.
-
-There is no route planning, swimming, airborne travel, zone crossing or
-handling of doors, lifts and boats. This host does not take arbitrary
-scripts, GUI requests or spells.
-It has no interactive character selection or persistent world handoff.
+The host requests one seated camp and waits up to 60 seconds for the
+server's logout reply.
+A failed game connection or unconfirmed camp fails that slot without stopping
+its peers. Game workers do not reconnect. The process reports failure if any
+slot failed.

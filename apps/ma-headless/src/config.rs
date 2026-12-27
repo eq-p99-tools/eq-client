@@ -1,80 +1,141 @@
-//! One operator-specified private test character, never selected over control.
+//! Validate the complete roster before launching any session worker.
 use clap::Parser;
+use eq_client_agent::{AgentOptions, LocalAgentOptions};
 use eq_network::client::{Client, ClientConfig, ClientIdentity, ServerProtocol};
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(version, about)]
 pub(crate) struct Args {
-    /// Enable one private `EQEmu` session. Requires `EQ_AGENT_CONTROL=1`.
-    #[arg(long, required = true)]
-    pub local_test: bool,
-    /// New private directory for the same local exchange used by ma-agent.
-    #[arg(long)]
-    pub script_control: PathBuf,
-    /// Prepare static collision from an operator-selected installation.
+    /// Accepted for older invocations. All configurations are private-only.
+    #[arg(long = "local-test", hide = true)]
+    _local_test: bool,
+    /// Number of independent sessions. For multiple sessions, suffix account,
+    /// password and character variables with _1, _2, and so on.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=32))]
+    pub sessions: u32,
+    /// Override a session's common goal, e.g. 2=assist:Leader,melee-dps.
+    #[arg(long, value_name = "SLOT=GOAL")]
+    session_goal: Vec<String>,
+    /// Local installation for geometry. Required for decisions and recordings.
     #[arg(long)]
     pub eq_dir: Option<PathBuf>,
-    /// Allow guarded movement requests on supported dry static terrain.
-    #[arg(long, requires = "eq_dir")]
-    pub allow_movement: bool,
-    /// Time before requesting normal camp once, measured from world admission.
+    /// Seconds from first world admission until one normal seated camp.
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub seconds: u64,
+    #[command(flatten)]
+    agent: AgentOptions,
 }
 
 type Checked<T> = Result<T, &'static str>;
 
+pub(crate) struct Launch {
+    pub slot: u32,
+    pub client: Client,
+    pub options: LocalAgentOptions,
+}
+
 impl Args {
-    pub fn client(&self, read: impl Fn(&str) -> Option<String>) -> Checked<Client> {
-        if !self.local_test
-            || read("EQ_AGENT_CONTROL").as_deref() != Some("1")
-            || read("EQ_PROTOCOL").as_deref() != Some("eqemu")
-        {
-            return Err("requires --local-test, EQ_AGENT_CONTROL=1 and EQ_PROTOCOL=eqemu");
+    fn goals(&self) -> Checked<BTreeMap<u32, AgentOptions>> {
+        let mut settings = BTreeMap::new();
+        for entry in &self.session_goal {
+            let (slot, goal) = entry.split_once('=').ok_or("expected SLOT=GOAL")?;
+            let id = slot
+                .parse::<u32>()
+                .ok()
+                .filter(|id| (1..=self.sessions).contains(id))
+                .ok_or("session goal slot out of range")?;
+            if settings
+                .insert(id, self.agent.clone().with_goal(goal)?)
+                .is_some()
+            {
+                return Err("duplicate session goal");
+            }
         }
-        let field = |key| {
+        Ok(settings)
+    }
+
+    pub fn clients(&self, read: impl Fn(&str) -> Option<String>) -> Checked<Vec<Launch>> {
+        if read("EQ_PROTOCOL").as_deref() != Some("eqemu") {
+            return Err("requires EQ_PROTOCOL=eqemu");
+        }
+        let mut goals = self.goals()?;
+        if self.eq_dir.is_none() && (self.agent.requested() || !goals.is_empty()) {
+            return Err("policy and recording require --eq-dir for zone geometry");
+        }
+        let field = |key: &str| {
             read(key)
                 .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
-                .ok_or("missing or invalid test session configuration")
+                .ok_or("missing or invalid private session configuration")
         };
         let host = field("EQ_LOGIN_HOST")?;
         let port = field("EQ_LOGIN_PORT")?
             .parse::<u16>()
-            .ok()
-            .filter(|n| *n != 0)
-            .ok_or("invalid login port")?;
+            .map_err(|_| "invalid login port")?;
         let server = field("EQ_SERVER")?;
-        let character = field("EQ_CHARACTER")?;
-        let user = field("EQ_ACCOUNT")?;
-        let password = Zeroizing::new(field("EQ_PASSWORD")?);
-        let mut config = ClientConfig::for_protocol(
-            ServerProtocol::EqEmu,
-            user,
-            password.as_str(),
-            server,
-            character,
-        );
-        config.host = host;
-        config.port = port;
-        // Enforce the SDK's local endpoint checks including every handoff.
-        config.local_only = true;
-        #[cfg(target_os = "linux")]
-        let hostname = computer_name();
-        #[cfg(not(target_os = "linux"))]
-        let hostname = identity_field(
-            read("COMPUTERNAME").or_else(|| read("HOSTNAME")),
-            "EQCLIENT",
-        );
-        let identity = ClientIdentity::new(
-            hostname,
-            identity_field(read("USERNAME").or_else(|| read("USER")), "PLAYER"),
-        );
-        Client::new(config, identity).map_err(|_| "invalid private test session")
+        let mut accounts = BTreeSet::new();
+        let mut characters = BTreeSet::new();
+        let mut clients = Vec::new();
+        for slot in 1..=self.sessions {
+            let value = |key: &str| {
+                if self.sessions == 1 {
+                    field(key)
+                } else {
+                    field(&format!("{key}_{slot}"))
+                }
+            };
+            let character = value("EQ_CHARACTER")?;
+            let user = value("EQ_ACCOUNT")?;
+            if !accounts.insert(user.to_ascii_lowercase())
+                || !characters.insert(character.to_ascii_lowercase())
+            {
+                return Err("each session requires a distinct account and character");
+            }
+            let password = Zeroizing::new(value("EQ_PASSWORD")?);
+            let mut config = ClientConfig::for_protocol(
+                ServerProtocol::EqEmu,
+                user,
+                password.as_str(),
+                server.clone(),
+                character,
+            );
+            config.host.clone_from(&host);
+            config.port = port;
+            let args = goals.remove(&slot).unwrap_or_else(|| self.agent.clone());
+            let requested = args.requested();
+            let options = args.headless(&mut config)?;
+            if requested && options.policy.is_none() && options.record_trajectories.is_none() {
+                return Err("session goals require a policy or recording");
+            }
+            let client =
+                Client::new(config, identity(&read)).map_err(|_| "invalid private test session")?;
+            clients.push(Launch {
+                slot,
+                client,
+                options,
+            });
+        }
+        Ok(clients)
     }
 }
 
+fn identity(read: &impl Fn(&str) -> Option<String>) -> ClientIdentity {
+    #[cfg(target_os = "linux")]
+    let hostname = computer_name();
+    #[cfg(not(target_os = "linux"))]
+    let hostname = identity_field(
+        read("COMPUTERNAME").or_else(|| read("HOSTNAME")),
+        "EQCLIENT",
+    );
+    ClientIdentity::new(
+        hostname,
+        identity_field(read("USERNAME").or_else(|| read("USER")), "PLAYER"),
+    )
+}
 fn identity_field(value: Option<String>, fallback: &str) -> String {
     let field: String = value
         .unwrap_or_default()

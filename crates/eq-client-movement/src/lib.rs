@@ -6,6 +6,7 @@ pub mod boats;
 pub mod body;
 pub mod body_model;
 pub mod choice;
+pub mod clearance;
 pub mod drawn;
 pub mod driver;
 pub mod drops;

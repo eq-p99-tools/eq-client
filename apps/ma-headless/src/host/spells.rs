@@ -1,0 +1,87 @@
+//! The local `EQEmu` endpoint uses the installed spell table. Load it once
+//! before starting the workers, with no file access from simulation frames.
+use eq_client_assets::{
+    spells::{Definitions, Effect, Mechanics},
+    ui::{Detected, InstalledClient},
+};
+use eq_client_core::world::{ClientWorld, SpellCatalog, SpellTiming};
+use std::{path::Path, sync::Arc};
+
+#[derive(Clone, Default)]
+pub(super) struct Spells(Arc<Definitions>);
+
+impl Spells {
+    pub(super) fn read(path: &Path) -> Self {
+        if path.as_os_str().is_empty() {
+            return Self::default();
+        }
+        let Detected::Clear(client) = InstalledClient::detect(path) else {
+            return Self::default();
+        };
+        Self(Arc::new(
+            Definitions::read(path, &client.spell_file()).unwrap_or_default(),
+        ))
+    }
+
+    fn mechanics(&self, id: u32) -> Option<&Mechanics> {
+        self.0.get(id)?.mechanics.as_ref()
+    }
+    pub(super) fn effects(&self, id: u32) -> Option<Vec<Effect>> {
+        Some(self.mechanics(id)?.effects.to_vec())
+    }
+    pub(super) fn mounted(&self, world: &ClientWorld) -> bool {
+        world.buffs().spells().any(|id| {
+            self.effect_ids(id)
+                .is_some_and(|slots| slots.contains(&113))
+        })
+    }
+}
+
+impl SpellCatalog for Spells {
+    fn timing(&self, id: u32) -> Option<SpellTiming> {
+        self.0.get(id)?.timing.map(|t| SpellTiming {
+            recast_ms: t.recast_ms,
+            recovery_ms: t.recovery_ms,
+        })
+    }
+    fn instant_effect(&self, id: u32) -> bool {
+        self.mechanics(id).is_some_and(Mechanics::instant)
+    }
+    fn feigns(&self, id: u32) -> bool {
+        self.effect_ids(id).is_some_and(|slots| slots.contains(&74))
+    }
+    fn effect_ids(&self, id: u32) -> Option<[u32; 12]> {
+        Some(self.mechanics(id)?.effects.map(|slot| slot.id))
+    }
+    fn target_type(&self, id: u32) -> Option<u32> {
+        self.0.get(id)?.target_type
+    }
+    fn cast_duration(&self, id: u32) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_millis(u64::from(
+            self.0.get(id)?.cast_ms?,
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn installed_mechanics_are_bound_to_the_exact_spell_id() {
+        let mut fields = vec!["0"; 220];
+        fields[0] = "73";
+        fields[1] = "Example";
+        fields[14] = "123";
+        fields[15] = "456";
+        fields[86] = "3";
+        fields[87] = "74";
+        let spells = Spells(Arc::new(Definitions::parse(
+            &fields.join("^"),
+            &eq_client_assets::spells::Layout::TITANIUM,
+        )));
+        assert_eq!(spells.effects(73).unwrap()[0].id, 3);
+        assert!(spells.feigns(73));
+        assert_eq!(spells.timing(73).unwrap().recast_ms, 456);
+        assert!(spells.effects(74).is_none() && !spells.feigns(74));
+    }
+}

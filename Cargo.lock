@@ -2576,6 +2576,7 @@ version = "0.2.0-rc.2"
 dependencies = [
  "clap",
  "eq-client-core",
+ "eq-client-movement",
  "eq-network",
  "eq-network-game",
  "getrandom 0.4.3",
@@ -3997,16 +3998,14 @@ version = "0.2.0-rc.2"
 dependencies = [
  "anyhow",
  "clap",
+ "eq-client-agent",
  "eq-client-assets",
  "eq-client-core",
  "eq-client-movement",
- "eq-client-script",
  "eq-network",
  "eq-network-game",
  "glam",
  "nix",
- "serde_json",
- "tempfile",
  "zeroize",
 ]
 

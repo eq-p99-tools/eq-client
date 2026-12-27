@@ -1,0 +1,174 @@
+//! One immutable zone and one model-loading queue for every distinct scene.
+//! Actor incarnations, dynamic obstacle transforms and route progress remain local.
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+pub(in crate::host) mod tests;
+use eq_client_assets::{
+    body::DefinitionRadius,
+    characters::{CharacterArchives, load_installed_character},
+    regions::ZoneRegions,
+    scale::ZoneScale,
+    ui::{Detected, InstalledClient},
+};
+use eq_client_core::{
+    movement::{
+        CollisionWorld,
+        navmesh::{NavMesh, Settings, SizedMeshes},
+    },
+    world::ClientWorld,
+};
+use eq_client_movement::{
+    clearance,
+    zone::{build_collision, collision_triangles},
+};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::AtomicBool,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
+    thread,
+};
+
+type Triangles = Vec<[[f32; 3]; 3]>;
+type Definition = Arc<OnceLock<Option<DefinitionRadius>>>;
+type Models = BTreeMap<&'static str, Definition>;
+type ModelRequest = (&'static str, Definition);
+
+pub(super) struct ZoneAssets {
+    pub(super) client: InstalledClient,
+    pub(super) collision: CollisionWorld,
+    pub(super) regions: ZoneRegions,
+    pub(super) models: BTreeMap<String, Triangles>,
+    pub(super) settings: Settings,
+    pub(super) meshes: OnceLock<SizedMeshes>,
+    pub(super) parameters: String,
+    requests: SyncSender<ModelRequest>,
+    definitions: Mutex<Models>,
+}
+
+impl ZoneAssets {
+    pub(super) fn definition(&self, key: &'static str) -> Option<DefinitionRadius> {
+        let mut models = eq_client_core::locks::lock(&self.definitions);
+        if let Some(value) = models.get(key) {
+            return *value.get()?;
+        }
+        let value = Arc::new(OnceLock::new());
+        if self.requests.try_send((key, value.clone())).is_ok() {
+            models.insert(key, value);
+        }
+        None
+    }
+}
+
+type Scene = Arc<OnceLock<Option<Arc<ZoneAssets>>>>;
+
+/// Shared by all sessions using this installation. Only the loading worker
+/// reads archives. A second entrant joins the same pending load.
+pub(crate) struct ZoneCache {
+    pub(in crate::host) spells: crate::host::spells::Spells,
+    path: PathBuf,
+    zones: BTreeMap<(String, bool), Scene>,
+}
+
+impl ZoneCache {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            spells: crate::host::spells::Spells::read(&path),
+            path,
+            zones: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn get(&mut self, world: &ClientWorld) -> Option<Arc<ZoneAssets>> {
+        let key = (
+            world.zone().to_owned(),
+            world.classic_model_scale_flag()? != 0,
+        );
+        if key.0.is_empty() || !world.in_world() {
+            return None;
+        }
+        let pending = self.zones.entry(key.clone()).or_insert_with(|| {
+            let done = Arc::new(OnceLock::new());
+            let result = done.clone();
+            let path = self.path.clone();
+            let started = thread::Builder::new()
+                .name("agent-zone".into())
+                .spawn(move || {
+                    let Some((assets, rx)) = load(&path, &key.0, key.1) else {
+                        let _ = result.set(None);
+                        return;
+                    };
+                    let _ = result.set(Some(assets));
+                    drop(result);
+                    let archives = CharacterArchives::default();
+                    while let Ok((name, out)) = rx.recv() {
+                        let radius = load_installed_character(&path, &key.0, name, &archives)
+                            .ok()
+                            .and_then(|model| model.collision_definition());
+                        let _ = out.set(radius);
+                    }
+                });
+            if started.is_err() {
+                let _ = done.set(None);
+            }
+            done
+        });
+        pending.get()?.clone()
+    }
+}
+
+fn load(
+    path: &std::path::Path,
+    zone: &str,
+    classic_reduced: bool,
+) -> Option<(Arc<ZoneAssets>, Receiver<ModelRequest>)> {
+    let Detected::Clear(client) = InstalledClient::detect(path) else {
+        return None;
+    };
+    let asset = eq_client_assets::load_zone_collision(path, zone).ok()?;
+    let collision = build_collision(&asset)?;
+    let triangles = collision_triangles(&asset);
+    let parameters = std::fs::read_to_string(path.join("Resources").join("moddat.ini")).ok()?;
+    let settings = clearance::settings(client, ZoneScale { classic_reduced });
+    let models = asset
+        .models
+        .into_iter()
+        .map(|m| {
+            let mut faces = m.collision;
+            faces.extend(m.no_hit_collision);
+            (eq_client_assets::model_key(&m.name), faces)
+        })
+        .collect();
+    let (requests, rx) = sync_channel::<ModelRequest>(128);
+    let assets = Arc::new(ZoneAssets {
+        client,
+        collision,
+        models,
+        regions: asset.regions,
+        settings,
+        meshes: OnceLock::new(),
+        parameters,
+        requests,
+        definitions: Mutex::default(),
+    });
+    // Navigation may outlive a character's stay. Mesh construction never
+    // holds a simulation lock or delays the first model request.
+    let building = assets.clone();
+    let _ = thread::Builder::new()
+        .name("agent-nav".into())
+        .spawn(move || {
+            if let Some((mesh, _)) = NavMesh::build_in(
+                &triangles,
+                Some(&building.collision),
+                &building.settings,
+                2,
+                &AtomicBool::new(false),
+            ) {
+                let _ = building.meshes.set(mesh.split(building.settings.sizes));
+            }
+        });
+    Some((assets, rx))
+}

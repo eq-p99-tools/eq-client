@@ -11,6 +11,7 @@ rust-version.workspace = true
 clap.workspace = true
 eq-network.workspace = true
 eq-client-core.workspace = true
+eq-client-movement.workspace = true
 eq-network-game.workspace = true
 getrandom.workspace = true
 glam.workspace = true

@@ -19,6 +19,7 @@
 | `eq-client-crash` | Crash and hang reports on this PC: panic reports, the watchdog, unended runs, the recent log | Game state, Bevy, or sending anything off the PC |
 | `eq-client-render` | Scene, UI, input, presentation and command intent | Raw packet encoding |
 | `apps/eq-client` | Configuration, network-worker lifetime and event bridge | Duplicated server policy |
+| [`apps/ma-headless`](apps/ma-headless/README.md) | Private EQEmu session workers, per-character simulation and command queues, zone cache, and batched policy requests | Rendering, packet encoding or a second movement implementation |
 | `apps/eq-visual-check` | Offline screenshot capture and comparison with approved pictures | Any client crate; it only launches the built client |
 
 Which crate may depend on which is in [Development](docs/development.md#crates).
@@ -180,6 +181,16 @@ minus its starting heading into [−256, 256) before summing. EQ headings
 increase to the left. The recorder reverses the sign for rightward turns.
 These measurements describe local input. The session still answers each
 movement request separately.
+
+The [windowless host](apps/ma-headless/src/run.rs) runs one
+[controller](crates/eq-client-agent/src/controller.rs) per character.
+Each character owns a world, a worker and a command queue. Sessions share
+immutable zone geometry and a loopback inference connection. The host
+steps the simulation every 50 ms and batches observations every 100 ms.
+The [steering adapter](crates/eq-client-agent/src/steering.rs) applies each
+decision through the movement crate and records the input that took effect.
+The [clearance rules](crates/eq-client-movement/src/clearance.rs) account
+for the character's body when choosing a navigation mesh.
 
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position
