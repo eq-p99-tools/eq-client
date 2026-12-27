@@ -1,0 +1,2 @@
+other:
+  - "Agent developers can exchange batched decisions with a model on the same computer. The shared library discards late replies and clears pending actions when a player takes over."
