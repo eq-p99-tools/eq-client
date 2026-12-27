@@ -111,6 +111,8 @@ const HIGHLIGHT: Color = Color::srgba(1.0, 0.86, 0.38, 0.55);
 mod beside;
 mod loading;
 pub(crate) use loading::CLEAR as LOADING_CLEAR;
+#[cfg(windows)]
+pub(crate) use loading::opening_logo;
 mod panel;
 use beside::Beside;
 pub(crate) use beside::free_share;
@@ -171,9 +173,9 @@ pub(crate) struct LoginLook {
 }
 
 impl LoginLook {
-    pub(crate) fn preparing() -> Self {
+    pub(crate) fn preparing(preview: impl FnOnce(&[Image; 2]) + Send + 'static) -> Self {
         Self {
-            loading: loading::Files::prepare(),
+            loading: loading::Files::prepare(preview),
             ..default()
         }
     }

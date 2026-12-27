@@ -362,6 +362,12 @@ impl LoginScene {
         };
         let now = clock.elapsed();
         let elapsed = now.saturating_sub(*self.covered_since.get_or_insert(now));
+        // The 15-second ceiling includes the native window. The short
+        // holds count completed frames only after the handoff.
+        #[cfg(windows)]
+        if readiness.first.is_some() {
+            return Some(elapsed);
+        }
         if *place == OpeningCover::Centre && !self.held() {
             let displayed = if readiness.programs.is_some() {
                 painting.displayed()
@@ -818,6 +824,8 @@ impl ReturnToLogin<'_> {
 /// What is already on screen when deciding whether to reveal the scene.
 #[derive(SystemParam)]
 pub(crate) struct Readiness<'w, 's> {
+    #[cfg(windows)]
+    first: Option<Res<'w, crate::first_paint::Cover>>,
     dressed: Query<'w, 's, &'static AnimatedCharacter>,
     programs: Option<Res<'w, Programs>>,
     cover: Query<'w, 's, (&'static OpeningCover, &'static crate::programs::Painting)>,

@@ -848,9 +848,28 @@ fn restore_packs(arguments: &mut Arguments, directory: &Path, settings: Option<&
     }
 }
 
+/// Noninteractive runs must never put a popup on the desktop.
+#[cfg(any(windows, test))]
+fn early_picture(mode: Mode, args: &Arguments) -> bool {
+    mode == Mode::Login
+        && args.screenshot.is_none()
+        && args.bench.is_none()
+        && args.script.is_none()
+        && args.script_control.is_none()
+        && !args.script_editor
+        && !args.script_follow
+        && !args.script_background
+        && !args.local_test
+        && !args.inspect_only
+        && args.session_seconds.is_none()
+        && args.crash_test.is_none()
+}
+
 /// Startup problems print to stderr before the viewer exists; once it
 /// runs, the session logs through `tracing` like the viewer.
 fn main() {
+    #[cfg(windows)]
+    let entered = std::time::Instant::now();
     // Before anything prints or opens a file.
     #[cfg(windows)]
     console::close_own();
@@ -874,6 +893,15 @@ fn main() {
         .settings_dir
         .clone()
         .or_else(default_settings_directory);
+    #[cfg(windows)]
+    if early_picture(mode, &arguments) {
+        eq_client_render::begin_login_picture(
+            entered,
+            settings.as_deref(),
+            arguments.window_position,
+            arguments.window_size,
+        );
+    }
     crash_reports(settings.as_deref(), arguments.crash_test);
     let start = (mode != Mode::Offline).then(|| {
         start_point(

@@ -228,12 +228,16 @@ mod unconscious;
 mod view_words;
 mod viewport;
 pub(crate) use eq_client_world::water;
+#[cfg(windows)]
+mod first_paint;
 mod weather;
 mod whereabouts;
 mod who;
 mod window_icon;
 mod window_mode;
 mod window_size;
+#[cfg(windows)]
+pub use first_paint::{begin_login_picture, cancel_login_picture};
 mod window_skins;
 mod window_title;
 mod windows;
@@ -484,7 +488,11 @@ fn assemble(
         // The first frame may clear before the login pictures reach the GPU.
         app.insert_resource(ClearColor(login::LOADING_CLEAR));
         if !login_scene::comparison(&config) {
-            app.insert_resource(login::LoginLook::preparing());
+            #[cfg(windows)]
+            let early = first_paint::attach(&mut app);
+            #[cfg(not(windows))]
+            let early: Option<login::LoginLook> = None;
+            app.insert_resource(early.unwrap_or_else(|| login::LoginLook::preparing(|_| {})));
         }
     }
     app.insert_resource(front);

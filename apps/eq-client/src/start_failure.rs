@@ -31,6 +31,7 @@ pub(crate) fn end(status: i32, reason: impl Display) -> ! {
 pub(crate) fn show(reason: &str) {
     #[cfg(windows)]
     if attended(std::env::args_os().skip(1)) && crate::console::output_is_lost() {
+        eq_client_render::cancel_login_picture();
         crate::console::show_error(&sentence(reason));
     }
     #[cfg(not(windows))]

@@ -1522,3 +1522,80 @@ fn a_render_stall_after_the_first_painting_frame_cannot_spend_the_two_second_hol
     frame(&mut app, 0.05);
     assert!(live(&app).lake());
 }
+
+#[cfg(windows)]
+fn native_opening() -> App {
+    let mut app = covered_login();
+    app.insert_resource(Programs::default());
+    app.init_resource::<crate::first_paint::Cover>();
+    crate::first_paint::install(&mut app);
+    frame(&mut app, 0.01);
+    frame(&mut app, 0.01);
+    app
+}
+
+#[cfg(windows)]
+#[test]
+fn the_native_picture_cannot_spend_the_hold_for_an_early_slide() {
+    use crate::first_paint::Cover;
+    let mut app = native_opening();
+    let mut scene = app.world_mut().resource_mut::<LoginScene>();
+    scene.phase = Phase::Loading;
+    assert!(!scene.give_up("no zone"));
+    frame(&mut app, 0.1);
+    assert!(!app.world().resource::<Cover>().stopped());
+    painting_frames(&mut app, 99);
+    frame(&mut app, 0.1);
+    assert!(!app.world().resource::<Cover>().stopped());
+    painting_frames(&mut app, 100);
+    frame(&mut app, 0.001);
+    assert!(app.world().resource::<Cover>().stopped());
+    // A request to close is not a completed handoff.
+    painting_frames(&mut app, 2100);
+    frame(&mut app, 2.);
+    assert!(live(&app).opening());
+    let old = app
+        .world_mut()
+        .query::<&crate::programs::Painting>()
+        .single(app.world())
+        .unwrap()
+        .clone();
+    app.world().resource::<Cover>().closed();
+    frame(&mut app, 0.01);
+    assert!(!app.world().contains_resource::<Cover>());
+    old.complete(app.world().resource::<Time<Real>>().startup() + Duration::from_secs(4));
+    frame(&mut app, 0.01);
+    assert_eq!(live(&app).displayed, None);
+    painting_frames(&mut app, 1999);
+    frame(&mut app, 1.999);
+    assert!(live(&app).opening());
+    painting_frames(&mut app, 2000);
+    frame(&mut app, 0.001);
+    assert!(live(&app).lake());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_native_picture_cannot_spend_the_fade_hold_or_extend_the_deadline() {
+    use crate::first_paint::Cover;
+    let mut app = native_opening();
+    ready_on_the_next_frame(&mut app);
+    painting_frames(&mut app, 1500);
+    frame(&mut app, 1.5);
+    assert!(live(&app).opening());
+    app.world().resource::<Cover>().closed();
+    frame(&mut app, 0.01);
+    painting_frames(&mut app, 999);
+    frame(&mut app, 0.999);
+    assert!(!live(&app).shown());
+    painting_frames(&mut app, 1000);
+    frame(&mut app, 0.001);
+    assert!(live(&app).shown());
+
+    let mut app = native_opening();
+    ready_on_the_next_frame(&mut app);
+    frame(&mut app, 14.999);
+    assert!(live(&app).opening());
+    frame(&mut app, 0.002);
+    assert!(live(&app).lake());
+}

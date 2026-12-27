@@ -36,8 +36,8 @@ url = "2.5.8"
 wgpu = { version = "30", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# A safe call to stop the taskbar button's flashing after a tell.
-winsafe.workspace = true
+# The opening painting and taskbar notifications use safe Windows calls.
+winsafe = { workspace = true, features = ["gui"] }
 
 [dev-dependencies]
 futures-channel = "0.3"

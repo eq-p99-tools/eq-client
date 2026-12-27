@@ -1,0 +1,250 @@
+//! A short-lived CPU painting while Windows starts the graphics device.
+//! The game window opens normally. Nothing here controls input or a login.
+use bevy::{ecs::system::NonSendMarker, prelude::*, window::PrimaryWindow};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+use crate::{
+    login_scene::{CoverUnavailable, LoginScene},
+    programs::Painting,
+};
+
+mod native;
+mod picture;
+
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+pub(crate) fn angle() -> Option<f32> {
+    START
+        .get()
+        .map(|t| (t.elapsed().as_secs_f32() / 1.2).fract() * std::f32::consts::TAU)
+}
+
+const LIMIT: Duration = Duration::from_secs(6);
+const OVERLAP: Duration = Duration::from_millis(100);
+
+// The CLI and the renderer run on the same thread. Hand the decoded images
+// and placement to the viewer exactly once, or retire them on startup error.
+thread_local! {
+    static OPENING: std::cell::RefCell<Option<Opening>> = const {std::cell::RefCell::new(None)};
+}
+
+struct Opening {
+    cover: Cover,
+    look: crate::login::LoginLook,
+    placement: Option<crate::window_size::Placement>,
+    closed: mpsc::Receiver<()>,
+}
+
+impl Opening {
+    fn take() -> Option<Self> {
+        OPENING.with_borrow_mut(Option::take)
+    }
+}
+
+/// Begin the interactive Windows login picture before installation and
+/// renderer setup. The clock starts on entry to the executable's main.
+pub fn begin_login_picture(
+    start: Instant,
+    directory: Option<&std::path::Path>,
+    position: Option<(i32, i32)>,
+    size: Option<(u32, u32)>,
+) {
+    let selected = start.elapsed();
+    let cover = Cover::default();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let clock = cover.0.clone();
+    let look = crate::login::LoginLook::preparing(move |images| {
+        let _ = clock.decoded.set(start.elapsed());
+        if !clock.stop.load(Ordering::Acquire)
+            && let Some(art) = picture::Art::sample(images)
+        {
+            let _ = tx.try_send(art);
+        }
+    });
+    let placement = directory
+        .filter(|_| position.is_none() && size.is_none())
+        .map(crate::window_size::Placement::read);
+    let initial = crate::window_size::initial(placement.as_ref(), position, size);
+    let _ = cover.0.launched.set((start, selected, start.elapsed()));
+    let (done, closed) = mpsc::sync_channel(1);
+    let guard = Guard(cover.0.clone());
+    let result = std::thread::Builder::new()
+        .name("Opening picture".into())
+        .spawn(move || {
+            if let Ok(art) = rx.recv_timeout(LIMIT)
+                && let Err(error) = native::show(&guard.0, initial, start, art)
+            {
+                eprintln!("Could not draw the opening picture: {error}");
+            }
+            drop(guard);
+            let _ = done.try_send(());
+        });
+    if result.is_ok() {
+        OPENING.with_borrow_mut(|slot| {
+            *slot = Some(Opening {
+                cover,
+                look,
+                placement,
+                closed,
+            });
+        });
+    }
+}
+
+/// An installation or settings error must never have a cover in front of it.
+pub fn cancel_login_picture() {
+    if let Some(opening) = Opening::take() {
+        opening.cover.0.stop();
+        let _ = opening.closed.recv_timeout(Duration::from_millis(250));
+    }
+}
+
+pub(super) fn attach(app: &mut App) -> Option<crate::login::LoginLook> {
+    let opening = Opening::take()?;
+    if let Some(placement) = opening.placement {
+        app.insert_resource(placement);
+    }
+    app.insert_resource(opening.cover);
+    install(app);
+    Some(opening.look)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Area {
+    origin: IVec2,
+    size: UVec2,
+}
+
+#[derive(Default)]
+struct Signal {
+    launched: std::sync::OnceLock<(Instant, Duration, Duration)>,
+    first_render: std::sync::OnceLock<Duration>,
+    decoded: std::sync::OnceLock<Duration>,
+    drawn: std::sync::OnceLock<Duration>,
+    area: Mutex<Option<Area>>,
+    stop: AtomicBool,
+    closed: AtomicBool,
+}
+
+impl Signal {
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    fn finished(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+}
+
+struct Guard(Arc<Signal>);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.closed.store(true, Ordering::Release);
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Cover(Arc<Signal>);
+
+impl Drop for Cover {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+pub(crate) fn install(app: &mut App) {
+    app.add_systems(PostUpdate, handoff.run_if(resource_exists::<Cover>));
+}
+
+fn area(entity: Entity) -> Option<Area> {
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+        let window = windows.get_window(entity)?;
+        let p = window.inner_position().ok()?;
+        let size = window.inner_size();
+        Some(Area {
+            origin: IVec2::new(p.x, p.y),
+            size: UVec2::new(size.width, size.height),
+        })
+    })
+}
+
+fn handoff(
+    mut commands: Commands,
+    cover: Res<Cover>,
+    scene: Res<LoginScene>,
+    windows: Query<Entity, With<PrimaryWindow>>,
+    mut painted: Query<&mut Painting>,
+    unavailable: Option<Res<CoverUnavailable>>,
+    _main: NonSendMarker,
+) {
+    let mut painting = painted.single_mut().ok();
+    if cover.0.finished() {
+        // Old render callbacks hold their own copy of the receipt.
+        if let Some(ref mut art) = painting {
+            art.restart();
+        }
+        commands.remove_resource::<Cover>();
+        if let Some((start, arguments, placement)) = cover.0.launched.get() {
+            info!(
+                ?arguments, ?placement, decoded=?cover.0.decoded.get(),
+                first_cpu_draw=?cover.0.drawn.get(),
+                first_gpu_observed=?cover.0.first_render.get(), handoff=?start.elapsed(),
+                "Opening times since entering main"
+            );
+        }
+        return;
+    }
+    if let Ok(entity) = windows.single()
+        && let Some(bounds) = area(entity)
+        && let Ok(mut area) = cover.0.area.lock()
+    {
+        *area = Some(bounds);
+    }
+    let presented = painting.and_then(|art| art.displayed());
+    if presented.is_some()
+        && let Some((start, ..)) = cover.0.launched.get()
+    {
+        cover.0.first_render.get_or_init(|| start.elapsed());
+    }
+    if unavailable.is_some()
+        || (!scene.opening() && !scene.lake())
+        || presented.is_some_and(|elapsed| elapsed >= OVERLAP)
+    {
+        cover.0.stop();
+    }
+}
+
+#[cfg(test)]
+impl Cover {
+    pub(crate) fn stopped(&self) -> bool {
+        self.0.stop.load(Ordering::Acquire)
+    }
+    pub(crate) fn closed(&self) {
+        self.0.closed.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_either_side_of_the_first_window_does_not_need_another_update() {
+        let cover = Cover::default();
+        let signal = cover.0.clone();
+        let guard = Guard(signal.clone());
+        assert!(!signal.finished());
+        drop(cover);
+        assert!(signal.stop.load(Ordering::Acquire));
+        drop(guard);
+        assert!(signal.finished());
+    }
+}

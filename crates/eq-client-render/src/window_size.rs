@@ -47,19 +47,61 @@ pub(crate) fn launch(app: &mut App) {
         return;
     }
 
-    let mut geometry = Geometry::default();
-    geometry.store.open(Some(directory));
-    geometry.store.protect_existing_size(MAX_BYTES);
-    if let Ok(Some(text)) = geometry.store.load_bounded(FILE, MAX_BYTES) {
-        if let Some(saved) = Saved::parse(&text) {
-            geometry.store.loaded_text(saved.text());
-            request(app, Asked::Saved(saved));
-        } else {
-            geometry.store.protect(FILE, "invalid window placement");
-        }
+    let directory = directory.clone();
+    let Placement { geometry, saved } = app
+        .world_mut()
+        .remove_resource()
+        .unwrap_or_else(|| Placement::read(&directory));
+    if let Some(saved) = saved {
+        request(app, Asked::Saved(saved));
     }
     app.insert_resource(geometry)
         .add_systems(PostUpdate, remember);
+}
+
+#[derive(Resource)]
+pub(super) struct Placement {
+    geometry: Geometry,
+    saved: Option<Saved>,
+}
+
+impl Placement {
+    pub(super) fn read(directory: &std::path::Path) -> Self {
+        let mut geometry = Geometry::default();
+        let mut placement = None;
+        geometry.store.open(Some(&directory.to_path_buf()));
+        geometry.store.protect_existing_size(MAX_BYTES);
+        if let Ok(Some(text)) = geometry.store.load_bounded(FILE, MAX_BYTES) {
+            if let Some(saved) = Saved::parse(&text) {
+                geometry.store.loaded_text(saved.text());
+                placement = Some(saved);
+            } else {
+                geometry.store.protect(FILE, "invalid window placement");
+            }
+        }
+        Self {
+            geometry,
+            saved: placement,
+        }
+    }
+}
+
+/// The popup uses the same physical preference as the game window.
+/// Only the normal owner restores and writes it.
+#[cfg(windows)]
+pub(super) fn initial(
+    placement: Option<&Placement>,
+    position: Option<(i32, i32)>,
+    size: Option<(u32, u32)>,
+) -> (Option<IVec2>, UVec2, bool) {
+    if let Some(saved) = placement.and_then(|p| p.saved) {
+        return (saved.corner, saved.size, saved.maximized);
+    }
+    (
+        position.map(IVec2::from),
+        size.map_or_else(|| WindowResolution::default().physical_size(), UVec2::from),
+        false,
+    )
 }
 
 const FILE: &str = "game-window.txt";

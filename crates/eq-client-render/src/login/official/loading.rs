@@ -34,12 +34,16 @@ impl Default for Files {
 }
 
 impl Files {
-    pub(super) fn prepare() -> Self {
+    pub(super) fn prepare(preview: impl FnOnce(&[Image; 2]) + Send + 'static) -> Self {
         let mut files = Self::default();
         let (sky, title) = (files.background, files.logo);
         let read = std::thread::Builder::new()
             .name("login painting".into())
-            .spawn(move || Pictures::decode(sky, title));
+            .spawn(move || {
+                let images = Pictures::decode(sky, title)?;
+                preview(&images);
+                Ok(images)
+            });
         if let Ok(job) = read {
             files.early = std::sync::Mutex::new(Some(job));
         }
@@ -86,6 +90,12 @@ impl Pictures {
     }
 }
 
+pub(crate) fn opening_logo(view: Vec2) -> Vec2 {
+    let (wide, tall, limit) = DESIGN;
+    let scale = (0.9 * view.x / wide).min(limit * view.y / tall);
+    Vec2::new(wide + 2.0 * MARGIN, tall + 2.0 * MARGIN) * scale
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Layout {
     place: Place,
@@ -99,7 +109,7 @@ impl Layout {
     /// The shadow reaches past the logo's design box on all four sides.
     fn nodes(self, aspect: f32) -> [Node; 2] {
         let (width, height) = self.window;
-        let (wide, tall, limit) = DESIGN;
+        let (wide, tall, _) = DESIGN;
         let full = (wide + 2.0 * MARGIN, tall + 2.0 * MARGIN);
         let background = height * aspect;
         let bounds = |place| {
@@ -110,8 +120,7 @@ impl Layout {
                 let scale = (space.max(0.0) / full.0).min(height * 0.18 / full.1);
                 Vec4::new(inset, inset, full.0 * scale, full.1 * scale)
             } else {
-                let scale = (0.9 * width / wide).min(limit * height / tall);
-                let (w, h) = (full.0 * scale, full.1 * scale);
+                let Vec2 { x: w, y: h } = opening_logo(Vec2::new(width, height));
                 Vec4::new((width - w) * 0.5, (height - h) * 0.5, w, h)
             }
         };
@@ -218,6 +227,10 @@ impl Activity {
     fn advance(&mut self, commands: &mut Commands, delta: f32, alpha: f32) {
         self.angle =
             (self.angle + delta.min(0.1) * std::f32::consts::TAU / 1.2) % std::f32::consts::TAU;
+        #[cfg(windows)]
+        if let Some(angle) = crate::first_paint::angle() {
+            self.angle = angle;
+        }
         commands
             .entity(self.root)
             .insert(UiTransform::from_rotation(Rot2::radians(self.angle)));
