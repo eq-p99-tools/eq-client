@@ -598,3 +598,168 @@ fn a_move_keeps_its_run_when_speech_is_requested() {
     assert_eq!(status["session"]["capabilities"], json!([]));
     assert!(rig.sent.try_recv().is_err());
 }
+
+fn facing(heading: u16) -> Rig {
+    let (mut rig, receipt) = equipped();
+    grant(&mut rig);
+    report(&mut rig, WorldEvent::SpeedInputsAccepted(receipt));
+    let status = rig.poll();
+    assert!(
+        status["session"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("face"))
+    );
+    let mut request = camp(&status, 1);
+    request["action"] = json!({"kind":"face","heading":heading});
+    let accepted = rig.request(&request);
+    assert_eq!(
+        accepted["last_request"]["outcome"], "accepted",
+        "{accepted}"
+    );
+    assert_eq!(accepted["run"]["phase"], "running");
+    assert_eq!(accepted["session"]["capabilities"], json!([]));
+    rig
+}
+
+#[test]
+fn face_uses_only_real_turns_and_requires_the_requested_heading() {
+    for heading in [0, 1, 128, 256, 390, 511] {
+        let mut rig = facing(heading);
+        let mut turns = 0;
+        for _ in 0..145 {
+            tick(&mut rig);
+            if let Some((created, position)) = proposal(&rig) {
+                if turns == 0 {
+                    assert_eq!(rig.poll()["agent"]["player"]["heading"], 0.);
+                }
+                assert_eq!((position.x, position.y), (0., 0.));
+                turns += 1;
+                report(
+                    &mut rig,
+                    answer(MotionAnswer::Sent {
+                        created,
+                        position,
+                        refused: None,
+                    }),
+                );
+            }
+            let status = rig.poll();
+            if status["run"]["phase"] != "running" {
+                assert_eq!(status["run"]["phase"], "completed", "{heading}: {status}");
+                assert_eq!(turns == 0, heading == 0);
+                assert_eq!(
+                    status["run"]["evidence"],
+                    if heading == 0 {
+                        "observed_heading"
+                    } else {
+                        "local_worker_motion"
+                    }
+                );
+                let at = status["agent"]["player"]["heading"].as_f64().unwrap();
+                assert!(((at - f64::from(heading) + 256.).rem_euclid(512.) - 256.).abs() <= 0.5);
+                break;
+            }
+        }
+        assert_eq!(rig.poll()["run"]["phase"], "completed");
+    }
+}
+
+#[test]
+fn face_never_completes_from_a_partial_turn_or_silence() {
+    for silent in [false, true] {
+        let mut rig = facing(128);
+        let mut attempts = 0;
+        for _ in 0..105 {
+            tick(&mut rig);
+            if let Some((created, mut position)) = proposal(&rig) {
+                attempts += 1;
+                if !silent {
+                    position.heading = 5.;
+                    report(
+                        &mut rig,
+                        answer(MotionAnswer::Sent {
+                            created,
+                            position,
+                            refused: None,
+                        }),
+                    );
+                }
+            }
+        }
+        let status = rig.poll();
+        assert!(attempts > 0);
+        assert_eq!(
+            status["agent"]["player"]["heading"],
+            if silent { 0. } else { 5. }
+        );
+        assert_eq!(status["run"]["phase"], "failed", "{status}");
+        assert!(status["run"]["evidence"].is_null());
+        assert_eq!(status["session"]["movement"]["state"], "interrupted");
+    }
+}
+
+#[test]
+fn face_stop_waits_for_its_turn_reply_without_claiming_arrival() {
+    let mut rig = facing(256);
+    let (created, position) = first(&mut rig);
+    let status = rig.poll();
+    assert_eq!(status["agent"]["player"]["heading"], 0.);
+    let stop = json!({"version":1,"op":"stop","instance":status["instance"],"id":2,"run_id":1});
+    assert_eq!(
+        rig.request(&stop)["last_request"]["outcome"],
+        "stop_requested"
+    );
+    for _ in 0..6 {
+        tick(&mut rig);
+        if let Some((later, at)) = proposal(&rig) {
+            report(
+                &mut rig,
+                answer(MotionAnswer::Sent {
+                    created: later,
+                    position: at,
+                    refused: None,
+                }),
+            );
+        }
+        assert_eq!(rig.poll()["run"]["phase"], "running");
+    }
+    report(
+        &mut rig,
+        answer(MotionAnswer::Sent {
+            created,
+            position,
+            refused: None,
+        }),
+    );
+    for _ in 0..10 {
+        tick(&mut rig);
+        if let Some((created, position)) = proposal(&rig) {
+            report(
+                &mut rig,
+                answer(MotionAnswer::Sent {
+                    created,
+                    position,
+                    refused: None,
+                }),
+            );
+        }
+    }
+    let result = rig.poll();
+    assert_eq!(result["run"]["phase"], "stopped", "{result}");
+    assert!(result["run"]["evidence"].is_null());
+}
+
+#[test]
+fn face_requires_an_observed_current_move_permit() {
+    let mut rig = Rig::new();
+    rig.host.enable_movement();
+    let status = rig.ready();
+    let mut request = camp(&status, 1);
+    request["action"] = json!({"kind":"face","heading":90});
+    assert_eq!(
+        rig.request(&request)["last_request"]["code"],
+        "movement_not_observed"
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
