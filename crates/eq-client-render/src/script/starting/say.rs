@@ -75,12 +75,17 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
                 );
                 return;
             }
-            let qol = observed
-                .8
-                .as_ref()
-                .map_or_else(Default::default, |options| options.options.qol);
-            // The line runs exactly as a typed one, stamped with the script's
-            // admission: the same rules, paces, camp and departures.
+            // Direct camp requests only the ordinary sit and countdown.
+            // Keep the player's exit choices for their own slash lines.
+            let qol = if script.direct.is_some() && command == "/camp" {
+                eq_client_core::qol::Settings::default()
+            } else {
+                observed
+                    .8
+                    .as_ref()
+                    .map_or_else(Default::default, |options| options.options.qol)
+            };
+            // The ordinary command owner still checks the script's admission.
             let outbox = observed.1.for_script(script.chat_admission());
             if let Err(error) = (crate::chat::commands::Runner {
                 chat: &mut *chat,
@@ -92,13 +97,16 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
             })
             .typed(command)
             {
+                if let Some(guard) = &script.direct {
+                    guard.slash_failed(&outbox);
+                }
                 script.stop(&mut *keys, &mut *mouse, &error);
             } else if outbox.sent_chat() {
                 // A typed chat word (`say`, `ooc` and the rest) meets the
                 // session's pace, so a refusal after it fails this step.
                 script.chatted = Some((real.now(), script.progress.line()));
             } else if let Some(guard) = &mut script.direct {
-                guard.slash_submitted();
+                guard.slash_submitted(online, real.now());
             }
         }
         Step::Social(command) => {
@@ -302,6 +310,9 @@ pub(super) fn said(frame: Frame<'_, '_, '_>, step: &Step, single_step: bool) {
             match sent {
                 Err(error) => script.stop(&mut *keys, &mut *mouse, &error),
                 Ok(()) if chats => {
+                    if let Some(guard) = &script.direct {
+                        let _ = guard.submission.set("local_queue");
+                    }
                     script.chatted = Some((real.now(), script.progress.line()));
                 }
                 Ok(()) => (),

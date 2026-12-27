@@ -71,6 +71,9 @@ struct Snapshot {
     message: Option<String>,
     expected_world: Option<super::ExpectedWorld>,
     scope_refused: bool,
+    camp_attempt: Option<Arc<std::sync::OnceLock<u64>>>,
+    submission: Option<Arc<std::sync::OnceLock<&'static str>>>,
+    combat: Option<Arc<std::sync::OnceLock<bool>>>,
 }
 
 impl Snapshot {
@@ -108,6 +111,14 @@ impl Snapshot {
             "elapsed_ms":self.elapsed_ms,"message":self.message});
         result["expected_world"] = world_json(self.expected_world.as_ref());
         result["scope_refused"] = json!(self.scope_refused);
+        if let Some(attempt) = self.camp_attempt.as_ref().and_then(|receipt| receipt.get()) {
+            result["camp_attempt"] = json!(attempt);
+        }
+        if let Some(proof) = self.submission.as_ref().and_then(|receipt| receipt.get()) {
+            result["evidence"] = json!(proof);
+        } else if self.combat.as_ref().and_then(|sent| sent.get()) == Some(&true) {
+            result["evidence"] = json!("local_queue");
+        }
         if let Some(statements) = self.executed_statements {
             result["authored_actions"] = json!(self.authored_actions);
             result["executed_statements"] = json!(statements);
@@ -326,6 +337,9 @@ impl Bridge {
             message: None,
             expected_world: None,
             scope_refused: false,
+            camp_attempt: None,
+            submission: None,
+            combat: None,
         };
         snapshot.update(status, true);
         self.current = Some(Tracked {
@@ -701,6 +715,12 @@ fn start_request(
         };
         storage = Some(super::cursor_storage::Storage::new(admission, online));
     }
+    if let Operation::Act(action) = &request.operation
+        && let Some(view) = bridge.agent.as_ref()
+        && !view.saw_actor(action, now)
+    {
+        return Receipt::rejected(request_id, "actor_not_observed");
+    }
     let (compiled, origin) = match &request.operation {
         Operation::Start(source) => (prepare(source, &bridge.root), "control"),
         Operation::Act(action) => (Ok(action.program()), "agent"),
@@ -738,6 +758,15 @@ fn start_request(
     let Some(id) = bridge.bind(script.status(), origin) else {
         return Receipt::rejected(request_id, "run_ids_exhausted");
     };
+    if let (Some(guard), Some(view)) = (&mut script.direct, &mut bridge.agent) {
+        guard.bind_party(&mut view.groups, online, id);
+        view.bind_camp(guard);
+        if let Some(run) = &mut bridge.current {
+            run.snapshot.camp_attempt = Some(guard.camp_attempt.clone());
+            run.snapshot.submission = Some(guard.submission.clone());
+            run.snapshot.combat = guard.battle.as_ref().map(|battle| battle.result.clone());
+        }
+    }
     commands.insert_resource(script.status().clone());
     commands.insert_resource(RunControl::default());
     commands.insert_resource(script);
@@ -817,11 +846,16 @@ fn publish(
     }
     bridge.revision = bridge.revision.saturating_add(1);
     let revision = bridge.revision;
+    let blocked = bridge.cursor.blocked.is_some();
+    let busy = script.is_some() || (blocked && bridge.require_empty_cursor);
     let interval = if let Some(view) = &mut bridge.agent {
         let screen = front
             .filter(|_| !editor.is_some_and(|editor| editor.active()))
             .map(|front| front.screen(&online));
         view.record(&online, revision, real.now(), screen, names.as_deref());
+        if let Some(actions) = view.session["capabilities"].as_array_mut() {
+            actions.retain(|action| !(busy || blocked && action == "target"));
+        }
         agent::POLL
     } else {
         POLL

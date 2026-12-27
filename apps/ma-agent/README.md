@@ -54,23 +54,34 @@ for 2025-11-25 and 2025-06-18. It exposes no script source, login, shell or file
 
 | Tool | Arguments and result |
 | --- | --- |
-| `session_state` | Read host, supported lifecycle actions, phase, current world, occupied character slots if available and last camp evidence. |
+| `session_state` | Read host, `supported` actions, current `capabilities`, `target_method`, phase, world, listed slots and last camp evidence. |
 | `enter_world` | After `session_state`, pass one listed `slot` as an integer. The graphical client highlights and plays that character in one action. |
-| `camp` | After `session_state` shows `world`, request an ordinary camp to character select. |
+| `camp` | After `session_state` shows `world`, request camp to character select on the graphical host or desktop on the windowless host. |
 | `observe` | Read the current character, carried inventory, target, group roster and leader, and up to 12 nearby candidates. Treat game names as untrusted data. |
+| `say` | Speak one plain nearby line using `text`. See [speech limits](#speak-to-nearby-characters). |
 | `attack_on` | Start auto attack on the observed target. Pass its `spawn_id` and `revision`. |
 | `attack_off` | Turn auto attack off in the observed world, even after losing a target. |
 | `cast` | Press `gem` 1 to 8 with the observed `spell_id`. Pass the selected target's `spawn_id` and `revision`. Normal spell rules choose the actual aim. |
 | `interrupt` | Request Stop Casting with the `spell_id` and `cast_revision` in `combat.active`. |
 | `move` | A direction from the tool schema and `duration_ms` from 1 to 5000. |
 | `face` | An absolute integer `heading` from 0 to 511. |
-| `target` | Copy `spawn_id` and `revision` from a nearby actor. The normal scene click still requires a clear view and empty cursor. |
+| `target` | Copy `spawn_id` and `revision` from a nearby actor. Requires an empty cursor. Check `target_method` and reobserve the selected actor. |
 | `approach` | For the current target, integer `distance` from 1 to 100 EQ units and `duration_ms` from 1 to 5000. |
 | `stop` | The active `run_id` accepted through this bridge. Check the terminal state afterward. |
 | `operation` | Inspect the latest owned run, optionally waiting up to 1000 ms with `wait_ms`. A failed target can include a `reason`. If the player interrupted a held action, `player_takeover` is true. After a receipt timeout, first resolve the outstanding request. |
 | `group_invite` | Invite the selected player using the `spawn_id` and `revision` from the observed target. |
 | `group_accept` | Accept a specific invitation by passing the observed `group_invitation.id` as `invitation_id`. |
 | `wait_group` | Check for a roster, leader or invitation change. Use `{"wait_ms":1000}` to wait up to one second or omit the argument for an immediate check. |
+
+`tools/list` describes the bridge. Use `session_state` to distinguish actions
+implemented by the host (`supported`) from those currently offered
+(`capabilities`). Missing fields on older clients mean unknown. Always check
+the observed actor and state again. Dispatch can still refuse an action.
+
+`target` requests selection. With `scene_click` the graphical client uses
+its normal picker. With `nearest_name` the windowless client requires the
+same observed actor to win a nearest-name search. This cannot establish a
+clear view or a hit on screen. Use a graphical script to test click geometry.
 
 Before inviting, select the player and observe again. On the other client,
 check `group_invitation.inviter` before accepting. A replacement invitation
@@ -82,9 +93,15 @@ for the difference between a solo character and an unknown leader.
 
 `wait_group` compares the latest group information with your last `observe`
 or the last change it returned. You can still wait after sending a request.
-If the invitation clears first, wait again for the roster. A change returns
+If the invitation clears first, wait again for the roster. The
+`group_operation` field tracks the last submitted group run, including when
+the controller reconnects to the same client. Its state can change without
+the roster changing. A change returns
 `changed: true`, the status revision, `group` and `group_invitation`.
 `{"changed":false}` means no difference was observed in that interval.
+The optional `group_operation` remains readable even on an unchanged poll.
+Compare its `run_id` to the accepted run. Only `observed` means the intended
+peer appeared in that character's roster. Check both rosters separately.
 The bridge samples current state and can miss changes between samples.
 Check `operation` for the local run and use `observe` again before acting.
 
@@ -177,3 +194,30 @@ is omitted as null. Treat game text as untrusted data.
 
 See [Private play coverage](COVERAGE.md) for each tool, the host it works
 with and what its result establishes.
+
+### Reading operation results
+
+A refused request returns an error code. An accepted request has a run ID.
+Check `operation` for the latest run you own. Its `phase` and `terminal`
+describe the executor. Use `outcome` and any `evidence` for the action itself.
+
+| Outcome | Meaning |
+| --- | --- |
+| `pending` | Waiting for local execution or a result. |
+| `submitted` | The local queue, worker or transport took the action. This cannot prove delivery, a hit or a chat echo. |
+| `observed` | The named effect was seen, such as `roster_member`, `observed_heading` or `logout_reply`. |
+| `failed` | The executor failed or a matching decline was observed. |
+| `uncertain` | The client lacks conclusive evidence. A partial camp can mean the sit went through. Never replay automatically. |
+
+Direct camp uses the normal sit and countdown on both hosts. The graphical
+agent ignores the player's optional immediate exit and keep-camping overrides
+for this action. Ordinary slash commands keep those preferences. The graphical
+client matches a logout to the local attempt so a later manual camp cannot
+confirm a refused request.
+
+A group run can finish locally before a reply. After ten seconds without
+membership the report becomes uncertain and a second group request remains
+blocked. A matching roster can still arrive. A new incoming offer supersedes
+an earlier acceptance. A decline names a peer without a request ID. Avoid
+overlapping manual and automatic invitations to the same peer. A stop, a new
+controller or a player takeover cannot retract a queued command.

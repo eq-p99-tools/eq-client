@@ -54,6 +54,9 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
         _ => return Err(INVALID),
     }
     // A client without roster support has no opinion about membership.
+    if let Some(report) = group_operation(agent)? {
+        observed["group_operation"] = report;
+    }
     if let Some(value) = agent.get("group") {
         observed["group"] = group(value)?;
     }
@@ -75,6 +78,19 @@ pub(crate) fn observation(status: &Value) -> Result<Value, &'static str> {
         observed["combat"] = combat(state)?;
     }
     Ok(observed)
+}
+
+pub(super) fn group_operation(agent: &Value) -> Checked<Option<Value>> {
+    let Some(report) = agent.get("group_operation") else {
+        return Ok(None);
+    };
+    let outcome = report["outcome"]
+        .as_str()
+        .filter(|state| matches!(*state, "submitted" | "observed" | "failed" | "uncertain"))
+        .ok_or(INVALID)?;
+    Ok(Some(
+        json!({"run_id":id(&report["run_id"])?,"outcome":outcome}),
+    ))
 }
 
 fn group(value: &Value) -> Checked<Value> {
@@ -220,6 +236,18 @@ pub(crate) fn session_state(status: &Value) -> Checked<Value> {
         .filter_map(Value::as_str)
         .filter(|name| eq_client_script::control::protocol::DIRECT_ACTIONS.contains(name))
         .collect::<Vec<_>>();
+    let supported = session["supported"].as_array().map(|names| {
+        names
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| eq_client_script::control::protocol::DIRECT_ACTIONS.contains(name))
+            .collect::<Vec<_>>()
+    });
+    let target_method = match (host, session["target_method"].as_str()) {
+        ("headless", Some("nearest_name")) => Some("nearest_name"),
+        ("graphical", Some("scene_click")) => Some("scene_click"),
+        _ => None,
+    };
     let world = if phase == "world" || !status["world"].is_null() {
         world_of(status)?
     } else {
@@ -261,7 +289,7 @@ pub(crate) fn session_state(status: &Value) -> Checked<Value> {
     };
     Ok(
         json!({"host":host,"phase":phase,"connection_revision":connection,"revision":id(&status["revision"])?,
-        "world":world,"selection":selection,"camp":evidence,"capabilities":capabilities}),
+        "world":world,"selection":selection,"camp":evidence,"capabilities":capabilities,"supported":supported,"target_method":target_method}),
     )
 }
 

@@ -73,6 +73,10 @@ pub(super) fn sent(rig: &Rig, enabled: bool) {
 fn explicit_attack_queues_once_and_the_player_can_stop_after_target_clear() {
     let mut rig = ready(true);
     let start = rig.poll();
+    assert_eq!(
+        start["session"]["capabilities"],
+        json!(["camp", "say", "attack_on"])
+    );
     let on = attack(&start, 1, true);
     let reply = rig.request(&on);
     assert_eq!(reply["last_request"]["outcome"], "accepted");
@@ -85,7 +89,7 @@ fn explicit_attack_queues_once_and_the_player_can_stop_after_target_clear() {
     assert_eq!(state["can_interrupt"], false);
     assert_eq!(
         reply["session"]["capabilities"],
-        json!(["camp", "say", "attack_on", "attack_off"])
+        json!(["camp", "say", "attack_off"])
     );
     sent(&rig, true);
     rig.request(&on);
@@ -120,7 +124,7 @@ fn attack_requires_a_current_visible_selection_at_observation_and_dispatch() {
         let first = rig.poll();
         let mut doc = attack(&first, 1, true);
         let code = match case {
-            "absent" => "command_unavailable",
+            "absent" => "capability_unavailable",
             "later" => {
                 selected(&mut rig, None, 2);
                 doc["observed_revision"] = rig.poll()["revision"].clone();
@@ -166,6 +170,31 @@ fn attack_requires_a_current_visible_selection_at_observation_and_dispatch() {
         assert_eq!(refused["agent"]["combat"]["attack_on"], false);
         assert!(rig.sent.try_recv().is_err());
     }
+}
+
+#[test]
+fn death_and_unchanged_off_withdraw_the_corresponding_attack_request() {
+    let mut rig = ready(true);
+    let start = rig.poll();
+    let off = attack(&start, 1, false);
+    let refused = rig.request(&off);
+    assert_eq!(refused["last_request"]["code"], "attack_unchanged");
+    let on = attack(&start, 2, true);
+    game(
+        &mut rig,
+        WorldEvent::Death(Death {
+            spawn_id: 9,
+            killer_id: 5,
+            corpse_id: 9,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+    let dead = rig.request(&on);
+    assert_eq!(dead["session"]["capabilities"], json!([]));
+    assert_eq!(dead["last_request"]["code"], "character_unavailable");
+    assert!(rig.sent.try_recv().is_err());
 }
 
 #[test]
@@ -262,6 +291,12 @@ fn even_the_visible_player_cannot_be_their_own_attack_target() {
     let observed = rig.poll();
     let actor = &observed["agent"]["target"];
     assert_eq!(actor["spawn_id"], 9);
+    assert!(
+        !observed["session"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("attack_on"))
+    );
     let mut doc = camp(&observed, 1);
     doc["action"] = json!({"kind":"attack_on","spawn_id":9,"revision":actor["revision"]});
     assert_eq!(rig.request(&doc)["last_request"]["code"], "self_attack");

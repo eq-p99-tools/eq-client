@@ -54,6 +54,16 @@ the same revision. The normal name lookup must also choose that actor. This
 is name selection without a screen click. A completed selection records
 `transport_submission`. Server acceptance remains unknown.
 
+For `group_invite`, pass the selected player's `spawn_id` and `revision`.
+For `group_accept`, pass the `id` from `group_invitation` as `invitation_id`.
+Both commands use the observed and current state. An incoming offer cannot
+turn an invitation into an acceptance. A replacement offer needs a new
+observation even when the same player sent it.
+
+A completed group request reports `local_queue`. Check `group` for the
+received roster before proceeding. The invitation can clear before the
+roster arrives, and the leader can still be unknown.
+
 For `say`, read the [nearby speech limits](../ma-agent/README.md#speak-to-nearby-characters).
 The action uses common speech in the current zone. Local queueing is all the
 reported completion establishes.

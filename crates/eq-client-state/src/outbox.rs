@@ -104,6 +104,9 @@ pub struct Outbox {
     /// script step's typed line may send it, and a later refusal is then
     /// the step's.
     sent_chat: Arc<AtomicBool>,
+    /// A partial camp can enqueue Sitting but fail to enqueue Leave. This
+    /// receipt is local to the facade dispatching the typed command.
+    sent_sit: AtomicBool,
     posture: Arc<Mutex<Option<Arc<dyn PostureCheck>>>>,
     /// A queued local seat ends autorun before the worker's posture answer.
     /// This changes input intent only, never the observed posture.
@@ -271,6 +274,7 @@ impl Outbox {
             origin: None,
             language: Arc::default(),
             sent_chat: Arc::default(),
+            sent_sit: AtomicBool::new(false),
             posture: Arc::default(),
             seat_requested: Arc::default(),
             #[cfg(any(test, feature = "testing"))]
@@ -292,6 +296,7 @@ impl Outbox {
             origin: self.origin,
             language: self.language.clone(),
             sent_chat: Arc::default(),
+            sent_sit: AtomicBool::new(false),
             posture: self.posture.clone(),
             seat_requested: self.seat_requested.clone(),
             #[cfg(any(test, feature = "testing"))]
@@ -317,6 +322,11 @@ impl Outbox {
         self.issuer
             .admission()
             .is_none_or(|admission| world.session_id() == Some(admission))
+    }
+
+    /// Whether this script facade queued a sit command in its own dispatch.
+    pub fn sent_sit(&self) -> bool {
+        self.sent_sit.load(Ordering::Relaxed)
     }
 
     /// Whether this outbox has sent chat (see [`is_chat`]).
@@ -567,7 +577,11 @@ impl Outbox {
                 if self.issuer.admission().is_some() || tongue != Tongue::COMMON =>
             {
                 ClientCommand::Chat(
-                    Stamp::now(session_id).on(ChatCommand::InAdmission { message, tongue }),
+                    Stamp {
+                        session_id,
+                        created: self.now(),
+                    }
+                    .on(ChatCommand::InAdmission { message, tongue }),
                 )
             }
             (command, _) => command,
@@ -575,6 +589,16 @@ impl Outbox {
         let producer = cast_producer(world, &command);
         let edit = Expected::from_command(&command);
         let seat = requested_seat(world, &command);
+        let sitting = matches!(
+            &command,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set {
+                    posture: eq_client_core::Posture::Sitting,
+                    ..
+                },
+                ..
+            })
+        );
         let interrupt = interrupts_apply(&command);
         let chat = is_chat(&command);
         let command_session = command.session_id();
@@ -605,6 +629,9 @@ impl Outbox {
             })?;
             if let Some((session_id, key)) = producer {
                 world.queued_cast_producer(session_id, key);
+            }
+            if sitting {
+                self.sent_sit.store(true, Ordering::Relaxed);
             }
             if let Some(session) = seat {
                 *lock(&self.seat_requested) = Some(session);

@@ -1,9 +1,7 @@
 //! Direct control exposes list identities and transition evidence only.
 use crate::{login::Screen, online::OnlineState};
-use eq_client_core::{
-    camp::{CampOutcome, CampTo},
-    deletion::Scope,
-};
+use eq_client_core::deletion::Scope;
+use eq_client_script::control::{play, protocol::DIRECT_ACTIONS};
 use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -93,20 +91,17 @@ pub(super) fn snapshot(online: &OnlineState, screen: Option<Screen>, list: Optio
             _ => "unavailable",
         }
     };
-    let camp = world.camp_completion().map(|completion| {
-        json!({
-            "admission_id":completion.admission_id,
-            "destination":match completion.destination {
-                CampTo::CharacterSelect=>"character_select",
-                CampTo::Desktop=>"desktop",
-            },
-            "evidence":match completion.outcome {
-                CampOutcome::LogoutReply=>"logout_reply",
-                CampOutcome::LocalDeadline=>"local_deadline_without_reply",
-                CampOutcome::ServerClosedWithoutReply=>"server_closed_without_reply",
-            },
+    let (attempt, refused) = world.camp_attempts();
+    let camp = world.camp_completion().map(play::camp);
+    let capabilities = DIRECT_ACTIONS
+        .iter()
+        .copied()
+        .filter(|name| match phase {
+            "characters" => *name == "enter_world" && list.is_some_and(|l| !l.choices.is_empty()),
+            "world" => play::offered(world, name),
+            _ => false,
         })
-    });
-    json!({"version":1,"host":"graphical","phase":phase,"connection_revision":online.connection_revision,
-        "capabilities":eq_client_script::control::protocol::DIRECT_ACTIONS,"selection":list.map(List::json),"camp":camp})
+        .collect::<Vec<_>>();
+    json!({"version":1,"host":"graphical","supported":DIRECT_ACTIONS, "target_method":"scene_click","phase":phase,"connection_revision":online.connection_revision,
+        "capabilities":capabilities,"selection":list.map(List::json),"camp":camp,"camp_attempt":attempt,"camp_refused":refused})
 }

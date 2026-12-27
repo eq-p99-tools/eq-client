@@ -1,7 +1,8 @@
 //! One explicit attack toggle. As in graphical `combat::input`, only a stop
 //! triggered by world state may wait for space on the command queue.
-use super::{Host, Outcome, Stamp, observe};
-use eq_client_core::{Capability, ClientCommand, PostureState, combat::CombatCommand};
+use super::{Host, Outcome, Stamp};
+use eq_client_core::{ClientCommand, combat::CombatCommand};
+use eq_client_script::control::play;
 use serde_json::{Value, json};
 use std::{sync::mpsc::TrySendError, time::Instant};
 
@@ -10,16 +11,7 @@ fn toggle(stamp: Stamp, enabled: bool) -> ClientCommand {
 }
 
 impl Host {
-    pub(super) fn attack_status(&self, capabilities: &mut Vec<&'static str>) -> Value {
-        let available = !self.moving()
-            && self.pending.is_none()
-            && self.camping.is_none()
-            && !self.world.is_dead()
-            && !self.world.attack_off_waits()
-            && self.world.can(Capability::Combat);
-        if available {
-            capabilities.extend(["attack_on", "attack_off"]);
-        }
+    pub(super) fn attack_status(&self, available: bool) -> Value {
         let casting = self.world.casting();
         let gems = (0..8)
             .filter_map(|slot| {
@@ -42,31 +34,15 @@ impl Host {
         requested: Option<(u16, u64)>,
         stamp: Stamp,
     ) -> Outcome {
-        if self.world.attack_off_waits() {
-            return Err("attack_off_pending");
+        if enabled && requested != observed {
+            return Err("target_changed");
+        }
+        play::attack(&self.world, enabled)?;
+        if enabled && requested != play::target(&self.world) {
+            return Err("target_changed");
         }
         let command = toggle(stamp, enabled);
         self.check(&command)?;
-        if enabled {
-            let actor = observed.ok_or("target_changed")?;
-            if requested != Some(actor) || observe::target(&self.world) != Some(actor) {
-                return Err("target_changed");
-            }
-            if self.world.is_player(actor.0) {
-                return Err("self_attack");
-            }
-            let player = self.world.player().ok_or("character_unavailable")?;
-            if self
-                .world
-                .posture(player.spawn_id)
-                .is_some_and(|posture| posture != PostureState::Standing)
-            {
-                return Err("not_standing");
-            }
-        }
-        if self.world.attack().on() == enabled {
-            return Err("attack_unchanged");
-        }
         self.commands
             .try_send(command)
             .map_err(|_| "command_unavailable")?;

@@ -400,15 +400,9 @@ fn read_only_pack_status_fits_both_representations_in_a_synthetic_observe_reply(
 
 #[test]
 fn every_tool_has_a_host_row_and_each_action_has_a_tool() {
-    let guide = include_str!("../../COVERAGE.md");
-    let documented: Vec<_> = guide
-        .lines()
-        .filter_map(|row| {
-            row.strip_prefix("| `")
-                .and_then(|s| s.split_once("` |"))
-                .map(|(name, _)| name)
-        })
-        .collect();
+    // Only the tool inventory lists MCP registrations. The other tables
+    // classify local file operations and the wider script grammar.
+    let documented: Vec<_> = coverage::tool_rows().into_keys().collect();
     assert_eq!(documented.len(), super::TOOLS.len());
     for tool in super::TOOLS {
         assert!(documented.contains(&tool.name), "{}", tool.name);
@@ -427,3 +421,5 @@ fn every_tool_has_a_host_row_and_each_action_has_a_tool() {
         assert!(documented.contains(name), "{name}");
     }
 }
+
+mod coverage;

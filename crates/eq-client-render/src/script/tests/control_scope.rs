@@ -775,6 +775,227 @@ fn direct_targeting_never_stores_an_item_or_clicks_through_an_unknown_cursor() {
 }
 
 #[test]
+fn party_contract_rechecks_the_observed_invitation_in_the_graphical_host() {
+    for mut case in eq_client_script::control::party::testing::cases("Example") {
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(4);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.before.drain(..),
+        );
+        let now = observe_agent(&mut app) + case.age;
+        let view: Value =
+            serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+        let mut doc = direct(Value::Null);
+        case.prepare(&mut doc, &view["agent"]);
+        app.insert_resource(crate::real_clock::TestNow(now));
+        session::news_at(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.after,
+            now,
+        );
+        let receipt = request(&mut app, 1, doc.clone());
+        let submitted = case.expected.is_ok();
+        match case.expected {
+            Ok(command) => {
+                assert_eq!(receipt.code, "start_queued", "{}", case.name);
+                let Ok(eq_client_core::ClientCommand::Group(sent)) = received.try_recv() else {
+                    panic!("{} did not queue a group command", case.name);
+                };
+                assert_eq!(sent.stamp.session_id, 7);
+                assert_eq!(sent.command, command, "{}", case.name);
+            }
+            Err(reason) => assert_eq!(receipt.code, reason, "{}", case.name),
+        }
+        frame(&mut app, 10);
+        assert_eq!(request(&mut app, 1, doc.clone()), receipt);
+        if submitted {
+            assert_eq!(
+                app.world().resource::<RunStatus>().phase(),
+                Phase::Completed
+            );
+            assert_eq!(
+                request(&mut app, 2, doc).code,
+                "group_pending",
+                "{}",
+                case.name
+            );
+        }
+        assert!(received.try_recv().is_err(), "{}", case.name);
+        assert!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .group()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn ordinary_invite_and_direct_control_queue_the_same_commands() {
+    for case in eq_client_script::control::party::testing::cases("Example") {
+        let Ok(expected) = case.expected else {
+            continue;
+        };
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(1);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.before,
+        );
+        assert_eq!(scoped(&mut app, "slash(\"invite\")\n").code, "start_queued");
+        let Ok(eq_client_core::ClientCommand::Group(sent)) = received.try_recv() else {
+            panic!("{} did not queue a group command", case.name);
+        };
+        assert_eq!(sent.stamp.session_id, 7);
+        assert_eq!(sent.command, expected);
+        frame(&mut app, 10);
+        assert!(received.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_saturated_group_queue_fails_without_replaying_when_space_returns() {
+    for mut case in eq_client_script::control::party::testing::cases("Example") {
+        if case.expected.is_err() {
+            continue;
+        }
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(0);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.before.drain(..),
+        );
+        observe_agent(&mut app);
+        let view: Value =
+            serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+        let mut doc = direct(Value::Null);
+        case.prepare(&mut doc, &view["agent"]);
+        let first = request(&mut app, 1, doc.clone());
+        assert_eq!(first.code, "start_queued");
+        frame(&mut app, 10);
+        assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+        assert!(received.try_recv().is_err());
+        let (queue, reopened) = std::sync::mpsc::sync_channel(1);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        assert_eq!(request(&mut app, 1, doc), first);
+        frame(&mut app, 20);
+        assert!(reopened.try_recv().is_err());
+        let now = app.world().resource::<Time<Real>>().startup() + Duration::from_millis(30);
+        let fresh = party_observation(&mut app, 4, now);
+        let mut retry = direct(Value::Null);
+        retry["observed_revision"] = json!(4);
+        case.prepare(&mut retry, &fresh["agent"]);
+        assert_eq!(request(&mut app, 2, retry).code, "start_queued");
+        let Ok(eq_client_core::ClientCommand::Group(sent)) = reopened.try_recv() else {
+            panic!("a failed enqueue must not block a new request");
+        };
+        assert_eq!(sent.command, case.expected.unwrap());
+        assert!(reopened.try_recv().is_err());
+    }
+}
+
+fn party_observation(app: &mut App, revision: u64, now: Instant) -> Value {
+    app.insert_resource(crate::real_clock::TestNow(now));
+    app.world_mut()
+        .resource_scope(|world, mut bridge: Mut<Bridge>| {
+            bridge.agent.as_mut().unwrap().record(
+                world.resource::<OnlineState>(),
+                revision,
+                now,
+                None,
+                None,
+            );
+            serde_json::from_slice(&bridge.snapshot()).unwrap()
+        })
+}
+
+#[test]
+fn submitted_party_actions_survive_takeover_stop_and_a_late_roster() {
+    use eq_client_core::group::{GroupCommand, GroupUpdate};
+    for mut case in eq_client_script::control::party::testing::cases("Example") {
+        let worker = match &case.expected {
+            Ok(GroupCommand::Invite { name }) => GroupUpdate::Inviting {
+                player: name.clone(),
+            },
+            Ok(GroupCommand::Follow { inviter, .. }) => GroupUpdate::Following {
+                inviter: inviter.clone(),
+            },
+            _ => continue,
+        };
+        let mut app = admitted();
+        let (queue, received) = std::sync::mpsc::sync_channel(1);
+        app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
+        session::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            case.before.drain(..),
+        );
+        let now = observe_agent(&mut app);
+        let view: Value =
+            serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+        let mut doc = direct(Value::Null);
+        case.prepare(&mut doc, &view["agent"]);
+        assert_eq!(request(&mut app, 1, doc.clone()).code, "start_queued");
+        let Ok(eq_client_core::ClientCommand::Group(first)) = received.try_recv() else {
+            panic!("missing group submission");
+        };
+        assert_eq!(first.command, case.expected.unwrap());
+        frame(&mut app, 10);
+        assert_eq!(
+            request(&mut app, 2, json!({"op":"stop","run_id":1})).code,
+            "not_running"
+        );
+        session::news_at(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Group(worker)],
+            now,
+        );
+        app.world_mut()
+            .resource_mut::<Bridge>()
+            .agent
+            .as_mut()
+            .unwrap()
+            .input(true);
+        let taken = party_observation(&mut app, 4, now);
+        assert_eq!(
+            taken["agent"]["group_operation"],
+            json!({"run_id":1,"outcome":"submitted"})
+        );
+        assert!(taken["agent"]["group"].is_null());
+        app.world_mut()
+            .resource_mut::<Bridge>()
+            .agent
+            .as_mut()
+            .unwrap()
+            .input(false);
+        assert_eq!(request(&mut app, 3, doc).code, "player_takeover");
+
+        let late = now + Duration::from_secs(11);
+        let waiting = party_observation(&mut app, 5, late);
+        assert_eq!(waiting["agent"]["group_operation"]["outcome"], "uncertain");
+        for (revision, member, outcome) in [(6, "Else", "uncertain"), (7, "rIN", "observed")] {
+            session::news_at(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [WorldEvent::Group(GroupUpdate::Joined {
+                    member: member.into(),
+                })],
+                late,
+            );
+            let next = party_observation(&mut app, revision, late);
+            assert_eq!(
+                next["agent"]["group_operation"],
+                json!({"run_id":1,"outcome":outcome})
+            );
+        }
+        assert!(received.try_recv().is_err());
+    }
+}
+
+#[test]
 fn direct_group_accept_cannot_join_a_replacement_invitation_from_the_same_player() {
     use eq_client_core::{
         ClientCommand,
@@ -865,7 +1086,7 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
         stamp::Admitted,
         targets::{TargetAnswer, TargetState},
     };
-    for change in ["none", "offer", "replacement", "npc"] {
+    for change in ["none", "offer", "replacement", "npc", "later"] {
         let mut app = admitted();
         let (queue, received) = std::sync::mpsc::sync_channel(4);
         app.insert_resource(crate::outbox::Outbox::new(Some(queue)));
@@ -877,6 +1098,10 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
         }
         let mut online = app.world_mut().resource_mut::<OnlineState>();
         session::spawn_entry(&mut online, 42, actor.clone());
+        if change == "later" {
+            observe_agent(&mut app);
+        }
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
         session::news(
             &mut online,
             [WorldEvent::TargetAnswer(Admitted {
@@ -892,7 +1117,9 @@ fn direct_group_invite_pins_the_player_and_cannot_accept_an_incoming_offer() {
             })],
         );
         let revision = online.world().spawn(42).unwrap().revision;
-        observe_agent(&mut app);
+        if change != "later" {
+            observe_agent(&mut app);
+        }
         let mut online = app.world_mut().resource_mut::<OnlineState>();
         match change {
             "offer" => session::news(
@@ -2260,6 +2487,89 @@ fn a_closed_combat_outbox_fails_the_request_without_changing_local_intent() {
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
     assert!(!app.world().resource::<OnlineState>().world().attack().on());
 }
+
+#[test]
+fn discovery_withdraws_actions_on_takeover_and_rechecks_the_selection_on_handback() {
+    use eq_client_core::inventory::InventoryUpdate;
+    let (mut app, _, _) = combat_app(true);
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    session::inventory(&mut online, InventoryUpdate::Snapshot(vec![]));
+    session::empty_carried_coins(&mut online);
+    let now = observe_agent(&mut app);
+    app.world_mut()
+        .resource_scope(|world, mut bridge: Mut<Bridge>| {
+            let view = bridge.agent.as_mut().unwrap();
+            let offered = |session: &Value, name: &str| {
+                session["capabilities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == name)
+            };
+            assert!(offered(&view.session, "target"));
+            assert!(offered(&view.session, "attack_on"));
+            view.input(true);
+            let mut online = world.resource_mut::<OnlineState>();
+            view.record(&online, 4, now, None, None);
+            assert_eq!(view.session["capabilities"], json!([]));
+            session::spawns(&mut online, vec![session::pet(42, 99)]);
+            view.input(false);
+            view.record(&online, 5, now, None, None);
+            assert!(offered(&view.session, "target"));
+            assert!(!offered(&view.session, "attack_on"));
+            assert!(!offered(&view.session, "approach"));
+        });
+}
+
+#[test]
+fn a_graphical_session_distinguishes_implemented_controls_from_current_capabilities() {
+    for enabled in [true, false] {
+        let (mut app, _, _) = combat_app(enabled);
+        observe_agent(&mut app);
+        let status: Value =
+            serde_json::from_slice(&app.world().resource::<Bridge>().snapshot()).unwrap();
+        let session = &status["session"];
+        assert_eq!(session["target_method"], "scene_click");
+        let implemented = session["supported"].as_array().unwrap();
+        let current = session["capabilities"].as_array().unwrap();
+        assert!(implemented.contains(&json!("enter_world")));
+        assert!(!current.contains(&json!("enter_world")));
+        for name in [
+            "camp",
+            "say",
+            "move",
+            "face",
+            "approach",
+            "attack_on",
+            "cast",
+        ] {
+            assert!(implemented.contains(&json!(name)));
+            assert_eq!(current.contains(&json!(name)), enabled, "{name}");
+        }
+        // The cursor is unknown, a pet is selected, and there is no invitation,
+        // active attack or active spell.
+        for name in [
+            "target",
+            "group_invite",
+            "group_accept",
+            "attack_off",
+            "interrupt",
+        ] {
+            assert!(implemented.contains(&json!(name)));
+            assert!(!current.contains(&json!(name)), "{name}");
+        }
+    }
+}
+
+#[path = "control_attack.rs"]
+mod attack;
+#[path = "control_selection.rs"]
+mod selection;
+
+#[path = "control_camp.rs"]
+mod camp;
+#[path = "control_play.rs"]
+mod play;
 
 #[test]
 fn a_brief_player_takeover_retires_speech_and_combat_requests() {

@@ -275,17 +275,23 @@ impl Action {
         }
     }
 
-    /// Whether the ordinary invite command must address the selected player.
+    /// The observed group intent, before the shared slash command can change meaning.
     #[must_use]
-    pub const fn invites_target(&self) -> bool {
-        matches!(self.command, Command::GroupInvite(_))
+    pub const fn group_request(&self) -> Option<super::party::GroupRequest> {
+        use super::party::GroupRequest;
+        match self.command {
+            Command::GroupInvite(spawn) => Some(GroupRequest::Invite(spawn.id, spawn.revision)),
+            Command::GroupAccept(id) => Some(GroupRequest::Accept(id)),
+            _ => None,
+        }
     }
 
-    /// The exact local invitation generation an acceptance must still answer.
+    /// Semantic request to select an observed actor. A host chooses its input
+    /// mechanism. Only the graphical executor can demonstrate a scene click.
     #[must_use]
-    pub const fn accepted_invitation(&self) -> Option<u64> {
+    pub const fn selection(&self) -> Option<(u64, u16, u64)> {
         match self.command {
-            Command::GroupAccept(id) => Some(id),
+            Command::Target { admission, spawn } => Some((admission, spawn.id, spawn.revision)),
             _ => None,
         }
     }

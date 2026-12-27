@@ -4,6 +4,7 @@
 use super::super::sight::kind_word;
 use crate::online::OnlineState;
 use eq_client_core::{WorldPosition, entities, world::ClientWorld};
+use eq_client_script::control::party;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -54,39 +55,10 @@ pub(super) fn snapshot(online: &OnlineState) -> Value {
         },
         "inventory": eq_client_script::control::packs::Snapshot::capture(world).map(|packs|packs.json()),
         "target": target(world),
-        "group": group(world),
-        "group_invitation": world.group_invitation().zip(world.group_invitation_id())
-            .map(|(inviter,id)| json!({"id": id.get(), "inviter": inviter})),
+        "group": party::roster(world),
+        "group_invitation": party::invitation(world),
         "nearby": nearby
     })
-}
-
-/// Roster news can precede both the leader's name and nearby spawns.
-/// Keep the player's own name out of the observation even when leading.
-fn group(world: &ClientWorld) -> Option<Value> {
-    const OTHER_MEMBERS: usize = 5;
-    let roster = world.group()?;
-    let leader = roster
-        .leader
-        .as_deref()
-        .filter(|name| !name.is_empty())
-        .map(|name| {
-            if world.leads_group() {
-                json!({"kind": "self"})
-            } else {
-                json!({"kind": "other", "name": name})
-            }
-        });
-    let members = roster
-        .members
-        .iter()
-        .take(OTHER_MEMBERS)
-        .collect::<Vec<_>>();
-    Some(json!({
-        "members": members,
-        "truncated": roster.members.len() > OTHER_MEMBERS,
-        "leader": leader
-    }))
 }
 
 fn position(point: WorldPosition) -> Value {
@@ -94,18 +66,14 @@ fn position(point: WorldPosition) -> Value {
 }
 
 fn target(world: &ClientWorld) -> Option<Value> {
-    let id = world.target_intent()?.spawn_id?;
-    let actor = world.spawn(id)?;
-    if actor.state.invisible || world.hides_by_body(&actor.state) {
-        return None;
-    }
+    let (id, revision) = eq_client_script::control::play::target(world)?;
     let hp = if world.is_player(id) {
         world.observed_player_health()
     } else {
         world.health(id)
     };
     // A click addresses the actor revision, not the selection receipt.
-    Some(json!({"spawn_id": id, "revision": actor.revision, "hp_percent": hp}))
+    Some(json!({"spawn_id": id, "revision": revision, "hp_percent": hp}))
 }
 
 #[cfg(test)]
