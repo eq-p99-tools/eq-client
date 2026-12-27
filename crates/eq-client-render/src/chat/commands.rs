@@ -71,6 +71,8 @@ pub(crate) struct Line<'a> {
     /// The line, its command spelled out.
     pub text: &'a str,
     pub by: By,
+    /// Direct input from the chat editor, before expansions or substitutions.
+    pub from_editor: bool,
     pub chat: &'a mut ChatState,
     pub asks: &'a mut Asks,
     pub online: &'a mut OnlineState,
@@ -128,10 +130,11 @@ impl Runner<'_> {
     /// queries, camp and departures) as the keyboard. The chat's editor and
     /// focus stay as they are.
     pub(crate) fn typed(&mut self, line: &str) -> Result<(), String> {
-        self.run(line, ChatTab::All).map_err(|error| match error {
-            Unsent::Mistake(reason) => reason,
-            Unsent::Refused(_) => "The session refused the command.".into(),
-        })
+        self.dispatch(line, ChatTab::All, false)
+            .map_err(|error| match error {
+                Unsent::Mistake(reason) => reason,
+                Unsent::Refused(_) => "The session refused the command.".into(),
+            })
     }
 
     /// Runs a button's or a hotbutton's line, as typing it would; a refusal
@@ -139,14 +142,14 @@ impl Runner<'_> {
     /// (`chat::refusals::show`). Ordinary chat never goes this way.
     pub(crate) fn button(&mut self, line: &str) {
         let answer = self
-            .command(line, self.commands.unspelled, By::Button)
+            .command(line, self.commands.unspelled, By::Button, false)
             .or_else(|| {
                 let Some(line) = crate::commands::spelled(line) else {
                     crate::commands::say_unknown(line, self.online.world(), self.asks);
                     return None;
                 };
                 Some(
-                    self.command(&line, self.commands.buttons, By::Button)
+                    self.command(&line, self.commands.buttons, By::Button, false)
                         .unwrap_or_else(|| Err(format!("{line} is not a game command").into())),
                 )
             });
@@ -160,7 +163,11 @@ impl Runner<'_> {
 
     /// Runs a typed line; what is no command goes to the tab's channel.
     pub(super) fn run(&mut self, line: &str, tab: ChatTab) -> Result<(), Unsent> {
-        if let Some(answer) = self.command(line, self.commands.unspelled, By::Typing) {
+        self.dispatch(line, tab, !self.outbox.scripted())
+    }
+
+    fn dispatch(&mut self, line: &str, tab: ChatTab, from_editor: bool) -> Result<(), Unsent> {
+        if let Some(answer) = self.command(line, self.commands.unspelled, By::Typing, from_editor) {
             return self.answered(answer?, tab);
         }
         // A word that resolves to nothing gets the program's line (6.634).
@@ -168,7 +175,7 @@ impl Runner<'_> {
             crate::commands::say_unknown(line, self.online.world(), self.asks);
             return Ok(());
         };
-        if let Some(answer) = self.command(&line, self.commands.typed, By::Typing) {
+        if let Some(answer) = self.command(&line, self.commands.typed, By::Typing, false) {
             return self.answered(answer?, tab);
         }
         let message = outbound::outbound(tab, &line)?;
@@ -180,7 +187,7 @@ impl Runner<'_> {
     fn answered(&mut self, ran: Ran, tab: ChatTab) -> Result<(), Unsent> {
         match ran {
             Ran::Done => Ok(()),
-            Ran::Instead(line) => self.run(&line, tab),
+            Ran::Instead(line) => self.dispatch(&line, tab, false),
         }
     }
 
@@ -190,7 +197,7 @@ impl Runner<'_> {
             crate::commands::say_unknown(line, self.online.world(), self.asks);
             return Ok(());
         };
-        let line = match self.command(&line, self.commands.linked, By::Typing) {
+        let line = match self.command(&line, self.commands.linked, By::Typing, false) {
             Some(answer) => match answer? {
                 Ran::Instead(line) => line.into(),
                 Ran::Done => return Ok(()),
@@ -209,11 +216,18 @@ impl Runner<'_> {
     }
 
     /// The answer of the first of these commands that takes the line.
-    fn command(&mut self, text: &str, commands: &[Command], by: By) -> Option<Handled> {
+    fn command(
+        &mut self,
+        text: &str,
+        commands: &[Command],
+        by: By,
+        from_editor: bool,
+    ) -> Option<Handled> {
         commands.iter().find_map(|command| {
             command(&mut Line {
                 text,
                 by,
+                from_editor,
                 chat: self.chat,
                 asks: self.asks,
                 online: self.online,
@@ -283,6 +297,11 @@ pub(crate) mod testing {
     /// Runs a line in an app as a typed one.
     pub(crate) fn typed_in(app: &mut App, line: &str) -> Result<(), String> {
         runner_in(app, |runner| runner.typed(line))
+    }
+
+    /// Submits a line through the chat editor's route.
+    pub(crate) fn editor_in(app: &mut App, line: &str) -> Result<(), Unsent> {
+        runner_in(app, |runner| runner.run(line, ChatTab::All))
     }
 
     /// Runs a line in an app as a button's.

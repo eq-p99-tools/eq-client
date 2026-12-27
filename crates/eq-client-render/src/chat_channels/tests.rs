@@ -434,7 +434,7 @@ fn presence_answers_never_go_to_channels_even_if_the_zone_did_not_offer_lists() 
 
 #[test]
 fn item_list_status_and_presence_input_use_the_zone_and_leave_ok_to_the_player() {
-    use crate::chat::commands::testing::{button_in, typed_in};
+    use crate::chat::commands::testing::{button_in, editor_in, typed_in};
     use eq_client_core::server_rules::Server;
     use eq_network_game::{
         item_list::{ItemListCommand, ItemListEvent},
@@ -455,7 +455,7 @@ fn item_list_status_and_presence_input_use_the_zone_and_leave_ok_to_the_player()
     assert_eq!(next(), ItemListCommand::Status);
     button_in(&mut app, "/LISTmore");
     assert_eq!(next(), ItemListCommand::Status);
-    typed_in(&mut app, "/list afk 1234").unwrap();
+    editor_in(&mut app, "/list afk 1234").unwrap();
     app.update();
     assert!(received.try_recv().is_err());
     let check = WorldEvent::ItemList(Admitted {
@@ -478,11 +478,15 @@ fn item_list_status_and_presence_input_use_the_zone_and_leave_ok_to_the_player()
         "/list afk malformed",
         "/List afk 4294967296",
     ] {
-        typed_in(&mut app, text).unwrap();
+        editor_in(&mut app, text).unwrap();
     }
     app.update();
     assert!(received.try_recv().is_err());
-    typed_in(&mut app, "/list AFK 5678").unwrap();
+    // Buttons, socials and script commands cannot answer a presence check.
+    button_in(&mut app, "/list afk 5678");
+    typed_in(&mut app, "/list afk 5678").unwrap();
+    assert!(received.try_recv().is_err());
+    editor_in(&mut app, "/list AFK 5678").unwrap();
     app.update();
     assert_eq!(
         next(),
@@ -497,6 +501,22 @@ fn item_list_status_and_presence_input_use_the_zone_and_leave_ok_to_the_player()
             .world()
             .item_list_prompt(),
         Some(prompt)
+    );
+    assert!(received.try_recv().is_err());
+    let confirmed = WorldEvent::ItemList(Admitted {
+        session_id: 5,
+        event: ItemListEvent::Confirmed { prompt_id: 41 },
+    });
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [confirmed],
+    );
+    assert!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .item_list_prompt()
+            .is_none()
     );
     assert!(received.try_recv().is_err());
 }

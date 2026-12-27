@@ -162,7 +162,9 @@ pub(crate) fn item_list_line(line: &mut Line) -> Option<Handled> {
     }
     let command = match (words.next(), words.next()) {
         (None, _) => ItemListCommand::Status,
-        (Some(subcommand), Some(value)) if subcommand.eq_ignore_ascii_case("afk") => {
+        (Some(subcommand), Some(value))
+            if line.from_editor && subcommand.eq_ignore_ascii_case("afk") =>
+        {
             let (
                 Some(ItemListPrompt {
                     prompt_id,

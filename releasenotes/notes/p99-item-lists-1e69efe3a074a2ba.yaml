@@ -1,4 +1,4 @@
 features:
   - "On P99, type `/list` to check an item list and choose **Yes** to join when invited. If a presence check shows a number, type `/list afk` followed by that number, then press **OK**."
 fixes:
-  - "**Answer List Presence Polls** now confirms plain checks immediately and tells you in chat. You still answer numbered checks yourself."
+  - "**Answer List Presence Polls** now confirms plain checks immediately and tells you in chat. For numbered checks, it presses **OK** once you type the right number in chat."

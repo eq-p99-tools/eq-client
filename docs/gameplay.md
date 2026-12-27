@@ -1151,7 +1151,7 @@ Type `/list` to ask the zone for the list status. If you get an invitation,
 the dialog shows how many players are on the list. Choose **Yes** to ask to
 join or **No** to decline. Only **Yes** sends a join request.
 
-When the game checks that you are still there, press **OK**. If the dialog
+By default, when the game checks that you are still there, press **OK**. If the dialog
 shows a number, first type `/list afk` followed by that number in chat,
 then press **OK**. The number stays on your computer. If you missed the
 number or got it wrong, the dialog appears again. Typing the right number
@@ -1159,9 +1159,11 @@ without pressing **OK** leaves the check unfinished. If another check
 arrives first, pressing **OK** tells you that you missed the check.
 
 **Answer List Presence Polls** is off by default. If you turn it on, the
-client answers plain checks for you and writes a line to chat. This also
-works if a plain check is already open. You still have to answer numbered
-checks yourself and decide whether to join. If a numbered check arrives
+client confirms plain checks immediately. For numbered checks, type
+`/list afk` followed by the number in the chat editor. When the number
+matches, the client presses **OK** for you. This also works if you turn
+the option on with a check open. A chat line tells you when the client
+confirms a check. You still decide whether to join. If a numbered check arrives
 while you are in another window, the client asks for your attention. On
 Windows, look for the flashing taskbar button. Use `/chat list` for chat
 channels on P99.
