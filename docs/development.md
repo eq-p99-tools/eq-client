@@ -68,7 +68,7 @@ only the application receives the stamp, with no new library dependency.
 | `eq-client-axes` | None of ours |
 | `eq-client-crash` | None of ours |
 | `eq-client-core` | `eq-client-axes`, `eq-network-game` |
-| `eq-client-agent` | `eq-network-game` for the canonical abilities |
+| `eq-client-agent` | `eq-network-game` for abilities, consideration replies and difficulty comparisons |
 | `eq-client-assets` | `eq-client-axes`, `libeq` |
 | `eq-client-movement` | `eq-client-core`, `eq-client-assets`, and of Bevy only `bevy_ecs` for three derives, behind the `bevy` feature that `eq-client-world` and `eq-client-render` turn on |
 | `eq-client-script` | `eq-client-core`, and of Bevy only `bevy_ecs`, `bevy_input` and `bevy_math` |
