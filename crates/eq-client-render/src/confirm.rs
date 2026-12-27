@@ -530,7 +530,9 @@ fn list_words(prompt: ItemListPrompt) -> String {
         ItemListKind::Check {
             number: Some(number),
         } => {
-            format!("Type /list afk {number} in chat, then click OK to stay on the list.")
+            format!(
+                "Type /list afk {number} in chat. If this window stays open, click OK to confirm."
+            )
         }
     }
 }
@@ -1223,7 +1225,7 @@ mod tests {
 
     #[test]
     fn a_numbered_check_can_reopen_and_still_needs_ok_after_typing() {
-        use crate::chat::commands::testing::typed_in;
+        use crate::chat::commands::testing::editor_in;
         let mut dialog = ListDialog::new();
         let check = || ItemListEvent::Check {
             prompt_id: 11,
@@ -1251,7 +1253,7 @@ mod tests {
         }
         dialog.receive(9, check());
         dialog.app.update();
-        typed_in(&mut dialog.app, "/list afk 1432").unwrap();
+        editor_in(&mut dialog.app, "/list afk 1432").unwrap();
         dialog.app.update();
         assert!(matches!(
             dialog.rx.try_recv(),
