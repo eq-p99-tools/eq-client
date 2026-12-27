@@ -1,10 +1,5 @@
 //! Measured Songs placement through skin loading, defaults and real UI layout.
 use super::*;
-use bevy::{
-    app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
-    camera::{ComputedCameraValues, RenderTargetInfo},
-    ui::{ui_layout_system, ui_surface::UiSurface, update::propagate_ui_target_cameras},
-};
 
 struct Install(std::path::PathBuf);
 
@@ -81,51 +76,8 @@ fn app(directory: &std::path::Path, skin: &str, screen: UVec2) -> (App, [Entity;
             })
         })
         .unwrap();
-    app.add_plugins(TaskPoolPlugin::default())
-        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
-            PostUpdate,
-        ))
-        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
-            PostUpdate,
-        ))
-        .init_resource::<UiSurface>()
-        .init_resource::<bevy::text::RemSize>()
-        .init_resource::<bevy::text::TextPipeline>()
-        .init_resource::<bevy::text::FontCx>()
-        .init_resource::<bevy::text::ScaleCx>()
-        .add_systems(
-            PostUpdate,
-            (
-                propagate_ui_target_cameras,
-                ui_layout_system.in_set(bevy::ui::UiSystems::Layout),
-            )
-                .chain(),
-        )
-        .configure_sets(
-            PostUpdate,
-            PropagateSet::<ComputedUiTargetCamera>::default()
-                .after(propagate_ui_target_cameras)
-                .before(ui_layout_system),
-        )
-        .configure_sets(
-            PostUpdate,
-            PropagateSet::<ComputedUiRenderTargetInfo>::default()
-                .after(propagate_ui_target_cameras)
-                .before(ui_layout_system),
-        );
-    app.world_mut().spawn((
-        Camera2d,
-        Camera {
-            computed: ComputedCameraValues {
-                target_info: Some(RenderTargetInfo {
-                    physical_size: screen,
-                    scale_factor: 1.0,
-                }),
-                ..default()
-            },
-            ..default()
-        },
-    ));
+    install_layout(&mut app);
+    spawn_camera(&mut app, screen, 1.0);
     (app, entities)
 }
 
