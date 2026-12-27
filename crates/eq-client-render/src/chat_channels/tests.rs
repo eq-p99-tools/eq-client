@@ -4,6 +4,13 @@ use eq_client_core::WorldEvent;
 use eq_client_core::stamp::{Stamp, Stamped};
 
 fn admitted(capabilities: Vec<Capability>) -> OnlineState {
+    admitted_on(eq_client_core::server_rules::Server::EqEmu, capabilities)
+}
+
+fn admitted_on(
+    server: eq_client_core::server_rules::Server,
+    capabilities: Vec<Capability>,
+) -> OnlineState {
     let mut online = OnlineState::new(true);
     testing::news(
         &mut online,
@@ -14,7 +21,7 @@ fn admitted(capabilities: Vec<Capability>) -> OnlineState {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            server: eq_client_core::server_rules::Server::EqEmu,
+            server,
             zone_id: 0,
         }],
     );
@@ -376,4 +383,47 @@ fn each_login_to_the_chat_server_joins_the_autojoin_list_once() {
         })
     ));
     assert!(received.try_recv().is_err());
+}
+
+fn listing_app(
+    server: eq_client_core::server_rules::Server,
+    capabilities: Vec<Capability>,
+) -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
+    let mut app = App::new();
+    let (queue, received) = std::sync::mpsc::sync_channel(4);
+    let mut online = admitted_on(server, capabilities);
+    testing::news(
+        &mut online,
+        [WorldEvent::ChannelLink(
+            eq_network_game::chat_server::ChannelLink::Up,
+        )],
+    );
+    app.insert_resource(online)
+        .insert_resource(Outbox::new(Some(queue)))
+        .init_resource::<ChatState>()
+        .init_resource::<Asks>()
+        .add_systems(Update, answers);
+    (app, received)
+}
+
+#[test]
+fn presence_answers_never_go_to_channels_even_if_the_zone_did_not_offer_lists() {
+    use crate::chat::commands::testing::typed_in;
+    use eq_client_core::server_rules::Server;
+    let (mut app, received) = listing_app(Server::Project1999, vec![Capability::ChatChannels]);
+    for line in [
+        "/list afk 1234",
+        "/LIST general",
+        "/list afk",
+        "/list afk abc",
+    ] {
+        typed_in(&mut app, line).unwrap();
+        app.update();
+        assert!(received.try_recv().is_err(), "{line}");
+    }
+    let (mut app, received) = listing_app(Server::EqEmu, vec![Capability::ChatChannels]);
+    typed_in(&mut app, "/list general").unwrap();
+    app.update();
+    assert!(matches!(received.try_recv().unwrap(),
+        ClientCommand::Chat(Stamped { command: ChatCommand::Channel { text }, .. }) if text == "/list general"));
 }
