@@ -1,0 +1,2 @@
+other:
+  - "For trainer developers, manual steering labels now count an exact half turn as a right turn, whichever way the heading crosses north."
