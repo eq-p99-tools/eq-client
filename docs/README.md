@@ -34,6 +34,7 @@
 | [Support and validation](../SUPPORT.md) | What this client adds to the server feature table, its limits and evidence requirements |
 | [Architecture](../ARCHITECTURE.md) | Module ownership, command flow, async work and extension contracts |
 | [Agent architecture spec](agent-architecture-spec.md) | Living-server hybrid agent architecture, Phase 1 melee combat contract, batched IPC and trajectory recording |
+| [Agent training spec](agent-training-spec.md) | Local GPU training pipeline, tensor featurization, Entity-Attention + GRU policy, BC/DAgger/PPO stages and melee arena KPIs |
 | [Interface timing replays](ui-replay.md) | Recording which frame input and updates fell in, and replaying it offline in a test |
 | [Crash and hang reports](crash-reports.md) | What the client writes on this PC when it panics, hangs or ends without a word, and how to file a report |
 | [Development](development.md) | Builds, checks, dependency updates and documentation maintenance |
