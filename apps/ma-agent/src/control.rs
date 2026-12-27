@@ -640,6 +640,7 @@ impl OwnedRun {
             Some("completed") if !self.party => match run["evidence"].as_str() {
                 Some("transport_submission") => ("submitted", Some("transport_submission")),
                 Some("local_worker_motion") => ("submitted", Some("local_worker_motion")),
+                Some("observed_range") => ("observed", Some("observed_range")),
                 Some("observed_heading") => ("observed", Some("observed_heading")),
                 _ => ("uncertain", None),
             },

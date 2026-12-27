@@ -216,9 +216,10 @@ fn party_support_follows_the_admitted_capability_and_stands_down_during_camp() {
         assert_eq!(observed["session"]["target_method"], "nearest_name");
         let implemented = observed["session"]["supported"].as_array().unwrap();
         assert!(implemented.contains(&json!("group_accept")));
-        assert!(!implemented.contains(&json!("cast")));
+        assert!(implemented.contains(&json!("cast")));
         let actions = observed["session"]["capabilities"].as_array().unwrap();
         assert_eq!(actions.contains(&json!("group_accept")), supported);
+        assert!(!actions.contains(&json!("cast")));
         assert!(!actions.contains(&json!("group_invite")));
         if !supported {
             let mut doc = camp(&observed, 1);

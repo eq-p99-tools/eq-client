@@ -83,7 +83,15 @@ is full, only this automatic stop waits for space. Check `off_pending`
 before making another request. While a move is running, the host refuses
 manual attack requests. An automatic stop still goes through while
 a move awaits its worker reply. These fields cannot confirm a server
-toggle or a hit. Spell timers and cast results are unavailable here.
+toggle or a hit.
+
+Use `--eq-dir` to load the local spell definitions. Check `combat.can_cast`,
+the selected actor and a ready gem before using `cast`. Stand first. The
+host checks the observed spell, class, level, aim and reuse timer before
+queueing the gem. It refuses to redirect a spell to an unobserved pet.
+For `interrupt`, use the active spell ID and cast revision. Missing spell
+data, a mount or unknown buff effects can prevent a safe interruption.
+A queue receipt or worker settlement cannot establish a hit or a heal.
 
 For `camp`, the initial receipt only means the requests entered the queue. The final file keeps the run result
 and `session.camp` evidence. Only a logout reply to the requested camp
@@ -112,7 +120,14 @@ within half a heading unit of the goal. If already aligned, it reports
 `observed_heading` without sending a turn.
 
 The host uses the normal movement controller, with a virtual view aligned to the
-received heading. A stop request for either run releases its input.
+received heading. A stop request for any movement run releases its input.
+
+For `approach`, select a target and observe again. Give a horizontal range
+of 1–100 EQ units and a duration of 1–5000 ms. The host turns before walking
+forward. Changing or losing the selection releases input. Expiring outside
+range fails. Check `observed_range` after the queued steps settle. It
+describes horizontal separation from the same actor in local state.
+Vertical reach, line of sight and server acceptance remain unconfirmed.
 Other actions must wait for release and outstanding local replies. A stop receipt means
 release was requested. Wait for the terminal run result.
 

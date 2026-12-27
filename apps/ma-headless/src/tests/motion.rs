@@ -1,3 +1,5 @@
+#[path = "approach.rs"]
+mod approach;
 use super::*;
 use eq_client_core::{
     BaseAttributes, Capability, Coins, PostureState, SpeedInputAcceptance, SpeedInputState,

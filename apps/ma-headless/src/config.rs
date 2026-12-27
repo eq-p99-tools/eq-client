@@ -13,7 +13,7 @@ pub(crate) struct Args {
     /// New private directory for the same local exchange used by ma-agent.
     #[arg(long)]
     pub script_control: PathBuf,
-    /// Prepare static collision from an operator-selected installation.
+    /// Read spell data and prepare static collision from the selected installation.
     #[arg(long)]
     pub eq_dir: Option<PathBuf>,
     /// Allow guarded movement requests on supported dry static terrain.

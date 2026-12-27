@@ -1,9 +1,11 @@
 //! One explicitly requested dry, static movement action at a time.
+mod approach;
 mod frame;
 use super::{
     Host, Outcome,
     zone::{Ground, Zone},
 };
+use approach::Approach;
 use eq_client_core::{
     Capability, ClientCommand, PostureState, SpeedInputState, SpeedInputs, WorldPosition,
     movement::{MotionCommand, keys::Act},
@@ -35,8 +37,14 @@ pub(super) struct Motion {
 
 /// Revalidate the actual basis that the controller saw, including a later
 /// replacement report with numerically identical speed inputs.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub(super) struct Permit {
+    basis: Basis,
+    selection: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Basis {
     report_id: u64,
     placement: u64,
     position: WorldPosition,
@@ -44,6 +52,8 @@ pub(super) struct Permit {
 
 enum Progress {
     Aligned,
+    InRange,
+    Missed(&'static str),
     Pending,
     Completed,
     Stopped,
@@ -54,6 +64,7 @@ enum Progress {
 enum Input {
     Key(Act),
     Face(f32),
+    Approach(Approach),
 }
 
 // Match the graphical FaceHeading step's deadline and half-unit tolerance.
@@ -86,6 +97,9 @@ impl Run {
             return;
         };
         match self.input {
+            // Check range from the reconciled player and current actor, never
+            // from a turn or an intermediate movement receipt alone.
+            Input::Approach(_) => {}
             Input::Face(goal) => {
                 // An intermediate turn is not arrival. Check the last reply
                 // as well as the current player heading before completion.
@@ -134,6 +148,7 @@ impl Motion {
             self.controls.grant(grant, world.generation().root());
         }
         let Some(run) = self.run.as_mut() else { return };
+        run.refresh_approach(world, now);
         if let Some(moved) = changes.moved.as_ref() {
             self.controls
                 .answered(world.session_id(), moved, None, world.carriers());
@@ -247,6 +262,7 @@ impl Motion {
                 return Err("heading not confirmed");
             }
         }
+        run.refresh_approach(world, now);
         self.frame(world, &floor, queue, now, &mut run)?;
         if now >= run.release + Duration::from_millis(250)
             && run.pending.is_empty()
@@ -255,6 +271,8 @@ impl Motion {
         {
             return Ok(if run.stopping {
                 Progress::Stopped
+            } else if let Input::Approach(goal) = run.input {
+                goal.result()
             } else if run.progressed {
                 Progress::Completed
             } else {
@@ -285,9 +303,12 @@ impl Host {
         let m = self.motion.as_ref()?;
         m.authorized(&self.world, &self.zone)?;
         Some(Permit {
-            report_id: m.next,
-            placement: m.placements.revision(),
-            position: self.world.player()?.position,
+            basis: Basis {
+                report_id: m.next,
+                placement: m.placements.revision(),
+                position: self.world.player()?.position,
+            },
+            selection: self.world.target_intent().map(|state| state.revision),
         })
     }
 
@@ -331,7 +352,7 @@ impl Host {
         duration: Duration,
         now: Instant,
     ) -> Outcome {
-        if self.movement_permit() != Some(observed)
+        if self.movement_permit().map(|permit| permit.basis) != Some(observed.basis)
             || now + duration + Duration::from_secs(2) >= self.until
         {
             return Err("movement_unavailable");
@@ -389,6 +410,14 @@ impl Host {
             motion.tick(&self.world, &self.zone, queue, now)
         };
         match result {
+            Ok(Progress::InRange) => {
+                self.run["phase"] = json!("completed");
+                self.run["evidence"] = json!("observed_range");
+            }
+            Ok(Progress::Missed(reason)) => {
+                self.run["phase"] = json!("failed");
+                self.run["message"] = json!(reason);
+            }
             Ok(Progress::Aligned) => {
                 self.run["phase"] = json!("completed");
                 self.run["evidence"] = json!("observed_heading");

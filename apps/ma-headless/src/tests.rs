@@ -1,5 +1,6 @@
 mod attack;
 mod events_tests;
+mod magic;
 mod motion;
 mod nearby;
 mod party;

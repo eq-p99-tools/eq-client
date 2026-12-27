@@ -1,5 +1,6 @@
 //! The SDK feeds the same admission, player and camp reducer as the graphical host.
 mod attack;
+mod magic;
 mod motion;
 mod target;
 mod zone;
@@ -7,7 +8,7 @@ use crate::observe;
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
     camp::{CampOutcome, CampTo, Completion},
-    world::{ClientWorld, Link, NoSpells},
+    world::{ClientWorld, Link},
 };
 use eq_client_script::{
     ExpectedWorld,
@@ -35,11 +36,13 @@ struct Published {
     actors: Vec<(u16, u64)>,
     movement: Option<motion::Permit>,
     party: party::Observed,
+    spells: magic::Observed,
     target: Option<(u16, u64)>,
 }
 
 pub(crate) struct Host {
     world: ClientWorld,
+    magic: magic::Magic,
     zone: zone::Zone,
     motion: Option<Box<motion::Motion>>,
     commands: SyncSender<ClientCommand>,
@@ -74,6 +77,7 @@ impl Host {
             .unwrap_or_default();
         Self {
             world: ClientWorld::default(),
+            magic: magic::Magic::default(),
             zone: zone::Zone::Disabled,
             motion: None,
             commands,
@@ -193,7 +197,10 @@ impl Host {
         };
 
         let prior = self.scope();
-        let changes = self.world.apply(&update, now, &NoSpells);
+        let changes = self.world.apply(&update, now, &self.magic.catalog);
+        if !changes.ignored() {
+            self.spell_update(&update, changes.cast);
+        }
         if let Some(motion) = self.motion.as_mut() {
             motion.receive(&self.world, &changes, now);
         }
@@ -251,6 +258,7 @@ impl Host {
         if self.terminal.is_some() {
             return self.terminal;
         }
+        self.world.tick(now, &self.magic.catalog);
         self.zone.poll(&self.world);
         self.expire_target(now);
         self.tick_attack(now);
@@ -270,12 +278,11 @@ impl Host {
     }
 
     fn check(&self, command: &ClientCommand) -> Outcome {
-        // No spell catalog or local inventory commands in this host.
         eq_client_core::outbox::check(
             &self.world,
             command,
             eq_client_core::outbox::Ready {
-                spell_data: false,
+                spell_data: self.magic.catalog.ready(),
                 cursor_drop_pending: false,
             },
         )
@@ -375,8 +382,15 @@ impl Host {
             session_id: scope.admission_id,
             created: now,
         };
-        if let Some(Combat::Attack(enabled)) = action.combat() {
-            return self.attack(enabled, entry.target, action.required_target(), stamp);
+        if let Some(combat) = action.combat() {
+            let target = action.required_target();
+            if let Combat::Attack(enabled) = combat {
+                return self.attack(enabled, entry.target, target, stamp);
+            }
+            if matches!(combat, Combat::Cast { .. }) && entry.target != target {
+                return Err("target_changed");
+            }
+            return self.spell_command(combat, entry.spells, target, stamp, request.id);
         }
         if let Some(group) = action.group_request() {
             if self.groups.pending(&self.world) {
@@ -407,6 +421,16 @@ impl Host {
             match step {
                 Step::Move(direction, duration) => {
                     return self.start_move(permit()?, *direction, *duration, now);
+                }
+                Step::Approach(range, duration) => {
+                    return self.start_approach(
+                        permit()?,
+                        entry.target,
+                        action.required_target(),
+                        *range,
+                        *duration,
+                        now,
+                    );
                 }
                 Step::FaceHeading(goal) if self.motion.is_some() => {
                     return self.start_face(permit()?, *goal, now);
@@ -442,7 +466,7 @@ impl Host {
                 if let Operation::Act(action) = &request.operation
                     && (action.speech().is_some()
                         || action.group_request().is_some()
-                        || matches!(action.combat(), Some(Combat::Attack(_))))
+                        || action.combat().is_some())
                 {
                     // Only the local queue is proven here. No server echo is implied.
                     self.run["phase"] = json!("completed");
@@ -465,7 +489,7 @@ impl Host {
         now: Instant,
         ready: bool,
         actors: &mut Vec<(u16, u64)>,
-    ) -> Vec<u8> {
+    ) -> (Vec<u8>, magic::Observed) {
         self.revision += 1;
         let scope = self.scope();
         let mut snapshot = scope
@@ -482,6 +506,7 @@ impl Host {
             && !self.moving()
             && self.pending.is_none()
             && self.camping.is_none();
+        let spells = self.spell_view(now, idle);
         let capabilities = play::WINDOWLESS
             .iter()
             .copied()
@@ -490,18 +515,21 @@ impl Host {
                     && match *name {
                         "camp" => self.camp_pair(now).is_ok(),
                         "target" => !actors.is_empty(),
+                        "cast" => spells.can_cast(),
+                        "interrupt" => spells.can_interrupt(),
                         "move" | "face" => ready,
+                        "approach" => ready && self.can_approach(),
                         "group_invite" | "group_accept" => !self.groups.pending(&self.world),
                         _ => true,
                     }
             })
             .collect::<Vec<_>>();
         if let Some(agent) = &mut snapshot {
-            agent["combat"] = self.attack_status(idle && play::can_attack(&self.world));
+            agent["combat"] = self.combat_status(now, idle, spells);
             agent["events"] = self.events.snapshot(&self.world, self.connection);
         }
         let camp = self.completion.map(eq_client_script::control::play::camp);
-        json!({
+        let bytes=json!({
             "version":protocol::VERSION, "instance":self.instance, "revision":self.revision,
             "client_state":if closed {"closed"} else {"open"},
             "control_health":if self.terminal.is_some() {"closed"} else {"ready"},
@@ -513,14 +541,15 @@ impl Host {
                 "movement":self.movement_status(idle && ready), "zone":self.zone.status(&self.world), "capabilities":capabilities},
         })
         .to_string()
-        .into_bytes()
+        .into_bytes();
+        (bytes, spells)
     }
 
     pub fn exchange(&mut self, writer: &Writer, mut clock: impl FnMut() -> Instant) -> Outcome {
         let now = clock();
         let mut actors = Vec::new();
         let movement = self.movement_permit();
-        let status = self.status(false, now, movement.is_some(), &mut actors);
+        let (status, spells) = self.status(false, now, movement.is_some(), &mut actors);
         let target = observe::target(&self.world);
         let party = party::Observed::capture(&self.world);
         let request = writer
@@ -543,6 +572,7 @@ impl Host {
                 actors,
                 movement,
                 party,
+                spells,
                 target,
             });
         }
@@ -552,7 +582,7 @@ impl Host {
     pub fn close(&mut self, writer: &Writer) -> Outcome {
         self.finish(self.finished());
         writer
-            .close(&self.status(true, Instant::now(), false, &mut Vec::new()))
+            .close(&self.status(true, Instant::now(), false, &mut Vec::new()).0)
             .map_err(|_| "cannot publish final status")
     }
 }

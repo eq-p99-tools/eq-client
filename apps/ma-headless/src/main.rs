@@ -1,6 +1,7 @@
 //! A single windowless test session. The SDK owns the connection and all
 //! admission decisions. No controller ever receives the login configuration.
 mod config;
+mod generations;
 mod host;
 mod observe;
 #[cfg(test)]
@@ -39,6 +40,7 @@ fn run(args: &config::Args) -> Result<(), &'static str> {
     let cancel = CancellationToken::default();
     let mut host = Host::new(Duration::from_secs(args.seconds), commands, wake.clone());
     if let Some(path) = &args.eq_dir {
+        host.load_spells(path);
         host.enable_zone(path.clone());
     }
     if args.allow_movement {

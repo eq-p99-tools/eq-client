@@ -3,7 +3,6 @@
 use super::{Host, Outcome, Stamp};
 use eq_client_core::{ClientCommand, combat::CombatCommand};
 use eq_client_script::control::play;
-use serde_json::{Value, json};
 use std::{sync::mpsc::TrySendError, time::Instant};
 
 fn toggle(stamp: Stamp, enabled: bool) -> ClientCommand {
@@ -11,22 +10,6 @@ fn toggle(stamp: Stamp, enabled: bool) -> ClientCommand {
 }
 
 impl Host {
-    pub(super) fn attack_status(&self, available: bool) -> Value {
-        let casting = self.world.casting();
-        let gems = (0..8)
-            .filter_map(|slot| {
-                self.world
-                    .gem(slot)
-                    .map(|spell| json!({"gem":slot+1,"spell_id":spell,"wait_ms":null}))
-            })
-            .collect::<Vec<_>>();
-        json!({"can_attack":available,"attack_on":self.world.attack().on(),
-            "off_pending":self.world.attack_off_waits(),
-            "can_cast":false,"can_interrupt":false,"cast_held":casting.holds_item_use(),
-            "pending_spell":casting.pending,"gems":gems,
-            "active":null,"last_landing":null,"interruption_revision":null})
-    }
-
     pub(super) fn attack(
         &mut self,
         enabled: bool,

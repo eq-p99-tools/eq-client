@@ -27,21 +27,21 @@ gameplay request. Other routes name the actual local request operation.
 | `nearby_page` | read | shared | Pass a non-null `nearby_next` from `observe` as `revision` to read up to 12 more actors. | Read the same bounded second page from the original observation. | `truncated` means more candidates existed beyond 24. Use the actor’s own revision for targeting. Reading a page never refreshes the observation. |
 | `changes_since` | read | shared | Use `event_cursor` from `observe`, then the last returned `cursor` for this admission. | Read the same ordered entries during the current visit. | Observe again after a gap. Losing only combat reports preserves the ordinary action checks and expiry. Check outstanding receipts with `operation`. |
 | `operation` | read | shared | Resolve a pending receipt or find the owned run in current or recent runs. | Resolve a pending receipt or inspect the owned run, including local queue results. | Match request and run IDs. An accepted request can still fail. Never retry based on a timeout. |
-| `stop` | stop | shared | Request cancellation of this bridge's active run. | Only this bridge's active move or face run can stop. | Wait for terminal status. A submitted effect can still happen. |
+| `stop` | stop | shared | Request cancellation of this bridge's active run. | Only this bridge's active move, approach or face run can stop. | Wait for terminal status. A submitted effect can still happen. |
 | `enter_world` | enter_world | graphical only | Recheck selection ID, list, slot, connection and selection screen before choosing the character. | Unavailable. Operator chooses at startup. | Wait for a new world admission. Selection or a queued entry alone is insufficient. |
 | `camp` | act | shared | From the same world request ordinary `/camp` to character selection. | Check both sit and leave commands, then queue them for desktop camp. | Match the departing admission and destination. Only `logout_reply` confirms logout. Local deadline, partial send or lost connection leave uncertainty. |
 | `target` | act | shared | Click an observed spawn with an empty cursor through the scene picker. | Requires targeting, observed ID and revision, empty cursor and the same nearest display-name match. | Check the selected incarnation again. Windowless completion requires matching target submission and intent. It proves no mesh hit or line of sight. |
 | `say` | act | shared | Send a plain local chat step, 1-120 printable ASCII bytes. | Requires talking capability. Queue one common-language say for this admission. | Observe on a second character. Local completion proves no delivery. |
 | `move` | act | shared | Hold forward, back, strafe or turn for 1-5000 ms through input. | Requires a current dry movement permit and matching worker responses. | Compare actual position and heading. Check blockage, partial progress and release. |
 | `face` | act | shared | Turn to an absolute heading from 0 through 511. | Same movement permit. A matching heading may need no input. | Reobserve heading. A local turn does not establish a server position. |
-| `approach` | act | graphical only | Bind the selected actor and revision to a bounded approach for 1-5000 ms, range 1-100. | Unavailable. A movement permit provides no pursuit controller. | Check distance to the same actor and stop on replacement. |
+| `approach` | act | shared | Bind the selected actor and revision to a bounded approach for 1-5000 ms, range 1-100. | Turn and walk on prepared static ground. Require the same selection and recheck range after outstanding steps settle. | Check distance to the same actor and stop on replacement. |
 | `group_invite` | act | shared | Recheck a selected other player and absence of an invitation before the outgoing `/invite`. | Use the same observed player and offer checks to queue a typed invite. | Verify rosters on both clients. A late invitation must not turn this into a join. |
 | `group_accept` | act | shared | Bind the observed invitation ID to the incoming meaning of `/invite`. | Require the same offer at observation and dispatch before queuing a follow. | Recheck membership after acceptance. A replacement or expired offer cannot authorize joining. |
 | `wait_group` | read | shared | Compare group outcome, roster, leader and invitation against the stored observation in the same world. | Read the same roster and invitation fields. A queued follow proves no membership. | A cleared invitation can mean expiry. Reobserve before acting. |
 | `attack_on` | act | shared | Guard `/attack on` with combat capability and the selected actor revision. | Check combat availability, posture, target identity and current latch before queueing. | Inspect `attack_on` and the same selected actor. Local intent cannot prove a hit. |
 | `attack_off` | act | shared | Explicit off in the observed world, also after target clear. | Queue a state change if combat is available and no automatic off waits. | Inspect the latch and `off_pending`. A full queue can refuse manual off. |
-| `cast` | act | graphical only | Require casting, matching selection and unchanged gem 1-8 and spell ID for `/cast`. Ordinary rules determine aim. | Unavailable. No spell catalog or cast executor. | Compare pending spell, active cast and landing count. A press or landing record cannot establish healing, damage or lack of a resist. |
-| `interrupt` | act | graphical only | Require stop capability and the same active spell and cast revision for `/stopcast`. | Unavailable. No interrupt executor. | Check `interruption_revision` and cast state. An absent cast alone gives no cause. |
+| `cast` | act | shared | Require casting, matching selection and unchanged gem 1-8 and spell ID for `/cast`. Ordinary rules determine aim. | Require installed spell data, a ready gem and unchanged selection. Refuse automatic standing and unobserved pet redirects. | Compare pending spell, active cast and landing count. A press or landing record cannot establish healing, damage or lack of a resist. |
+| `interrupt` | act | shared | Require stop capability and the same active spell and cast revision for `/stopcast`. | Recheck the active cast, local spell definition and stop eligibility. | Check `interruption_revision` and cast state. An absent cast alone gives no cause. |
 
 Use `session_state` before entry or camp and `observe` before other actions.
 The bridge refreshes status before dispatch. An actor reference includes its
@@ -88,7 +88,7 @@ implicit capability of either agent host.
 | `wait_zone`, `cross_zone`, `travel_to`, `wait_relocation`, `wait_dead` | missing | No persistent transition and recovery contract. |
 | `abort_if`, `runbook_mark`, `wait_text`, `forget_text`, `wait`, `trace`, `report` | unavailable | Harness timing, abort, text and report facilities. Read bounded status instead. |
 | `slash`, `social`, `gm`, `chat` | unavailable | No raw commands, macro, administrative action or arbitrary channel access. `say` accepts only one plain line. |
-| `boat`, `face`, `move`, `with_drops`, `approach`, `keep_away`, `chase`, `walk`, `walk_to`, `walk_exit` | missing | Only the specific bounded directions, absolute heading and graphical target approach above. No general route, pursuit, station approach or boat control. |
+| `boat`, `face`, `move`, `with_drops`, `approach`, `keep_away`, `chase`, `walk`, `walk_to`, `walk_exit` | missing | Only the specific bounded directions, absolute heading and target approach above. No general route, pursuit, station approach or boat control. |
 | `train_aa`, `activate_aa`, `aa_split`, `accept_task`, `decline_tasks`, `remove_task`, `task_history` | missing | Advancement and task state, eligibility and outcome tracking. |
 | `give`, `interact`, `popup`, `answer_sacrifice`, `inspect_player`, `raid_motd`, `raid_note`, `inspect_note`, `inspect_link`, `compose_link`, `compose_owned_link` | missing | Identity-bound interactions, consent and social data. |
 | `press`, `hold`, `key_down`, `key_up`, `click`, `right_click`, `click_with`, `right_click_with`, `hover`, `hold_click` | unavailable | General input injection stays outside MCP. A targeted actor click does not enable other click targets. |
@@ -112,7 +112,7 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 | `Target`, `Group`, `Combat` | shared | Only observed selection, guarded invite and accept, and the explicit attack latch. |
 | `Leave`, `Posture` | shared | Camp only. A sit during departure does not expose standalone posture control. |
 | `Motion`, `Step` | shared | Only bounded movement and heading, with separate host requirements. |
-| `Casting` | graphical only | Gem and interrupt only. No general spell or song controls. |
+| `Casting` | shared | Gem and interrupt only. No general spell or song controls. |
 | `Spellbook`, `Inventory`, `Item`, `Container`, `Food`, `Poison`, `Buff`, `Bandolier` | missing | Need item, spell and effect identities and corrected state after changes. |
 | `Looting`, `Merchant`, `Trade`, `Coins`, `Purchase`, `Bazaar` | missing | Need a current offer, balances including adventure and leadership points, and correlated results. |
 | `Boat`, `Zoning`, `Door` | missing | Need interaction, transfer and travel state. |
@@ -125,11 +125,11 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 | Step | Status | Boundary |
 | --- | --- | --- |
 | `Login`, `WaitServers`, `Server`, `WaitSelect`, `DeleteCharacter`, `Create`, `CreateRefused`, `WaitOnline`, `Quit` | unavailable | The local harness and operator own startup and exit. |
-| `Select`, `Approach` | graphical only | Only a listed slot and a bounded approach to the selected actor. |
+| `Select` | graphical only | Only a listed slot. |
 | `WaitZone`, `CrossZone`, `Travel`, `WaitRelocation`, `WaitDead` | missing | Need transition and recovery observations. |
 | `AbortIf`, `RunbookMark`, `WaitText`, `ForgetText`, `Wait`, `Trace`, `Report` | unavailable | Harness controls only. |
 | `Slash`, `Social`, `Gm`, `Press`, `Hold`, `KeyDown`, `KeyUp`, `RightClick`, `ClickWith`, `HoldClick` | unavailable | No arbitrary commands, macros or input. Typed actions can still produce one guarded slash step. |
-| `FaceHeading`, `Move`, `Chat` | shared | Limited to the directions, heading and local speech in the tool table. |
+| `FaceHeading`, `Move`, `Approach`, `Chat` | shared | Limited to the directions, heading, selected target approach and local speech in the tool table. |
 | `Face`, `WithDrops`, `KeepAway`, `Chase`, `ApproachObject`, `Walk`, `WalkPlace`, `WalkObject` | missing | No unrestricted pursuit, movement policy or route navigation. |
 | `AlternateAdvancement`, `Task`, `Give`, `Interact`, `InspectPlayer`, `RaidText`, `InspectNote`, `InspectLink`, `ComposeLink`, `ComposeOwnedLink` | missing | Need scope, permissions and state after each change. |
 | `Click` | graphical only | Only the picker for `target`. The windowless host uses the selection identity directly. |
@@ -153,7 +153,7 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 | Key action | Status | Boundary |
 | --- | --- | --- |
 | `Attack`, `Forward`, `Back`, `StrafeLeft`, `StrafeRight`, `TurnLeft`, `TurnRight` | shared | Explicit attack state and bounded directions only. No toggle or held key injection. |
-| `Gem` | graphical only | A scoped gem press requires current spell and actor identities. |
+| `Gem` | shared | A scoped gem press requires current spell and actor identities. |
 | `Toggle`, `Fullscreen`, `CloseTopWindow`, `HotbarPage`, `FreeCamera`, `CameraUp`, `CameraDown`, `LookUp`, `LookDown`, `CenterView`, `ZoomIn`, `ZoomOut`, `CycleView`, `FirstPersonView`, `ChaseView`, `ActionsPage`, `Screenshot` | presentation only | Window, camera and display controls. |
 | `TargetSelf`, `TargetParty`, `NearestPlayer`, `NearestNpc`, `CyclePlayers`, `CycleNpcs`, `LastTarget`, `ClearTarget`, `TargetNext`, `TargetPrevious`, `ToggleTarget`, `Consider`, `Hail` | missing | Need target cycling, selection history, assessment and directed hail. |
 | `Loot`, `Trade`, `Use`, `Sit`, `SitStand`, `Duck`, `Stand`, `Slot`, `BindSlot`, `ClearSlot`, `CombatSlot` | missing | Need scoped world interaction, posture, hotbuttons and combat abilities. |
@@ -165,7 +165,7 @@ usual `::command_line` suffix. Duplicate registrations share one entry.
 | Key command | Status | Boundary |
 | --- | --- | --- |
 | `InviteFollow`, `Camp`, `Say` | shared | Separate invite and accept intents, host-specific departure and nearby speech only. |
-| `StopCast` | graphical only | Only a still-active observed cast can be interrupted. |
+| `StopCast` | shared | Only a still-active observed cast can be interrupted. |
 | `Who`, `Disband`, `ReplyTarget`, `Tell`, `Reply`, `Emote`, `Channel` | missing | Need query, membership, reply context and channel state. |
 
 ## Slash handlers
@@ -203,7 +203,7 @@ entries are excluded. No tool accepts a raw slash command.
 | Player word | Status | Boundary |
 | --- | --- | --- |
 | `say`, `'`, `target`, `attack`, `invite`, `camp` | shared | Only the guarded tools for nearby speech, selection, attack state, invitation and camp. |
-| `cast`, `stopcast` | graphical only | An observed gem and cast identity are required. |
+| `cast`, `stopcast` | shared | An observed gem and cast identity are required. |
 | `who`, `consider`, `played`, `ignore`, `anonymous`, `afk`, `assist`, `duel`, `decline`, `friends`, `pet`, `yell`, `motd`, `random`, `roleplay`, `lfg`, `whotarget`, `language`, `rtarget`, `findpc`, `inspect`, `inspectbuffs`, `toggleinspect`, `location` | missing | Queries, listing, targeting, pet commands, languages and social state. |
 | `tell`, `msg`, `send`, `ttell`, `gsay`, `shout`, `auction`, `ooc`, `reply`, `channel`, `rsay`, `chat`, `join`, `leave`, `leaveall`, `list`, `announce`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `autojoin` | missing | Tells, reply identity, subscriptions and channels. |
 | `guildsay`, `guildinvite`, `guildremove`, `guilddelete`, `guildstatus`, `guildleader`, `guildwar`, `guildpeace`, `guildmotd`, `getguildmotd` | missing | Guild speech, administration, status and permissions. |
@@ -238,7 +238,7 @@ A recognized slash spelling can be an alias or an unavailable operation.
 | Perception, tracking, map and target keys | At most two pages of twelve nearby candidates. Ground items and changes are bounded. No scene visibility guarantee or reconstruction of missed events. Need target clear, self, group and pet targets, assist, consider, tracking, find and inspection. Recheck actor replacement and range. |
 | Health, buffs, posture and survival | Only player and target health percentages when known. Need resources, buff and debuff durations, buff cancellation, rewind, posture, sitting, standing, duck, jump, breath, hazards, unconsciousness and recovery evidence. Distinguish automatic reports from player inputs. |
 | Combat, skill, ability, duel, pet and hotbutton owners | Missing ranged attack, weapon stances, combat abilities, disciplines, knight actions, skills, binding wounds, shield, pet orders, duels, AA and melee result events. Observe reuse, eligibility, attempts and actual damage separately. |
-| Spellbook, gems, songs and casting | Missing scribing, memorization, forgetting, book edits, spell sets, song stop, melody and non-gem casting. Need target and resource costs, cooldowns, failure, resists and effect evidence. Windowless gem metadata does not enable casting. |
+| Spellbook, gems, songs and casting | Missing scribing, memorization, forgetting, book edits, spell sets, song stop, melody and non-gem casting. Need target and resource costs, cooldowns, failure, resists and effect evidence. Windowless casting requires the installed spell definitions. |
 | Inventory, cursor, equipment and bandolier | Both hosts expose [carried slots](README.md#carried-inventory) in `observe`. Pending frontend moves, worker predictions and stale data differ. Missing unique item custody, cursor details, equipment, move, split, equip, swap, auto-store, drop, destroy, use, food, drink, poison and tint controls. Never infer ownership from a name. |
 | Loot, corpses, death and prompts | Missing loot open, take, distribution, consent, drag, summon, respawn, resurrection, sacrifice and dialog answers. Check exact corpse, item, prompt generation, full bags and inventory correction before declaring success. |
 | Movement, follow, doors and zoning | Missing navigation, dynamic collision, swimming, ladders, lifts, doors, boats, portals and zone lines. Check progress and support after blocked routes and transfers. A position change alone cannot prove a route is safe. |

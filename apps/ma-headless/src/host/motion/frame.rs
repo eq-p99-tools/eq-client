@@ -1,5 +1,5 @@
 //! Only ordinary dry step requests may leave a headless movement frame.
-use super::{Input, Motion, Run};
+use super::{Act, Input, Motion, Run};
 use crate::host::zone::Ground;
 use eq_client_core::{
     ClientCommand, MovementMode, Posture, StepCommand,
@@ -122,6 +122,28 @@ impl Sink<'_> {
     }
 }
 
+fn guidance(
+    world: &ClientWorld,
+    run: &Run,
+    held: bool,
+) -> Result<(ActSet, Option<f32>, Option<f32>), &'static str> {
+    Ok(match (held, run.input) {
+        (true, Input::Key(act)) => (ActSet::of(&[act]), None, None),
+        (true, Input::Face(goal)) => (ActSet::NONE, Some(goal), Some(goal)),
+        (true, Input::Approach(goal)) => {
+            let heading = goal.heading().ok_or("target_changed")?;
+            let at = world.player().ok_or("player unavailable")?.position.heading;
+            let keys = if super::aligned(at, heading) {
+                ActSet::of(&[Act::Forward])
+            } else {
+                ActSet::NONE
+            };
+            (keys, None, Some(heading))
+        }
+        (false, _) => (ActSet::NONE, None, None),
+    })
+}
+
 impl Motion {
     pub(super) fn frame(
         &mut self,
@@ -132,11 +154,7 @@ impl Motion {
         run: &mut Run,
     ) -> Result<(), &'static str> {
         let held = now < run.release;
-        let (scripted, scripted_facing) = match (held, run.input) {
-            (true, Input::Key(act)) => (ActSet::of(&[act]), None),
-            (true, Input::Face(goal)) => (ActSet::NONE, Some(goal)),
-            (false, _) => (ActSet::NONE, None),
-        };
+        let (scripted, scripted_facing, guidance) = guidance(world, run, held)?;
         let sink = Sink {
             queue,
             floor,
@@ -166,7 +184,7 @@ impl Motion {
                 script_steers: held,
                 script_orbit_keys: ActSet::NONE,
                 scripted_facing,
-                scripted_guidance: scripted_facing.map(|goal| (goal, run.owner.clone())),
+                scripted_guidance: guidance.map(|goal| (goal, run.owner.clone())),
                 script_stride: eq_client_movement::RouteStride::default(),
                 script_drop_policy: None,
             },
