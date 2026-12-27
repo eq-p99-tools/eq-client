@@ -218,6 +218,30 @@ class ReleaseMetadata(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.stage()
 
+    def test_late_mac_measurement_is_independent_of_the_seven_draft_files(self):
+        self.platform_inputs()
+        self.stage()
+        base = {p.name: p.read_bytes() for p in self.output.iterdir()}
+        self.assertEqual(len(base), 7)
+        manifest = json.loads(base["eq-client-release.json"])
+        self.assertEqual([a["target"] for a in manifest["assets"]], [WINDOWS, LINUX])
+
+        # A later native check only has the signed image and its own receipt.
+        record = self.mac_record()
+        mac = self.dist.parent / "late"
+        mac.mkdir()
+        (mac / self.mac).write_bytes((self.dist / self.mac).read_bytes())
+        (mac / "SOURCE_COMMIT").write_bytes((self.commit + "\n").encode())
+        result = self.collect(dist=mac, targets=[MAC], record=record)
+        self.assertEqual(result["assets"], [record["package"] | {"executable": record["executable"]}])
+        for field in ("version", "tag", "commit", "run_id"):
+            self.assertEqual(result[field], manifest[field])
+
+        (mac / self.mac).write_bytes(b"changed image")
+        with self.assertRaisesRegex(ValueError, "different source or disk image"):
+            self.collect(dist=mac, targets=[MAC], record=record)
+        self.assertEqual({p.name: p.read_bytes() for p in self.output.iterdir()}, base)
+
     def mac_inputs(self):
         self.platform_inputs()
         self.mac_dir = self.dist.parent / "macos"
