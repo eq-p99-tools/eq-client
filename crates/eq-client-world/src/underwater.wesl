@@ -25,23 +25,12 @@ struct Underwater {
 @group(0) @binding(4) var depth_texture: texture_2d<f32>;
 }
 
-// The same lattice hash as water.wesl, and smooth value noise from it.
+// The same lattice hash as water.wesl.
 fn hash(p: vec2<f32>) -> f32 {
     var q = vec2<u32>(bitcast<u32>(i32(p.x)), bitcast<u32>(i32(p.y)));
     q = q * vec2(1597334673u, 3812015801u);
     let n = (q.x ^ q.y) * 1597334673u;
     return f32(n >> 8u) / 16777216.0;
-}
-
-fn noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = p - i;
-    let u = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-        u.y,
-    );
 }
 
 // How much light comes down through the surface at a level point. The
@@ -105,11 +94,6 @@ fn sunlit(p: vec2<f32>) -> f32 {
     );
 }
 
-fn scene_depth(coord: vec2<f32>) -> f32 {
-    // Sample 0 of a multisampled depth, or mip 0 of a plain one.
-    return textureLoad(depth_texture, vec2<i32>(coord), 0).r;
-}
-
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = settings.state.x;
@@ -130,7 +114,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if strength > 0.0 {
         // Where this pixel's ray ends: what is drawn there, or far off.
         let coord = in.position.xy;
-        let depth = scene_depth(coord);
+        // Sample 0 of a multisampled depth, or mip 0 of a plain one.
+        let depth = textureLoad(depth_texture, vec2<i32>(coord), 0).r;
         let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
         let far_point = view.world_from_clip * vec4(ndc, max(depth, 0.00001), 1.0);
         let eye = view.world_position;
