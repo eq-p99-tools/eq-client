@@ -156,6 +156,16 @@ feet, posture and steering clock and decides when to turn, jump or advance.
 The renderer supplies the scene, runs searches in the background, operates
 doors and lifts and applies the result through the usual movement controls.
 
+[`eq-client-movement::pursuit`](crates/eq-client-movement/src/pursuit.rs)
+checks the original actor, the player's current floor and the drop forecast
+before choosing direct pursuit or a route. The script host keeps its own
+interaction and search controls. The shared
+[`driver`](crates/eq-client-movement/src/driver.rs) retains a route for one
+character and returns a heading and remaining distance for each step.
+Its caller must stop on missing guidance and clear the route on manual
+takeover or a new connection. The ordinary movement controller still owns
+turns, speed, collision and submissions.
+
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position
 updates or gravity. Zone/session changes reset the view. `keys::bindings` owns

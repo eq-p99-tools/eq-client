@@ -1,21 +1,14 @@
 //! Direct pursuit stays direct on supported ground. Only an unsafe direct
 //! path invokes the same route planner used by ordinary scripted walking.
-use super::{
-    Duration, Following, SEARCH_BUDGET, Script, Step, Vec2, Vec3, debug, drops, spawn_goal, walking,
-};
+use super::{Duration, Following, Script, Step, Vec3, debug, spawn_goal, walking};
 use crate::{PlayerBody, online::OnlineState};
 use eq_client_assets::ui::InstalledClient;
-use eq_client_core::movement::{AirborneController, RouteStep};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Edges {
-    Grounded,
-    WithDrops,
-}
+use eq_client_core::movement::AirborneController;
+pub(super) use eq_client_movement::pursuit::Edges;
+use eq_client_movement::pursuit::{Ground, Leg, pinned};
 
 #[allow(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "one direct-versus-routed chase transition with its observed inputs"
 )]
 pub(super) fn aim(
@@ -32,55 +25,23 @@ pub(super) fn aim(
 ) -> Result<Option<eq_client_core::WorldPosition>, String> {
     let world = online.world();
     let id = script.awaited.ok_or("chase needs its original target")?;
-    let spawn = world.spawn(id).ok_or("chase lost its original target")?;
-    if script.chase_actor
-        != world
-            .session_id()
-            .map(|admission| (admission, spawn.revision))
-    {
-        return Err("chase target or admission was replaced".into());
-    }
-    let player = world.player().ok_or("chase needs a current player")?;
-    let height =
-        crate::posture::movement_height(client, world, &body, world.posture(player.spawn_id));
-    let pose_collision = collision.clone().with_collision_height(height);
-    let collision = &pose_collision;
-    let feet = Vec3::from_array(eq_client_core::render_position(player.position))
-        - Vec3::Y * body.feet_offset;
-    let target = &spawn.state;
+    let target = pinned(world, id, script.chase_actor)?;
+    let ground = Ground::new(world, client, body, collision, airborne, script.allow_drops)
+        .ok_or("chase needs a current player")?;
+    let collision = &ground.collision;
+    let feet = ground.feet;
     let goal = spawn_goal(
         Some(collision),
         Vec3::from_array(eq_client_core::render_position(carried)),
         crate::entities::Drawn::of(client, world, (target.race, target.gender, target.size)),
     );
-    let distance = Vec2::new(goal.x - feet.x, goal.z - feet.z).length();
-    if distance <= range && (goal.y - feet.y).abs() <= eq_client_core::movement::MAX_GROUNDED_STEP {
+    if ground.reached(goal, range) {
         script.route = None;
         return Ok(None);
     }
-    let falling = airborne.is_some_and(|state| state.peak().is_some());
     if script.route.is_none() && !script.chase_needs_route {
-        if falling {
-            return Ok(Some(carried));
-        }
-        match drops::leg(
-            collision,
-            world,
-            client,
-            body,
-            feet,
-            goal,
-            script.allow_drops,
-        ) {
-            Ok(end)
-                if (end - goal).with_y(0.).length() <= range
-                    && (collision.support(goal).is_none()
-                        || (end.y - goal.y).abs()
-                            <= eq_client_core::movement::MAX_GROUNDED_STEP) =>
-            {
-                return Ok(Some(carried));
-            }
-            Ok(_) => script.chase_route_reason = Some("chase target is on a different floor"),
+        match ground.direct(goal, range) {
+            Ok(()) => return Ok(Some(carried)),
             Err(reason) => script.chase_route_reason = Some(reason),
         }
     }
@@ -103,7 +64,7 @@ pub(super) fn aim(
         mesh,
         // A chase takes no lift.
         None,
-        airborne.is_some() && (script.allow_drops || script.chase_edges == Edges::WithDrops),
+        ground.falls(script.chase_edges),
         // Nor does it jump or swim.
         None,
         None,
@@ -112,38 +73,16 @@ pub(super) fn aim(
         return Ok(None);
     }
     let route = script.route.as_mut().expect("prepared above");
-    route.movement_height(height, feet, goal);
-    let routed = eq_client_movement::body_model::route_world(client, collision);
-    let next = route.next_with(&routed, (feet, falling), goal, SEARCH_BUDGET, now);
-    // Prefer a continuous floor route. A weighted search with drop edges can
-    // choose to climb a nearby ramp and jump off it to reach a ground target.
-    // If that first search fails, try the ordinary fall-capable planner before
-    // following a partial path. Per-leg damage checks still apply.
-    if script.chase_edges == Edges::Grounded
-        && !script.allow_drops
-        && airborne.is_some()
-        && (route.partial() || matches!(next, RouteStep::Unreachable | RouteStep::Stalled))
-    {
-        script.chase_edges = Edges::WithDrops;
-        script.chase_needs_route = true;
-        script.route = None;
-        script.following = None;
-        return Ok(None);
-    }
-    match next {
-        RouteStep::Searching => Ok(None),
-        RouteStep::Toward(toward) => {
-            if !falling {
-                drops::leg(
-                    collision,
-                    world,
-                    client,
-                    body,
-                    feet,
-                    toward,
-                    script.allow_drops,
-                )?;
-            }
+    match ground.next(route, goal, script.chase_edges, now)? {
+        Leg::Searching => Ok(None),
+        Leg::RetryWithDrops => {
+            script.chase_edges = Edges::WithDrops;
+            script.chase_needs_route = true;
+            script.route = None;
+            script.following = None;
+            Ok(None)
+        }
+        Leg::Toward(toward) => {
             if script.following.is_none_or(|last| last.toward != toward) {
                 debug!(?feet, ?toward, ?goal, index = route.waypoints_reached(),
                     polygons = ?mesh.and_then(|meshes| meshes.for_zone_walker(world.zone(), meshes.walker_size(body, client)).ok())
@@ -162,22 +101,10 @@ pub(super) fn aim(
                 0.0,
             )))
         }
-        RouteStep::Arrived => {
+        Leg::Blocked => {
             script.route = None;
-            if distance <= range
-                && (goal.y - feet.y).abs() <= eq_client_core::movement::MAX_GROUNDED_STEP
-            {
-                Ok(None)
-            } else {
-                Err(no_route(script))
-            }
+            Err(no_route(script))
         }
-        RouteStep::Unreachable | RouteStep::Stalled => Err(no_route(script)),
-        RouteStep::OpenDoor(_) | RouteStep::Bridge(_) => {
-            Err("safe chase route is blocked by a door".into())
-        }
-        // A chase is planned without lifts.
-        RouteStep::Lift(_) => Err("safe chase route is blocked by a lift".into()),
     }
 }
 
