@@ -10073,20 +10073,7 @@ fn list_notices_only_finish_the_matching_prompt_of_the_current_admission() {
     use eq_network_game::item_list::ItemListEvent::{
         Check, Population, Refused, Removed, Resolved,
     };
-    let mut world = ClientWorld::default();
-    let mut entry = entered(1);
-    let WorldEvent::Entered {
-        ref mut server,
-        ref mut capabilities,
-        ..
-    } = entry
-    else {
-        unreachable!()
-    };
-    *server = crate::server_rules::Server::Project1999;
-    capabilities.push(crate::Capability::ItemLists);
-    game(&mut world, entry);
-    connection(&mut world, true, false);
+    let mut world = item_list_world();
     let update = |session_id, event| WorldEvent::ItemList(Admitted { session_id, event });
     game(
         &mut world,
@@ -10152,4 +10139,72 @@ fn list_notices_only_finish_the_matching_prompt_of_the_current_admission() {
         ),
     );
     assert!(world.item_list_prompt().is_none());
+}
+
+fn item_list_world() -> ClientWorld {
+    let mut world = ClientWorld::default();
+    let mut entry = entered(1);
+    let WorldEvent::Entered {
+        ref mut server,
+        ref mut capabilities,
+        ..
+    } = entry
+    else {
+        unreachable!()
+    };
+    *server = crate::server_rules::Server::Project1999;
+    capabilities.push(crate::Capability::ItemLists);
+    game(&mut world, entry);
+    connection(&mut world, true, false);
+    world
+}
+
+#[test]
+fn a_plain_confirmation_closes_only_its_own_or_an_older_check_and_reports_once() {
+    use eq_network_game::item_list::ItemListEvent::{Check, Confirmed, Population};
+    let mut world = item_list_world();
+    let update = |event| {
+        WorldEvent::ItemList(Admitted {
+            session_id: 1,
+            event,
+        })
+    };
+    game(
+        &mut world,
+        update(Population {
+            prompt_id: 1,
+            players: 7,
+        }),
+    );
+    let offer = world.item_list_prompt().unwrap();
+    let confirmed = |prompt_id| update(Confirmed { prompt_id });
+    for id in [2, 3] {
+        let changes = game(&mut world, confirmed(id));
+        assert!(
+            matches!(changes.notices.as_slice(), [Notice::ItemList(line)] if line.contains("automatically"))
+        );
+        assert!(game(&mut world, confirmed(id)).notices.is_empty());
+        assert_eq!(world.item_list_prompt(), Some(offer));
+    }
+    game(
+        &mut world,
+        update(Check {
+            prompt_id: 4,
+            number: None,
+        }),
+    );
+    assert_eq!(world.item_list_prompt().unwrap().prompt_id, 4);
+    assert_eq!(game(&mut world, confirmed(4)).notices.len(), 1);
+    assert_eq!(world.item_list_prompt(), Some(offer));
+    game(
+        &mut world,
+        update(Check {
+            prompt_id: 6,
+            number: Some(2375),
+        }),
+    );
+    assert!(game(&mut world, confirmed(5)).notices.is_empty());
+    assert_eq!(world.item_list_prompt().unwrap().prompt_id, 6);
+    assert_eq!(game(&mut world, confirmed(7)).notices.len(), 1);
+    assert_eq!(world.item_list_prompt(), Some(offer));
 }
