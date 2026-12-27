@@ -56,6 +56,15 @@ from eq_agent_trainer.dataset import (
     split_episodes_by_id,
     write_eqtraj,
 )
+from eq_agent_trainer.eval_arena import (
+    PHASE1_BENCHMARKS,
+    BenchmarkComparison,
+    TrialKpis,
+    compare_candidate_vs_baseline,
+    compute_trial_kpis,
+    evaluate_trial_files,
+)
+from eq_agent_trainer.export_onnx import OnnxExportReport, export_policy_to_onnx
 from eq_agent_trainer.featurizer import (
     ENTITY_DIM,
     GROUP_DIM,
@@ -90,11 +99,20 @@ from eq_agent_trainer.model import (
     unpack_policy_checkpoint,
     validate_policy_state_dict,
 )
+from eq_agent_trainer.rewards import RewardBreakdown, RewardEngine
 from eq_agent_trainer.train_bc import (
     BCEvalMetrics,
     BCTrainConfig,
     BCTrainResult,
     train_bc,
+)
+from eq_agent_trainer.train_ppo import (
+    AsyncPPOLearner,
+    PPOConfig,
+    PPOUpdateStats,
+    RolloutCollector,
+    RolloutSegment,
+    compute_gae_with_fallback_mask,
 )
 
 __all__ = [
@@ -112,6 +130,7 @@ __all__ = [
     "MAX_IPC_FRAME_BYTES",
     "MAX_NEARBY_ACTORS",
     "OBS_SCHEMA_VERSION",
+    "PHASE1_BENCHMARKS",
     "POSTURE_KINDS",
     "PROTOCOL_VERSION",
     "SELF_DIM",
@@ -130,9 +149,11 @@ __all__ = [
     "AgentStepInput",
     "AsyncIpcClient",
     "AsyncIpcServer",
+    "AsyncPPOLearner",
     "BCEvalMetrics",
     "BCTrainConfig",
     "BCTrainResult",
+    "BenchmarkComparison",
     "CampFilter",
     "CombatIntent",
     "CombatOverflowAction",
@@ -147,10 +168,17 @@ __all__ = [
     "LocomotionIntent",
     "ModelConfig",
     "NavHintObs",
+    "OnnxExportReport",
+    "PPOConfig",
+    "PPOUpdateStats",
     "PendingInviteObs",
     "PolicyOutputs",
     "PolicyServerEngine",
     "ProtocolVersionError",
+    "RewardBreakdown",
+    "RewardEngine",
+    "RolloutCollector",
+    "RolloutSegment",
     "SchemaVersionError",
     "SelfObs",
     "SocialAction",
@@ -162,9 +190,15 @@ __all__ = [
     "TrajectoryFileHeader",
     "TrajectoryFrame",
     "TrajectorySource",
+    "TrialKpis",
+    "compare_candidate_vs_baseline",
     "compute_action_masks",
+    "compute_gae_with_fallback_mask",
+    "compute_trial_kpis",
     "decode_actions_to_intent",
     "encode_frame_to_labels",
+    "evaluate_trial_files",
+    "export_policy_to_onnx",
     "featurize_observation",
     "group_episodes",
     "iter_eqtraj",

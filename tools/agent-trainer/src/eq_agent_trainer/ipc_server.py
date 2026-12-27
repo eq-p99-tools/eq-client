@@ -116,6 +116,7 @@ class StepInferenceRecord:
     recurrent_reset: bool
     prev_tick_fallback: bool
     policy_version: int
+    obs: AgentObservation
     featurized: FeaturizedObservation
     h_in: Tensor
     locomotion_mode: int
@@ -613,6 +614,7 @@ class PolicyServerEngine:
                         recurrent_reset=step.recurrent_reset,
                         prev_tick_fallback=step.prev_tick_fallback,
                         policy_version=active_ver,
+                        obs=step.obs,
                         featurized=feat,
                         h_in=h_in[:, i : i + 1, :].detach().cpu(),
                         locomotion_mode=loco_list[i],
