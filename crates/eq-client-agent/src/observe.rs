@@ -62,12 +62,12 @@ pub enum ObservationGap {
 /// On a gap revoke pending decisions. Retry only on fresh evidence. Deltas
 /// remain pending except for an overrun reported by the event feed. A real
 /// attack interrupts automatic rest even when its actor cannot be published.
-pub fn observe(
+pub fn observe<R: Into<crate::ModelRadius>>(
     world: &ClientWorld,
     goals: &mut GoalSource,
     evidence: &ActorEvidence,
     tick: ObservationInput,
-    radius: impl Fn(&Spawn) -> Option<f32>,
+    radius: impl Fn(&Spawn) -> R,
     events: &mut EventRing,
     settled: &mut Vec<ActionOutcome>,
 ) -> Result<AgentObservation, ObservationGap> {
@@ -104,7 +104,8 @@ pub fn observe(
             || seen.threatened()
             || seen.goal_has_live_target.is_none()
             || !resources.stun_known;
-        let goal = goals.update_combat(resources.self_state.hp_pct, blocked, seen.under_attack);
+        let attacked = seen.under_attack || evidence.victims.rest_interrupted(tick.elapsed);
+        let goal = goals.update_combat(resources.self_state.hp_pct, blocked, attacked);
         if seen.unlisted_threats > 0 {
             return Err(ObservationGap::UnlistedThreats(seen.unlisted_threats));
         }
@@ -487,6 +488,82 @@ mod tests {
             .actors(&scene.world, Duration::ZERO, &pin, None, |_| None)
             .unwrap();
         assert_eq!(missing.goal_has_live_target, None);
+    }
+
+    fn outside_camp() -> Scene {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 7,
+            percent: 33,
+        });
+        scene.goals.set_goal(GoalDirective::HoldCamp {
+            x: 12.,
+            y: 0.,
+            z: 0.,
+            radius: 10.,
+            role: CombatRole::Solo,
+            filter: CampFilter::default(),
+        });
+        scene
+    }
+
+    fn posture(obs: AgentObservation, now: Instant) -> Option<crate::PostureChoice> {
+        let mut decisions = crate::DecisionTracker::new(1, 1);
+        decisions.arm();
+        let step = decisions.step(now, 1, obs).unwrap();
+        crate::HeuristicMeleePolicy::default()
+            .decide(&step)
+            .combat
+            .posture
+    }
+
+    #[test]
+    fn an_unresolved_swing_interrupts_rest_without_authorizing_a_new_target() {
+        let mut scene = outside_camp();
+        let quiet = scene.frame(scene.tick()).unwrap();
+        assert_eq!(posture(quiet, scene.now), Some(crate::PostureChoice::Sit));
+        scene.hit(8, 7);
+        let hit = scene.frame(scene.tick()).unwrap();
+        assert!(matches!(
+            hit.events.as_slice(),
+            [AgentEvent::CombatHit {
+                attacker_id: None,
+                defender_id: Some(7),
+                is_melee: true,
+                ..
+            }]
+        ));
+        assert_eq!(posture(hit, scene.now), None);
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        let mut tick = scene.tick();
+        tick.elapsed = Duration::from_millis(4_999);
+        let later = scene.frame(tick).unwrap();
+        assert!(!later.nearby[0].combat.is_hitting_me && !later.nearby[0].attackable);
+        assert!(matches!(later.goal, GoalDirective::HoldCamp { .. }));
+        let mut tick = scene.tick();
+        tick.elapsed = Duration::from_secs(5);
+        assert_eq!(
+            posture(scene.frame(tick).unwrap(), scene.now),
+            Some(crate::PostureChoice::Sit)
+        );
+    }
+
+    #[test]
+    fn incoming_ranged_damage_blocks_rest_outside_camp_without_melee_aggro() {
+        let mut scene = outside_camp();
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.game(WorldEvent::Damage(Damage {
+            source_id: 8,
+            target_id: 7,
+            kind: 7,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(5),
+            push: None,
+        }));
+        let hit = scene.frame(scene.tick()).unwrap();
+        assert!(!hit.nearby[0].combat.is_hitting_me && !hit.nearby[0].attackable);
+        assert_eq!(posture(hit, scene.now), None);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use eq_client_core::{
 use std::time::{Duration, Instant};
 
 /// All facts for a single host update. Never reuse across world applications.
-pub struct SimulationFrame<'a> {
+pub struct SimulationFrame<'a, R = Option<f32>> {
     /// The ordinary client state after applying the update.
     pub world: &'a mut ClientWorld,
     /// Same bounded delivery route used by the player's commands.
@@ -26,7 +26,7 @@ pub struct SimulationFrame<'a> {
     /// Time, navigation and velocity in the world sample's coordinate system.
     pub observation: ObservationInput,
     /// Horizontal collision radius resolved by the active zone's asset owner.
-    pub radius: &'a dyn Fn(&Spawn) -> Option<f32>,
+    pub radius: &'a dyn Fn(&Spawn) -> R,
     /// Whether the host sends combat ticks.
     pub combat_ticks: bool,
 }
@@ -45,8 +45,8 @@ pub struct UpdateFrame<'a> {
     pub combat_ticks: bool,
 }
 
-impl<'a> From<SimulationFrame<'a>> for UpdateFrame<'a> {
-    fn from(frame: SimulationFrame<'a>) -> Self {
+impl<'a, R> From<SimulationFrame<'a, R>> for UpdateFrame<'a> {
+    fn from(frame: SimulationFrame<'a, R>) -> Self {
         Self {
             world: frame.world,
             sender: frame.sender,
@@ -299,7 +299,10 @@ impl AgentController {
     /// # Errors
     /// Missing evidence stops input immediately. Close the interval before
     /// retrying and record the discontinuity as a new episode.
-    pub fn beat(&mut self, frame: SimulationFrame<'_>) -> Result<Beat, ObservationGap> {
+    pub fn beat<R: Into<crate::ModelRadius>>(
+        &mut self,
+        frame: SimulationFrame<'_, R>,
+    ) -> Result<Beat, ObservationGap> {
         let now = frame.observation.now;
         let world = frame.world;
         let obs = self
@@ -344,9 +347,9 @@ impl AgentController {
     ///
     /// # Errors
     /// Refuses a revoked or incomplete live view. Late replies have no effect.
-    pub fn reply(
+    pub fn reply<R: Into<crate::ModelRadius>>(
         &mut self,
-        frame: SimulationFrame<'_>,
+        frame: SimulationFrame<'_, R>,
         reply: AgentActionReply,
     ) -> Result<bool, RejectionReason> {
         let now = frame.observation.now;

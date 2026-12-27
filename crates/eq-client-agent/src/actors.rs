@@ -17,6 +17,23 @@ use eq_network_game::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
+/// A loading model may yet provide a usable radius. A failed model cannot.
+#[derive(Clone, Copy, Debug)]
+pub enum ModelRadius {
+    /// Collision definition or scale has not arrived.
+    Pending,
+    /// Loading finished without a usable model.
+    Unavailable,
+    /// Scaled horizontal collision radius.
+    Known(f32),
+}
+
+impl From<Option<f32>> for ModelRadius {
+    fn from(value: Option<f32>) -> Self {
+        value.map_or(Self::Pending, Self::Known)
+    }
+}
+
 /// A missing required fact. Never substitute model size or melee reach for
 /// the collision radius, or infer an unobserved standing posture.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -98,13 +115,13 @@ impl ActorEvidence {
     /// observation does. Supply the current admission's confirmed assist, and
     /// a lookup for the current model instance's scaled collision radius.
     /// Returns None without an actionable admission or a usable player body.
-    pub fn actors(
+    pub fn actors<R: Into<ModelRadius>>(
         &self,
         world: &ClientWorld,
         now: Duration,
         goal: &GoalDirective,
         assisted: Option<AssistSelection>,
-        radius: impl Fn(&Spawn) -> Option<f32>,
+        radius: impl Fn(&Spawn) -> R,
     ) -> Option<ObservedActors> {
         self.actors_with_roster(
             world,
@@ -117,14 +134,14 @@ impl ActorEvidence {
     }
 
     /// Reuse the roster already projected for this observation.
-    pub(crate) fn actors_with_roster(
+    pub(crate) fn actors_with_roster<R: Into<ModelRadius>>(
         &self,
         world: &ClientWorld,
         now: Duration,
         goal: &GoalDirective,
         assisted: Option<AssistSelection>,
         roster: &[crate::GroupMemberObs],
-        radius: impl Fn(&Spawn) -> Option<f32>,
+        radius: impl Fn(&Spawn) -> R,
     ) -> Option<ObservedActors> {
         if !world.in_world() || world.session_id() != Some(self.admission) {
             return None;
@@ -167,17 +184,12 @@ impl ActorEvidence {
                 || id == me.spawn_id
                 || spawn.revision == 0
                 || state.invisible
-                || world.hides_by_body(state)
                 || !world.can_see(state)
             {
                 continue;
             }
-            let kind = match world.displayed_spawn_kind(state) {
-                SpawnKind::Player => ActorKind::Player,
-                SpawnKind::Npc => ActorKind::Npc,
-                SpawnKind::NpcCorpse => ActorKind::NpcCorpse,
-                SpawnKind::PlayerCorpse => ActorKind::PlayerCorpse,
-                SpawnKind::Unknown(_) => continue,
+            let Some(kind) = actor_kind(world.displayed_spawn_kind(state)) else {
+                continue;
             };
             let living = kind == ActorKind::Npc && spawn.health != Some(0);
             let victim = self
@@ -188,10 +200,24 @@ impl ActorEvidence {
             let hitting_group = victim.filter(|key| group.contains(key)).map(|key| key.0);
             out.under_attack |= hitting_me;
             out.unlisted_threats += usize::from(hitting_me || hitting_group.is_some());
+            // The client refuses these as new targets, even with a model.
+            // Preserve observed attacks above and an existing server selection.
+            if world.hides_by_body(state)
+                || (living
+                    && selected != Some(id)
+                    && (world.refuses_target(state) || !eq_client_core::races::drawn(state.race)))
+            {
+                continue;
+            }
+            let model = match radius(spawn).into() {
+                ModelRadius::Unavailable if living && selected != Some(id) => continue,
+                ModelRadius::Pending | ModelRadius::Unavailable => None,
+                ModelRadius::Known(value) => Some(value),
+            };
             match view.actor(
                 spawn,
                 kind,
-                radius(spawn),
+                model,
                 hitting_me,
                 hitting_group,
                 group.contains(&(id, spawn.revision)),
@@ -395,6 +421,15 @@ impl View<'_> {
     }
 }
 
+fn actor_kind(kind: SpawnKind) -> Option<ActorKind> {
+    match kind {
+        SpawnKind::Player => Some(ActorKind::Player),
+        SpawnKind::Npc => Some(ActorKind::Npc),
+        SpawnKind::NpcCorpse => Some(ActorKind::NpcCorpse),
+        SpawnKind::PlayerCorpse => Some(ActorKind::PlayerCorpse),
+        SpawnKind::Unknown(_) => None,
+    }
+}
 fn merchant(state: &eq_client_core::SpawnState) -> bool {
     matches!(
         Service::of(state),
@@ -513,6 +548,85 @@ pub(crate) mod tests {
             pet_owner: None,
             hp_percent: None,
             posture: Some(PostureState::Standing),
+        }
+    }
+
+    #[test]
+    fn an_undrawn_race_or_failed_model_cannot_hold_a_camp_open() {
+        let goal = GoalDirective::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 40.,
+            role: CombatRole::Solo,
+            filter: crate::CampFilter::default(),
+        };
+        for (race, model, expected) in [
+            (127, ModelRadius::Pending, Some(false)),
+            (240, ModelRadius::Pending, Some(false)),
+            (1, ModelRadius::Unavailable, Some(false)),
+            (1, ModelRadius::Pending, None),
+        ] {
+            let mut world = admitted();
+            let mut marker = npc(8);
+            marker.race = race;
+            game(&mut world, WorldEvent::Spawns(vec![marker]));
+            let mut evidence = ActorEvidence::new(1);
+            let sample = |e: &ActorEvidence| {
+                e.actors(&world, Duration::ZERO, &goal, None, |_| model)
+                    .unwrap()
+            };
+            assert_eq!(sample(&evidence).goal_has_live_target, expected);
+            evidence.victims.record(
+                1,
+                (8, world.spawn(8).unwrap().revision),
+                Some((7, 1)),
+                Duration::ZERO,
+            );
+            assert_eq!(sample(&evidence).unlisted_threats, 1);
+        }
+    }
+    #[test]
+    fn refused_npcs_do_not_block_camp_or_hide_an_attack() {
+        let goal = GoalDirective::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 40.,
+            role: CombatRole::Solo,
+            filter: crate::CampFilter::default(),
+        };
+        for body in [11, 60, 65, 67] {
+            let mut world = admitted();
+            let mut controller = npc(8);
+            controller.body_type = Some(body);
+            assert!(world.refuses_target(&controller));
+            game(&mut world, WorldEvent::Spawns(vec![controller, npc(9)]));
+            let mut evidence = ActorEvidence::new(1);
+            for radius in [None, Some(2.)] {
+                let seen = evidence
+                    .actors(&world, Duration::ZERO, &goal, None, |s| {
+                        if s.state.spawn_id == 8 {
+                            radius
+                        } else {
+                            Some(2.)
+                        }
+                    })
+                    .unwrap();
+                assert_eq!(seen.goal_has_live_target, Some(false));
+                assert_eq!(seen.nearby.len(), 1);
+                assert_eq!(seen.nearby[0].spawn_id, 9);
+                assert!(!seen.threatened());
+            }
+            let revision = world.spawn(8).unwrap().revision;
+            evidence
+                .victims
+                .record(1, (8, revision), Some((7, 1)), Duration::ZERO);
+            let seen = evidence
+                .actors(&world, Duration::ZERO, &goal, None, |_| Some(2.))
+                .unwrap();
+            assert!(seen.under_attack);
+            assert_eq!(seen.unlisted_threats, 1);
         }
     }
 

@@ -38,6 +38,53 @@ const ENTRY_TIMEOUT: Duration = Duration::from_secs(120);
 // Leave time for the scheduler to revisit every slot before steering expires.
 const WAKE_MARGIN: Duration = Duration::from_millis(20);
 
+/// Hold-camp coordinates have no zone. Report where each slot actually
+/// entered, without treating any one slot as the intended destination.
+#[derive(Default)]
+pub(crate) struct CampZones(std::collections::BTreeMap<u32, ([u32; 3], String)>);
+
+impl CampZones {
+    fn entered(&mut self, host: &Host) -> Option<String> {
+        use eq_client_agent::GoalDirective;
+        use eq_client_core::zones;
+
+        let slot = host.slot;
+        let world = &host.world;
+        // Only print names from the SDK table, never server-provided text.
+        let number = world.zone_number()?;
+        let zone = zones::number(world.zone())
+            .and_then(|id| zones::short_name(u32::from(id)))
+            .map_or_else(|| format!("unlisted zone {number}"), str::to_owned);
+        let point = if let Some((point, previous)) = self.0.get(&slot) {
+            if *previous == zone {
+                return None;
+            }
+            *point
+        } else {
+            let launch = host
+                .options
+                .goal_source(world.player()?.spawn_id, &[])
+                .ok()?;
+            let GoalDirective::HoldCamp { x, y, z, .. } = launch.base() else {
+                return None;
+            };
+            [*x, *y, *z].map(f32::to_bits)
+        };
+        self.0.insert(slot, (point, zone.clone()));
+        let line = format!("slot {slot} entered {zone} (hold-camp launch)");
+        if let Some((peer, (_, other))) = self
+            .0
+            .iter()
+            .find(|(_, (at, name))| *at == point && *name != zone)
+        {
+            return Some(format!(
+                "{line}, slot {peer} entered {other} with the same camp coordinates"
+            ));
+        }
+        Some(line)
+    }
+}
+
 pub(crate) struct Host {
     pub slot: u32,
     options: LocalAgentOptions,
@@ -164,6 +211,9 @@ impl Host {
         let admission = self.world.session_id().ok_or("missing world admission")?;
         if self.admission == Some(admission) || self.camping.is_some() {
             return Err("unexpected world admission");
+        }
+        if let Some(line) = output.camps.entered(self) {
+            eprintln!("{line}");
         }
         self.admission = Some(admission);
         self.gap = None;
@@ -533,7 +583,8 @@ impl Host {
         }
         if let Some(agent) = &mut self.controller {
             self.queue.sample(&self.world, &self.motion, now);
-            self.motion.advance(&self.world, &self.queue, now, agent);
+            self.motion
+                .advance(&self.world, &self.queue, now, agent, self.slot);
         }
     }
 }

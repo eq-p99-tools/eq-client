@@ -13,13 +13,17 @@ use glam::Vec3;
 use std::time::Instant;
 
 fn wet_zone() -> Arc<ZoneAssets> {
-    let client = InstalledClient::Titanium;
-    let (requests, _rx) = sync_channel(1);
     let zone = eq_client_assets::ZoneAsset {
         collision: vec![[[-120., 0., -120.], [0., 0., 120.], [120., 0., -120.]]],
         regions: ZoneRegions::test_liquid_surface(0., Liquid::Water),
         ..Default::default()
     };
+    zone_assets(zone)
+}
+
+fn zone_assets(zone: eq_client_assets::ZoneAsset) -> Arc<ZoneAssets> {
+    let client = InstalledClient::Titanium;
+    let (requests, _rx) = sync_channel(1);
     Arc::new(ZoneAssets {
         client,
         collision: build_collision(&zone).unwrap(),
@@ -163,4 +167,68 @@ fn six_sessions_share_the_zone_but_only_see_their_own_doors() {
             .is_none()
     );
     assert!(zones[2].obstacles.contains_key(&4));
+}
+
+fn floor() -> eq_client_assets::ZoneAsset {
+    eq_client_assets::ZoneAsset {
+        collision: vec![
+            [[-15., 0., -15.], [-15., 0., 15.], [15., 0., 15.]],
+            [[-15., 0., -15.], [15., 0., 15.], [15., 0., -15.]],
+        ],
+        ..eq_client_assets::ZoneAsset::default()
+    }
+}
+
+#[test]
+fn a_second_zone_load_reuses_the_graphical_navmesh_cache() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("ma-mesh-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let triangles = collision_triangles(&floor());
+    let first = zone_assets(floor());
+    let second = zone_assets(floor());
+    let built = load_mesh(Some(&path), "arena", &triangles, &first);
+    let cached = load_mesh(Some(&path), "arena", &triangles, &second);
+    let visible = cache::load(
+        &path,
+        "arena",
+        &triangles,
+        Some(&first.collision),
+        &first.settings,
+    );
+    std::fs::remove_dir_all(&path).unwrap();
+    assert_eq!(built, Ok("built and cached"));
+    assert_eq!(cached, Ok("cache"));
+    assert!(visible.unwrap().polygon_count() > 0);
+    for scene in [first, second] {
+        let mesh = scene.meshes.get().unwrap().for_height(6.).unwrap();
+        assert!(mesh.locate(Vec3::ZERO).is_some());
+    }
+}
+
+#[test]
+fn navmesh_runs_without_disk_but_never_publishes_an_empty_floor() {
+    let scene = zone_assets(floor());
+    assert_eq!(
+        load_mesh(None, "arena", &collision_triangles(&floor()), &scene),
+        Ok("built, cache unavailable")
+    );
+    assert!(scene.meshes.get().is_some());
+    let empty = zone_assets(floor());
+    assert!(load_mesh(None, "arena", &[], &empty).is_err());
+    assert!(empty.meshes.get().is_none());
+}
+
+#[test]
+fn pending_model_can_finish_without_a_collision_definition() {
+    let zone = wet_zone();
+    let loading = Arc::new(OnceLock::new());
+    eq_client_core::locks::lock(&zone.definitions).insert("TEST", loading.clone());
+    assert!(matches!(zone.resolve("TEST"), Model::Pending));
+    assert!(loading.set(None).is_ok());
+    assert!(matches!(zone.resolve("TEST"), Model::Missing));
+    assert!(matches!(zone.resolve("HUM"), Model::Ready(_)));
 }

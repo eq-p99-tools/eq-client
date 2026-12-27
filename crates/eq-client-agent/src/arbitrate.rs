@@ -445,6 +445,12 @@ impl Turn<'_> {
             .any(|a| a.combat.is_hitting_me);
         let request = if posture == PostureChoice::Sit && (attacking || hit) {
             Err(Why::InCombat)
+        } else if posture == PostureChoice::Sit
+            && matches!(self.source.goal, GoalDirective::Rest { .. })
+            && !self.goal_current()
+        {
+            // Rest can end before an incoming attack has a visible source.
+            Err(Why::StaleRevision)
         } else {
             Ok(CombatRequest::Posture(posture))
         };
@@ -1033,6 +1039,26 @@ mod tests {
             log.sent[1..],
             [Skill(Ability::Kick, Some((91, 12))), Target(consider)]
         );
+    }
+
+    #[test]
+    fn an_interrupted_rest_cannot_submit_a_late_sit() {
+        let (mut arb, mut log, mut live, _) = scene();
+        live.self_state.auto_attack_on = false;
+        live.target = None;
+        live.nearby.clear();
+        let mut resting = live.clone();
+        resting.goal = GoalDirective::Rest { target_hp_pct: 90 };
+        let mut intent = AgentIntent::default();
+        intent.combat.posture = Some(PostureChoice::Sit);
+        let out = arb
+            .dispatch(1, &resting, &live, intent.clone(), &mut log)
+            .unwrap();
+        assert!(refused(&out, Head::Posture, Why::StaleRevision));
+        assert_eq!(log.sent, [] as [CombatRequest; 0]);
+        arb.dispatch(2, &resting, &resting, intent, &mut log)
+            .unwrap();
+        assert_eq!(log.sent, [CombatRequest::Posture(PostureChoice::Sit)]);
     }
 
     #[test]

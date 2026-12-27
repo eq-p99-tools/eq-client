@@ -13,7 +13,7 @@ use eq_client_assets::{
 use eq_client_core::{
     movement::{
         CollisionWorld,
-        navmesh::{NavMesh, Settings, SizedMeshes},
+        navmesh::{Settings, SizedMeshes, cache},
     },
     world::ClientWorld,
 };
@@ -23,7 +23,7 @@ use eq_client_movement::{
 };
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::AtomicBool,
@@ -49,20 +49,40 @@ pub(super) struct ZoneAssets {
     definitions: Mutex<Models>,
 }
 
-impl ZoneAssets {
-    pub(super) fn definition(&self, key: &'static str) -> Option<DefinitionRadius> {
-        let mut models = eq_client_core::locks::lock(&self.definitions);
-        if let Some(value) = models.get(key) {
-            return *value.get()?;
-        }
-        let value = Arc::new(OnceLock::new());
-        if self.requests.try_send((key, value.clone())).is_ok() {
-            models.insert(key, value);
-        }
-        None
-    }
+pub(super) enum Model {
+    Pending,
+    Missing,
+    Ready(DefinitionRadius),
 }
 
+impl ZoneAssets {
+    pub(super) fn definition(&self, key: &'static str) -> Option<DefinitionRadius> {
+        match self.resolve(key) {
+            Model::Ready(radius) => Some(radius),
+            Model::Pending | Model::Missing => None,
+        }
+    }
+
+    pub(super) fn resolve(&self, key: &'static str) -> Model {
+        let mut models = eq_client_core::locks::lock(&self.definitions);
+        if let Some(value) = models.get(key) {
+            return match value.get() {
+                None => Model::Pending,
+                Some(None) => Model::Missing,
+                Some(Some(radius)) => Model::Ready(*radius),
+            };
+        }
+        let value = Arc::new(OnceLock::new());
+        match self.requests.try_send((key, value.clone())) {
+            Ok(()) => {
+                models.insert(key, value);
+            }
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {}
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return Model::Missing,
+        }
+        Model::Pending
+    }
+}
 type Scene = Arc<OnceLock<Option<Arc<ZoneAssets>>>>;
 
 /// Shared by all sessions using this installation. Only the loading worker
@@ -98,6 +118,7 @@ impl ZoneCache {
                 .name("agent-zone".into())
                 .spawn(move || {
                     let Some((assets, rx)) = load(&path, &key.0, key.1) else {
+                        eprintln!("navmesh failed (zone assets unavailable)");
                         let _ = result.set(None);
                         return;
                     };
@@ -112,6 +133,7 @@ impl ZoneCache {
                     }
                 });
             if started.is_err() {
+                eprintln!("navmesh failed (could not start zone worker)");
                 let _ = done.set(None);
             }
             done
@@ -121,7 +143,7 @@ impl ZoneCache {
 }
 
 fn load(
-    path: &std::path::Path,
+    path: &Path,
     zone: &str,
     classic_reduced: bool,
 ) -> Option<(Arc<ZoneAssets>, Receiver<ModelRequest>)> {
@@ -157,18 +179,71 @@ fn load(
     // Navigation may outlive a character's stay. Mesh construction never
     // holds a simulation lock or delays the first model request.
     let building = assets.clone();
-    let _ = thread::Builder::new()
+    let name = eq_client_assets::ZoneLayout::default().map_name(zone);
+    let started = thread::Builder::new()
         .name("agent-nav".into())
         .spawn(move || {
-            if let Some((mesh, _)) = NavMesh::build_in(
-                &triangles,
-                Some(&building.collision),
-                &building.settings,
-                2,
-                &AtomicBool::new(false),
-            ) {
-                let _ = building.meshes.set(mesh.split(building.settings.sizes));
+            let directory = default_settings_directory();
+            let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                load_mesh(directory.as_deref(), &name, &triangles, &building)
+            }))
+            .unwrap_or(Err("worker panicked"));
+            match loaded {
+                Ok(source) => eprintln!("navmesh ready for {name} ({source})"),
+                Err(reason) => eprintln!("navmesh failed for {name} ({reason})"),
             }
         });
+    if started.is_err() {
+        eprintln!("navmesh failed for {zone} (could not start worker)");
+    }
     Some((assets, rx))
+}
+
+// Match the graphical client's default_settings_directory in apps/eq-client.
+// The installation supplies geometry, never the cache directory.
+fn default_settings_directory() -> Option<PathBuf> {
+    let variable = |name| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        variable("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        variable("HOME").map(|home| home.join("Library").join("Application Support"))
+    } else {
+        variable("XDG_CONFIG_HOME").or_else(|| variable("HOME").map(|home| home.join(".config")))
+    };
+    base.map(|base| base.join("eq-client"))
+}
+
+fn load_mesh(
+    directory: Option<&Path>,
+    name: &str,
+    triangles: &[[[f32; 3]; 3]],
+    assets: &ZoneAssets,
+) -> Result<&'static str, &'static str> {
+    let loaded = cache::load_or_build(
+        directory,
+        name,
+        triangles,
+        Some(&assets.collision),
+        &assets.settings,
+        2,
+        &AtomicBool::new(false),
+    )
+    .ok_or("build failed or was cancelled")?;
+    if loaded.mesh.polygon_count() == 0 {
+        return Err("no walkable polygons");
+    }
+    let source = match loaded.source {
+        cache::Source::Cache => "cache",
+        cache::Source::Built(_) if loaded.cached.is_ok() => "built and cached",
+        cache::Source::Built(_) => "built, cache unavailable",
+    };
+    assets
+        .meshes
+        .set(loaded.mesh.split(assets.settings.sizes))
+        .map_err(|_| "mesh already loaded")?;
+    Ok(source)
 }

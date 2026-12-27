@@ -6,11 +6,10 @@ use crate::{AgentEvent, ChatChannel, FeedbackKind, LatestVictims};
 use eq_client_core::{
     SpawnKind, WorldEvent, WorldUpdate,
     chat::{ChannelName, ChatLine, Source},
-    combat::{Damage, DamageOutcome},
+    combat::{Damage, DamageOutcome, SPELL_DAMAGE_KIND},
     tongues::{self, Hearing},
     world::{Changes, ClientWorld, Notice, Party, Reset},
 };
-use eq_network_game::abilities::Ability;
 use std::time::Duration;
 
 const LIMIT: usize = 256;
@@ -186,12 +185,11 @@ fn combat(
         DamageOutcome::Tapped(_) | DamageOutcome::Landed | DamageOutcome::Other(_) => return None,
         _ => 0,
     };
-    // The damage type is not a skill ID. Only known weapon, hand-to-hand
-    // and special melee types can establish aggro. Ranged attacks, spells
-    // and damage shields may deal damage without a swing at their target.
-    let is_melee = hit.spell_id.is_none()
-        && (matches!(hit.kind, 0..=3 | 28 | 36 | 77)
-            || Ability::from_skill(u32::from(hit.kind)).is_some_and(Ability::strikes));
+    // EQEmu applies SkillDamageTypes (common/eq_constants.h) before sending
+    // OP_Damage. The SDK preserves that byte. Punches arrive as 4, all
+    // kicks as 30 and both piercing skills as 36.
+    let is_melee =
+        hit.spell_id.is_none() && matches!(hit.kind, 0 | 1 | 4 | 8 | 10 | 21 | 23 | 30 | 36 | 74);
     let attacker_id = visible(world, hit.source_id);
     let defender_id = visible(world, hit.target_id);
     if attacker_id.is_none() && defender_id.is_none() {
@@ -211,6 +209,13 @@ fn combat(
             }
         });
         victims.record(admission, (id, revision), victim, elapsed);
+    } else if world.is_player(hit.target_id)
+        && !world.is_player(hit.source_id)
+        && (is_melee || (damage > 0 && hit.source_id != 0 && hit.kind <= SPELL_DAMAGE_KIND))
+    {
+        // A hidden swing or incoming ranged/spell damage can interrupt rest.
+        // Environmental records and damage shields are not incoming attacks.
+        victims.interrupt_rest(admission, elapsed);
     }
     Some(AgentEvent::CombatHit {
         attacker_id,
@@ -288,7 +293,7 @@ mod tests {
         targets::{TargetAnswer, TargetState},
         world::NoSpells,
     };
-    use eq_network_game::abilities::AbilityAnswer;
+    use eq_network_game::abilities::{Ability, AbilityAnswer};
     use std::time::Instant;
 
     struct Feed {
@@ -311,14 +316,13 @@ mod tests {
         }
 
         fn receive(&mut self, update: &WorldUpdate, at: u64) {
+            self.receive_at(update, Duration::from_secs(at));
+        }
+
+        fn receive_at(&mut self, update: &WorldUpdate, at: Duration) {
             let changes = self.world.apply(update, Instant::now(), &NoSpells);
-            self.ring.record(
-                &self.world,
-                update,
-                &changes,
-                Duration::from_secs(at),
-                &mut self.victims,
-            );
+            self.ring
+                .record(&self.world, update, &changes, at, &mut self.victims);
         }
 
         fn game(&mut self, event: WorldEvent) {
@@ -344,6 +348,90 @@ mod tests {
             outcome,
             push: None,
         })
+    }
+
+    #[test]
+    fn punches_alone_refresh_defense_outside_camp() {
+        // The player is inside camp, the NPC at x = -4 is two units outside.
+        let goal = crate::GoalDirective::HoldCamp {
+            x: 38.,
+            y: 0.,
+            z: 0.,
+            radius: 40.,
+            role: crate::CombatRole::Solo,
+            filter: crate::CampFilter::default(),
+        };
+        for (first, second, check, amount) in [
+            (41_600, 45_600, 46_700, 23_i32),
+            (72_700, 76_800, 77_800, 7),
+            (72_700, 77_600, 80_600, 0),
+        ] {
+            let mut feed = Feed::new();
+            for (when, damage) in [(first, 7), (second, amount)] {
+                // Synthetic Titanium OP_Damage body, target 7, source 8.
+                let mut body = [0_u8; 23];
+                body[..5].copy_from_slice(&[7, 0, 8, 0, 4]);
+                body[7..11].copy_from_slice(&damage.to_le_bytes());
+                let hit = eq_network_game::combat::damage(&body).unwrap();
+                assert_eq!((hit.kind, hit.spell_id), (4, None));
+                let update = WorldUpdate::Game(WorldEvent::Damage(hit));
+                feed.receive_at(&update, Duration::from_millis(when));
+                assert!(matches!(
+                    feed.ring.drain().unwrap().as_slice(),
+                    [AgentEvent::CombatHit { is_melee: true, damage: n, .. }] if *n == damage
+                ));
+            }
+            let mut evidence = crate::actors::ActorEvidence::new(1);
+            evidence.victims = feed.victims;
+            let seen = evidence
+                .actors(
+                    &feed.world,
+                    Duration::from_millis(check),
+                    &goal,
+                    None,
+                    |_| Some(2.),
+                )
+                .unwrap();
+            let npc = seen.nearby.iter().find(|a| a.spawn_id == 8).unwrap();
+            assert!(npc.combat.is_hitting_me && npc.combat.goal_authorized);
+            assert_eq!(
+                evidence
+                    .victims
+                    .victim(1, Duration::from_millis(second + 5_000), 8, npc.revision),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn raw_skill_numbers_cannot_establish_a_melee_victim() {
+        let mut feed = Feed::new();
+        for kind in [2, 3, 26, 28, 38, 52, 77] {
+            feed.game(strike(7, kind, DamageOutcome::Hit(1)));
+            assert_eq!(feed.victim(0), None, "damage type {kind}");
+        }
+    }
+
+    #[test]
+    fn only_direct_incoming_attacks_interrupt_rest_without_a_melee_binding() {
+        let mut feed = Feed::new();
+        feed.game(strike(9, 7, DamageOutcome::Hit(9)));
+        feed.game(strike(7, 7, DamageOutcome::Miss));
+        feed.game(strike(7, 244, DamageOutcome::Hit(9)));
+        for (source_id, kind) in [(0, 252), (7, SPELL_DAMAGE_KIND)] {
+            feed.game(WorldEvent::Damage(Damage {
+                source_id,
+                target_id: 7,
+                kind,
+                spell_id: None,
+                outcome: DamageOutcome::Hit(2),
+                push: None,
+            }));
+        }
+        assert!(!feed.victims.rest_interrupted(Duration::ZERO));
+        feed.game(strike(7, SPELL_DAMAGE_KIND, DamageOutcome::Hit(1)));
+        assert!(feed.victims.rest_interrupted(Duration::ZERO));
+        assert_eq!(feed.victim(0), None);
     }
 
     #[test]
@@ -407,7 +495,7 @@ mod tests {
                 },
             },
         }));
-        feed.game(strike(9, 28, DamageOutcome::Miss));
+        feed.game(strike(9, 4, DamageOutcome::Miss));
         feed.game(WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
             event: AbilityAnswer::Used {
@@ -563,6 +651,7 @@ mod tests {
         feed.game(strike(7, 0, DamageOutcome::Miss));
         assert_eq!(feed.ring.drain(), Err(1));
         assert_eq!(feed.victim(0), Some((7, 1)));
+        assert!(!feed.victims.rest_interrupted(Duration::ZERO));
         assert_eq!(feed.ring.drain().unwrap(), [] as [AgentEvent; 0]);
     }
 }
