@@ -550,3 +550,106 @@ def test_encode_labels_handles_unknown_select_and_non_phase1_ability() -> None:
     labels = encode_frame_to_labels(frame, feat.ordered_entities, feat.ordered_group)
     assert labels.target_ptr == -1
     assert labels.ability == -1
+    # Even when Select points outside the 24 entities (target_ptr == -1), target_changed is True!
+    assert labels.target_changed is True
+
+    # Re-selecting the already-current target does NOT count as a target change
+    assert obs.target is not None
+    same_frame = dataclasses.replace(
+        frame,
+        intent=AgentIntent(
+            locomotion=LocomotionIntent(kind="Idle"),
+            combat=CombatIntent(
+                target=TargetAction(
+                    kind="Select", spawn_id=obs.target.spawn_id, revision=obs.target.revision
+                )
+            ),
+        ),
+    )
+    same_labels = encode_frame_to_labels(same_frame, feat.ordered_entities, feat.ordered_group)
+    assert same_labels.target_changed is False
+
+    # Off-list Assist also marks target_changed = True
+    assist_frame = dataclasses.replace(
+        frame,
+        intent=AgentIntent(
+            locomotion=LocomotionIntent(kind="Idle"),
+            combat=CombatIntent(
+                target=TargetAction(kind="Assist", member_spawn_id=9999, member_revision=1)
+            ),
+        ),
+    )
+    assist_labels = encode_frame_to_labels(assist_frame, feat.ordered_entities, feat.ordered_group)
+    assert assist_labels.target_ptr == -1
+    assert assist_labels.target_changed is True
+
+
+def test_dmg_dealt_and_dmg_taken_scale_without_saturating_above_147() -> None:
+    """`dmg_dealt` and `dmg_taken` use `log1p(x) / 2.0`, staying distinct above 147 damage."""
+    obs_200 = dataclasses.replace(
+        make_solo_obs(tick_ms=1000),
+        events=(
+            AgentEvent(
+                kind="CombatHit", attacker_id=100, defender_id=201, damage=200, is_melee=True
+            ),
+            AgentEvent(
+                kind="CombatHit", attacker_id=201, defender_id=100, damage=200, is_melee=True
+            ),
+        ),
+    )
+    obs_5000 = dataclasses.replace(
+        make_solo_obs(tick_ms=1000),
+        events=(
+            AgentEvent(
+                kind="CombatHit", attacker_id=100, defender_id=201, damage=5000, is_melee=True
+            ),
+            AgentEvent(
+                kind="CombatHit", attacker_id=201, defender_id=100, damage=5000, is_melee=True
+            ),
+        ),
+    )
+    v200 = EventRingAccumulator().update(obs_200, reset=True)
+    v5000 = EventRingAccumulator().update(obs_5000, reset=True)
+    assert v200[0] == pytest.approx(math.log1p(200.0) / 2.0, rel=1e-5)
+    assert v5000[0] == pytest.approx(math.log1p(5000.0) / 2.0, rel=1e-5)
+    assert v200[0] < v5000[0] < 5.0
+    assert v200[1] < v5000[1] < 5.0
+
+
+def test_featurizer_config_scales_actually_control_normalization() -> None:
+    """Changing `FeaturizerConfig` scales directly updates normalized feature values."""
+    obs = make_solo_obs()
+    f_default = featurize_observation(obs, config=FeaturizerConfig())
+    f_halved = featurize_observation(
+        obs, config=FeaturizerConfig(vel_scale=25.0, dist_scale=50.0, ray_scale=25.0)
+    )
+    # Self velocity (indices 7..9) doubles when vel_scale halves (50 -> 25)
+    np.testing.assert_allclose(f_halved.self_vec[7:10], f_default.self_vec[7:10] * 2.0, rtol=1e-5)
+    # Entity distance/dist_scale (entity col 13) doubles when dist_scale halves
+    assert f_halved.entities[0, 13] == pytest.approx(f_default.entities[0, 13] * 2.0, rel=1e-5)
+
+
+def test_taunt_and_strikes_require_melee_range_while_mend_and_bind_wound_do_not() -> None:
+    """Strikes and Taunt are masked outside melee range; Mend and BindWound remain unmasked."""
+    obs = make_solo_obs()
+    assert obs.target is not None
+    far_target = dataclasses.replace(obs.target, in_melee_range=False)
+    far_obs = dataclasses.replace(
+        obs,
+        target=far_target,
+        nearby=(far_target,),
+        self_state=dataclasses.replace(
+            obs.self_state, abilities=make_abilities(ready=("Kick", "Taunt", "Mend", "BindWound"))
+        ),
+    )
+    masks_far = featurize_observation(far_obs).masks
+    assert bool(masks_far.ability[1 + ABILITY_SLOTS.index("Kick")]) is False
+    assert bool(masks_far.ability[1 + ABILITY_SLOTS.index("Taunt")]) is False
+    assert bool(masks_far.ability[1 + ABILITY_SLOTS.index("Mend")]) is True
+    assert bool(masks_far.ability[1 + ABILITY_SLOTS.index("BindWound")]) is True
+
+    near_target = dataclasses.replace(obs.target, in_melee_range=True)
+    near_obs = dataclasses.replace(far_obs, target=near_target, nearby=(near_target,))
+    masks_near = featurize_observation(near_obs).masks
+    assert bool(masks_near.ability[1 + ABILITY_SLOTS.index("Kick")]) is True
+    assert bool(masks_near.ability[1 + ABILITY_SLOTS.index("Taunt")]) is True
