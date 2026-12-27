@@ -1,0 +1,364 @@
+//! Bounded, uncompressed trajectory output. Open and join on a management
+//! thread. The simulation only hands off owned frames with a nonblocking send.
+
+use crate::{FrameError, TrajectoryFileHeader, TrajectoryFrame};
+use std::{
+    fs::{File, OpenOptions},
+    io::{self, Write},
+    path::Path,
+    sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
+    thread::{self, JoinHandle},
+};
+
+const QUEUE_FRAMES: usize = 32;
+
+/// A recording cannot continue after losing a decision interval.
+#[derive(Debug, thiserror::Error)]
+pub enum RecordingError {
+    /// This writer produces an uncompressed stream.
+    #[error("compressed recording is unsupported")]
+    Compression,
+    /// A whole prefix or record would exceed the file budget.
+    #[error("trajectory byte limit reached")]
+    Limit,
+    /// The worker could not accept the next decision without waiting.
+    #[error("trajectory queue full")]
+    Full,
+    /// The writer has already stopped accepting frames.
+    #[error("trajectory writer closed")]
+    Closed,
+    /// The recording thread terminated unexpectedly.
+    #[error("trajectory worker failed")]
+    Worker,
+    /// Invalid or oversized header or observation.
+    #[error(transparent)]
+    Frame(#[from] FrameError),
+    /// File creation, worker startup, writing or synchronization failed.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+/// Final accounting after the worker exits.
+#[derive(Debug, Default)]
+#[must_use]
+pub struct RecordingReport {
+    /// Complete frames written before shutdown.
+    pub frames: u64,
+    /// Bytes in the header and complete frames.
+    pub bytes: u64,
+    /// Submitted frames without a confirmed complete write, including rejects.
+    pub lost: u64,
+    /// Why capture ended early, if known.
+    pub error: Option<RecordingError>,
+}
+
+/// One writer for a new recording. Call [`Self::finish`] off the simulation
+/// thread to wait for the last writes and observe errors.
+#[must_use]
+pub struct TrajectoryWriter {
+    queue: Option<SyncSender<TrajectoryFrame>>,
+    worker: JoinHandle<RecordingReport>,
+    submitted: u64,
+    full: bool,
+}
+
+impl TrajectoryWriter {
+    /// Create a fresh file and write its prefix before accepting any frames.
+    /// The caller's byte limit includes the magic, header and length fields.
+    ///
+    /// # Errors
+    /// Refuses compression, invalid headers, an insufficient budget and existing
+    /// files. Reports file and thread creation failures to the caller.
+    pub fn create(
+        path: impl AsRef<Path>,
+        header: TrajectoryFileHeader,
+        max_bytes: u64,
+    ) -> Result<Self, RecordingError> {
+        if header.zstd_compressed {
+            return Err(RecordingError::Compression);
+        }
+        let prefix = header.encode_prefix()?;
+        let bytes = prefix.len() as u64;
+        if bytes > max_bytes {
+            return Err(RecordingError::Limit);
+        }
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        file.write_all(&prefix)?;
+        Self::spawn(move |queue| write_records(file, &header, queue, bytes, max_bytes))
+    }
+
+    fn spawn(
+        run: impl FnOnce(Receiver<TrajectoryFrame>) -> RecordingReport + Send + 'static,
+    ) -> Result<Self, RecordingError> {
+        let (tx, rx) = sync_channel(QUEUE_FRAMES);
+        let worker = thread::Builder::new()
+            .name("trajectory".into())
+            .spawn(move || run(rx))?;
+        Ok(Self {
+            queue: Some(tx),
+            worker,
+            submitted: 0,
+            full: false,
+        })
+    }
+
+    /// Queue a completed interval without encoding, writing or waiting.
+    ///
+    /// # Errors
+    /// A full queue ends capture after its accepted prefix. Later submissions
+    /// return [`RecordingError::Closed`]. Never retry an interval across a gap.
+    pub fn submit(&mut self, frame: TrajectoryFrame) -> Result<(), RecordingError> {
+        self.submitted += 1;
+        let queue = self.queue.as_ref().ok_or(RecordingError::Closed)?;
+        match queue.try_send(frame) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => {
+                self.full = true;
+                self.stop();
+                Err(RecordingError::Full)
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.stop();
+                Err(RecordingError::Closed)
+            }
+        }
+    }
+
+    /// Stop accepting frames without waiting for the queue to drain.
+    pub fn stop(&mut self) {
+        self.queue = None;
+    }
+
+    /// Drain accepted frames, synchronize the file and join the worker.
+    /// A worker error takes precedence over a simultaneous full queue.
+    pub fn finish(mut self) -> RecordingReport {
+        self.stop();
+        let mut report = self.worker.join().unwrap_or_else(|_| RecordingReport {
+            error: Some(RecordingError::Worker),
+            ..RecordingReport::default()
+        });
+        report.lost = self.submitted - report.frames;
+        if self.full && report.error.is_none() {
+            report.error = Some(RecordingError::Full);
+        }
+        report
+    }
+}
+
+fn write_records(
+    mut file: File,
+    header: &TrajectoryFileHeader,
+    queue: Receiver<TrajectoryFrame>,
+    bytes: u64,
+    max_bytes: u64,
+) -> RecordingReport {
+    let mut report = RecordingReport {
+        bytes,
+        ..RecordingReport::default()
+    };
+    let write = || -> Result<(), RecordingError> {
+        for frame in queue {
+            let encoded = header.encode_record(frame)?;
+            let size = encoded.len() as u64;
+            if size > max_bytes - report.bytes {
+                return Err(RecordingError::Limit);
+            }
+            if let Err(error) = file.write_all(&encoded) {
+                // Discard a partial final record when the filesystem permits it.
+                file.set_len(report.bytes)?;
+                return Err(error.into());
+            }
+            report.frames += 1;
+            report.bytes += size;
+        }
+        Ok(())
+    };
+    report.error = write().err();
+    if let Err(error) = file.sync_all() {
+        report.error = Some(error.into());
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ChatChannel, HostKind, SocialAction, decode_frame};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        },
+    };
+
+    struct Output(PathBuf);
+    impl Output {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "eq-agent-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            }
+            #[cfg(not(unix))]
+            fs::create_dir(&dir).unwrap();
+            Self(dir.join("capture.eqtraj"))
+        }
+    }
+    impl Drop for Output {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+            let _ = fs::remove_dir(self.0.parent().unwrap());
+        }
+    }
+
+    fn frame() -> TrajectoryFrame {
+        let mut fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/v1/trajectory_human_takeover.json"
+        ))
+        .unwrap();
+        serde_json::from_value(fixture["frames"][0].take()).unwrap()
+    }
+
+    #[test]
+    fn recording_drains_in_order_and_preserves_the_headers_privacy() {
+        for debug in [false, true] {
+            let path = Output::new();
+            let mut header = TrajectoryFileHeader::new(HostKind::Graphical, 42);
+            header.debug_text_included = debug;
+            let mut writer = TrajectoryWriter::create(&path.0, header.clone(), 100_000).unwrap();
+            let mut sample = frame();
+            sample.intent.social.push(SocialAction::Chat {
+                channel: ChatChannel::Tell,
+                target: Some("Fixture".into()),
+                text: "synthetic line".into(),
+            });
+            writer.submit(sample.clone()).unwrap();
+            sample.tick_id += 1;
+            writer.submit(sample.clone()).unwrap();
+            writer.stop();
+            assert!(matches!(writer.submit(sample), Err(RecordingError::Closed)));
+            let report = writer.finish();
+            assert!(report.error.is_none());
+            assert_eq!((report.frames, report.lost), (2, 1));
+            let bytes = fs::read(&path.0).unwrap();
+            assert_eq!(report.bytes, bytes.len() as u64);
+            let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
+            assert_eq!(recorded, header);
+            let (first, rest) = decode_frame::<TrajectoryFrame>(rest).unwrap();
+            let (second, rest) = decode_frame::<TrajectoryFrame>(rest).unwrap();
+            assert_eq!(rest, b"");
+            assert_eq!(first.tick_id + 1, second.tick_id);
+            assert_eq!(first.intent.social.len(), usize::from(debug));
+            assert_eq!(second.intent.social, first.intent.social);
+            assert_eq!(bytes.windows(14).any(|w| w == b"synthetic line"), debug);
+        }
+    }
+
+    #[test]
+    fn the_cap_includes_the_prefix_and_never_splits_a_record() {
+        let path = Output::new();
+        let mut header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let prefix = header.encode_prefix().unwrap();
+        let mut expected = prefix.clone();
+        expected.extend(header.encode_record(frame()).unwrap());
+        let cap = expected.len() as u64;
+        assert!(matches!(
+            TrajectoryWriter::create(&path.0, header.clone(), prefix.len() as u64 - 1),
+            Err(RecordingError::Limit)
+        ));
+        header.zstd_compressed = true;
+        assert!(matches!(
+            TrajectoryWriter::create(&path.0, header.clone(), cap),
+            Err(RecordingError::Compression)
+        ));
+        assert!(!path.0.exists());
+        header.zstd_compressed = false;
+        let mut writer = TrajectoryWriter::create(&path.0, header.clone(), cap).unwrap();
+        writer.submit(frame()).unwrap();
+        writer.submit(frame()).unwrap();
+        let report = writer.finish();
+        assert!(matches!(report.error, Some(RecordingError::Limit)));
+        assert_eq!((report.frames, report.lost, report.bytes), (1, 1, cap));
+        assert!(
+            matches!(TrajectoryWriter::create(&path.0,header,cap),Err(RecordingError::Io(e)) if e.kind()==io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(fs::read(&path.0).unwrap(), expected);
+    }
+
+    #[test]
+    fn an_invalid_frame_is_reported_at_join_and_leaves_only_the_header() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
+        let mut writer = TrajectoryWriter::create(&path.0, header.clone(), 100_000).unwrap();
+        let mut bad = frame();
+        bad.obs.schema_version += 1;
+        writer.submit(bad).unwrap();
+        let report = writer.finish();
+        assert!(matches!(
+            report.error,
+            Some(RecordingError::Frame(FrameError::Version))
+        ));
+        assert_eq!((report.frames, report.lost), (0, 1));
+        assert_eq!(fs::read(&path.0).unwrap(), header.encode_prefix().unwrap());
+    }
+
+    #[test]
+    fn a_file_error_is_reported_and_no_unwritten_records_are_counted() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
+        let prefix = header.encode_prefix().unwrap();
+        fs::write(&path.0, &prefix).unwrap();
+        let read_only = File::open(&path.0).unwrap();
+        let bytes = prefix.len() as u64;
+        let mut writer = TrajectoryWriter::spawn(move |queue| {
+            write_records(read_only, &header, queue, bytes, 100_000)
+        })
+        .unwrap();
+        writer.submit(frame()).unwrap();
+        let report = writer.finish();
+        assert!(matches!(report.error, Some(RecordingError::Io(_))));
+        assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
+        assert_eq!(fs::read(&path.0).unwrap(), prefix);
+    }
+
+    #[test]
+    fn a_full_queue_stops_capture_without_waiting_for_the_worker() {
+        let (release, wait) = mpsc::channel();
+        let mut writer = TrajectoryWriter::spawn(move |queue| {
+            wait.recv().unwrap();
+            RecordingReport {
+                frames: queue.into_iter().count() as u64,
+                ..RecordingReport::default()
+            }
+        })
+        .unwrap();
+        let sample = frame();
+        for _ in 0..QUEUE_FRAMES {
+            writer.submit(sample.clone()).unwrap();
+        }
+        assert!(matches!(
+            writer.submit(sample.clone()),
+            Err(RecordingError::Full)
+        ));
+        assert!(matches!(writer.submit(sample), Err(RecordingError::Closed)));
+        release.send(()).unwrap();
+        let report = writer.finish();
+        assert!(matches!(report.error, Some(RecordingError::Full)));
+        assert_eq!((report.frames, report.lost), (QUEUE_FRAMES as u64, 2));
+    }
+}

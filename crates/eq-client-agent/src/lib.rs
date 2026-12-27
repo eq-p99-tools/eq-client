@@ -4,6 +4,7 @@
 //! session, epoch and tick before dispatch.
 
 mod action;
+mod capture;
 mod decision;
 mod frame;
 mod goal;
@@ -11,8 +12,10 @@ mod ipc;
 mod link;
 mod obs;
 mod record;
+mod store;
 
 pub use action::*;
+pub use capture::CaptureInterval;
 pub use decision::*;
 pub use eq_network_game::{abilities::Ability, combat::ConColor};
 pub use frame::{Frame, FrameError, MAX_FRAME_BYTES, decode_frame, encode_frame};
@@ -21,6 +24,7 @@ pub use ipc::*;
 pub use link::*;
 pub use obs::*;
 pub use record::{EQTRAJ_MAGIC, HostKind, TrajectoryFileHeader, rightward_heading_delta};
+pub use store::*;
 
 use serde::{Deserialize, Serialize};
 

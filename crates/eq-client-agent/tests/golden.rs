@@ -8,6 +8,13 @@ use eq_client_agent::{
 use std::{fmt::Debug, fs, path::Path};
 
 #[test]
+fn wrapped_half_turns_choose_the_same_direction() {
+    for delta in [256., -256., 768., -768.] {
+        assert!((eq_client_agent::rightward_heading_delta(delta) - 256.).abs() < f32::EPSILON);
+    }
+}
+
+#[test]
 fn recorded_turns_replay_in_the_same_direction_across_north() {
     // At 240 heading units/s, one 100 ms decision covers up to 24 units.
     for (start, end, expected) in [

@@ -17,7 +17,7 @@ pub const EQTRAJ_MAGIC: [u8; 8] = *b"EQTRJ001";
 #[must_use]
 pub fn rightward_heading_delta(heading_change: f32) -> f32 {
     let delta = heading_change % 512.0;
-    if delta > 256.0 {
+    if delta >= 256.0 {
         512.0 - delta
     } else if delta < -256.0 {
         -512.0 - delta
