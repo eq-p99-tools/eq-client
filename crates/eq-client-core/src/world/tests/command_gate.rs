@@ -136,3 +136,102 @@ fn a_drop_that_waits_holds_only_what_uses_the_cursor() {
     );
     assert_eq!(check(&world, &cast(), dropping), Ok(()));
 }
+
+#[test]
+fn only_an_offer_uses_the_cursor_when_reviewing_an_exchange() {
+    use crate::exchange::{ObservedOffer, Partner};
+
+    let stamp = Stamp::now(1);
+    let trade = |command| ClientCommand::Trade(stamp.on(command));
+    let offer = trade(TradeCommand::OfferObserved(ObservedOffer {
+        with_id: 5,
+        partner: Partner::Npc,
+        name: "Trader".into(),
+        worker_revision: 1,
+        cursor: None,
+        coins: Coins {
+            copper: 1,
+            ..Coins::default()
+        },
+    }));
+    let world = offering(vec![capability(&offer)]);
+    let dropping = Ready {
+        cursor_drop_pending: true,
+        ..READY
+    };
+    assert_eq!(check(&world, &offer, READY), Ok(()));
+    assert_eq!(
+        check(&world, &offer, dropping),
+        Err(Refusal::CursorDropPending)
+    );
+    for command in [
+        TradeCommand::Review { with_id: 5 },
+        TradeCommand::AcceptReviewed {
+            with_id: 5,
+            review_id: 9,
+        },
+        TradeCommand::Accept,
+    ] {
+        assert_eq!(check(&world, &trade(command), dropping), Ok(()));
+    }
+}
+
+#[test]
+fn observed_meals_and_sales_use_inventory_slots_but_purchases_use_list_slots() {
+    use crate::{
+        food::FoodCommand,
+        inventory::InventorySlot,
+        merchant::{MerchantCommand, ObservedTrade, Selection},
+    };
+
+    let stamp = Stamp::now(1);
+    let order = |selection| {
+        ClientCommand::Merchant(stamp.on(MerchantCommand::Observed(ObservedTrade {
+            merchant_id: 8,
+            own_id: 9,
+            worker_revision: 1,
+            purse_copper: 50,
+            rate_bits: 1.0_f32.to_bits(),
+            item_id: 2,
+            quantity: 1,
+            selection,
+        })))
+    };
+    let meal = |slot| {
+        ClientCommand::Food(stamp.on(FoodCommand::ConsumeObserved {
+            slot,
+            item_id: 2,
+            worker_revision: 1,
+        }))
+    };
+    let buy = order(Selection::Buy {
+        slot: 30,
+        unit_copper: 10,
+    });
+    let pack = InventorySlot(22);
+    let world = offering(vec![capability(&buy), capability(&meal(pack))]);
+    let dropping = Ready {
+        cursor_drop_pending: true,
+        ..READY
+    };
+    assert_eq!(check(&world, &buy, dropping), Ok(()));
+    for slot in [
+        pack,
+        InventorySlot::CURSOR,
+        InventorySlot::CURSOR.child(0).unwrap(),
+    ] {
+        let sell = order(Selection::Sell {
+            slot,
+            base_copper: 10,
+        });
+        let expected = if slot == pack {
+            Ok(())
+        } else {
+            Err(Refusal::CursorDropPending)
+        };
+        for command in [meal(slot), sell] {
+            assert_eq!(check(&world, &command, READY), Ok(()));
+            assert_eq!(check(&world, &command, dropping), expected);
+        }
+    }
+}

@@ -488,18 +488,22 @@ impl ClientWorld {
         });
     }
 
-    /// The request to trade was not sent, or nobody answered it.
+    /// A review concerns the terms in an existing window. Only a refused
+    /// request to trade ends the exchange.
     pub(super) fn trade_answer(&mut self, answer: &Admitted<TradeAnswer>, news: &mut Changes) {
         let Some(event) = self.admitted(answer, news) else {
             return;
         };
-        match event {
+        let reason = match event {
+            TradeAnswer::Reviewed(_) => return,
+            TradeAnswer::ReviewRefused { reason } => reason,
             TradeAnswer::Refused { reason } => {
                 self.zone.trade.exchange = None;
                 news.trade = true;
-                news.notices.push(Notice::GiveRefused(reason.clone()));
+                reason
             }
-        }
+        };
+        news.notices.push(Notice::GiveRefused(reason.clone()));
     }
 
     /// An ability the session used, and one it refused: in its words, and
