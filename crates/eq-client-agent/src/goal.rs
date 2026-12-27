@@ -159,7 +159,7 @@ fn disposition(reply: Option<Consideration>, defending: bool) -> Hostility {
     match reply.map(|c| c.faction) {
         Some(1..=4) => Hostility::Friendly,
         Some(5 | 8) => Hostility::Neutral,
-        Some(6 | 7 | 9) => Hostility::Hostile,
+        Some(6 | 7) => Hostility::Hostile,
         _ if defending => Hostility::Hostile,
         _ => Hostility::Unknown,
     }
@@ -470,9 +470,21 @@ mod tests {
     fn protected_actors_and_old_considerations_cannot_authorize_combat() {
         let goal = camp(CampFilter::default());
         let mut actor = rat();
-        for code in [6, 7, 9] {
+        for code in [6, 7] {
             assert!(goal.assess(&mut actor, reply(code)));
         }
+        // Wire code 9 is apprehensive. Neither camp setting asks to pull it.
+        for allow_neutral in [false, true] {
+            let filter = CampFilter {
+                allow_neutral,
+                ..CampFilter::default()
+            };
+            assert!(!camp(filter).assess(&mut actor, reply(9)));
+            assert!(!actor.attackable);
+        }
+        actor.combat.is_hitting_me = true;
+        assert!(goal.assess(&mut actor, reply(9)));
+        actor.combat.is_hitting_me = false;
         actor.revision = 5;
         assert!(!goal.assess(&mut actor, reply(6)));
         assert!(!actor.con_known && !actor.attackable);
