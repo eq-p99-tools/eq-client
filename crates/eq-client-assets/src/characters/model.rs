@@ -1414,6 +1414,9 @@ fn gather_clips(
         let interval = u16::try_from(track.sleep.unwrap_or(100))
             .unwrap_or(100)
             .max(1);
+        if frames.len() > (eqg_rig::MAX_CLIP_MS / u32::from(interval)) as usize {
+            continue;
+        }
         borrowed += usize::from(inherited);
         let track = AnimationTrack {
             frames: frames.iter().map(LocalTransform::decode).collect(),

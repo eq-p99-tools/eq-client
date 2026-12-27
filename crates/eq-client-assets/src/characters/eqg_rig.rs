@@ -13,7 +13,8 @@ const BONE_BYTES: usize = 56;
 const WEIGHT_BYTES: usize = 36;
 const KEY_BYTES: usize = 44;
 const MAX_BONES: usize = 256;
-const MAX_CLIP_MS: u32 = 600_000;
+/// The longest clip a model may have. Placing a model steps through its clips.
+pub(super) const MAX_CLIP_MS: u32 = 600_000;
 
 pub(super) fn invalid(detail: &str) -> LoadError {
     LoadError::ParseWorld(format!("invalid EQG rig {detail}"))

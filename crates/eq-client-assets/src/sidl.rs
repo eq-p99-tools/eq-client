@@ -7,7 +7,7 @@
 //! textures (`Ui2DAnimation`), window chrome (`WindowDrawTemplate`), and the
 //! gauges, labels and images a window lists as its `Pieces`.
 use super::ui::{Area, UiLayoutError, skin_file};
-use std::{collections::HashMap, path::Path};
+use std::{cell::Cell, collections::HashMap, path::Path};
 
 /// A rectangle cut from one of the skin's textures: the first frame of a
 /// `Ui2DAnimation`.
@@ -911,6 +911,10 @@ impl Library {
                 elements.entry(*item).or_insert(*node);
             }
         }
+        let elements = Elements {
+            named: elements,
+            left: Cell::new(MAX_PIECES),
+        };
         let pieces = local.pieces(screen, &elements, 0);
         Ok(Screen {
             name: name.to_owned(),
@@ -1126,7 +1130,7 @@ impl Library {
     fn pieces(
         &self,
         node: roxmltree::Node<'_, '_>,
-        elements: &HashMap<&str, roxmltree::Node<'_, '_>>,
+        elements: &Elements<'_, '_>,
         depth: u8,
     ) -> Vec<(String, Element)> {
         node.children()
@@ -1135,8 +1139,8 @@ impl Library {
             .map(str::trim)
             .filter_map(|piece| {
                 let name = piece.split_once(':').map_or(piece, |(_, name)| name.trim());
-                let element = elements.get(name)?;
-                Some((name.to_owned(), self.element(*element, elements, depth)))
+                let element = elements.take(name)?;
+                Some((name.to_owned(), self.element(element, elements, depth)))
             })
             .collect()
     }
@@ -1213,7 +1217,7 @@ impl Library {
     fn pages(
         &self,
         node: roxmltree::Node<'_, '_>,
-        elements: &HashMap<&str, roxmltree::Node<'_, '_>>,
+        elements: &Elements<'_, '_>,
         depth: u8,
     ) -> Vec<Page> {
         node.children()
@@ -1222,22 +1226,22 @@ impl Library {
             .map(str::trim)
             .filter_map(|page| {
                 let name = page.split_once(':').map_or(page, |(_, name)| name.trim());
-                let page = elements.get(name)?;
+                let page = elements.take(name)?;
                 Some(Page {
                     name: name.to_owned(),
-                    title: text_of(*page, "TabText").map(str::to_owned),
-                    area: area(*page),
-                    template: self.template_of(*page),
-                    pieces: self.pieces(*page, elements, depth + 1),
+                    title: text_of(page, "TabText").map(str::to_owned),
+                    area: area(page),
+                    template: self.template_of(page),
+                    pieces: self.pieces(page, elements, depth + 1),
                     icon: [
-                        self.piece(text_of(*page, "TabIcon")),
-                        self.piece(text_of(*page, "TabIconActive")),
+                        self.piece(text_of(page, "TabIcon")),
+                        self.piece(text_of(page, "TabIconActive")),
                     ],
                     title_colors: [
-                        color(*page, "TabTextColor"),
-                        color(*page, "TabTextActiveColor"),
+                        color(page, "TabTextColor"),
+                        color(page, "TabTextActiveColor"),
                     ],
-                    tooltip: text_of(*page, "TooltipReference").map(str::to_owned),
+                    tooltip: text_of(page, "TooltipReference").map(str::to_owned),
                 })
             })
             .collect()
@@ -1357,7 +1361,7 @@ impl Library {
     fn element(
         &self,
         node: roxmltree::Node<'_, '_>,
-        elements: &HashMap<&str, roxmltree::Node<'_, '_>>,
+        elements: &Elements<'_, '_>,
         depth: u8,
     ) -> Element {
         let at = || area(node).unwrap_or_default();
@@ -1458,6 +1462,25 @@ impl Library {
             }
             other => Element::Other(other.to_owned()),
         }
+    }
+}
+
+/// The most pieces a screen may have, with all that is nested in them.
+const MAX_PIECES: u32 = 10_000;
+
+/// The elements a screen's pieces are found in, by name.
+struct Elements<'a, 'input> {
+    named: HashMap<&'a str, roxmltree::Node<'a, 'input>>,
+    /// How many more pieces the screen may have. One that lists itself many
+    /// times would otherwise have more than the memory holds.
+    left: Cell<u32>,
+}
+
+impl<'a, 'input> Elements<'a, 'input> {
+    fn take(&self, name: &str) -> Option<roxmltree::Node<'a, 'input>> {
+        let element = *self.named.get(name)?;
+        self.left.set(self.left.get().checked_sub(1)?);
+        Some(element)
     }
 }
 

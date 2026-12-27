@@ -1,0 +1,2 @@
+fixes:
+  - "A line break in a world's name no longer adds settings of its own to `login-servers.txt`."

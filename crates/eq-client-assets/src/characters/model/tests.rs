@@ -914,6 +914,24 @@ fn a_model_takes_the_later_movements_it_lacks_from_their_own_archive() {
     }
 }
 
+#[test]
+fn a_clip_over_ten_minutes_is_left_out() {
+    let root = crate::graphics_packs::tests::Installation::new();
+    // The frames last a tenth of a second each.
+    let clips = movements_world(&[("P01ELM_TRACK", 6_000), ("P08ELM_TRACK", 6_001)]);
+    for (stem, world) in [
+        ("global_chr", rig_world("ELM", 0, 0x8000_0001)),
+        ("global3_chr", clips),
+    ] {
+        let packed = crate::test_world::archive(&[(&format!("{stem}.wld"), world)]);
+        std::fs::write(root.0.join(format!("{stem}.s3d")), packed).unwrap();
+    }
+    let parsed = super::super::CharacterArchives::default();
+    let asset = super::super::load_global_character(&root.0, "ELM", &parsed).unwrap();
+    assert_eq!(asset.clip_seconds("P01"), Some(600.0));
+    assert_eq!(asset.clip_seconds("P08"), None);
+}
+
 fn check_draws(asset: &CharacterAsset, offset: usize, replacement: Option<u8>) {
     for part in &asset.primitives {
         let count = part.positions.len();
