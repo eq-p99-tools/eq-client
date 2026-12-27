@@ -6,7 +6,8 @@
 //! then a question of the client's own before something
 //! that cannot be undone, as Ask Before Deleting Spells asks before a spell
 //! leaves the book, or before a bug report goes. Whoever asked acts on the
-//! answer.
+//! answer. Manual item list questions wait behind these and ahead of
+//! notices. They never claim the keyboard needed for an answer in chat.
 use crate::{
     online::OnlineState,
     outbox::Outbox,
@@ -15,7 +16,7 @@ use crate::{
 use bevy::prelude::*;
 use eq_client_core::{
     confirmations::{ConsentId, ConsentKind},
-    world::{ClientWorld, ItemChoice},
+    world::{ClientWorld, ItemChoice, ItemListKind, ItemListPrompt},
 };
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnswerButton(pub(crate) bool);
 
-/// The confirmation dialog's Ok, shown only for a notice.
+/// The confirmation dialog's Ok for a notice or a presence check.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OkButton;
 
@@ -257,6 +258,7 @@ pub(crate) struct Asked {
     open: Option<Open>,
     given: Option<Given>,
     presented: Option<ConsentId>,
+    presented_list: Option<ItemListPrompt>,
     /// Words the dialog shows with only its Ok, as the program's message
     /// boxes do (0x548460 with buttons 1): waiting behind any question.
     notices: std::collections::VecDeque<String>,
@@ -320,6 +322,14 @@ impl Asked {
     /// asked.
     pub(crate) const fn busy(&self) -> bool {
         self.open.is_some() || self.given.is_some()
+    }
+
+    /// The current list question, when no other question takes precedence.
+    fn item_list(&self, world: &ClientWorld, consent: Option<ConsentId>) -> Option<ItemListPrompt> {
+        if consent.is_some() || self.open.is_some() {
+            return None;
+        }
+        world.item_list_prompt()
     }
 
     /// The server offer whose question the confirmation window last drew.
@@ -482,6 +492,7 @@ pub(crate) fn window(
     )
     .is_some()
         || asked.open.is_some()
+        || online.world().item_list_prompt().is_some()
         || !asked.notices.is_empty();
     if asking != shown.is_open(WindowId::Confirmation) {
         if asking {
@@ -510,8 +521,30 @@ pub(crate) fn settle(
     }
 }
 
-/// Answers the question when Yes or No is pressed: a resurrection or a
-/// translocate to the server, the client's own to whoever asked it.
+fn list_words(prompt: ItemListPrompt) -> String {
+    match prompt.kind {
+        ItemListKind::Join { players } => {
+            format!("Do you want to join the list? ({players} waiting)")
+        }
+        ItemListKind::Check { number: None } => "Click OK to stay on the list.".to_owned(),
+        ItemListKind::Check {
+            number: Some(number),
+        } => {
+            format!("Type /list afk {number} in chat, then click OK to stay on the list.")
+        }
+    }
+}
+
+/// The question's own set of buttons is the only one that may answer it.
+fn list_choice(kind: ItemListKind, yes: Option<bool>, ok: bool) -> Option<bool> {
+    match (kind, yes, ok) {
+        (ItemListKind::Join { .. }, Some(accept), false) => Some(accept),
+        (ItemListKind::Check { .. }, None, true) => Some(true),
+        _ => None,
+    }
+}
+
+/// Sends the player's answer to the owner of the question the dialog drew.
 pub(crate) fn buttons(
     (mut online, outbox): (ResMut<OnlineState>, ResMut<Outbox>),
     (settings, messages, mut chat): (
@@ -524,30 +557,38 @@ pub(crate) fn buttons(
         crate::clicks::Clicks<AnswerButton>,
         crate::clicks::Clicks<OkButton>,
     ),
+    authored: Option<Res<crate::script::AuthoredInput>>,
 ) {
-    if ok.any()
-        && current_consent(
-            &online,
-            options.as_deref(),
-            Some(settings.0.installed_client),
-        )
-        .is_none()
-        && asked.open.is_none()
-    {
-        asked.notices.pop_front();
-    }
-    let Some(yes) = buttons.iter().next().map(|answer| answer.0) else {
+    let yes = buttons.iter().next().map(|answer| answer.0);
+    let ok = ok.any();
+    if yes.is_none() && !ok {
         return;
-    };
+    }
     let current = current_consent(
         &online,
         options.as_deref(),
         Some(settings.0.installed_client),
     );
     // A frame may have received a replacement before it draws the question.
-    if current != asked.presented {
+    let list = asked.item_list(online.world(), current);
+    if current != asked.presented || list != asked.presented_list {
         return;
     }
+    if let Some(prompt) = list {
+        if authored.is_some_and(|input| input.button(MouseButton::Left)) {
+            return;
+        }
+        if let Some(accepted) = list_choice(prompt.kind, yes, ok)
+            && let Err(reason) = online.answer_item_list(prompt, accepted, &outbox)
+        {
+            chat.history.push(crate::chat::system_line(reason));
+        }
+        return;
+    }
+    if ok && current.is_none() && asked.open.is_none() {
+        asked.notices.pop_front();
+    }
+    let Some(yes) = yes else { return };
     match current.map(|id| (id, id.kind)) {
         Some((id, ConsentKind::Resurrection)) => {
             super::resurrection::answer(&mut online, &outbox, id, yes);
@@ -577,6 +618,8 @@ pub(crate) fn buttons(
     }
 }
 
+type DialogControl = Or<(With<AnswerButton>, With<OkButton>)>;
+
 /// Shows the dialog's question.
 pub(crate) fn show(
     (online, mut asked, settings, options): (
@@ -591,26 +634,31 @@ pub(crate) fn show(
         Option<Res<crate::purchases::Titles>>,
     ),
     mut texts: Query<&mut Text, With<QuestionText>>,
-    controls: Query<Entity, With<AnswerButton>>,
+    controls: Query<Entity, DialogControl>,
     mouse: Option<ResMut<crate::clicks::LeftButton>>,
+    authored: Option<Res<crate::script::AuthoredInput>>,
 ) {
-    let current = if texts.is_empty() {
-        None
+    let (current, list) = if texts.is_empty() {
+        (None, None)
     } else {
-        current_consent(
+        let current = current_consent(
             &online,
             options.as_deref(),
             Some(settings.0.installed_client),
-        )
+        );
+        (current, asked.item_list(online.world(), current))
     };
-    if asked.presented != current {
-        // A press that began on the old question must not answer a new one.
+    let scripted = list.is_some() && authored.is_some_and(|input| input.button(MouseButton::Left));
+    if asked.presented != current || asked.presented_list != list || scripted {
+        // A held press must not move to a new prompt. Item list answers
+        // also need a player's own press, even when the release is manual.
         if let Some(mut mouse) = mouse {
             for control in &controls {
                 mouse.claim(control);
             }
         }
         asked.presented = current;
+        asked.presented_list = list;
     }
     if texts.is_empty() {
         return;
@@ -639,7 +687,7 @@ pub(crate) fn show(
                 open.question
                     .text(&names, &online, messages.as_deref(), titles.as_deref())
             }),
-            None => asked.notice().unwrap_or_default().to_owned(),
+            None => list.map_or_else(|| asked.notice().unwrap_or_default().to_owned(), list_words),
         },
     };
     for mut text in &mut texts {
@@ -649,8 +697,7 @@ pub(crate) fn show(
     }
 }
 
-/// Shows Yes and No for a question and Ok alone for a notice, as the
-/// program's dialog shows the buttons its caller names.
+/// Shows Ok alone for notices and presence checks, Yes and No otherwise.
 pub(crate) fn faces(
     (online, asked, options): (
         Res<OnlineState>,
@@ -661,14 +708,15 @@ pub(crate) fn faces(
     mut answers: Query<&mut Visibility, (With<AnswerButton>, Without<OkButton>)>,
     mut oks: Query<&mut Visibility, (With<OkButton>, Without<AnswerButton>)>,
 ) {
-    let notice = current_consent(
+    let current = current_consent(
         &online,
         options.as_deref(),
         settings.as_ref().map(|s| s.0.installed_client),
-    )
-    .is_none()
-        && asked.open.is_none()
-        && !asked.notices.is_empty();
+    );
+    let ok_only = match asked.item_list(online.world(), current) {
+        Some(prompt) => matches!(prompt.kind, ItemListKind::Check { .. }),
+        None => current.is_none() && asked.open.is_none() && !asked.notices.is_empty(),
+    };
     let shown = |on: bool| {
         if on {
             Visibility::Inherited
@@ -677,15 +725,15 @@ pub(crate) fn faces(
         }
     };
     for mut visibility in &mut answers {
-        visibility.set_if_neq(shown(!notice));
+        visibility.set_if_neq(shown(!ok_only));
     }
     for mut visibility in &mut oks {
-        visibility.set_if_neq(shown(notice));
+        visibility.set_if_neq(shown(ok_only));
     }
 }
 
 /// How the confirmation dialog binds its skin's buttons: Yes and No answer
-/// a question, Ok shows alone for a notice ([`faces`]), and any other
+/// a question, Ok shows alone for notices and checks ([`faces`]), and any other
 /// button is left out.
 pub(crate) struct Skin;
 
