@@ -64,6 +64,11 @@ impl Painting {
         frames.previous = Some(at);
     }
 
+    #[cfg(windows)]
+    pub(crate) fn restart(&mut self) {
+        self.frames = default();
+    }
+
     pub(crate) fn displayed(&self) -> Option<Duration> {
         let frames = self
             .frames
@@ -148,12 +153,17 @@ type Parts<'w, 's> = Query<
 
 fn collect(
     scene: Extract<Option<Res<crate::login_scene::LoginScene>>>,
+    #[cfg(windows)] first: Extract<Option<Res<crate::first_paint::Cover>>>,
     parts: Extract<Parts>,
     cover: Extract<Query<(&crate::login_scene::OpeningCover, &Painting)>>,
     materials: Extract<Res<Assets<StandardMaterial>>>,
     mut picture: ResMut<Picture>,
 ) {
     picture.painting = cover.iter().find_map(|(place, art)| {
+        #[cfg(windows)]
+        if first.is_some() {
+            return Some(art.clone());
+        }
         (*place == crate::login_scene::OpeningCover::Centre
             && scene.as_ref().is_some_and(|scene| !scene.held()))
         .then(|| art.clone())

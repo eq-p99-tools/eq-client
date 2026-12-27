@@ -15,6 +15,8 @@ use eq_client_state::{
 };
 mod form;
 mod official;
+#[cfg(windows)]
+pub(crate) use official::opening_logo;
 pub(super) mod silence;
 mod worlds;
 

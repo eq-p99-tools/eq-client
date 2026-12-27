@@ -1,0 +1,2 @@
+fixes:
+  - "On Windows the lake and gold logo now appear while the game window starts up. The logo stays centred long enough to see before it fades or slides aside."

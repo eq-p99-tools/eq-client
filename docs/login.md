@@ -56,15 +56,30 @@ order you press it. The form submits only the text entered before **Enter**.
 Shortcuts such as **Ctrl+B** no longer type letters into either box.
 You can type with **Shift**, **AltGr** or, on macOS, **Option**.
 
+On Windows an ordinary login starts drawing the lake and gold logo while
+the client checks the installation and starts the graphics device. A
+temporary picture covers the game window while it starts drawing. The
+client compares colours in the game's own rendered image with the picture
+before handing over. It never reads the desktop or saves the image.
+
+The game opens under the picture. The picture follows any correction to
+the game window's position. Once the game has been in front, switching to
+another program dismisses the picture. Minimizing the game also dismisses
+it. It cannot take clicks and closes after 15 seconds even if the game
+is still starting.
+Screenshots, scripts, benchmarks and `--online` skip it.
+
 The **Marginal Advantage** painting stays centred for at least one second
 of rendered frames before the live scene can fade in behind the login form.
+On Windows the time under the temporary picture does not count toward
+either the fade or the slide.
 If the scene fails to load or the server list arrives early, the logo stays
 centred for two seconds before sliding into the corner. Each gap between
 finished frames counts for at most 50 ms so a long startup stall cannot
 use up that time. Starting or cancelling a login leaves the timer alone.
 A small gold spinner turns while the title is up.
 When the scene is ready, the painting and logo fade together over a second.
-There is still a 15-second limit from the first frame with the cover,
+There is still a 15-second limit from the first game frame with the cover,
 including time spent preparing the painting. At that limit the login form
 or server list opens over the still lake. The lake stays for this
 visit, even if the scene finishes loading a moment later. You can type during

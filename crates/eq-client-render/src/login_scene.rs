@@ -59,7 +59,7 @@ const MINIMUM_COVER: Duration = Duration::from_secs(1);
 /// Give the logo time to settle before sliding aside on the still lake.
 const LAKE_HOLD: Duration = Duration::from_secs(2);
 /// A slow first picture gives way to the still lake for this visit.
-const FALLBACK_AFTER: Duration = Duration::from_secs(15);
+pub(super) const FALLBACK_AFTER: Duration = Duration::from_secs(15);
 /// Fade the whole title together, taking at least twenty frames even under load.
 pub(crate) const FADE_SECONDS: f32 = 1.0;
 pub(crate) const MAX_FADE_STEP: f32 = 0.05;
@@ -362,6 +362,12 @@ impl LoginScene {
         };
         let now = clock.elapsed();
         let elapsed = now.saturating_sub(*self.covered_since.get_or_insert(now));
+        // The 15-second ceiling includes the native window. The short
+        // holds count completed frames only after the handoff.
+        #[cfg(windows)]
+        if readiness.first.is_some() {
+            return Some(elapsed);
+        }
         if *place == OpeningCover::Centre && !self.held() {
             let displayed = if readiness.programs.is_some() {
                 painting.displayed()
@@ -818,6 +824,8 @@ impl ReturnToLogin<'_> {
 /// What is already on screen when deciding whether to reveal the scene.
 #[derive(SystemParam)]
 pub(crate) struct Readiness<'w, 's> {
+    #[cfg(windows)]
+    first: Option<Res<'w, crate::first_paint::Cover>>,
     dressed: Query<'w, 's, &'static AnimatedCharacter>,
     programs: Option<Res<'w, Programs>>,
     cover: Query<'w, 's, (&'static OpeningCover, &'static crate::programs::Painting)>,

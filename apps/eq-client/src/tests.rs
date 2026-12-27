@@ -823,3 +823,26 @@ fn the_login_scene_demo_opens_the_login_screen_without_a_server() {
         );
     }
 }
+
+#[test]
+fn the_early_picture_is_only_for_an_interactive_login() {
+    use super::early_picture;
+    let mut args = Arguments::try_parse_from(["eq-client"]).unwrap();
+    assert!(early_picture(Mode::Login, &args));
+    assert!(!early_picture(Mode::Online, &args));
+    assert!(!early_picture(Mode::Offline, &args));
+    args.screenshot = Some("preview.png".into());
+    assert!(!early_picture(Mode::Login, &args));
+    args.screenshot = None;
+    args.script = Some("example".into());
+    assert!(!early_picture(Mode::Login, &args));
+    args.script = None;
+    args.script_control = Some("control".into());
+    assert!(!early_picture(Mode::Login, &args));
+    args.script_control = None;
+    args.script_background = true;
+    assert!(!early_picture(Mode::Login, &args));
+    args.script_background = false;
+    args.session_seconds = Some(1);
+    assert!(!early_picture(Mode::Login, &args));
+}
