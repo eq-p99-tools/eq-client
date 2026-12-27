@@ -152,8 +152,8 @@ ask!(Asked, Waits, SessionEnds, AnyWorld);
 /// The zone takes the first five characters before ordinary slash expansion.
 /// Keep all arguments local, even when there is no outstanding check.
 pub(crate) fn item_list_line(line: &mut Line) -> Option<Handled> {
+    use eq_client_core::ItemListCommand;
     use eq_client_core::world::{ItemListKind, ItemListPrompt};
-    use eq_network_game::item_list::ItemListCommand;
 
     let world = line.online.world();
     let mut words = line.text.split_whitespace();
@@ -162,7 +162,7 @@ pub(crate) fn item_list_line(line: &mut Line) -> Option<Handled> {
     }
     let command = match (words.next(), words.next()) {
         (None, _) => ItemListCommand::Status,
-        (Some(word), Some(value)) if word.eq_ignore_ascii_case("afk") => {
+        (Some(subcommand), Some(value)) if subcommand.eq_ignore_ascii_case("afk") => {
             let (
                 Some(ItemListPrompt {
                     prompt_id,
