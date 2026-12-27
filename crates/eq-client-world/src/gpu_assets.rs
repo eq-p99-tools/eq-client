@@ -637,8 +637,13 @@ impl BuiltTextures {
             });
             let masked =
                 masked_pixels.map(|pixels| create_image(texture.width, texture.height, pixels));
-            let opaque = match texture.compressed.as_ref().filter(|_| use_blocks) {
-                Some(compressed) => create_compressed_image(&texture, compressed),
+            let opaque = match texture.compressed.filter(|_| use_blocks) {
+                Some(compressed) => create_compressed_image(
+                    texture.width,
+                    texture.height,
+                    texture.rgba8,
+                    compressed,
+                ),
                 None => create_image(texture.width, texture.height, texture.rgba8),
             };
             (named(opaque), masked.map(named))
@@ -712,36 +717,36 @@ pub fn note_compressed_support(support: Option<Res<CompressedImageFormatSupport>
 /// decoded pixels as [`create_image`] makes them and encoded to the same
 /// format.
 fn create_compressed_image(
-    texture: &eq_client_assets::ZoneTexture,
-    compressed: &eq_client_assets::CompressedTexture,
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    compressed: eq_client_assets::CompressedTexture,
 ) -> Image {
     let (format, encoder) = match compressed.format {
         BlockFormat::Bc1 => (TextureFormat::Bc1RgbaUnormSrgb, texpresso::Format::Bc1),
         BlockFormat::Bc2 => (TextureFormat::Bc2RgbaUnormSrgb, texpresso::Format::Bc2),
         BlockFormat::Bc3 => (TextureFormat::Bc3RgbaUnormSrgb, texpresso::Format::Bc3),
     };
-    let (chain, level_count) =
-        generate_mip_chain(texture.width, texture.height, texture.rgba8.clone());
+    // The file supplies the base blocks. Release the decoded base as soon
+    // as its first smaller level is ready.
+    let (_, levels) = mip_levels(width, height, pixels);
     let params = texpresso::Params {
         algorithm: texpresso::Algorithm::RangeFit,
         ..texpresso::Params::default()
     };
-    let mut data = compressed.blocks.clone();
-    let (mut width, mut height) = (texture.width as usize, texture.height as usize);
-    let mut offset = width * height * 4;
-    for _ in 1..level_count {
-        width = (width / 2).max(1);
-        height = (height / 2).max(1);
-        let level = &chain[offset..offset + width * height * 4];
-        offset += width * height * 4;
+    let mut data = compressed.blocks;
+    let mut level_count = 1;
+    for level in levels {
+        let (w, h) = (level.width() as usize, level.height() as usize);
         let start = data.len();
-        data.resize(start + encoder.compressed_size(width, height), 0);
-        encoder.compress(level, width, height, params, &mut data[start..]);
+        data.resize(start + encoder.compressed_size(w, h), 0);
+        encoder.compress(level.as_raw(), w, h, params, &mut data[start..]);
+        level_count += 1;
     }
     let mut image = Image::new_uninit(
         Extent3d {
-            width: texture.width,
-            height: texture.height,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -770,15 +775,13 @@ fn repeat_sampler() -> ImageSampler {
 #[must_use]
 pub fn create_image(width: u32, height: u32, pixels: Vec<u8>) -> Image {
     let (pixels, mip_level_count) = generate_mip_chain(width, height, pixels);
-    let base_level_len = width as usize * height as usize * 4;
-    let mut image = Image::new(
+    let mut image = Image::new_uninit(
         Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        pixels[..base_level_len].to_vec(),
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -795,18 +798,35 @@ pub fn create_image(width: u32, height: u32, pixels: Vec<u8>) -> Image {
 /// When `pixels` is not `width` by `height` RGBA.
 #[must_use]
 pub fn generate_mip_chain(width: u32, height: u32, pixels: Vec<u8>) -> (Vec<u8>, u32) {
-    let mut level = RgbaImage::from_raw(width, height, pixels)
-        .expect("decoded RGBA texture dimensions match its pixel buffer");
-    let mut chain = level.as_raw().clone();
+    let (mut chain, levels) = mip_levels(width, height, pixels);
     let mut level_count = 1;
-    while level.width() > 1 || level.height() > 1 {
-        let next_width = (level.width() / 2).max(1);
-        let next_height = (level.height() / 2).max(1);
-        level = image::imageops::resize(&level, next_width, next_height, FilterType::Triangle);
+    for level in levels {
         chain.extend_from_slice(level.as_raw());
         level_count += 1;
     }
     (chain, level_count)
+}
+
+/// Returns the original pixels for reuse and yields successively smaller images.
+fn mip_levels(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+) -> (Vec<u8>, impl Iterator<Item = RgbaImage>) {
+    let base = RgbaImage::from_raw(width, height, pixels)
+        .expect("decoded RGBA texture dimensions match its pixel buffer");
+    let smaller = |level: &RgbaImage| {
+        (level.width() > 1 || level.height() > 1).then(|| {
+            image::imageops::resize(
+                level,
+                (level.width() / 2).max(1),
+                (level.height() / 2).max(1),
+                FilterType::Triangle,
+            )
+        })
+    };
+    let levels = std::iter::successors(smaller(&base), smaller);
+    (base.into_raw(), levels)
 }
 
 /// Builds a model's or zone's draw calls. `usage` says where the meshes' data

@@ -1,0 +1,2 @@
+fixes:
+  - "The client uses less temporary memory when preparing high-resolution zone textures."

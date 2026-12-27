@@ -85,7 +85,12 @@ fn a_compressed_texture_keeps_its_blocks_and_gains_encoded_mips() {
             blocks: vec![9; 16],
         }),
     };
-    let image = create_compressed_image(&texture, texture.compressed.as_ref().unwrap());
+    let image = create_compressed_image(
+        texture.width,
+        texture.height,
+        texture.rgba8,
+        texture.compressed.unwrap(),
+    );
     assert_eq!(
         image.texture_descriptor.format,
         TextureFormat::Bc1RgbaUnormSrgb
@@ -158,7 +163,12 @@ fn compressed_mips_append_only_encoded_levels_to_the_original_blocks() {
             encoder.compress(level.as_raw(), w, h, params, &mut bytes);
             expected.extend(bytes);
         }
-        let image = create_compressed_image(&texture, texture.compressed.as_ref().unwrap());
+        let image = create_compressed_image(
+            texture.width,
+            texture.height,
+            texture.rgba8,
+            texture.compressed.unwrap(),
+        );
         assert_eq!(image.texture_descriptor.mip_level_count, 4);
         let data = image.data.unwrap();
         assert_eq!(data, expected);
