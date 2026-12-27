@@ -40,6 +40,10 @@ the same revision. The normal name lookup must also choose that actor. This
 is name selection without a screen click. A completed selection records
 `transport_submission`. Server acceptance remains unknown.
 
+For `say`, read the [nearby speech limits](../ma-agent/README.md#speak-to-nearby-characters).
+The action uses common speech in the current zone. Local queueing is all the
+reported completion establishes.
+
 For `camp`, the initial receipt only means the requests entered the queue. The final file keeps the run result
 and `session.camp` evidence. Only a logout reply to the requested camp
 produces success. Refusal, loss of the worker, a local close or a minute

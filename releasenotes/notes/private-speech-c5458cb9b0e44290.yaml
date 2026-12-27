@@ -1,0 +1,2 @@
+features:
+  - A private test character can now use `say` to speak to nearby players, with or without a game window.
