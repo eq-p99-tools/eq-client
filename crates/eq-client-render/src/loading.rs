@@ -314,6 +314,7 @@ fn bar(picture: &mut ChildSpawnerCommands, width: f32, line: Option<&str>) {
 /// Where the player stands between zones.
 #[derive(Resource, Default)]
 pub(crate) struct Loading {
+    delay: Option<Delay>,
     phase: Phase,
     /// The admission last seen, to tell a new one.
     admission: Option<u64>,
@@ -322,6 +323,14 @@ pub(crate) struct Loading {
     waiting: bool,
     /// Whether the nearby scenery and spawns were ready at the last look.
     settled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Delay {
+    scene: bool,
+    characters: bool,
+    windows: bool,
+    meshes_pending: Option<usize>,
 }
 
 /// How far a move between zones has come.
@@ -673,7 +682,7 @@ fn track(
     let admission = world.session_id();
     // Only a successfully installed online scene has a render receipt.
     let settled = world.connected()
-        && nearby.is_none_or(|nearby| nearby.settled())
+        && nearby.as_ref().is_none_or(|nearby| nearby.settled())
         && scenery.iter().all(crate::programs::Arrival::ready);
     let layout_ready = layout.ready(
         admission == loading.admission
@@ -717,6 +726,29 @@ fn track(
         // In the zone, or the server refused the transfer.
         Phase::Clear
     };
+    if admission != loading.admission && loading.delay.is_some() {
+        loading.delay = None;
+    }
+    if let Phase::Arriving(admitted, drawn) = phase
+        && now - admitted >= 1.0
+        && loading.delay.is_none()
+    {
+        let delay = Delay {
+            scene: drawn.is_some(),
+            characters: nearby.as_ref().is_none_or(|nearby| nearby.settled()),
+            windows: layout_ready,
+            meshes_pending: drawn.and_then(|_| scenery.single().ok()?.remaining()),
+        };
+        info!(
+            connected = world.connected(),
+            scene_installed = delay.scene,
+            nearby_characters_ready = delay.characters,
+            windows_ready = delay.windows,
+            nearby_meshes_pending = ?delay.meshes_pending,
+            "Loading screen still up"
+        );
+        loading.delay = Some(delay);
+    }
     if loading.phase != phase {
         report(loading.phase, phase, settled, layout_ready, arrival_wait);
     }

@@ -541,3 +541,61 @@ fn an_unmeasured_visible_window_cannot_hold_the_cover_past_the_scene_limit() {
     assert!(after(&mut app, MOST - 1.0));
     assert!(!after(&mut app, 0.5));
 }
+
+#[test]
+fn a_slow_entry_records_one_snapshot_of_the_remaining_work_and_a_quick_one_records_none() {
+    let mut app = app(true);
+    let snapshot = |app: &App| app.world().resource::<Loading>().delay;
+    testing::admit(&mut online(&mut app), 1, testing::player(7));
+    let receipt = crate::programs::Arrival::default();
+    app.world_mut().spawn(receipt.clone());
+    app.init_resource::<crate::entities::NearbyEntities>();
+    assert!(after(&mut app, 0.));
+    assert!(after(&mut app, 0.5));
+    assert!(after(&mut app, 0.499));
+    assert_eq!(snapshot(&app), None);
+    receipt.pending(17);
+    assert!(after(&mut app, 0.001));
+    let first = Delay {
+        scene: true,
+        characters: false,
+        windows: true,
+        meshes_pending: Some(17),
+    };
+    assert_eq!(snapshot(&app), Some(first));
+    receipt.pending(3);
+    assert!(after(&mut app, 0.5));
+    assert_eq!(snapshot(&app), Some(first));
+    app.world_mut()
+        .resource_mut::<crate::entities::NearbyEntities>()
+        .set_settled(true);
+    receipt.complete();
+    assert!(!after(&mut app, 0.));
+    testing::admit(&mut online(&mut app), 2, testing::player(7));
+    assert!(after(&mut app, 0.));
+    assert!(after(&mut app, 0.1));
+    assert!(!after(&mut app, 0.1));
+    assert!(!after(&mut app, 2.));
+    assert_eq!(snapshot(&app), None);
+}
+
+#[test]
+fn a_slow_scene_has_no_window_layout_or_mesh_measurement_yet() {
+    let mut app = app(true);
+    testing::admit(&mut online(&mut app), 1, testing::player(7));
+    let release = testing::hold_scene(&mut online(&mut app));
+    assert!(after(&mut app, 0.));
+    assert!(after(&mut app, 1.1));
+    let delay = app
+        .world()
+        .resource::<Loading>()
+        .delay
+        .expect("one slow entry");
+    assert!(!delay.scene);
+    assert!(!delay.windows);
+    assert_eq!(delay.meshes_pending, None);
+    load_scene(&mut app, &release);
+    assert!(after(&mut app, 0.));
+    assert!(after(&mut app, 0.1));
+    assert!(!after(&mut app, 0.016));
+}

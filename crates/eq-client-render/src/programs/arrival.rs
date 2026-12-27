@@ -17,21 +17,42 @@ use eq_client_world::static_scene::Scenery;
 use std::any::TypeId;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 /// Lives on the player for this scene only. A late render from a previous
 /// visit cannot signal the next one, even when returning to the same zone.
-#[derive(Component, Default, Clone)]
-pub(crate) struct Arrival(Arc<AtomicBool>);
+#[derive(Component, Clone)]
+pub(crate) struct Arrival(Arc<AtomicUsize>);
+
+// No render measurement yet. Zero means every nearby mesh was ready.
+impl Default for Arrival {
+    fn default() -> Self {
+        Self(Arc::new(AtomicUsize::new(usize::MAX)))
+    }
+}
 
 impl Arrival {
     pub(crate) fn ready(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.remaining() == Some(0)
+    }
+
+    pub(crate) fn remaining(&self) -> Option<usize> {
+        let count = self.0.load(Ordering::Relaxed);
+        (count != usize::MAX).then_some(count)
+    }
+
+    pub(crate) fn pending(&self, count: usize) {
+        // A frame already in flight cannot withdraw a completed receipt.
+        let _ = self
+            .0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+                (old != 0).then_some(count)
+            });
     }
 
     pub(crate) fn complete(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.0.store(0, Ordering::Relaxed);
     }
 }
 
@@ -114,14 +135,21 @@ fn finish(
         return;
     }
     let programs = materials.get(view);
-    if frame.parts.iter().all(|part| {
-        programs
-            .and_then(|programs| programs.get(part))
-            .and_then(|id| cache.get_render_pipeline(*id))
-            .is_some()
-    }) {
+    let pending = frame
+        .parts
+        .iter()
+        .filter(|part| {
+            programs
+                .and_then(|programs| programs.get(*part))
+                .and_then(|id| cache.get_render_pipeline(*id))
+                .is_none()
+        })
+        .count();
+    if pending == 0 {
         debug!(parts = frame.parts.len(), "Nearby scenery ready");
         receipt.complete();
+    } else {
+        receipt.pending(pending);
     }
 }
 

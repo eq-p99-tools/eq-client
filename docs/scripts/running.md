@@ -65,7 +65,7 @@ The controls at the top right of the editor and of the Execution view, from left
 
 A breakpoint met on the way still pauses there and ends a Step over or Step out; Run to cursor still pauses at its line when the run gets there.
 
-If the connection ends after a run has entered the world, the run fails with `Session ended` and releases its synthetic input. In a run without a world restriction, `wait_zone` waits through a normal handoff. After `travel_to` or `cross_zone` the run is limited to the arrival zone. Use `cross_zone` for a further transfer.
+If the connection ends after a run has entered the world, the run fails with `Session ended` and releases its synthetic input. In a run without a world restriction, `wait_zone` waits through a normal handoff. After `travel_to` or `cross_zone` the run is limited to the arrival zone. Use `cross_zone` for a further transfer. If a zone change interrupts a restricted run, the stop message explains how to continue. The log keeps the expected and observed session details.
 
 For example, on a test server that accepts the zone command, put the crossing immediately after the request.
 

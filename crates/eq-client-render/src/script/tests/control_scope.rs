@@ -1206,22 +1206,28 @@ fn scoped(app: &mut App, source: &str) -> Receipt {
 }
 
 fn refused(app: &App) {
+    assert!(refusal_message(app).contains("World scope refused"));
+}
+
+fn transfer_refused(app: &App) {
+    let text = refusal_message(app);
+    assert_eq!(
+        text,
+        "This run was limited to samplezone. wait_zone only waits for a zone to load. \
+                    To continue in another zone, start cross_zone before the transfer begins."
+    );
+}
+
+fn refusal_message(app: &App) -> &str {
     assert!(!app.world().contains_resource::<Script>());
     let status = app.world().resource::<RunStatus>();
     assert_eq!(status.phase(), Phase::Failed);
     assert!(status.scope_refused);
-    assert!(
-        status
-            .events()
-            .back()
-            .unwrap()
-            .message
-            .contains("World scope refused")
-    );
     let keys = app.world().resource::<ButtonInput<KeyCode>>();
     assert!(!keys.pressed(KeyCode::KeyW));
     assert!(!keys.pressed(KeyCode::KeyA));
     assert!(!keys.just_pressed(KeyCode::KeyA));
+    &status.events().back().unwrap().message
 }
 
 #[test]
@@ -1317,7 +1323,7 @@ fn a_transfer_withdraws_scoped_held_input_and_pending_clicks() {
         })],
     );
     frame(&mut app, 10);
-    refused(&app);
+    transfer_refused(&app);
     assert_eq!(
         app.world().get::<Interaction>(button),
         Some(&Interaction::None)
@@ -2594,4 +2600,22 @@ fn a_brief_player_takeover_retires_speech_and_combat_requests() {
         assert!(!app.world().contains_resource::<Script>());
         assert!(rx.try_recv().is_err());
     }
+}
+
+#[test]
+fn a_scoped_zone_wait_explains_the_stop_without_internal_admission_details() {
+    let mut app = admitted();
+    assert_eq!(
+        scoped(&mut app, "wait_zone(\"qeynos2\")\npress(\"A\")\n").code,
+        "start_queued"
+    );
+    frame(&mut app, 10);
+    assert!(app.world().contains_resource::<Script>());
+    enter(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        8,
+        "qeynos2",
+    );
+    frame(&mut app, 20);
+    transfer_refused(&app);
 }
