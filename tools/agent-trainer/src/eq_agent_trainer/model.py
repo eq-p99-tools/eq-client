@@ -481,9 +481,72 @@ def masked_logits(logits: Tensor, mask: Tensor) -> Tensor:
     return logits.float().masked_fill(~mask, MASK_NEG_INF)
 
 
-def save_policy_weights(model: TacticalPolicyNet, path: Path | str) -> None:
-    """Save `state_dict` only (compatible with `torch.load(..., weights_only=True)`)."""
-    torch.save(model.state_dict(), Path(path))
+def unpack_policy_checkpoint(payload: Any) -> tuple[dict[str, Tensor], int | None]:
+    """Extract `(state_dict, policy_version)` from a `weights_only=True` checkpoint payload.
+
+    Accepts either a versioned envelope `{"policy_version": int, "state_dict": dict}` or a bare
+    `state_dict` mapping parameter names to tensors.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError(f"Expected checkpoint dict, got {type(payload).__name__}")
+    if "state_dict" in payload and isinstance(payload["state_dict"], dict):
+        raw_ver = payload.get("policy_version")
+        if raw_ver is not None and (
+            not isinstance(raw_ver, int) or isinstance(raw_ver, bool) or raw_ver < 0
+        ):
+            raise ValueError(f"Invalid checkpoint policy_version: {raw_ver!r}")
+        return payload["state_dict"], raw_ver
+    return payload, None
+
+
+def validate_policy_state_dict(model: TacticalPolicyNet, state_dict: Any) -> dict[str, Tensor]:
+    """Validate parameter names, shapes, and finiteness before mutating `model`.
+
+    Returns a cloned CPU `state_dict` only when every tensor matches `model.state_dict()`
+    and contains strictly finite values, preventing partial `load_state_dict` corruption.
+    """
+    if not isinstance(state_dict, dict):
+        raise ValueError(f"Expected state_dict mapping, got {type(state_dict).__name__}")
+    expected = model.state_dict()
+    expected_keys = set(expected.keys())
+    actual_keys = set(state_dict.keys())
+    if actual_keys != expected_keys:
+        missing = sorted(expected_keys - actual_keys)
+        unexpected = sorted(actual_keys - expected_keys)
+        raise ValueError(
+            f"State dict key mismatch (missing={missing[:5]}, unexpected={unexpected[:5]})"
+        )
+
+    validated: dict[str, Tensor] = {}
+    for name, ref in expected.items():
+        tensor = state_dict[name]
+        if not isinstance(tensor, Tensor):
+            raise ValueError(f"Parameter {name!r} is not a Tensor ({type(tensor).__name__})")
+        if tensor.shape != ref.shape:
+            raise ValueError(
+                f"Parameter {name!r} shape mismatch: got {tuple(tensor.shape)}, "
+                f"expected {tuple(ref.shape)}"
+            )
+        if tensor.dtype.is_floating_point and not bool(torch.isfinite(tensor).all().item()):
+            raise ValueError(f"Parameter {name!r} contains non-finite values (NaN or Inf)")
+        validated[name] = tensor.detach().cpu().clone()
+    return validated
+
+
+def save_policy_weights(
+    model: TacticalPolicyNet,
+    path: Path | str,
+    *,
+    policy_version: int | None = None,
+) -> None:
+    """Save `state_dict` (and optional `policy_version`), loadable with `weights_only=True`."""
+    cpu_sd = {k: v.detach().cpu() for k, v in model.state_dict().items()}
+    if policy_version is None:
+        torch.save(cpu_sd, Path(path))
+    else:
+        if policy_version < 0:
+            raise ValueError(f"policy_version must be non-negative, got {policy_version}")
+        torch.save({"policy_version": int(policy_version), "state_dict": cpu_sd}, Path(path))
 
 
 def load_policy_weights(
@@ -492,7 +555,9 @@ def load_policy_weights(
     *,
     map_location: torch.device | str = "cpu",
 ) -> TacticalPolicyNet:
-    """Safely load a `state_dict` checkpoint using `weights_only=True`."""
-    state_dict = torch.load(Path(path), map_location=map_location, weights_only=True)
-    model.load_state_dict(state_dict)
+    """Safely load and validate a checkpoint using `weights_only=True`."""
+    raw = torch.load(Path(path), map_location=map_location, weights_only=True)
+    state_dict, _ = unpack_policy_checkpoint(raw)
+    validated = validate_policy_state_dict(model, state_dict)
+    model.load_state_dict(validated)
     return model

@@ -1,0 +1,573 @@
+"""Async integration and unit tests for the loopback MessagePack IPC server."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+import os
+import socket
+import struct
+import time
+from pathlib import Path
+
+import pytest
+import torch
+
+from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, PROTOCOL_VERSION
+from eq_agent_trainer.contract import (
+    AgentStepInput,
+    TickBatch,
+    encode_msgpack,
+    pack_length_prefixed,
+)
+from eq_agent_trainer.ipc_server import (
+    AsyncIpcClient,
+    AsyncIpcServer,
+    FaultInjectionConfig,
+    PolicyServerEngine,
+    StepInferenceRecord,
+    load_engine_from_checkpoint,
+)
+from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights
+from tests.synthetic_fixtures import make_group_obs, make_solo_obs
+
+
+def _make_batch(
+    *,
+    tick_id: int,
+    agent_ids: tuple[int, ...] = (0, 1),
+    session_id: int = 100,
+    control_epoch: int = 3,
+    episode_id: int = 1,
+    episode_reset: bool = False,
+    recurrent_reset: bool = False,
+    prev_tick_fallback: bool = False,
+    auto_attack_on: bool = False,
+) -> TickBatch:
+    steps = []
+    for idx, aid in enumerate(agent_ids):
+        obs = (
+            make_solo_obs(tick_ms=1000 + tick_id * 100, auto_attack_on=auto_attack_on)
+            if idx % 2 == 0
+            else make_group_obs(tick_ms=1000 + tick_id * 100)
+        )
+        steps.append(
+            AgentStepInput(
+                agent_id=aid,
+                session_id=session_id + aid,
+                control_epoch=control_epoch,
+                episode_id=episode_id,
+                tick_id=tick_id,
+                episode_reset=episode_reset,
+                recurrent_reset=recurrent_reset,
+                prev_tick_fallback=prev_tick_fallback,
+                obs=obs,
+            )
+        )
+    return TickBatch(
+        protocol_version=PROTOCOL_VERSION,
+        schema_version=OBS_SCHEMA_VERSION,
+        batch_tick_id=tick_id,
+        steps=tuple(steps),
+    )
+
+
+def test_refuses_non_loopback_bind_by_default() -> None:
+    """Server refuses binding non-loopback interfaces unless explicitly permitted."""
+    engine = PolicyServerEngine(device="cpu", policy_version=1)
+    with pytest.raises(ValueError, match="non-loopback"):
+        AsyncIpcServer(engine, host="0.0.0.0", port=0)
+
+
+def test_ipc_echo_recurrent_reset_and_multi_client_isolation() -> None:
+    """Verify metadata echoing, per-agent GRU reset, and simultaneous multi-client isolation."""
+
+    async def _run() -> None:
+        torch.manual_seed(11)
+        recorded: list[StepInferenceRecord] = []
+        engine = PolicyServerEngine(
+            TacticalPolicyNet(),
+            device="cpu",
+            deterministic=True,
+            policy_version=7,
+            step_callback=recorded.extend,
+        )
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            c1 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            c2 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await c1.connect()
+            await c2.connect()
+
+            # Tick 1 on c1 (graphical) and c2 (headless) using overlapping agent_id=0
+            b1 = _make_batch(tick_id=1, agent_ids=(0,), session_id=500, control_epoch=9)
+            b2 = _make_batch(tick_id=1, agent_ids=(0, 1), session_id=900, control_epoch=4)
+            r1 = await c1.step(b1)
+            r2 = await c2.step(b2)
+            assert r1 is not None and r2 is not None
+
+            assert r1.protocol_version == PROTOCOL_VERSION
+            assert r1.schema_version == OBS_SCHEMA_VERSION
+            assert r1.batch_tick_id == 1
+            assert r1.actions[0].agent_id == 0
+            assert r1.actions[0].session_id == 500
+            assert r1.actions[0].control_epoch == 9
+            assert r1.actions[0].tick_id == 1
+            assert r1.actions[0].policy_version == 7
+
+            assert [a.agent_id for a in r2.actions] == [0, 1]
+            assert [a.session_id for a in r2.actions] == [900, 901]
+            assert engine.active_agent_count == 3
+
+            # Verify GRU state evolves across ticks when recurrent_reset=False
+            h_after_1 = engine.get_agent_hidden(1, 0)
+            assert h_after_1 is not None
+            b1_t2 = _make_batch(tick_id=2, agent_ids=(0,), session_id=500, control_epoch=9)
+            r1_t2 = await c1.step(b1_t2)
+            assert r1_t2 is not None
+            h_after_2 = engine.get_agent_hidden(1, 0)
+            assert h_after_2 is not None
+            assert not torch.allclose(h_after_1, h_after_2)
+
+            # Verify recurrent_reset=True zeroes hidden state (matches fresh tick 1 hidden state!)
+            b1_reset = _make_batch(
+                tick_id=1,
+                agent_ids=(0,),
+                session_id=500,
+                control_epoch=10,
+                recurrent_reset=True,
+            )
+            r1_reset = await c1.step(b1_reset)
+            assert r1_reset is not None
+            h_after_reset = engine.get_agent_hidden(1, 0)
+            assert h_after_reset is not None
+            torch.testing.assert_close(h_after_reset, h_after_1, rtol=1e-5, atol=1e-5)
+            # And the recorded h_in fed into the reset tick must be strictly zero
+            assert torch.all(recorded[-1].h_in == 0.0)
+
+            # Disconnecting c1 cleans up only c1's hidden state, keeping c2's intact
+            await c1.close()
+            await asyncio.sleep(0.05)
+            assert engine.active_agent_count == 2
+            await c2.close()
+            await asyncio.sleep(0.05)
+            assert engine.active_agent_count == 0
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_rollout_boundary_hot_swap_applies_to_all_agents_simultaneously(tmp_path: Path) -> None:
+    """Staged weights do NOT apply mid-rollout; all agents swap together at `rollout_horizon`."""
+
+    async def _run() -> None:
+        torch.manual_seed(1)
+        m1 = TacticalPolicyNet()
+        torch.manual_seed(2)
+        m2 = TacticalPolicyNet()
+        # Bias m2 steer mean strongly positive so outputs clearly differ from m1
+        with torch.no_grad():
+            m1.locomotion_mode_head.bias.copy_(torch.tensor([0.0, 5.0, 0.0, 0.0]))
+            m1.steer_mean_head.bias.copy_(torch.tensor([-3.0, 0.0, 0.0]))
+            m2.locomotion_mode_head.bias.copy_(torch.tensor([0.0, 5.0, 0.0, 0.0]))
+            m2.steer_mean_head.bias.copy_(torch.tensor([3.0, 0.0, 0.0]))
+
+        ckpt_v2 = tmp_path / "policy_v2.pt"
+        save_policy_weights(m2, ckpt_v2)
+
+        engine = PolicyServerEngine(
+            m1, device="cpu", deterministic=True, policy_version=1, rollout_horizon=3
+        )
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            client = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await client.connect()
+
+            # Tick 1 (ticks_since_swap: 0 -> 1): policy_version == 1
+            r1 = await client.step(_make_batch(tick_id=1, agent_ids=(0, 1)))
+            assert r1 is not None
+            assert [a.policy_version for a in r1.actions] == [1, 1]
+            assert all(a.intent.locomotion.forward < -0.5 for a in r1.actions)
+
+            # Stage v2 weights from disk via weights_only=True mid-rollout
+            engine.stage_weights(ckpt_v2, new_version=2)
+
+            # Ticks 2 & 3 (ticks_since_swap: 1->2, 2->3): still policy_version == 1!
+            for tid in (2, 3):
+                r = await client.step(_make_batch(tick_id=tid, agent_ids=(0, 1)))
+                assert r is not None
+                assert [a.policy_version for a in r.actions] == [1, 1]
+                assert all(a.intent.locomotion.forward < -0.5 for a in r.actions)
+
+            # Tick 4 hits rollout boundary (ticks_since_swap == 3): ALL agents swap to v2 together!
+            r4 = await client.step(_make_batch(tick_id=4, agent_ids=(0, 1)))
+            assert r4 is not None
+            assert [a.policy_version for a in r4.actions] == [2, 2]
+            assert all(a.intent.locomotion.forward > 0.5 for a in r4.actions)
+            await client.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_target_mutation_barrier_preserves_attack_off_during_serving() -> None:
+    """When Head 2 switches/clears target, AttackOn/abilities are blocked while AttackOff works."""
+    model = TacticalPolicyNet()
+    with torch.no_grad():
+        # Force TargetPointer -> ClearTarget (1), AutoAttack -> AttackOff (2), Ability -> Kick (1)
+        model.target_fixed_head.bias.copy_(torch.tensor([-10.0, 20.0]))
+        model.auto_attack_head.bias.copy_(torch.tensor([0.0, 10.0, 20.0]))
+        model.ability_head.bias.fill_(0.0)
+        model.ability_head.bias[1] = 20.0  # Kick
+
+    engine = PolicyServerEngine(model, device="cpu", deterministic=True, policy_version=1)
+    batch = _make_batch(tick_id=1, agent_ids=(0,), auto_attack_on=True)
+    reply = engine.step_batch(1, batch)
+    intent = reply.actions[0].intent
+    assert intent.combat.target is not None and intent.combat.target.kind == "Clear"
+    assert intent.combat.auto_attack is False  # AttackOff STILL allowed on target change!
+    assert intent.combat.ability is None  # Kick blocked by target-mutation barrier!
+
+
+def test_fault_injection_delay_drop_duplicate_stale_and_disconnect() -> None:
+    """Verify every fault-injection mode behaves deterministically for host resilience tests."""
+
+    async def _run() -> None:
+        # 1. Artificial delay + duplicate + stale tick/epoch/session offsets
+        fault_cfg = FaultInjectionConfig(
+            delay_ms=50.0,
+            duplicate_reply=True,
+            stale_tick_offset=2,
+            stale_epoch_offset=1,
+            stale_session_offset=10,
+        )
+        engine = PolicyServerEngine(device="cpu", policy_version=3)
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0, fault_config=fault_cfg)
+        await server.start()
+        try:
+            cli = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli.connect()
+            t0 = time.perf_counter()
+            await cli.send_tick_batch(
+                _make_batch(tick_id=10, agent_ids=(0,), session_id=100, control_epoch=5)
+            )
+            rep1 = await cli.recv_action_batch()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            rep2 = await cli.recv_action_batch()
+
+            assert elapsed_ms >= 40.0
+            assert rep1 is not None and rep2 is not None
+            assert rep1 == rep2  # duplicate reply delivered back-to-back
+            assert rep1.actions[0].tick_id == 8  # stale_tick_offset=2
+            assert rep1.actions[0].control_epoch == 4  # stale_epoch_offset=1
+            assert rep1.actions[0].session_id == 90  # stale_session_offset=10
+            await cli.close()
+        finally:
+            await server.stop()
+
+        # 2. Dropped reply every 2nd batch + forced disconnect after 3 batches
+        fault_drop = FaultInjectionConfig(drop_every_n=2, disconnect_after_n=3)
+        server2 = AsyncIpcServer(
+            PolicyServerEngine(device="cpu", policy_version=1),
+            host="127.0.0.1",
+            port=0,
+            fault_config=fault_drop,
+        )
+        await server2.start()
+        try:
+            cli2 = AsyncIpcClient("127.0.0.1", server2.bound_port)
+            await cli2.connect()
+            # Batch 1 succeeds
+            r1 = await cli2.step(_make_batch(tick_id=1, agent_ids=(0,)))
+            assert r1 is not None and r1.batch_tick_id == 1
+
+            # Batch 2 is dropped -> client times out waiting
+            await cli2.send_tick_batch(_make_batch(tick_id=2, agent_ids=(0,)))
+            with pytest.raises(asyncio.TimeoutError):
+                await cli2.recv_action_batch(timeout_sec=0.1)
+
+            # Batch 3 succeeds, then server forcibly disconnects
+            r3 = await cli2.step(_make_batch(tick_id=3, agent_ids=(0,)))
+            assert r3 is not None and r3.batch_tick_id == 3
+
+            # Next read observes clean EOF from server disconnect
+            eof_reply = await cli2.recv_action_batch(timeout_sec=0.5)
+            assert eof_reply is None
+            await cli2.close()
+        finally:
+            await server2.stop()
+
+    asyncio.run(_run())
+
+
+def test_bad_protocol_version_closes_only_offending_connection() -> None:
+    """A malformed client connection closes cleanly without disrupting healthy clients."""
+
+    async def _run() -> None:
+        engine = PolicyServerEngine(device="cpu", policy_version=1)
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            healthy = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await healthy.connect()
+
+            # Send invalid protocol_version on a raw socket
+            bad_reader, bad_writer = await asyncio.open_connection("127.0.0.1", server.bound_port)
+            bad_wire = dataclasses.replace(
+                _make_batch(tick_id=1, agent_ids=(0,)), protocol_version=99
+            ).to_wire()
+            bad_writer.write(pack_length_prefixed(encode_msgpack(bad_wire)))
+            await bad_writer.drain()
+            assert await asyncio.wait_for(bad_reader.read(16), timeout=1.0) == b""
+            bad_writer.close()
+            await bad_writer.wait_closed()
+
+            # Healthy client continues unaffected
+            rep = await healthy.step(_make_batch(tick_id=1, agent_ids=(0,)))
+            assert rep is not None and rep.batch_tick_id == 1
+            await healthy.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_stochastic_mode_emits_finite_log_probs_and_serve_cli_parser() -> None:
+    """Stochastic sampling produces finite log-probs/values and CLI parser parses fault flags."""
+    from eq_agent_trainer.serve import build_arg_parser
+
+    records: list[StepInferenceRecord] = []
+    engine = PolicyServerEngine(
+        TacticalPolicyNet(),
+        device="cpu",
+        deterministic=False,
+        policy_version=2,
+        seed=42,
+        step_callback=records.extend,
+    )
+    reply = engine.step_batch(1, _make_batch(tick_id=1, agent_ids=(0, 1)))
+    assert len(reply.actions) == 2
+    assert len(records) == 2
+    for rec in records:
+        assert rec.policy_version == 2
+        assert torch.isfinite(torch.tensor(rec.log_prob)).item()
+        assert torch.isfinite(torch.tensor(rec.value)).item()
+
+    args = build_arg_parser().parse_args(
+        ["--port", "8888", "--rollout-horizon", "256", "--fault-delay-ms", "95", "--stochastic"]
+    )
+    assert args.port == 8888
+    assert args.rollout_horizon == 256
+    assert args.fault_delay_ms == 95.0
+    assert args.stochastic is True
+
+
+def test_refused_bad_checkpoint_leaves_weights_outputs_and_connection_untouched(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Wrong-shape or NaN checkpoints are refused whole; weights, outputs, and socket stay live."""
+
+    async def _run() -> None:
+        torch.manual_seed(10)
+        m1 = TacticalPolicyNet()
+        with torch.no_grad():
+            m1.locomotion_mode_head.bias.copy_(torch.tensor([0.0, 5.0, 0.0, 0.0]))
+            m1.steer_mean_head.bias.copy_(torch.tensor([-2.0, 0.5, 0.0]))
+
+        engine = PolicyServerEngine(
+            m1, device="cpu", deterministic=True, policy_version=1, rollout_horizon=2
+        )
+        before_sd = {k: v.detach().clone() for k, v in engine.model.state_dict().items()}
+
+        # Build a checkpoint with different weights + ONE wrong value_head shape
+        torch.manual_seed(99)
+        bad_shape_sd = TacticalPolicyNet().state_dict()
+        bad_shape_sd["value_head.2.weight"] = torch.zeros((2, 128))
+        bad_shape_path = tmp_path / "bad_shape.pt"
+        torch.save({"policy_version": 2, "state_dict": bad_shape_sd}, bad_shape_path)
+
+        # Build a checkpoint with a NaN tensor
+        bad_nan_sd = TacticalPolicyNet().state_dict()
+        bad_nan_sd["value_head.2.bias"] = torch.tensor([float("nan")])
+        bad_nan_path = tmp_path / "bad_nan.pt"
+        torch.save({"policy_version": 3, "state_dict": bad_nan_sd}, bad_nan_path)
+
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            cli = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli.connect()
+            b = _make_batch(tick_id=1, agent_ids=(0,), recurrent_reset=True)
+            ref_reply = await cli.step(b)
+            assert ref_reply is not None
+            assert ref_reply.actions[0].policy_version == 1
+
+            with caplog.at_level(logging.WARNING):
+                assert engine.stage_weights(bad_shape_path) is False
+                assert engine.stage_weights(bad_nan_path) is False
+
+            # Step across multiple rollout boundaries: connection stays open, weights & output equal
+            for tid in (2, 3, 4):
+                rep = await cli.step(_make_batch(tick_id=tid, agent_ids=(0,), recurrent_reset=True))
+                assert rep is not None
+                assert rep.actions[0].policy_version == 1
+                assert rep.actions[0].intent == ref_reply.actions[0].intent
+
+            for k, orig_v in before_sd.items():
+                assert torch.equal(engine.model.state_dict()[k], orig_v), f"Tensor {k} mutated!"
+            await cli.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_watch_checkpoint_reads_explicit_policy_version_and_persists_across_restart(
+    tmp_path: Path,
+) -> None:
+    """`--watch-checkpoint` uses the learner's stored `policy_version` and keeps it on restart."""
+    torch.manual_seed(3)
+    m1 = TacticalPolicyNet()
+    ckpt = tmp_path / "latest.pt"
+    save_policy_weights(m1, ckpt, policy_version=1)
+
+    engine = load_engine_from_checkpoint(ckpt, device="cpu", rollout_horizon=2, watch=True)
+    assert engine.policy_version == 1
+
+    # Tick 1 & 2 on version 1
+    r1 = engine.step_batch(1, _make_batch(tick_id=1, agent_ids=(0,)))
+    assert r1.actions[0].policy_version == 1
+
+    # Learner writes versions 2, 3, 4 rapidly before server polls once
+    for ver in (2, 3, 4):
+        m_next = TacticalPolicyNet()
+        save_policy_weights(m_next, ckpt, policy_version=ver)
+        # Ensure mtime advances reliably across coarse filesystem clocks
+        bump_ns = ckpt.stat().st_mtime_ns + ver * 1_000_000
+        os.utime(ckpt, ns=(bump_ns, bump_ns))
+
+    r2 = engine.step_batch(1, _make_batch(tick_id=2, agent_ids=(0,)))
+    assert r2.actions[0].policy_version == 1  # still inside rollout 1
+
+    # Tick 3 crosses rollout boundary -> jumps straight to learner version 4 (not 2!)
+    r3 = engine.step_batch(1, _make_batch(tick_id=3, agent_ids=(0,)))
+    assert r3.actions[0].policy_version == 4
+
+    # Restarting server from the same checkpoint starts at version 4 (not 1!)
+    restarted = load_engine_from_checkpoint(ckpt, device="cpu", rollout_horizon=2, watch=True)
+    assert restarted.policy_version == 4
+
+
+def test_rollout_horizon_counts_per_agent_ticks_across_two_connections() -> None:
+    """With two connections and horizon=4, each agent runs 4 ticks on v1 before swapping to v2."""
+
+    async def _run() -> None:
+        m1 = TacticalPolicyNet()
+        m2 = TacticalPolicyNet()
+        engine = PolicyServerEngine(m1, device="cpu", policy_version=1, rollout_horizon=4)
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            c1 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            c2 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await c1.connect()
+            await c2.connect()
+
+            assert engine.stage_weights(m2.state_dict(), new_version=2) is True
+
+            # 4 ticks on EACH connection (8 batches total): must stay on policy_version=1!
+            for tid in (1, 2, 3, 4):
+                r1 = await c1.step(_make_batch(tick_id=tid, agent_ids=(0,), session_id=100))
+                r2 = await c2.step(_make_batch(tick_id=tid, agent_ids=(0,), session_id=200))
+                assert r1 is not None and r2 is not None
+                assert r1.actions[0].policy_version == 1
+                assert r2.actions[0].policy_version == 1
+
+            # Tick 5 hits horizon=4 -> BOTH connections switch to policy_version=2!
+            r1_5 = await c1.step(_make_batch(tick_id=5, agent_ids=(0,), session_id=100))
+            r2_5 = await c2.step(_make_batch(tick_id=5, agent_ids=(0,), session_id=200))
+            assert r1_5 is not None and r2_5 is not None
+            assert r1_5.actions[0].policy_version == 2
+            assert r2_5.actions[0].policy_version == 2
+            await c1.close()
+            await c2.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_null_steps_and_connection_reset_handled_cleanly() -> None:
+    """`steps: null` and abrupt TCP RST close cleanly without disrupting healthy clients."""
+
+    async def _run() -> None:
+        engine = PolicyServerEngine(device="cpu", policy_version=1)
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            healthy = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await healthy.connect()
+
+            # 1. Send steps: None (null) -> server closes cleanly with protocol warning
+            r_null, w_null = await asyncio.open_connection("127.0.0.1", server.bound_port)
+            bad_msg = {
+                "protocol_version": PROTOCOL_VERSION,
+                "schema_version": OBS_SCHEMA_VERSION,
+                "batch_tick_id": 1,
+                "steps": None,
+            }
+            w_null.write(pack_length_prefixed(encode_msgpack(bad_msg)))
+            await w_null.drain()
+            assert await asyncio.wait_for(r_null.read(16), timeout=1.0) == b""
+            w_null.close()
+            await w_null.wait_closed()
+
+            # 2. Abrupt TCP RST via SO_LINGER (1, 0)
+            rst_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            rst_sock.connect(("127.0.0.1", server.bound_port))
+            rst_sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            rst_sock.close()
+            await asyncio.sleep(0.05)
+
+            # Healthy client continues unaffected
+            rep = await healthy.step(_make_batch(tick_id=1, agent_ids=(0,)))
+            assert rep is not None and rep.batch_tick_id == 1
+            await healthy.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
+
+
+def test_load_engine_warns_on_cuda_fallback_and_missing_checkpoint(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fallback to CPU and random initial weights both emit clear warnings."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with caplog.at_level(logging.WARNING):
+        engine = load_engine_from_checkpoint(None, device="cuda")
+    assert engine.device.type == "cpu"
+    assert engine.policy_version == 0
+    assert any("falling back to CPU" in rec.message for rec in caplog.records)
+    assert any("randomly initialized weights" in rec.message for rec in caplog.records)
+
+
+def test_engine_deep_copies_caller_model_without_in_place_mutation() -> None:
+    """Passing a model to `PolicyServerEngine` never mutates its dtype or weights in place."""
+    caller_model = TacticalPolicyNet()
+    orig_sd = {k: v.detach().clone() for k, v in caller_model.state_dict().items()}
+    target_device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    engine = PolicyServerEngine(caller_model, device=target_device, use_bf16=True, policy_version=1)
+    assert engine.stage_weights(TacticalPolicyNet().state_dict(), new_version=2, immediate=True)
+
+    for k, orig_v in orig_sd.items():
+        p = caller_model.state_dict()[k]
+        assert p.device.type == "cpu"
+        assert p.dtype == torch.float32
+        assert torch.equal(p, orig_v)

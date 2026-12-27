@@ -69,6 +69,14 @@ from eq_agent_trainer.featurizer import (
     featurize_observation,
     target_ptr_changes_target,
 )
+from eq_agent_trainer.ipc_server import (
+    AsyncIpcClient,
+    AsyncIpcServer,
+    FaultInjectionConfig,
+    PolicyServerEngine,
+    StepInferenceRecord,
+    load_engine_from_checkpoint,
+)
 from eq_agent_trainer.model import (
     ModelConfig,
     PolicyOutputs,
@@ -76,6 +84,8 @@ from eq_agent_trainer.model import (
     load_policy_weights,
     masked_logits,
     save_policy_weights,
+    unpack_policy_checkpoint,
+    validate_policy_state_dict,
 )
 
 __all__ = [
@@ -109,11 +119,14 @@ __all__ = [
     "AgentIntent",
     "AgentObservation",
     "AgentStepInput",
+    "AsyncIpcClient",
+    "AsyncIpcServer",
     "CampFilter",
     "CombatIntent",
     "CombatOverflowAction",
     "ConColorValue",
     "EventRingAccumulator",
+    "FaultInjectionConfig",
     "FeaturizedObservation",
     "FeaturizerConfig",
     "GoalDirective",
@@ -123,10 +136,12 @@ __all__ = [
     "NavHintObs",
     "PendingInviteObs",
     "PolicyOutputs",
+    "PolicyServerEngine",
     "ProtocolVersionError",
     "SchemaVersionError",
     "SelfObs",
     "SocialAction",
+    "StepInferenceRecord",
     "TacticalPolicyNet",
     "TargetAction",
     "TickBatch",
@@ -139,11 +154,14 @@ __all__ = [
     "featurize_observation",
     "group_episodes",
     "iter_eqtraj",
+    "load_engine_from_checkpoint",
     "load_policy_weights",
     "masked_logits",
     "read_eqtraj",
     "save_policy_weights",
     "split_episodes_by_id",
     "target_ptr_changes_target",
+    "unpack_policy_checkpoint",
+    "validate_policy_state_dict",
     "write_eqtraj",
 ]
