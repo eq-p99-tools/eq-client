@@ -329,6 +329,12 @@ fn checked_action(
     current: &Value,
 ) -> Result<Value, &'static str> {
     same_world(seen, current)?;
+    if seen["player_input_revision"] != current["player_input_revision"]
+        || seen["player_active"] == true
+        || current["player_active"] == true
+    {
+        return Err("player_takeover");
+    }
     let mut action = args.clone();
     action["kind"] = json!(name);
     if name == "group_accept" {
