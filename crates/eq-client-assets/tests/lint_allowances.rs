@@ -9,11 +9,11 @@
 //! again. A lint with no line here has a ceiling of zero. See
 //! docs/development.md, "Lint allowances".
 
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+#[path = "../test_support/sources.rs"]
+mod sources;
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The most allowances each lint may have across the workspace.
 const CEILINGS: &[(&str, usize)] = &[
@@ -146,46 +146,18 @@ fn list(body: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Every Rust source under `directory`, outside build output.
-fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            // Cargo's output folder stands beside a manifest; a source module
-            // may be named target too.
-            let build_output = path.file_name().is_some_and(|name| name == "target")
-                && directory.join("Cargo.toml").is_file();
-            if !build_output {
-                sources(&path, into);
-            }
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            into.push(path);
-        }
-    }
-}
-
 #[test]
 fn no_lint_has_more_allowances_than_its_ceiling() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut files = Vec::new();
-    sources(&root.join("crates"), &mut files);
-    sources(&root.join("apps"), &mut files);
-    assert!(
-        !files.is_empty(),
-        "no sources found under {}",
-        root.display()
-    );
-    let this = Path::new(file!()).file_name();
     let mut counts = BTreeMap::<String, usize>::new();
-    for file in files.iter().filter(|file| file.file_name() != this) {
-        let text = fs::read_to_string(file).unwrap_or_default();
-        for name in allowed(&text) {
-            *counts.entry(name).or_default() += 1;
+    sources::visit(&root, &["crates", "apps"], |file, text| {
+        if file != Path::new("crates/eq-client-assets/tests/lint_allowances.rs") {
+            for name in allowed(text) {
+                *counts.entry(name).or_default() += 1;
+            }
         }
-    }
+    })
+    .unwrap();
     let ceilings: BTreeMap<&str, usize> = CEILINGS.iter().copied().collect();
     let over: Vec<String> = counts
         .iter()
