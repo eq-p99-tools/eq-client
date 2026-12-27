@@ -69,6 +69,14 @@ from eq_agent_trainer.featurizer import (
     featurize_observation,
     target_ptr_changes_target,
 )
+from eq_agent_trainer.model import (
+    ModelConfig,
+    PolicyOutputs,
+    TacticalPolicyNet,
+    load_policy_weights,
+    masked_logits,
+    save_policy_weights,
+)
 
 __all__ = [
     "ABILITY_SLOTS",
@@ -111,12 +119,15 @@ __all__ = [
     "GoalDirective",
     "GroupMemberObs",
     "LocomotionIntent",
+    "ModelConfig",
     "NavHintObs",
     "PendingInviteObs",
+    "PolicyOutputs",
     "ProtocolVersionError",
     "SchemaVersionError",
     "SelfObs",
     "SocialAction",
+    "TacticalPolicyNet",
     "TargetAction",
     "TickBatch",
     "TrajectoryFileHeader",
@@ -128,7 +139,10 @@ __all__ = [
     "featurize_observation",
     "group_episodes",
     "iter_eqtraj",
+    "load_policy_weights",
+    "masked_logits",
     "read_eqtraj",
+    "save_policy_weights",
     "split_episodes_by_id",
     "target_ptr_changes_target",
     "write_eqtraj",
