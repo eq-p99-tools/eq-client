@@ -1158,7 +1158,13 @@ number or got it wrong, the dialog appears again. Typing the right number
 without pressing **OK** leaves the check unfinished. If another check
 arrives first, pressing **OK** tells you that you missed the check.
 
-The old automatic reply setting no longer has any effect.
+**Answer List Presence Polls** is off by default. If you turn it on, the
+client answers plain checks for you and writes a line to chat. This also
+works if a plain check is already open. You still have to answer numbered
+checks yourself and decide whether to join. If a numbered check arrives
+while you are in another window, the client asks for your attention. On
+Windows, look for the flashing taskbar button. Use `/chat list` for chat
+channels on P99.
 
 ## Chat server channels
 

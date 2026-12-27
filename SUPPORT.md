@@ -77,7 +77,8 @@ Mac-era merchant controls buy one unit or sell the selected stack directly.
 The movement and memorization options are offered on all current server
 policies for testing and start off. Reading the spellbook standing is a
 separate preference. On P99, use `/list` to ask about an item list.
-Joining and confirming that you are still present both require your input.
+Only you can join or answer a numbered check. **Answer List Presence Polls**
+can confirm plain checks for you.
 
 Both EQMac policies offer individual corpse-item requests.
 An EQMac receipt retires only the corpse-view row and matching manual pending

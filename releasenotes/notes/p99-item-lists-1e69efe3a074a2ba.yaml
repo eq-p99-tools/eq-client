@@ -1,4 +1,4 @@
 features:
   - "On P99, type `/list` to check an item list and choose **Yes** to join when invited. If a presence check shows a number, type `/list afk` followed by that number, then press **OK**."
-other:
-  - "The automatic reply setting for P99 item lists is gone. Use `/chat list` to see your chat channels on P99."
+fixes:
+  - "**Answer List Presence Polls** now confirms plain checks immediately and tells you in chat. You still answer numbered checks yourself."

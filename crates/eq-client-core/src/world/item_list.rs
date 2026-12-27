@@ -36,6 +36,7 @@ pub(super) struct ItemLists {
     join: Option<ItemListPrompt>,
     check: Option<ItemListPrompt>,
     submitted: Option<u64>,
+    last_confirmation: Option<u64>,
 }
 
 impl ItemLists {
@@ -131,6 +132,26 @@ impl ClientWorld {
                 lists.show(show(*prompt_id, ItemListKind::Check { number: *number }));
             }
             ItemListEvent::Resolved { prompt_id } => lists.finish(*prompt_id),
+            ItemListEvent::Confirmed { prompt_id } => {
+                // An immediate confirmation can replace an older, missed check
+                // without ever showing its own dialog. Join offers are separate.
+                if lists
+                    .last_confirmation
+                    .is_some_and(|last| last >= *prompt_id)
+                    || lists
+                        .check
+                        .is_some_and(|check| check.prompt_id > *prompt_id)
+                {
+                    return;
+                }
+                if let Some(check) = lists.check {
+                    lists.finish(check.prompt_id);
+                }
+                lists.last_confirmation = Some(*prompt_id);
+                news.notices.push(Notice::ItemList(
+                    "The client automatically answered the list presence check.".into(),
+                ));
+            }
             ItemListEvent::Removed { prompt_id } => {
                 if lists
                     .check
