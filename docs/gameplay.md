@@ -717,6 +717,12 @@ The program's wait is effect 234's total in ms, from your buffs (a type-4 record
 
 ## Spells, buffs and the hotbar
 
+On Project 1999, sit down and press **Meditate** in your spellbook to report
+that you are meditating. If the skin has no usable button, look beside Search
+and Sets. Press it again, stand or close the book to stop. Reading while
+standing does not let you meditate. A pressed button shows your choice.
+The server determines how much mana you recover.
+
 The spellbook supports scribing from a cursor scroll, memorizing into eight gems,
 and forgetting. Moving book entries and deleting spells are separate capabilities:
 P99 offers moving entries but not deleting them; EQEmu, TAKP and Quarm offer

@@ -1669,7 +1669,8 @@ fn the_spellbooks_places_arrows_and_labels_are_its_open_pages() {
     assert_eq!(does("DoneButton", book), said("Closes"));
     // The skin parks these at a pixel's size.
     assert_eq!(does("SBW_MemPage0_Button", book), said("LeftOut"));
-    assert_eq!(does("MeditateButton", book), said("LeftOut"));
+    // Its placement and the current server rule decide whether this one appears.
+    assert_eq!(does("MeditateButton", book), said("Meditate"));
     assert_eq!(
         window_label(book, "SBW_SpellName7"),
         Some(said(Shows::BookName(7)))

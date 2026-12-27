@@ -1,7 +1,13 @@
 //! The player's spellbook as the world keeps it: the book, the change in
 //! flight with the worker's last word on it, and the memorization gauge.
 //! [`Spellbook`] owns them.
-use crate::{BookActionStatus, SpellBook, SpellUpdate};
+use super::ClientWorld;
+use crate::{
+    BookActionStatus, Capability, ClientCommand, PostureState, SpellBook, SpellUpdate,
+    SpellbookCommand,
+    outbox::{Refusal, Sender},
+    stamp::Stamp,
+};
 use eq_network_game::spells::MemorizationProgress;
 
 /// What the world keeps of the character's spellbook.
@@ -14,6 +20,8 @@ pub(super) struct Spellbook {
     /// differ; it goes on across sessions.
     action_revision: u64,
     memorization: Option<MemorizationProgress>,
+    meditation: Meditation,
+    meditation_id: u64,
 }
 
 impl Spellbook {
@@ -64,6 +72,7 @@ impl Spellbook {
 
     /// The change in flight is dropped, with its gauge.
     pub(super) fn drop_action(&mut self) {
+        self.meditation = Meditation::Up;
         self.action = None;
         self.memorization = None;
     }
@@ -81,4 +90,109 @@ impl Spellbook {
             ..Self::default()
         }
     }
+}
+
+/// Local button intent, never an assertion about mana or a server reply.
+/// Releasing keeps a stop only while the local queue is full.
+#[derive(Default)]
+enum Meditation {
+    #[default]
+    Up,
+    Down {
+        reported: bool,
+    },
+    Releasing(Stamp),
+}
+
+impl Spellbook {
+    pub(super) fn reported(&mut self, id: Option<u64>, enabled: bool) {
+        // A session stop belongs to the press already reported, never a
+        // later one just sent from the book.
+        if let Meditation::Down { reported } = &mut self.meditation {
+            if enabled && id == Some(self.meditation_id) {
+                *reported = true;
+            } else if !enabled && id.is_none() && *reported {
+                self.meditation = Meditation::Up;
+            }
+        }
+    }
+
+    pub(super) fn refused(&mut self, id: u64, enabled: bool) -> bool {
+        if id != self.meditation_id {
+            return false;
+        }
+        if enabled {
+            self.meditation = Meditation::Up;
+        }
+        true
+    }
+}
+
+impl ClientWorld {
+    /// Whether this admission offers the spellbook's Meditate button.
+    #[must_use]
+    pub fn offers_meditation(&self) -> bool {
+        self.in_world()
+            && self.can(Capability::Meditation)
+            && self
+                .rules()
+                .is_some_and(|rules| rules.report_meditation.value)
+    }
+
+    /// Applies a book frame, returning the button's pressed state. Only
+    /// a seated player can start. Standing releases it even while reading
+    /// standing, and closing the book never leaves a press for the next one.
+    ///
+    /// # Errors
+    /// The line to show when a press needs a seat.
+    pub fn meditate(
+        &mut self,
+        open: bool,
+        clicked: bool,
+        outbox: &dyn Sender,
+    ) -> Result<bool, &'static str> {
+        if !self.offers_meditation() {
+            self.spellbook.meditation = Meditation::Up;
+            return Ok(false);
+        }
+        let available = open && self.camp().is_none();
+        let sitting =
+            self.player().and_then(|p| self.posture(p.spawn_id)) == Some(PostureState::Sitting);
+        if matches!(self.spellbook.meditation, Meditation::Down { .. })
+            && (!available || !sitting || clicked)
+        {
+            self.spellbook.meditation_id = self.spellbook.meditation_id.wrapping_add(1);
+            self.spellbook.meditation = outbox
+                .peek(self)
+                .map_or(Meditation::Up, Meditation::Releasing);
+        } else if clicked && available {
+            if !sitting {
+                return Err("You must be sitting to meditate.");
+            }
+            if matches!(self.spellbook.meditation, Meditation::Up) {
+                let request_id = self.spellbook.meditation_id.wrapping_add(1);
+                if outbox
+                    .post(self, |stamp| report(stamp, request_id, true))
+                    .is_ok()
+                {
+                    self.spellbook.meditation_id = request_id;
+                    self.spellbook.meditation = Meditation::Down { reported: false };
+                }
+            }
+        }
+        if let Meditation::Releasing(stamp) = self.spellbook.meditation
+            && outbox.deliver(self, report(stamp, self.spellbook.meditation_id, false))
+                != Err(Refusal::Busy)
+        {
+            self.spellbook.meditation = Meditation::Up;
+        }
+        Ok(matches!(self.spellbook.meditation, Meditation::Down { .. }))
+    }
+}
+
+fn report(stamp: Stamp, request_id: u64, enabled: bool) -> ClientCommand {
+    ClientCommand::Spellbook(stamp.on(SpellbookCommand::Meditate {
+        request_id,
+        enabled,
+    }))
 }

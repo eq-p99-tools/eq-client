@@ -30,6 +30,8 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
 - On Titanium, `click_with("alt", "spell_gem", 1)`, `click_with("alt", "book_place", 0)` (or `"book"` for a list row), and `click_with("alt", "buff", 1)` open the spell in the skin’s item display. Song buttons work the same way. The item-links report includes the displayed spell ID. An item’s received spell effect is shown when inspecting the item itself.
 - `spell_gem gem`: a gem from 1 to 8. `click` casts its spell and
   `right_click` forgets it.
+- `button spellbook MeditateButton` toggles Meditate on Project 1999 while
+  seated. The same name works for the skin's button and the footer button.
 - `button spellbook Spellbook_Search`: focus the Search field in either
   spellbook. Use `press` to type and `press("enter")` to finish. Filtered entries
   retain their received book slots. Use `button spellbook Spellbook_SearchClear`

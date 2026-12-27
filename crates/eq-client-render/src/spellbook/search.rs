@@ -68,7 +68,7 @@ pub(crate) struct Clear;
 /// A slim row below the skin's original geometry, or inside the fallback body.
 pub(crate) const FOOTER_HEIGHT: f32 = 26.0;
 
-pub(crate) fn spawn(parent: &mut ChildSpawnerCommands, node: Node) {
+pub(crate) fn spawn(parent: &mut ChildSpawnerCommands, node: Node, meditate: bool) {
     parent
         .spawn((
             windows::KeepsPress,
@@ -115,6 +115,7 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands, node: Node) {
                 Size::Small,
             );
             sets::ui::toggle(row);
+            if meditate {super::meditate::footer(row);}
         });
 }
 
