@@ -53,6 +53,15 @@
       "flags": [
         "--demo-entities"
       ]
+    },
+    {
+      "name": "ecommons-crowd",
+      "zone": "ecommons",
+      "x": -1485,
+      "y": 9,
+      "z": -51,
+      "heading": 128,
+      "flags": ["--bench-crowd", "120"]
     }
   ],
   "smoke_login": {

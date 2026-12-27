@@ -8,6 +8,23 @@ use eq_client_core::clock::{Fog, ZoneSky};
 use eq_client_render::{Preview, Source, TradePreview, WeatherPreview};
 
 #[test]
+fn bench_crowd_requires_an_offline_benchmark_and_admits_a_player() {
+    let args = ["eq-client", "--bench", "times.json", "--bench-crowd"];
+    for count in ["4", "120", "500"] {
+        let run = Arguments::try_parse_from(args.into_iter().chain([count])).unwrap();
+        assert!(matches!(
+            offline_source(&run),
+            Source::Offline(Preview { entities: true, .. })
+        ));
+    }
+    for count in ["0", "3", "501"] {
+        assert!(Arguments::try_parse_from(args.into_iter().chain([count])).is_err());
+    }
+    assert!(Arguments::try_parse_from(["eq-client", "--bench-crowd", "120"]).is_err());
+    assert!(Arguments::try_parse_from(args.into_iter().chain(["120", "--online"])).is_err());
+}
+
+#[test]
 fn version_reports_the_same_compile_time_identity_as_startup() {
     let result = Arguments::try_parse_from(["eq-client", "--version"]).unwrap_err();
     assert_eq!(result.kind(), clap::error::ErrorKind::DisplayVersion);
