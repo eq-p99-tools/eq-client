@@ -558,10 +558,16 @@ pub(super) fn carry_as(settings: Res<ViewerSettings>, mut state: ResMut<OnlineSt
 const FILES_OUTDATED: &str = "Some of your game files are not the ones the server expects. \
      You can play, but it may turn you away later. The chat names the files.";
 
-/// What the chat says of the game files the server warns about: the first few
-/// names; the log has them all.
+/// When the server gives no names, the same warning fits in the dialog and chat.
+const FILES_UNNAMED: &str = "You can play, but some game files differ from what the server expects. \
+    Update them, or the server may turn you away later.";
+
+/// Keep long lists in the log and show only the first few names in chat.
 fn outdated_files(files: &[String]) -> String {
     const NAMED: usize = 8;
+    if files.is_empty() {
+        return FILES_UNNAMED.into();
+    }
     let first = files
         .iter()
         .take(NAMED)
@@ -707,7 +713,12 @@ pub(super) fn receive(
                 let words = outdated_files(files);
                 chat.history.push(super::chat::system_line(words));
                 if let Some(asked) = asked.as_deref_mut() {
-                    asked.notify(FILES_OUTDATED.into());
+                    let notice = if files.is_empty() {
+                        FILES_UNNAMED
+                    } else {
+                        FILES_OUTDATED
+                    };
+                    asked.notify(notice.into());
                 }
                 return false;
             }
