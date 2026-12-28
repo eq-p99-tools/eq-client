@@ -1,0 +1,2 @@
+fixes:
+  - "New agent recordings omit names supplied with `--camp-allow-name` and `--camp-exclude-name` unless you enable `--record-debug-text`."
