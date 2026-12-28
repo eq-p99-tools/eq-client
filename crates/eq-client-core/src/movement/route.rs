@@ -467,7 +467,8 @@ pub struct Route {
     swum: Option<Vec3>,
     /// The last waypoint reached, where the way jumps a gap from it.
     brink: Option<Vec3>,
-    /// The last place passed, if they passed it falling, from anywhere over it.
+    /// The last place passed, if they passed it falling, from anywhere over it,
+    /// until they stand on something again.
     passed: Option<Vec3>,
     /// The last finished search's expansions, and whether positions remained.
     searched: Option<(usize, bool)>,
@@ -968,6 +969,7 @@ impl Route {
         self.waypoints.clear();
         self.crossings.clear();
         self.reached = 0;
+        self.passed = None;
         self.swum = None;
         self.unreachable = false;
         self.partial = false;
@@ -1328,6 +1330,7 @@ impl Route {
                             self.crossings.push_front(passage);
                         }
                         self.reached = 0;
+                        self.passed = None;
                     }
                 }
             }
@@ -1561,6 +1564,19 @@ impl Route {
             None => Some((feet, feet)),
         };
         let (from, _) = self.path.unwrap_or((feet, feet));
+        // A landing passed in the air counts once they stand down there. The
+        // run off the brink can carry them onto a floor beside it instead,
+        // such as a lift's, where the way on would lead over that floor. One
+        // who hops out of the water is over the place they swam to by right.
+        if !falling
+            && self.swum.is_none()
+            && let Some(landing) = self.passed.take()
+            && feet.y - landing.y > MAX_GROUNDED_STEP
+        {
+            self.waypoints.push_front(landing);
+            self.crossings.push_front(None);
+            self.reached -= 1;
+        }
         while let Some(&front) = self.waypoints.front() {
             let waypoint = self.stepping_off().unwrap_or(front);
             // The next step is the pad's: hold on it until it moves the
@@ -2067,7 +2083,9 @@ impl Route {
         self.lift_underfoot(world, feet, toward).or_else(|| {
             (!clear(world))
                 .then(|| leaving.iter().copied())?
-                .find(|end| clear(&world.without_doors(&[end.id])))
+                .find(|end| {
+                    !stands_on(world, feet, end.id) && clear(&world.without_doors(&[end.id]))
+                })
         })
     }
 
@@ -2091,7 +2109,7 @@ impl Route {
             self.low_height(),
         )
         .is_some_and(|way| (way.y - onto.y).abs() <= MAX_GROUNDED_STEP);
-        (!level && under(feet) != Some(end.id)).then_some(end)
+        (!level && !stands_on(world, feet, end.id)).then_some(end)
     }
 
     /// The door shut across the rest of a full stride, past a waypoint nearer
@@ -2129,6 +2147,14 @@ impl Route {
         let opened = world.with_doors_open(&[door]);
         path::walk(&opened, reached, to, self.low_height()).map(|_| door)
     }
+}
+
+/// Whether lift `id` holds the walker up, if only by its edge: when it leaves,
+/// it takes them along.
+fn stands_on(world: &CollisionWorld, feet: Vec3, id: u8) -> bool {
+    let held = |world: &CollisionWorld| world.support_height(feet, ABOARD, ABOARD).is_some();
+    world.ground_door(feet, ABOARD, ABOARD) == Some(id)
+        || held(world) && !held(&world.without_doors(&[id]))
 }
 
 /// The next few units of the way from `feet`.
