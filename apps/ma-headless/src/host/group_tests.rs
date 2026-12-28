@@ -339,7 +339,7 @@ fn outside_setup_other_invitations_are_left_unanswered() {
         let mut rig = slot("2", flags, 2);
         rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
         if rig.host.group.is_some() {
-            rig.host.start_group_run(rig.now);
+            rig.host.start_group_run(rig.now, &mut rig.output);
         }
         offer(&mut rig, "Stranger", 29);
         poll(&mut rig, None);
@@ -402,7 +402,7 @@ fn run_clock_waits_for_the_right_leader_roster_and_zone_peers() {
     assert!(!rig.host.group_ready());
     rig.receive(ClientEvent::World(WorldEvent::Despawn(13)));
     assert!(rig.host.group_ready());
-    rig.host.start_group_run(rig.now);
+    rig.host.start_group_run(rig.now, &mut rig.output);
 
     let command = ClientCommand::Group(
         rig.host

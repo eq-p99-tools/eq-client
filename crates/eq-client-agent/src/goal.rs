@@ -274,6 +274,15 @@ struct Contact {
 
 const SWING_MEMORY: Duration = Duration::from_secs(5);
 
+impl Contact {
+    fn current_victim(&self, now: Duration) -> Option<(u16, u64)> {
+        self.victim.filter(|_| {
+            now.checked_sub(self.at)
+                .is_some_and(|age| age < SWING_MEMORY)
+        })
+    }
+}
+
 /// One latest victim per NPC, scoped to a single admission.
 #[derive(Debug)]
 pub struct LatestVictims {
@@ -304,6 +313,31 @@ impl LatestVictims {
         self.untracked_attack
             .and_then(|at| now.checked_sub(at))
             .is_some_and(|age| age < SWING_MEMORY)
+    }
+
+    /// Use the same admission, spawn revisions and expiry as the observation.
+    /// Only compare recent contacts, without projecting a scene at every step.
+    pub(crate) fn under_attack(
+        &self,
+        world: &eq_client_core::world::ClientWorld,
+        now: Duration,
+    ) -> bool {
+        if !world.in_world() || world.session_id() != Some(self.admission) {
+            return false;
+        }
+        let Some(me) = world.player() else {
+            return false;
+        };
+        self.rest_interrupted(now)
+            || self.contacts.iter().any(|(&id, contact)| {
+                contact.current_victim(now) == Some((me.spawn_id, self.admission))
+                    && world.spawn(id).is_some_and(|spawn| {
+                        spawn.revision == contact.revision
+                            && spawn.health != Some(0)
+                            && world.displayed_spawn_kind(&spawn.state)
+                                == eq_client_core::SpawnKind::Npc
+                    })
+            })
     }
 
     /// Record a received melee swing, including a miss. For a confirmed taunt
@@ -340,12 +374,8 @@ impl LatestVictims {
     ) -> Option<(u16, u64)> {
         self.contacts
             .get(&npc_id)
-            .filter(|c| {
-                admission == self.admission
-                    && c.revision == revision
-                    && now.checked_sub(c.at).is_some_and(|age| age < SWING_MEMORY)
-            })
-            .and_then(|c| c.victim)
+            .filter(|c| admission == self.admission && c.revision == revision)
+            .and_then(|c| c.current_victim(now))
     }
 
     /// Replace the victim fields using current spawn identities and a monotonic

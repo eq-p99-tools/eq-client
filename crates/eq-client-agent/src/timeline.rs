@@ -88,6 +88,26 @@ impl ControlTimeline {
         }
     }
 
+    // Switch only between intervals. A recording-only launch cannot acquire
+    // control, and an interval already open keeps its original attribution.
+    pub(crate) fn begin_setup_defense(&mut self) -> Option<TrajectorySource> {
+        if self.interval.is_some() || self.policy == TrajectorySource::Human {
+            return None;
+        }
+        Some(std::mem::replace(
+            &mut self.policy,
+            TrajectorySource::Heuristic,
+        ))
+    }
+
+    pub(crate) fn restore_policy(&mut self, policy: TrajectorySource) {
+        self.policy = policy;
+    }
+
+    pub(crate) fn uses_heuristic(&self) -> bool {
+        self.policy == TrajectorySource::Heuristic
+    }
+
     /// Capture the preceding interval before applying input to this observation.
     /// The caller schedules this at 10 Hz and after a mid-interval takeover.
     pub fn beat(&mut self, now: Instant, mut obs: AgentObservation) -> Beat {
