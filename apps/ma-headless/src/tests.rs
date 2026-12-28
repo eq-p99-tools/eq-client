@@ -8,6 +8,9 @@ use clap::Parser;
 use eq_client_core::{Capability, PlayerState, WorldPosition};
 use std::sync::mpsc::{self, Receiver};
 
+#[path = "host/group_tests.rs"]
+mod group;
+
 fn field(key: &str) -> Option<String> {
     Some(
         match key {

@@ -87,6 +87,7 @@ impl CampZones {
 
 pub(crate) struct Host {
     pub slot: u32,
+    pub group: Option<crate::group::Group>,
     options: LocalAgentOptions,
     world: ClientWorld,
     queue: Queue,
@@ -128,6 +129,7 @@ impl Host {
         let outage = matches!(options.policy, Some(PolicyChoice::Ipc(_))).then_some(now);
         Self {
             slot,
+            group: None,
             options,
             world: ClientWorld::default(),
             queue: Queue::new(commands, wake),
@@ -299,7 +301,12 @@ impl Host {
         }
         // Entered and Ready can arrive separately. Start the clock once both hold.
         if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
-            self.until = Some(now + self.duration);
+            let limit = if self.group.is_some() {
+                ENTRY_TIMEOUT
+            } else {
+                self.duration
+            };
+            self.until = Some(now + limit);
             if self.outage.is_some() {
                 self.outage = Some(now);
             }
@@ -350,7 +357,11 @@ impl Host {
                     && done.admission_id == self.admission
                     && done.outcome == CampOutcome::LogoutReply
                 {
-                    Ok(())
+                    if self.group.is_some() {
+                        Err("group setup did not finish before camp")
+                    } else {
+                        Ok(())
+                    }
                 } else {
                     Err("camp unconfirmed")
                 },
@@ -511,7 +522,31 @@ impl Host {
         })
     }
 
-    /// The deadline runs from first admission across transfers and respawns.
+    pub fn group_ready(&self) -> bool {
+        !self.done()
+            && self.camping.is_none()
+            && self.group.as_ref().is_some_and(|g| g.ready(&self.world))
+    }
+
+    pub fn start_group_run(&mut self, now: Instant) {
+        self.group = None;
+        self.queue.group_managed = true;
+        self.until = Some(now + self.duration);
+    }
+
+    /// Setup runs before binding any policy goal or starting the run clock.
+    fn form_group(&mut self, now: Instant) {
+        self.attack_tick(now, true);
+        let Some(commands) = self.commands(now) else {
+            return;
+        };
+        if let (Some(agent), Some(group)) = (&mut self.controller, &mut self.group) {
+            agent.expire(now, RECEIPT_LIMIT);
+            group.step(&self.world, agent, &self.queue, commands);
+        }
+    }
+
+    /// The deadline persists across transfers and respawns.
     pub fn prepare(&mut self, cache: Option<&mut ZoneCache>, now: Instant, output: &mut Output) {
         if self.done() {
             return;
@@ -536,6 +571,10 @@ impl Host {
             if let Err(reason) = self.camp(now, output) {
                 self.fail(reason);
             }
+            return;
+        }
+        if self.group.is_some() {
+            self.form_group(now);
             return;
         }
         self.bind(now, output);

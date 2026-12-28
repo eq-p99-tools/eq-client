@@ -89,6 +89,126 @@ fn model() -> PolicyChoice {
     PolicyChoice::Ipc("127.0.0.1:1301".parse().unwrap())
 }
 
+#[test]
+fn runner_invites_before_binding_use_the_real_queue_and_pending_peer() {
+    use eq_client_core::{SpawnKind, group::GroupUpdate};
+    let (mut host, mut agent) = Host::new(Some(model()));
+    let mut peer = crate::actors::tests::npc(22);
+    peer.name = "Rin".into();
+    peer.kind = SpawnKind::Player;
+    host.apply(&mut agent, WorldEvent::Spawns(vec![peer]), 0);
+    let revision = host.world.spawn(22).unwrap().revision;
+    let invite = |host: &Host, agent: &mut AgentController, revision| {
+        agent.setup_group(
+            &host.world,
+            &host.queue,
+            host.context,
+            SocialAction::GroupInvite {
+                spawn_id: 22,
+                revision,
+            },
+        )
+    };
+    assert_eq!(
+        invite(&host, &mut agent, revision + 1),
+        Err(RejectionReason::StaleRevision)
+    );
+    host.queue.busy = true;
+    assert_eq!(
+        invite(&host, &mut agent, revision),
+        Err(RejectionReason::QueueFull)
+    );
+    assert!(agent.evidence.group_idle());
+    host.queue.busy = false;
+    invite(&host, &mut agent, revision).unwrap();
+    host.apply(
+        &mut agent,
+        WorldEvent::Group(GroupUpdate::Inviting {
+            player: "Rin".into(),
+        }),
+        10,
+    );
+    assert!(!agent.armed() && agent.capture().is_none() && host.world.group().is_none());
+    agent.expire(
+        host.context.stamp.created + Duration::from_secs(3),
+        Duration::from_secs(2),
+    );
+    assert_eq!(
+        invite(&host, &mut agent, revision),
+        Err(RejectionReason::ControlRevoked)
+    );
+    assert_eq!(
+        host.queue.sent.borrow().as_slice(),
+        [ClientCommand::Group(
+            host.context.stamp.on(host.world.group_invite("Rin"))
+        )]
+    );
+    host.apply(
+        &mut agent,
+        WorldEvent::Group(GroupUpdate::Members {
+            leader: "Example".into(),
+            members: vec!["Rin".into()],
+        }),
+        3100,
+    );
+    assert!(agent.evidence.group_idle());
+    assert_eq!(
+        invite(&host, &mut agent, revision),
+        Err(RejectionReason::ControlRevoked)
+    );
+}
+
+#[test]
+fn runner_answers_only_the_current_invitation_without_declining_or_disbanding() {
+    use eq_client_core::group::{GroupUpdate, InvitationId, InvitationKind};
+    let (mut host, mut agent) = Host::new(None);
+    host.apply(
+        &mut agent,
+        WorldEvent::Group(GroupUpdate::Invited {
+            inviter: "Rin".into(),
+            player: "Example".into(),
+            kind: InvitationKind::Initial,
+            id: InvitationId::new(7),
+        }),
+        0,
+    );
+    let mut send = |action| agent.setup_group(&host.world, &host.queue, host.context, action);
+    for action in [
+        SocialAction::GroupDecline { invitation_id: 7 },
+        SocialAction::GroupDisband,
+        SocialAction::Chat {
+            channel: crate::ChatChannel::Say,
+            target: None,
+            text: "Hello".into(),
+        },
+    ] {
+        assert_eq!(send(action), Err(RejectionReason::ControlRevoked));
+    }
+    assert_eq!(
+        send(SocialAction::GroupAccept { invitation_id: 6 }),
+        Err(RejectionReason::StaleRevision)
+    );
+    send(SocialAction::GroupAccept { invitation_id: 7 }).unwrap();
+    assert_eq!(
+        send(SocialAction::GroupAccept { invitation_id: 7 }),
+        Err(RejectionReason::ControlRevoked)
+    );
+    assert_eq!(
+        host.queue.sent.borrow().as_slice(),
+        [ClientCommand::Group(
+            host.context.stamp.on(host.world.group_follow())
+        )]
+    );
+    host.apply(
+        &mut agent,
+        WorldEvent::Group(GroupUpdate::Following {
+            inviter: "Rin".into(),
+        }),
+        10,
+    );
+    assert!(!agent.evidence.group_idle() && host.world.group().is_none());
+}
+
 fn action(step: &AgentStepInput) -> AgentActionReply {
     AgentActionReply {
         agent_id: step.agent_id,

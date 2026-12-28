@@ -44,7 +44,7 @@ pub struct CommandContext {
     pub attack_on_assist: bool,
 }
 
-fn refusal(error: Refusal) -> Why {
+pub(crate) fn refusal(error: Refusal) -> Why {
     match error {
         Refusal::Busy => Why::QueueFull,
         _ => Why::ControlRevoked,

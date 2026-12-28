@@ -187,6 +187,17 @@ fn drive(
         if pending.len() == 0 && sessions.iter().all(|s| s.host.done()) {
             return result;
         }
+        if pending.len() == 0
+            && result.is_ok()
+            && frame.is_some()
+            && sessions.iter().all(|s| s.host.group_ready())
+        {
+            let start = Instant::now();
+            for session in &mut *sessions {
+                session.host.start_group_run(start);
+            }
+            eprintln!("all slots confirmed the group roster, starting the run clock");
+        }
         if let Some(service) = link {
             poll(service, sessions, output);
         }

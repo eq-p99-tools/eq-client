@@ -1,5 +1,6 @@
 //! Private windowless `EQEmu` sessions with one shared inference scheduler.
 mod config;
+mod group;
 mod host;
 mod observe;
 mod run;

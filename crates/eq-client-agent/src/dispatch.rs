@@ -116,7 +116,7 @@ impl DispatchFrame<'_> {
         let owner = &mut *self.owner;
         self.context.submit(self.world, request, |world, command| {
             if let ClientCommand::Group(group) = &command
-                && !owner.group_available(&group.command)
+                && !owner.group_available(group)
             {
                 return Err(Refusal::Away);
             }
@@ -310,7 +310,7 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     pub(crate) struct Queue {
-        busy: bool,
+        pub(crate) busy: bool,
         pub(crate) sent: RefCell<Vec<ClientCommand>>,
     }
 

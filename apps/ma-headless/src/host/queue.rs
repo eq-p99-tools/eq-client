@@ -19,6 +19,7 @@ pub(super) const READY: Ready = Ready {
 };
 
 pub(super) struct Queue {
+    pub(super) group_managed: bool,
     tx: SyncSender<ClientCommand>,
     wake: Wake,
     stamp: Option<Stamp>,
@@ -29,6 +30,7 @@ pub(super) struct Queue {
 impl Queue {
     pub(super) fn new(tx: SyncSender<ClientCommand>, wake: Wake) -> Self {
         Self {
+            group_managed: false,
             tx,
             wake,
             stamp: None,
@@ -72,6 +74,9 @@ impl Sender for Queue {
     }
 
     fn check_command(&self, world: &ClientWorld, command: &ClientCommand) -> Result<(), Refusal> {
+        if self.group_managed && matches!(command, ClientCommand::Group(_)) {
+            return Err(Refusal::Unavailable(eq_client_core::Capability::Grouping));
+        }
         let stamp = self.stamp_now(world)?;
         if command.session_id() != Some(stamp.session_id) {
             return Err(Refusal::Away);
