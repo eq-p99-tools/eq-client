@@ -120,9 +120,6 @@ pub(super) struct Zone {
     /// Received destination zones by authored reference and their admission state.
     pub(super) line_zones: LineZones,
     pub(super) objects: Objects,
-    // A new object report can reuse a drop ID, even with the same model and position.
-    object_sequence: u64,
-    object_revisions: BTreeMap<u32, u64>,
     /// The corpse and the merchant are the zone's.
     pub(super) trade: Trade,
     /// How the zone's sky and fog look, once the zone says.
@@ -166,38 +163,6 @@ pub(super) struct Zone {
 }
 
 impl Zone {
-    fn record_objects(&mut self, update: &crate::ground::ObjectUpdate) {
-        use crate::ground::ObjectUpdate;
-        let id = match update {
-            ObjectUpdate::Snapshot(_) => None,
-            ObjectUpdate::Spawn(object) => Some(object.drop_id),
-            ObjectUpdate::Remove { drop_id, .. } => {
-                self.object_revisions.remove(drop_id);
-                return;
-            }
-            _ => return,
-        };
-        let Some(next) = self.object_sequence.checked_add(1) else {
-            self.object_revisions.clear();
-            return;
-        };
-        self.object_sequence = next;
-        if let Some(id) = id {
-            if self.objects.entries().contains_key(&id) {
-                self.object_revisions.insert(id, next);
-            } else {
-                self.object_revisions.remove(&id);
-            }
-        } else {
-            self.object_revisions = self
-                .objects
-                .entries()
-                .keys()
-                .map(|&id| (id, next))
-                .collect();
-        }
-    }
-
     /// Spawns appear, or replace what had their IDs; each is drawn anew.
     pub(super) fn appear(&mut self, spawns: &[SpawnState], revision: &mut u64, now: Instant) {
         for spawn in spawns {
@@ -1002,13 +967,6 @@ impl super::ClientWorld {
         }
     }
 
-    /// Current object identity within this admission. A new snapshot supersedes
-    /// all previous entries. A single new placement supersedes only its drop ID.
-    #[must_use]
-    pub fn object_revision(&self, drop_id: u32) -> Option<u64> {
-        self.zone.object_revisions.get(&drop_id).copied()
-    }
-
     /// The server's word on the zone's objects: a container the player asked
     /// for opens, or is in use by someone else; one opened unasked the
     /// session closes again, and it never shows. One the session closed
@@ -1054,7 +1012,6 @@ impl super::ClientWorld {
             _ => (),
         }
         self.zone.objects.apply(update);
-        self.zone.record_objects(update);
         if let crate::ground::ObjectUpdate::Closed { drop_id } = update {
             if self
                 .zone

@@ -1211,20 +1211,6 @@ impl ClientWorld {
         self.moving.grant()
     }
 
-    /// Whether the player asked to camp or the session already began camping.
-    /// A local request does not confirm the worker has started its countdown.
-    #[must_use]
-    pub const fn camp_requested(&self) -> bool {
-        self.camping.requested()
-    }
-
-    /// Most recent local camp attempt and the last one refused or abandoned.
-    /// These counters are local to this world, never server acknowledgements.
-    #[must_use]
-    pub const fn camp_attempts(&self) -> (u64, Option<u64>) {
-        self.camping.attempts()
-    }
-
     /// Camping under way.
     #[must_use]
     pub const fn camp(&self) -> Option<Camp> {
