@@ -114,6 +114,19 @@ impl Workbench {
         self.job.pending(Some(self.generation))
     }
 
+    fn prepare_run(
+        &self,
+        settings: &crate::ViewerConfig,
+        online: bool,
+    ) -> Result<(crate::script::ViewerRun, crate::script::Program), String> {
+        let viewer = Script::for_viewer(settings, online)?;
+        let program = self.document.program().map_err(|error| error.to_string())?;
+        if program.statement_count() == 0 {
+            return Err("Add a statement before running.".into());
+        }
+        Ok((viewer, program))
+    }
+
     /// Whether the run shows this document's text, so the document's
     /// statement lines, caret and dots describe it. A run started from the
     /// command line or the control protocol has a source of its own.
@@ -500,44 +513,46 @@ fn controls(
                     ),
                 };
             }
-            Action::Run | Action::RunToCursor => match state.document.program() {
-                Ok(program) if program.statement_count() == 0 => {
-                    state.message = "Add a statement before running.".into();
-                }
-                Ok(program) => {
-                    // Dots on lines without a statement are kept but not used.
-                    let statements = program.statement_lines();
-                    let dots = state
-                        .document
-                        .breakpoints
-                        .intersection(&statements)
-                        .copied()
-                        .collect();
-                    let run_to = if matches!(action, Action::RunToCursor) {
-                        let Some(line) = state
-                            .caret_line
-                            .and_then(|line| breakpoints::statement_at(line, &statements))
-                        else {
-                            state.message = "Place the caret on or above a statement.".into();
-                            continue;
-                        };
-                        Some(line)
-                    } else {
-                        None
+            Action::Run | Action::RunToCursor => {
+                let (viewer, program) = match state.prepare_run(&settings.0, online.enabled) {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        state.message = error;
+                        continue;
+                    }
+                };
+                // Dots on lines without a statement are kept but not used.
+                let statements = program.statement_lines();
+                let dots = state
+                    .document
+                    .breakpoints
+                    .intersection(&statements)
+                    .copied()
+                    .collect();
+                let run_to = if matches!(action, Action::RunToCursor) {
+                    let Some(line) = state
+                        .caret_line
+                        .and_then(|line| breakpoints::statement_at(line, &statements))
+                    else {
+                        state.message = "Place the caret on or above a statement.".into();
+                        continue;
                     };
-                    state.run_target = None;
-                    let script = Script::for_viewer(program, &settings.0, online.enabled)
-                        .run_length(state.run_length)
-                        .with_breakpoints(dots, run_to);
-                    commands.insert_resource(script.status().clone());
-                    commands.insert_resource(RunControl::default());
-                    commands.insert_resource(script);
-                    focus.clear();
-                    state.tab = Tab::Execution;
-                    state.message = "Running the current buffer; the file is unchanged.".into();
-                }
-                Err(error) => state.message = error.to_string(),
-            },
+                    Some(line)
+                } else {
+                    None
+                };
+                state.run_target = None;
+                let script = viewer
+                    .program(program)
+                    .run_length(state.run_length)
+                    .with_breakpoints(dots, run_to);
+                commands.insert_resource(script.status().clone());
+                commands.insert_resource(RunControl::default());
+                commands.insert_resource(script);
+                focus.clear();
+                state.tab = Tab::Execution;
+                state.message = "Running the current buffer; the file is unchanged.".into();
+            }
             Action::Pause
             | Action::Resume
             | Action::Step

@@ -93,6 +93,7 @@ fn run(presets: Presets, installation: Installation, launch: Launch) -> Launcher
         None,
         installation,
         SessionOptions {
+            agent: eq_client_agent::AgentOptions::default(),
             install: installation_directory(),
             zone_layout: eq_client_assets::LayoutInForce::default(),
             settings: None,
@@ -301,6 +302,39 @@ fn only_the_launchs_preset_takes_its_login_server_world_and_character() {
         (other.host.as_str(), other.server.as_str()),
         ("login.eqemulator.net", "")
     );
+}
+
+#[test]
+fn a_private_launch_cannot_switch_presets_or_reopen_without_its_address_override() {
+    use clap::Parser;
+    for args in [
+        ["--policy", "heuristic"],
+        ["--record-trajectories", "test.eqtraj"],
+    ] {
+        let mut launcher = launcher(titanium());
+        launcher.options.agent =
+            crate::Arguments::try_parse_from(std::iter::once("eq-client").chain(args))
+                .unwrap()
+                .agent;
+        let chosen = launcher.login(2, "", "").unwrap();
+        assert_eq!(chosen.host, "192.168.1.20");
+        assert_eq!(
+            launcher.availability(2, &launcher.presets.list[2]),
+            Availability::Here
+        );
+        for index in [0, 3] {
+            assert!(matches!(
+                launcher.availability(index, &launcher.presets.list[index]),
+                Availability::Unavailable(_)
+            ));
+            assert!(launcher.login(index, "", "").is_err());
+        }
+        launcher.presets.list[2].installation = Some(PathBuf::from("D:/Other"));
+        assert!(matches!(
+            launcher.availability(2, &launcher.presets.list[2]),
+            Availability::Unavailable(_)
+        ));
+    }
 }
 
 #[test]

@@ -29,6 +29,74 @@ fn select_preview_profile_scope_excludes_secrets_and_isolates_logins() {
 use super::*;
 
 #[test]
+fn the_last_login_settings_are_locked_for_policy_and_recording_only() {
+    use clap::Parser;
+    use eq_client_agent::PolicyChoice;
+
+    let login = |host: &str, protocol| Login {
+        protocol,
+        host: host.into(),
+        port: 5998,
+        account: String::new(),
+        password: Zeroizing::new(String::new()),
+        server: "Example".into(),
+        character: String::new(),
+    };
+    let settings = |args: &[&str]| {
+        let args = crate::Arguments::try_parse_from(
+            std::iter::once("eq-client").chain(args.iter().copied()),
+        )
+        .unwrap();
+        crate::session_options(
+            &args,
+            (std::path::Path::new("."), None),
+            &eq_client_assets::LayoutInForce::default(),
+            false,
+            DisplaySnapshot::default(),
+        )
+    };
+    let mut ordinary = settings(&[]);
+    let public = || login("203.0.113.4", ServerProtocol::EqEmu);
+    let (client, absent) = configuration(public(), &ordinary).unwrap();
+    assert!(absent.is_none() && !client.local_only);
+    ordinary.local_only = true;
+    assert!(configuration(public(), &ordinary).unwrap().0.local_only);
+
+    let policy = settings(&[
+        "--policy",
+        "heuristic",
+        "--policy-autostart",
+        "--goal",
+        "idle",
+    ]);
+    let recording = settings(&["--record-trajectories", "local.eqtraj"]);
+    for options in [&policy, &recording] {
+        assert!(
+            options
+                .agent
+                .check_graphical_login(ServerProtocol::EqEmu, "127.0.0.1", 5998)
+                .is_ok()
+        );
+        // A valid earlier preset cannot authorize a changed final address or protocol.
+        assert!(configuration(public(), options).is_err());
+        assert!(configuration(login("127.0.0.1", ServerProtocol::Takp), options).is_err());
+        let (client, validated) =
+            configuration(login("192.168.1.20", ServerProtocol::EqEmu), options).unwrap();
+        assert!(client.local_only);
+        assert_eq!(client.host, "192.168.1.20");
+        assert_eq!(client.server, "Example");
+        let checked = validated.unwrap();
+        if let Some(path) = checked.record_trajectories {
+            assert_eq!(path, PathBuf::from("local.eqtraj"));
+            assert!(checked.policy.is_none() && !checked.policy_autostart);
+        } else {
+            assert_eq!(checked.policy, Some(PolicyChoice::Heuristic));
+            assert!(checked.policy_autostart);
+        }
+    }
+}
+
+#[test]
 fn spell_bridge_filters_lifecycle_and_tables_by_network_requirement() {
     use eq_client_core::spell_tables::{Binding, Context, Event, Policy, Stage, Table, Update};
     use eq_network::client::{ConnectionStage, SessionStatus};
@@ -214,6 +282,7 @@ fn full_event_queue_does_not_block_worker_shutdown() {
         panic!("terminal notification blocked on an undrained event queue");
     }
     let owner = SessionWorker {
+        agent: None,
         cancel: CancellationToken::default(),
         worker: Some(worker),
         reason: Arc::new(Mutex::new(Some(Failure {
@@ -611,6 +680,7 @@ fn worker_with_receive_clock() -> (SessionWorker, mpsc::Sender<()>) {
     started.recv_timeout(Duration::from_secs(2)).unwrap();
     (
         SessionWorker {
+            agent: None,
             cancel: CancellationToken::default(),
             worker: Some(worker),
             reason: Arc::new(Mutex::new(None)),

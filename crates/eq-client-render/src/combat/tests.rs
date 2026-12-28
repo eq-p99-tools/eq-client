@@ -623,9 +623,31 @@ fn assist_answered(app: &mut App, on: bool) {
     idle(app, 0.0);
 }
 
+fn attack_sources(app: &mut App) -> std::sync::mpsc::Receiver<(crate::outbox::Issuer, bool)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.world_mut()
+        .resource_mut::<crate::outbox::Outbox>()
+        .set_observer(Some(std::sync::Arc::new(
+            move |_, command, issuer, accepted| {
+                if matches!(
+                    command,
+                    ClientCommand::Combat(Stamped {
+                        command: CombatCommand::AutoAttack { .. },
+                        ..
+                    })
+                ) {
+                    tx.send((issuer, accepted)).unwrap();
+                }
+            },
+        )));
+    rx
+}
+
 #[test]
 fn attack_on_assist_starts_the_attack_when_the_answer_sets_the_target() {
+    use crate::outbox::Issuer;
     let (mut app, rx) = attacking(eq_client_assets::ui::InstalledClient::Titanium);
+    let sources = attack_sources(&mut app);
     assist_answered(&mut app, true);
     assert_eq!(sent(&rx), Some(true));
     assert!(attack(&app).on());
@@ -633,6 +655,12 @@ fn attack_on_assist_starts_the_attack_when_the_answer_sets_the_target() {
     // One answer starts it once.
     idle(&mut app, 0.1);
     assert_eq!(sent(&rx), None);
+    press(&mut app);
+    assert_eq!(sent(&rx), Some(false));
+    assert_eq!(
+        sources.try_iter().collect::<Vec<_>>(),
+        [(Issuer::Automatic, true), (Issuer::Player, true)]
+    );
 }
 
 #[test]
@@ -750,6 +778,7 @@ fn titanium_keeps_attacking_through_a_posture_and_the_feign_press_ends_it_quietl
 #[test]
 fn a_forced_off_that_meets_a_full_queue_goes_again_until_it_leaves() {
     use crate::online::testing;
+    use crate::outbox::Issuer;
     // The Mac-era client's posture rule makes the forced off.
     let (mut app, rx) = attacking(eq_client_assets::ui::InstalledClient::EqMac);
     press(&mut app);
@@ -760,6 +789,7 @@ fn a_forced_off_that_meets_a_full_queue_goes_again_until_it_leaves() {
         ClientCommand::Combat(Stamp::now(7).on(CombatCommand::AutoAttack { enabled: true }));
     tx.try_send(filler).unwrap();
     app.insert_resource(crate::outbox::Outbox::new(Some(tx)));
+    let sources = attack_sources(&mut app);
     testing::news(
         &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
         [eq_client_core::WorldEvent::Posture {
@@ -780,6 +810,10 @@ fn a_forced_off_that_meets_a_full_queue_goes_again_until_it_leaves() {
     app.update();
     assert_eq!(sent(&full), None);
     assert!(!off_waits(&app));
+    assert_eq!(
+        sources.try_iter().collect::<Vec<_>>(),
+        [(Issuer::Automatic, false), (Issuer::Automatic, true)]
+    );
 }
 
 /// The toggles that left for `session`, in order.

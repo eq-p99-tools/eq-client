@@ -19,6 +19,7 @@ mod commands;
 mod installed;
 pub(crate) mod modifiers;
 pub(crate) mod movement;
+pub(crate) mod player;
 pub(crate) use commands::{ChatKey, KeyLine};
 pub(crate) mod presses;
 pub(crate) mod search;

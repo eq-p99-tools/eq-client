@@ -40,6 +40,11 @@ pub(super) struct Motion {
 
 impl Motion {
     #[cfg(test)]
+    pub(super) fn test_controls(&mut self) -> &mut Controls {
+        &mut self.controls
+    }
+
+    #[cfg(test)]
     pub(super) fn test_clock(&mut self, now: Instant) {
         self.controls.test.now = Some(now);
     }

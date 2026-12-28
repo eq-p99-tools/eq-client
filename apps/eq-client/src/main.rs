@@ -27,6 +27,7 @@ use eq_client_core::{
     character_creation::Draft,
     clock::{Fog, ZoneSky},
     creation::Rules,
+    file_names::default_settings_directory,
     machine::DisplaySnapshot,
 };
 use eq_client_render::{
@@ -227,6 +228,10 @@ struct Arguments {
     #[arg(long)]
     online: bool,
 
+    /// Policy and trajectory options apply only to the launch's private login.
+    #[command(flatten)]
+    agent: eq_client_agent::AgentOptions,
+
     /// Open the offline zone viewer instead of the login screen.
     #[arg(long, conflicts_with = "online")]
     offline: bool,
@@ -280,18 +285,18 @@ struct Arguments {
     /// workbench. Runs whether or not the client window is focused, and
     /// ends early only when the player's own movement keys take the character.
     /// Screenshots are saved beside it.
-    #[arg(long, conflicts_with = "screenshot")]
+    #[arg(long, conflicts_with_all = ["screenshot", "AgentOptions"])]
     script: Option<PathBuf>,
 
     /// Parse the complete script and exit before session, asset or graphics setup.
-    #[arg(long, requires = "script", conflicts_with = "script_follow")]
+    #[arg(long, requires = "script", conflicts_with_all = ["script_follow", "AgentOptions"])]
     check_script: bool,
 
     /// Print a Markdown report of the server messages past sessions
     /// dropped or could not read, from these gap files or folders, or from
     /// the settings directory's `gaps` folder when none are named, then
     /// exit.
-    #[arg(long, num_args = 0.., value_name = "PATH")]
+    #[arg(long, num_args = 0.., value_name = "PATH", conflicts_with = "AgentOptions")]
     gap_report: Option<Vec<PathBuf>>,
 
     /// Include body samples in `--gap-report`. They may hold what other
@@ -326,7 +331,7 @@ struct Arguments {
     script_run_length: eq_client_render::script::RunLength,
     /// Enable a local script request/status inbox in a new directory.
     /// Explicit new runs can be submitted after the previous run ends.
-    #[arg(long, conflicts_with = "screenshot")]
+    #[arg(long, conflicts_with_all = ["screenshot", "AgentOptions"])]
     script_control: Option<PathBuf>,
 
     /// Leave the script pointer undrawn: the arrow that shows, while a
@@ -542,6 +547,14 @@ enum Mode {
 /// at once with `--online`; at the login screen otherwise, a script's
 /// `login` step included.
 fn mode(arguments: &Arguments, script: Option<&Program>) -> Result<Mode, &'static str> {
+    let mode = start_mode(arguments, script)?;
+    if mode == Mode::Offline && arguments.agent.requested() {
+        return Err("agent options require a private EQEmu login");
+    }
+    Ok(mode)
+}
+
+fn start_mode(arguments: &Arguments, script: Option<&Program>) -> Result<Mode, &'static str> {
     let logs_in = script.is_some_and(|program| {
         program
             .instructions()
@@ -1155,6 +1168,7 @@ fn session_options(
     display: DisplaySnapshot,
 ) -> session::SessionOptions {
     session::SessionOptions {
+        agent: arguments.agent.clone(),
         install: install.to_path_buf(),
         zone_layout: zone_layout.clone(),
         settings: settings.map(Path::to_path_buf),
@@ -1191,6 +1205,15 @@ fn start_point(
         &environment,
         mode == Mode::Online,
     )?;
+    if arguments.agent.requested() {
+        let mut resolved = presets.list[preset].clone();
+        environment.apply(&mut resolved);
+        arguments.agent.check_graphical_login(
+            resolved.protocol,
+            resolved.host.as_deref().unwrap_or_default(),
+            resolved.port,
+        )?;
+    }
     // EQ_PROTOCOL's type and --online's pick choose what to play but name
     // no installation: launchers set them on every run.
     if arguments.preset.is_some()
@@ -1307,6 +1330,9 @@ fn viewer_config(
         script_run_length: arguments.script_run_length,
         script_control: arguments.script_control,
         script_editor: arguments.script_editor,
+        script_run_blocked: arguments.agent.requested().then_some(
+            "To run scripts, launch the client without a policy or trajectory recording.",
+        ),
         script_path: arguments.script.clone(),
         hide_script_pointer: arguments.hide_script_pointer,
         local_session: local,
@@ -1430,23 +1456,6 @@ fn parse_forced_fix(key: &str) -> Result<eq_client_core::qol::Fix, String> {
     eq_client_core::qol::Fix::from_key(key)
         .filter(|fix| fix.is_setting())
         .ok_or_else(|| format!("no quality-of-life setting `{key}`"))
-}
-
-/// `eq-client` in the platform's per-user settings directory.
-fn default_settings_directory() -> Option<PathBuf> {
-    let variable = |name| {
-        std::env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let base = if cfg!(windows) {
-        variable("APPDATA")
-    } else if cfg!(target_os = "macos") {
-        variable("HOME").map(|home| home.join("Library").join("Application Support"))
-    } else {
-        variable("XDG_CONFIG_HOME").or_else(|| variable("HOME").map(|home| home.join(".config")))
-    };
-    base.map(|base| base.join("eq-client"))
 }
 
 fn print_summary(zone: &ZoneAsset) {

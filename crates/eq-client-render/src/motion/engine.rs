@@ -18,6 +18,8 @@ use eq_client_core::world::ClientWorld;
 /// once into [`InputReads`] before its first phase, and no phase sees it.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct InputParams<'w, 's> {
+    clock: crate::real_clock::RealClock<'w>,
+    meshes: Option<Res<'w, crate::zone_navmesh::ZoneNavMesh>>,
     keys: crate::keys::Keys<'w>,
     time: Option<Res<'w, Time>>,
     navigation: Res<'w, crate::navigation::NavigationKeys>,
@@ -198,6 +200,7 @@ fn reads<'a>(
 /// [`StepState`], and no phase sees this.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct InputChanges<'w, 's> {
+    agent: Option<ResMut<'w, crate::agent::Runtime>>,
     outbox: ResMut<'w, crate::outbox::Outbox>,
     controls: ResMut<'w, Controls>,
     chat: ResMut<'w, crate::chat::ChatState>,
@@ -291,16 +294,23 @@ pub(crate) fn input(params: InputParams, mut changes: InputChanges) {
         .asks
         .take()
         .map(|super::Follow| eq_client_movement::FollowAsked);
-    let output = step(
-        &reads,
-        &mut StepState {
-            controls: &mut changes.controls,
-            follow_asked: &mut follow_asked,
-            told_wait: &mut changes.told_wait,
-            input_trace: &mut changes.input_trace,
-        },
-        &*changes.outbox,
-    );
+    let mut state = StepState {
+        controls: &mut changes.controls,
+        follow_asked: &mut follow_asked,
+        told_wait: &mut changes.told_wait,
+        input_trace: &mut changes.input_trace,
+    };
+    let output = if let Some(host) = changes.agent.as_deref_mut() {
+        host.movement(
+            &mut reads,
+            &mut state,
+            &changes.outbox,
+            params.meshes.as_deref(),
+            params.clock.now(),
+        )
+    } else {
+        step(&reads, &mut state, &*changes.outbox)
+    };
     for notice in output.said {
         if let Some(said) = params.messages.notice(notice) {
             chat.history.push(crate::chat::system_line(said));

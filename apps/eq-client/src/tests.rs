@@ -8,6 +8,38 @@ use eq_client_core::clock::{Fog, ZoneSky};
 use eq_client_render::{Preview, Source, TradePreview, WeatherPreview};
 
 #[test]
+fn agent_arguments_are_available_for_both_logins_and_never_ignored_offline() {
+    for args in [
+        ["--policy", "heuristic"],
+        ["--record-trajectories", "local.eqtraj"],
+    ] {
+        let parse = |extra: &[&str]| {
+            Arguments::try_parse_from(
+                std::iter::once("eq-client")
+                    .chain(args)
+                    .chain(extra.iter().copied()),
+            )
+        };
+        assert_eq!(mode(&parse(&[]).unwrap(), None), Ok(Mode::Login));
+        assert_eq!(mode(&parse(&["--online"]).unwrap(), None), Ok(Mode::Online));
+        for offline in ["--offline", "--inspect-only", "--demo-player"] {
+            assert!(mode(&parse(&[offline]).unwrap(), None).is_err());
+        }
+        assert!(parse(&["--gap-report"]).is_err());
+        for option in ["--script", "--script-control"] {
+            assert_eq!(
+                parse(&[option, "example"]).unwrap_err().kind(),
+                clap::error::ErrorKind::ArgumentConflict
+            );
+        }
+        let editor = parse(&["--script-editor"]).unwrap();
+        assert!(editor.script_editor);
+        assert!(viewer_for_test(editor).script_run_blocked.is_some());
+        assert!(parse(&["--script", "example.eqscript", "--check-script"]).is_err());
+    }
+}
+
+#[test]
 fn bench_crowd_requires_an_offline_benchmark_and_admits_a_player() {
     let args = ["eq-client", "--bench", "times.json", "--bench-crowd"];
     for count in ["4", "120", "500"] {
@@ -218,6 +250,7 @@ fn normal_script_and_background_launches_do_not_request_the_editor() {
             Arguments::try_parse_from(std::iter::once("eq-client").chain(flags.iter().copied()))
                 .unwrap();
         assert!(!args.script_editor, "{flags:?}");
+        assert!(viewer_for_test(args).script_run_blocked.is_none());
     }
     assert!(
         Arguments::try_parse_from(["eq-client", "--script-editor"])
@@ -575,24 +608,25 @@ fn map_pack_flags_preserve_selection_order_and_do_not_select_by_default() {
     );
 }
 
+fn viewer_for_test(arguments: Arguments) -> eq_client_render::ViewerConfig {
+    super::viewer_config(
+        std::time::Instant::now(),
+        arguments,
+        None,
+        (
+            "installation".into(),
+            eq_client_assets::LayoutInForce::default(),
+            None,
+        ),
+        (None, None),
+        (false, super::DisplaySnapshot::default()),
+        Vec::new(),
+    )
+}
+
 #[test]
 fn graphics_startup_preserves_texture_order_separately_from_maps_and_ui() {
-    let config = |arguments| {
-        super::viewer_config(
-            std::time::Instant::now(),
-            arguments,
-            None,
-            (
-                "installation".into(),
-                eq_client_assets::LayoutInForce::default(),
-                None,
-            ),
-            (None, None),
-            (false, super::DisplaySnapshot::default()),
-            Vec::new(),
-        )
-    };
-    let defaults = config(Arguments::try_parse_from(["eq-client"]).unwrap());
+    let defaults = viewer_for_test(Arguments::try_parse_from(["eq-client"]).unwrap());
     assert_eq!(defaults.graphics_packs, Vec::<String>::new());
     let options = Arguments::try_parse_from([
         "eq-client",
@@ -606,7 +640,7 @@ fn graphics_startup_preserves_texture_order_separately_from_maps_and_ui() {
         "Armor",
     ])
     .unwrap();
-    let selected = config(options);
+    let selected = viewer_for_test(options);
     assert_eq!(selected.graphics_packs, ["World.2", "Armor"]);
     assert_eq!(selected.map_packs, ["Atlas"]);
     assert_eq!(selected.ui_skin.as_deref(), Some("velious"));

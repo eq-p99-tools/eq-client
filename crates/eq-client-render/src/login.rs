@@ -133,6 +133,11 @@ pub struct Session {
 /// The thread a session runs on. Dropping it stops the session and waits
 /// for the thread.
 pub trait Worker: Send + Sync {
+    /// Agent settings validated against this worker's final SDK configuration.
+    fn local_agent_options(&self) -> Option<&eq_client_agent::LocalAgentOptions> {
+        None
+    }
+
     /// Asks the session to end; it ends shortly after.
     fn stop(&self);
 
@@ -358,6 +363,11 @@ impl FrontEnd {
         self.session
             .as_ref()
             .is_some_and(|running| running.worker.closed())
+    }
+
+    /// Settings belong to the current login, never an earlier closing worker.
+    pub(crate) fn local_agent_options(&self) -> Option<&eq_client_agent::LocalAgentOptions> {
+        self.session.as_ref()?.worker.local_agent_options()
     }
 
     /// Whether a session runs.

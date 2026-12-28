@@ -1,0 +1,2 @@
+features:
+  - "On a private local test server, you can watch a melee policy play, take over with a key or click, and resume with **Arm / Handback**. Use `--record-trajectories` to save your own demonstrations with player names and chat removed by default."

@@ -584,10 +584,10 @@ fn receive(
     mut control: ResMut<RunControl>,
     mut focus: Option<ResMut<InputFocus>>,
     real: crate::real_clock::RealClock,
-    player: Option<Res<super::input::BackgroundInput>>,
+    player: Option<Res<crate::keys::player::PlayerInput>>,
 ) {
-    if let Some(view) = &mut bridge.agent {
-        view.input(player.is_some_and(|input| input.busy()));
+    if let (Some(view), Some(player)) = (&mut bridge.agent, player) {
+        view.player_input(player.activity());
     }
     observe_run(&mut bridge, script.as_deref(), &status);
     let admission_id = runbook::admission_id(&online);
@@ -742,7 +742,14 @@ fn start_request(
             return receipt;
         }
     };
-    let mut script = Script::for_viewer(program, settings, online.enabled);
+    let mut script = match Script::for_viewer(settings, online.enabled) {
+        Ok(viewer) => viewer.program(program),
+        Err(reason) => {
+            let mut receipt = Receipt::rejected(request_id, "script_disabled");
+            receipt.message = Some(reason.into());
+            return receipt;
+        }
+    };
     // A program containing only function definitions has source statements
     // but no top-level work. It would finish before storage could run.
     if storage.is_some() && script.exhausted() {

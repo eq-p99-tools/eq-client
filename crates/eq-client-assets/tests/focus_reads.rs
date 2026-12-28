@@ -46,7 +46,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "opens the window without taking the focus, when asked to at launch",
     ),
     (
-        "crates/eq-client-render/src/script/input.rs",
+        "crates/eq-client-render/src/keys/player.rs",
         7,
         "tells the player's own input from a script's",
     ),

@@ -15,6 +15,7 @@ anyhow.workspace = true
 eq-network.workspace = true
 clap.workspace = true
 eq-client-assets.workspace = true
+eq-client-agent.workspace = true
 eq-client-core.workspace = true
 eq-client-crash.workspace = true
 eq-client-render.workspace = true

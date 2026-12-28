@@ -277,6 +277,22 @@ fn standing_up(world: &ClientWorld) -> bool {
         .is_none_or(|posture| posture == eq_client_core::PostureState::Standing)
 }
 
+// A script's own click extends its run. A player's click needs a new one.
+fn prepare_walk(
+    script: Option<&mut Script>,
+    step: Step,
+    settings: &ViewerSettings,
+    online: bool,
+) -> Result<Option<Script>, &'static str> {
+    if let Some(script) = script {
+        script.walk_next(step);
+        return Ok(None);
+    }
+    Ok(Some(
+        Script::for_viewer(&settings.0, online)?.walk_from_map(step),
+    ))
+}
+
 /// Starts the walk asked for, and ends the one under way when it is over.
 pub(crate) fn update(
     mut commands: Commands,
@@ -362,6 +378,13 @@ pub(crate) fn update(
             return;
         }
     };
+    let started = match prepare_walk(script.as_deref_mut(), to.walk, &settings, online.enabled) {
+        Ok(started) => started,
+        Err(reason) => {
+            chat.refuse(reason);
+            return;
+        }
+    };
     chat.history.push(system_line(format!(
         "You start walking to {}. Move to stop.",
         to.name
@@ -370,12 +393,6 @@ pub(crate) fn update(
         // The map shows the way instead.
         open.close(Panel::Travel);
     }
-    let started = if let Some(script) = script.as_deref_mut() {
-        script.walk_next(to.walk);
-        None
-    } else {
-        Some(Script::walk_from_map(to.walk, &settings.0, online.enabled))
-    };
     let Some(run) = started.as_ref().or(script.as_deref()) else {
         return;
     };

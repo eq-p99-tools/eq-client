@@ -164,7 +164,7 @@ pub(super) fn input(
     // attacking while the host shows it off. Any other refusal means the
     // session cannot be attacking on this connection.
     if online.world().attack_off_waits() {
-        match outbox.try_post(online.world(), attack(false)) {
+        match outbox.automatic().try_post(online.world(), attack(false)) {
             Ok(()) => {
                 if online.world.attack_off_left() {
                     chat.history.push(toggle_line(toggle, false, &messages));
@@ -177,7 +177,10 @@ pub(super) fn input(
     if online.world.take_assisted_attack(real.now())
         && live
         && standing(online.world(), own_id)
-        && outbox.post(online.world(), attack(true)).is_ok()
+        && outbox
+            .automatic()
+            .post(online.world(), attack(true))
+            .is_ok()
     {
         online.world.attack_sent(true);
         chat.history.push(toggle_line(toggle, true, &messages));

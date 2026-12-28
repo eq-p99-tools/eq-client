@@ -3471,11 +3471,9 @@ fn background_clicks_keep_real_geometry_and_coverage_checks() {
 #[test]
 fn viewer_factory_separates_local_and_offline_permissions() {
     for online in [false, true] {
-        let run = Script::for_viewer(
-            Program::parse("wait(10)", Path::new(".")).unwrap(),
-            &crate::ViewerConfig::default(),
-            online,
-        );
+        let run = Script::for_viewer(&crate::ViewerConfig::default(), online)
+            .unwrap()
+            .program(Program::parse("wait(10)", Path::new(".")).unwrap());
         assert!(!run.local);
         assert_eq!(run.offline, !online);
         assert!(!run.owns_input);

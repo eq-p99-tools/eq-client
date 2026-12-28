@@ -242,6 +242,21 @@ fn start(app: &mut App, id: u64, source: &str) -> Receipt {
 }
 
 #[test]
+fn a_restricted_launch_refuses_a_control_request_without_claiming_a_run() {
+    let mut app = app();
+    let reason = "Scripts disabled for this launch.";
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script_run_blocked = Some(reason);
+    let receipt = start(&mut app, 1, "wait(100)\n");
+    assert_eq!(receipt.code, "script_disabled");
+    assert_eq!(receipt.message.as_deref(), Some(reason));
+    assert_eq!(receipt.run_id, None);
+    assert!(!app.world().contains_resource::<Script>());
+}
+
+#[test]
 fn duplicate_and_rejected_requests_cannot_start_another_run_after_retirement() {
     let mut app = app();
     let first = start(&mut app, 1, "wait(100)\n");
@@ -358,11 +373,9 @@ fn the_existing_local_command_and_program_limits_are_preserved() {
         .0
         .local_session = true;
     let program = prepare("gm(\"level 1\")\n", std::path::Path::new(".")).unwrap();
-    let runner = Script::for_viewer(
-        program,
-        &app.world().resource::<crate::ViewerSettings>().0,
-        true,
-    );
+    let runner = Script::for_viewer(&app.world().resource::<crate::ViewerSettings>().0, true)
+        .unwrap()
+        .program(program);
     assert!(runner.local && !runner.offline);
 }
 

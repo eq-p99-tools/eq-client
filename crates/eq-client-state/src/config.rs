@@ -79,6 +79,8 @@ pub struct ViewerConfig {
     pub script: Option<eq_client_script::Program>,
     /// Open the script workbench at launch without starting a scenario.
     pub script_editor: bool,
+    /// Why this launch permits editing but not running scripts from the workbench or hotbar.
+    pub script_run_blocked: Option<&'static str>,
     /// The script source's path, also offered in the workbench.
     pub script_path: Option<PathBuf>,
     /// Script file and byte offset to keep reading appended steps from.

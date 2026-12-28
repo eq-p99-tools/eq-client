@@ -3,6 +3,7 @@
 
 use super::lifecycle::{self, List};
 use super::{Duration, Instant, Value, VecDeque, protocol};
+use crate::keys::player::Activity;
 use crate::online::OnlineState;
 use eq_client_script::{
     ExpectedWorld,
@@ -35,8 +36,7 @@ pub(super) struct Observations {
     world: Option<ExpectedWorld>,
     pub(super) latest: Value,
     pub(super) session: Value,
-    player_input_revision: u64,
-    player_active: bool,
+    player: Activity,
     reclaimed_through: Option<u64>,
     history: super::battle::History,
     list: Option<List>,
@@ -59,17 +59,21 @@ impl Observations {
             == Some("partial_submission")
     }
 
-    /// A press and release may fit between two 50 ms observations. Remember
-    /// it even when the player gives control back before the next poll.
-    pub(super) fn input(&mut self, active: bool) {
-        if active && !self.player_active {
-            self.player_input_revision = self.player_input_revision.saturating_add(1);
+    /// Retire observations from before the latest manual input, including
+    /// a press and release between two polls.
+    pub(super) fn player_input(&mut self, player: Activity) {
+        if player.revision != self.player.revision || (player.active && !self.player.active) {
             if let Some(&Published { revision, .. }) = self.published.back() {
                 self.reclaimed_through = Some(revision);
             }
             self.published.clear();
         }
-        self.player_active = active;
+        self.player = player;
+    }
+
+    #[cfg(test)]
+    pub(super) fn input(&mut self, active: bool) {
+        self.player_input(self.player.sampled(active));
     }
 
     pub(super) fn record(
@@ -117,7 +121,7 @@ impl Observations {
         if let Some(actions) = self.session["capabilities"].as_array_mut() {
             let pending = self.groups.pending(online.world());
             actions.retain(|action| {
-                !self.player_active
+                !self.player.active
                     && match action.as_str() {
                         Some("camp") => !partial,
                         Some("group_invite" | "group_accept") => !pending,
@@ -131,10 +135,10 @@ impl Observations {
             return;
         }
         if !self.latest.is_null() {
-            self.latest["player_input_revision"] = self.player_input_revision.into();
-            self.latest["player_active"] = self.player_active.into();
+            self.latest["player_input_revision"] = self.player.revision.into();
+            self.latest["player_active"] = self.player.active.into();
         }
-        if self.player_active {
+        if self.player.active {
             self.reclaimed_through = Some(revision);
             return;
         }
@@ -177,7 +181,7 @@ impl Observations {
         online: &OnlineState,
         now: Instant,
     ) -> Result<Guard, &'static str> {
-        if self.player_active
+        if self.player.active
             || self
                 .reclaimed_through
                 .is_some_and(|last| request.observed_revision <= last)
@@ -246,7 +250,7 @@ impl Observations {
                 return Err("command_unavailable");
             }
         }
-        if self.player_active
+        if self.player.active
             || self
                 .reclaimed_through
                 .is_some_and(|last| action.observed_revision() <= last)

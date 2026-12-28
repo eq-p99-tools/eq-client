@@ -648,6 +648,8 @@ type ReceiveContext<'w, 's> = (
     Local<'s, ZoneHint>,
     Option<ResMut<'w, super::ui_replay::Tape>>,
     Option<ResMut<'w, AgentEvents>>,
+    Option<ResMut<'w, super::agent::Runtime>>,
+    Option<Res<'w, super::Collision>>,
 );
 
 /// Applies the session's news to the world and shows what it changed. The
@@ -659,7 +661,17 @@ type ReceiveContext<'w, 's> = (
 )]
 pub(super) fn receive(
     mut commands: Commands,
-    (updates, front, outbox, mut damage_trace_ordinal, mut hint, mut tape, mut events): ReceiveContext<'_, '_>,
+    (
+        updates,
+        front,
+        outbox,
+        mut damage_trace_ordinal,
+        mut hint,
+        mut tape,
+        mut events,
+        mut agent,
+        collision,
+    ): ReceiveContext<'_, '_>,
     definitions: Definitions<'_>,
     mut state: ResMut<OnlineState>,
     mut panels: Panels,
@@ -788,6 +800,16 @@ pub(super) fn receive(
             let death_voice = super::sounds::Sounds::death_voice(&state.world, &update, now);
             let (mut changes, before, old_gems) =
                 apply(&mut state.world, &update, now, spells, outbox.as_deref());
+            if let (Some(runtime), Some(sender)) = (agent.as_deref_mut(), outbox.as_deref()) {
+                runtime.applied(
+                    &mut state,
+                    sender,
+                    &update,
+                    &changes,
+                    collision.as_deref().and_then(|view| view.0.as_ref()),
+                    now,
+                );
+            }
             if let Some(events) = events.as_deref_mut()
                 && !changes.ignored()
             {

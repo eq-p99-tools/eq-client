@@ -15,6 +15,7 @@ bevy.workspace = true
 texpresso.workspace = true
 bevy_egui = { version = "0.43.2", default-features = false, features = ["render", "default_fonts", "manage_clipboard"] }
 eq-client-assets.workspace = true
+eq-client-agent.workspace = true
 eq-client-core.workspace = true
 eq-client-crash.workspace = true
 eq-client-movement = { workspace = true, features = ["bevy"] }
