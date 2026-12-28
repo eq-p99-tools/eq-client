@@ -1,30 +1,12 @@
 //! Bounded local requests. Receipts describe the executor, never server acceptance.
 use serde_json::Value;
 
-pub use super::action::{Action, Combat};
 use super::runbook::{Definition, ResultUpdate};
 use crate::ExpectedWorld;
 
 /// The protocol version every request and status names.
 pub const VERSION: u64 = 1;
 
-/// Gameplay actions understood by this bridge. The graphical host supports this set.
-/// A host may offer fewer. Dispatch still checks each action against the live state.
-pub const DIRECT_ACTIONS: &[&str] = &[
-    "camp",
-    "enter_world",
-    "target",
-    "say",
-    "move",
-    "face",
-    "approach",
-    "group_invite",
-    "group_accept",
-    "attack_on",
-    "attack_off",
-    "cast",
-    "interrupt",
-];
 /// The largest request file taken.
 pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
 /// The longest diagnostic a status carries.
@@ -50,10 +32,6 @@ pub struct Envelope {
 pub enum Operation {
     /// Run this source text.
     Start(String),
-    /// Run one typed action in the expected world.
-    Act(Action),
-    /// Choose one advertised slot on the observed character screen.
-    EnterWorld(EnterWorld),
     /// Stop the run this request started.
     Stop(u64),
     /// Only publish status.
@@ -66,52 +44,10 @@ pub enum Operation {
     RunbookExport(u64),
 }
 
-/// One choice from a live, pre-admission character list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EnterWorld {
-    /// Status revision that advertised the list.
-    pub observed_revision: u64,
-    /// Server selection number within that connection.
-    pub selection_id: u64,
-    /// Server slot, not a display index.
-    pub slot: u8,
-}
-
-impl EnterWorld {
-    fn parse(value: &Value) -> Result<Self, &'static str> {
-        Ok(Self {
-            observed_revision: value["observed_revision"]
-                .as_u64()
-                .filter(|n| *n > 0)
-                .ok_or("Enter world requires a positive observed_revision")?,
-            selection_id: value["selection_id"]
-                .as_u64()
-                .ok_or("Enter world requires selection_id")?,
-            slot: value["slot"]
-                .as_u64()
-                .and_then(|n| u8::try_from(n).ok())
-                .ok_or("Enter world requires a slot")?,
-        })
-    }
-
-    /// Build one step with the name resolved locally from the observed slot.
-    #[must_use]
-    pub fn program(self, listed_name: String) -> crate::Program {
-        crate::Program::single(crate::Step::Select(listed_name))
-    }
-}
-
 impl Operation {
     fn fields(&self) -> &'static [&'static str] {
         match self {
             Self::Start(_) => &["source", "expected_world", "require_empty_cursor"],
-            Self::Act(_) => &[
-                "action",
-                "observed_revision",
-                "expected_world",
-                "require_empty_cursor",
-            ],
-            Self::EnterWorld(_) => &["observed_revision", "selection_id", "slot"],
             Self::Stop(_) => &["run_id"],
             Self::Status => &[],
             Self::RunbookStart(_) => &["runbook"],
@@ -162,13 +98,6 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
                 .ok_or("Start requires inline source text")?
                 .to_owned(),
         ),
-        Some("act") => Operation::Act(Action::parse(
-            &value,
-            expected_world
-                .as_ref()
-                .ok_or("Act requires expected_world")?,
-        )?),
-        Some("enter_world") => Operation::EnterWorld(EnterWorld::parse(&value)?),
         Some("stop") => Operation::Stop(
             object
                 .get("run_id")
@@ -196,7 +125,7 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
         ),
         _ => {
             return Err(
-                "Operation must be start, act, enter_world, stop, status, runbook_start, runbook_result or runbook_export",
+                "Operation must be start, stop, status, runbook_start, runbook_result or runbook_export",
             );
         }
     };
@@ -207,7 +136,14 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
     }) {
         return Err("Request contains an unexpected field");
     }
-    let require_empty_cursor = cursor_requirement(object.get("require_empty_cursor"), &operation)?;
+    let require_empty_cursor = object
+        .get("require_empty_cursor")
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or("require_empty_cursor must be a boolean")
+        })
+        .transpose()?;
     Ok(Envelope {
         instance: instance.to_owned(),
         id,
@@ -215,22 +151,6 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
         expected_world,
         require_empty_cursor,
     })
-}
-
-fn cursor_requirement(
-    value: Option<&Value>,
-    operation: &Operation,
-) -> Result<Option<bool>, &'static str> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let required = value
-        .as_bool()
-        .ok_or("require_empty_cursor must be a boolean")?;
-    if !required && matches!(operation, Operation::Act(action) if action.requires_empty_cursor()) {
-        return Err("Target requires an empty cursor");
-    }
-    Ok(Some(required))
 }
 
 fn expected_world(value: &Value) -> Result<ExpectedWorld, &'static str> {
@@ -377,5 +297,20 @@ mod tests {
         valid["op"] = json!("status");
         valid.as_object_mut().unwrap().remove("source");
         assert!(parse(&serde_json::to_vec(&valid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_gameplay_request_cannot_reach_the_script_executor() {
+        let request = json!({"version":1,"instance":"one","id":3,"op":"act",
+            "expected_world":{"admission_id":7,"zone":"samplezone"},
+            "observed_revision":3,"action":{"kind":"camp"}});
+        assert!(parse(&serde_json::to_vec(&request).unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_character_slot_request_cannot_reach_the_script_executor() {
+        let request = json!({"version":1,"instance":"one","id":4,"op":"enter_world",
+            "observed_revision":3,"selection_id":1,"slot":0});
+        assert!(parse(&serde_json::to_vec(&request).unwrap()).is_err());
     }
 }

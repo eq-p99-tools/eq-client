@@ -1,38 +1,11 @@
+//! Ordered game records take the same path as a policy observation.
 use super::*;
-use eq_client_script::control::events;
+use eq_client_agent::{AgentEvent, ChatChannel};
+use eq_client_core::{
+    control::{ControlAnswer, StunState},
+    stamp::Admitted,
+};
 use eq_network::client::{DecodeError, Record, RecordEvent};
-
-#[test]
-fn status_publishes_the_world_and_its_event_cursor_together() {
-    let mut rig = Rig::new();
-    let initial = rig.ready();
-    let before = initial["agent"]["events"]["cursor"].as_u64().unwrap();
-    for percent in 84 - u8::try_from(events::LIMIT).unwrap()..=84 {
-        rig.host.receive(
-            ClientEvent::World(WorldEvent::HealthPercent {
-                spawn_id: 9,
-                percent,
-            }),
-            rig.now,
-        );
-    }
-    let status = rig.poll();
-    let journal = &status["agent"]["events"];
-    let cursor = before + u64::try_from(events::LIMIT).unwrap() + 1;
-    assert_eq!(status["agent"]["player"]["hp_percent"], 84);
-    assert_eq!(journal["cursor"], cursor);
-    assert_eq!(journal["entries"].as_array().unwrap().len(), events::LIMIT);
-    assert_eq!(events::read(journal, Some(before)), Err("resync_required"));
-    assert_eq!(
-        events::read(journal, None).unwrap(),
-        json!({"cursor":cursor,"entries":[]})
-    );
-    assert_eq!(
-        events::read(journal, Some(cursor - 1)).unwrap()["entries"],
-        json!([{"seq":cursor,"kind":"health","spawn_id":9,"percent":84}])
-    );
-    assert_eq!(&rig.poll()["agent"]["events"], journal);
-}
 
 fn record(id: u64, event: RecordEvent) -> ClientEvent {
     ClientEvent::Record(Box::new(Record::new(
@@ -61,39 +34,55 @@ fn speech(skill: u8, words: &str) -> RecordEvent {
 }
 
 #[test]
-fn chat_records_keep_speech_private_when_not_understood_and_flag_decode_loss() {
-    let mut rig = Rig::new();
-    let before = rig.ready()["agent"]["events"]["cursor"].as_u64().unwrap();
-    rig.host.receive(record(1, speech(100, "hello")), rig.now);
-    rig.host.receive(record(2, speech(1, "unknown")), rig.now);
-    let cursor = before + 1;
-    assert_eq!(
-        events::read(&rig.poll()["agent"]["events"], Some(before)).unwrap(),
-        json!({"cursor":cursor,"entries":[
-            {"seq":cursor,"kind":"chat","text":"hello","channel":"say","sender":"Rin","truncated":false}
-        ]})
+fn heard_speech_keeps_order_and_a_decode_gap_revokes_the_observation() {
+    let mut rig = Rig::new(
+        2,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
     );
-    let failure = RecordEvent::DecodeError(DecodeError::new(0x1004, "ff", "unreadable"));
-    rig.host.receive(record(3, failure), rig.now);
-    let status = rig.poll();
-    let journal = &status["agent"]["events"];
-    assert_eq!(events::read(journal, Some(cursor)), Err("resync_required"));
-    assert_eq!(journal, &json!({"cursor":cursor+1,"entries":[]}));
-}
-
-#[test]
-fn a_soft_hyphen_in_speech_does_not_drop_the_event_history() {
-    let mut rig = Rig::new();
-    let cursor = rig.ready()["agent"]["events"]["cursor"].as_u64().unwrap();
-    rig.host.receive(record(1, speech(100, "hello")), rig.now);
-    rig.host
-        .receive(record(2, speech(100, "ab\u{ad}cd")), rig.now);
-    let report = events::read(&rig.poll()["agent"]["events"], Some(cursor)).unwrap();
-    assert_eq!(report["entries"][0]["text"], "hello");
-    assert!(
-        report["entries"][1]["text"]
-            .as_str()
-            .unwrap()
-            .ends_with(" cd")
-    );
+    rig.host.connected();
+    for update in zone::cache::tests::entry() {
+        rig.host.apply(&update, rig.now, &mut rig.output);
+    }
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 84,
+    }));
+    rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+        session_id: 7,
+        event: ControlAnswer::Stun {
+            revision: 0,
+            state: StunState::Clear,
+        },
+    })));
+    let mut cache = zone::cache::tests::ready_zone();
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.receive(record(1, speech(100, "hello")));
+    rig.receive(record(2, speech(1, "unintelligible")));
+    rig.receive(record(3, speech(100, "ab\u{ad}cd")));
+    rig.now += Duration::from_millis(50);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    let step = rig.host.decide(rig.now, None, &mut rig.output).unwrap();
+    let heard: Vec<_> = step
+        .obs
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Chat {
+                channel: ChatChannel::Say,
+                sender,
+                text,
+            } if sender == "Rin" => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard.len(), 3);
+    assert_eq!(heard[0], "hello");
+    assert_ne!(heard[1], "unintelligible");
+    assert!(heard[2].ends_with("cd"));
+    rig.receive(record(
+        4,
+        RecordEvent::DecodeError(DecodeError::new(0x1004, "ff", "unreadable")),
+    ));
+    assert_eq!(rig.host.gap, Some(ObservationGap::Events(1)));
+    assert!(rig.sent.try_recv().is_err());
 }

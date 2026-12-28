@@ -21,10 +21,10 @@ The repository already has strong foundations for authentic agent play:
 - Engine-free zone collision and navigation meshes (`CollisionWorld` and `navmesh::SizedMeshes` in `eq-client-core::movement`).
 - Explicit, non-toggling command semantics (`attack_on` / `attack_off`, revision-pinned spawn identities, and `ClientWorld`/`Outbox` request tracking).
 
-However, **the current agent control stack ([`apps/ma-agent`](../apps/ma-agent/README.md), [`apps/ma-headless`](../apps/ma-headless/README.md)'s file protocol, and the agent-only parts of [`crates/eq-client-script/src/control/`](../crates/eq-client-script/src/control.rs)) is pointed at the wrong architecture**:
-- It is built as a **slow, sequential, file-polled MCP harness** (`status.json` / `request.json`) for one untrusted LLM issuing one blocking action at a time.
-- It invests heavily in **stationary `Resident` profiles (`scout`/`companion`/`homebody`), daily-quota `Population` checkpointing (`3–12` turns/day), and `ma-evaluate`**—none of which scale to real-time combat, learned models, or dozens of living-server residents.
-- `ma-headless` currently disables movement on zones with water or doors, refuses `attack_on` while moving, duplicates zone data per OS process, and exits on zone transfers.
+The former agent control stack combined `apps/ma-agent` with file exchange in both clients.
+- One blocking action at a time went through `status.json` and `request.json`.
+- Stationary resident profiles and daily turn quotas targeted a different cadence from real-time combat.
+- The old `ma-headless` disabled movement in zones with water or doors, refused `attack_on` while moving and exited on zone transfers.
 
 ### Implementation Ownership & Authoritative Schema
 
