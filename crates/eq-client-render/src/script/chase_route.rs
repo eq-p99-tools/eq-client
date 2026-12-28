@@ -101,7 +101,7 @@ pub(super) fn aim(
                 0.0,
             )))
         }
-        Leg::Blocked => {
+        Leg::Blocked(_) => {
             script.route = None;
             Err(no_route(script))
         }

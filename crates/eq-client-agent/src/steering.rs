@@ -1,4 +1,5 @@
 //! A per-character bridge from a policy lease to the ordinary movement controller.
+mod routes;
 use crate::{AgentController, LocomotionIntent};
 use eq_client_core::{
     FULL_TURN, SpawnKind,
@@ -19,8 +20,9 @@ use std::{
 };
 
 /// Only one admission and one owner may continue a planned route.
-#[derive(Default)]
 pub struct AgentMovement {
+    last_warning: Option<Instant>,
+    previous: Option<Instant>,
     driver: Driver,
     owner: Option<Arc<()>>,
     start: Option<Instant>,
@@ -107,7 +109,58 @@ impl Steering {
     }
 }
 
+// Repeated policy requests (even with idle frames between them) must not
+// print a diagnostic on every movement frame. Each admission has its own clock.
+fn guidance_warning(
+    failure: Option<GuidanceFailure>,
+    last: &mut Option<Instant>,
+    now: Instant,
+) -> Option<&'static str> {
+    let message = match failure? {
+        GuidanceFailure::UnsupportedHeight => {
+            "cannot navigate because there is no supported floor at the requested camp or waypoint height. Check Z"
+        }
+        GuidanceFailure::Route(eq_client_movement::drops::TOO_HIGH) => {
+            "route would require a damaging drop"
+        }
+        GuidanceFailure::Route(reason) => reason,
+    };
+    if last.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(30)) {
+        return None;
+    }
+    *last = Some(now);
+    Some(message)
+}
+
+impl Default for AgentMovement {
+    fn default() -> Self {
+        Self::with_background(Arc::new(routes::Routes))
+    }
+}
+
 impl AgentMovement {
+    /// Use the host's route executor instead of the shared headless workers.
+    #[must_use]
+    pub fn with_background(background: Arc<dyn eq_client_core::movement::Background>) -> Self {
+        Self {
+            driver: Driver::with_background(background),
+            last_warning: None,
+            previous: None,
+            owner: None,
+            start: None,
+        }
+    }
+
+    /// One diagnostic per character per 30 seconds, even across idle frames.
+    pub fn warning(&mut self, now: Instant) -> Option<&'static str> {
+        guidance_warning(self.driver.failure(), &mut self.last_warning, now)
+    }
+
+    /// A pending search has no steering to apply and is not a failure.
+    pub fn searching(&self) -> bool {
+        self.driver.searching()
+    }
+
     /// Why the last steering request was refused, if explicitly diagnosed.
     pub fn failure(&self) -> Option<GuidanceFailure> {
         self.driver.failure()
@@ -123,6 +176,7 @@ impl AgentMovement {
         self.driver.clear();
         self.owner = None;
         self.start = None;
+        self.previous = None;
     }
 
     fn resolve(
@@ -205,7 +259,19 @@ impl AgentMovement {
         }
         if armed && !reads.keys.script_active && !reads.question && reads.online.world().in_world()
         {
-            let steering = self.resolve(agent.motion(now), reads, state, mesh, now);
+            // A stall must not replay a held move or cancel a pending search.
+            // The renderer can clamp its simulation delta, so check the host clock too.
+            let previous = self.previous.replace(now);
+            let limit = Duration::from_millis(250);
+            if reads.delta.is_some_and(|delta| delta > limit)
+                || previous.is_some_and(|at| now.saturating_duration_since(at) > limit)
+            {
+                self.owner = None;
+                agent.release_steering();
+                return StepOutput::default();
+            }
+            let intent = agent.motion(now);
+            let steering = self.resolve(intent, reads, state, mesh, now);
             if let Some(steer) = steering {
                 let owner = self.owner.get_or_insert_with(|| Arc::new(()));
                 reads.keys.script_active = true;
@@ -215,7 +281,12 @@ impl AgentMovement {
                 reads.keys.scripted_guidance = steer.heading.map(|h| (h, owner.clone()));
                 reads.keys.script_stride.snaps = steer.direct && steer.heading.is_some();
                 state.controls.set_steering(steer.forward, steer.strafe);
-            } else {
+            } else if self.owner.is_some()
+                || !self.driver.searching()
+                || *intent != LocomotionIntent::Idle
+            {
+                // After a stall the next decision can be a beat away. A held
+                // search has no authority to move until it is requested again.
                 self.clear();
             }
         } else {
@@ -233,6 +304,38 @@ impl AgentMovement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_height_warnings_are_limited_per_slot_even_across_idle_frames() {
+        let now = Instant::now();
+        let failure = Some(GuidanceFailure::UnsupportedHeight);
+        let mut first = None;
+        let mut second = None;
+        assert!(guidance_warning(None, &mut first, now).is_none());
+        let warning = guidance_warning(failure, &mut first, now).unwrap();
+        assert!(warning.contains("height"));
+        assert_eq!(guidance_warning(failure, &mut second, now), Some(warning));
+        assert!(guidance_warning(None, &mut first, now).is_none());
+        assert!(guidance_warning(failure, &mut first, now + Duration::from_secs(29)).is_none());
+        assert_eq!(
+            guidance_warning(failure, &mut first, now + Duration::from_secs(30)),
+            Some(warning)
+        );
+    }
+
+    #[test]
+    fn failed_routes_print_the_reason_once_per_slot() {
+        let now = Instant::now();
+        let reason = "no safe route to the target";
+        let failure = Some(GuidanceFailure::Route(reason));
+        let mut last = None;
+        assert_eq!(guidance_warning(failure, &mut last, now), Some(reason));
+        assert_eq!(
+            guidance_warning(failure, &mut last, now + Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(guidance_warning(failure, &mut None, now), Some(reason));
+    }
 
     #[test]
     fn coincident_combat_target_turns_in_place_only_after_arrival() {

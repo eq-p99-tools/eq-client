@@ -16,6 +16,8 @@ use zone::cache::tests::{entry, ready_zone};
 
 #[path = "combat_step_tests/defense.rs"]
 mod defense;
+#[path = "combat_step_tests/routes.rs"]
+mod routes;
 
 fn attacker() -> SpawnState {
     SpawnState {

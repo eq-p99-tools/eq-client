@@ -51,6 +51,11 @@ When an assist finds no eligible opponent, the heuristic asks again three
 seconds after the answer or timeout while the member remains alive in the
 group. Seeing the member hit a new opponent can prompt an earlier request.
 
+A character waiting for a route stands still while other slots keep
+running. If the route fails, check standard error for the slot number
+and reason. Navigation warnings are limited to one per slot every
+30 seconds.
+
 ## Form one group before starting the clock
 
 By default all sessions are independent. EQEmu clears group membership

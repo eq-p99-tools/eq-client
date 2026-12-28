@@ -141,6 +141,15 @@ pub struct BodyRoomRefusal {
 }
 
 impl CollisionWorld {
+    /// Remove the native movement query without changing the zone, live
+    /// obstacles, or the posture height used by the route walker.
+    #[must_use]
+    pub fn without_body_model(mut self) -> Self {
+        self.body.set_sphere(None);
+        self.body.set_room(None);
+        self
+    }
+
     /// Enable the coupled body response only with separately resolved room
     /// dimensions. Geometry-only sphere views do not select this mover.
     #[must_use]

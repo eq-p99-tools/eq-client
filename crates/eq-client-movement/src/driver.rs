@@ -9,7 +9,7 @@ use crate::{
 use eq_client_assets::{scale::ZoneScale, ui::InstalledClient};
 use eq_client_core::{
     SpawnKind, WorldPosition,
-    movement::{AirborneController, CollisionWorld, Route, navmesh::NavMesh},
+    movement::{AirborneController, Background, CollisionWorld, Route, navmesh::NavMesh},
     render_position,
     world::ClientWorld,
 };
@@ -32,6 +32,8 @@ pub struct Guidance {
 pub enum GuidanceFailure {
     /// No support under the requested coordinate at floor or standing height.
     UnsupportedHeight,
+    /// A completed search or a rejected leg could not supply a safe way on.
+    Route(&'static str),
 }
 
 /// Current geometry. The host must clear the driver when replacing the
@@ -70,6 +72,7 @@ struct Scope {
 /// Persistent pursuit and search state for one character.
 #[derive(Default)]
 pub struct Driver {
+    background: Option<Arc<dyn Background>>,
     scope: Option<Scope>,
     mesh: Option<Arc<NavMesh>>,
     seen: Option<(WorldPosition, Duration)>,
@@ -80,6 +83,22 @@ pub struct Driver {
 }
 
 impl Driver {
+    /// Schedule searches on the host's executor, including after a change of goal.
+    #[must_use]
+    pub fn with_background(background: Arc<dyn Background>) -> Self {
+        Self {
+            background: Some(background),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the walker is still waiting for a path.
+    pub fn searching(&self) -> bool {
+        self.route
+            .as_ref()
+            .map_or(self.edges == Edges::WithDrops, Route::is_searching)
+    }
+
     /// An explicit rejection in the latest frame, cleared on the next frame.
     pub fn failure(&self) -> Option<GuidanceFailure> {
         self.failure
@@ -92,7 +111,10 @@ impl Driver {
 
     /// Release all pending geometry and carry on idle or loss of authority.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            background: self.background.take(),
+            ..Self::default()
+        };
     }
 
     /// Bind this step to the current admission and geometry.
@@ -200,7 +222,10 @@ impl<'a> Step<'a> {
             self.driver.scope = Some(scope);
             self.driver.mesh.clone_from(&self.frame.mesh);
         }
-        let ground = Ground::new(world, client, body, collision, airborne, false)?;
+        let mut ground = Ground::new(world, client, body, collision, airborne, false)?;
+        // Both hosts lend us the current movement view. Like script chases,
+        // probe and plan with the walking capsule, keeping the live doors.
+        ground.collision = ground.collision.without_body_model();
         ground.feet.is_finite().then_some(ground)
     }
 
@@ -375,6 +400,7 @@ impl<'a> Step<'a> {
         {
             self.driver.route = None;
         }
+        let background = &self.driver.background;
         let route = self.driver.route.get_or_insert_with(|| {
             let plan = Plan {
                 body: frame.body,
@@ -393,8 +419,14 @@ impl<'a> Step<'a> {
                 mesh: frame.mesh.clone(),
                 finish: Finish::Floor,
             };
-            plan.build(&ground.collision, ground.feet, goal, range, None)
-                .0
+            plan.build(
+                &ground.collision,
+                ground.feet,
+                goal,
+                range,
+                background.clone(),
+            )
+            .0
         });
         match ground.next(route, goal, edges, frame.now) {
             Ok(Leg::Toward(point)) => Some(point),
@@ -404,7 +436,8 @@ impl<'a> Step<'a> {
                 None
             }
             Ok(Leg::Searching) => None,
-            Ok(Leg::Blocked) | Err(_) => {
+            Ok(Leg::Blocked(reason)) | Err(reason) => {
+                self.driver.failure = Some(GuidanceFailure::Route(reason));
                 self.driver.route = None;
                 self.driver.edges = Edges::Grounded;
                 self.driver.blocked =
@@ -835,6 +868,99 @@ mod tests {
         let (point, stop) = rear_point(&collision, actor, yaw, 10., BODY.feet_offset).unwrap();
         assert!((point.x - 18.).abs() < 1e-4 && point.y.abs() < 1e-4 && stop < 1.);
         assert!(rear_point(&collision, actor, yaw, 40., BODY.feet_offset).is_none());
+    }
+
+    #[test]
+    fn native_body_keeps_its_shape_for_motion_but_routes_around_the_wall() {
+        use crate::{
+            body_model::{Identity, NativeBody, Observation},
+            fixtures::{HeldRoutes, route_scene},
+        };
+        use eq_client_assets::{body::DefinitionRadius, regions::RegionKind};
+        use std::sync::atomic::AtomicBool;
+
+        let (session, revision) = actor();
+        let faces = route_scene(false);
+        let plain = CollisionWorld::new(faces.clone()).unwrap();
+        let client = InstalledClient::Titanium;
+        let settings = crate::clearance::settings(
+            client,
+            ZoneScale {
+                classic_reduced: false,
+            },
+        );
+        let (mesh, _) =
+            NavMesh::build_in(&faces, Some(&plain), &settings, 1, &AtomicBool::new(false)).unwrap();
+        let sized = mesh.split(settings.sizes);
+        let identity = Identity {
+            session: 7,
+            class: 1,
+            form: (1, 0, 6.),
+        };
+        let native =
+            NativeBody::read(DefinitionRadius::for_testing(3.), "", "HUM", identity).unwrap();
+        let query = native
+            .query(Observation {
+                identity,
+                client,
+                zone_scale: Some(0),
+                region: Some(RegionKind::DRY),
+                posture: Some(eq_client_core::PostureState::Standing),
+                zone: Some(51),
+            })
+            .unwrap();
+        let shaped = query.world(&plain);
+        for mesh in [None, Some(sized.for_height(6.).unwrap())] {
+            let jobs = Arc::new(HeldRoutes::default());
+            let mut driver = Driver::with_background(jobs.clone());
+            let step = |driver: &mut Driver, ms| {
+                let mut input = frame(&session, &shaped);
+                input.body = native.dimensions(Some(0)).unwrap();
+                input.now = Duration::from_millis(ms);
+                input.mesh.clone_from(&mesh);
+                driver.frame(input).stick(2, revision, 3., false)
+            };
+            assert!(step(&mut driver, 0).is_none());
+            assert!(step(&mut driver, 350).is_none());
+            assert!(driver.searching() && !driver.blocked());
+            assert_eq!(jobs.run(), 1);
+            let guide = step(&mut driver, 400).expect("route around the obstacle");
+            assert!(guide.advance && guide.heading.is_some_and(|h| h.abs() > 0.01));
+            assert!(!driver.blocked());
+            assert!(shaped.body_sphere().is_some() && shaped.body_probe().is_some());
+        }
+    }
+
+    #[test]
+    fn route_view_keeps_current_door_geometry() {
+        use crate::fixtures::HeldRoutes;
+        use eq_client_core::movement::{BodySphere, CollisionMesh};
+
+        let (session, revision) = actor();
+        let mut scene = floor().with_body_sphere(BodySphere::new(1.4, 3., 1.9));
+        let gate =
+            CollisionMesh::new(solid_box(Vec3::new(8., 0., -5.), Vec3::new(10., 12., 5.))).unwrap();
+        scene.set_door_obstacles(vec![(4, Arc::new(gate))]);
+        let jobs = Arc::new(HeldRoutes::default());
+        let mut driver = Driver::with_background(jobs.clone());
+        assert!(
+            driver
+                .frame(frame(&session, &scene))
+                .stick(2, revision, 1., false)
+                .is_none()
+        );
+        assert!(driver.searching());
+        // Cancel the pending search. The same goal now has a direct leg.
+        driver.clear();
+        scene.set_door_obstacles(Vec::new());
+        assert!(
+            driver
+                .frame(frame(&session, &scene))
+                .stick(2, revision, 1., false)
+                .is_some_and(|g| g.advance)
+        );
+        assert_eq!(jobs.run(), 1);
+        assert!(!driver.searching());
     }
 
     #[test]

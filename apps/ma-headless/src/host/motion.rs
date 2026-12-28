@@ -30,7 +30,6 @@ pub(super) struct Motion {
     zone: Zone,
     ground: Option<Ground>,
     driver: AgentMovement,
-    last_guidance_warning: Option<Instant>,
     history: PositionHistory,
     frame_velocity: Option<[f32; 3]>,
     command_velocity: Option<[f32; 3]>,
@@ -39,6 +38,13 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    #[cfg(test)]
+    pub(super) fn test_driver(&mut self) -> &mut AgentMovement {
+        let collision = &self.ground.as_ref().unwrap().collision;
+        assert!(collision.body_sphere().is_some() && collision.body_probe().is_some());
+        &mut self.driver
+    }
+
     #[cfg(test)]
     pub(super) fn test_controls(&mut self) -> &mut Controls {
         &mut self.controls

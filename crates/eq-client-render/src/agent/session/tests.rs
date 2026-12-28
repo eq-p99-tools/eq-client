@@ -1,4 +1,6 @@
 //! Device ownership and asynchronous dispatch use the same live controller.
+#[path = "route_tests.rs"]
+mod routes;
 use super::super::Runtime;
 use super::*;
 use crate::keys::player::Activity;

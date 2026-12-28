@@ -79,6 +79,13 @@ be within the requested radius. The heuristic sees standing positions
 without a floor measurement, so it allows about six extra units in
 height. Camp target selection still uses three-dimensional distance.
 
+Both hosts plan detours in the background using the zone and its current
+doors. The character waits for a route and checks each leg before moving.
+Actual steps still use the character's body. A frame longer than 250 ms
+releases steering. A fresh decision for the same destination can resume
+the pending search. Failed routes report a reason at most once every
+30 seconds per character.
+
 For camp goals, use
 `--camp-max-con`, `--camp-allow-neutral`, `--camp-allow-name` or
 `--camp-exclude-name` to restrict target choice. An exclusion takes

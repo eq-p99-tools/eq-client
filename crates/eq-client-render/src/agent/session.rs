@@ -177,7 +177,9 @@ impl Session {
         Ok(Some(Self {
             controller,
             selector,
-            driver: AgentMovement::default(),
+            driver: AgentMovement::with_background(Arc::new(
+                eq_client_state::background::ComputePool,
+            )),
             recording,
             start: now,
             next: now,
