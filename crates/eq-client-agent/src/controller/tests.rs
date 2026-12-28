@@ -266,6 +266,14 @@ fn runner_invites_before_binding_use_the_real_queue_and_pending_peer() {
     peer.name = "Rin".into();
     peer.kind = SpawnKind::Player;
     host.apply(&mut agent, WorldEvent::Spawns(vec![peer]), 0);
+    host.apply(
+        &mut agent,
+        WorldEvent::HealthPercent {
+            spawn_id: 22,
+            percent: 0,
+        },
+        0,
+    );
     let revision = host.world.spawn(22).unwrap().revision;
     let invite = |host: &Host, agent: &mut AgentController, revision| {
         agent.setup_group(

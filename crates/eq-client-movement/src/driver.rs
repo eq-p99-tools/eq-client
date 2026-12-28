@@ -247,7 +247,6 @@ impl<'a> Step<'a> {
                 && id != 0
                 && !world.is_player(id)
                 && matches!(actor.kind, SpawnKind::Player | SpawnKind::Npc)
-                && actor.hp_percent != Some(0)
                 && world.can_see(actor)
         }) else {
             self.driver.clear();
@@ -491,6 +490,47 @@ mod tests {
             mesh: None,
             airborne: None,
             now: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn stick_follows_zero_percent_players_and_npcs_until_death() {
+        use eq_client_core::{Death, WorldEvent};
+        for kind in [SpawnKind::Player, SpawnKind::Npc] {
+            let (mut session, _) = actor();
+            let mut state = session.world.spawn(2).unwrap().state.clone();
+            state.kind = kind;
+            state.pet_owner = None;
+            state.hp_percent = Some(0);
+            session.spawn_entry(2, state);
+            let revision = session.world.spawn(2).unwrap().revision;
+            let collision = floor();
+            let mut driver = Driver::default();
+            assert!(
+                driver
+                    .frame(frame(&session, &collision))
+                    .stick(2, revision, 5., false)
+                    .unwrap()
+                    .advance
+            );
+            session.news([WorldEvent::Death(Death {
+                spawn_id: 2,
+                killer_id: 1,
+                corpse_id: 2,
+                bind_zone_id: 0,
+                killing_blow: None,
+                corpse_name: None,
+            })]);
+            let corpse = session.world.spawn(2).unwrap().revision;
+            assert_ne!(revision, corpse);
+            for key in [revision, corpse] {
+                assert!(
+                    driver
+                        .frame(frame(&session, &collision))
+                        .stick(2, key, 5., false)
+                        .is_none()
+                );
+            }
         }
     }
 

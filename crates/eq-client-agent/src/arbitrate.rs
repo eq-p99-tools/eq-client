@@ -319,8 +319,8 @@ fn actor_in(obs: &Obs, key: Key) -> Option<&ActorObs> {
     .then_some(actor)
 }
 
-fn living(actor: &ActorObs) -> bool {
-    actor.posture != PostureKind::Dead && actor.hp_pct != Some(0)
+pub(crate) fn living(actor: &ActorObs) -> bool {
+    actor.posture != PostureKind::Dead
 }
 
 pub(crate) fn member(obs: &Obs, key: Key) -> bool {
@@ -329,7 +329,7 @@ pub(crate) fn member(obs: &Obs, key: Key) -> bool {
         return false;
     };
     key.0 != 0 && key.1 != 0 && key.0 != obs.self_state.spawn_id && matching.next().is_none()
-        && entry.revision == Some(key.1) && entry.hp_pct != Some(0)
+        && entry.revision == Some(key.1)
         && obs.group.iter().filter(|m| m.roster_index == entry.roster_index).count() == 1
         // Distant members can be absent from the bounded actor list.
         && (!obs.target.iter().chain(&obs.nearby).any(|a| a.spawn_id == key.0)

@@ -9,7 +9,7 @@ use crate::{
     PostureKind, SelfObs, TargetAction as Target,
 };
 
-use crate::arbitrate::{follow_position, member};
+use crate::arbitrate::{follow_position, living, member};
 use eq_client_core::{WorldPosition, render_vector};
 use eq_client_movement::{driver, pursuit};
 
@@ -52,10 +52,6 @@ pub struct HeuristicMeleePolicy {
 
 fn key(actor: &ActorObs) -> Key {
     (actor.spawn_id, actor.revision)
-}
-
-fn living(actor: &ActorObs) -> bool {
-    actor.posture != PostureKind::Dead && actor.hp_pct != Some(0)
 }
 
 fn actors(obs: &Obs) -> impl Iterator<Item = &ActorObs> {
@@ -349,10 +345,7 @@ impl AutoConsider {
             || source.goal != live.goal
             || [source, live].iter().any(|o| {
                 let me = &o.self_state;
-                me.posture != PostureKind::Standing
-                    || me.hp_pct == 0
-                    || me.status.stunned
-                    || me.status.unconscious
+                me.posture != PostureKind::Standing || me.status.stunned || me.status.unconscious
             })
         {
             return;
@@ -475,7 +468,7 @@ impl HeuristicMeleePolicy {
     fn plan(&mut self, obs: &Obs) -> AgentIntent {
         let me = &obs.self_state;
         let mut idle = AgentIntent::default();
-        if me.hp_pct == 0 || me.posture == PostureKind::Dead || me.status.unconscious {
+        if me.posture == PostureKind::Dead || me.status.unconscious {
             return idle;
         }
         idle.combat.auto_attack = me.auto_attack_on.then_some(false);
@@ -721,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn assist_stops_when_the_member_dies_or_leaves() {
+    fn assist_stops_when_the_member_loses_its_spawn_or_leaves() {
         for leaves in [false, true] {
             let mut step = assist();
             step.obs.self_state.auto_attack_on = false;
@@ -740,7 +733,8 @@ mod tests {
             if leaves {
                 step.obs.group.clear();
             } else {
-                step.obs.group[0].hp_pct = Some(0);
+                step.obs.group[0].spawn_id = None;
+                step.obs.group[0].revision = None;
             }
             advance(&mut step);
             step.obs.tick_ms += 3_000;
@@ -813,6 +807,37 @@ mod tests {
             Stage::Confirmed(ConfirmationKind::TargetChanged),
         );
         assert_eq!(policy.decide(&step), AgentIntent::default());
+    }
+
+    #[test]
+    fn a_conscious_player_at_zero_percent_can_act_until_control_is_lost() {
+        let mut step = input();
+        step.obs.self_state.hp_pct = 0;
+        step.obs.self_state.auto_attack_on = false;
+        let mut policy = HeuristicMeleePolicy::default();
+        assert_eq!(policy.decide(&step).combat.auto_attack, Some(true));
+        advance(&mut step);
+        step.obs.self_state.status.unconscious = true;
+        assert_eq!(policy.decide(&step), AgentIntent::default());
+    }
+
+    #[test]
+    fn zero_percent_does_not_end_an_assist_or_chase() {
+        let mut step = assist();
+        step.obs.group[0].hp_pct = Some(0);
+        assert!(matches!(
+            HeuristicMeleePolicy::default().decide(&step).combat.target,
+            Some(Target::Assist { .. })
+        ));
+        let mut step = input();
+        step.obs.target.as_mut().unwrap().hp_pct = Some(0);
+        step.obs.self_state.auto_attack_on = false;
+        let intent = HeuristicMeleePolicy::default().decide(&step);
+        assert_eq!(intent.combat.auto_attack, Some(true));
+        assert!(matches!(
+            intent.locomotion,
+            Motion::StickTarget { spawn_id: 91, .. }
+        ));
     }
 
     #[test]
@@ -1417,6 +1442,7 @@ mod tests {
         known.target.as_mut().unwrap().con_known = true;
         let mut dead = obs.clone();
         dead.target.as_mut().unwrap().hp_pct = Some(0);
+        dead.target.as_mut().unwrap().posture = PostureKind::Dead;
         let mut foreign = obs.clone();
         foreign.admission_id += 1;
         let mut conflict = obs.clone();

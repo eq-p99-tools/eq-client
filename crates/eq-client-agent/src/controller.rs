@@ -258,7 +258,7 @@ impl AgentController {
                 let peer = world
                     .spawn(*spawn_id)
                     .ok_or(RejectionReason::StaleRevision)?;
-                if peer.health == Some(0)
+                if peer.is_corpse()
                     || world.group().is_some_and(|group| {
                         !world.leads_group()
                             || group.members.len() >= crate::resources::GROUP_LIMIT

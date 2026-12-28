@@ -93,6 +93,12 @@ precedence over an inclusion. Automatic recovery defaults to resting
 below 50% health when safe and resuming at 90%. Set `--rest-below` and
 `--rest-until` to change these thresholds.
 
+An actor can still be alive at 0% health. Observations keep that value
+in `hp_pct`. Only a corpse has `Dead` posture among nearby actors and
+targets. An attacker at 0% still interrupts rest and delays camp. A group
+member at 0% can still be followed or assisted until the member dies or
+leaves.
+
 ## Connect a model or run a group
 
 For a local model, replace `--policy heuristic` with

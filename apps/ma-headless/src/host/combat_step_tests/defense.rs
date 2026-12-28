@@ -115,6 +115,33 @@ fn final_camp_stops_model_decisions_but_a_recent_hit_defers_sitting() {
 }
 
 #[test]
+fn zero_percent_attackers_hold_camp_until_the_death_message() {
+    let mut rig = forming("heuristic");
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.now += Duration::from_secs(20);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 0,
+    }));
+    punched(&mut rig);
+    rig.tick(0);
+    assert!(rig.host.defending());
+    assert!(rig.sent.try_recv().is_err());
+    rig.receive(ClientEvent::World(WorldEvent::Death(
+        eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 9,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        },
+    )));
+    rig.tick(0);
+    check_camp(&rig.sent);
+}
+
+#[test]
 fn final_camp_accepts_logout_at_seventy_seconds_after_a_forty_second_fight() {
     let mut rig = forming("heuristic");
     rig.host.start_group_run(rig.now, &mut rig.output);

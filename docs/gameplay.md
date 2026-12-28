@@ -23,6 +23,9 @@ control transition can be counted; a raw negative report can still describe a
 living player wearing HP gear. Positive 1 HP can round down to 0% without being
 unconscious.
 
+Optional melee positioning keeps tracking a living target at 0% health.
+It stops when the server reports the target's death.
+
 Script reports distinguish `hp_control_basis`, computed from the host's current
 facts, from `hp_accepted_basis`, echoed by the session's posture owner. A fresh
 HP receipt clears the accepted basis even when the numbers repeat. The

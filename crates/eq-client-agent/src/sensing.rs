@@ -61,8 +61,7 @@ pub fn target_sight(
     if !matches!(
         world.displayed_spawn_kind(&target.state),
         SpawnKind::Npc | SpawnKind::Player
-    ) || target.health == Some(0)
-        || !world.interacts_with(&target.state)
+    ) || !world.interacts_with(&target.state)
     {
         return None;
     }
@@ -175,7 +174,15 @@ mod tests {
     #[test]
     fn target_sight_uses_the_melee_endpoint_margin_and_actor_revision() {
         let now = Instant::now();
-        let world = selected(now, 42, false);
+        let mut world = selected(now, 42, false);
+        world.apply(
+            &WorldUpdate::Game(WorldEvent::HealthPercent {
+                spawn_id: 42,
+                percent: 0,
+            }),
+            now,
+            &NoSpells,
+        );
         let key = (42, world.spawn(42).unwrap().revision);
         // Synthetic actor is four units east. The final half unit is tolerated.
         for (east, clear) in [(3.4, false), (3.5, true), (5., true)] {

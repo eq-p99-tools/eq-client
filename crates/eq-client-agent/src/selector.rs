@@ -197,7 +197,7 @@ fn selected(world: &ClientWorld) -> Result<&Spawn, &'static str> {
         || world.hides_by_body(s)
         || !world.interacts_with(s)
         || targeting::unavailable(world, false, id).is_some()
-        || spawn.health == Some(0)
+        || spawn.is_corpse()
         || !matches!(
             spawn.posture.or(s.posture),
             Some(PostureState::Standing | PostureState::Ducking | PostureState::Sitting)
@@ -215,9 +215,9 @@ fn selected_member(world: &ClientWorld) -> Result<(u16, u64), &'static str> {
     let members = observed_roster(world);
     let mut matching = members.iter().filter(|m| m.spawn_id == Some(id));
     if spawn.state.kind != SpawnKind::Player
-        || !matching
+        || matching
             .next()
-            .is_some_and(|m| m.revision == Some(spawn.revision) && m.hp_pct != Some(0))
+            .is_none_or(|m| m.revision != Some(spawn.revision))
         || matching.next().is_some()
     {
         return Err("Select one living group member in this zone.");
@@ -341,6 +341,13 @@ mod tests {
             }),
         );
         let member_revision = w.spawn(22).unwrap().revision;
+        game(
+            &mut w,
+            WorldEvent::HealthPercent {
+                spawn_id: 22,
+                percent: 0,
+            },
+        );
         assert_eq!(
             assist.resolve(GoalChoice::AssistCurrentTarget, &w),
             Ok(GoalDirective::AssistMember {
@@ -373,6 +380,14 @@ mod tests {
         w.select_target(Some(42));
         assert!(engage(&w).is_err());
         let mut w = selected_world(npc(42));
+        assert!(engage(&w).is_ok());
+        game(
+            &mut w,
+            WorldEvent::HealthPercent {
+                spawn_id: 42,
+                percent: 0,
+            },
+        );
         assert!(engage(&w).is_ok());
         game(&mut w, WorldEvent::Spawns(vec![npc(42)]));
         assert!(engage(&w).is_err());

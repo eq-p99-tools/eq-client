@@ -91,6 +91,48 @@ fn move_target(online: &mut Session, distance: f32) {
 }
 
 #[test]
+fn positioning_tracks_a_zero_percent_target_until_death() {
+    let mut online = world(30.);
+    let mut assist = Assist::default();
+    let body = body(&online);
+    online.news([WorldEvent::HealthPercent {
+        spawn_id: 5,
+        percent: 0,
+    }]);
+    assert!(
+        assist
+            .step(
+                online.world(),
+                &plane(),
+                &online.regions,
+                &body,
+                Instant::now()
+            )
+            .unwrap()
+            .forward
+    );
+    online.news([WorldEvent::Death(eq_client_core::Death {
+        spawn_id: 5,
+        killer_id: 7,
+        corpse_id: 5,
+        bind_zone_id: 0,
+        killing_blow: None,
+        corpse_name: None,
+    })]);
+    assert!(
+        assist
+            .step(
+                online.world(),
+                &plane(),
+                &online.regions,
+                &body,
+                Instant::now()
+            )
+            .is_none()
+    );
+}
+
+#[test]
 fn melee_range_reuses_sizes_and_turns_without_advancing_inside_reach() {
     let online = world(10.);
     let mut body = body(&online);

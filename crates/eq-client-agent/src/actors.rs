@@ -191,11 +191,11 @@ impl ActorEvidence {
             let Some(kind) = actor_kind(world.displayed_spawn_kind(state)) else {
                 continue;
             };
-            let living = kind == ActorKind::Npc && spawn.health != Some(0);
+            let npc = kind == ActorKind::Npc;
             let victim = self
                 .victims
                 .victim(self.admission, now, id, spawn.revision)
-                .filter(|_| living);
+                .filter(|_| npc);
             let hitting_me = victim.is_some_and(|(other, _)| other == me.spawn_id);
             let hitting_group = victim.filter(|key| group.contains(key)).map(|key| key.0);
             out.under_attack |= hitting_me;
@@ -203,14 +203,14 @@ impl ActorEvidence {
             // The client refuses these as new targets, even with a model.
             // Preserve observed attacks above and an existing server selection.
             if world.hides_by_body(state)
-                || (living
+                || (npc
                     && selected != Some(id)
                     && (world.refuses_target(state) || !eq_client_core::races::drawn(state.race)))
             {
                 continue;
             }
             let model = match radius(spawn).into() {
-                ModelRadius::Unavailable if living && selected != Some(id) => continue,
+                ModelRadius::Unavailable if npc && selected != Some(id) => continue,
                 ModelRadius::Pending | ModelRadius::Unavailable => None,
                 ModelRadius::Known(value) => Some(value),
             };
@@ -230,8 +230,8 @@ impl ActorEvidence {
                     out.insert(actor);
                 }
                 Err(reason) => {
-                    unknown |= living
-                        && view.omission_matters(spawn, hitting_me || hitting_group.is_some());
+                    unknown |=
+                        npc && view.omission_matters(spawn, hitting_me || hitting_group.is_some());
                     *out.omissions.entry(reason).or_default() += 1;
                     if selected == Some(id) {
                         out.target_gap = Some(reason);
@@ -289,8 +289,8 @@ fn valid_position(p: WorldPosition) -> bool {
         && [p.x, p.y, p.z].into_iter().all(f32::is_finite)
 }
 
-fn posture(spawn: &Spawn, kind: ActorKind) -> Result<PostureKind, ActorGap> {
-    if matches!(kind, ActorKind::PlayerCorpse | ActorKind::NpcCorpse) || spawn.health == Some(0) {
+fn posture(spawn: &Spawn) -> Result<PostureKind, ActorGap> {
+    if spawn.is_corpse() {
         return Ok(PostureKind::Dead);
     }
     match spawn.posture.or(spawn.state.posture) {
@@ -392,7 +392,7 @@ impl View<'_> {
             distance,
             rel_bearing: crate::relative_bearing(dx, dy, self.from.heading),
             target_facing_rel: crate::relative_bearing(-dx, -dy, p.heading),
-            posture: posture(spawn, kind)?,
+            posture: posture(spawn)?,
             is_group_member: in_group,
         };
         let player_pet = if kind == ActorKind::Npc {

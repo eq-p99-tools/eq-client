@@ -32,9 +32,9 @@ impl ConfirmedAssist {
     }
 
     fn member_present(&self, world: &ClientWorld) -> bool {
-        observed_roster(world).iter().any(|m| {
-            m.spawn_id.zip(m.revision) == Some(self.selection.member) && m.hp_pct != Some(0)
-        })
+        observed_roster(world)
+            .iter()
+            .any(|m| m.spawn_id.zip(m.revision) == Some(self.selection.member))
     }
 }
 

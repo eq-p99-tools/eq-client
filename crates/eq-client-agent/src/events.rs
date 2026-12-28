@@ -167,10 +167,8 @@ fn visible(world: &ClientWorld, id: u16) -> Option<u16> {
 
 fn npc_revision(world: &ClientWorld, id: u16) -> Option<u64> {
     let spawn = world.spawn(id)?;
-    (!world.is_player(id)
-        && world.displayed_spawn_kind(&spawn.state) == SpawnKind::Npc
-        && spawn.health != Some(0))
-    .then_some(spawn.revision)
+    (!world.is_player(id) && world.displayed_spawn_kind(&spawn.state) == SpawnKind::Npc)
+        .then_some(spawn.revision)
 }
 
 fn combat(

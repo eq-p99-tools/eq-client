@@ -407,7 +407,6 @@ impl LocalAgentOptions {
             (matching.next().is_none()
                 && id != player
                 && id != 0
-                && found.hp_pct != Some(0)
                 && group.iter().filter(|m| m.spawn_id == Some(id)).count() == 1)
                 .then_some((id, revision))
         };
@@ -689,6 +688,12 @@ mod tests {
             let options = launch(&["--goal", goal]);
             let pinned = options.goal_source(20, &group).unwrap();
             assert_eq!(pinned.active(), &expected);
+            let mut injured = group.clone();
+            injured[0].hp_pct = Some(0);
+            assert_eq!(
+                options.goal_source(20, &injured).unwrap().active(),
+                &expected
+            );
             assert!(options.goal_source(20, &[]).is_err());
             assert!(options.goal_source(8, &group).is_err());
             let mut changed = group.clone();
