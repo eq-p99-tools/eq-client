@@ -1,5 +1,6 @@
 //! A single character and its ordered SDK stream. Session identities stay
 //! distinct even when different workers assign the same admission number.
+mod defense;
 mod motion;
 mod queue;
 mod spells;
@@ -100,7 +101,9 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     outage: Option<Instant>,
-    camping: Option<Instant>,
+    // One deadline covers both waiting for quiet and the submitted camp.
+    camp_deadline: Option<Instant>,
+    camping: bool,
     outcome: Option<Outcome>,
     gap: Option<ObservationGap>,
     gap_since: Instant,
@@ -142,7 +145,8 @@ impl Host {
             admission: None,
             goal_bound: false,
             outage,
-            camping: None,
+            camp_deadline: None,
+            camping: false,
             outcome: None,
             gap: None,
             gap_since: now,
@@ -167,7 +171,9 @@ impl Host {
 
     pub fn connected(&mut self) {
         self.outage = None;
-        if let Some(agent) = &mut self.controller {
+        if let Some(agent) = &mut self.controller
+            && !agent.setup_defending()
+        {
             agent.reconnect();
         }
     }
@@ -175,7 +181,9 @@ impl Host {
     pub fn disconnected(&mut self, now: Instant) {
         self.terminal = None;
         self.outage.get_or_insert(now);
-        if let Some(agent) = &mut self.controller {
+        if let Some(agent) = &mut self.controller
+            && !agent.setup_defending()
+        {
             agent.disconnect();
         }
     }
@@ -214,9 +222,9 @@ impl Host {
         })
     }
 
-    fn enter(&mut self, output: &mut Output) -> Outcome {
+    fn enter(&mut self, now: Instant, output: &mut Output) -> Outcome {
         let admission = self.world.session_id().ok_or("missing world admission")?;
-        if self.admission == Some(admission) || self.camping.is_some() {
+        if self.admission == Some(admission) || self.camping {
             return Err("unexpected world admission");
         }
         if let Some(line) = output.camps.entered(self) {
@@ -224,6 +232,7 @@ impl Host {
         }
         self.admission = Some(admission);
         self.goal_bound = false;
+        self.end_defense(now, output);
         if let Some(agent) = &mut self.controller {
             output.record(agent.new_episode());
         } else if self.options.policy.is_some() || self.options.record_trajectories.is_some() {
@@ -295,7 +304,7 @@ impl Host {
             self.end_pause(now);
         }
         if changes.entered
-            && let Err(reason) = self.enter(output)
+            && let Err(reason) = self.enter(now, output)
         {
             return self.fail(reason);
         }
@@ -353,7 +362,7 @@ impl Host {
         }
         if let Some(done) = self.world.camp_completion() {
             self.outcome = Some(
-                if self.camping.is_some()
+                if self.camping
                     && done.admission_id == self.admission
                     && done.outcome == CampOutcome::LogoutReply
                 {
@@ -376,7 +385,7 @@ impl Host {
         } else if matches!(update, WorldUpdate::Connection(Link::Ended)) {
             self.fail("game session ended before logout reply");
         } else if !self.world.in_world()
-            && self.goal_bound
+            && (self.goal_bound || self.defending())
             && let Some(agent) = &mut self.controller
         {
             // A pending transfer may be refused. Revoke the prior decision,
@@ -506,49 +515,53 @@ impl Host {
                 .map_err(|_| "camp submission interrupted")?;
         }
         self.world.camp_to(CampTo::Desktop);
-        self.camping = Some(now);
+        self.camping = true;
         Ok(())
     }
 
     fn camp_due(&self, now: Instant) -> bool {
-        self.until.is_some_and(|end| {
-            now >= end
-                || self
-                    .outage
-                    .zip(self.options.disconnect_camp_secs)
-                    .is_some_and(|(lost, delay)| {
-                        now.duration_since(lost) >= Duration::from_secs(delay.get())
-                    })
-        })
+        self.camp_deadline.is_some()
+            || self.until.is_some_and(|end| {
+                now >= end
+                    || self
+                        .outage
+                        .zip(self.options.disconnect_camp_secs)
+                        .is_some_and(|(lost, delay)| {
+                            now.duration_since(lost) >= Duration::from_secs(delay.get())
+                        })
+            })
     }
 
     /// Sample roster evidence before the first failed slot leaves the zone.
     pub fn setup_snapshot(&self) -> Option<(&crate::group::Group, &ClientWorld, bool)> {
-        self.group
-            .as_ref()
-            .map(|group| (group, &self.world, self.done() || self.camping.is_some()))
+        self.group.as_ref().map(|group| {
+            (
+                group,
+                &self.world,
+                self.done() || self.camp_deadline.is_some(),
+            )
+        })
     }
 
     pub fn group_ready(&self) -> bool {
         !self.done()
-            && self.camping.is_none()
+            && self.camp_deadline.is_none()
             && self.group.as_ref().is_some_and(|g| g.ready(&self.world))
     }
 
-    pub fn start_group_run(&mut self, now: Instant) {
+    pub fn start_group_run(&mut self, now: Instant, output: &mut Output) {
+        self.end_defense(now, output);
         self.group = None;
         self.queue.group_managed = true;
         self.until = Some(now + self.duration);
     }
 
-    /// Setup runs before binding any policy goal or starting the run clock.
+    /// Only the runner may change membership before the common start.
     fn form_group(&mut self, now: Instant) {
-        self.attack_tick(now, true);
         let Some(commands) = self.commands(now) else {
             return;
         };
         if let (Some(agent), Some(group)) = (&mut self.controller, &mut self.group) {
-            agent.expire(now, RECEIPT_LIMIT);
             group.step(&self.world, agent, &self.queue, commands);
         }
     }
@@ -558,10 +571,14 @@ impl Host {
         if self.done() {
             return;
         }
-        if let Some(sent) = self.camping {
-            if now.duration_since(sent) >= Duration::from_secs(60) {
-                self.fail("camp reply timed out");
-            }
+        if self.camp_deadline.is_some_and(|deadline| now >= deadline) {
+            return self.fail(if self.camping {
+                "camp reply timed out"
+            } else {
+                "fight continued until camp deadline"
+            });
+        }
+        if self.camping {
             return;
         }
         if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
@@ -574,22 +591,29 @@ impl Host {
             return;
         }
         self.queue.sample(&self.world, &self.motion, now);
-        if self.camp_due(now) {
-            if let Err(reason) = self.camp(now, output) {
-                self.fail(reason);
-            }
-            return;
-        }
-        if self.group.is_some() {
-            self.form_group(now);
-            return;
-        }
-        self.bind(now, output);
         if let Some(agent) = &mut self.controller {
             agent.expire(now, RECEIPT_LIMIT);
         }
-        let halt = self.options.policy.is_some()
-            && (self.outage.is_some() || self.gap.is_some() || !self.goal_bound);
+        if self.camp_due(now) {
+            self.camp_deadline
+                .get_or_insert(now + Duration::from_secs(60));
+            if !self.defend(now, output) {
+                if let Err(reason) = self.camp(now, output) {
+                    self.fail(reason);
+                }
+                return;
+            }
+        } else if self.group.is_some() {
+            self.form_group(now);
+            if !self.defend(now, output) {
+                self.end_defense(now, output);
+                self.attack_tick(now, true);
+                return;
+            }
+        } else {
+            self.bind(now, output);
+        }
+        let halt = self.options.policy.is_some() && (self.gap.is_some() || !self.can_decide());
         self.attack_tick(now, halt);
         if let Some(cache) = cache {
             self.motion.prepare(cache, &self.world, &self.queue, now);
@@ -613,10 +637,10 @@ impl Host {
             };
         }
         if self.done()
-            || self.camping.is_some()
-            || !self.goal_bound
+            || self.camping
+            || !self.can_decide()
             || !self.world.in_world()
-            || self.outage.is_some()
+            || (self.defending() && reply.is_some())
         {
             return None;
         }
@@ -663,7 +687,7 @@ impl Host {
     }
 
     pub fn advance(&mut self, now: Instant) {
-        if self.done() || self.camping.is_some() || !self.world.in_world() {
+        if self.done() || self.camping || !self.world.in_world() {
             return;
         }
         if let Some(agent) = &mut self.controller {

@@ -14,6 +14,9 @@ use eq_client_core::{
 };
 use zone::cache::tests::{entry, ready_zone};
 
+#[path = "combat_step_tests/defense.rs"]
+mod defense;
+
 fn attacker() -> SpawnState {
     SpawnState {
         body_type: None,

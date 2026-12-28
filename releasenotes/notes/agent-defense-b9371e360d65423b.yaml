@@ -1,0 +1,2 @@
+fixes:
+  - "Headless fighters defend themselves while their group forms. At shutdown they wait for incoming attacks to stop before sitting down to camp, within the same 60-second limit."

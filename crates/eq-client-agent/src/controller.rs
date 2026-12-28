@@ -62,7 +62,8 @@ pub struct AgentController {
     timeline: ControlTimeline,
     evidence: ObservationOwner,
     dispatch: AgentDispatch,
-    heuristic: Option<HeuristicMeleePolicy>,
+    heuristic: HeuristicMeleePolicy,
+    after_defense: Option<(GoalSource, TrajectorySource)>,
     goals: GoalSource,
     motion: LocomotionIntent,
     navigation: Option<NavigationScope>,
@@ -140,8 +141,8 @@ impl AgentController {
                 timeline,
                 dispatch: AgentDispatch::default(),
                 evidence: ObservationOwner::new(admission),
-                heuristic: (policy == Some(PolicyChoice::Heuristic))
-                    .then(HeuristicMeleePolicy::default),
+                heuristic: HeuristicMeleePolicy::default(),
+                after_defense: None,
                 goals,
                 motion: LocomotionIntent::Idle,
                 navigation: None,
@@ -181,6 +182,42 @@ impl AgentController {
     /// True only when a connected policy has authority for the current generation.
     pub fn armed(&self) -> bool {
         self.timeline.policy_epoch().is_some()
+    }
+
+    /// Received attacks on this character within the ordinary victim window.
+    /// Unidentified incoming damage can defer camp but never authorize a target.
+    #[must_use]
+    pub fn under_attack(&self, world: &ClientWorld, elapsed: Duration) -> bool {
+        self.evidence.under_attack(world, elapsed)
+    }
+
+    /// Use only the local Idle heuristic while waiting for group formation.
+    /// Start between intervals and arm separately. A recording-only session
+    /// cannot enter this mode.
+    pub fn begin_setup_defense(&mut self) {
+        if !self.setup_defending()
+            && let Some(policy) = self.timeline.begin_setup_defense()
+        {
+            let goals = std::mem::replace(&mut self.goals, GoalSource::new(GoalDirective::Idle));
+            self.after_defense = Some((goals, policy));
+        }
+    }
+
+    /// Whether the runner has reserved decisions for self-defense.
+    #[must_use]
+    pub fn setup_defending(&self) -> bool {
+        self.after_defense.is_some()
+    }
+
+    /// Release steering and reset the decision epoch before restoring the
+    /// configured policy. Pending gameplay receipts survive the transition.
+    #[must_use]
+    pub fn end_setup_defense(&mut self) -> Option<TrajectoryFrame> {
+        let (goals, policy) = self.after_defense.take()?;
+        let completed = self.gap();
+        self.goals = goals;
+        self.timeline.restore_policy(policy);
+        completed
     }
 
     /// Revoke before any other actions. If true, immediately open a new
@@ -355,7 +392,7 @@ impl AgentController {
     ) -> Result<Beat, ObservationGap> {
         let now = frame.observation.now;
         let world = frame.world;
-        let obs = self
+        let mut obs = self
             .evidence
             .beat(
                 world,
@@ -365,15 +402,25 @@ impl AgentController {
                 &mut Vec::new(),
             )
             .inspect_err(|_| self.timeline.interrupt(&mut Release(&mut self.motion)))?;
+        // Ordinary Idle can also protect a groupmate. While the roster is
+        // incomplete, keep the victim evidence but narrow permission to self.
+        // A missing attacker has already caused an observation gap.
+        if self.setup_defending() {
+            obs.goal_has_live_target = false;
+            for actor in obs.target.iter_mut().chain(&mut obs.nearby) {
+                actor.combat.goal_authorized &= actor.combat.is_hitting_me;
+                obs.goal_has_live_target |= actor.combat.goal_authorized;
+            }
+        }
         self.navigation = Some(NavigationScope::from_observation(&obs));
         let mut beat = self.timeline.beat(now, obs);
         if world.is_dead() || !world.in_world() {
             self.timeline.interrupt(&mut Release(&mut self.motion));
             beat.request = None;
-        } else if let Some(policy) = &mut self.heuristic
+        } else if self.timeline.uses_heuristic()
             && let Some(step) = beat.request.take()
         {
-            let reply = policy.reply(&step);
+            let reply = self.heuristic.reply(&step);
             let mut sink = self.dispatch.frame(
                 world,
                 &mut self.evidence,
@@ -403,7 +450,7 @@ impl AgentController {
         reply: AgentActionReply,
     ) -> Result<bool, RejectionReason> {
         let now = frame.observation.now;
-        if !self.timeline.awaiting(now, &reply) {
+        if self.setup_defending() || !self.timeline.awaiting(now, &reply) {
             return Ok(false);
         }
         let live = self
@@ -504,6 +551,9 @@ impl AgentController {
     /// model interval only and never grants authority to submit an action.
     #[must_use]
     pub fn terminal_input(&self, frame: &TrajectoryFrame) -> Option<AgentStepInput> {
+        if self.setup_defending() {
+            return None;
+        }
         self.timeline.terminal_input(frame)
     }
 

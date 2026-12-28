@@ -89,6 +89,175 @@ fn model() -> PolicyChoice {
     PolicyChoice::Ipc("127.0.0.1:1301".parse().unwrap())
 }
 
+fn swing(source_id: u16, target_id: u16) -> WorldEvent {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    WorldEvent::Damage(Damage {
+        source_id,
+        target_id,
+        kind: 4,
+        spell_id: None,
+        outcome: DamageOutcome::Miss,
+        push: None,
+    })
+}
+
+#[test]
+fn setup_defense_counts_only_current_attacks_on_this_character() {
+    let (mut host, mut agent) = Host::new(Some(model()));
+    let recent =
+        |a: &AgentController, h: &Host, ms| a.under_attack(&h.world, Duration::from_millis(ms));
+    host.apply(
+        &mut agent,
+        WorldEvent::Spawns(vec![crate::actors::tests::npc(43)]),
+        0,
+    );
+    host.world.attack_sent(true);
+    assert!(!recent(&agent, &host, 0));
+    host.apply(&mut agent, swing(42, 7), 1);
+    assert!(recent(&agent, &host, 5_000));
+    assert!(!recent(&agent, &host, 5_001));
+    host.apply(&mut agent, swing(42, 7), 5_002);
+    host.apply(&mut agent, swing(42, 43), 5_003);
+    assert!(!recent(&agent, &host, 5_003));
+    host.apply(&mut agent, swing(42, 7), 5_004);
+    host.apply(
+        &mut agent,
+        WorldEvent::Spawns(vec![crate::actors::tests::npc(42)]),
+        5_005,
+    );
+    assert!(!recent(&agent, &host, 5_005));
+    host.apply(&mut agent, swing(99, 7), 5_006);
+    assert!(recent(&agent, &host, 5_006));
+    assert!(!recent(&agent, &host, 10_006));
+}
+
+#[test]
+fn setup_defense_ignores_the_selected_group_attack_and_restores_the_model() {
+    use eq_client_core::{
+        SpawnKind,
+        group::GroupUpdate,
+        targets::{TargetAnswer, TargetState},
+    };
+
+    let (mut host, mut agent) = Host::new(Some(model()));
+    let mut peer = crate::actors::tests::npc(22);
+    peer.kind = SpawnKind::Player;
+    peer.name = "Rin".into();
+    for event in [
+        WorldEvent::Spawns(vec![peer, crate::actors::tests::npc(43)]),
+        WorldEvent::Group(GroupUpdate::Members {
+            leader: "Example".into(),
+            members: vec!["Rin".into()],
+        }),
+        WorldEvent::TargetAnswer(Admitted {
+            session_id: 2,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(42),
+                    available: true,
+                },
+            },
+        }),
+        swing(42, 22),
+        swing(99, 7),
+    ] {
+        host.apply(&mut agent, event, 0);
+    }
+    agent.begin_setup_defense();
+    agent.arm(0);
+    assert!(agent.setup_defending());
+    assert!(agent.beat(host.frame(0)).unwrap().request.is_none());
+    assert!(host.queue.sent.borrow().is_empty());
+    host.apply(&mut agent, swing(43, 7), 90);
+    let request_id = host.world.next_target_request();
+    let beat = agent.beat(host.frame(100)).unwrap();
+    assert!(beat.request.is_none());
+    let waiting = beat.completed.unwrap();
+    assert_eq!(waiting.source, TrajectorySource::Heuristic);
+    assert_eq!(waiting.obs.goal, GoalDirective::Idle);
+    let target = waiting.obs.target.unwrap();
+    assert_eq!(target.combat.hitting_group_member, Some(22));
+    assert!(target.attackable && !target.combat.goal_authorized);
+    assert!(!waiting.obs.goal_has_live_target);
+    assert_eq!(waiting.intent, AgentIntent::default());
+
+    let defense = agent.end_setup_defense().unwrap();
+    assert_eq!(defense.source, TrajectorySource::Heuristic);
+    assert!(defense.obs.goal_has_live_target);
+    assert!(matches!(
+        defense.intent.combat.target,
+        Some(TargetAction::Select { spawn_id: 43, .. })
+    ));
+    assert_eq!(host.queue.sent.borrow().len(), 1);
+    assert!(agent.end_setup_defense().is_none());
+    assert!(!agent.setup_defending());
+    // Selection still needs a correlated answer across the handoff.
+    host.apply(
+        &mut agent,
+        WorldEvent::TargetAnswer(Admitted {
+            session_id: 2,
+            event: TargetAnswer::Sent {
+                request_id,
+                state: TargetState {
+                    revision: 2,
+                    spawn_id: Some(43),
+                    available: true,
+                },
+            },
+        }),
+        150,
+    );
+    let next = agent.beat(host.frame(200)).unwrap().request.unwrap();
+    assert_eq!(next.session_id, defense.session_id);
+    assert_eq!(next.control_epoch, defense.control_epoch + 1);
+    assert!(next.episode_reset && next.recurrent_reset);
+    assert!(next.obs.action_outcomes.iter().any(|out| {
+        out.origin_tick_id == defense.tick_id
+            && out.stage
+                == crate::ActionOutcomeStage::Confirmed(crate::ConfirmationKind::TargetChanged)
+    }));
+    assert!(matches!(
+        next.obs.goal,
+        GoalDirective::EngageTarget { spawn_id: 42, .. }
+    ));
+    assert_eq!(
+        agent.close().unwrap().source,
+        TrajectorySource::Model("ipc".into())
+    );
+}
+
+#[test]
+fn setup_defense_never_takes_recording_only_or_an_open_model_interval() {
+    for policy in [None, Some(model())] {
+        let (mut host, mut agent) = Host::new(policy);
+        agent.arm(0);
+        if policy.is_some() {
+            assert!(agent.beat(host.frame(0)).unwrap().request.is_some());
+        }
+        agent.begin_setup_defense();
+        assert!(!agent.setup_defending());
+        assert!(agent.end_setup_defense().is_none());
+        assert_eq!(agent.armed(), policy.is_some());
+    }
+}
+
+#[test]
+fn setup_defense_death_stays_local_and_keeps_heuristic_attribution() {
+    let (mut host, mut agent) = Host::new(Some(model()));
+    agent.begin_setup_defense();
+    agent.arm(0);
+    assert!(agent.beat(host.frame(0)).unwrap().request.is_none());
+    host.death(&mut agent);
+    assert_eq!(agent.close().unwrap().source, TrajectorySource::Heuristic);
+    let mut death = host.terminal(&mut agent).unwrap();
+    assert_eq!(death.source, TrajectorySource::Heuristic);
+    assert!(agent.terminal_input(&death).is_none());
+    death.source = TrajectorySource::Model("ipc".into());
+    assert!(agent.terminal_input(&death).is_none());
+}
+
 #[test]
 fn runner_invites_before_binding_use_the_real_queue_and_pending_peer() {
     use eq_client_core::{SpawnKind, group::GroupUpdate};

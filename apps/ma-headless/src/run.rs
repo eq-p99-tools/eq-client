@@ -201,7 +201,7 @@ fn drive(
             let start = Instant::now();
             setup.complete();
             for session in &mut *sessions {
-                session.host.start_group_run(start);
+                session.host.start_group_run(start, output);
             }
             eprintln!("all slots confirmed the group roster, starting the run clock");
         }

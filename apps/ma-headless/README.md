@@ -80,6 +80,14 @@ common run clock starts. The runner reports failure if it camps during
 setup. Check the slot numbers and reasons on standard error for missing
 members. Managed policies cannot change group membership during the run.
 
+While the group forms, a character under attack uses the local melee
+heuristic with an Idle goal. Only the character's own attackers are
+eligible. An unknown attacker can delay camp but cannot authorize a
+target. The runner keeps processing invitations. It sends no decisions
+to an IPC model during setup. When every roster is confirmed, the
+configured goals take over with a fresh observation. Recordings label
+local defense as heuristic play even for an IPC launch.
+
 ## Inference and steering
 
 To use a local inference service, select a loopback IPC endpoint instead
@@ -117,8 +125,12 @@ failure category on standard error. Raw SDK errors may contain private
 details and are omitted. A connection or protocol failure alone does not
 identify a specific server refusal. No failed login is retried.
 
-The host requests one seated camp and waits up to 60 seconds for the
-server's logout reply.
+At the end of a run or a setup timeout the host has 60 seconds for
+combat to subside and the server to confirm one seated camp. A policy
+character still under attack defends itself locally during that wait.
+The host checks recent incoming attacks over the same five-second window
+used by the policy. It never retries a submitted camp. A recording-only
+launch still grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.

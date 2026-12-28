@@ -49,6 +49,10 @@ pub struct ObservationOwner {
 }
 
 impl ObservationOwner {
+    pub(crate) fn under_attack(&self, world: &ClientWorld, elapsed: Duration) -> bool {
+        self.actors.victims.under_attack(world, elapsed)
+    }
+
     pub(crate) fn consider_idle(&self, id: u16) -> bool {
         self.book.consider_idle(id)
     }
