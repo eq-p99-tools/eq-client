@@ -1,0 +1,2 @@
+fixes:
+  - "Agents find short detours around walls on sloping ground more quickly. When a target stays out of reach, they spend less time repeating the same search."
