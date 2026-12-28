@@ -256,7 +256,6 @@ fn combat_npc(world: &ClientWorld, key: Key) -> Result<&Spawn, Why> {
     let spawn = visible(world, key)?;
     let s = &spawn.state;
     if s.kind != SpawnKind::Npc
-        || spawn.health == Some(0)
         || !world.interacts_with(s)
         || s.class.is_none()
         || matches!(
@@ -595,6 +594,19 @@ pub(crate) mod tests {
         );
         ctx.stamp.session_id = 1;
         assert_eq!(ctx.command(&w, decline()), Err(Why::ControlRevoked));
+    }
+
+    #[test]
+    fn zero_percent_does_not_block_a_combat_request() {
+        let (mut world, _, key) = scene();
+        game(
+            &mut world,
+            WorldEvent::HealthPercent {
+                spawn_id: key.0,
+                percent: 0,
+            },
+        );
+        assert!(combat_npc(&world, key).is_ok());
     }
 
     #[test]

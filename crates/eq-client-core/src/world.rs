@@ -193,6 +193,16 @@ pub struct Spawn {
 }
 
 impl Spawn {
+    /// A death update converts the spawn to a corpse. In local EQEmu
+    /// fights living spawns also reported 0% before their last hit.
+    #[must_use]
+    pub const fn is_corpse(&self) -> bool {
+        matches!(
+            self.state.kind,
+            crate::SpawnKind::NpcCorpse | crate::SpawnKind::PlayerCorpse
+        )
+    }
+
     /// Builds the spawn's head anew, with its helm as its flag now says.
     const fn build_head(&mut self) {
         self.helm = self.state.appearance.show_helm;

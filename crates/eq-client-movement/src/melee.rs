@@ -348,9 +348,6 @@ fn target(
     if !matches!(spawn.state.kind, SpawnKind::Npc | SpawnKind::Player) {
         return Err("target_kind");
     }
-    if spawn.health == Some(0) {
-        return Err("target_zero_health");
-    }
     if !world.interacts_with(&spawn.state) {
         return Err("target_not_interactable");
     }

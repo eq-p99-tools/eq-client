@@ -1,0 +1,2 @@
+fixes:
+  - "Melee positioning and helpers keep tracking living targets at 0% health. Helpers also keep assisting group members whose health rounds down to 0%."

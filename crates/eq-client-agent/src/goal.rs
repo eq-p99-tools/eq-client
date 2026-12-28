@@ -333,7 +333,6 @@ impl LatestVictims {
                 contact.current_victim(now) == Some((me.spawn_id, self.admission))
                     && world.spawn(id).is_some_and(|spawn| {
                         spawn.revision == contact.revision
-                            && spawn.health != Some(0)
                             && world.displayed_spawn_kind(&spawn.state)
                                 == eq_client_core::SpawnKind::Npc
                     })

@@ -219,7 +219,7 @@ impl DispatchFrame<'_> {
             || member != candidate.member
             || !observed_roster(self.world)
                 .iter()
-                .any(|m| m.spawn_id.zip(m.revision) == Some(member) && m.hp_pct != Some(0))
+                .any(|m| m.spawn_id.zip(m.revision) == Some(member))
         {
             return Err(Why::StaleRevision);
         }
@@ -516,6 +516,11 @@ pub(crate) mod tests {
         let seq = s.ask();
         assert_eq!(seq, 2);
         assert!(!s.world.attack().on());
+        s.apply(WorldEvent::HealthPercent {
+            spawn_id: 22,
+            percent: 0,
+        })
+        .unwrap();
         let request_id = s.world.next_target_request();
         assert!(s.apply(assisted()).unwrap().is_none());
         assert_eq!(s.world.target().selected, Some(42));

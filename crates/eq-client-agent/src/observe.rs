@@ -276,6 +276,108 @@ mod tests {
     }
 
     #[test]
+    fn zero_percent_preserves_the_attacker_until_the_death_message() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.game(WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(8),
+                    available: true,
+                },
+            },
+        }));
+        scene.hit(8, 7);
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 8,
+            percent: 0,
+        });
+        for _ in 0..2 {
+            let obs = scene.frame(scene.tick()).unwrap();
+            let target = obs.target.unwrap();
+            assert_eq!(target.hp_pct, Some(0));
+            assert_eq!(target.posture, PostureKind::Standing);
+            assert!(target.combat.is_hitting_me && target.combat.goal_authorized);
+            assert!(obs.goal_has_live_target);
+            assert!(matches!(obs.goal, GoalDirective::HoldCamp { .. }));
+            assert!(
+                scene
+                    .evidence
+                    .victims
+                    .under_attack(&scene.world, Duration::ZERO)
+            );
+            scene.hit(8, 7);
+        }
+        scene.game(WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 8,
+            killer_id: 7,
+            corpse_id: 8,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }));
+        assert!(
+            !scene
+                .evidence
+                .victims
+                .under_attack(&scene.world, Duration::ZERO)
+        );
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert!(obs.target.is_none() && !obs.goal_has_live_target);
+        assert!(matches!(obs.goal, GoalDirective::Rest { .. }));
+        let corpse = obs.nearby.iter().find(|a| a.spawn_id == 8).unwrap();
+        assert_eq!(corpse.posture, PostureKind::Dead);
+        assert!(!corpse.combat.is_hitting_me);
+    }
+
+    #[test]
+    fn zero_percent_preserves_group_identity_and_follow_until_death() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut friend = npc(22);
+        friend.kind = SpawnKind::Player;
+        friend.name = "Rin".into();
+        scene.game(WorldEvent::Spawns(vec![friend, npc(8)]));
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        let key = (22, scene.world.spawn(22).unwrap().revision);
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 22,
+            percent: 0,
+        });
+        scene.hit(8, 22);
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert_eq!(obs.group[0].hp_pct, Some(0));
+        assert!(crate::arbitrate::follow_position(&obs, key).is_some());
+        assert!(
+            obs.nearby
+                .iter()
+                .any(|a| a.combat.hitting_group_member == Some(22))
+        );
+        scene.game(WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 22,
+            killer_id: 8,
+            corpse_id: 22,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }));
+        let obs = scene.frame(scene.tick()).unwrap();
+        assert!(crate::arbitrate::follow_position(&obs, key).is_none());
+        assert!(
+            obs.nearby
+                .iter()
+                .all(|a| a.combat.hitting_group_member.is_none())
+        );
+    }
+
+    #[test]
     fn a_melee_attacker_on_the_same_spot_remains_visible_to_the_policy() {
         for heading in [0., 117., 256., 511.] {
             let mut scene = Scene::new();
