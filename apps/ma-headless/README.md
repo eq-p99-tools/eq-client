@@ -125,9 +125,10 @@ failure category on standard error. Raw SDK errors may contain private
 details and are omitted. A connection or protocol failure alone does not
 identify a specific server refusal. No failed login is retried.
 
-At the end of a run or a setup timeout the host has 60 seconds for
-combat to subside and the server to confirm one seated camp. A policy
-character still under attack defends itself locally during that wait.
+At the end of a run or a setup timeout the host waits up to 60 seconds
+for combat to subside. A policy character under attack defends itself
+locally during that wait. Once it requests a seated camp, the host
+waits up to another 60 seconds for the server's logout reply.
 The host checks recent incoming attacks over the same five-second window
 used by the policy. It never retries a submitted camp. A recording-only
 launch still grants no combat control.

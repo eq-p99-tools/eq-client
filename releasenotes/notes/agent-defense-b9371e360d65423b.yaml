@@ -1,2 +1,2 @@
 fixes:
-  - "Headless fighters defend themselves while their group forms. At shutdown they wait for incoming attacks to stop before sitting down to camp, within the same 60-second limit."
+  - "Headless fighters defend themselves while their group forms. At shutdown they wait up to 60 seconds for attacks to stop, then allow another 60 seconds for the server to confirm camp."

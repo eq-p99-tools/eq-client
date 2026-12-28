@@ -35,6 +35,7 @@ use zone::ZoneCache;
 const COMBAT_TICKS: bool = true;
 const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
 const ENTRY_TIMEOUT: Duration = Duration::from_secs(120);
+const CAMP_PHASE_TIMEOUT: Duration = Duration::from_secs(60);
 // A short park on Windows can take a complete timer quantum (~16 ms).
 // Leave time for the scheduler to revisit every slot before steering expires.
 const WAKE_MARGIN: Duration = Duration::from_millis(20);
@@ -101,7 +102,7 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     outage: Option<Instant>,
-    // One deadline covers both waiting for quiet and the submitted camp.
+    // Waiting for quiet and waiting for logout each get a full timeout.
     camp_deadline: Option<Instant>,
     camping: bool,
     outcome: Option<Outcome>,
@@ -516,6 +517,7 @@ impl Host {
         }
         self.world.camp_to(CampTo::Desktop);
         self.camping = true;
+        self.camp_deadline = Some(now + CAMP_PHASE_TIMEOUT);
         Ok(())
     }
 
@@ -595,8 +597,7 @@ impl Host {
             agent.expire(now, RECEIPT_LIMIT);
         }
         if self.camp_due(now) {
-            self.camp_deadline
-                .get_or_insert(now + Duration::from_secs(60));
+            self.camp_deadline.get_or_insert(now + CAMP_PHASE_TIMEOUT);
             if !self.defend(now, output) {
                 if let Err(reason) = self.camp(now, output) {
                     self.fail(reason);

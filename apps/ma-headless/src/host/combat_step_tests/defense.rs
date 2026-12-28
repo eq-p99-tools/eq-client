@@ -115,7 +115,35 @@ fn final_camp_stops_model_decisions_but_a_recent_hit_defers_sitting() {
 }
 
 #[test]
-fn setup_defense_and_one_seated_camp_share_the_reply_deadline() {
+fn final_camp_accepts_logout_at_seventy_seconds_after_a_forty_second_fight() {
+    let mut rig = forming("heuristic");
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.now += Duration::from_secs(20);
+    let end = rig.now;
+    for elapsed in (0..=40).step_by(4) {
+        rig.now = end + Duration::from_secs(elapsed);
+        punched(&mut rig);
+        rig.tick(0);
+        assert!(rig.sent.try_recv().is_err());
+    }
+    rig.tick(6);
+    check_camp(&rig.sent);
+    rig.tick(20);
+    assert!(!rig.host.done());
+    rig.now = end + Duration::from_secs(70);
+    for status in [
+        CampStatus::Preparing,
+        CampStatus::LoggingOut,
+        CampStatus::Camped,
+    ] {
+        rig.receive(ClientEvent::World(WorldEvent::Camp(status)));
+    }
+    assert_eq!(rig.host.outcome(), Ok(()));
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn setup_defense_allows_one_full_reply_timeout_after_sitting() {
     let mut rig = forming("heuristic");
     rig.now += Duration::from_secs(120);
     punched(&mut rig);
@@ -124,9 +152,9 @@ fn setup_defense_and_one_seated_camp_share_the_reply_deadline() {
     assert!(rig.sent.try_recv().is_err());
     rig.tick(6);
     check_camp(&rig.sent);
-    rig.tick(59);
+    rig.tick(65);
     assert!(!rig.host.done());
-    rig.tick(60);
+    rig.tick(66);
     assert_eq!(rig.host.outcome(), Err("camp reply timed out"));
     assert!(rig.sent.try_recv().is_err());
 }
