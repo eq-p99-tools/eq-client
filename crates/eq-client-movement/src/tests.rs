@@ -8,6 +8,7 @@ mod latch;
 mod physics;
 mod surface;
 mod surface_tail;
+mod turn_stop;
 mod ways;
 
 use super::*;

@@ -74,6 +74,10 @@ display finish window while preserving the remaining path. Facing and movement
 requests keep their usual timing. A quick re-press can still wait for the next
 movement sample.
 
+When you finish turning in place, the client reports the same heading again
+to end the turn. The session then keeps sending its usual position updates
+while you stand still. Scripted turns follow the same rule.
+
 A standing Titanium walk climbs onto an edge it runs into. The official
 client sweeps the body as a sphere lifted over its origin, so an edge under the
 sphere's bottom passes beneath it (program reads R49-25 and R49-25b). The lift
