@@ -1,8 +1,8 @@
 //! File prefix and privacy defaults for trajectory data.
 
 use crate::{
-    AgentEvent, Frame, FrameError, OBS_SCHEMA_VERSION, SocialAction, TrajectoryFrame, decode_frame,
-    encode_frame, frame,
+    AgentEvent, Frame, FrameError, GoalDirective, OBS_SCHEMA_VERSION, SocialAction,
+    TrajectoryFrame, decode_frame, encode_frame, frame,
 };
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +110,10 @@ impl TrajectoryFileHeader {
 impl TrajectoryFrame {
     pub(crate) fn strip_text(&mut self) {
         let obs = &mut self.obs;
+        if let GoalDirective::HoldCamp { filter, .. } = &mut obs.goal {
+            filter.allowed_names.clear();
+            filter.excluded_names.clear();
+        }
         for actor in obs.nearby.iter_mut().chain(&mut obs.target) {
             actor.name.clear();
         }

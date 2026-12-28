@@ -98,6 +98,7 @@ Plan this ~2,842-line refactor across **several focused PRs** rather than one mo
   - `ActorObs::name` -> `""`
   - `GroupMemberObs::name` -> `""`
   - `PendingInviteObs::inviter` -> `""`
+  - `CampFilter::allowed_names` and `CampFilter::excluded_names` -> empty lists in the recorded goal. Live targeting still uses both lists.
   - `AgentEvent::Chat` -> dropped
   - `SocialAction::Chat { target, text, .. }` -> dropped (or `target: None, text: ""`)
   - **Required unit test:** Write a populated `TrajectoryFrame` containing player names, inviter name, incoming `AgentEvent::Chat`, and outgoing `SocialAction::Chat` to a `.eqtraj` buffer with default settings, and assert that **none** of those strings appear anywhere in the serialized bytes.

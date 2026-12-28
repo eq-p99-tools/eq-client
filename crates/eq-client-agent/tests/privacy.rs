@@ -1,8 +1,9 @@
 //! Verify recording privacy on the actual serialized bytes.
 
 use eq_client_agent::{
-    AgentEvent, ChatChannel, FrameError, HostKind, PendingInviteObs, SocialAction,
-    TrajectoryFileHeader, TrajectoryFrame, decode_frame, encode_frame,
+    AgentEvent, CampFilter, ChatChannel, CombatRole, ConColor, FrameError, GoalDirective, HostKind,
+    PendingInviteObs, SocialAction, TrajectoryFileHeader, TrajectoryFrame, decode_frame,
+    encode_frame,
 };
 
 #[test]
@@ -67,6 +68,43 @@ fn recording_filters_incoming_and_outgoing_text_before_encoding() {
                 .windows(text.len())
                 .any(|window| window == text.as_bytes())
         );
+    }
+}
+
+#[test]
+fn only_debug_recordings_keep_camp_filter_names() {
+    let source = include_bytes!("../fixtures/v1/trajectory_human_takeover.eqtraj");
+    let (header, frames) = TrajectoryFileHeader::decode_prefix(source).unwrap();
+    let (mut frame, _) = decode_frame::<TrajectoryFrame>(frames).unwrap();
+    let camp = |allowed_names, excluded_names| GoalDirective::HoldCamp {
+        x: 1.0,
+        y: 2.0,
+        z: 3.0,
+        radius: 40.0,
+        role: CombatRole::MainTank,
+        filter: CampFilter {
+            allow_neutral: true,
+            max_con_color: Some(ConColor::Blue),
+            allowed_names,
+            excluded_names,
+        },
+    };
+    let redacted = camp(vec![], vec![]);
+    let mut debug = header.clone();
+    debug.debug_text_included = true;
+    for (allowed, excluded) in [
+        (vec!["camp-allow".into()], vec![]),
+        (vec![], vec!["camp-exclude".into()]),
+        (vec!["camp-allow".into()], vec!["camp-exclude".into()]),
+    ] {
+        frame.obs.goal = camp(allowed, excluded);
+        let record = header.encode_record(frame.clone()).unwrap();
+        assert_eq!(record, encode_frame(&frame).unwrap());
+        let (saved, _) = decode_frame::<TrajectoryFrame>(&record).unwrap();
+        assert_eq!(saved.obs.goal, redacted);
+        let bytes = debug.encode_record(frame.clone()).unwrap();
+        let (saved, _) = decode_frame::<TrajectoryFrame>(&bytes).unwrap();
+        assert_eq!(saved.obs.goal, frame.obs.goal);
     }
 }
 
