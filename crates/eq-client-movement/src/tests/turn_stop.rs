@@ -31,7 +31,7 @@ fn check_turn(frame: u64, delay: u64, walk: bool, scripted: bool) {
         play.bench.hold(&[Act::Forward]);
         advance(&mut play, 1000);
         play.bench.release();
-        advance(&mut play, 500);
+        advance(&mut play, 1500);
     }
     let start = play.session.position();
     if scripted {
