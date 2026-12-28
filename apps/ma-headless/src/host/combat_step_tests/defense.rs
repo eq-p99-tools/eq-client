@@ -14,9 +14,13 @@ fn forming(policy: &str) -> Rig {
 }
 
 fn punched(rig: &mut Rig) {
+    swing_at(rig, 9);
+}
+
+fn swing_at(rig: &mut Rig, target_id: u16) {
     rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
         source_id: 42,
-        target_id: 9,
+        target_id,
         kind: 4,
         spell_id: None,
         outcome: DamageOutcome::Hit(1),
@@ -214,6 +218,105 @@ fn group_frame(helper: &mut Rig, tank: &mut Rig, now: Instant) {
     for rig in [helper, tank] {
         rig.host.prepare_frame(None, now, &mut rig.output, fighting);
     }
+}
+
+fn with_friend() -> Rig {
+    let mut rig = grouped();
+    let mut peer = attacker();
+    peer.spawn_id = 22;
+    peer.kind = SpawnKind::Player;
+    peer.name = "Friend".into();
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![peer])));
+    rig
+}
+
+fn still_defending(rig: &Rig) {
+    assert!(rig.host.defending());
+    assert!(rig.sent.try_recv().is_err());
+}
+
+fn check_victim_switch(mut rig: Rig) {
+    let hit = rig.now;
+    rig.tick(0);
+    still_defending(&rig);
+    rig.now = hit + Duration::from_millis(100);
+    swing_at(&mut rig, 22);
+    rig.tick(0);
+    still_defending(&rig);
+    rig.now = hit + Duration::from_millis(4_999);
+    rig.tick(0);
+    still_defending(&rig);
+    rig.now = hit + Duration::from_secs(5);
+    rig.tick(0);
+    check_camp(&rig.sent);
+}
+
+#[test]
+fn switching_victims_preserves_the_first_camp_quiet_window() {
+    let mut rig = with_friend();
+    punched(&mut rig);
+    check_victim_switch(rig);
+}
+
+#[test]
+fn switching_victims_preserves_the_retry_quiet_window() {
+    let mut rig = with_friend();
+    seated(&mut rig);
+    rig.now += Duration::from_secs(5);
+    interrupted(&mut rig);
+    check_victim_switch(rig);
+}
+
+// Each slot sees the other player as spawn 22.
+fn group_swing(victim: &mut Rig, peer: &mut Rig, now: Instant) {
+    victim.now = now;
+    peer.now = now;
+    punched(victim);
+    swing_at(peer, 22);
+    group_frame(victim, peer, now);
+    still_defending(victim);
+    still_defending(peer);
+}
+
+fn check_group_quiet(helper: &mut Rig, tank: &mut Rig, last: Instant) {
+    group_frame(helper, tank, last + Duration::from_secs(4));
+    still_defending(helper);
+    still_defending(tank);
+    group_frame(helper, tank, last + Duration::from_secs(5));
+    check_camp(&helper.sent);
+    check_camp(&tank.sent);
+}
+
+#[test]
+fn two_interrupted_slots_keep_helping_while_only_one_is_attacked() {
+    let mut helper = with_friend();
+    let mut tank = with_friend();
+    let start = tank.now + Duration::from_secs(5);
+    for rig in [&mut helper, &mut tank] {
+        seated(rig);
+        rig.now = start;
+        interrupted(rig);
+    }
+    for seconds in (0..=14).step_by(2) {
+        group_swing(&mut tank, &mut helper, start + Duration::from_secs(seconds));
+    }
+    check_group_quiet(&mut helper, &mut tank, start + Duration::from_secs(14));
+}
+
+#[test]
+fn alternating_victims_keep_both_slots_up_during_the_first_wait() {
+    let mut helper = with_friend();
+    let mut tank = with_friend();
+    let start = tank.now;
+    for turn in 0..10 {
+        let now = start + Duration::from_secs(2 * turn);
+        if turn % 2 == 0 {
+            group_swing(&mut tank, &mut helper, now);
+        } else {
+            group_swing(&mut helper, &mut tank, now);
+        }
+    }
+    check_group_quiet(&mut helper, &mut tank, start + Duration::from_secs(18));
 }
 
 #[test]

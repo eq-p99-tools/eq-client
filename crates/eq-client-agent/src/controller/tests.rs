@@ -102,7 +102,7 @@ fn swing(source_id: u16, target_id: u16) -> WorldEvent {
 }
 
 #[test]
-fn setup_defense_counts_only_current_attacks_on_this_character() {
+fn setup_defense_remembers_recent_attacks_after_a_victim_switch() {
     let (mut host, mut agent) = Host::new(Some(model()));
     let recent =
         |a: &AgentController, h: &Host, ms| a.under_attack(&h.world, Duration::from_millis(ms));
@@ -118,13 +118,14 @@ fn setup_defense_counts_only_current_attacks_on_this_character() {
     assert!(!recent(&agent, &host, 5_001));
     host.apply(&mut agent, swing(42, 7), 5_002);
     host.apply(&mut agent, swing(42, 43), 5_003);
-    assert!(!recent(&agent, &host, 5_003));
+    assert!(recent(&agent, &host, 5_003));
     host.apply(&mut agent, swing(42, 7), 5_004);
     host.apply(
         &mut agent,
         WorldEvent::Spawns(vec![crate::actors::tests::npc(42)]),
         5_005,
     );
+    host.apply(&mut agent, swing(42, 43), 5_005);
     assert!(!recent(&agent, &host, 5_005));
     host.apply(&mut agent, swing(99, 7), 5_006);
     assert!(recent(&agent, &host, 5_006));

@@ -19,7 +19,7 @@ impl Host {
     }
 
     pub(super) fn ending_together(&self, now: Instant) -> bool {
-        self.queue.group_managed && self.phase == super::CampPhase::Running && self.camp_due(now)
+        self.queue.group_managed && !self.phase.waiting_for_reply() && self.camp_due(now)
     }
 
     /// Sample all slots after draining events, before anyone can sit down.

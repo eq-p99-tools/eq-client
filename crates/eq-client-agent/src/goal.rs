@@ -270,6 +270,9 @@ struct Contact {
     revision: u64,
     victim: Option<(u16, u64)>,
     at: Duration,
+    /// A switch changes the current target immediately, but each victim
+    /// still needs a full quiet window after the last swing at them.
+    attacked: BTreeMap<(u16, u64), Duration>,
 }
 
 const SWING_MEMORY: Duration = Duration::from_secs(5);
@@ -283,7 +286,7 @@ impl Contact {
     }
 }
 
-/// One latest victim per NPC, scoped to a single admission.
+/// Each NPC's current victim and recent attacks, scoped to one admission.
 #[derive(Debug)]
 pub struct LatestVictims {
     admission: u64,
@@ -330,7 +333,11 @@ impl LatestVictims {
         };
         self.rest_interrupted(now)
             || self.contacts.iter().any(|(&id, contact)| {
-                contact.current_victim(now) == Some((me.spawn_id, self.admission))
+                contact
+                    .attacked
+                    .get(&(me.spawn_id, self.admission))
+                    .and_then(|at| now.checked_sub(*at))
+                    .is_some_and(|age| age < SWING_MEMORY)
                     && world.spawn(id).is_some_and(|spawn| {
                         spawn.revision == contact.revision
                             && world.displayed_spawn_kind(&spawn.state)
@@ -352,12 +359,22 @@ impl LatestVictims {
         if admission != self.admission || self.contacts.get(&npc.0).is_some_and(|c| at < c.at) {
             return;
         }
+        let mut attacked = self
+            .contacts
+            .remove(&npc.0)
+            .filter(|contact| contact.revision == npc.1)
+            .map_or_else(BTreeMap::new, |contact| contact.attacked);
+        attacked.retain(|_, last| at.saturating_sub(*last) < SWING_MEMORY);
+        if let Some(key) = victim {
+            attacked.insert(key, at);
+        }
         self.contacts.insert(
             npc.0,
             Contact {
                 revision: npc.1,
                 victim,
                 at,
+                attacked,
             },
         );
     }
