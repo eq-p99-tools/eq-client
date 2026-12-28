@@ -1,2 +1,2 @@
 features:
-  - You can run one character on a private test server without a window or sound. Use `ma-headless` to enter the world, inspect nearby actors, target one and camp.
+  - "Use `ma-headless` to run up to 32 characters without windows on a private EQEmu test server. You can form a group, assign goals to each character and record their sessions."
