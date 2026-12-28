@@ -142,7 +142,10 @@ switches targets.
 After a confirmed `--group` start, all slots share that first wait.
 Helpers keep assisting while any member is under attack. The local
 heuristic handles defense without asking the model or starting new pulls.
-Once the group is quiet, each slot sits and camps independently.
+Once the group is quiet, each slot releases movement and waits for the
+character to stop before sitting and camping. Attacks during this wait
+still trigger defense. Stopping counts toward the same 60 seconds on
+both the first attempt and the retry.
 
 Each camp allows 60 seconds for the server's logout reply. If a hit or
 stun interrupts the first attempt before logout, the character stands

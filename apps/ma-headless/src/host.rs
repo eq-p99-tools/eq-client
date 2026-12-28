@@ -492,7 +492,12 @@ impl Host {
     }
 
     /// Check both requests first. Never repeat a partially submitted camp.
-    fn camp(&mut self, now: Instant, output: &mut Output) -> Outcome {
+    fn camp(
+        &mut self,
+        cache: Option<&mut ZoneCache>,
+        now: Instant,
+        output: &mut Output,
+    ) -> Outcome {
         self.end_defense(now, output);
         self.end_pause(now);
         self.goal_bound = false;
@@ -500,6 +505,14 @@ impl Host {
             output.record(agent.gap());
         }
         self.attack_tick(now, true);
+        // The session waits for the stop before camping. Keep advancing
+        // without steering until the last step has been acknowledged.
+        if !self.motion.at_rest() {
+            if let Some(cache) = cache {
+                self.motion.prepare(cache, &self.world, &self.queue, now);
+            }
+            return Ok(());
+        }
         let stamp = self.queue.peek(&self.world).ok_or("camp unavailable")?;
         let spawn_id = self.world.player().ok_or("camp unavailable")?.spawn_id;
         let pair = [
@@ -625,7 +638,7 @@ impl Host {
                 if group {
                     return;
                 }
-                if let Err(reason) = self.camp(now, output) {
+                if let Err(reason) = self.camp(cache, now, output) {
                     self.fail(reason);
                 }
                 return;

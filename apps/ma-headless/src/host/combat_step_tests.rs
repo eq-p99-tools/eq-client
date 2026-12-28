@@ -186,13 +186,11 @@ fn acknowledge_speed(rig: &mut Rig, granted: bool) {
     )));
 }
 
-fn attack_and_walk(rig: &mut Rig) {
+fn walk(rig: &mut Rig, attack: bool) {
     let row = rig
         .host
         .decide(rig.now, None, &mut rig.output)
         .expect("complete observation");
-    let actor = row.obs.target.as_ref().expect("selected attacker");
-    assert!(actor.attackable && actor.combat.goal_authorized);
     let mut intent = AgentIntent {
         locomotion: LocomotionIntent::Steer {
             forward: 1.,
@@ -201,7 +199,11 @@ fn attack_and_walk(rig: &mut Rig) {
         },
         ..AgentIntent::default()
     };
-    intent.combat.auto_attack = Some(true);
+    if attack {
+        let actor = row.obs.target.as_ref().expect("selected attacker");
+        assert!(actor.attackable && actor.combat.goal_authorized);
+        intent.combat.auto_attack = Some(true);
+    }
     let reply = AgentActionReply {
         agent_id: row.agent_id,
         session_id: row.session_id,
@@ -396,7 +398,7 @@ fn one_policy_beat_can_attack_and_move_only_with_a_current_speed_grant() {
         rig.now += Duration::from_millis(50);
         rig.host.motion.test_clock(rig.now);
         rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
-        attack_and_walk(&mut rig);
+        walk(&mut rig, true);
         rig.host.advance(rig.now);
         let mut attack = None;
         let mut moved = None;
@@ -645,7 +647,7 @@ fn poll_time_step_preserves_prepared_request_velocity() {
     rig.now = first;
     rig.host.motion.test_clock(first);
     rig.host.prepare(Some(&mut cache), first, &mut rig.output);
-    attack_and_walk(&mut rig);
+    walk(&mut rig, true);
     rig.host.advance(first);
     assert!(acknowledge_steps(&mut rig, first));
 
