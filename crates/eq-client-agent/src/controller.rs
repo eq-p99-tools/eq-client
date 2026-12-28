@@ -15,6 +15,8 @@ use eq_client_core::{
 };
 use std::time::{Duration, Instant};
 
+mod trace;
+
 /// All facts for a single host update. Never reuse across world applications.
 pub struct SimulationFrame<'a, R = Option<f32>> {
     /// The ordinary client state after applying the update.
@@ -66,6 +68,7 @@ struct Defense {
 /// One session, one producer identity, potentially several zone admissions.
 pub struct AgentController {
     timeline: ControlTimeline,
+    trace: trace::ReplyTrace,
     evidence: ObservationOwner,
     dispatch: AgentDispatch,
     heuristic: HeuristicMeleePolicy,
@@ -145,6 +148,7 @@ impl AgentController {
         Ok(
             ControlTimeline::start(id, source, turn_rate)?.map(|timeline| Self {
                 timeline,
+                trace: trace::ReplyTrace::default(),
                 dispatch: AgentDispatch::default(),
                 evidence: ObservationOwner::new(admission),
                 heuristic: HeuristicMeleePolicy::default(),
@@ -248,8 +252,14 @@ impl AgentController {
     /// interval with [`Self::beat`] before applying the first manual action.
     #[must_use]
     pub fn manual_input(&mut self, frame_ms: u64) -> bool {
-        self.timeline
-            .manual_input(frame_ms, &mut Release(&mut self.motion))
+        let epoch = self.timeline.control_epoch();
+        let changed = self
+            .timeline
+            .manual_input(frame_ms, &mut Release(&mut self.motion));
+        if changed {
+            self.trace.takeover(epoch);
+        }
+        changed
     }
 
     /// The open interval receives physical movement and observed manual input.

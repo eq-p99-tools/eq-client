@@ -32,6 +32,20 @@ control period. Commands already sent can still settle. Releasing a key
 does not hand back control. Click **Arm / Handback** again to resume on a
 fresh observation.
 
+For a graphical IPC test, set `RUST_LOG=info,eq_agent_control=debug` for
+the client process. Look in the client log for `Agent request` with its
+tick and epoch, then `Agent takeover` with the new epoch. Match these to
+`tick`, `request_epoch` and `current_epoch` on `Agent reply rejected`.
+`Agent handback` marks the fresh observation that returns control.
+
+Only `reason="taken_over"` proves that takeover stopped an otherwise
+timely reply. The client measures request age at the receive poll. A
+first reply past 80 ms (`elapsed_us` above 80000) counts as `expired`
+even after takeover. A newer request that superseded a pending one gives
+`replaced`, and a repeat of an answer already seen gives `duplicate`.
+The trace keeps identifiers and send times for the last 64 requests.
+Leave the debug filter off for normal play.
+
 For an unattended local test, add `--policy-autostart` and choose an initial
 goal. Without a goal the policy starts at `idle`. For manual demonstrations
 omit `--policy` and use `--record-trajectories` alone. Policy and recording

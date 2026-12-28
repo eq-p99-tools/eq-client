@@ -1,3 +1,5 @@
+mod trace;
+
 use super::*;
 use crate::{
     AgentIntent, CombatRole, NavHintObs, TargetAction, commands::tests::scene,
