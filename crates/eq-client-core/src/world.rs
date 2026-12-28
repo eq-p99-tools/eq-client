@@ -193,7 +193,7 @@ pub struct Spawn {
 }
 
 impl Spawn {
-    /// A death update converts the spawn to a corpse. In local EQEmu
+    /// A death update converts the spawn to a corpse. In local `EQEmu`
     /// fights living spawns also reported 0% before their last hit.
     #[must_use]
     pub const fn is_corpse(&self) -> bool {
