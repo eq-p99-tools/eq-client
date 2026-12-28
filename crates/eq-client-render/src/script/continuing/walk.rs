@@ -263,7 +263,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             if script.door_wait.is_none_or(|wait| wait.left) {
                 route.refresh_passages(world, feet, goal, |id| route_door(&*online, id));
             }
-            route.lifts_leaving(leaving_lifts(&*online));
+            route.lifts_leaving(leaving_lifts(&*online, real.now()));
             let shape = observed.14.9.single().ok();
             let shape = shape.and_then(|shape| body_sphere(*shape, client, &*online));
             route.walks_as(shape, shut_doors(&*online));

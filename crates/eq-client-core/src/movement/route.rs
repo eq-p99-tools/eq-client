@@ -1622,6 +1622,7 @@ impl Route {
                 let at = if falling {
                     flat(waypoint - feet) <= WAYPOINT_REACH
                         && waypoint.y - feet.y <= MAX_GROUNDED_STEP
+                        && !self.turns_before_landing(from, feet, waypoint)
                 } else {
                     (near(FINAL_REACH) || crossed())
                         && (passage.is_some() || !self.needs_corner(world, from, feet, waypoint))
@@ -1642,6 +1643,18 @@ impl Route {
             self.passed = falling.then_some(waypoint);
             self.reached += 1;
         }
+    }
+
+    /// Turning away from a lower landing too soon can put the walker back
+    /// on the upper floor. A stride already past it must not turn back either.
+    fn turns_before_landing(&self, from: Vec3, feet: Vec3, landing: Vec3) -> bool {
+        let left = (landing - feet).xz();
+        feet.y - landing.y > MAX_GROUNDED_STEP
+            && left.dot((feet - from).xz()) >= 0.0
+            && self
+                .waypoints
+                .get(1)
+                .is_some_and(|&next| left.dot((next - feet).xz()) < 0.0)
     }
 
     /// Whether the way goes down from `waypoint` to where the walker stands

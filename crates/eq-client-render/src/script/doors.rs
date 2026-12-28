@@ -247,21 +247,31 @@ impl LiftWait {
     }
 }
 
-/// The lifts that stand away from their rest and go back by themselves, each
-/// with that rest.
-pub(super) fn leaving_lifts(online: &crate::online::OnlineState) -> Vec<LiftEnd> {
+/// Lifts due back or already on the way, each with the end it goes to.
+pub(super) fn leaving_lifts(
+    online: &crate::online::OnlineState,
+    now: std::time::Instant,
+) -> Vec<LiftEnd> {
     let doors = online.world().doors();
     doors
         .entries()
         .values()
         .filter(|door| doors.is_rideable_lift(door.id))
-        .filter(|door| doors.lifts().returns_at(door.id).is_some())
         .filter_map(|door| {
             let open = crate::doors::endpoint(door, online.world().generation())?;
-            Some(LiftEnd {
-                id: door.id,
-                open: !open,
-            })
+            let id = door.id;
+            if doors.lifts().returns_at(id).is_some() {
+                return Some(LiftEnd { id, open: !open });
+            }
+            // The return action changes the endpoint before the deck moves.
+            // Keep testing the actual floor until it reaches that end.
+            let end = if open {
+                doors.lifts().motion(id)?.travel
+            } else {
+                0.0
+            };
+            ((doors.lift_offset(id, now)? - end).abs() > f32::EPSILON)
+                .then_some(LiftEnd { id, open })
         })
         .collect()
 }

@@ -2425,6 +2425,52 @@ fn a_search_abandoned_without_a_result_still_reports_unreachable() {
 }
 
 #[test]
+fn falling_at_the_end_of_a_ramp_keeps_the_landing_before_turning_back() {
+    let ground = quad(
+        [-40.0, 0.0, -20.0],
+        [-40.0, 0.0, 20.0],
+        [40.0, 0.0, 20.0],
+        [40.0, 0.0, -20.0],
+    );
+    let ramp = quad(
+        [-12.0, 9.0, -3.0],
+        [-12.0, 9.0, 3.0],
+        [0.0, 6.0, 3.0],
+        [0.0, 6.0, -3.0],
+    );
+    let mut world = CollisionWorld::new([ground, ramp].concat()).unwrap();
+    let deck = quad(
+        [-28.0, 9.0, -8.0],
+        [-28.0, 9.0, 8.0],
+        [-12.0, 9.0, 8.0],
+        [-12.0, 9.0, -8.0],
+    );
+    world.set_door_obstacles(vec![(
+        7,
+        Arc::new(crate::movement::CollisionMesh::new(deck).unwrap()),
+    )]);
+    let brink = Vec3::new(0.0, 6.0, 0.0);
+    let landing = Vec3::new(2.0, 0.0, 2.0);
+    let goal = Vec3::new(-36.0, 0.0, 12.0);
+    let mut route = planned(goal, &[(brink, None), (landing, None), (goal, None)]);
+    let ramp = Vec3::new(-2.0, 6.5, 0.0);
+    assert_eq!(
+        route.next(&world, ramp, goal, 0, Duration::ZERO),
+        RouteStep::Toward(brink)
+    );
+    let feet = brink + Vec3::new(0.25, -0.1, 0.0);
+    assert_eq!(
+        route.next_with(&world, (feet, true), goal, 0, Duration::from_millis(75)),
+        RouteStep::Toward(landing)
+    );
+    assert_eq!(route.waypoints_reached(), 1);
+    assert_eq!(
+        route.next(&world, landing, goal, 0, Duration::from_millis(500)),
+        RouteStep::Toward(goal)
+    );
+}
+
+#[test]
 fn a_way_down_beside_a_lift_waits_for_the_lift_to_leave_rather_than_go_on_it() {
     const LIFT: u8 = 80;
     let level = |y: f32, x: [f32; 2]| {
