@@ -1,0 +1,2 @@
+fixes:
+  - "Helpers using the heuristic ask again after three seconds if an assist finds no eligible opponent. In mixed groups, `ma-headless` applies camp filters only to characters assigned to hold camp."

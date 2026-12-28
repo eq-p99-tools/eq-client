@@ -97,6 +97,10 @@ impl Args {
         if self.eq_dir.is_none() && (self.agent.requested() || !goals.is_empty()) {
             return Err("policy and recording require --eq-dir for zone geometry");
         }
+        let mut slots: Vec<_> = (1..=self.sessions)
+            .map(|slot| goals.remove(&slot).unwrap_or_else(|| self.agent.clone()))
+            .collect();
+        AgentOptions::scope_camp_filters(&mut slots);
         let field = |key: &str| {
             read(key)
                 .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
@@ -114,7 +118,7 @@ impl Args {
         }
         let mut roster = Vec::new();
         let mut clients = Vec::new();
-        for slot in 1..=self.sessions {
+        for (slot, args) in (1..=self.sessions).zip(slots) {
             let value = |key: &str| {
                 if self.sessions == 1 {
                     field(key)
@@ -146,7 +150,6 @@ impl Args {
             );
             config.host.clone_from(&host);
             config.port = port;
-            let args = goals.remove(&slot).unwrap_or_else(|| self.agent.clone());
             let requested = args.requested();
             let options = args.headless(&mut config)?;
             if requested && options.policy.is_none() && options.record_trajectories.is_none() {

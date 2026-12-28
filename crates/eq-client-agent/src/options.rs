@@ -55,16 +55,16 @@ pub struct AgentOptions {
     #[arg(long, value_parser = initial_goal)]
     goal: Option<InitialGoal>,
     /// Permit neutral camp opponents subject to the other filters.
-    #[arg(long, requires = "goal")]
+    #[arg(long)]
     camp_allow_neutral: bool,
     /// Highest permitted camp difficulty, from gray through red.
-    #[arg(long, requires = "goal", value_parser = color)]
+    #[arg(long, value_parser = color)]
     camp_max_con: Option<ConColor>,
     /// Restrict camp opponents to these names. Repeat for additional names.
-    #[arg(long, requires = "goal", value_parser = name)]
+    #[arg(long, value_parser = name)]
     camp_allow_name: Vec<String>,
     /// Exclude a camp opponent by name, even if included above. Repeatable.
-    #[arg(long, requires = "goal", value_parser = name)]
+    #[arg(long, value_parser = name)]
     camp_exclude_name: Vec<String>,
     /// Rest below this health percentage when safe. Defaults to 50.
     #[arg(long)]
@@ -213,6 +213,25 @@ impl AgentOptions {
     pub fn with_goal(mut self, text: &str) -> Result<Self, &'static str> {
         self.goal = Some(initial_goal(text)?);
         Ok(self)
+    }
+
+    /// Apply shared camp filters only to slots that hold camp. Without a
+    /// camper, leave the filters in place for normal launch validation.
+    pub fn scope_camp_filters(slots: &mut [Self]) {
+        let holds_camp = |slot: &Self| {
+            matches!(
+                slot.goal,
+                Some(InitialGoal::Fixed(GoalDirective::HoldCamp { .. }))
+            )
+        };
+        if slots.iter().any(holds_camp) {
+            for slot in slots.iter_mut().filter(|slot| !holds_camp(slot)) {
+                slot.camp_allow_neutral = false;
+                slot.camp_max_con = None;
+                slot.camp_allow_name.clear();
+                slot.camp_exclude_name.clear();
+            }
+        }
     }
 
     /// Whether the launch supplied any agent option, including an orphan goal.
