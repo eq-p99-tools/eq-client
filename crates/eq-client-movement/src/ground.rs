@@ -221,6 +221,13 @@ struct Sent {
     frame: Frame,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum AcceptedHeading {
+    #[default]
+    Steady,
+    Turning,
+}
+
 /// One current simulation and the genuine completed observations it published.
 /// Receipts never advance this simulation or enqueue display playback.
 #[derive(Default)]
@@ -229,8 +236,7 @@ pub struct Control {
     pub current: Option<Frame>,
     session: Option<u64>,
     accepted: Option<Frame>,
-    /// The last accepted sample changed heading at a rate.
-    accepted_turn: bool,
+    accepted_heading: AcceptedHeading,
     sent: VecDeque<Sent>,
     last_posted: Option<Instant>,
     /// The position a refused or changed result gives back, until the
@@ -269,7 +275,7 @@ impl Control {
         accepted.position = position;
         accepted.drawn.translation = Vec3::from_array(eq_client_core::render_position(position));
         self.accepted = Some(accepted);
-        self.accepted_turn = false;
+        self.accepted_heading = AcceptedHeading::Steady;
         self.last_posted = None;
         self.admitted = None;
         self.epoch = Some(rest.at);
@@ -454,10 +460,9 @@ impl Control {
         };
         // MotionSession::tick_flagged waits for our zero rate after a turn.
         // Until it accepts a steady heading, an equal frame can still stop it.
-        if self
-            .accepted
-            .is_some_and(|accepted| !self.accepted_turn && frame.same_state(accepted))
-            || self.last_posted == Some(frame.at)
+        if self.accepted.is_some_and(|accepted| {
+            self.accepted_heading == AcceptedHeading::Steady && frame.same_state(accepted)
+        }) || self.last_posted == Some(frame.at)
         {
             return Ok(None);
         }
@@ -596,10 +601,14 @@ impl Control {
             self.restore = Some(position);
             self.blocked = true;
         } else {
-            self.accepted_turn = matches!(sent.frame.heading, HeadingUpdate::Rate)
+            self.accepted_heading = if matches!(sent.frame.heading, HeadingUpdate::Rate)
                 && self.accepted.is_some_and(|previous| {
                     previous.position.heading.to_bits() != position.heading.to_bits()
-                });
+                }) {
+                AcceptedHeading::Turning
+            } else {
+                AcceptedHeading::Steady
+            };
             self.accepted = Some(sent.frame);
             self.admitted = Some(created);
             self.retain_idle_height();
