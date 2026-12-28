@@ -68,6 +68,12 @@ Handback**. This lets the policy check the assisted target before attacking.
 Goals chosen by clicking a target expire when the character reenters the
 world. Camp and movement coordinates expire on a change of zone.
 
+For a camp or movement point the driver checks horizontal distance
+and height above or below the destination floor separately. Both must
+be within the requested radius. The heuristic sees standing positions
+without a floor measurement, so it allows about six extra units in
+height. Camp target selection still uses three-dimensional distance.
+
 For camp goals, use
 `--camp-max-con`, `--camp-allow-neutral`, `--camp-allow-name` or
 `--camp-exclude-name` to restrict target choice. An exclusion takes

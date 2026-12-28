@@ -202,10 +202,9 @@ impl AgentController {
             .external_sent(world, &mut self.evidence, command);
     }
 
-    /// Submit a runner-authorized invitation or acceptance before goal binding.
-    /// The runner must match the peer to its launch roster in this same world
-    /// and remember successful enqueues for the login. Setup has no policy
-    /// tick. Only a subsequent roster update establishes membership.
+    /// Submit a runner-authorized invitation or answer during group setup.
+    /// The runner checks the launch roster in this same world and declines
+    /// unrelated invitations. Only a roster update establishes membership.
     ///
     /// # Errors
     /// Refuses other actions, stale or ambiguous identities, duplicate
@@ -235,7 +234,8 @@ impl AgentController {
                     return Err(RejectionReason::ControlRevoked);
                 }
             }
-            SocialAction::GroupAccept { .. } if world.group().is_none() => {}
+            SocialAction::GroupAccept { .. } | SocialAction::GroupDecline { .. }
+                if world.group().is_none() => {}
             _ => return Err(RejectionReason::ControlRevoked),
         }
         let command = commands.command(world, CombatRequest::Social(action))?;

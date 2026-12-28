@@ -10,6 +10,8 @@ use crate::{
 };
 
 use crate::arbitrate::{follow_position, member};
+use eq_client_core::{WorldPosition, render_vector};
+use eq_client_movement::{driver, pursuit};
 
 type Key = (u16, u64);
 
@@ -212,11 +214,25 @@ fn travel(obs: &Obs) -> Motion {
             z,
             stop_radius,
         } => {
-            let distance = separation(obs.self_state.pos, [x, y, z]);
+            // The observation has a standing origin, but no floor or body offset.
+            let (_, distance) = pursuit::guide(
+                render_vector(obs.self_state.pos).into(),
+                WorldPosition {
+                    x,
+                    y,
+                    z,
+                    heading: 0.,
+                },
+            );
             if obs.nav_hint.navmesh_ready
                 && distance.is_finite()
                 && stop_radius > 0.
-                && distance > stop_radius
+                && !driver::point_arrived(
+                    distance,
+                    obs.self_state.pos[2] - z,
+                    stop_radius,
+                    driver::point_height_allowance(),
+                )
             {
                 return Motion::NavigateTo {
                     x,
@@ -846,6 +862,62 @@ mod tests {
             stop_radius: 1.,
         };
         assert_eq!(policy.decide(&step), AgentIntent::default());
+    }
+
+    #[test]
+    fn camp_arrival_on_a_slope_ends_navigation_inside_the_horizontal_radius() {
+        let mut step = assist();
+        step.obs.self_state.auto_attack_on = false;
+        step.obs.goal = Goal::HoldCamp {
+            x: 10.,
+            y: 20.,
+            z: 4.,
+            radius: 40.,
+            role: Role::Solo,
+            filter: crate::CampFilter::default(),
+        };
+        let mut policy = HeuristicMeleePolicy::default();
+        step.obs.self_state.pos = [10., 60.1, 12.];
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::NavigateTo { .. }
+        ));
+        // At 39.21 horizontal units this is 40.09 units in three dimensions.
+        for y in [60., 59.21, 58.58] {
+            advance(&mut step);
+            step.obs.self_state.pos = [10., y, 12.354];
+            assert_eq!(policy.decide(&step).locomotion, Motion::Idle);
+        }
+    }
+
+    #[test]
+    fn point_arrival_at_floor_height_ignores_the_standing_offset() {
+        let mut step = assist();
+        step.obs.self_state.auto_attack_on = false;
+        step.obs.goal = Goal::MoveTo {
+            x: 10.,
+            y: -2.,
+            z: 0.,
+            stop_radius: 0.5,
+        };
+        let mut policy = HeuristicMeleePolicy::default();
+        step.obs.self_state.pos = [9.49, -2., 3.75];
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::NavigateTo { .. }
+        ));
+        // Near the same horizontal point, but still one storey below it.
+        advance(&mut step);
+        step.obs.self_state.pos = [9.75, -2., -12.];
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::NavigateTo { .. }
+        ));
+        for x in [9.5, 9.75, 10.] {
+            advance(&mut step);
+            step.obs.self_state.pos = [x, -2., 3.75];
+            assert_eq!(policy.decide(&step).locomotion, Motion::Idle);
+        }
     }
 
     #[test]

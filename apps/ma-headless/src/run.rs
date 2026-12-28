@@ -156,6 +156,7 @@ fn drive(
         phase: 0,
     };
     let mut batch_id = 0;
+    let mut setup = crate::group::diagnostics::Setup::new(pending.as_slice());
     loop {
         if let Some(launch) = next_login(&mut pending, sessions.last().map(|s| &s.host)) {
             let id = launch.slot;
@@ -184,6 +185,11 @@ fn drive(
                 session.stop();
             }
         }
+        if !sessions.is_empty() || pending.len() == 0 {
+            setup.report(sessions.iter().map(|s| &s.host), |slot, reason| {
+                eprintln!("slot {slot} missing at group setup ({reason})");
+            });
+        }
         if pending.len() == 0 && sessions.iter().all(|s| s.host.done()) {
             return result;
         }
@@ -193,6 +199,7 @@ fn drive(
             && sessions.iter().all(|s| s.host.group_ready())
         {
             let start = Instant::now();
+            setup.complete();
             for session in &mut *sessions {
                 session.host.start_group_run(start);
             }

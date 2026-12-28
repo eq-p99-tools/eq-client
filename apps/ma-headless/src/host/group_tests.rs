@@ -1,4 +1,7 @@
 //! Synthetic launches and SDK events through the real host setup queue.
+#[path = "group_tests/diagnostics.rs"]
+mod diagnostics;
+
 use super::*;
 use eq_client_core::{
     PostureState, SpawnKind, SpawnState,
@@ -266,16 +269,79 @@ fn external_leader_replaces_slot_one_even_when_peers_are_present() {
     poll(&mut rig, None);
 }
 
+fn decline(rig: &mut Rig, inviter: &str, id: u64) {
+    offer(rig, inviter, id);
+    poll(
+        rig,
+        Some(GroupCommand::Decline {
+            inviter: inviter.into(),
+            invitation_id: InvitationId::new(id),
+        }),
+    );
+    // A queue entry and even a timeout leave the offer pending. Neither
+    // justifies clearing it ourselves or submitting another answer.
+    poll(rig, None);
+    rig.now += RECEIPT_LIMIT;
+    poll(rig, None);
+    assert_eq!(rig.host.world.group_invitation_id(), InvitationId::new(id));
+    rig.receive(ClientEvent::World(WorldEvent::Group(
+        GroupUpdate::Declining {
+            inviter: inviter.into(),
+        },
+    )));
+    assert!(rig.host.world.group_invitation_id().is_none());
+}
+
 #[test]
-fn unrelated_or_unrequested_invitations_are_left_unanswered() {
-    for (flags, inviter) in [
-        (&["--group"][..], "Stranger"),
-        (&["--group-leader", "Captain"][..], "Tester"),
-        (&[][..], "Tester"),
+fn setup_declines_a_stranger_then_accepts_only_the_requested_leader() {
+    for (flags, inviter, leader) in [
+        (&["--group"][..], "Stranger", "Tester"),
+        (&["--group-leader", "Captain"][..], "Tester", "Captain"),
     ] {
         let mut rig = slot("2", flags, 2);
         rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
-        offer(&mut rig, inviter, 29);
+        decline(&mut rig, inviter, 29);
+        decline(&mut rig, inviter, 30);
+        offer(&mut rig, leader, 31);
+        poll(
+            &mut rig,
+            Some(GroupCommand::Follow {
+                inviter: leader.into(),
+                invitation_id: InvitationId::new(31),
+            }),
+        );
+        poll(&mut rig, None);
+    }
+}
+
+#[test]
+fn setup_declines_an_offer_to_slot_one_before_inviting_a_visible_peer() {
+    let mut rig = slot("2", &["--group"], 1);
+    rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![peer(
+        11,
+        "Friend",
+        SpawnKind::Player,
+    )])));
+    decline(&mut rig, "Stranger", 29);
+    poll(
+        &mut rig,
+        Some(GroupCommand::Invite {
+            name: "Friend".into(),
+        }),
+    );
+    poll(&mut rig, None);
+}
+
+#[test]
+fn outside_setup_other_invitations_are_left_unanswered() {
+    for flags in [&[][..], &["--group"][..]] {
+        let mut rig = slot("2", flags, 2);
+        rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+        if rig.host.group.is_some() {
+            rig.host.start_group_run(rig.now);
+        }
+        offer(&mut rig, "Stranger", 29);
         poll(&mut rig, None);
         assert_eq!(rig.host.world.group_invitation_id(), InvitationId::new(29));
     }

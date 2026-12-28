@@ -122,14 +122,28 @@ fn visible(collision: &CollisionWorld, from: Vec3, to: Vec3, height: f32) -> boo
                 .is_none_or(|hit| hit >= distance))
 }
 
-// A shared point can be a floor or a reported standing origin. Allow the
-// tallest ordinary player (an ogre, 5.625 above its soles) for every walker.
-// Stop at the first support below the point, even on a bridge. The horizontal
-// arrival radius must never extend the search to a lower floor.
-fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
+const FLOOR_MARGIN: f32 = 0.5;
+
+/// A shared point may name the floor or a standing origin. Allow the tallest
+/// ordinary player (an ogre, 5.625 above its soles) and the floor probe margin.
+#[must_use]
+pub fn point_height_allowance() -> f32 {
     const OGRE: u32 = 10;
-    const MARGIN: f32 = 0.5;
-    collision.ground(point, MARGIN, eq_client_core::z_offset(OGRE, 0.) + MARGIN)
+    eq_client_core::z_offset(OGRE, 0.) + FLOOR_MARGIN
+}
+
+/// Arrival at a navigation point uses separate horizontal and vertical limits.
+/// Pass zero allowance for known feet and floor, or [`point_height_allowance`]
+/// when an observation only provides the standing origin.
+#[must_use]
+pub fn point_arrived(flat: f32, height_delta: f32, radius: f32, height_allowance: f32) -> bool {
+    flat <= radius && height_delta.abs() <= radius + height_allowance
+}
+
+// Stop at the first support below the point, even on a bridge. The arrival
+// radius must never extend the search to a lower floor.
+fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
+    collision.ground(point, FLOOR_MARGIN, point_height_allowance())
 }
 
 // A reachable waypoint on the wrong side of a wall is not a melee position.
@@ -295,10 +309,14 @@ impl<'a> Step<'a> {
             self.driver.clear();
             return None;
         }
-        let in_range = if face.is_some() {
-            ground.reached(goal, range)
+        let (in_range, range) = if face.is_some() {
+            (ground.reached(goal, range), range)
         } else {
-            walking::reached(feet, goal, range)
+            let flat = (goal - feet).with_y(0.).length();
+            let arrived = point_arrived(flat, goal.y - feet.y, range, 0.);
+            // Inside the flat radius but still on another level, seek the
+            // point itself. Neither a direct stride nor a route may stop here.
+            (arrived, if flat <= range { 0. } else { range })
         };
         if in_range
             && face.is_none_or(|actor| {
@@ -503,6 +521,89 @@ mod tests {
         session.connect(false);
         assert!(walk(&mut driver, &session, 0.).is_none());
         assert!(driver.scope.is_none());
+    }
+
+    #[test]
+    fn point_arrival_checks_each_limit_without_adding_the_standing_offset_twice() {
+        // On the observed slope the straight-line distance was 40.09.
+        assert!(point_arrived(39.21, -8.35, 40., 0.));
+        assert!(point_arrived(1., 1., 1., 0.));
+        assert!(!point_arrived(1.01, 0., 1., point_height_allowance()));
+        assert!(!point_arrived(0., -1.01, 1., 0.));
+        assert!(point_arrived(0., -5.625, 0.5, point_height_allowance()));
+        assert!(!point_arrived(0., 12., 0.5, point_height_allowance()));
+    }
+
+    #[test]
+    fn point_arrival_inside_flat_range_still_walks_onto_the_next_tread() {
+        let mut faces = solid_box(Vec3::new(-10., -1., -10.), Vec3::new(10., 0., 10.));
+        faces.extend(solid_box(Vec3::new(0., 0., -10.), Vec3::new(10., 1.5, 10.)));
+        let collision = CollisionWorld::new(faces).unwrap();
+        let (mut session, _) = actor();
+        session.place(at(-0.35));
+        let mut driver = Driver::default();
+        let leg = driver
+            .frame(frame(&session, &collision))
+            .navigate(0., 0.35, 1.5, 0.75)
+            .unwrap();
+        assert!(leg.advance && leg.remaining > 0.);
+        let feet = collision.step(Vec3::X * -0.35, Vec3::X * leg.remaining, BODY.height);
+        assert!((feet.y - 1.5).abs() < 0.01);
+        session.place(world_position(
+            (feet + Vec3::Y * BODY.feet_offset).to_array(),
+            0.,
+        ));
+        let end = driver
+            .frame(frame(&session, &collision))
+            .navigate(0., 0.35, 1.5, 0.75)
+            .unwrap();
+        assert!(!end.advance);
+    }
+
+    #[test]
+    fn point_arrival_one_storey_up_takes_the_stairs_inside_the_flat_radius() {
+        // Start beside the landing, a short distance across the map but a
+        // full flight lower. The stairs run along +X from the far end.
+        let mut faces = solid_box(Vec3::new(-30., -1., -30.), Vec3::new(60., 0., 30.));
+        for step in 0..14_u8 {
+            let x = f32::from(step) * 2.;
+            faces.extend(solid_box(
+                Vec3::new(x, 0., 0.),
+                Vec3::new(x + 2., f32::from(step + 1), 12.),
+            ));
+        }
+        faces.extend(solid_box(Vec3::new(28., 0., 0.), Vec3::new(50., 14., 12.)));
+        let collision = CollisionWorld::new(faces).unwrap();
+        let (mut session, _) = actor();
+        let mut driver = Driver::default();
+        let mut feet = Vec3::new(38., 0., -3.);
+        let goal = Vec3::new(38., 14., 3.);
+        let point = world_position(goal.to_array(), 0.);
+        let mut climbed = false;
+        for tick in 0..500_u64 {
+            session.place(world_position(
+                (feet + Vec3::Y * BODY.feet_offset).to_array(),
+                0.,
+            ));
+            let mut input = frame(&session, &collision);
+            input.now = Duration::from_millis(tick * 50);
+            let Some(leg) = driver
+                .frame(input)
+                .navigate(point.x, point.y, point.z, 6.25)
+            else {
+                continue;
+            };
+            if !leg.advance {
+                assert!(climbed && (feet.y - goal.y).abs() < 0.01, "{feet:?}");
+                assert!((feet - goal).with_y(0.).length() <= 6.25);
+                return;
+            }
+            let yaw = eq_client_core::render_heading(leg.heading.unwrap());
+            let stride = Vec3::new(yaw.sin(), 0., yaw.cos()) * leg.remaining.min(0.5);
+            feet = collision.step(feet, stride, BODY.height);
+            climbed |= (5.0..10.0).contains(&feet.y);
+        }
+        panic!("never reached the landing from {feet:?}");
     }
 
     #[test]
