@@ -175,7 +175,17 @@ impl InferenceLink {
     /// reply is eligible for delivery. An idle server owes no response
     /// while every connected agent is under human control.
     pub fn poll(&mut self, now: Instant) -> Option<PolicyEvent> {
-        match self.advance(now) {
+        self.poll_observing(now, |_| {})
+    }
+
+    /// Observe arrivals before transport filtering. A manual beat clears the
+    /// pending batch, so its late reply need never reach the controller.
+    pub(crate) fn poll_observing(
+        &mut self,
+        now: Instant,
+        observe: impl FnMut(&ActionBatch),
+    ) -> Option<PolicyEvent> {
+        match self.advance(now, observe) {
             Ok(event) => event,
             Err(error) => {
                 let established = self.ready();
@@ -185,7 +195,11 @@ impl InferenceLink {
         }
     }
 
-    fn advance(&mut self, now: Instant) -> Result<Option<PolicyEvent>, IpcError> {
+    fn advance(
+        &mut self,
+        now: Instant,
+        mut observe: impl FnMut(&ActionBatch),
+    ) -> Result<Option<PolicyEvent>, IpcError> {
         match &mut self.state {
             State::Waiting(after) => {
                 if now >= *after {
@@ -214,6 +228,7 @@ impl InferenceLink {
                     let Some(mut batch) = active.socket.poll()? else {
                         break;
                     };
+                    observe(&batch);
                     if active
                         .delivery
                         .pending

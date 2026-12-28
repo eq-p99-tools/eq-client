@@ -294,7 +294,7 @@ impl Session {
             steps: step.into_iter().collect(),
         };
         let connected = transport.ready();
-        if let Err(error) = transport.send(now, &request) {
+        if let Err(error) = agent.send_policy(now, &mut transport, &request) {
             let busy = matches!(error, IpcError::Busy);
             for step in request.steps {
                 if step.is_terminal() {
@@ -336,7 +336,10 @@ impl Session {
         let mut agent = lock(&controller);
 
         let replies = {
-            let event = self.link.as_ref().and_then(|m| lock(m).poll(now));
+            let event = self
+                .link
+                .as_ref()
+                .and_then(|m| agent.poll_policy(now, &mut lock(m)));
             self.poll(&mut agent, world, now, event)
         };
         // Opening a socket can fail before there has ever been a connection.

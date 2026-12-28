@@ -8,7 +8,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
-const DEADLINE: Duration = Duration::from_millis(80);
+pub(crate) const DEADLINE: Duration = Duration::from_millis(80);
 const MOVEMENT_TTL: Duration = Duration::from_millis(300);
 const BATCH_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -184,6 +184,7 @@ impl DecisionTracker {
             Owner::Policy => {
                 self.revoke();
                 self.owner = Owner::Human(frame_ms);
+                tracing::debug!(target: "eq_agent_control", epoch = self.control_epoch, "Agent takeover");
             }
             Owner::Human(last) | Owner::Handback(last) => {
                 self.owner = Owner::Human(last.max(frame_ms));
@@ -256,6 +257,7 @@ impl DecisionTracker {
             Owner::Handback(after) if obs.tick_ms > after => {
                 self.revoke();
                 self.owner = Owner::Policy;
+                tracing::debug!(target: "eq_agent_control", epoch = self.control_epoch, "Agent handback");
                 if self.reset == Reset::None {
                     self.reset = Reset::Recurrent;
                 }
