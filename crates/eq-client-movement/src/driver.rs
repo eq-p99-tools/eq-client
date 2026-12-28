@@ -409,11 +409,14 @@ impl<'a> Step<'a> {
         }
         // A route started farther away may still accept a wider radius.
         // Keep the tighter search even when the detour takes us back out.
+        // A detour's own radius follows the distance. Start over only once
+        // the feet are inside it, not for every step closer.
+        let keep = range.max(DETOUR_REACH.min(ground.feet.distance(goal)));
         if self
             .driver
             .route
             .as_ref()
-            .is_some_and(|route| route.reach() > range)
+            .is_some_and(|route| route.reach() > keep)
         {
             self.driver.route = None;
         }
@@ -1179,5 +1182,33 @@ mod tests {
         }
         assert!(arrived, "stopped at {feet:?}");
         assert!(work < 500, "looked at {work} places for a way of 20 units");
+    }
+
+    #[test]
+    fn a_target_coming_closer_behind_a_wall_keeps_the_search_under_way() {
+        use crate::fixtures::HeldRoutes;
+        let (mut session, revision) = actor();
+        session.place(at(17.));
+        let mut faces = solid_box(Vec3::new(-30., -3., -30.), Vec3::new(30., 0., 30.));
+        faces.extend(solid_box(
+            Vec3::new(17.8, 0., -4.),
+            Vec3::new(17.9, 12., 4.),
+        ));
+        let wall = CollisionWorld::new(faces).unwrap();
+        let jobs = Arc::new(HeldRoutes::default());
+        let mut driver = Driver::with_background(jobs.clone());
+        for (tick, x) in [19.8, 19.7, 19.6, 19.5, 19.4].into_iter().enumerate() {
+            session.news([eq_client_core::WorldEvent::Position {
+                spawn_id: 2,
+                position: at(x),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+            let mut input = frame(&session, &wall);
+            input.now = Duration::from_millis(tick as u64 * 50);
+            assert!(driver.frame(input).stick(2, revision, 9., false).is_none());
+        }
+        assert_eq!(jobs.run(), 1, "one search for one detour");
     }
 }
