@@ -8,6 +8,9 @@ use clap::Parser;
 use eq_client_core::{Capability, PlayerState, WorldPosition};
 use std::sync::mpsc::{self, Receiver};
 
+#[path = "host/group_tests.rs"]
+mod group;
+
 fn field(key: &str) -> Option<String> {
     Some(
         match key {
@@ -285,6 +288,9 @@ fn missing_geometry_and_unresolved_party_goals_leave_six_workers_idle() {
     }
     rigs[0].tick(20);
     check_camp(&rigs[0].sent);
+    assert_eq!(rigs[0].host.paused["Navigation"], Duration::from_secs(20));
+    rigs[0].tick(35);
+    assert_eq!(rigs[0].host.paused["Navigation"], Duration::from_secs(20));
     assert!(rigs[1..].iter().all(|peer| peer.sent.try_recv().is_err()));
 }
 
@@ -333,6 +339,60 @@ fn ipc_peers() -> ([Rig; 2], Vec<AgentStepInput>) {
     }
     assert_ne!(rows[0].session_id, rows[1].session_id);
     (peers, rows)
+}
+
+#[test]
+fn pause_summary_splits_changed_causes_and_stops_on_recovery_and_close() {
+    let ([mut rig, peer], _) = ipc_peers();
+    rig.host
+        .interrupt(ObservationGap::Events(1), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(17);
+    rig.host
+        .interrupt(ObservationGap::Events(1), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(26);
+    rig.host
+        .interrupt(ObservationGap::UnlistedThreats(1), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(57);
+    assert!(rig.host.decide(rig.now, None, &mut rig.output).is_some());
+    assert_eq!(rig.host.gap, None);
+    rig.now += Duration::from_secs(1);
+    rig.host
+        .interrupt(ObservationGap::Events(1), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(71);
+    rig.host.close(rig.now, &mut rig.output);
+    rig.host
+        .close(rig.now + Duration::from_secs(30), &mut rig.output);
+    assert_eq!(
+        rig.host.pause_summary(),
+        "slot 1 spent 171 ms paused for missing observation evidence, Events 114 ms, UnlistedThreats 57 ms"
+    );
+    assert_eq!(
+        peer.host.pause_summary(),
+        "slot 2 spent 0 ms paused for missing observation evidence"
+    );
+}
+
+#[test]
+fn death_ends_a_pause_before_the_next_admission() {
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
+    let ([mut rig, _], _) = ipc_peers();
+    rig.host
+        .interrupt(ObservationGap::Events(1), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(47);
+    rig.receive(ClientEvent::World(WorldEvent::ZoningAnswer(Admitted {
+        session_id: 7,
+        event: ZoningAnswer::DeathBind,
+    })));
+    assert!(rig.host.world.is_dead());
+    rig.host
+        .interrupt(ObservationGap::Events(1), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(53);
+    assert!(rig.host.gap.is_none());
+    assert_eq!(rig.host.paused["Events"], Duration::from_millis(47));
+    rig.now += Duration::from_secs(3);
+    rig.ready(8);
+    rig.host.close(rig.now, &mut rig.output);
+    assert_eq!(rig.host.paused["Events"], Duration::from_millis(47));
 }
 
 #[test]

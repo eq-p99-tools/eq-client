@@ -1,4 +1,5 @@
 //! Validate the complete roster before launching any session worker.
+use crate::group::Group;
 use clap::Parser;
 use eq_client_agent::{AgentOptions, LocalAgentOptions};
 use eq_network::client::{Client, ClientConfig, ClientIdentity, ServerProtocol};
@@ -14,17 +15,23 @@ pub(crate) struct Args {
     /// Accepted for older invocations. All configurations are private-only.
     #[arg(long = "local-test", hide = true)]
     _local_test: bool,
-    /// Number of independent sessions. For multiple sessions, suffix account,
+    /// Number of sessions. For multiple sessions, suffix account,
     /// password and character variables with _1, _2, and so on.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=32))]
     pub sessions: u32,
+    /// Form one group of 2 to 6 sessions with slot 1 as leader.
+    #[arg(long, conflicts_with = "group_leader", requires_all = ["policy", "eq_dir"])]
+    group: bool,
+    /// Have 1 to 5 sessions accept invitations only from this external leader.
+    #[arg(long, value_name = "NAME", requires_all = ["policy", "eq_dir"])]
+    group_leader: Option<String>,
     /// Override a session's common goal, e.g. 2=assist:Leader,melee-dps.
     #[arg(long, value_name = "SLOT=GOAL")]
     session_goal: Vec<String>,
     /// Local installation for geometry. Required for decisions and recordings.
     #[arg(long)]
     pub eq_dir: Option<PathBuf>,
-    /// Seconds from first world admission until one normal seated camp.
+    /// Seconds from first admission or requested group formation until seated camp.
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub seconds: u64,
     #[command(flatten)]
@@ -37,6 +44,21 @@ pub(crate) struct Launch {
     pub slot: u32,
     pub client: Client,
     pub options: LocalAgentOptions,
+    pub group: Option<Group>,
+}
+
+// A roster name must be one goal parameter and one named invitation argument.
+fn group_name(text: &str) -> Checked<&str> {
+    let name = text.trim();
+    if name.is_empty()
+        || name.len() >= 64
+        || name.contains(',')
+        || name.contains(char::is_whitespace)
+        || text.contains(char::is_control)
+    {
+        return Err("invalid group character name");
+    }
+    Ok(name)
 }
 
 impl Args {
@@ -63,6 +85,14 @@ impl Args {
         if read("EQ_PROTOCOL").as_deref() != Some("eqemu") {
             return Err("requires EQ_PROTOCOL=eqemu");
         }
+        if self.group && !(2..=6).contains(&self.sessions) {
+            return Err("--group requires 2 to 6 sessions");
+        }
+        let external = self.group_leader.as_deref().map(group_name).transpose()?;
+        if external.is_some() && self.sessions > 5 {
+            return Err("--group-leader requires 1 to 5 sessions");
+        }
+        let grouped = self.group || external.is_some();
         let mut goals = self.goals()?;
         if self.eq_dir.is_none() && (self.agent.requested() || !goals.is_empty()) {
             return Err("policy and recording require --eq-dir for zone geometry");
@@ -79,6 +109,10 @@ impl Args {
         let server = field("EQ_SERVER")?;
         let mut accounts = BTreeSet::new();
         let mut characters = BTreeSet::new();
+        if let Some(name) = external {
+            characters.insert(name.to_ascii_lowercase());
+        }
+        let mut roster = Vec::new();
         let mut clients = Vec::new();
         for slot in 1..=self.sessions {
             let value = |key: &str| {
@@ -89,6 +123,13 @@ impl Args {
                 }
             };
             let character = value("EQ_CHARACTER")?;
+            let character = if grouped {
+                let name = group_name(&character)?.to_owned();
+                roster.push(name.clone());
+                name
+            } else {
+                character
+            };
             let user = value("EQ_ACCOUNT")?;
             if !accounts.insert(user.to_ascii_lowercase())
                 || !characters.insert(character.to_ascii_lowercase())
@@ -117,7 +158,13 @@ impl Args {
                 slot,
                 client,
                 options,
+                group: None,
             });
+        }
+        if grouped {
+            for launch in &mut clients {
+                launch.group = Some(Group::new(launch.slot, &roster, external));
+            }
         }
         Ok(clients)
     }

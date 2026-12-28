@@ -41,12 +41,42 @@ ma-headless --eq-dir <installation> --sessions 2 --policy heuristic --goal idle 
 
 A named assist or follow goal waits for one matching live member of the
 existing in-zone group. A changed spawn requires a new roster binding.
-Camp and movement coordinates expire when the zone changes. EQEmu clears
-group membership at login from character select. This version does not
-form groups. Run multiple solo goals until the group setup follow-up lands.
-Check `--help` for roles, camp filters and rest
-thresholds. Camp filters require a hold-camp goal in every affected slot.
-Missing geometry or incomplete observations pause decisions for that slot.
+Camp and movement coordinates expire when the zone changes. Check `--help`
+for roles, camp filters and rest thresholds. Camp filters require a hold-camp
+goal in every affected slot. Missing geometry or incomplete observations
+pause decisions for that slot.
+
+## Form one group before starting the clock
+
+By default all sessions are independent. EQEmu clears group membership
+when logging in from character select. With a policy and `--eq-dir`,
+choose one setup mode to form a group after login.
+
+* `--group` starts 2 to 6 characters. Slot 1 invites each other named slot
+  once a matching player appears in the same zone. Start with one tank and
+  two assistants. Replace Leader with slot 1's character name.
+* `--group-leader Leader` starts 1 to 5 followers of a watched character.
+  On the watched client, invite each follower manually once everyone has
+  entered the same zone. Arm the watched character after the runner reports
+  the group is ready.
+
+```text
+ma-headless --eq-dir <installation> --sessions 3 --group --policy heuristic --goal hold-camp:10,20,5,40,main-tank --session-goal 2=assist:Leader,melee-dps --session-goal 3=assist:Leader,melee-dps
+ma-headless --eq-dir <installation> --sessions 2 --group-leader Leader --policy heuristic --goal assist:Leader,melee-dps
+```
+
+Replace the example coordinates with a safe camp in the chosen zone.
+Followers answer only a current invitation from the configured leader.
+Other invitations stay unanswered. Each queued invitation consumes that
+peer's attempt for this login, including after a refusal or timeout. A new
+launch starts a fresh setup. No automatic disband or retry occurs.
+
+Setup allows two minutes after admission. All headless slots must see the
+configured leader, exact membership and each peer in the zone before the
+common run clock starts. The runner reports failure if it camps during
+setup. Managed policies cannot change group membership during the run.
+
+## Inference and steering
 
 To use a local inference service, select a loopback IPC endpoint instead
 of `heuristic`. The service can reconnect while game sessions remain active.
@@ -71,11 +101,12 @@ private, especially with `--record-debug-text`. An incomplete, empty or
 overflowed recording causes a failed exit. The file limit is 512 MiB.
 
 Slots log in one at a time. The next login starts when the previous slot is
-in the world, fails, or reaches its two-minute entry timeout. Admitted slots
-continue moving and deciding while the next one logs in. Each slot starts
+in the world, fails, or reaches its two-minute entry timeout. Independent slots
+continue moving and deciding while the next one logs in. Each starts
 its own `--seconds` clock (1 to 3600) when first admitted and ready. Time
 spent entering the world does not consume that duration. The clock keeps
 running across transfers. Choose enough time for later slots to join.
+Managed groups start their shared clock after roster confirmation.
 
 If entry fails, look for the slot number, last connection stage and fixed
 failure category on standard error. Raw SDK errors may contain private

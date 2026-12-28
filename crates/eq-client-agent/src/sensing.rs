@@ -71,6 +71,8 @@ pub fn target_sight(
     let from = Vec3::from_array(render_position(world.player()?.position));
     let to = Vec3::from_array(render_position(target.carried(world.generation(), now)));
     let offset = to - from;
+    // At identical coordinates there is no ray. Leave sight unknown
+    // without dropping the actor or reporting an obstruction.
     let direction = offset.try_normalize()?;
     let length = offset.length();
     let blocked = collision
@@ -135,8 +137,13 @@ mod tests {
     use std::time::Duration;
 
     fn selected(now: Instant, id: u16, hidden: bool) -> ClientWorld {
+        selected_at(now, id, hidden, -4.)
+    }
+
+    fn selected_at(now: Instant, id: u16, hidden: bool, x: f32) -> ClientWorld {
         let mut world = admitted();
         let mut actor = npc(42);
+        actor.position.x = x;
         actor.invisible = hidden;
         for event in [
             WorldEvent::Spawns(vec![actor, npc(7)]),
@@ -176,6 +183,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn coincident_target_has_no_ray_to_test() {
+        let now = Instant::now();
+        let world = selected_at(now, 42, false, 0.);
+        assert_eq!(world.target_intent().unwrap().spawn_id, Some(42));
+        assert_eq!(target_sight(&world, &wall(3.), now), None);
+    }
     #[test]
     fn target_sight_is_unknown_for_self_hidden_missing_or_stale_selection() {
         let now = Instant::now();

@@ -57,8 +57,11 @@ impl ObservationOwner {
         self.book.assist_idle()
     }
 
-    pub(crate) fn group_available(&self, command: &eq_client_core::group::GroupCommand) -> bool {
-        self.book.group_available(command)
+    pub(crate) fn group_available(
+        &self,
+        group: &Stamped<eq_client_core::group::GroupCommand>,
+    ) -> bool {
+        self.admission == group.stamp.session_id && self.book.group_available(&group.command)
     }
 
     #[cfg(test)]

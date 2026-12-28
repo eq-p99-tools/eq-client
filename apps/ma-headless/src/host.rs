@@ -87,6 +87,7 @@ impl CampZones {
 
 pub(crate) struct Host {
     pub slot: u32,
+    pub group: Option<crate::group::Group>,
     options: LocalAgentOptions,
     world: ClientWorld,
     queue: Queue,
@@ -102,6 +103,8 @@ pub(crate) struct Host {
     camping: Option<Instant>,
     outcome: Option<Outcome>,
     gap: Option<ObservationGap>,
+    gap_since: Instant,
+    paused: std::collections::BTreeMap<String, Duration>,
 }
 
 impl Host {
@@ -126,6 +129,7 @@ impl Host {
         let outage = matches!(options.policy, Some(PolicyChoice::Ipc(_))).then_some(now);
         Self {
             slot,
+            group: None,
             options,
             world: ClientWorld::default(),
             queue: Queue::new(commands, wake),
@@ -141,6 +145,8 @@ impl Host {
             camping: None,
             outcome: None,
             gap: None,
+            gap_since: now,
+            paused: std::collections::BTreeMap::new(),
         }
     }
 
@@ -184,7 +190,8 @@ impl Host {
         }
     }
 
-    pub fn close(&mut self, output: &mut Output) {
+    pub fn close(&mut self, now: Instant, output: &mut Output) {
+        self.end_pause(now);
         if let Some(mut agent) = self.controller.take() {
             output.record(agent.close());
         }
@@ -216,7 +223,6 @@ impl Host {
             eprintln!("{line}");
         }
         self.admission = Some(admission);
-        self.gap = None;
         self.goal_bound = false;
         if let Some(agent) = &mut self.controller {
             output.record(agent.new_episode());
@@ -270,7 +276,7 @@ impl Host {
                     update
                 }
                 RecordEvent::DecodeError(_) => {
-                    return self.interrupt(ObservationGap::Events(1), output);
+                    return self.interrupt(ObservationGap::Events(1), now, output);
                 }
                 _ => return,
             },
@@ -285,6 +291,9 @@ impl Host {
 
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         let changes = self.world.apply(update, now, &self.motion.spells);
+        if changes.reset.is_some() {
+            self.end_pause(now);
+        }
         if changes.entered
             && let Err(reason) = self.enter(output)
         {
@@ -292,7 +301,12 @@ impl Host {
         }
         // Entered and Ready can arrive separately. Start the clock once both hold.
         if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
-            self.until = Some(now + self.duration);
+            let limit = if self.group.is_some() {
+                ENTRY_TIMEOUT
+            } else {
+                self.duration
+            };
+            self.until = Some(now + limit);
             if self.outage.is_some() {
                 self.outage = Some(now);
             }
@@ -343,7 +357,11 @@ impl Host {
                     && done.admission_id == self.admission
                     && done.outcome == CampOutcome::LogoutReply
                 {
-                    Ok(())
+                    if self.group.is_some() {
+                        Err("group setup did not finish before camp")
+                    } else {
+                        Ok(())
+                    }
                 } else {
                     Err("camp unconfirmed")
                 },
@@ -367,17 +385,49 @@ impl Host {
         }
     }
 
-    fn interrupt(&mut self, gap: ObservationGap, output: &mut Output) {
+    fn interrupt(&mut self, gap: ObservationGap, now: Instant, output: &mut Output) {
         if let Some(agent) = &mut self.controller {
             output.record(agent.gap());
-            if self.gap != Some(gap) {
+            if self.world.in_world() && self.gap != Some(gap) {
+                self.end_pause(now);
                 eprintln!(
                     "slot {} paused for missing observation evidence ({gap:?})",
                     self.slot
                 );
+                self.gap = Some(gap);
+                self.gap_since = now;
             }
-            self.gap = Some(gap);
         }
+    }
+
+    // Count observed intervals, including delays between beats. A change
+    // of reason ends one interval and starts the next at the same instant.
+    fn end_pause(&mut self, now: Instant) {
+        if let Some(gap) = self.gap.take() {
+            // Counts vary from beat to beat. Keep one total per cause.
+            let reason = match gap {
+                ObservationGap::Events(_) => "Events".to_owned(),
+                ObservationGap::UnlistedThreats(_) => "UnlistedThreats".to_owned(),
+                _ => format!("{gap:?}"),
+            };
+            *self.paused.entry(reason).or_default() +=
+                now.saturating_duration_since(self.gap_since);
+        }
+    }
+
+    /// Report after closing the slot, independently of trajectory recording.
+    pub fn pause_summary(&self) -> String {
+        let total: Duration = self.paused.values().copied().sum();
+        let mut summary = format!(
+            "slot {} spent {} ms paused for missing observation evidence",
+            self.slot,
+            total.as_millis()
+        );
+        for (reason, duration) in &self.paused {
+            use std::fmt::Write;
+            write!(summary, ", {reason} {} ms", duration.as_millis()).unwrap();
+        }
+        summary
     }
 
     fn bind(&mut self, now: Instant, output: &mut Output) {
@@ -434,7 +484,7 @@ impl Host {
 
     /// Check both requests first. Never repeat a partially submitted camp.
     fn camp(&mut self, now: Instant, output: &mut Output) -> Outcome {
-        self.close(output);
+        self.close(now, output);
         self.attack_tick(now, true);
         let stamp = self.queue.peek(&self.world).ok_or("camp unavailable")?;
         let spawn_id = self.world.player().ok_or("camp unavailable")?.spawn_id;
@@ -472,7 +522,31 @@ impl Host {
         })
     }
 
-    /// The deadline runs from first admission across transfers and respawns.
+    pub fn group_ready(&self) -> bool {
+        !self.done()
+            && self.camping.is_none()
+            && self.group.as_ref().is_some_and(|g| g.ready(&self.world))
+    }
+
+    pub fn start_group_run(&mut self, now: Instant) {
+        self.group = None;
+        self.queue.group_managed = true;
+        self.until = Some(now + self.duration);
+    }
+
+    /// Setup runs before binding any policy goal or starting the run clock.
+    fn form_group(&mut self, now: Instant) {
+        self.attack_tick(now, true);
+        let Some(commands) = self.commands(now) else {
+            return;
+        };
+        if let (Some(agent), Some(group)) = (&mut self.controller, &mut self.group) {
+            agent.expire(now, RECEIPT_LIMIT);
+            group.step(&self.world, agent, &self.queue, commands);
+        }
+    }
+
+    /// The deadline persists across transfers and respawns.
     pub fn prepare(&mut self, cache: Option<&mut ZoneCache>, now: Instant, output: &mut Output) {
         if self.done() {
             return;
@@ -497,6 +571,10 @@ impl Host {
             if let Err(reason) = self.camp(now, output) {
                 self.fail(reason);
             }
+            return;
+        }
+        if self.group.is_some() {
+            self.form_group(now);
             return;
         }
         self.bind(now, output);
@@ -536,7 +614,7 @@ impl Host {
             return None;
         }
         let Some(observation) = self.motion.tick(&self.world, now, self.elapsed(now)) else {
-            self.interrupt(ObservationGap::Navigation, output);
+            self.interrupt(ObservationGap::Navigation, now, output);
             return None;
         };
         let commands = self.commands(now)?;
@@ -558,12 +636,12 @@ impl Host {
         }
         match agent.beat(frame) {
             Ok(beat) => {
-                self.gap = None;
+                self.end_pause(now);
                 output.record(beat.completed);
                 beat.request
             }
             Err(gap) => {
-                self.interrupt(gap, output);
+                self.interrupt(gap, now, output);
                 None
             }
         }

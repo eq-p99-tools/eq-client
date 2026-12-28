@@ -43,8 +43,10 @@ impl Session {
                 })
             })
             .map_err(|_| "cannot start session worker")?;
+        let mut host = Host::new(launch.slot, launch.options, duration, tx, wake.clone(), now);
+        host.group = launch.group;
         Ok(Self {
-            host: Host::new(launch.slot, launch.options, duration, tx, wake.clone(), now),
+            host,
             incoming: Some(incoming),
             progress: diagnostics::Progress::default(),
             cancel,

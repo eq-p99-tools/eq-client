@@ -4,7 +4,7 @@ use crate::{
     ActionDispatch, AgentActionReply, AgentDispatch, AgentStepInput, Beat, CaptureInterval,
     CombatRequest, CommandContext, ControlTimeline, GoalDirective, GoalSource,
     HeuristicMeleePolicy, LocomotionIntent, NavHintObs, ObservationGap, ObservationInput,
-    ObservationOwner, PolicyChoice, ReceiptEvent, RejectionReason, TrajectoryFrame,
+    ObservationOwner, PolicyChoice, ReceiptEvent, RejectionReason, SocialAction, TrajectoryFrame,
     TrajectorySource,
 };
 use eq_client_core::{
@@ -200,6 +200,56 @@ impl AgentController {
     pub fn external_sent(&mut self, world: &ClientWorld, command: &ClientCommand) {
         self.dispatch
             .external_sent(world, &mut self.evidence, command);
+    }
+
+    /// Submit a runner-authorized invitation or acceptance before goal binding.
+    /// The runner must match the peer to its launch roster in this same world
+    /// and remember successful enqueues for the login. Setup has no policy
+    /// tick. Only a subsequent roster update establishes membership.
+    ///
+    /// # Errors
+    /// Refuses other actions, stale or ambiguous identities, duplicate
+    /// submissions and ordinary outbox failures.
+    pub fn setup_group(
+        &mut self,
+        world: &ClientWorld,
+        sender: &dyn Sender,
+        commands: CommandContext,
+        action: SocialAction,
+    ) -> Result<(), RejectionReason> {
+        match &action {
+            SocialAction::GroupInvite { spawn_id, .. } => {
+                let peer = world
+                    .spawn(*spawn_id)
+                    .ok_or(RejectionReason::StaleRevision)?;
+                if peer.health == Some(0)
+                    || world.group().is_some_and(|group| {
+                        !world.leads_group()
+                            || group.members.len() >= crate::resources::GROUP_LIMIT
+                            || group
+                                .members
+                                .iter()
+                                .any(|name| name.eq_ignore_ascii_case(&peer.state.name))
+                    })
+                {
+                    return Err(RejectionReason::ControlRevoked);
+                }
+            }
+            SocialAction::GroupAccept { .. } if world.group().is_none() => {}
+            _ => return Err(RejectionReason::ControlRevoked),
+        }
+        let command = commands.command(world, CombatRequest::Social(action))?;
+        let ClientCommand::Group(group) = &command else {
+            return Err(RejectionReason::ControlRevoked);
+        };
+        if !self.evidence.group_available(group) {
+            return Err(RejectionReason::ControlRevoked);
+        }
+        sender
+            .deliver(world, command.clone())
+            .map_err(crate::commands::refusal)?;
+        self.external_sent(world, &command);
+        Ok(())
     }
 
     /// Run even while a human plays, independently of socket and policy ticks.

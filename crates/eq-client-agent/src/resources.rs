@@ -15,7 +15,7 @@ use eq_client_core::{
 use std::time::{Duration, Instant};
 
 const BUFF_LIMIT: usize = 32;
-const GROUP_LIMIT: usize = 5;
+pub(crate) const GROUP_LIMIT: usize = 5;
 
 /// A required field has no honest v1 representation yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

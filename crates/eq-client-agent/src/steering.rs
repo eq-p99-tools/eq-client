@@ -1,12 +1,13 @@
 //! A per-character bridge from a policy lease to the ordinary movement controller.
 use crate::{AgentController, LocomotionIntent};
 use eq_client_core::{
-    FULL_TURN,
+    FULL_TURN, SpawnKind,
     movement::{
         keys::{Act, ActSet},
         navmesh::NavMesh,
     },
     outbox::Sender,
+    world::ClientWorld,
 };
 use eq_client_movement::{
     InputReads, StepOutput, StepState, TURN_RATE,
@@ -39,6 +40,34 @@ fn axis(value: f32) -> f32 {
     } else {
         0.
     }
+}
+
+// Use the ordinary turn controller only after a non-rear combat pursuit has arrived.
+fn stick_guidance(
+    world: &ClientWorld,
+    id: u16,
+    revision: u64,
+    behind: bool,
+    guidance: Option<Guidance>,
+) -> Option<Guidance> {
+    let mut guide = guidance?;
+    if !behind
+        && !guide.advance
+        && guide.remaining == 0.
+        && guide.heading.is_none()
+        && world.target_intent().and_then(|target| target.spawn_id) == Some(id)
+        && let Some(target) = world.spawn(id)
+        && target.revision == revision
+        && target.state.kind == SpawnKind::Npc
+        && let Some(player) = world.player()
+        && target.state.position.x - player.position.x == 0.
+        && target.state.position.y - player.position.y == 0.
+    {
+        guide.heading = world
+            .rules()
+            .and_then(|rules| crate::generations::coincident_attack_heading(rules.server));
+    }
+    Some(guide)
 }
 
 impl Steering {
@@ -138,10 +167,13 @@ impl AgentMovement {
                 revision,
                 desired_range,
                 behind,
-            } => self
-                .driver
-                .frame(frame)
-                .stick(spawn_id, revision, desired_range, behind),
+            } => {
+                let guide =
+                    self.driver
+                        .frame(frame)
+                        .stick(spawn_id, revision, desired_range, behind);
+                stick_guidance(world, spawn_id, revision, behind, guide)
+            }
             LocomotionIntent::NavigateTo {
                 x,
                 y,
@@ -196,6 +228,82 @@ impl AgentMovement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coincident_combat_target_turns_in_place_only_after_arrival() {
+        use crate::actors::tests::{admitted, npc};
+        use eq_client_core::{
+            WorldEvent, WorldUpdate,
+            stamp::Admitted,
+            targets::{TargetAnswer, TargetState},
+            world::NoSpells,
+        };
+
+        let scene = |kind, x, y, select| {
+            let mut world = admitted();
+            let mut target = npc(42);
+            target.kind = kind;
+            target.position.x = x;
+            target.position.y = y;
+            let now = Instant::now();
+            let update = WorldUpdate::Game(WorldEvent::Spawns(vec![target]));
+            world.apply(&update, now, &NoSpells);
+            let revision = world.spawn(42).unwrap().revision;
+            if select {
+                let answer = WorldEvent::TargetAnswer(Admitted {
+                    session_id: 1,
+                    event: TargetAnswer::Changed {
+                        request_id: 0,
+                        state: TargetState {
+                            revision: 900,
+                            spawn_id: Some(42),
+                            available: true,
+                        },
+                    },
+                });
+                world.apply(&WorldUpdate::Game(answer), now, &NoSpells);
+            }
+            (world, revision)
+        };
+        let hold = Guidance {
+            heading: None,
+            advance: false,
+            remaining: 0.,
+        };
+        let heading = |world: &ClientWorld, rev, behind, guide| {
+            stick_guidance(world, 42, rev, behind, Some(guide))
+                .unwrap()
+                .heading
+        };
+        for (kind, x, y, select) in [
+            (SpawnKind::Npc, 0., 0., false),
+            (SpawnKind::Player, 0., 0., true),
+            (SpawnKind::Npc, f32::EPSILON, 0., true),
+            (SpawnKind::Npc, 0., -f32::EPSILON, true),
+        ] {
+            let (world, revision) = scene(kind, x, y, select);
+            assert_eq!(heading(&world, revision, false, hold), None);
+        }
+        let (world, revision) = scene(SpawnKind::Npc, -0., 0., true);
+        let guided = stick_guidance(&world, 42, revision, false, Some(hold)).unwrap();
+        let steer = Steering::guided(guided, 0.);
+        assert_eq!(steer.heading, Some(256.));
+        assert!(!steer.direct && !steer.acts().contains(Act::Forward));
+        assert!(stick_guidance(&world, 42, revision, false, None).is_none());
+        assert_eq!(heading(&world, revision, true, hold), None);
+        assert_eq!(heading(&world, revision + 1, false, hold), None);
+        let leg = Guidance {
+            advance: true,
+            ..hold
+        };
+        assert_eq!(heading(&world, revision, false, leg), None);
+        let faced = Guidance {
+            heading: Some(14.),
+            ..hold
+        };
+        assert_eq!(heading(&world, revision, false, faced), Some(14.));
+    }
+
     #[test]
     fn analog_signs_and_wrap_are_in_eq_units() {
         let s = Steering::direct(-2., 0.25, 0.5, 1., Duration::from_millis(50));

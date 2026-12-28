@@ -9,9 +9,14 @@ use serde::{Deserialize, Serialize};
 /// Clockwise bearing to an actor in radians, relative to the observer's EQ
 /// heading. World X increases west, Y north and Z up. Supply the target's
 /// position minus the observer's. Swap actors for the target-facing angle.
+/// With no horizontal separation both directions are undefined. Encode
+/// both as positive zero, independent of heading and signed zero inputs.
 #[must_use]
 pub fn relative_bearing(dx: f32, dy: f32, heading: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
+    if dx == 0. && dy == 0. {
+        return 0.;
+    }
     (heading / 512.0 * TAU - dx.atan2(dy) + PI).rem_euclid(TAU) - PI
 }
 

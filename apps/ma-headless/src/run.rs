@@ -121,6 +121,7 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
     }
     for session in sessions {
         let id = session.host.slot;
+        eprintln!("{}", session.host.pause_summary());
         if let Err(reason) = session.finish() {
             eprintln!("slot {id} ended ({reason})");
             result = result.and(Err("one or more sessions failed"));
@@ -179,12 +180,23 @@ fn drive(
                 session.host.prepare(cache.as_mut(), Instant::now(), output);
             }
             if session.host.done() {
-                session.host.close(output);
+                session.host.close(Instant::now(), output);
                 session.stop();
             }
         }
         if pending.len() == 0 && sessions.iter().all(|s| s.host.done()) {
             return result;
+        }
+        if pending.len() == 0
+            && result.is_ok()
+            && frame.is_some()
+            && sessions.iter().all(|s| s.host.group_ready())
+        {
+            let start = Instant::now();
+            for session in &mut *sessions {
+                session.host.start_group_run(start);
+            }
+            eprintln!("all slots confirmed the group roster, starting the run clock");
         }
         if let Some(service) = link {
             poll(service, sessions, output);

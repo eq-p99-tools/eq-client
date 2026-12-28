@@ -276,6 +276,28 @@ mod tests {
     }
 
     #[test]
+    fn a_melee_attacker_on_the_same_spot_remains_visible_to_the_policy() {
+        for heading in [0., 117., 256., 511.] {
+            let mut scene = Scene::new();
+            scene.ready();
+            let mut attacker = npc(8);
+            attacker.position = scene.world.player().unwrap().position;
+            attacker.position.x = -0.0;
+            attacker.position.heading = heading;
+            scene.game(WorldEvent::Spawns(vec![attacker]));
+            scene.hit(8, 7);
+            let obs = scene.frame(scene.tick()).unwrap();
+            let actor = &obs.nearby[0];
+            assert!(obs.goal_has_live_target && actor.combat.goal_authorized);
+            assert!(actor.combat.is_hitting_me && actor.combat.in_melee_range);
+            assert!(actor.distance.abs() < f32::EPSILON);
+            assert_eq!(actor.rel_bearing.to_bits(), 0_f32.to_bits());
+            assert_eq!(actor.target_facing_rel.to_bits(), 0_f32.to_bits());
+            assert!(matches!(obs.goal, GoalDirective::HoldCamp { .. }));
+            assert!(scene.frame(scene.tick()).is_ok());
+        }
+    }
+    #[test]
     fn resources_and_geometry_must_be_current_before_consuming_deltas() {
         let mut scene = Scene::new();
         assert_eq!(
