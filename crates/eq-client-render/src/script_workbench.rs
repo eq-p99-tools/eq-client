@@ -402,6 +402,12 @@ fn controls(
     }
     for action in buttons.iter() {
         use view::Action;
+        if matches!(action, Action::Run | Action::RunToCursor)
+            && let Some(reason) = settings.0.script_run_blocked
+        {
+            state.message = reason.into();
+            continue;
+        }
         match action {
             // During a run the editor shows the run's source read-only;
             // while paused its caret and dots work.

@@ -1,18 +1,11 @@
 //! How a script shares the client's input paths with the player.
-use crate::controls_base::Interaction;
+use crate::{controls_base::Interaction, keys::player};
+pub(crate) use player::PlayerInput as BackgroundInput;
 pub(super) mod world;
 
 use std::collections::HashSet;
 
-use bevy::{
-    ecs::message::MessageId,
-    input::{
-        keyboard::{KeyboardFocusLost, KeyboardInput},
-        mouse::{MouseButtonInput, MouseWheel},
-    },
-    prelude::*,
-    window::{PrimaryWindow, WindowFocused},
-};
+use bevy::{ecs::message::MessageId, input::keyboard::KeyboardInput, prelude::*};
 
 /// Steps that can advance while native controls stay with the player.
 pub(super) fn independent(step: &super::Step) -> bool {
@@ -139,35 +132,10 @@ impl AuthoredInput {
     }
 }
 
-/// Native activity is observed separately from the script's typed messages.
-/// The authored IDs live for one frame, not for the lifetime of a followed run.
-#[derive(Default, Resource)]
-pub(crate) struct BackgroundInput {
-    authored: HashSet<MessageId<KeyboardInput>>,
-    pub(super) keys: HashSet<KeyCode>,
-    pub(super) buttons: HashSet<MouseButton>,
-    activity: bool,
-}
-
-impl BackgroundInput {
-    pub(super) fn authored(&mut self, id: MessageId<KeyboardInput>) {
-        self.authored.insert(id);
-    }
-
-    /// Whether the player gives input this frame or holds a key or button.
-    pub(crate) fn busy(&self) -> bool {
-        self.activity || !self.keys.is_empty() || !self.buttons.is_empty()
-    }
-}
-
 /// Observes the player's own input, so a script can yield to it.
 pub(crate) fn install(app: &mut App) {
-    app.add_message::<KeyboardInput>()
-        .add_message::<KeyboardFocusLost>()
-        .add_message::<MouseButtonInput>()
-        .add_message::<MouseWheel>()
-        .add_message::<WindowFocused>()
-        .init_resource::<AuthoredInput>()
+    player::install(app);
+    app.init_resource::<AuthoredInput>()
         .init_resource::<world::WorldInput>()
         .init_resource::<Replayed>()
         .add_systems(
@@ -179,7 +147,6 @@ pub(crate) fn install(app: &mut App) {
                     .before(crate::keys::release_on_focus_loss),
             ),
         )
-        .init_resource::<BackgroundInput>()
         .configure_sets(PreUpdate, bevy::ui::UiSystems::Focus.run_if(native_focus))
         .add_systems(
             PreUpdate,
@@ -187,6 +154,7 @@ pub(crate) fn install(app: &mut App) {
                 observe
                     .in_set(crate::InputPhase::Player)
                     .after(after_replay)
+                    .after(player::sample)
                     .before(crate::camera::look),
                 isolate_ui
                     .in_set(crate::InputPhase::Claim)
@@ -252,54 +220,8 @@ fn isolate_ui(
     }
 }
 
-/// Reads ordinary backend messages without consuming them for other readers.
-/// No global device hooks, pointer movement or focus requests are involved.
-/// A mouse that only moves asks for nothing, so it is no input here.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn observe(
-    mut state: ResMut<BackgroundInput>,
-    windows: Query<(), With<PrimaryWindow>>,
-    mut keyboard: MessageReader<KeyboardInput>,
-    mut mouse: MessageReader<MouseButtonInput>,
-    mut wheel: MessageReader<MouseWheel>,
-    mut focus: MessageReader<WindowFocused>,
-    mut lost: MessageReader<KeyboardFocusLost>,
-    script: Option<ResMut<super::Script>>,
-) {
-    state.activity = false;
-    for event in focus.read().filter(|event| windows.contains(event.window)) {
-        if !event.focused {
-            state.keys.clear();
-            state.buttons.clear();
-        }
-    }
-    if !lost.is_empty() {
-        state.keys.clear();
-        lost.clear();
-    }
-    for (event, id) in keyboard.read_with_id() {
-        // Bevy's ButtonInput is shared by the app's windows. Genuine events
-        // from another app window must yield ownership as well.
-        if state.authored.remove(&id) {
-            continue;
-        }
-        state.activity = true;
-        if event.state.is_pressed() {
-            state.keys.insert(event.key_code);
-        } else {
-            state.keys.remove(&event.key_code);
-        }
-    }
-    state.authored.clear();
-    for event in mouse.read() {
-        state.activity = true;
-        if event.state.is_pressed() {
-            state.buttons.insert(event.button);
-        } else {
-            state.buttons.remove(&event.button);
-        }
-    }
-    state.activity |= wheel.read().count() != 0;
+/// Decide when a script may act after sampling native controls.
+pub(super) fn observe(state: Res<BackgroundInput>, script: Option<ResMut<super::Script>>) {
     if let Some(mut script) = script {
         script.owns_input = script.progress.phase.active()
             && !matches!(script.mode, super::RunMode::Paused(_))
@@ -364,7 +286,10 @@ pub(crate) fn interrupt_walk(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::input::{ButtonState, InputSystems, keyboard::Key};
+    use bevy::input::{
+        ButtonState, InputSystems,
+        keyboard::{Key, KeyboardFocusLost},
+    };
 
     /// A key the script typed, and a text field then took back, stays let
     /// go when Bevy reads the script's message again a frame later.

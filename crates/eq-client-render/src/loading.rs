@@ -451,6 +451,7 @@ pub(crate) fn install(app: &mut App) {
             (
                 track
                     .after(crate::Stage::Scene)
+                    .before(crate::agent::Decision)
                     .before(crate::Stage::Typing),
                 // After the models are posed, so a casting gesture that
                 // began this frame is seen before the cover is drawn.

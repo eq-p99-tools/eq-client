@@ -123,6 +123,7 @@ mod key_lines;
 mod keys;
 mod languages;
 pub(crate) use eq_client_world::lighting;
+mod agent;
 #[cfg(test)]
 mod lighting_probe;
 mod list_cells;
@@ -891,6 +892,7 @@ fn install_script(
     online: bool,
 ) {
     script::install_input(app);
+    agent::install(app);
     if let Some(program) = program {
         let mut script = script::Script::for_viewer(
             program,

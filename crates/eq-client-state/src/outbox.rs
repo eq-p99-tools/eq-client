@@ -8,6 +8,8 @@
 //! capability report.
 mod book;
 mod cursor_drop;
+#[cfg(test)]
+mod tests;
 pub use cursor_drop::{DropPublication, DropReceipt};
 
 pub use self::book::BookEditReceipt;
@@ -62,14 +64,70 @@ pub enum Issuer {
     Player,
     /// A script's, with the admission its run belongs to, where it has one.
     Script(Option<u64>),
+    /// Maintenance sent by [`Outbox::tell`], [`Outbox::automatic`] or a spell set step.
+    /// These are never standalone player inputs, even in a player frame.
+    Automatic,
 }
 
 impl Issuer {
     const fn admission(self) -> Option<u64> {
         match self {
-            Self::Player => None,
+            Self::Player | Self::Automatic => None,
             Self::Script(admission) => admission,
         }
+    }
+}
+
+/// A synchronous report of the normalized command and whether it entered
+/// the session queue, before local world projection. A silent posture block
+/// reports false even though the send returns success. Queue acceptance does
+/// not establish a server effect. A failed stamp produces no command.
+///
+/// Ordinary deliveries inherit the sending facade's issuer. This includes
+/// calls through `dyn Sender`, which supplies no additional source metadata.
+/// Observers must not block or send back through the observed outbox.
+pub type CommandObserver = dyn Fn(&ClientWorld, &ClientCommand, Issuer, bool) + Send + Sync;
+
+/// A follow-up to an earlier input, using the same authority, queue and
+/// feedback as the original outbox. Only the observation label changes.
+pub struct Automatic<'a>(&'a Outbox);
+
+impl Automatic<'_> {
+    /// Stamps and sends without showing refusal feedback.
+    ///
+    /// # Errors
+    /// Refuses under the same rules as [`Outbox::try_post`].
+    pub fn try_post(
+        &self,
+        world: &ClientWorld,
+        command: impl FnOnce(Stamp) -> ClientCommand,
+    ) -> Result<(), Refusal> {
+        let stamp = self.0.try_stamp(world)?;
+        self.0
+            .try_send(world, command(stamp), Dispatch::Automatic, None)
+    }
+
+    /// Stamps and sends with ordinary chat feedback.
+    ///
+    /// # Errors
+    /// Refuses under the same rules as [`Outbox::post`].
+    pub fn post(
+        &self,
+        world: &ClientWorld,
+        command: impl FnOnce(Stamp) -> ClientCommand,
+    ) -> Result<(), Refusal> {
+        self.try_post(world, command)
+            .inspect_err(|refusal| self.0.refused(*refusal))
+    }
+
+    /// Sends with ordinary chat feedback.
+    ///
+    /// # Errors
+    /// Refuses under the same rules as [`Outbox::send`].
+    pub fn send(&self, world: &ClientWorld, command: ClientCommand) -> Result<(), Refusal> {
+        self.0
+            .try_send(world, command, Dispatch::Automatic, None)
+            .inspect_err(|refusal| self.0.refused(*refusal))
     }
 }
 
@@ -94,6 +152,10 @@ pub struct Outbox {
     /// shared outbox in a frame whose input is the script's
     /// ([`Outbox::issue_for`]).
     issuer: Issuer,
+    /// Label only. A script without an admission uses the native command
+    /// checks but must never look like direct player input to the observer.
+    observed_issuer: Issuer,
+    observer: Option<Arc<CommandObserver>>,
     /// An explicit deferred action keeps its original admission and time.
     origin: Option<Stamp>,
     /// The language the active chat window speaks, by the servers' number
@@ -143,6 +205,7 @@ pub const fn is_chat(command: &ClientCommand) -> bool {
 #[derive(Clone, Copy)]
 enum Dispatch {
     Ordinary,
+    Automatic,
     SpellSet,
 }
 
@@ -271,6 +334,8 @@ impl Outbox {
             book: Arc::default(),
             cursor_drop: Arc::default(),
             issuer: Issuer::Player,
+            observed_issuer: Issuer::Player,
+            observer: None,
             origin: None,
             language: Arc::default(),
             sent_chat: Arc::default(),
@@ -284,15 +349,46 @@ impl Outbox {
 
     /// One synchronous script dispatch, sharing ordinary queue/book feedback
     /// while binding any legacy chat it emits to its originating admission.
+    /// Even unbound script and social lines are labeled as script input.
     #[must_use]
     pub fn for_script(&self, admission: Option<u64>) -> Self {
+        let issuer = admission.map_or(Issuer::Player, |id| Issuer::Script(Some(id)));
+        let mut facade = self.facade(issuer, self.observer.clone());
+        facade.observed_issuer = Issuer::Script(admission);
+        facade
+    }
+
+    /// Observe attempts on this outbox and facades subsequently made from it.
+    /// Pass `None` to stop observing. The separate cursor drop publication
+    /// does not pass through this send path.
+    pub fn set_observer(&mut self, observer: Option<Arc<CommandObserver>>) {
+        self.observer = observer;
+    }
+
+    /// Marks a follow-up as automatic without changing any admission checks.
+    #[must_use]
+    pub const fn automatic(&self) -> Automatic<'_> {
+        Automatic(self)
+    }
+
+    /// A synchronous dispatch with the same authority and checks, for a
+    /// caller already accounting for its own commands. Never re-enters the
+    /// observer. Like a script facade, it has its own chat and sit receipts.
+    #[must_use]
+    pub fn without_observer(&self) -> Self {
+        self.facade(self.issuer, None)
+    }
+
+    fn facade(&self, issuer: Issuer, observer: Option<Arc<CommandObserver>>) -> Self {
         Self {
             queue: self.queue.clone(),
             spell_ready: self.spell_ready.clone(),
             refused: self.refused.clone(),
             book: self.book.clone(),
             cursor_drop: self.cursor_drop.clone(),
-            issuer: admission.map_or(Issuer::Player, |id| Issuer::Script(Some(id))),
+            issuer,
+            observed_issuer: self.observed_issuer,
+            observer,
             origin: self.origin,
             language: self.language.clone(),
             sent_chat: Arc::default(),
@@ -308,6 +404,7 @@ impl Outbox {
     /// reads them. No system asks again.
     pub const fn issue_for(&mut self, issuer: Issuer) {
         self.issuer = issuer;
+        self.observed_issuer = issuer;
     }
 
     /// Whether this frame's clicks and keys are a script's.
@@ -587,7 +684,6 @@ impl Outbox {
             (command, _) => command,
         };
         let producer = cast_producer(world, &command);
-        let edit = Expected::from_command(&command);
         let seat = requested_seat(world, &command);
         let sitting = matches!(
             &command,
@@ -599,34 +695,21 @@ impl Outbox {
                 ..
             })
         );
-        let interrupt = interrupts_apply(&command);
         let chat = is_chat(&command);
         let command_session = command.session_id();
         let intent = crate::event_log::Intent::of(&command);
-        let result = self.check(world, &command).and_then(|queue| {
-            // Both read programs silently keep a ducked player ducked when
-            // the manual transition lacks room: no packet and no chat line.
-            // Every source, including script facades, goes through here.
-            if let ClientCommand::Posture(Stamped {
-                command: PostureCommand::Set { posture, .. },
-                ..
-            }) = &command
-                && !self.posture_allowed(world, *posture)
-            {
-                return Ok(());
-            }
-            let mut book = (edit.is_some() || interrupt).then(|| lock(&self.book));
-            let edit = edit.map(|expected| (expected, command.session_id()));
-            if let (Some((_, session)), Some(book)) = (edit, book.as_mut()) {
-                if session != world.session_id() {
-                    return Err(Refusal::Away);
-                }
-                book.can_edit(session, matches!(dispatch, Dispatch::SpellSet))?;
-            }
-            queue.try_send(command).map_err(|error| match error {
-                TrySendError::Full(_) => Refusal::Busy,
-                TrySendError::Disconnected(_) => Refusal::Ended,
-            })?;
+        let result = if let Some(observer) = &self.observer {
+            let issuer = match dispatch {
+                Dispatch::Ordinary => self.observed_issuer,
+                Dispatch::Automatic | Dispatch::SpellSet => Issuer::Automatic,
+            };
+            let result = self.enqueue(world, command.clone(), dispatch, receipt);
+            observer(world, &command, issuer, result == Ok(true));
+            result
+        } else {
+            self.enqueue(world, command, dispatch, receipt)
+        };
+        if result == Ok(true) {
             if let Some((session_id, key)) = producer {
                 world.queued_cast_producer(session_id, key);
             }
@@ -639,24 +722,62 @@ impl Outbox {
             if chat {
                 self.sent_chat.store(true, Ordering::Relaxed);
             }
-            if let Some(book) = book.as_mut() {
-                if let Some((expected, session)) = edit {
-                    book.sent(expected, session, receipt.cloned());
-                }
-                book.interrupted |= book.applying && interrupt;
-            }
-            Ok(())
-        });
+        }
         if let Some(intent) = intent {
             intent.log(command_session, result.is_ok());
         }
-        result
+        result.map(|_| ())
+    }
+
+    // Ok(false) preserves a silent posture block. Return before observing
+    // so the callback never runs under the spellbook lock.
+    fn enqueue(
+        &self,
+        world: &ClientWorld,
+        command: ClientCommand,
+        dispatch: Dispatch,
+        receipt: Option<&BookEditReceipt>,
+    ) -> Result<bool, Refusal> {
+        let queue = self.check(world, &command)?;
+        // Both read programs silently keep a ducked player ducked when
+        // the manual transition lacks room: no packet and no chat line.
+        // Every source, including script facades, goes through here.
+        if let ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set { posture, .. },
+            ..
+        }) = &command
+            && !self.posture_allowed(world, *posture)
+        {
+            return Ok(false);
+        }
+        let edit = Expected::from_command(&command);
+        let interrupt = interrupts_apply(&command);
+        let mut book = (edit.is_some() || interrupt).then(|| lock(&self.book));
+        let edit = edit.map(|expected| (expected, command.session_id()));
+        if let (Some((_, session)), Some(book)) = (edit, book.as_mut()) {
+            if session != world.session_id() {
+                return Err(Refusal::Away);
+            }
+            book.can_edit(session, matches!(dispatch, Dispatch::SpellSet))?;
+        }
+        queue.try_send(command).map_err(|error| match error {
+            TrySendError::Full(_) => Refusal::Busy,
+            TrySendError::Disconnected(_) => Refusal::Ended,
+        })?;
+        if let Some(book) = book.as_mut() {
+            if let Some((expected, session)) = edit {
+                book.sent(expected, session, receipt.cloned());
+            }
+            book.interrupted |= book.applying && interrupt;
+        }
+        Ok(true)
     }
 
     /// Sends a command the player did not ask for, such as a setting the
     /// session must know. A refusal is not shown; the caller tries again.
     pub fn tell(&self, world: &ClientWorld, command: ClientCommand) -> bool {
-        (self as &dyn Sender).tell(world, command)
+        self.try_send(world, command, Dispatch::Automatic, None)
+            .is_ok()
     }
 
     /// Stamps a command made now and sends it.
@@ -704,14 +825,19 @@ impl Outbox {
         command: &ClientCommand,
     ) -> Result<&SyncSender<ClientCommand>, Refusal> {
         let queue = self.queue.as_ref().ok_or(Refusal::Offline)?;
+        outbox::check(world, command, self.readiness(world))?;
+        Ok(queue)
+    }
+
+    /// The same provider and cursor snapshot used for ordinary sends.
+    /// Taking it reserves neither authority nor queue capacity.
+    pub fn readiness(&self, world: &ClientWorld) -> Ready {
         // The drop's lock is taken for every command, and let go before the
         // check, which asks nothing back of the outbox.
-        let ready = Ready {
+        Ready {
             spell_data: self.spell_ready.load(Ordering::Relaxed),
             cursor_drop_pending: lock(&self.cursor_drop).in_admission(world.session_id()),
-        };
-        outbox::check(world, command, ready)?;
-        Ok(queue)
+        }
     }
 
     /// Queues a refusal for the normal chat feedback.

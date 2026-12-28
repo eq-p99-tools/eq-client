@@ -2550,6 +2550,7 @@ version = "0.2.0-rc.2"
 dependencies = [
  "anyhow",
  "clap",
+ "eq-client-agent",
  "eq-client-assets",
  "eq-client-core",
  "eq-client-crash",
@@ -2654,6 +2655,7 @@ dependencies = [
  "anyhow",
  "bevy",
  "bevy_egui",
+ "eq-client-agent",
  "eq-client-assets",
  "eq-client-core",
  "eq-client-crash",

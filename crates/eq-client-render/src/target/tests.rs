@@ -452,6 +452,72 @@ fn keyboard_cycles_only_rendered_entities_and_keeps_targets_until_they_are_gone(
 }
 
 #[test]
+fn follow_up_target_changes_preserve_the_source_of_explicit_clears() {
+    use crate::{online::testing, outbox::Issuer};
+    use eq_client_core::{WorldEvent, socials::Assisted, world::TargetMove};
+    let (mut app, commands, ..) = target_app();
+    crate::keys::testing::bind(
+        &mut app,
+        Act::ClearTarget,
+        crate::keys::Chord::key(KeyCode::KeyK),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.world_mut()
+        .resource_mut::<Outbox>()
+        .set_observer(Some(std::sync::Arc::new(
+            move |_, command, issuer, accepted| {
+                if matches!(command, ClientCommand::Target(_)) {
+                    tx.send((issuer, accepted)).unwrap();
+                }
+            },
+        )));
+    let check = |expected, source| {
+        let ClientCommand::Target(Stamped {
+            command: TargetCommand::Select { spawn_id, .. },
+            ..
+        }) = commands.try_recv().unwrap()
+        else {
+            panic!("expected a queued selection");
+        };
+        assert_eq!(spawn_id, expected);
+        assert_eq!(rx.try_recv().unwrap(), (source, true));
+        assert!(rx.try_recv().is_err());
+    };
+    {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::spawns(&mut online, vec![testing::pet(8, 0)]);
+        testing::news(
+            &mut online,
+            [WorldEvent::Assisted(Assisted { target: Some(8) })],
+        );
+    }
+    app.update();
+    check(Some(8), Issuer::Automatic);
+    // Reuse of a selected ID causes a maintenance clear.
+    let replace = |app: &mut App| {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::spawns(&mut online, vec![testing::pet(8, 0)]);
+        assert!(online.world().target_stale());
+    };
+    replace(&mut app);
+    app.update();
+    check(None, Issuer::Automatic);
+    app.world_mut()
+        .resource_scope(|world, mut online: Mut<OnlineState>| {
+            after_cast(
+                &mut online,
+                world.resource::<Outbox>(),
+                Some(TargetMove(Some(8))),
+            );
+        });
+    check(Some(8), Issuer::Automatic);
+    // An explicit key on the very frame the target goes stale wins.
+    replace(&mut app);
+    assert_eq!(target_key(&mut app, KeyCode::KeyK), None);
+    check(None, Issuer::Player);
+}
+
+#[test]
 fn a_separately_bound_clear_target_uses_the_existing_target_owner() {
     let (mut app, receiver, _, _) = target_app();
     crate::keys::testing::bind(

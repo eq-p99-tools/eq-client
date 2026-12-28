@@ -183,7 +183,7 @@ pub(super) fn input(
     // far away it goes; drawing range only limits what can be clicked or cycled.
     let invalid = online.world().target_stale() && !online.world().target().server_selected;
     let current = online.world().target().selected;
-    let mut proposal = invalid.then_some(None);
+    let mut proposal = None;
     // A script's scene click points with the script's pointer, never the
     // real one; the gates are the same (checklist 6.587).
     let request = scripted.request;
@@ -342,7 +342,9 @@ pub(super) fn input(
             },
         }
     } else if let Some(id) = assisted {
-        proposal = Some(Some(id));
+        // The player's request was Assist. Its answer is not another press.
+        select_automatically(&mut online, &outbox, Some(id), None);
+        return;
     } else if ((*escape == super::escape::Escape::Target
         || target_clear.as_ref().is_some_and(|clear| clear.0))
         && !keys.safe_locked())
@@ -363,17 +365,16 @@ pub(super) fn input(
     } else if let Some(health::Selection(selected)) = gauge {
         proposal = Some(selected);
     } else if keys.pressed(Act::TargetSelf) {
-        proposal = own_id.map(|own| {
-            Some(
-                if crate::generations::installed(scene.client()).self_key_cycles_pet
-                    && current == own_id
-                {
-                    keyboard::owned_pet(&online, own).unwrap_or(own)
-                } else {
-                    own
-                },
-            )
-        });
+        let Some(own) = own_id else { return };
+        proposal = Some(Some(
+            if crate::generations::installed(scene.client()).self_key_cycles_pet
+                && current == own_id
+            {
+                keyboard::owned_pet(&online, own).unwrap_or(own)
+            } else {
+                own
+            },
+        ));
     } else if let Some(action) = keyboard::TargetKeys::pressed(&keys) {
         native_keys.apply(action, &mut online, &outbox);
         return;
@@ -480,10 +481,13 @@ pub(super) fn input(
     } else if door_release || mouse.just_pressed(MouseButton::Left) {
         door_clicks.cancel();
     }
-    let Some(selected) = proposal else {
-        return;
-    };
-    select(&mut online, &outbox, selected);
+    if let Some(selected) = proposal {
+        select(&mut online, &outbox, selected);
+    } else if invalid {
+        // An explicit clear still belongs to its issuer if the actor went
+        // stale on this frame. Only the fallback is automatic.
+        select_automatically(&mut online, &outbox, None, None);
+    }
 }
 
 /// The Use key, as key command 0x10 casts it (read R49-19, checklist
@@ -568,9 +572,21 @@ pub(crate) fn after_cast(
         .world()
         .pet_intent()
         .filter(|pet| Some(pet.spawn_id) == selected);
-    if let Err(refusal) = try_select(online, outbox, selected, expected_pet) {
-        outbox.refused(refusal);
-    }
+    select_automatically(online, outbox, selected, expected_pet);
+}
+
+/// Follow-up selections keep the same queue and feedback as player choices.
+fn select_automatically(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    selected: Option<u16>,
+    expected_pet: Option<eq_client_core::pets::PetIdentity>,
+) {
+    let _ = submit_selection(online, selected, expected_pet, |world, command| {
+        outbox
+            .automatic()
+            .post(world, |stamp| ClientCommand::Target(stamp.on(command)))
+    });
 }
 
 /// Selects a spawn and reports queue refusal to callers with their own status.
@@ -580,6 +596,20 @@ pub(super) fn try_select(
     selected: Option<u16>,
     expected_pet: Option<eq_client_core::pets::PetIdentity>,
 ) -> Result<(), crate::outbox::Refusal> {
+    submit_selection(online, selected, expected_pet, |world, command| {
+        outbox.try_post(world, |stamp| ClientCommand::Target(stamp.on(command)))
+    })
+}
+
+fn submit_selection(
+    online: &mut OnlineState,
+    selected: Option<u16>,
+    expected_pet: Option<eq_client_core::pets::PetIdentity>,
+    send: impl FnOnce(
+        &eq_client_core::world::ClientWorld,
+        TargetCommand,
+    ) -> Result<(), crate::outbox::Refusal>,
+) -> Result<(), crate::outbox::Refusal> {
     if selected == online.world().target().selected && !online.world().target_stale() {
         return Ok(());
     }
@@ -587,13 +617,14 @@ pub(super) fn try_select(
     // Offline, the choice is the viewer's alone; online, the outbox says
     // why a choice did not leave.
     if online.enabled {
-        outbox.try_post(online.world(), |stamp| {
-            ClientCommand::Target(stamp.on(TargetCommand::Select {
+        send(
+            online.world(),
+            TargetCommand::Select {
                 request_id,
                 spawn_id: selected,
                 expected_pet,
-            }))
-        })?;
+            },
+        )?;
     }
     // A choice sent says nothing, as in the official client.
     online.select_target(selected);

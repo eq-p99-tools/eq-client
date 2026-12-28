@@ -7,6 +7,7 @@ mod machine;
 mod relay;
 
 use anyhow::Result;
+use eq_client_agent::{AgentOptions, LocalAgentOptions};
 use eq_client_assets::spells::Definitions;
 use eq_client_core::{
     WorldEvent, WorldUpdate, food::AutoEat, machine::DisplaySnapshot, world::Link,
@@ -118,6 +119,8 @@ fn location_scope(login: &Login) -> Option<String> {
 /// What every session of a run shares.
 #[derive(Clone)]
 pub struct SessionOptions {
+    /// Unvalidated launch arguments. Check against every final SDK configuration.
+    pub agent: AgentOptions,
     /// The installation, whose files a Titanium session's login checks.
     pub install: PathBuf,
     /// The layout of the zone on screen, which the session's zone lines follow.
@@ -162,6 +165,8 @@ impl Failure {
 /// Owns a session's thread: dropping it cancels the session and waits for
 /// the thread to end.
 pub struct SessionWorker {
+    /// Only the worker for the checked connection can supply these settings.
+    agent: Option<LocalAgentOptions>,
     cancel: CancellationToken,
     worker: Option<JoinHandle<()>>,
     /// Published before the terminal update, even if the viewer is still starting.
@@ -197,7 +202,8 @@ impl SessionWorker {
         // takes the frame's requests then and not at its next packet.
         let wake = eq_network::client::Wake::new();
         let receive_clock = freshness::ReceiveBridge::default();
-        let client = client(login, options)?
+        let (config, agent) = configuration(login, options)?;
+        let client = client(config)?
             .with_wake(wake.clone())
             .with_transport_freshness(receive_clock.observer());
         let spell_provider =
@@ -402,6 +408,7 @@ impl SessionWorker {
             updates: receiver,
             commands,
             worker: Box::new(Self {
+                agent,
                 cancel,
                 worker: Some(worker),
                 reason,
@@ -481,6 +488,10 @@ impl SpellBridge {
 }
 
 impl eq_client_render::Worker for SessionWorker {
+    fn local_agent_options(&self) -> Option<&LocalAgentOptions> {
+        self.agent.as_ref()
+    }
+
     fn stop(&self) {
         self.receive_clock.retire();
         self.cancel.cancel();
@@ -608,7 +619,10 @@ fn status_update(state: ConnectionState) -> Option<WorldUpdate> {
 
 /// The session's client, configured from the login: the login server, the
 /// account, and the world and character it goes straight to where named.
-fn client(login: Login, options: &SessionOptions) -> Result<Client> {
+fn configuration(
+    login: Login,
+    options: &SessionOptions,
+) -> Result<(ClientConfig, Option<LocalAgentOptions>)> {
     let mut config = ClientConfig::for_protocol(
         login.protocol,
         login.account,
@@ -665,6 +679,17 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
                 .then(cards::Reader::start),
         )));
     }
+    // Keep the SDK's local-only transport lock through world and zone changes.
+    // Apply it after resolving every preset and script setting, on every login.
+    let agent = options
+        .agent
+        .clone()
+        .graphical(&mut config)
+        .map_err(anyhow::Error::msg)?;
+    Ok((config, agent))
+}
+
+fn client(config: ClientConfig) -> Result<Client> {
     let username = env::var("USERNAME").or_else(|_| env::var("USER"));
     Client::new(
         config,

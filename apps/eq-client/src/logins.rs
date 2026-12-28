@@ -201,6 +201,13 @@ impl Launcher {
         SessionWorker::start(login, &self.options, self.spell_definitions.clone())
     }
 
+    fn check_preset(&self, index: usize) -> Result<(), String> {
+        if self.options.agent.requested() && index != self.launch.preset {
+            return Err("Agent and recording sessions use only the launch preset.".into());
+        }
+        Ok(())
+    }
+
     /// The login a session on a preset makes: the launch's own login server,
     /// world and character on the launch's preset.
     ///
@@ -208,6 +215,7 @@ impl Launcher {
     /// Says why there is none: no such preset, or one that names no login
     /// server.
     pub fn login(&self, index: usize, account: &str, password: &str) -> Result<Login, String> {
+        self.check_preset(index)?;
         let preset = self
             .presets
             .list
@@ -243,6 +251,21 @@ impl Launcher {
     /// right in the file. A preset naming no login server, where the launch
     /// names none for it either, logs in nowhere.
     fn availability(&self, index: usize, preset: &Preset) -> Availability {
+        if let Err(reason) = self.check_preset(index) {
+            return Availability::Unavailable(reason);
+        }
+        let availability = self.installation_availability(index, preset);
+        // Reopening clears the launch's endpoint overrides. A checked
+        // session must never fall back to the address stored in the file.
+        if self.options.agent.requested() && matches!(availability, Availability::Reopens(_)) {
+            return Availability::Unavailable(
+                "Start the agent with this preset's installation using --eq-dir.".into(),
+            );
+        }
+        availability
+    }
+
+    fn installation_availability(&self, index: usize, preset: &Preset) -> Availability {
         let launch_host = index == self.launch.preset && self.launch.endpoint.host.is_some();
         if preset.host.is_none() && !launch_host {
             return Availability::Unavailable(self.unnamed(preset));
@@ -454,6 +477,7 @@ impl Logins for Launcher {
     }
 
     fn scripted(&self, server: usize) -> Result<(String, Zeroizing<String>), String> {
+        self.check_preset(server)?;
         self.launch.takes_script(&self.presets, server)?;
         let variable = |name| {
             std::env::var(name)

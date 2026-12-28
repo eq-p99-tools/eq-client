@@ -489,6 +489,24 @@ fn right_click_stops_a_paused_script_without_unbinding() {
 }
 
 #[test]
+fn a_restricted_launch_rejects_a_saved_script_before_loading_the_file() {
+    let directory = Directory::new();
+    let mut fixture = pointer_tests::ordinary();
+    let binding = setup(&mut fixture, &directory, "wait(5000)\n");
+    fixture
+        .app
+        .world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script_run_blocked = Some("Scripts disabled for this launch.");
+    fixture.press(0);
+    fixture.release(0);
+    assert!(fixture.app.world().resource::<Runs>().loading.is_none());
+    assert!(!fixture.app.world().contains_resource::<Script>());
+    assert_eq!(fixture.binding(0), Some(binding));
+}
+
+#[test]
 fn profile_change_cancels_a_pending_file_start() {
     let directory = Directory::new();
     let mut fixture = pointer_tests::ordinary();

@@ -192,6 +192,12 @@ decision through the movement crate and records the input that took effect.
 The [clearance rules](crates/eq-client-movement/src/clearance.rs) account
 for the character's body when choosing a navigation mesh.
 
+The [graphical host](crates/eq-client-render/src/agent.rs) drives the same
+controller every 100 ms and applies movement each rendered frame. Player
+input revokes policy control before network replies are processed. Both
+hosts feed ordered world updates to the controller and use the same action
+checks. See [running a local policy](docs/agent-runtime.md).
+
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position
 updates or gravity. Zone/session changes reset the view. `keys::bindings` owns

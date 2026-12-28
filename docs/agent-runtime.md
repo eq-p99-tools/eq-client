@@ -1,0 +1,100 @@
+# Run a local combat policy
+
+Use a private EQEmu test installation and a local numeric login address.
+The agent and recorder both check the selected preset and set the SDK's
+local-only connection rule before connecting. A public address, an
+unresolved hostname or an unsupported protocol stops startup. No policy
+runs in an ordinary client launch.
+
+## Watch one character
+
+Use an existing private preset and its matching installation. Keep account
+details in the normal login flow. Pick a new path for each recording.
+
+```text
+eq-client --preset <private-preset> --eq-dir <installation> --policy heuristic --record-trajectories melee.eqtraj
+```
+
+The agent panel starts **Paused**. Select **Hold Camp Here** for the current
+position or select an NPC and use **Engage Current Target**. With a party
+member selected, **Follow Current Target** and **Assist Current Target** bind
+the directive to that member. **Rest** requests recovery and **Idle** ends
+pursuit. Changing the goal leaves the player in control.
+
+Click **Arm / Handback** to start the policy. A real key, mouse button or
+wheel event takes control back immediately, including a short press and
+release between policy decisions. Hover alone leaves the policy in control.
+A late reply cannot move the character or submit an action from the old
+control period. Commands already sent can still settle. Releasing a key
+does not hand back control. Click **Arm / Handback** again to resume on a
+fresh observation.
+
+For an unattended local test, add `--policy-autostart` and choose an initial
+goal. Without a goal the policy starts at `idle`. For manual demonstrations
+omit `--policy` and use `--record-trajectories` alone. Policy and recording
+launches reject `--script` and `--script-control`. You can still open the
+workbench with `--script-editor` to read and edit scripts. Running scripts
+from the workbench or a hotbutton requires a separate launch.
+
+## Choose a goal
+
+Use `--goal` followed by one of these values. Coordinates and distances use
+EQ world units. A role is `solo`, `main-tank` or `melee-dps`.
+
+| Value | Behavior |
+| --- | --- |
+| `idle` | Release the current objective |
+| `hold-camp:x,y,z,radius,role` | Stay near a fixed center and look for eligible opponents |
+| `assist:name,role` | Assist a uniquely identified member of the current group |
+| `follow:name,distance` | Follow a group member at the chosen distance |
+| `move-to:x,y,z,stop_radius` | Approach a point in the current zone |
+
+Named goals wait for a unique, living member in the current zone. A new
+spawn replaces the old binding only after a fresh roster check. Check the
+roster if the panel stays on **Waiting for group**. If the panel says
+**Assist needs /assist off**, type `/assist off` in chat and use **Arm /
+Handback**. This lets the policy check the assisted target before attacking.
+Goals chosen by clicking a target expire when the character reenters the
+world. Camp and movement coordinates expire on a change of zone.
+
+For camp goals, use
+`--camp-max-con`, `--camp-allow-neutral`, `--camp-allow-name` or
+`--camp-exclude-name` to restrict target choice. An exclusion takes
+precedence over an inclusion. Automatic recovery defaults to resting
+below 50% health when safe and resuming at 90%. Set `--rest-below` and
+`--rest-until` to change these thresholds.
+
+## Connect a model or run a group
+
+For a local model, replace `--policy heuristic` with
+`--policy ipc://127.0.0.1:5000`. Only loopback inference is supported.
+The inference service receives live observations. Treat it as trusted
+local software. Recording redaction covers files and does not filter the
+live observation needed for gameplay.
+
+The graphical client simulates movement every frame. The
+[windowless runner](../apps/ma-headless/README.md) simulates movement at
+20 Hz and combines decisions for all eligible sessions into one batch
+at 10 Hz. Each character has its own command queue, observations, motion
+and pending actions. Zone geometry is shared. Choose a separate recording
+file for each process.
+
+Replies have an 80 ms deadline. A missed decision never repeats a combat
+or social action. Movement expires independently after 300 ms without a
+valid decision. A dropped connection clears pending input. Reconnecting
+starts a new episode. By default the game connection stays open.
+`--disconnect-camp-secs` opts into requesting camp during a prolonged outage.
+
+## Read the recording
+
+The [wire fixtures](../crates/eq-client-agent/fixtures/v1/README.md) and
+[trajectory contract](agent-architecture-spec.md#eqtraj-file-layout)
+describe the `EQTRJ001` header, MessagePack frames and reset flags. Each
+frame pairs an opening observation with the following interval's input and
+measured movement. A later outcome carries its original tick number. A
+takeover stays in the episode. Handback resets the policy's recurrent state.
+
+Player names and chat text are stripped by default. Use `--record-debug-text`
+only for private diagnostics. Keep all recordings outside source control.
+A full queue or a write failure stops capture. Check the recorder's report
+before using a file for [training](agent-training-spec.md).

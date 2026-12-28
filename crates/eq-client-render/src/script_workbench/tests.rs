@@ -361,8 +361,7 @@ fn a_run_shows_the_editor_and_the_wheel_scrolls_the_execution_source() {
     assert_eq!(app.world().resource::<Workbench>().tab, Tab::Editor);
 }
 
-#[test]
-fn views_build_and_run_uses_an_immutable_buffer_snapshot() {
+fn editor_app() -> App {
     let mut app = crate::testing::app();
     app.init_resource::<Workbench>()
         .init_resource::<InputFocus>()
@@ -380,6 +379,40 @@ fn views_build_and_run_uses_an_immutable_buffer_snapshot() {
         .resource_mut::<Shown>()
         .open(WindowId::Scripts);
     app.update();
+    app
+}
+
+#[test]
+fn a_restricted_launch_keeps_the_document_but_blocks_both_run_buttons() {
+    let mut app = editor_app();
+    let reason = "Scripts disabled for this launch.";
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script_run_blocked = Some(reason);
+    let source = app.world().resource::<Workbench>().document.text.clone();
+    for button in [view::Action::Run, view::Action::RunToCursor] {
+        let entity = app
+            .world_mut()
+            .query::<(Entity, &view::Action)>()
+            .iter(app.world())
+            .find_map(|(entity, action)| {
+                (std::mem::discriminant(action) == std::mem::discriminant(&button))
+                    .then_some(entity)
+            })
+            .unwrap();
+        app.world_mut().resource_mut::<Workbench>().message.clear();
+        crate::clicks::testing::click(&mut app, entity);
+        assert!(!app.world().contains_resource::<Script>());
+        let state = app.world().resource::<Workbench>();
+        assert_eq!(state.message, reason);
+        assert_eq!(state.document.text, source);
+    }
+}
+
+#[test]
+fn views_build_and_run_uses_an_immutable_buffer_snapshot() {
+    let mut app = editor_app();
     let files = app
         .world_mut()
         .query::<(Entity, &view::Action)>()

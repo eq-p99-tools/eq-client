@@ -11,6 +11,7 @@ use eq_client_assets::{
     ui::{Detected, InstalledClient},
 };
 use eq_client_core::{
+    file_names::default_settings_directory,
     movement::{
         CollisionWorld,
         navmesh::{Settings, SizedMeshes, cache},
@@ -197,24 +198,6 @@ fn load(
         eprintln!("navmesh failed for {zone} (could not start worker)");
     }
     Some((assets, rx))
-}
-
-// Match the graphical client's default_settings_directory in apps/eq-client.
-// The installation supplies geometry, never the cache directory.
-fn default_settings_directory() -> Option<PathBuf> {
-    let variable = |name| {
-        std::env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let base = if cfg!(windows) {
-        variable("APPDATA")
-    } else if cfg!(target_os = "macos") {
-        variable("HOME").map(|home| home.join("Library").join("Application Support"))
-    } else {
-        variable("XDG_CONFIG_HOME").or_else(|| variable("HOME").map(|home| home.join(".config")))
-    };
-    base.map(|base| base.join("eq-client"))
 }
 
 fn load_mesh(

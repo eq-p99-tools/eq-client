@@ -349,6 +349,10 @@ pub(crate) fn input(
     let Some(Action::Script(id)) = bindings.0.get(slot).copied().flatten() else {
         return;
     };
+    if let Some(reason) = settings.0.script_run_blocked {
+        chat.refuse(reason);
+        return;
+    }
     runs.activate(
         id,
         right,
