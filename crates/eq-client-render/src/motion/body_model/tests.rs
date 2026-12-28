@@ -8,7 +8,7 @@ use eq_client_core::{PostureState, WorldEvent, zones::ZoneDescription};
 use eq_client_movement::body_model::{NativeBody, Query};
 use std::path::Path;
 
-pub(in crate::motion) fn header(flag: Option<u32>) -> WorldEvent {
+pub(crate) fn header(flag: Option<u32>) -> WorldEvent {
     WorldEvent::ZoneDescription(ZoneDescription {
         long_name: "Synthetic body fixture".into(),
         zone_type: 0,

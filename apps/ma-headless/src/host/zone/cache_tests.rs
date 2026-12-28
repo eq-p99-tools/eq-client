@@ -89,11 +89,24 @@ pub(in crate::host) fn entry() -> [WorldUpdate; 4] {
     ]
 }
 
+pub(in crate::host) fn route_zone(enclosed: bool) -> ZoneCache {
+    let assets = zone_assets(eq_client_assets::ZoneAsset {
+        collision: eq_client_movement::fixtures::route_scene(enclosed),
+        regions: eq_client_assets::regions::ZoneRegions::test_region_above(-100.),
+        ..Default::default()
+    });
+    cached_zone(assets)
+}
+
 pub(in crate::host) fn ready_zone() -> ZoneCache {
+    cached_zone(wet_zone())
+}
+
+fn cached_zone(assets: Arc<ZoneAssets>) -> ZoneCache {
     let mut cache = ZoneCache::new(PathBuf::new());
     cache.zones.insert(
         ("qeytoqrg".into(), false),
-        Arc::new(OnceLock::from(Some(wet_zone()))),
+        Arc::new(OnceLock::from(Some(assets))),
     );
     cache
 }

@@ -255,6 +255,10 @@ impl ControlTimeline {
         }
     }
 
+    pub(crate) fn release_steering(&mut self) {
+        self.authority.applied(LocomotionIntent::Idle);
+    }
+
     pub(crate) fn guard_motion(&mut self, through: Instant) -> Option<Instant> {
         self.authority.guard_motion(through)
     }

@@ -64,6 +64,49 @@ pub fn solid_box(low: Vec3, high: Vec3) -> Vec<[[f32; 3]; 3]> {
     triangles
 }
 
+/// A level chase to render X=20. The short wall requires a detour.
+/// The optional enclosure leaves no reachable neighbor at the start.
+#[must_use]
+pub fn route_scene(enclosed: bool) -> Vec<[[f32; 3]; 3]> {
+    let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+    faces.extend(solid_box(Vec3::new(16., 0., -4.), Vec3::new(16.2, 12., 4.)));
+    if enclosed {
+        for x in [-2., 2.] {
+            faces.extend(solid_box(
+                Vec3::new(x - 0.1, 0., -3.),
+                Vec3::new(x + 0.1, 12., 3.),
+            ));
+            faces.extend(solid_box(
+                Vec3::new(-3., 0., x - 0.1),
+                Vec3::new(3., 12., x + 0.1),
+            ));
+        }
+    }
+    faces
+}
+
+/// A controllable executor. Frames must return while the work is held.
+#[derive(Default)]
+pub struct HeldRoutes(std::sync::Mutex<Vec<Box<dyn FnOnce() + Send>>>);
+
+impl eq_client_core::movement::Background for HeldRoutes {
+    fn spawn(&self, job: Box<dyn FnOnce() + Send>) {
+        eq_client_core::locks::lock(&self.0).push(job);
+    }
+}
+
+impl HeldRoutes {
+    /// Finish only the work that has already been handed off.
+    pub fn run(&self) -> usize {
+        let jobs = std::mem::take(&mut *eq_client_core::locks::lock(&self.0));
+        let count = jobs.len();
+        for job in jobs {
+            job();
+        }
+        count
+    }
+}
+
 /// A broad, upward-facing floor at height zero.
 ///
 /// # Panics

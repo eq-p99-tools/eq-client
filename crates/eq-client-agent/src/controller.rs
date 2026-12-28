@@ -500,6 +500,12 @@ impl AgentController {
         &self.motion
     }
 
+    /// Discard held steering until another decision passes arbitration.
+    pub(crate) fn release_steering(&mut self) {
+        self.timeline.release_steering();
+        self.motion = LocomotionIntent::Idle;
+    }
+
     /// Immediately halt on a connection loss or revoked game admission.
     pub fn disconnect(&mut self) {
         self.timeline.disconnect(&mut Release(&mut self.motion));

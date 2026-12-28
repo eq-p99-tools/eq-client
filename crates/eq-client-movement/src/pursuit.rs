@@ -121,7 +121,7 @@ pub enum Leg {
     /// Walk toward this verified waypoint in render coordinates.
     Toward(Vec3),
     /// The route stopped short or stalled.
-    Blocked,
+    Blocked(&'static str),
 }
 
 /// Current pose and disposable collision view for a single pursuit step.
@@ -245,7 +245,9 @@ impl<'a> Ground<'a> {
                 }
                 Ok(Leg::Toward(toward))
             }
-            RouteStep::Arrived | RouteStep::Unreachable | RouteStep::Stalled => Ok(Leg::Blocked),
+            RouteStep::Arrived => Ok(Leg::Blocked("route ended short of the target")),
+            RouteStep::Unreachable => Ok(Leg::Blocked("no safe route to the target")),
+            RouteStep::Stalled => Ok(Leg::Blocked("route stalled after replanning")),
             RouteStep::OpenDoor(_) | RouteStep::Bridge(_) => {
                 Err("safe chase route is blocked by a door")
             }

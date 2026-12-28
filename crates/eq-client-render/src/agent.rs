@@ -155,14 +155,18 @@ impl Runtime {
             let size = maps.walker_size(reads.spawned?.0, reads.client);
             maps.for_zone_walker(reads.online.world.zone(), size).ok()
         });
-        session.driver.step(
+        let output = session.driver.step(
             &mut controller,
             reads,
             state,
             &outbox.without_observer(),
             mesh,
             now,
-        )
+        );
+        if let Some(message) = session.driver.warning(now) {
+            warn!("Agent navigation: {message}");
+        }
+        output
     }
 
     /// Feed ordered evidence before the renderer consumes assisted selection.
