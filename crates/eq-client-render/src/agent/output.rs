@@ -1,5 +1,8 @@
 //! Local recording and one-shot departure for the graphical agent.
-use crate::outbox::Outbox;
+use crate::{
+    chat::{ChatState, system_line},
+    outbox::Outbox,
+};
 use bevy::prelude::error;
 use eq_client_agent::{
     HostKind, LocalAgentOptions, RecordingError, RecordingReport, TrajectoryFileHeader,
@@ -17,8 +20,10 @@ pub(super) enum Recording {
     #[default]
     Off,
     Open(TrajectoryWriter),
-    Draining(JoinHandle<RecordingReport>),
-    Deferred(TrajectoryWriter),
+    Stopped {
+        notice: Option<RecordingError>,
+        drain: Result<JoinHandle<RecordingReport>, TrajectoryWriter>,
+    },
 }
 
 impl Recording {
@@ -46,34 +51,53 @@ impl Recording {
         {
             error!("Trajectory recording stopped: {reason}");
             if let Self::Open(writer) = std::mem::take(self) {
-                *self = Self::drain(writer);
+                *self = Self::Stopped {
+                    notice: Some(reason),
+                    drain: Self::drain(writer),
+                };
             }
+        }
+    }
+
+    // Submissions can fail in the receive path as well as on a decision.
+    // Deliver once on the next graphical update, even in manual capture.
+    pub(super) fn announce_stop(&mut self, chat: &mut ChatState) {
+        if let Self::Stopped { notice, .. } = self
+            && let Some(reason) = notice.take()
+        {
+            chat.history.push(system_line(format!(
+                "Trajectory recording stopped: {reason}"
+            )));
         }
     }
 
     // Never wait for a disk flush on the frame that encountered pressure.
     // Transfer ownership only after spawning so even a failed thread start
     // leaves a stopped writer whose report can be collected at shutdown.
-    fn drain(mut writer: TrajectoryWriter) -> Self {
+    fn drain(
+        mut writer: TrajectoryWriter,
+    ) -> Result<JoinHandle<RecordingReport>, TrajectoryWriter> {
         writer.stop();
         let (tx, rx) = mpsc::sync_channel::<TrajectoryWriter>(1);
         let thread = thread::Builder::new()
             .name("trajectory-drain".into())
             .spawn(move || rx.recv().expect("one writer").finish());
         match thread {
-            Ok(worker) => match tx.send(writer) {
-                Ok(()) => Self::Draining(worker),
-                Err(error) => Self::Deferred(error.0),
-            },
-            Err(_) => Self::Deferred(writer),
+            Ok(worker) => tx.send(writer).map(|()| worker).map_err(|error| error.0),
+            Err(_) => Err(writer),
         }
     }
 
     fn join(&mut self) -> Option<RecordingReport> {
         match std::mem::take(self) {
             Self::Off => None,
-            Self::Open(writer) | Self::Deferred(writer) => Some(writer.finish()),
-            Self::Draining(worker) => Some(worker.join().unwrap_or_else(|_| RecordingReport {
+            Self::Open(writer)
+            | Self::Stopped {
+                drain: Err(writer), ..
+            } => Some(writer.finish()),
+            Self::Stopped {
+                drain: Ok(worker), ..
+            } => Some(worker.join().unwrap_or_else(|_| RecordingReport {
                 error: Some(RecordingError::Worker),
                 ..RecordingReport::default()
             })),
@@ -226,8 +250,20 @@ mod tests {
         writer.stop();
         let mut recording = Recording::Open(writer);
         recording.submit(Some(frame.clone()));
-        assert!(matches!(recording, Recording::Draining(_)));
+        assert!(matches!(recording, Recording::Stopped { drain: Ok(_), .. }));
+        let mut chat = ChatState::default();
+        recording.announce_stop(&mut chat);
         recording.submit(Some(frame));
+        recording.announce_stop(&mut chat);
+        let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0]
+                .1
+                .message
+                .text
+                .contains("Trajectory recording stopped")
+        );
         let report = recording.join().unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!((report.frames, report.lost), (1, 1));

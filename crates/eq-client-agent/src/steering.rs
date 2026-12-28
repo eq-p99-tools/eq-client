@@ -163,10 +163,15 @@ impl AgentMovement {
         mesh: Option<Arc<NavMesh>>,
         now: Instant,
     ) -> StepOutput {
-        if agent.armed()
-            && !reads.keys.script_active
-            && !reads.question
-            && reads.online.world().in_world()
+        // Idle and a missing decision both mean no policy movement. Neither
+        // may inherit the player's autorun latch or a queued or active /follow.
+        let armed = agent.armed();
+        if armed {
+            state.controls.choices.end_autorun();
+            state.controls.following = None;
+            *state.follow_asked = None;
+        }
+        if armed && !reads.keys.script_active && !reads.question && reads.online.world().in_world()
         {
             let steering = self.resolve(agent.motion(now), reads, state, mesh, now);
             if let Some(steer) = steering {

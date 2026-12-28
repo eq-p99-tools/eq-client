@@ -10,8 +10,8 @@ use crate::{
 use bevy::prelude::warn;
 use eq_client_agent::{
     AgentController, AgentMovement, AgentStepInput, CommandContext, GoalSelector, InferenceLink,
-    IpcError, LocalAgentOptions, OBS_SCHEMA_VERSION, PROTOCOL_VERSION, PolicyChoice, PolicyEvent,
-    SimulationFrame, TickBatch, observed_roster,
+    IpcError, LocalAgentOptions, OBS_SCHEMA_VERSION, ObservationGap, PROTOCOL_VERSION,
+    PolicyChoice, PolicyEvent, SimulationFrame, TickBatch, observed_roster,
 };
 use eq_client_core::{
     ClientCommand, combat::CombatCommand, locks::lock, stamp::Stamp, world::ClientWorld,
@@ -32,6 +32,12 @@ fn after_beat(next: Instant, now: Instant) -> Instant {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pause {
+    Scene,
+    Evidence(ObservationGap),
+}
+
 pub(super) struct Session {
     pub(super) controller: Arc<Mutex<AgentController>>,
     pub(super) selector: GoalSelector,
@@ -49,6 +55,7 @@ pub(super) struct Session {
     pub(super) stop_attack: Option<u64>,
     camp_after: Option<Duration>,
     pub(super) gap: bool,
+    pub(super) pause: Option<Pause>,
     pub(super) terminal: Option<AgentStepInput>,
     batch: u64,
 }
@@ -77,6 +84,13 @@ impl Session {
             self.gap = true;
             self.recording.submit(agent.gap());
         }
+    }
+
+    fn pause_for(&mut self, agent: &mut AgentController, reason: Pause) {
+        if self.pause.replace(reason) != Some(reason) {
+            warn!("Agent paused for missing observation evidence ({reason:?})");
+        }
+        self.interrupt(agent);
     }
 
     fn disconnected(&mut self, agent: &mut AgentController, now: Instant) {
@@ -179,6 +193,7 @@ impl Session {
                 .disconnect_camp_secs
                 .map(|s| Duration::from_secs(s.get())),
             gap: true,
+            pause: None,
             terminal: None,
             batch: 0,
         }))
@@ -369,7 +384,7 @@ impl Session {
         if let Some(batch) = replies {
             for reply in batch.actions {
                 let Some((observation, commands, combat_ticks)) = frame(world) else {
-                    self.interrupt(&mut agent);
+                    self.pause_for(&mut agent, Pause::Scene);
                     return;
                 };
                 if agent.reply(
@@ -391,25 +406,34 @@ impl Session {
         }
         if now >= self.next {
             self.next = after_beat(self.next, now);
-            let result = frame(world).and_then(|(observation, commands, combat_ticks)| {
-                agent
-                    .beat(SimulationFrame {
-                        world,
-                        sender: &sender,
-                        commands,
-                        observation,
-                        radius: &radius,
-                        combat_ticks,
-                    })
-                    .ok()
+            let input = frame(world).map(|(observation, commands, combat_ticks)| SimulationFrame {
+                world,
+                sender: &sender,
+                commands,
+                observation,
+                radius: &radius,
+                combat_ticks,
             });
-            let Some(beat) = result else {
-                self.interrupt(&mut agent);
-                return;
-            };
-            self.gap = false;
-            self.recording.submit(beat.completed);
-            self.send(&mut agent, now, beat.request);
+            self.beat(&mut agent, now, input);
         }
+    }
+
+    fn beat<R: Into<eq_client_agent::ModelRadius>>(
+        &mut self,
+        agent: &mut AgentController,
+        now: Instant,
+        input: Option<SimulationFrame<'_, R>>,
+    ) {
+        let Some(input) = input else {
+            return self.pause_for(agent, Pause::Scene);
+        };
+        let beat = match agent.beat(input) {
+            Ok(beat) => beat,
+            Err(reason) => return self.pause_for(agent, Pause::Evidence(reason)),
+        };
+        self.pause = None;
+        self.gap = false;
+        self.recording.submit(beat.completed);
+        self.send(agent, now, beat.request);
     }
 }

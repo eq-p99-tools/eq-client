@@ -21,7 +21,10 @@ member selected, **Follow Current Target** and **Assist Current Target** bind
 the directive to that member. **Rest** requests recovery and **Idle** ends
 pursuit. Changing the goal leaves the player in control.
 
-Click **Arm / Handback** to start the policy. A real key, mouse button or
+Click **Arm / Handback** to start the policy. Arming cancels autorun and
+`/follow`, even for **Idle**. To follow a party member under policy control,
+select the member and use **Follow Current Target** before arming.
+A real key, mouse button or
 wheel event takes control back immediately, including a short press and
 release between policy decisions. Hover alone leaves the policy in control.
 A late reply cannot move the character or submit an action from the old
@@ -34,7 +37,15 @@ goal. Without a goal the policy starts at `idle`. For manual demonstrations
 omit `--policy` and use `--record-trajectories` alone. Policy and recording
 launches reject `--script` and `--script-control`. You can still open the
 workbench with `--script-editor` to read and edit scripts. Running scripts
-from the workbench or a hotbutton requires a separate launch.
+from the workbench or a hotbutton requires a separate launch. Walking to
+a spot on the map also runs a script and is unavailable in these modes.
+
+If a decision needs missing information, the panel shows the reason.
+The log records a change of reason without repeating it on every tick.
+Check chat for a failed session start or a stopped recording, including
+when recording a manual demonstration without the policy panel. After
+logging out, choose a new recording path for the next session. An existing
+file is never overwritten.
 
 ## Choose a goal
 

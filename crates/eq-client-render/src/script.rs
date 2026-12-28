@@ -331,6 +331,29 @@ struct Follow {
     idle: bool,
 }
 
+/// One admitted viewer run. Shortcuts need this before reading a file, and
+/// walks from the map run without a source file at all.
+pub struct ViewerRun {
+    local: bool,
+    offline: bool,
+    length: RunLength,
+}
+
+impl ViewerRun {
+    fn configure(self, script: Script) -> Script {
+        script
+            .local_session(self.local)
+            .offline_preview(self.offline)
+            .run_length(self.length)
+    }
+
+    /// Queue this program with the viewer's launch permissions and limits.
+    #[must_use]
+    pub fn program(self, program: Program) -> Script {
+        self.configure(Script::from_program(program))
+    }
+}
+
 impl Script {
     /// Queues validated steps.
     #[must_use]
@@ -458,14 +481,22 @@ impl Script {
         script
     }
 
-    /// Builds a viewer run with the process's local/offline permissions.
-    /// Replacement runs use this same path.
-    #[must_use]
-    pub fn for_viewer(program: Program, config: &crate::ViewerConfig, online: bool) -> Self {
-        Self::from_program(program)
-            .local_session(config.local_session)
-            .offline_preview(!online)
-            .run_length(config.script_run_length)
+    /// Admit a new viewer run before it can take input or claim movement.
+    ///
+    /// # Errors
+    /// Returns the player-facing reason if this launch excludes scripts.
+    pub fn for_viewer(
+        config: &crate::ViewerConfig,
+        online: bool,
+    ) -> Result<ViewerRun, &'static str> {
+        if let Some(reason) = config.script_run_blocked {
+            return Err(reason);
+        }
+        Ok(ViewerRun {
+            local: config.local_session,
+            offline: !online,
+            length: config.script_run_length,
+        })
     }
 
     /// The current run's typed progress, including its immutable source snapshot.

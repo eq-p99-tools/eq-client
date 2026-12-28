@@ -294,11 +294,9 @@ fn a_stale_right_click_cannot_stop_a_replacement_run() {
     let binding = setup(&mut fixture, &directory, "wait(5000)\n");
     start(&mut fixture);
     right(&mut fixture);
-    let foreign = Script::for_viewer(
-        Program::parse("wait(5000)\n", Path::new(".")).unwrap(),
-        &crate::ViewerConfig::default(),
-        true,
-    );
+    let foreign = Script::for_viewer(&crate::ViewerConfig::default(), true)
+        .unwrap()
+        .program(Program::parse("wait(5000)\n", Path::new(".")).unwrap());
     let identity = foreign.status().run().clone();
     fixture.app.insert_resource(foreign);
     tick(&mut fixture.app, 10);
@@ -443,11 +441,9 @@ fn a_file_load_cannot_replace_a_run_started_elsewhere() {
     fixture.press(0);
     fixture.release(0);
     assert!(fixture.app.world().resource::<Runs>().loading.is_some());
-    let foreign = Script::for_viewer(
-        Program::parse("wait(5000)\n", Path::new(".")).unwrap(),
-        &crate::ViewerConfig::default(),
-        true,
-    );
+    let foreign = Script::for_viewer(&crate::ViewerConfig::default(), true)
+        .unwrap()
+        .program(Program::parse("wait(5000)\n", Path::new(".")).unwrap());
     let identity = foreign.status().run().clone();
     fixture.app.insert_resource(foreign);
     let until = Instant::now() + Duration::from_secs(5);

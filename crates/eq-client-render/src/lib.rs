@@ -894,15 +894,16 @@ fn install_script(
     script::install_input(app);
     agent::install(app);
     if let Some(program) = program {
-        let mut script = script::Script::for_viewer(
-            program,
-            &app.world().resource::<ViewerSettings>().0,
-            online,
-        );
-        if let Some((path, offset)) = follow {
-            script = script.with_follow(path, offset);
+        match script::Script::for_viewer(&app.world().resource::<ViewerSettings>().0, online) {
+            Ok(viewer) => {
+                let mut script = viewer.program(program);
+                if let Some((path, offset)) = follow {
+                    script = script.with_follow(path, offset);
+                }
+                app.insert_resource(script);
+            }
+            Err(reason) => warn!("{reason}"),
         }
-        app.insert_resource(script);
     }
     app.init_resource::<script::RunStatus>()
         .init_resource::<script::RunControl>();

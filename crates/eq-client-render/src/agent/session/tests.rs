@@ -40,6 +40,7 @@ fn host(start: Instant) -> Runtime {
             stop_attack: None,
             camp_after: None,
             gap: false,
+            pause: None,
             terminal: None,
             batch: 0,
         }),
@@ -113,6 +114,54 @@ fn frame<'a>(
             },
         },
     }
+}
+
+#[test]
+fn failed_recording_start_is_said_once_per_connection_without_a_panel() {
+    use crate::chat::ChatState;
+    let mut chat = ChatState::default();
+    let mut runtime = Runtime::default();
+    let mut online = OnlineState::new(true);
+    online.world = admission(Instant::now());
+    for revision in [1, 1, 2] {
+        online.connection_revision = revision;
+        runtime.start_if_needed(&online, 0, &mut chat, || Err("File exists".into()));
+        assert!(runtime.session.is_none());
+    }
+    let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines
+            .iter()
+            .all(|(_, line)| line.message.text.contains("File exists"))
+    );
+}
+
+#[test]
+fn failed_beats_keep_the_current_reason_until_a_good_sample() {
+    let start = Instant::now();
+    let mut runtime = host(start);
+    let session = runtime.session.as_mut().unwrap();
+    let controller = session.controller.clone();
+    let mut agent = lock(&controller);
+    agent.arm(0);
+    let mut world = admission(start);
+    let sender = Outbox::new(None);
+    session.beat::<Option<f32>>(&mut agent, start, None);
+    assert_eq!(session.pause, Some(Pause::Scene));
+    for ms in [100, 200] {
+        let mut bad = frame(&mut world, &sender, start, ms);
+        bad.observation.nav_hint.clearance_rays[0] = f32::NAN;
+        session.beat(&mut agent, bad.observation.now, Some(bad));
+        assert_eq!(
+            session.pause,
+            Some(Pause::Evidence(ObservationGap::Navigation))
+        );
+    }
+    let good = frame(&mut world, &sender, start, 300);
+    session.beat(&mut agent, good.observation.now, Some(good));
+    assert_eq!(session.pause, None);
+    assert!(!session.gap);
 }
 
 #[test]

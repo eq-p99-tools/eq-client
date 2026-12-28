@@ -5,7 +5,7 @@ use crate::controls_base::Interaction;
 use crate::{
     background::Background,
     profile_files::{CharacterProfile, Profile},
-    script::{Phase, Program, Request, RunControl, Script},
+    script::{Phase, Program, Request, RunControl, Script, ViewerRun},
 };
 use bevy::prelude::*;
 use std::{
@@ -118,6 +118,7 @@ struct Owner {
 
 struct Loading {
     scope: Scope,
+    viewer: ViewerRun,
     path: PathBuf,
     root: PathBuf,
     pause: bool,
@@ -190,10 +191,11 @@ impl Runs {
         self.job.clear();
     }
 
-    fn begin(&mut self, scope: Scope, path: PathBuf, root: PathBuf) {
+    fn begin(&mut self, scope: Scope, viewer: ViewerRun, path: PathBuf, root: PathBuf) {
         self.generation = self.generation.wrapping_add(1);
         self.loading = Some(Loading {
             scope,
+            viewer,
             path: path.clone(),
             root: root.clone(),
             pause: false,
@@ -206,8 +208,6 @@ impl Runs {
     fn finish(
         &mut self,
         commands: &mut Commands,
-        settings: &crate::ViewerConfig,
-        online: bool,
         busy: bool,
         chat: &mut crate::chat::ChatState,
     ) -> bool {
@@ -219,7 +219,7 @@ impl Runs {
         };
         match result {
             Ok(program) if !busy => {
-                let script = Script::for_viewer(program, settings, online);
+                let script = load.viewer.program(program);
                 self.owner = Some(Owner {
                     scope: load.scope,
                     run: script.status().run().clone(),
@@ -242,6 +242,7 @@ impl Runs {
         &mut self,
         id: u32,
         right: bool,
+        viewer: ViewerRun,
         (profile, admission, root): (&Profile, Option<u64>, Option<PathBuf>),
         (bindings, script): (&Bindings, Option<&Script>),
         (control, chat): (&mut RunControl, &mut crate::chat::ChatState),
@@ -286,6 +287,7 @@ impl Runs {
                         admission,
                         id,
                     },
+                    viewer,
                     path.to_owned(),
                     root,
                 ),
@@ -323,13 +325,7 @@ pub(crate) fn input(
     }) {
         runs.cancel_loading();
     }
-    if runs.finish(
-        &mut commands,
-        &settings.0,
-        online.enabled,
-        script.is_some(),
-        &mut chat,
-    ) {
+    if runs.finish(&mut commands, script.is_some(), &mut chat) {
         return;
     }
     // A script starts and stops no other.
@@ -349,13 +345,17 @@ pub(crate) fn input(
     let Some(Action::Script(id)) = bindings.0.get(slot).copied().flatten() else {
         return;
     };
-    if let Some(reason) = settings.0.script_run_blocked {
-        chat.refuse(reason);
-        return;
-    }
+    let viewer = match Script::for_viewer(&settings.0, online.enabled) {
+        Ok(viewer) => viewer,
+        Err(reason) => {
+            chat.refuse(reason);
+            return;
+        }
+    };
     runs.activate(
         id,
         right,
+        viewer,
         (&profile, admission, root),
         (&bindings, script.as_deref()),
         (&mut control, &mut chat),

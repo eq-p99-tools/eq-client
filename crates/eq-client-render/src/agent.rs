@@ -6,7 +6,12 @@ mod sample;
 mod session;
 
 use crate::{
-    Stage, keys::player::PlayerInput, login::FrontEnd, online::OnlineState, outbox::Outbox,
+    Stage,
+    chat::{ChatState, system_line},
+    keys::player::PlayerInput,
+    login::FrontEnd,
+    online::OnlineState,
+    outbox::Outbox,
     real_clock::RealClock,
 };
 use bevy::prelude::*;
@@ -76,6 +81,33 @@ fn begin(
 }
 
 impl Runtime {
+    fn start_if_needed(
+        &mut self,
+        online: &OnlineState,
+        input_revision: u64,
+        chat: &mut ChatState,
+        start: impl FnOnce() -> Result<Option<Session>, String>,
+    ) {
+        if self.session.is_some()
+            || !online.world.in_world()
+            || self.failed == Some(online.connection_revision)
+        {
+            return;
+        }
+        match start() {
+            Ok(session) => {
+                self.session = session;
+                self.revision = input_revision;
+            }
+            Err(reason) => {
+                self.failed = Some(online.connection_revision);
+                let message = format!("Cannot start agent session: {reason}");
+                error!("{message}");
+                chat.history.push(system_line(message));
+            }
+        }
+    }
+
     fn manual(&mut self, activity: crate::keys::player::Activity, now: Instant) {
         if let Some(session) = &mut self.session
             && (activity.active || activity.revision != self.revision)
@@ -159,6 +191,7 @@ impl Runtime {
             session.admission = admission;
             session.stop_attack = None;
             session.gap = true;
+            session.pause = None;
             if session.terminal.is_none() {
                 session.next = now;
             }
@@ -225,7 +258,7 @@ fn decide(
     mut host: ResMut<Runtime>,
     front: Option<Res<FrontEnd>>,
     online: Option<ResMut<OnlineState>>,
-    outbox: Option<ResMut<Outbox>>,
+    (outbox, mut chat): (Option<ResMut<Outbox>>, ResMut<ChatState>),
     sample: sample::Sample,
     player: Res<PlayerInput>,
     clock: RealClock,
@@ -237,21 +270,9 @@ fn decide(
         return;
     };
     let now = clock.now();
-    if host.session.is_none()
-        && online.world.in_world()
-        && host.failed != Some(online.connection_revision)
-    {
-        match Session::start(options, &online, &mut outbox, now) {
-            Ok(session) => {
-                host.session = session;
-                host.revision = player.activity().revision;
-            }
-            Err(reason) => {
-                host.failed = Some(online.connection_revision);
-                error!("Cannot start agent session: {reason}");
-            }
-        }
-    }
+    host.start_if_needed(&online, player.activity().revision, &mut chat, || {
+        Session::start(options, &online, &mut outbox, now)
+    });
     let arm = host.arm && !player.busy();
     host.arm = false;
     let Some(session) = &mut host.session else {
@@ -269,6 +290,7 @@ fn decide(
         let _ = lock(&session.controller).manual_input(session.ms(now));
     }
     session.update(&mut online.world, &outbox, &sample, now);
+    session.recording.announce_stop(&mut chat);
 }
 
 fn controls(
@@ -311,6 +333,7 @@ fn controls(
     }
     hud.visible = true;
     hud.armed = controller.armed();
+    hud.pause = session.pause;
     hud.goal = if session.waiting {
         "Waiting for group"
     } else if session.attack_on_assist

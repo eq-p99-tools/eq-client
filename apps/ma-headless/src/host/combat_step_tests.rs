@@ -451,6 +451,91 @@ fn acknowledge_steps(rig: &mut Rig, frame: Instant) -> bool {
     rig.host.world.player().unwrap().position.y > before
 }
 
+fn stationary_on_handback(goal: &str) {
+    use eq_client_core::movement::keys::{Act, ActSet};
+
+    let mut rig = Rig::new(
+        16,
+        &[
+            "--policy",
+            "heuristic",
+            "--eq-dir",
+            "fixture",
+            "--goal",
+            goal,
+        ],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed(&mut rig, true);
+
+    // The admission reset itself clears autorun. Hand back only after the
+    // first movement grant, with the player's forward and strafe latched.
+    let start = rig.host.world.player().unwrap().position;
+    let agent = rig.host.controller.as_mut().unwrap();
+    assert!(agent.manual_input(0));
+    rig.host
+        .motion
+        .test_controls()
+        .choices
+        .latch(ActSet::of(&[Act::Forward, Act::StrafeRight]));
+    agent.arm(0);
+    for tick in 0..80 {
+        rig.now += Duration::from_millis(50);
+        let frame = rig.now;
+        rig.host.motion.test_clock(frame);
+        rig.host.prepare(Some(&mut cache), frame, &mut rig.output);
+        if tick % 2 == 0 {
+            assert!(rig.host.decide(frame, None, &mut rig.output).is_none());
+            assert!(rig.host.gap.is_none());
+            assert!(rig.host.controller.as_ref().unwrap().armed());
+        }
+        rig.host.advance(frame);
+        acknowledge_steps(&mut rig, frame);
+        let at = rig.host.world.player().unwrap().position;
+        assert_eq!((at.x, at.y), (start.x, start.y));
+    }
+    assert_eq!(
+        rig.host.motion.test_controls().choices.latched(),
+        ActSet::NONE
+    );
+}
+
+#[test]
+fn inherited_movement_stops_when_arming_idle() {
+    stationary_on_handback("idle");
+}
+
+#[test]
+fn inherited_movement_stops_when_arming_hold_camp_here() {
+    stationary_on_handback("hold-camp:0,0,4,10,solo");
+}
+
+#[test]
+fn inherited_movement_ends_follow_only_under_policy_control() {
+    for manual in [true, false] {
+        let mut rig = Rig::new(16, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+        let mut cache = ready_zone();
+        admitted(&mut rig);
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        rig.host.advance(rig.now);
+        acknowledge_speed(&mut rig, true);
+        if manual {
+            let _ = rig.host.controller.as_mut().unwrap().manual_input(0);
+        }
+        let following = eq_client_movement::follow::start(&rig.host.world, true).unwrap();
+        rig.host.motion.test_controls().following = Some(following);
+        rig.now += Duration::from_millis(50);
+        rig.host.motion.test_clock(rig.now);
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        rig.host.advance(rig.now);
+        assert_eq!(rig.host.motion.test_controls().following.is_some(), manual);
+    }
+}
+
 #[test]
 fn moving_ipc_replies_survive_earlier_step_acknowledgements() {
     let mut rig = Rig::new(

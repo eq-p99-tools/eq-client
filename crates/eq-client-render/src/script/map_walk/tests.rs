@@ -152,6 +152,25 @@ impl Walker {
 const SPOT: Vec2 = Vec2::new(12.0, 20.0);
 
 #[test]
+fn a_restricted_launch_refuses_a_map_walk_without_touching_the_players_movement() {
+    let mut walker = Walker::new();
+    let reason = "Scripts disabled for this launch.";
+    let world = walker.app.world_mut();
+    world
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .script_run_blocked = Some(reason);
+    world.resource_mut::<Controls>().set_autorun(true);
+    let before = walker.said().len();
+    walker.ask(Goal::Spot(SPOT));
+    walker.frame();
+    assert_eq!(&walker.said()[before..], &[reason]);
+    assert!(!walker.walking());
+    assert!(!walker.map().active());
+    assert!(walker.app.world().resource::<Controls>().autorun());
+}
+
+#[test]
 fn a_spot_on_the_map_is_walked_to_and_the_way_is_drawn_until_arrival() {
     let mut walker = Walker::new();
     walker

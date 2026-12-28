@@ -1,6 +1,7 @@
 //! A fixed policy strip on the HUD layer, below movable windows and dialogs.
 //! The host owns the active directive and all control transitions.
 
+use super::session::Pause;
 use crate::{
     Slot,
     clicks::{Clicks, Enabled},
@@ -20,6 +21,8 @@ pub(super) struct Hud {
     pub(super) goal: String,
     /// True while the policy has control.
     pub(super) armed: bool,
+    /// Missing evidence blocks decisions without handing back control.
+    pub(super) pause: Option<Pause>,
     /// The host takes this after the button slot.
     pub(super) request: Option<Request>,
 }
@@ -129,8 +132,21 @@ fn present(
 
 impl Hud {
     fn summary(&self) -> String {
-        let state = if self.armed { "Active" } else { "Paused" };
-        format!("Agent   |   {state}   |   {}", self.goal)
+        let state = match (self.armed, self.pause) {
+            (false, _) => "Paused",
+            (true, Some(_)) => "Waiting",
+            (true, None) => "Active",
+        };
+        let mut label = format!("Agent   |   {state}   |   {}", self.goal);
+        match self.pause {
+            Some(Pause::Scene) => label.push_str("\nWaiting for scene data"),
+            Some(Pause::Evidence(reason)) => {
+                use std::fmt::Write;
+                let _ = write!(label, "\nMissing observation: {reason:?}");
+            }
+            None => {}
+        }
+        label
     }
 
     // While armed a press takes over immediately. Disabling at the start
@@ -295,6 +311,28 @@ mod tests {
             self.frame.run(world);
             world.resource_mut::<Hud>().request.take()
         }
+    }
+
+    #[test]
+    fn an_armed_panel_shows_missing_evidence_until_observation_resumes() {
+        let mut panel = Panel::shown();
+        let world = &mut panel.world;
+        world.resource_mut::<Hud>().armed = true;
+        let mut summary = |pause| {
+            world.resource_mut::<Hud>().pause = pause;
+            panel.frame.run(world);
+            world
+                .query_filtered::<&Text, With<Summary>>()
+                .single(world)
+                .unwrap()
+                .0
+                .clone()
+        };
+        assert!(summary(Some(Pause::Scene)).contains("Waiting for scene data"));
+        let gap = eq_client_agent::ObservationGap::UnlistedThreats(1);
+        let blocked = summary(Some(Pause::Evidence(gap)));
+        assert!(blocked.contains("UnlistedThreats(1)") && !blocked.contains("Active"));
+        assert_eq!(summary(None), "Agent   |   Active   |   Rest");
     }
 
     #[test]

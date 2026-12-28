@@ -37,17 +37,18 @@ pub(crate) fn to_zone(zone: u16) -> Step {
     }
 }
 
-impl Script {
+impl super::ViewerRun {
     /// A run of this one walk.
-    pub(crate) fn walk_from_map(walk: Step, config: &crate::ViewerConfig, online: bool) -> Self {
-        let mut script = Self::new(vec![walk])
-            .local_session(config.local_session)
-            .offline_preview(!online)
+    pub(crate) fn walk_from_map(self, walk: Step) -> Script {
+        let mut script = self
+            .configure(Script::new(vec![walk]))
             .run_length(RunLength::Unlimited);
         script.progress.source = "# A walk started from the map".into();
         script
     }
+}
 
+impl Script {
     /// Takes this walk, which the script's own click picked on the map, before
     /// anything else it does.
     pub(crate) fn walk_next(&mut self, walk: Step) {

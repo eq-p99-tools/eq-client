@@ -742,7 +742,14 @@ fn start_request(
             return receipt;
         }
     };
-    let mut script = Script::for_viewer(program, settings, online.enabled);
+    let mut script = match Script::for_viewer(settings, online.enabled) {
+        Ok(viewer) => viewer.program(program),
+        Err(reason) => {
+            let mut receipt = Receipt::rejected(request_id, "script_disabled");
+            receipt.message = Some(reason.into());
+            return receipt;
+        }
+    };
     // A program containing only function definitions has source statements
     // but no top-level work. It would finish before storage could run.
     if storage.is_some() && script.exhausted() {

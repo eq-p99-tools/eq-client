@@ -384,9 +384,11 @@ fn a_script_s_click_is_recorded_and_replays_as_the_mouse() {
         eq_client_script::Program::parse("wait(100)\nclick(\"answer\", \"yes\")\n", Path::new("."))
             .expect("the script reads");
     let config = crate::ViewerConfig::default();
-    stage
-        .app
-        .insert_resource(crate::script::Script::for_viewer(steps, &config, true));
+    stage.app.insert_resource(
+        crate::script::Script::for_viewer(&config, true)
+            .unwrap()
+            .program(steps),
+    );
     let run = stage
         .play(&recording, translocates())
         .expect("the news is all supplied");

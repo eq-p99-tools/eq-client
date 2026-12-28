@@ -369,12 +369,10 @@ mod tests {
         click(&mut app, button);
         let program =
             crate::script::Program::parse("wait(1000)\n", std::path::Path::new(".")).unwrap();
-        let script = Script::for_viewer(
-            program,
-            &app.world().resource::<crate::ViewerSettings>().0,
-            false,
-        )
-        .run_length(RunLength::Minutes(45));
+        let script = Script::for_viewer(&app.world().resource::<crate::ViewerSettings>().0, false)
+            .unwrap()
+            .program(program)
+            .run_length(RunLength::Minutes(45));
         app.insert_resource(script);
         let row = choice(&mut app, menu, RunLength::Unlimited);
         click(&mut app, row);
