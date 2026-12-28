@@ -42,9 +42,14 @@ ma-headless --eq-dir <installation> --sessions 2 --policy heuristic --goal idle 
 A named assist or follow goal waits for one matching live member of the
 existing in-zone group. A changed spawn requires a new roster binding.
 Camp and movement coordinates expire when the zone changes. Check `--help`
-for roles, camp filters and rest thresholds. Camp filters require a hold-camp
-goal in every affected slot. Missing geometry or incomplete observations
-pause decisions for that slot.
+for roles, camp filters and rest thresholds. Camp filters apply only to
+slots with a hold-camp goal after overrides. At least one slot must hold
+camp to use filters. Missing geometry or incomplete observations pause
+decisions for that slot.
+
+When an assist finds no eligible opponent, the heuristic asks again three
+seconds after the answer or timeout while the member remains alive in the
+group. Seeing the member hit a new opponent can prompt an earlier request.
 
 ## Form one group before starting the clock
 

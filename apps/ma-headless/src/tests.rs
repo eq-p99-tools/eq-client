@@ -136,6 +136,60 @@ fn multiple_sessions_use_distinct_slots_and_goals_without_unsuffixed_fallback() 
     }
 }
 
+#[test]
+fn camp_filters_apply_to_the_final_camp_slots_only() {
+    use eq_client_agent::GoalDirective;
+    let launch = |goals: &[&str]| {
+        let mut flags = vec![
+            "--sessions",
+            "2",
+            "--policy",
+            "heuristic",
+            "--eq-dir",
+            "fixture",
+            "--camp-allow-neutral",
+            "--camp-max-con",
+            "blue",
+            "--camp-allow-name",
+            "one",
+            "--camp-exclude-name",
+            "two",
+        ];
+        flags.extend_from_slice(goals);
+        args(&flags).clients(field)
+    };
+    for goals in [
+        &[
+            "--goal",
+            "hold-camp:0,0,0,20,main-tank",
+            "--session-goal",
+            "2=assist:Tester,melee-dps",
+        ][..],
+        &["--session-goal", "1=hold-camp:0,0,0,20,main-tank"],
+    ] {
+        let clients = launch(goals).unwrap();
+        let source = clients[0].options.goal_source(7, &[]).unwrap();
+        let GoalDirective::HoldCamp { filter, .. } = source.active() else {
+            panic!("missing camp");
+        };
+        assert!(filter.allow_neutral);
+        assert!(filter.max_con_color.is_some());
+        assert_eq!(filter.allowed_names, ["one"]);
+        assert_eq!(filter.excluded_names, ["two"]);
+    }
+    assert!(
+        launch(&[
+            "--goal",
+            "hold-camp:0,0,0,20,solo",
+            "--session-goal",
+            "1=idle",
+            "--session-goal",
+            "2=idle"
+        ])
+        .is_err()
+    );
+}
+
 pub(crate) fn entered(id: u64) -> ClientEvent {
     ClientEvent::World(WorldEvent::Entered {
         capabilities: vec![

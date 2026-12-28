@@ -43,7 +43,8 @@ pub struct HeuristicMeleePolicy {
     scope: Option<Scope>,
     latest: Option<u64>,
     selection: Selection,
-    assisted: Option<Key>,
+    // Member and observation time of the last settled assist.
+    assisted: Option<(Key, u64)>,
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
     consider: AutoConsider,
@@ -451,6 +452,13 @@ impl HeuristicMeleePolicy {
                 Stage::Rejected(_) | Stage::Failed(_) => !matches!(action, Target::Clear),
                 Stage::Sent { .. } | Stage::Confirmed(_) => continue,
             };
+            if let Target::Assist {
+                member_spawn_id,
+                member_revision,
+            } = action
+            {
+                self.assisted = Some(((member_spawn_id, member_revision), obs.tick_ms));
+            }
             // A timeout can leave the old target in place. Reconcile once;
             // failed reconciliation requires a fresh control scope.
             self.selection = if resolved {
@@ -546,15 +554,15 @@ impl HeuristicMeleePolicy {
                 .last_opponent
                 .is_some_and(|old| !actors(obs).any(|a| key(a) == old && living(a)))
             {
-                self.assisted = None;
                 self.last_opponent = None;
             }
             let opponent = member_opponent(obs, who);
-            if self.assisted != Some(who)
-                || opponent.is_some_and(|key| self.last_opponent != Some(key))
+            // The member's attacks may be outside our observation range.
+            if self.assisted.is_none_or(|(member, settled)| {
+                member != who || obs.tick_ms.saturating_sub(settled) >= 3_000
+            }) || opponent.is_some_and(|key| self.last_opponent != Some(key))
             {
                 self.last_opponent = opponent;
-                self.assisted = Some(who);
                 idle.combat.target = Some(Target::Assist {
                     member_spawn_id,
                     member_revision,
@@ -607,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn assist_needs_settlement_and_failure_does_not_trigger_an_automatic_retry() {
+    fn assist_needs_settlement_and_failure_does_not_trigger_an_immediate_retry() {
         let mut step = assist();
         let mut policy = HeuristicMeleePolicy::default();
         let tick = step.tick_id;
@@ -650,6 +658,9 @@ mod tests {
         ));
         advance(&mut step);
         step.obs.target = None;
+        assert_eq!(policy.decide(&step), AgentIntent::default());
+        advance(&mut step);
+        step.obs.tick_ms += 3_000;
         let retry = policy.decide(&step);
         assert!(matches!(retry.combat.target, Some(Target::Assist { .. })));
         let next = step.tick_id;
@@ -669,7 +680,76 @@ mod tests {
     }
 
     #[test]
-    fn empty_assist_requires_new_member_combat_before_another_request() {
+    fn assist_retries_three_seconds_after_settlement_without_a_visible_hit() {
+        for (reply, stage) in [
+            (None, Stage::TimedOut),
+            (None, Stage::Confirmed(ConfirmationKind::TargetChanged)),
+            (Some(8), Stage::Confirmed(ConfirmationKind::TargetChanged)),
+        ] {
+            let mut step = assist();
+            step.obs.self_state.auto_attack_on = false;
+            let mut policy = HeuristicMeleePolicy::default();
+            let first = policy.decide(&step).combat.target;
+            assert!(matches!(first, Some(Target::Assist { .. })));
+            let tick = step.tick_id;
+            advance(&mut step);
+            step.obs.tick_ms += 4_000;
+            assert_eq!(policy.decide(&step), AgentIntent::default());
+            if let Some(id) = reply {
+                step.obs.target = step.obs.nearby.iter().find(|a| a.spawn_id == id).cloned();
+                assert!(step.obs.target.is_some());
+            }
+            evidence(&mut step, tick, stage);
+            let settled = step.obs.tick_ms;
+            if reply.is_none() {
+                assert_eq!(policy.decide(&step).combat.target, Some(Target::Clear));
+                let clear = step.tick_id;
+                evidence(
+                    &mut step,
+                    clear,
+                    Stage::Confirmed(ConfirmationKind::TargetChanged),
+                );
+            }
+            assert_eq!(policy.decide(&step), AgentIntent::default());
+            advance(&mut step);
+            step.obs.tick_ms = settled + 2_999;
+            assert_eq!(policy.decide(&step), AgentIntent::default());
+            advance(&mut step);
+            step.obs.tick_ms = settled + 3_000;
+            assert_eq!(policy.decide(&step).combat.target, first);
+        }
+    }
+
+    #[test]
+    fn assist_stops_when_the_member_dies_or_leaves() {
+        for leaves in [false, true] {
+            let mut step = assist();
+            step.obs.self_state.auto_attack_on = false;
+            let mut policy = HeuristicMeleePolicy::default();
+            assert!(matches!(
+                policy.decide(&step).combat.target,
+                Some(Target::Assist { .. })
+            ));
+            let tick = step.tick_id;
+            evidence(
+                &mut step,
+                tick,
+                Stage::Failed(crate::FeedbackKind::TargetDead),
+            );
+            assert_eq!(policy.decide(&step), AgentIntent::default());
+            if leaves {
+                step.obs.group.clear();
+            } else {
+                step.obs.group[0].hp_pct = Some(0);
+            }
+            advance(&mut step);
+            step.obs.tick_ms += 3_000;
+            assert_eq!(policy.decide(&step), AgentIntent::default());
+        }
+    }
+
+    #[test]
+    fn a_new_member_hit_can_prompt_assist_before_the_retry_interval() {
         let mut step = assist();
         let mut policy = HeuristicMeleePolicy::default();
         let first = policy.decide(&step).combat.target;

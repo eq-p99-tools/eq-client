@@ -68,6 +68,11 @@ Handback**. This lets the policy check the assisted target before attacking.
 Goals chosen by clicking a target expire when the character reenters the
 world. Camp and movement coordinates expire on a change of zone.
 
+With an assist goal and no eligible opponent, the heuristic checks again
+three seconds after the last answer or timeout. A visible hit by the
+member on a new opponent can prompt an earlier check. The helper stays
+put until it has an eligible opponent.
+
 For a camp or movement point the driver checks horizontal distance
 and height above or below the destination floor separately. Both must
 be within the requested radius. The heuristic sees standing positions
