@@ -390,6 +390,32 @@ fn a_walk_calls_a_lift_that_stands_at_the_other_end_and_rides_it() {
 }
 
 #[test]
+fn a_returning_lift_is_still_leaving_until_it_reaches_rest() {
+    use crate::script::leaving_lifts;
+    use eq_client_core::movement::LiftEnd;
+
+    for raised in [true, false] {
+        let mut trip = Trip::new(raised, TOP, GROUND);
+        trip.tick += 400;
+        trip.turn(LIFT);
+        let rest = LiftEnd {
+            id: LIFT,
+            open: raised,
+        };
+        let leaving = |trip: &Trip| leaving_lifts(trip.online(), trip.now()).contains(&rest);
+        assert!(leaving(&trip));
+        trip.tick += 24;
+        // The action points home now, but the deck hasn't moved yet.
+        trip.turn(LIFT);
+        assert!(leaving(&trip), "at the turn, raised={raised}");
+        trip.tick += 1;
+        assert!(leaving(&trip), "first frame back, raised={raised}");
+        trip.tick += 400;
+        assert!(!leaving(&trip));
+    }
+}
+
+#[test]
 fn a_walk_waits_for_the_lift_it_rode_to_leave_its_goal() {
     let mut trip = Trip::new(true, TOP, WHEEL);
     trip.finish();

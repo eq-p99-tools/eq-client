@@ -186,8 +186,10 @@ steps down from it where that is safe. A lift at its other end is called with
 whatever is in use reach, the lift itself or one of its levers, and one already
 on its way is left alone, because a use would turn it round. One that can't be called and
 won't come back by itself is left out, and the walk plans again without it. One
-away from its rest that goes back by itself is planned round as if it had gone,
-and a walk it stands in the way of waits for it to leave. A ride counts as a
+away from its rest that goes back by itself is planned round as if it had gone.
+The walker waits until the moving deck clears the next stride. On a drop off
+a ramp, the walker keeps heading for the landing if taking the next leg early
+would turn them back toward the ramp. A ride counts as a
 longer detour than a pad. A place on a lift's own floor, as it lies at either
 end, is walked to as well: the walk gets on there once the lift has come. Neither
 the grid search nor a chase takes one.

@@ -1,0 +1,2 @@
+fixes:
+  - A scripted walk down from a lift now follows the ramp to its landing and waits for the deck to clear the way before crossing.
