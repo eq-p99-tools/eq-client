@@ -87,8 +87,14 @@ Both hosts plan detours in the background using the zone and its current
 doors. The character waits for a route and checks each leg before moving.
 Actual steps still use the character's body. A frame longer than 250 ms
 releases steering. A fresh decision for the same destination can resume
-the pending search. Failed routes report a reason at most once every
-30 seconds per character.
+the pending search. A nearby target behind a wall still needs a clear
+line of sight, and a point on another floor still needs a way up or down.
+The search allows small differences in floor height on slopes.
+
+After a failed detour, the driver waits half a second before searching
+again. Consecutive failures double the wait up to 16 seconds. A direct
+path, a new goal or a target moving more than 1.5 units clears the wait.
+Failed routes report a reason at most once every 30 seconds per character.
 
 For camp goals, use
 `--camp-max-con`, `--camp-allow-neutral`, `--camp-allow-name` or
