@@ -7,6 +7,7 @@ golden `.msgpack` fixture in `crates/eq-client-agent/fixtures/v1/` as soon as
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import logging
@@ -20,12 +21,15 @@ from eq_agent_trainer.contract import (
     ALL_ABILITIES_TUPLE,
     AbilityState,
     ActionBatch,
+    AgentEvent,
     AgentIntent,
     AgentObservation,
+    CampFilter,
     CombatIntent,
     ConColorValue,
     GoalDirective,
     LocomotionIntent,
+    PendingInviteObs,
     ProtocolVersionError,
     SchemaVersionError,
     SocialAction,
@@ -40,9 +44,12 @@ from eq_agent_trainer.contract import (
 )
 from eq_agent_trainer.dataset import (
     group_episodes,
+    iter_eqtraj,
     read_eqtraj,
     read_eqtraj_checked,
     split_episodes_by_id,
+    validate_frame_privacy,
+    validate_training_header,
     write_eqtraj,
 )
 from tests.synthetic_fixtures import (
@@ -302,6 +309,9 @@ def test_golden_v1_fixtures() -> None:
         assert not result.truncated
         assert result.header.schema_version == OBS_SCHEMA_VERSION
         assert len(result.frames) > 0
+        validate_training_header(result.header, source=path.name)
+        for frame in result.frames:
+            validate_frame_privacy(frame, source=path.name)
 
         buf = io.BytesIO()
         write_eqtraj(buf, result.header, result.frames)
@@ -428,6 +438,165 @@ def test_group_episodes_rejects_duplicate_tick_id() -> None:
     duplicate = [*frames, frames[1]]
     with pytest.raises(ValueError, match="Duplicate tick_id"):
         group_episodes(duplicate)
+    with pytest.raises(ValueError, match="Duplicate tick_id"):
+        group_episodes(duplicate, require_contiguous_ticks=True)
+
+
+def test_group_episodes_continuity_strict_vs_diagnostic() -> None:
+    """Diagnostic grouping permits `tick_id` gaps; strict training grouping rejects them."""
+    _, base_frames = make_trajectory_frames()
+    gapped = [
+        dataclasses.replace(base_frames[0], tick_id=0),
+        dataclasses.replace(base_frames[1], tick_id=1),
+        dataclasses.replace(base_frames[2], tick_id=3),
+    ]
+    diagnostic = group_episodes(gapped)
+    key = next(iter(diagnostic))
+    assert [f.tick_id for f in diagnostic[key]] == [0, 1, 3]
+
+    with pytest.raises(ValueError, match="Non-contiguous tick_id"):
+        group_episodes(gapped, require_contiguous_ticks=True)
+
+
+def test_training_privacy_checks_reject_sensitive_fields_without_echoing_text(
+    tmp_path: Path,
+) -> None:
+    """Diagnostic reads stay permissive; training validators reject debug headers and raw text."""
+    header, base_frames = make_trajectory_frames()
+    clean_goal = dataclasses.replace(
+        base_frames[0].obs.goal, camp_filter=CampFilter(allow_neutral=False)
+    )
+    clean_obs = dataclasses.replace(
+        base_frames[0].obs,
+        goal=clean_goal,
+        pending_invite=PendingInviteObs(invitation_id=1, inviter=""),
+    )
+    clean_frame = dataclasses.replace(base_frames[0], obs=clean_obs)
+    validate_training_header(header)
+    validate_frame_privacy(clean_frame)
+
+    debug_header = dataclasses.replace(header, debug_text_included=True)
+    debug_path = tmp_path / "debug_capture.eqtraj"
+    write_eqtraj(debug_path, debug_header, [clean_frame])
+    # Diagnostic readers keep working on debug_text_included=True files.
+    assert read_eqtraj_checked(debug_path).header.debug_text_included is True
+    assert read_eqtraj(debug_path)[0].debug_text_included is True
+    stream_hdr, stream_iter = iter_eqtraj(debug_path)
+    assert stream_hdr.debug_text_included is True
+    assert len(list(stream_iter)) == 1
+    with pytest.raises(ValueError, match="debug_text_included"):
+        validate_training_header(debug_header, source=debug_path.name)
+
+    secret = "SENTINEL_PRIVATE_TEXT_991"
+    assert clean_obs.target is not None
+    bad_cases: list[tuple[str, TrajectoryFrame]] = [
+        (
+            "obs.target.name",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs, target=dataclasses.replace(clean_obs.target, name=secret)
+                ),
+            ),
+        ),
+        (
+            "obs.nearby",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs,
+                    nearby=(dataclasses.replace(clean_obs.nearby[0], name=secret),),
+                ),
+            ),
+        ),
+        (
+            "obs.group",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs,
+                    group=(dataclasses.replace(make_group_obs().group[0], name=secret),),
+                ),
+            ),
+        ),
+        (
+            "obs.pending_invite.inviter",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs, pending_invite=PendingInviteObs(invitation_id=9, inviter=secret)
+                ),
+            ),
+        ),
+        (
+            "allowed_names",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs,
+                    goal=dataclasses.replace(
+                        clean_goal, camp_filter=CampFilter(allowed_names=(secret,))
+                    ),
+                ),
+            ),
+        ),
+        (
+            "excluded_names",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs,
+                    goal=dataclasses.replace(
+                        clean_goal, camp_filter=CampFilter(excluded_names=(secret,))
+                    ),
+                ),
+            ),
+        ),
+        (
+            "AgentEvent::Chat",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs,
+                    events=(AgentEvent(kind="Chat", channel="Say", sender="", text=""),),
+                ),
+            ),
+        ),
+        (
+            "AgentEvent::Chat",
+            dataclasses.replace(
+                clean_frame,
+                obs=dataclasses.replace(
+                    clean_obs,
+                    events=(AgentEvent(kind="Chat", channel="Tell", sender=secret, text=secret),),
+                ),
+            ),
+        ),
+        (
+            "SocialAction::Chat",
+            dataclasses.replace(
+                clean_frame,
+                intent=dataclasses.replace(
+                    clean_frame.intent,
+                    social=(SocialAction(kind="Chat", channel="Group", target=None, text=""),),
+                ),
+            ),
+        ),
+        (
+            "SocialAction::Chat",
+            dataclasses.replace(
+                clean_frame,
+                intent=dataclasses.replace(
+                    clean_frame.intent,
+                    social=(SocialAction(kind="Chat", channel="Tell", target=secret, text=secret),),
+                ),
+            ),
+        ),
+    ]
+    for expected_field, bad_frame in bad_cases:
+        with pytest.raises(ValueError, match=expected_field) as exc_info:
+            validate_frame_privacy(bad_frame)
+        assert secret not in str(exc_info.value)
 
 
 def test_read_length_prefixed_handles_short_reads_byte_by_byte() -> None:

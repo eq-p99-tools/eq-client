@@ -7,7 +7,7 @@ import logging
 import random
 import struct
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -311,11 +311,79 @@ def read_eqtraj(
     return result.header, result.frames
 
 
-def group_episodes(frames: Iterable[TrajectoryFrame]) -> dict[EpisodeKey, list[TrajectoryFrame]]:
+def validate_training_header(header: TrajectoryFileHeader, *, source: str = "") -> None:
+    """Reject trajectory headers that opt into debug text (`debug_text_included=True`)."""
+    if header.debug_text_included:
+        label = f" in {source}" if source else ""
+        raise ValueError(
+            f"Refusing debug_text_included=True trajectory for training{label}; "
+            "training requires privacy-filtered recordings"
+        )
+
+
+def validate_frame_privacy(frame: TrajectoryFrame, *, source: str = "") -> None:
+    """Reject a frame carrying unstripped names, chat, or camp-filter text.
+
+    Raises `ValueError` naming only the offending field (never echoing raw text).
+    Camp filter lists accept arbitrary CLI text and are treated as sensitive until
+    redacted by the writer.
+    """
+    label = f" in {source}" if source else ""
+    loc = (
+        f"(agent_id={frame.agent_id}, session_id={frame.session_id}, "
+        f"episode_id={frame.episode_id}, tick_id={frame.tick_id}){label}"
+    )
+    obs = frame.obs
+    if obs.target is not None and obs.target.name:
+        raise ValueError(f"Unstripped obs.target.name at {loc}")
+    if any(actor.name for actor in obs.nearby):
+        raise ValueError(f"Unstripped obs.nearby[*].name at {loc}")
+    if any(member.name for member in obs.group):
+        raise ValueError(f"Unstripped obs.group[*].name at {loc}")
+    if obs.pending_invite is not None and obs.pending_invite.inviter:
+        raise ValueError(f"Unstripped obs.pending_invite.inviter at {loc}")
+    if obs.goal.camp_filter.allowed_names:
+        raise ValueError(f"Non-empty obs.goal.camp_filter.allowed_names at {loc}")
+    if obs.goal.camp_filter.excluded_names:
+        raise ValueError(f"Non-empty obs.goal.camp_filter.excluded_names at {loc}")
+    if any(ev.kind == "Chat" for ev in obs.events):
+        raise ValueError(f"Unstripped AgentEvent::Chat in obs.events at {loc}")
+    if any(act.kind == "Chat" for act in frame.intent.social):
+        raise ValueError(f"Unstripped SocialAction::Chat in intent.social at {loc}")
+
+
+def validate_episode_continuity(
+    key: EpisodeKey,
+    ep_frames: Sequence[TrajectoryFrame],
+    *,
+    allow_gaps: bool = False,
+) -> None:
+    """Reject duplicate `tick_id` values and, unless `allow_gaps=True`, non-contiguous steps."""
+    for prev, curr in zip(ep_frames, ep_frames[1:], strict=False):
+        if curr.tick_id == prev.tick_id:
+            raise ValueError(
+                f"Duplicate tick_id={curr.tick_id} in episode {key} "
+                "(check for merged files with a colliding session_id)"
+            )
+        if not allow_gaps and curr.tick_id != prev.tick_id + 1:
+            raise ValueError(
+                f"Non-contiguous tick_id in episode {key}: "
+                f"{prev.tick_id} -> {curr.tick_id} (expected {prev.tick_id + 1}; "
+                "missing frames or resumed episode without bumping episode_id)"
+            )
+
+
+def group_episodes(
+    frames: Iterable[TrajectoryFrame],
+    *,
+    require_contiguous_ticks: bool = False,
+) -> dict[EpisodeKey, list[TrajectoryFrame]]:
     """Group trajectory frames by `(agent_id, session_id, episode_id)` in tick order.
 
     Raises `ValueError` if duplicate `tick_id` values appear inside the same episode key
-    (e.g., if two recordings with a colliding `session_id` were merged).
+    (e.g., if two recordings with a colliding `session_id` were merged). Pass
+    `require_contiguous_ticks=True` (used by training loaders) to also reject `tick_id`
+    gaps within an episode while keeping diagnostic grouping permissive.
     """
     grouped: dict[EpisodeKey, list[TrajectoryFrame]] = defaultdict(list)
     for frame in frames:
@@ -323,12 +391,7 @@ def group_episodes(frames: Iterable[TrajectoryFrame]) -> dict[EpisodeKey, list[T
         grouped[key].append(frame)
     for key, ep_frames in grouped.items():
         ep_frames.sort(key=lambda f: f.tick_id)
-        for prev, curr in zip(ep_frames, ep_frames[1:], strict=False):
-            if prev.tick_id == curr.tick_id:
-                raise ValueError(
-                    f"Duplicate tick_id={curr.tick_id} in episode {key} "
-                    "(check for merged files with a colliding session_id)"
-                )
+        validate_episode_continuity(key, ep_frames, allow_gaps=not require_contiguous_ticks)
     return dict(grouped)
 
 
