@@ -52,6 +52,11 @@ fn motion(event: MotionAnswer) -> WorldEvent {
 }
 
 fn admitted(rig: &mut Rig) {
+    admit_fight(rig, 0, |_, _| {});
+}
+
+fn admit_fight(rig: &mut Rig, kind: u8, setup: impl Fn(&mut PlayerState, &mut SpawnState)) {
+    let mut enemy = attacker();
     rig.host.connected();
     for mut update in entry() {
         if let WorldUpdate::Game(WorldEvent::Entered {
@@ -86,6 +91,10 @@ fn admitted(rig: &mut Rig) {
             player.position.z = body.feet_offset;
             player.walk_speed = 0.7;
             player.run_speed = 1.25;
+            setup(player, &mut enemy);
+            if player.skills.is_some() {
+                capabilities.push(Capability::Abilities);
+            }
         }
         rig.host.apply(&update, rig.now, &mut rig.output);
     }
@@ -112,11 +121,11 @@ fn admitted(rig: &mut Rig) {
             },
         }),
         motion(MotionAnswer::SpeedInputsRequired { revision: 1 }),
-        WorldEvent::Spawns(vec![attacker()]),
+        WorldEvent::Spawns(vec![enemy]),
         WorldEvent::Damage(Damage {
             source_id: 42,
             target_id: 9,
-            kind: 0,
+            kind,
             spell_id: None,
             outcome: DamageOutcome::Hit(1),
             push: None,
@@ -576,4 +585,58 @@ fn poll_time_step_preserves_prepared_request_velocity() {
         (observed - prepared).abs() < f32::EPSILON,
         "prepared {prepared}, request reported {observed}"
     );
+}
+
+#[test]
+fn a_punch_on_the_warriors_spot_allows_attack_and_kick_without_a_step() {
+    use eq_client_core::abilities::{Ability, SkillCommand};
+
+    let mut rig = Rig::new(
+        16,
+        &[
+            "--policy",
+            "heuristic",
+            "--eq-dir",
+            "fixture",
+            "--goal",
+            "hold-camp:0,0,4,20,solo",
+        ],
+    );
+    let mut cache = ready_zone();
+    admit_fight(&mut rig, 4, |player, enemy| {
+        let mut skills = vec![0; 80];
+        skills[usize::try_from(Ability::Kick.skill()).unwrap()] = 50;
+        player.skills = Some(skills);
+        // Looking south catches a spurious north bearing at zero displacement.
+        player.position.heading = 256.;
+        enemy.position = player.position;
+        enemy.position.heading = 0.;
+    });
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    acknowledge_speed(&mut rig, true);
+    rig.now += Duration::from_millis(50);
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    let _ = rig.host.decide(rig.now, None, &mut rig.output);
+    assert_eq!(rig.host.gap, None);
+    assert!(rig.host.world.attack().on());
+
+    // The first heuristic decision goes straight to the real SDK queue.
+    let commands: Vec<_> = rig.sent.try_iter().collect();
+    let stamp = Stamp {
+        session_id: 7,
+        created: rig.now,
+    };
+    assert!(commands.contains(&ClientCommand::Combat(
+        stamp.on(CombatCommand::AutoAttack { enabled: true })
+    )));
+    assert!(commands.iter().any(|command| matches!(command,
+        ClientCommand::Skill(request) if request.stamp == stamp && matches!(request.command,
+            SkillCommand::Use {
+                ability: Ability::Kick,
+                target: Some(TargetState { spawn_id: Some(42), revision: 1, available: true }),
+                ..
+            })
+    )));
+    assert!(!commands.iter().any(|c| matches!(c, ClientCommand::Step(_))));
 }

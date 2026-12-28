@@ -345,7 +345,6 @@ impl View<'_> {
         let distance = dx.hypot(dy).hypot(p.z - self.from.z);
         if !valid_position(p)
             || !distance.is_finite()
-            || (dx == 0.0 && dy == 0.0)
             || !s.velocity.into_iter().all(f32::is_finite)
             || !s.size.is_finite()
             || s.size < 0.0
