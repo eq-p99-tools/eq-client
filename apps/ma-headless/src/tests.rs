@@ -2,6 +2,10 @@
 #[path = "host/combat_step_tests.rs"]
 mod combat_step;
 
+#[path = "tests/attack.rs"]
+mod attack;
+#[path = "tests/events_tests.rs"]
+mod events_tests;
 use super::*;
 use crate::config::Args;
 use clap::Parser;

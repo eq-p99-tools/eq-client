@@ -1,0 +1,2 @@
+other:
+  - "Use `--policy` for local agent sessions after removal of `ma-agent`, `ma-evaluate` and their `act` and `enter_world` requests. Existing `--script-control` scripts and runbooks still work."

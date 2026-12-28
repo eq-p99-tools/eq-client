@@ -36,10 +36,6 @@ const SPELL_DATA_UNAVAILABLE_NOTICE: &str =
 #[derive(Resource)]
 pub(super) struct Updates(pub Mutex<Option<Receiver<WorldUpdate>>>);
 
-/// Installed only for a private session with agent control enabled.
-#[derive(Resource, Default)]
-pub(crate) struct AgentEvents(pub(crate) eq_client_script::control::events::Journal);
-
 pub(super) use eq_client_state::online::world;
 /// What the server has told the client, with the zone scene it loads
 /// ([`eq_client_state::online::OnlineState`]).
@@ -647,7 +643,6 @@ type ReceiveContext<'w, 's> = (
     Local<'s, u64>,
     Local<'s, ZoneHint>,
     Option<ResMut<'w, super::ui_replay::Tape>>,
-    Option<ResMut<'w, AgentEvents>>,
     Option<ResMut<'w, super::agent::Runtime>>,
     Option<Res<'w, super::Collision>>,
 );
@@ -668,7 +663,6 @@ pub(super) fn receive(
         mut damage_trace_ordinal,
         mut hint,
         mut tape,
-        mut events,
         mut agent,
         collision,
     ): ReceiveContext<'_, '_>,
@@ -809,19 +803,6 @@ pub(super) fn receive(
                     collision.as_deref().and_then(|view| view.0.as_ref()),
                     now,
                 );
-            }
-            if let Some(events) = events.as_deref_mut()
-                && !changes.ignored()
-            {
-                if matches!(
-                    changes.reset,
-                    Some(Reset::Entered | Reset::Lost { .. } | Reset::Camped)
-                ) {
-                    events.0 = eq_client_script::control::events::Journal::default();
-                }
-                events
-                    .0
-                    .record(&state.world, state.connection_revision, &update);
             }
             if let (Some(inbox), Some(reply)) =
                 (panels.find_pc.as_deref_mut(), changes.find_geometry.take())

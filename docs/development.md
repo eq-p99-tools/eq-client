@@ -77,7 +77,6 @@ only the application receives the stamp, with no new library dependency.
 | `eq-client-render` | All of the above, and Bevy |
 | `apps/eq-client` | All of the above, and `eq-network` |
 | `apps/eq-visual-check` | None of ours: it launches the built client |
-| [`apps/ma-agent`](../apps/ma-agent/README.md) | `eq-client-script` for the local file protocol and request validation |
 | [`apps/ma-headless`](../apps/ma-headless/README.md) | `eq-client-agent`, `eq-client-assets`, `eq-client-core`, `eq-client-movement`, `eq-network` and `eq-network-game` |
 
 A crate never depends on one below it in this table, and the six crates without an engine (`eq-client-axes`, `eq-client-crash`, `eq-client-core`, `eq-client-agent`, `eq-client-assets`, `eq-client-movement`) stay that way. `eq-client-state` names no window, skin or scene part, and `eq-client-world` no window, skin or HUD; the renderer re-exports their modules under their old names (`crate::generations`, `crate::zone_navmesh`), so code moved there keeps its paths. `eq-client-script` must
@@ -192,15 +191,6 @@ pwsh -NoProfile -File contrib/check.ps1
 
 The automatic [Lint workflow](../.github/workflows/lint.yml) checks formatting
 and builds the API documentation on Windows for PRs and pushes to main.
-The Docs job also checks the [gameplay inventory](../apps/ma-agent/COVERAGE.md)
-against command families, input registries and agent discovery. To run just
-these checks locally, use the following commands.
-
-```powershell
-cargo +1.99.0 test --locked -p eq-client-script --test control_inventory
-cargo +1.99.0 test --locked -p ma-agent --bin ma-agent mcp::tests::coverage
-```
-
 For hosted Clippy and workspace tests, the manual [CI workflow](../.github/workflows/ci.yml)
 runs on one selected platform. Its defaults are Windows and Rust 1.99.0.
 Select Linux explicitly for a Linux run.

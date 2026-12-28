@@ -2,8 +2,6 @@
 use crate::controls_base::Interaction;
 #[path = "../tests/control_checklist.rs"]
 mod checklist;
-#[path = "events_tests.rs"]
-mod events_tests;
 #[path = "../tests/control_scope.rs"]
 mod scope;
 

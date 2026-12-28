@@ -169,7 +169,6 @@ pub struct Script {
     session: RunSession,
     cursor_start: Option<u64>,
     cursor_storage: Option<cursor_storage::Storage>,
-    direct: Option<control::agent::Guard>,
     crossing: Option<safeguards::Crossing>,
     /// The walk through zones a `travel_to` step makes, one crossing at a time.
     journey: Option<journey::Journey>,
@@ -389,7 +388,6 @@ impl Script {
             session: RunSession::BeforeAdmission,
             cursor_start: None,
             cursor_storage: None,
-            direct: None,
             crossing: None,
             journey: None,
             guards: safeguards::Guards::default(),
@@ -1036,21 +1034,16 @@ impl Script {
         online: &crate::online::OnlineState,
         inventory: Option<&crate::inventory::InventoryState>,
     ) -> Option<String> {
-        if let Some(admission) = self.cursor_start.take() {
-            if online.world().session_id() != Some(admission) {
-                return Some("Admission changed during cursor setup".to_owned());
-            }
-            if let Some(storage) = &self.cursor_storage {
-                return storage
-                    .initial(online)
-                    .err()
-                    .map(|code| format!("Cursor setup changed: {code}"));
-            }
-        } else if !self.direct.as_ref().is_some_and(|guard| guard.empty_cursor) {
-            return None;
+        let admission = self.cursor_start.take()?;
+        if online.world().session_id() != Some(admission) {
+            return Some("Admission changed during cursor setup".to_owned());
         }
-        // A direct target click needs empty hands through release. Ordinary
-        // scripts can deliberately pick up items after their initial check.
+        if let Some(storage) = &self.cursor_storage {
+            return storage
+                .initial(online)
+                .err()
+                .map(|code| format!("Cursor setup changed: {code}"));
+        }
         control::cursor_setup(online, inventory)
             .blocked
             .map(|code| format!("Cursor setup changed: {code}"))
@@ -1059,13 +1052,7 @@ impl Script {
     fn checked_scope(
         &self,
         online: &crate::online::OnlineState,
-        real: &crate::real_clock::RealClock,
     ) -> Result<Option<safeguards::Stage>, String> {
-        if let Some(guard) = &self.direct
-            && let Some(reason) = guard.refusal(online, real.now())
-        {
-            return Err(reason.to_owned());
-        }
         if let Some(crossing) = &self.crossing {
             return crossing.stage(online).map(Some);
         }
@@ -1716,7 +1703,7 @@ pub(super) fn guard_scope(
     delivery: delivery::Check,
 ) {
     let Some(mut script) = script else { return };
-    let scope = script.checked_scope(&online, &real);
+    let scope = script.checked_scope(&online);
     let changing = matches!(
         scope,
         Ok(Some(
@@ -2079,7 +2066,7 @@ fn run<'w, 's>(
     // Check the same world used by this dispatch, before restoring any held
     // input, releasing a click to its handler, or advancing a wait/loop. A
     // condition in script source cannot bind the action in a later frame.
-    let crossing_stage = match script.checked_scope(&online, &real) {
+    let crossing_stage = match script.checked_scope(&online) {
         Ok(stage) => stage,
         Err(reason) => {
             script.cancel_press(&mut buttons, &mut commands);
@@ -2093,12 +2080,6 @@ fn run<'w, 's>(
         .crossing
         .as_ref()
         .is_some_and(|crossing| crossing.transferring(&online));
-    if script.direct.is_some() && keys.background.as_ref().is_some_and(|state| state.busy()) {
-        script.cancel_press(&mut buttons, &mut commands);
-        script.stop(&mut keys, &mut mouse, execution::PLAYER_TAKEOVER);
-        script.retire(&mut commands);
-        return;
-    }
     if let Some(reason) = script.guards.refusal(&online, real.now(), transferring) {
         script.cancel_press(&mut buttons, &mut commands);
         script.stop(&mut keys, &mut mouse, reason);
