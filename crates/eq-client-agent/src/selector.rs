@@ -215,9 +215,9 @@ fn selected_member(world: &ClientWorld) -> Result<(u16, u64), &'static str> {
     let members = observed_roster(world);
     let mut matching = members.iter().filter(|m| m.spawn_id == Some(id));
     if spawn.state.kind != SpawnKind::Player
-        || !matching
+        || matching
             .next()
-            .is_some_and(|m| m.revision == Some(spawn.revision))
+            .is_none_or(|m| m.revision != Some(spawn.revision))
         || matching.next().is_some()
     {
         return Err("Select one living group member in this zone.");
