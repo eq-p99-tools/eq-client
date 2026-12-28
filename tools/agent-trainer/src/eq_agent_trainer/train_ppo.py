@@ -848,24 +848,52 @@ class RolloutCollector:
             buf.last_masks = post_masks
 
     def on_terminal(self, terminals: list[TerminalStepRecord]) -> None:
-        """Close the agent's final transition on `SelfDied` with `done_terminal=True, V_next=0`."""
+        """Close the agent's final transition on `SelfDied` with `done_terminal=True, V_next=0`.
+
+        Ignores any terminal row whose `(session_id, control_epoch, episode_id, tick_id)`
+        does not directly follow the open buffer's last recorded step, leaving the buffer intact.
+        """
         for term in terminals:
             key = (term.conn_id, term.agent_id)
-            buf = self._bufs.pop(key, None)
+            buf = self._bufs.get(key)
             if buf is None or buf.last_record is None or buf.last_obs is None:
                 continue
+            prev_rec = buf.last_record
+            if (
+                term.session_id != prev_rec.session_id
+                or term.control_epoch != prev_rec.control_epoch
+                or term.episode_id != prev_rec.episode_id
+                or term.tick_id != prev_rec.tick_id + 1
+            ):
+                LOGGER.warning(
+                    "Ignoring mismatched terminal row for (%d, %d): "
+                    "got (session=%d, epoch=%d, episode=%d, tick=%d), "
+                    "expected (session=%d, epoch=%d, episode=%d, tick=%d)",
+                    term.conn_id,
+                    term.agent_id,
+                    term.session_id,
+                    term.control_epoch,
+                    term.episode_id,
+                    term.tick_id,
+                    prev_rec.session_id,
+                    prev_rec.control_epoch,
+                    prev_rec.episode_id,
+                    prev_rec.tick_id + 1,
+                )
+                continue
+            self._bufs.pop(key, None)
             rb = buf.reward_engine.step(
                 buf.last_obs,
                 term.obs,
-                steer=buf.last_record.steer,
-                is_moving_intent=(buf.last_record.locomotion_mode != 0),
+                steer=prev_rec.steer,
+                is_moving_intent=(prev_rec.locomotion_mode != 0),
             )
-            buf.records.append(buf.last_record)
+            buf.records.append(prev_rec)
             buf.masks_list.append(buf.last_masks)
             buf.rewards.append(rb.total)
             buf.done_terminal.append(True)
             buf.done_truncated.append(False)
-            buf.prev_tick_fallback.append(buf.last_record.prev_tick_fallback)
+            buf.prev_tick_fallback.append(prev_rec.prev_tick_fallback)
             self._emit_segment(
                 buf,
                 bootstrap_value=0.0,  # SelfDied ONLY -> true terminal V_next = 0.0

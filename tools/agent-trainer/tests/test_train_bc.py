@@ -12,6 +12,7 @@ from eq_agent_trainer.constants import OBS_SCHEMA_VERSION
 from eq_agent_trainer.contract import (
     AgentEvent,
     AgentIntent,
+    CampFilter,
     CombatIntent,
     LocomotionIntent,
     TargetAction,
@@ -19,7 +20,7 @@ from eq_agent_trainer.contract import (
     TrajectoryFrame,
     TrajectorySource,
 )
-from eq_agent_trainer.dataset import write_eqtraj
+from eq_agent_trainer.dataset import read_eqtraj_checked, write_eqtraj
 from eq_agent_trainer.featurizer import FeaturizerConfig
 from eq_agent_trainer.model import (
     TacticalPolicyNet,
@@ -32,6 +33,7 @@ from eq_agent_trainer.train_bc import (
     build_window_index,
     collate_windows,
     compute_bc_chunk_loss,
+    load_episodes_from_paths,
     prepare_episode,
     source_loss_weight,
     train_bc,
@@ -57,7 +59,17 @@ def _make_episode_frames(
         else:
             src = TrajectorySource(kind="Heuristic" if episode_id % 2 == 0 else "Human")
 
-        obs = make_solo_obs(tick_ms=1000 + t * 100, auto_attack_on=(t % 2 == 1))
+        raw_obs = make_solo_obs(tick_ms=1000 + t * 100, auto_attack_on=(t % 2 == 1))
+        obs = dataclasses.replace(
+            raw_obs,
+            goal=dataclasses.replace(
+                raw_obs.goal,
+                camp_filter=CampFilter(
+                    allow_neutral=raw_obs.goal.camp_filter.allow_neutral,
+                    max_con_color=raw_obs.goal.camp_filter.max_con_color,
+                ),
+            ),
+        )
         if t % 4 == 0:
             intent = AgentIntent(
                 locomotion=LocomotionIntent(kind="Steer", forward=0.8, strafe=0.0, turn=0.1),
@@ -153,7 +165,11 @@ def test_model_and_fallback_frames_have_zero_loss_and_model_prefix_warms_gru() -
 def test_masked_human_actions_dropped_and_counted_per_head_without_nan() -> None:
     """Mask-forbidden human labels produce zero NaN and increment per-head counters."""
     cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
-    obs_atk_on = make_solo_obs(tick_ms=1000, auto_attack_on=True)
+    raw_obs = make_solo_obs(tick_ms=1000, auto_attack_on=True)
+    obs_atk_on = dataclasses.replace(
+        raw_obs,
+        goal=dataclasses.replace(raw_obs.goal, camp_filter=CampFilter()),
+    )
     # Deliberately trigger mask violations on 3 heads in Human frames:
     # - posture="Sit" while auto_attack_on=True & is_hitting_me=True -> MASKED!
     # - target=Clear + auto_attack=True -> AttackOn MASKED by target-mutation barrier!
@@ -383,3 +399,95 @@ def test_dagger_inherits_checkpoint_featurizer_config_and_increments_policy_vers
             featurizer_config=FeaturizerConfig(dist_scale=50.0),
             init_checkpoint=res1.best_checkpoint,
         )
+
+
+def test_training_loader_enforces_privacy_and_tick_continuity(tmp_path: Path) -> None:
+    """`load_episodes_from_paths` and `prepare_episode` reject debug/text/gap inputs."""
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    clean_header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    clean_frames = _make_episode_frames(1, 4, model_prefix=1)
+    secret = "SECRET_CLI_OR_PLAYER_42"
+
+    # 1. debug_text_included=True refused for training, still readable diagnostically
+    debug_path = tmp_path / "debug.eqtraj"
+    write_eqtraj(
+        debug_path, dataclasses.replace(clean_header, debug_text_included=True), clean_frames
+    )
+    assert len(read_eqtraj_checked(debug_path).frames) == 4
+    with pytest.raises(ValueError, match="debug_text_included"):
+        load_episodes_from_paths([debug_path], cfg)
+
+    # 2. Non-empty CampFilter allowed_names refused without echoing secret
+    camp_path = tmp_path / "camp.eqtraj"
+    camp_bad = list(clean_frames)
+    camp_bad[0] = dataclasses.replace(
+        camp_bad[0],
+        obs=dataclasses.replace(
+            camp_bad[0].obs,
+            goal=dataclasses.replace(
+                camp_bad[0].obs.goal,
+                camp_filter=CampFilter(allowed_names=(secret,)),
+            ),
+        ),
+    )
+    write_eqtraj(camp_path, clean_header, camp_bad)
+    assert len(read_eqtraj_checked(camp_path).frames) == 4
+    with pytest.raises(ValueError, match="allowed_names") as exc_camp:
+        load_episodes_from_paths([camp_path], cfg)
+    assert secret not in str(exc_camp.value)
+
+    # 3. Unstripped name even on a Model warm-up frame is refused without echoing secret
+    target_path = tmp_path / "target_name.eqtraj"
+    target_bad = list(clean_frames)
+    assert target_bad[0].obs.target is not None
+    target_bad[0] = dataclasses.replace(
+        target_bad[0],
+        obs=dataclasses.replace(
+            target_bad[0].obs,
+            target=dataclasses.replace(target_bad[0].obs.target, name=secret),
+        ),
+    )
+    write_eqtraj(target_path, clean_header, target_bad)
+    with pytest.raises(ValueError, match="obs.target.name") as exc_target:
+        load_episodes_from_paths([target_path], cfg)
+    assert secret not in str(exc_target.value)
+
+    # 4. tick_id gap refused by load_episodes_from_paths, allowed by diagnostic read
+    gap_path = tmp_path / "gap.eqtraj"
+    gap_frames = [
+        dataclasses.replace(clean_frames[0], tick_id=0),
+        dataclasses.replace(clean_frames[1], tick_id=1),
+        dataclasses.replace(clean_frames[2], tick_id=3),
+    ]
+    write_eqtraj(gap_path, clean_header, gap_frames)
+    assert len(read_eqtraj_checked(gap_path).frames) == 3
+    with pytest.raises(ValueError, match="Non-contiguous tick_id"):
+        load_episodes_from_paths([gap_path], cfg)
+
+    # 5. Direct prepare_episode enforces gap, ordering, and privacy checks too
+    with pytest.raises(ValueError, match="Non-contiguous tick_id"):
+        prepare_episode((0, 101, 1), gap_frames, cfg)
+    out_of_order = [clean_frames[0], clean_frames[2], clean_frames[1]]
+    with pytest.raises(ValueError, match="Non-contiguous tick_id"):
+        prepare_episode((0, 101, 1), out_of_order, cfg)
+    excl_bad = [
+        dataclasses.replace(
+            clean_frames[0],
+            obs=dataclasses.replace(
+                clean_frames[0].obs,
+                goal=dataclasses.replace(
+                    clean_frames[0].obs.goal,
+                    camp_filter=CampFilter(excluded_names=(secret,)),
+                ),
+            ),
+        )
+    ]
+    with pytest.raises(ValueError, match="excluded_names") as exc_excl:
+        prepare_episode((0, 101, 1), excl_bad, cfg)
+    assert secret not in str(exc_excl.value)

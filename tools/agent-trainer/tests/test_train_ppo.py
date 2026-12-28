@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import math
 import queue
 import threading
@@ -704,3 +705,79 @@ def test_learner_thread_error_stops_server_and_propagates_exception() -> None:
     with pytest.raises(RuntimeError, match="simulated checkpoint save failure"):
         asyncio.run(_run())
     assert server._server is None
+
+
+def test_on_terminal_rejects_mismatched_identity_or_tick_without_closing_buffer(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Mismatched `TerminalStepRecord` rows are ignored; a matching next-tick row still closes."""
+    q: queue.Queue[RolloutSegment] = queue.Queue()
+    collector = RolloutCollector(q, rollout_horizon=16)
+    obs0 = make_solo_obs(tick_ms=1000)
+    obs1 = make_solo_obs(tick_ms=1100)
+    obs_died = dataclasses.replace(obs1, tick_ms=1200, events=(AgentEvent(kind="SelfDied"),))
+
+    def _rec(tid: int, obs, val: float) -> StepInferenceRecord:
+        return StepInferenceRecord(
+            conn_id=1,
+            agent_id=0,
+            session_id=10,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=tid,
+            episode_reset=(tid == 0),
+            recurrent_reset=(tid == 0),
+            prev_tick_fallback=False,
+            policy_version=2,
+            obs=obs,
+            featurized=featurize_observation(obs),
+            h_in=torch.zeros(1, 1, 256),
+            locomotion_mode=0,
+            steer=(0.0, 0.0, 0.0),
+            target_ptr=0,
+            auto_attack=0,
+            ability=0,
+            posture=0,
+            log_prob=-1.0,
+            value=val,
+        )
+
+    collector.on_steps([_rec(0, obs0, 1.0)])
+    collector.on_steps([_rec(1, obs1, 1.5)])
+
+    base_term = TerminalStepRecord(
+        conn_id=1,
+        agent_id=0,
+        session_id=10,
+        control_epoch=1,
+        episode_id=1,
+        tick_id=2,
+        prev_tick_fallback=False,
+        policy_version=3,  # swapped policy_version on boundary must still match identity
+        obs=obs_died,
+        featurized=featurize_observation(obs_died),
+    )
+    mismatches = [
+        dataclasses.replace(base_term, session_id=11),
+        dataclasses.replace(base_term, control_epoch=2),
+        dataclasses.replace(base_term, episode_id=2),
+        dataclasses.replace(base_term, tick_id=1),
+        dataclasses.replace(base_term, tick_id=3),
+    ]
+    with caplog.at_level(logging.WARNING):
+        for bad in mismatches:
+            collector.on_terminal([bad])
+            assert q.empty()
+            assert (1, 0) in collector._bufs
+    assert sum("Ignoring mismatched terminal row" in r.message for r in caplog.records) == len(
+        mismatches
+    )
+
+    # Matching terminal row still closes the untouched buffer as a true terminal.
+    collector.on_terminal([base_term])
+    assert (1, 0) not in collector._bufs
+    seg = q.get_nowait()
+    assert len(seg.rewards) == 2
+    assert bool(seg.done_terminal[-1]) is True
+    assert bool(seg.done_truncated[-1]) is False
+    assert seg.bootstrap_value == 0.0
