@@ -128,6 +128,7 @@ fn opponent(obs: &Obs, role: Role) -> Option<&ActorObs> {
         && matches!(obs.goal, Goal::HoldCamp { .. })
         && obs.self_state.auto_attack_on
         && let Some(current) = obs.target.as_ref().filter(|a| eligible(obs, a))
+        && current.combat.in_melee_range
     {
         return Some(current);
     }
@@ -972,6 +973,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn solo_camp_switches_from_a_distant_opponent_to_a_melee_attacker() {
+        let mut step = input();
+        let obs = &mut step.obs;
+        obs.group.clear();
+        obs.goal = Goal::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 40.,
+            role: Role::Solo,
+            filter: crate::CampFilter::default(),
+        };
+        obs.self_state.auto_attack_on = true;
+        obs.self_state.status.stuck = true;
+        obs.nav_hint.target_los = Some(false);
+        let target = obs.target.as_mut().unwrap();
+        target.combat.hitting_group_member = None;
+        target.combat.is_hitting_me = false;
+        let mut attacker = target.clone();
+        attacker.spawn_id = 92;
+        attacker.combat.is_hitting_me = true;
+        attacker.combat.in_melee_range = true;
+        attacker.distance = 3.;
+        target.distance = 35.;
+        target.combat.in_melee_range = false;
+        obs.nearby = vec![attacker];
+        let intent = HeuristicMeleePolicy::default().decide(&step);
+        assert_eq!(intent.combat.auto_attack, Some(false));
+        assert_eq!(
+            intent.combat.target,
+            Some(Target::Select {
+                spawn_id: 92,
+                revision: 12,
+            })
+        );
+    }
     #[test]
     fn solo_camp_keeps_an_active_opponent_when_its_latest_swing_expires() {
         use crate::{CampFilter, ConColor, LatestVictims, TargetEvidence};
