@@ -38,7 +38,11 @@ from eq_agent_trainer.dataset import (
     EpisodeKey,
     group_episodes,
     read_eqtraj_checked,
+    read_eqtraj_header,
     split_episodes_by_id,
+    validate_episode_continuity,
+    validate_frame_privacy,
+    validate_training_header,
 )
 from eq_agent_trainer.featurizer import (
     ABILITY_DIM,
@@ -231,6 +235,9 @@ def prepare_episode(
     n = len(frames)
     if n == 0:
         raise ValueError(f"Episode {key} has zero frames")
+    validate_episode_continuity(key, frames)
+    for frame in frames:
+        validate_frame_privacy(frame)
 
     self_vec = np.zeros((n, SELF_DIM), dtype=np.float32)
     entities = np.zeros((n, MAX_NEARBY_ACTORS, ENTITY_DIM), dtype=np.float32)
@@ -765,14 +772,19 @@ def load_episodes_from_paths(
 
     all_frames: list[TrajectoryFrame] = []
     for file_path in resolved:
+        # Reject debug_text_included headers before decompressing or loading frames.
+        with file_path.open("rb") as stream:
+            validate_training_header(read_eqtraj_header(stream), source=file_path.name)
         res = read_eqtraj_checked(file_path)
         if res.truncated:
             LOGGER.warning(
                 "Loaded %d complete frames from truncated %s", len(res.frames), file_path
             )
+        for frame in res.frames:
+            validate_frame_privacy(frame, source=file_path.name)
         all_frames.extend(res.frames)
 
-    episodes = group_episodes(all_frames)
+    episodes = group_episodes(all_frames, require_contiguous_ticks=True)
     return [
         prepare_episode(key, ep_frames, cfg, featurizer_config=featurizer_config)
         for key, ep_frames in sorted(episodes.items())

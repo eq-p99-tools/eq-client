@@ -54,6 +54,9 @@ from eq_agent_trainer.dataset import (
     read_eqtraj,
     read_eqtraj_checked,
     split_episodes_by_id,
+    validate_episode_continuity,
+    validate_frame_privacy,
+    validate_training_header,
     write_eqtraj,
 )
 from eq_agent_trainer.eval_arena import (
@@ -218,6 +221,9 @@ __all__ = [
     "target_ptr_changes_target",
     "train_bc",
     "unpack_policy_checkpoint",
+    "validate_episode_continuity",
+    "validate_frame_privacy",
     "validate_policy_state_dict",
+    "validate_training_header",
     "write_eqtraj",
 ]
