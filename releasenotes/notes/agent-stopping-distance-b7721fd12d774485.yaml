@@ -1,0 +1,2 @@
+fixes:
+  - "Use at least 3 units for the `move-to` and `hold-camp` radii and the `follow` distance so a running character has room to stop. Headless runs that end in motion now wait for the character to stop before camping."

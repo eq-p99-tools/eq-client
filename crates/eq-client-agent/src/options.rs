@@ -52,6 +52,7 @@ pub struct AgentOptions {
     disconnect_camp_secs: Option<NonZeroU64>,
     /// Choose `idle`, `hold-camp:x,y,z,radius,role`, `assist:name,role`,
     /// `follow:name,distance` or `move-to:x,y,z,stop_radius`.
+    /// Radii and follow distance must be at least 3 units to allow room to stop.
     #[arg(long, value_parser = initial_goal)]
     goal: Option<InitialGoal>,
     /// Permit neutral camp opponents subject to the other filters.
@@ -139,10 +140,10 @@ fn coordinate(text: &str) -> Result<f32, &'static str> {
 
 fn distance(text: &str) -> Result<f32, &'static str> {
     let n = coordinate(text)?;
-    if n > 0. {
+    if n >= 3. {
         Ok(n)
     } else {
-        Err("distance must be positive")
+        Err("distance must be at least 3 units so a running character has room to stop")
     }
 }
 
@@ -544,10 +545,10 @@ mod tests {
             &["--policy-autostart"],
             &["--record-debug-text"],
             &["--policy", "heuristic", "--disconnect-camp-secs", "0"],
-            &["--goal", "move-to:NaN,2,3,1"],
+            &["--goal", "move-to:NaN,2,3,3"],
             &["--goal", "follow:Leader,0"],
             &["--goal", "assist:,main-tank"],
-            &["--goal", "hold-camp:0,0,0,1,tankish"],
+            &["--goal", "hold-camp:0,0,0,3,tankish"],
         ] {
             assert!(parse(args).is_err(), "{args:?}");
         }
@@ -622,16 +623,33 @@ mod tests {
                     .is_err()
             );
         }
-        let destination = launch(&["--goal", "move-to:-1.5,0,2,1"]);
+        let destination = launch(&["--goal", "move-to:-1.5,0,2,3"]);
         assert_eq!(
             destination.goal_source(1, &[]).unwrap().active(),
             &GoalDirective::MoveTo {
                 x: -1.5,
                 y: 0.,
                 z: 2.,
-                stop_radius: 1.
+                stop_radius: 3.
             }
         );
+    }
+
+    #[test]
+    fn goals_leave_room_to_stop() {
+        for goal in [
+            "move-to:0,0,0,0.5",
+            "hold-camp:0,0,0,2.99,solo",
+            "follow:Rin,2",
+        ] {
+            let Err(error) = parse(&["--goal", goal]) else {
+                panic!("accepted {goal}");
+            };
+            assert!(error.to_string().contains("at least 3 units"), "{error}");
+        }
+        for goal in ["hold-camp:0,0,0,3,solo", "follow:Rin,3"] {
+            assert!(parse(&["--goal", goal]).is_ok());
+        }
     }
 
     #[test]

@@ -38,6 +38,10 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn at_rest(&self) -> bool {
+        !self.controls.moving() && !self.controls.waiting()
+    }
+
     #[cfg(test)]
     pub(super) fn test_driver(&mut self) -> &mut AgentMovement {
         let collision = &self.ground.as_ref().unwrap().collision;

@@ -1,4 +1,159 @@
 use super::*;
+use eq_network_game::movement::{
+    GroundSampleResult, MotionSession, TITANIUM_FLAGS, TITANIUM_UPDATE_COUNTER, UpdateGate,
+};
+
+fn run_to_deadline(frame: Duration) -> (Rig, ZoneCache, MotionSession) {
+    let mut rig = Rig::new(
+        16,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    let mut session = MotionSession::new(7, 9, rig.host.world.player().unwrap().position, rig.now)
+        .unwrap()
+        .with_falls(true)
+        .with_heading_snapshots(true)
+        .with_gate(Some(UpdateGate::Flagged {
+            pack: |sample| sample.packet(),
+            rule: TITANIUM_FLAGS,
+        }))
+        .with_counter(TITANIUM_UPDATE_COUNTER)
+        .with_history(true);
+    session
+        .calibrate(
+            eq_client_core::MotionCalibration {
+                swim: None,
+                swim_backward_units_per_second: None,
+                diagonal: eq_client_core::DiagonalRates::default(),
+                strafe: None,
+                walk: None,
+                backward: None,
+                units_per_second: 22.,
+                velocity_scale: 1.,
+                animation: 1,
+            },
+            rig.now,
+        )
+        .unwrap();
+    let end = rig.host.until.unwrap();
+    rig.now = end.checked_sub(Duration::from_millis(1_500)).unwrap();
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed(&mut rig, true);
+    let mut decision = rig.now;
+    while rig.now + frame < end {
+        rig.now += frame;
+        rig.host.motion.test_clock(rig.now);
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        if rig.now >= decision {
+            walk(&mut rig, false);
+            decision = rig.now + Duration::from_millis(100);
+        }
+        rig.host.advance(rig.now);
+        answer_motion(&mut rig, &mut session);
+    }
+    assert!(session.travel_pending());
+    assert!(session.position().y > 20.);
+    (rig, cache, session)
+}
+
+fn answer_motion(rig: &mut Rig, session: &mut MotionSession) {
+    while let Ok(command) = rig.sent.try_recv() {
+        let step = match command {
+            ClientCommand::Step(step) => step,
+            ClientCommand::Combat(_) | ClientCommand::Motion(_) => continue,
+            other => panic!("unexpected command in motion: {other:?}"),
+        };
+        let StepCommand::Ground { request, state } = step.command else {
+            panic!("expected a ground step");
+        };
+        let mode = request.mode;
+        let result = session
+            .try_send_ground_sample(step.stamp.on(request).as_ref(), state, rig.now, |_| Ok(()))
+            .unwrap();
+        if result == GroundSampleResult::WaitingForInterval {
+            session
+                .observe_ground_input(step.stamp, mode, state.held(), rig.now)
+                .unwrap();
+            continue;
+        }
+        rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+            created: step.stamp.created,
+            position: session.position(),
+            refused: None,
+        })));
+    }
+    session.tick_sample(rig.now, |_| Ok(())).unwrap();
+}
+
+#[test]
+fn camp_after_a_run_in_full_stride_waits_for_the_stop() {
+    for frame in [16, 50, 95].map(Duration::from_millis) {
+        let (mut rig, mut cache, mut session) = run_to_deadline(frame);
+        let start = session.position();
+        let end = rig.now + Duration::from_secs(3);
+        let mut delayed = false;
+        loop {
+            rig.now += frame;
+            assert!(rig.now < end, "did not camp at {frame:?}");
+            rig.host.motion.test_clock(rig.now);
+            rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+            assert!(rig.host.decide(rig.now, None, &mut rig.output).is_none());
+            rig.host.advance(rig.now);
+            if rig.host.phase.waiting_for_reply() {
+                assert!(!rig.host.motion.test_controls().moving());
+                check_camp(&rig.sent);
+                break;
+            }
+            if !rig.host.motion.test_controls().moving() && !delayed {
+                // The body stopped locally, but the worker has not replied yet.
+                rig.now += frame;
+                rig.host.motion.test_clock(rig.now);
+                rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+                assert!(!rig.host.phase.waiting_for_reply());
+                delayed = true;
+            }
+            answer_motion(&mut rig, &mut session);
+        }
+        assert!(delayed);
+        assert!(session.position().y > start.y);
+        // Camp::request can wait on a stop held by the update gate. Only
+        // the session timer runs after submission, with no more host steps.
+        while session.travel_pending() {
+            rig.now += frame;
+            assert!(rig.now < end, "camp still waiting for a stop at {frame:?}");
+            session.tick_sample(rig.now, |_| Ok(())).unwrap();
+        }
+        for event in [
+            CampStatus::Preparing,
+            CampStatus::LoggingOut,
+            CampStatus::Camped,
+        ] {
+            status(&mut rig, event);
+        }
+        assert_eq!(rig.host.outcome(), Ok(()));
+    }
+}
+
+#[test]
+fn an_attack_in_full_stride_during_shutdown_keeps_the_original_deadline() {
+    let frame = Duration::from_millis(50);
+    let (mut rig, mut cache, mut session) = run_to_deadline(frame);
+    rig.now += frame;
+    let end = rig.now;
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    answer_motion(&mut rig, &mut session);
+    assert!(session.travel_pending());
+    rig.now += frame;
+    punched(&mut rig);
+    rig.tick(0);
+    still_defending(&rig);
+    assert_eq!(rig.host.camp_deadline, Some(end + Duration::from_secs(60)));
+}
 
 fn forming(policy: &str) -> Rig {
     let mut rig = Rig::new(32, &["--policy", policy, "--eq-dir", "fixture"]);
