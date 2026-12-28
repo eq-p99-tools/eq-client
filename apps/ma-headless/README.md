@@ -136,12 +136,21 @@ details and are omitted. A connection or protocol failure alone does not
 identify a specific server refusal. No failed login is retried.
 
 At the end of a run or a setup timeout the host waits up to 60 seconds
-for combat to subside. A policy character under attack defends itself
-locally during that wait. Once it requests a seated camp, the host
-waits up to another 60 seconds for the server's logout reply.
-The host checks recent incoming attacks over the same five-second window
-used by the policy. It never retries a submitted camp. A recording-only
-launch still grants no combat control.
+for incoming attacks to stop, using the policy's five-second quiet window.
+Each character counts from the last swing at them, even if the attacker
+switches targets.
+After a confirmed `--group` start, all slots share that first wait.
+Helpers keep assisting while any member is under attack. The local
+heuristic handles defense without asking the model or starting new pulls.
+Once the group is quiet, each slot sits and camps independently.
+
+Each camp allows 60 seconds for the server's logout reply. If a hit or
+stun interrupts the first attempt before logout, the character stands
+and has another 60 seconds to defend itself and help any groupmates
+still fighting. Once quiet, it camps once more with a fresh 60 seconds
+for the reply. A second interruption, another refusal,
+a partial submission or a missing reply fails the slot. The host never
+repeats a logout. Recording alone grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.

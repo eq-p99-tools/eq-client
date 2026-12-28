@@ -1,0 +1,2 @@
+fixes:
+  - "Headless helpers keep fighting alongside their group before camping. A character whose camp is interrupted by a hit or stun tries once more when the fight is over."

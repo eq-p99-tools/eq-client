@@ -3,6 +3,7 @@
 mod defense;
 mod motion;
 mod queue;
+mod shutdown;
 mod spells;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -24,6 +25,7 @@ use eq_client_core::{
 use eq_network::client::{ClientEvent, ConnectionStage, ConnectionState, RecordEvent, Wake};
 use motion::Motion;
 use queue::Queue;
+use shutdown::CampPhase;
 use std::{
     sync::mpsc::SyncSender,
     time::{Duration, Instant},
@@ -104,7 +106,7 @@ pub(crate) struct Host {
     outage: Option<Instant>,
     // Waiting for quiet and waiting for logout each get a full timeout.
     camp_deadline: Option<Instant>,
-    camping: bool,
+    phase: CampPhase,
     outcome: Option<Outcome>,
     gap: Option<ObservationGap>,
     gap_since: Instant,
@@ -147,7 +149,7 @@ impl Host {
             goal_bound: false,
             outage,
             camp_deadline: None,
-            camping: false,
+            phase: CampPhase::Running,
             outcome: None,
             gap: None,
             gap_since: now,
@@ -225,7 +227,7 @@ impl Host {
 
     fn enter(&mut self, now: Instant, output: &mut Output) -> Outcome {
         let admission = self.world.session_id().ok_or("missing world admission")?;
-        if self.admission == Some(admission) || self.camping {
+        if self.admission == Some(admission) || self.phase.waiting_for_reply() {
             return Err("unexpected world admission");
         }
         if let Some(line) = output.camps.entered(self) {
@@ -300,6 +302,9 @@ impl Host {
     }
 
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
+        if let Err(reason) = self.camp_update(update, now) {
+            return self.fail(reason);
+        }
         let changes = self.world.apply(update, now, &self.motion.spells);
         if changes.reset.is_some() {
             self.end_pause(now);
@@ -327,7 +332,8 @@ impl Host {
             None
         };
         self.motion.receive(&self.world, &changes, now);
-        if self.controller.is_some()
+        if !self.phase.waiting_for_reply()
+            && self.controller.is_some()
             && let Some(commands) = self.commands(now)
         {
             self.queue.sample(&self.world, &self.motion, now);
@@ -363,7 +369,7 @@ impl Host {
         }
         if let Some(done) = self.world.camp_completion() {
             self.outcome = Some(
-                if self.camping
+                if self.phase.waiting_for_reply()
                     && done.admission_id == self.admission
                     && done.outcome == CampOutcome::LogoutReply
                 {
@@ -376,13 +382,6 @@ impl Host {
                     Err("camp unconfirmed")
                 },
             );
-        } else if matches!(
-            update,
-            WorldUpdate::Game(WorldEvent::Camp(
-                CampStatus::Rejected(_) | CampStatus::Abandoned { .. }
-            ))
-        ) {
-            self.fail("camp refused or interrupted");
         } else if matches!(update, WorldUpdate::Connection(Link::Ended)) {
             self.fail("game session ended before logout reply");
         } else if !self.world.in_world()
@@ -494,7 +493,12 @@ impl Host {
 
     /// Check both requests first. Never repeat a partially submitted camp.
     fn camp(&mut self, now: Instant, output: &mut Output) -> Outcome {
-        self.close(now, output);
+        self.end_defense(now, output);
+        self.end_pause(now);
+        self.goal_bound = false;
+        if let Some(agent) = &mut self.controller {
+            output.record(agent.gap());
+        }
         self.attack_tick(now, true);
         let stamp = self.queue.peek(&self.world).ok_or("camp unavailable")?;
         let spawn_id = self.world.player().ok_or("camp unavailable")?.spawn_id;
@@ -516,7 +520,11 @@ impl Host {
                 .map_err(|_| "camp submission interrupted")?;
         }
         self.world.camp_to(CampTo::Desktop);
-        self.camping = true;
+        self.phase = if self.phase == CampPhase::Running {
+            CampPhase::First
+        } else {
+            CampPhase::Second
+        };
         self.camp_deadline = Some(now + CAMP_PHASE_TIMEOUT);
         Ok(())
     }
@@ -568,19 +576,30 @@ impl Host {
         }
     }
 
-    /// The deadline persists across transfers and respawns.
+    #[cfg(test)]
     pub fn prepare(&mut self, cache: Option<&mut ZoneCache>, now: Instant, output: &mut Output) {
+        self.prepare_frame(cache, now, output, false);
+    }
+
+    /// The deadline persists across transfers and respawns.
+    pub fn prepare_frame(
+        &mut self,
+        cache: Option<&mut ZoneCache>,
+        now: Instant,
+        output: &mut Output,
+        fighting: bool,
+    ) {
         if self.done() {
             return;
         }
         if self.camp_deadline.is_some_and(|deadline| now >= deadline) {
-            return self.fail(if self.camping {
+            return self.fail(if self.phase.waiting_for_reply() {
                 "camp reply timed out"
             } else {
                 "fight continued until camp deadline"
             });
         }
-        if self.camping {
+        if self.phase.waiting_for_reply() {
             return;
         }
         if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
@@ -598,7 +617,14 @@ impl Host {
         }
         if self.camp_due(now) {
             self.camp_deadline.get_or_insert(now + CAMP_PHASE_TIMEOUT);
-            if !self.defend(now, output) {
+            if self.recovering() {
+                return;
+            }
+            let group = fighting && self.ending_together(now);
+            if !self.defend(now, output, group) {
+                if group {
+                    return;
+                }
                 if let Err(reason) = self.camp(now, output) {
                     self.fail(reason);
                 }
@@ -606,7 +632,7 @@ impl Host {
             }
         } else if self.group.is_some() {
             self.form_group(now);
-            if !self.defend(now, output) {
+            if !self.defend(now, output, false) {
                 self.end_defense(now, output);
                 self.attack_tick(now, true);
                 return;
@@ -638,7 +664,7 @@ impl Host {
             };
         }
         if self.done()
-            || self.camping
+            || self.phase.waiting_for_reply()
             || !self.can_decide()
             || !self.world.in_world()
             || (self.defending() && reply.is_some())
@@ -688,7 +714,7 @@ impl Host {
     }
 
     pub fn advance(&mut self, now: Instant) {
-        if self.done() || self.camping || !self.world.in_world() {
+        if self.done() || self.phase.waiting_for_reply() || !self.world.in_world() {
             return;
         }
         if let Some(agent) = &mut self.controller {

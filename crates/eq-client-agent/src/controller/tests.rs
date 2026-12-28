@@ -102,7 +102,7 @@ fn swing(source_id: u16, target_id: u16) -> WorldEvent {
 }
 
 #[test]
-fn setup_defense_counts_only_current_attacks_on_this_character() {
+fn setup_defense_remembers_recent_attacks_after_a_victim_switch() {
     let (mut host, mut agent) = Host::new(Some(model()));
     let recent =
         |a: &AgentController, h: &Host, ms| a.under_attack(&h.world, Duration::from_millis(ms));
@@ -118,17 +118,54 @@ fn setup_defense_counts_only_current_attacks_on_this_character() {
     assert!(!recent(&agent, &host, 5_001));
     host.apply(&mut agent, swing(42, 7), 5_002);
     host.apply(&mut agent, swing(42, 43), 5_003);
-    assert!(!recent(&agent, &host, 5_003));
+    assert!(recent(&agent, &host, 5_003));
     host.apply(&mut agent, swing(42, 7), 5_004);
     host.apply(
         &mut agent,
         WorldEvent::Spawns(vec![crate::actors::tests::npc(42)]),
         5_005,
     );
+    host.apply(&mut agent, swing(42, 43), 5_005);
     assert!(!recent(&agent, &host, 5_005));
     host.apply(&mut agent, swing(99, 7), 5_006);
     assert!(recent(&agent, &host, 5_006));
     assert!(!recent(&agent, &host, 10_006));
+}
+
+#[test]
+fn group_defense_keeps_the_assist_and_can_select_a_groupmates_attacker() {
+    use eq_client_core::{SpawnKind, group::GroupUpdate};
+    let (mut host, mut agent) = Host::new(Some(model()));
+    let mut peer = crate::actors::tests::npc(22);
+    peer.kind = SpawnKind::Player;
+    peer.name = "Rin".into();
+    host.apply(&mut agent, WorldEvent::Spawns(vec![peer]), 0);
+    host.apply(
+        &mut agent,
+        WorldEvent::Group(GroupUpdate::Members {
+            leader: "Example".into(),
+            members: vec!["Rin".into()],
+        }),
+        0,
+    );
+    let assist = GoalDirective::AssistMember {
+        member_spawn_id: 22,
+        member_revision: host.world.spawn(22).unwrap().revision,
+        role: CombatRole::MeleeDps,
+    };
+    agent.admission_goal(GoalSource::new(assist.clone()));
+    host.apply(&mut agent, swing(42, 22), 0);
+    agent.begin_group_defense();
+    agent.arm(0);
+    assert!(agent.beat(host.frame(0)).unwrap().request.is_none());
+    let defense = agent.end_setup_defense().unwrap();
+    assert_eq!(defense.source, TrajectorySource::Heuristic);
+    assert_eq!(defense.obs.goal, assist);
+    assert!(defense.obs.goal_has_live_target);
+    assert!(matches!(
+        defense.intent.combat.target,
+        Some(TargetAction::Select { spawn_id: 42, .. })
+    ));
 }
 
 #[test]
