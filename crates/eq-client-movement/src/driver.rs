@@ -27,6 +27,13 @@ pub struct Guidance {
     pub remaining: f32,
 }
 
+/// A rejected steering request, distinct from a route still being planned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuidanceFailure {
+    /// No support under the requested coordinate at floor or standing height.
+    UnsupportedHeight,
+}
+
 /// Current geometry. The host must clear the driver when replacing the
 /// connection or zone collision, even if an admission number repeats.
 pub struct Frame<'a> {
@@ -69,9 +76,15 @@ pub struct Driver {
     route: Option<Route>,
     edges: Edges,
     blocked: Option<(Vec3, Duration)>,
+    failure: Option<GuidanceFailure>,
 }
 
 impl Driver {
+    /// An explicit rejection in the latest frame, cleared on the next frame.
+    pub fn failure(&self) -> Option<GuidanceFailure> {
+        self.failure
+    }
+
     /// The last search failed. A search still in progress is not blocked.
     pub fn blocked(&self) -> bool {
         self.blocked.is_some()
@@ -84,6 +97,7 @@ impl Driver {
 
     /// Bind this step to the current admission and geometry.
     pub fn frame<'a>(&'a mut self, frame: Frame<'a>) -> Step<'a> {
+        self.failure = None;
         Step {
             driver: self,
             frame,
@@ -106,6 +120,16 @@ fn visible(collision: &CollisionWorld, from: Vec3, to: Vec3, height: f32) -> boo
             || collision
                 .ray_distance(from + Vec3::Y * height, sight / distance, distance)
                 .is_none_or(|hit| hit >= distance))
+}
+
+// A shared point can be a floor or a reported standing origin. Allow the
+// tallest ordinary player (an ogre, 5.625 above its soles) for every walker.
+// Stop at the first support below the point, even on a bridge. The horizontal
+// arrival radius must never extend the search to a lower floor.
+fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
+    const OGRE: u32 = 10;
+    const MARGIN: f32 = 0.5;
+    collision.ground(point, MARGIN, eq_client_core::z_offset(OGRE, 0.) + MARGIN)
 }
 
 // A reachable waypoint on the wrong side of a wall is not a melee position.
@@ -235,8 +259,7 @@ impl<'a> Step<'a> {
         self.approach(&ground, goal, range, Some(actor))
     }
 
-    /// Walk to an EQ point on a verified floor. A reported origin may sit
-    /// above its support by the player's feet offset.
+    /// Walk to an EQ point on a verified floor shared by all walker sizes.
     pub fn navigate(&mut self, x: f32, y: f32, z: f32, stop_radius: f32) -> Option<Guidance> {
         let point = Vec3::from_array(render_position(WorldPosition {
             x,
@@ -253,9 +276,10 @@ impl<'a> Step<'a> {
             self.driver.clear();
             return None;
         }
-        let floor = ground
-            .collision
-            .ground(point, 0.5, self.frame.body.feet_offset + 0.5)?;
+        let Some(floor) = point_floor(&ground.collision, point) else {
+            self.driver.failure = Some(GuidanceFailure::UnsupportedHeight);
+            return None;
+        };
         self.approach(&ground, point.with_y(floor), stop_radius, None)
     }
 
@@ -479,6 +503,66 @@ mod tests {
         session.connect(false);
         assert!(walk(&mut driver, &session, 0.).is_none());
         assert!(driver.scope.is_none());
+    }
+
+    #[test]
+    fn shared_camp_height_keeps_a_bridge_separate_from_the_floor_below() {
+        let mut faces = solid_box(Vec3::new(-20., -1., -20.), Vec3::new(20., 0., 20.));
+        faces.extend(solid_box(Vec3::new(-5., 3.8, -5.), Vec3::new(5., 4., 5.)));
+        let collision = CollisionWorld::new(faces).unwrap();
+        let support = |y| point_floor(&collision, Vec3::Y * y);
+        assert!((support(6.).unwrap() - 4.).abs() < 1e-4);
+        assert!(support(3.).unwrap().abs() < 1e-4);
+        assert!(support(-1.).is_none());
+        assert!(support(11.).is_none());
+    }
+
+    #[test]
+    fn shared_camp_height_is_independent_of_the_walker() {
+        use eq_client_core::movement::navmesh::Settings;
+        use std::sync::atomic::AtomicBool;
+
+        let ground = [
+            [[-20., 0., -20.], [400., 0., 20.], [400., 0., -20.]],
+            [[-20., 0., -20.], [-20., 0., 20.], [400., 0., 20.]],
+        ];
+        let (mesh, _) =
+            NavMesh::build(&ground, &Settings::walker(6.), 1, &AtomicBool::new(false)).unwrap();
+        let mesh = Arc::new(mesh);
+        let collision = CollisionWorld::new(ground).unwrap();
+        let (mut session, _) = actor();
+        // Dwarf, human and ogre all receive the same EQ point.
+        for (size, offset) in [(4., 2.5), (6., 3.75), (9., 5.625)] {
+            let walk = |driver: &mut Driver, session: &Session, tick, z| {
+                let mut input = frame(session, &collision);
+                input.body = PlayerBody {
+                    feet_offset: offset,
+                    height: 2. * offset,
+                    size,
+                };
+                input.mesh = Some(mesh.clone());
+                input.now = Duration::from_millis(tick * 50_u64);
+                driver.frame(input).navigate(0., 20., z, 40.)
+            };
+            for (distance, z) in [(61., 4.), (41., 4.), (61., 6.), (351., 6.)] {
+                let mut driver = Driver::default();
+                session.place(world_position([20. + distance, offset, 0.], 0.));
+                assert!(walk(&mut driver, &session, 0, 8.).is_none());
+                assert_eq!(driver.failure(), Some(GuidanceFailure::UnsupportedHeight));
+                let guide = (1..20).find_map(|tick| {
+                    let guide = walk(&mut driver, &session, tick, z);
+                    assert_eq!(driver.failure(), None, "offset {offset}, Z {z}");
+                    guide
+                });
+                assert!(
+                    guide.is_some_and(|g| g.advance && g.heading.is_some()),
+                    "{distance}: {guide:?}"
+                );
+                session.place(world_position([59., offset, 0.], 0.));
+                assert!(walk(&mut driver, &session, 21, z).is_some_and(|g| !g.advance));
+                assert_eq!(driver.failure(), None);
+            }
+        }
     }
 
     #[test]

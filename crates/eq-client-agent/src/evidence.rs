@@ -217,12 +217,12 @@ impl ObservationOwner {
     ///
     /// # Errors
     /// Refuses inactive admissions, event gaps and incomplete observations.
-    pub fn live(
+    pub fn live<R: Into<crate::ModelRadius>>(
         &self,
         world: &ClientWorld,
         goals: &mut GoalSource,
         tick: ObservationInput,
-        radius: impl Fn(&Spawn) -> Option<f32>,
+        radius: impl Fn(&Spawn) -> R,
     ) -> Result<AgentObservation, ObservationGap> {
         if !world.in_world() {
             return Err(ObservationGap::Admission);
@@ -249,12 +249,12 @@ impl ObservationOwner {
     /// # Errors
     /// Returns the gap from [`observe`]. An overrun discards the incomplete
     /// interval. Other gaps leave pending events and outcomes intact.
-    pub fn beat(
+    pub fn beat<R: Into<crate::ModelRadius>>(
         &mut self,
         world: &ClientWorld,
         goals: &mut GoalSource,
         tick: ObservationInput,
-        radius: impl Fn(&Spawn) -> Option<f32>,
+        radius: impl Fn(&Spawn) -> R,
         settled: &mut Vec<ActionOutcome>,
     ) -> Result<AgentObservation, ObservationGap> {
         let tick = self.bind(world, tick)?;

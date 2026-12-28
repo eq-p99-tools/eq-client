@@ -272,11 +272,14 @@ struct Contact {
     at: Duration,
 }
 
+const SWING_MEMORY: Duration = Duration::from_secs(5);
+
 /// One latest victim per NPC, scoped to a single admission.
 #[derive(Debug)]
 pub struct LatestVictims {
     admission: u64,
     contacts: BTreeMap<u16, Contact>,
+    untracked_attack: Option<Duration>,
 }
 
 impl LatestVictims {
@@ -285,7 +288,22 @@ impl LatestVictims {
         Self {
             admission,
             contacts: BTreeMap::new(),
+            untracked_attack: None,
         }
+    }
+
+    // An incoming attack without a melee victim binding interrupts rest
+    // for the same window. It can never identify or authorize an attacker.
+    pub(crate) fn interrupt_rest(&mut self, admission: u64, at: Duration) {
+        if self.admission == admission {
+            self.untracked_attack = Some(at.max(self.untracked_attack.unwrap_or_default()));
+        }
+    }
+
+    pub(crate) fn rest_interrupted(&self, now: Duration) -> bool {
+        self.untracked_attack
+            .and_then(|at| now.checked_sub(at))
+            .is_some_and(|age| age < SWING_MEMORY)
     }
 
     /// Record a received melee swing, including a miss. For a confirmed taunt
@@ -325,9 +343,7 @@ impl LatestVictims {
             .filter(|c| {
                 admission == self.admission
                     && c.revision == revision
-                    && now
-                        .checked_sub(c.at)
-                        .is_some_and(|age| age < Duration::from_secs(5))
+                    && now.checked_sub(c.at).is_some_and(|age| age < SWING_MEMORY)
             })
             .and_then(|c| c.victim)
     }
@@ -419,6 +435,17 @@ mod tests {
             )),
             assisted: None,
         }
+    }
+
+    #[test]
+    fn untracked_attacks_only_extend_the_current_admissions_quiet_window() {
+        let mut evidence = LatestVictims::new(1);
+        evidence.interrupt_rest(2, Duration::ZERO);
+        assert!(!evidence.rest_interrupted(Duration::ZERO));
+        evidence.interrupt_rest(1, Duration::from_secs(2));
+        evidence.interrupt_rest(1, Duration::ZERO);
+        assert!(evidence.rest_interrupted(Duration::from_secs(6)));
+        assert!(!evidence.rest_interrupted(Duration::from_secs(7)));
     }
 
     #[test]

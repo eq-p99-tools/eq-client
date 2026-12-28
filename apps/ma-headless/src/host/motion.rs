@@ -30,6 +30,7 @@ pub(super) struct Motion {
     zone: Zone,
     ground: Option<Ground>,
     driver: AgentMovement,
+    last_guidance_warning: Option<Instant>,
     history: PositionHistory,
     frame_velocity: Option<[f32; 3]>,
     command_velocity: Option<[f32; 3]>,
@@ -181,8 +182,12 @@ impl Motion {
         })
     }
 
-    pub(super) fn radius(&self, spawn: &Spawn) -> Option<f32> {
-        self.ground.as_ref()?.radius(spawn)
+    pub(super) fn radius(&self, spawn: &Spawn) -> eq_client_agent::ModelRadius {
+        self.ground
+            .as_ref()
+            .map_or(eq_client_agent::ModelRadius::Pending, |ground| {
+                ground.radius(spawn)
+            })
     }
     pub(super) fn velocity(&self) -> [f32; 3] {
         self.command_velocity.unwrap_or([0.; 3])

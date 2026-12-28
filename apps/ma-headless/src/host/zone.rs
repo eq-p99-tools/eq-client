@@ -36,16 +36,24 @@ impl Ground {
         &self.assets.regions
     }
 
-    pub(super) fn radius(&self, spawn: &Spawn) -> Option<f32> {
+    pub(super) fn radius(&self, spawn: &Spawn) -> eq_client_agent::ModelRadius {
+        use eq_client_agent::ModelRadius;
         let s = &spawn.state;
-        let key = eq_client_core::races::model(s.race, s.gender)?;
-        let radius = self.assets.definition(key)?;
-        let factor = collision_factor(&self.assets.parameters, key)?;
+        let Some(key) = eq_client_core::races::model(s.race, s.gender) else {
+            return ModelRadius::Unavailable;
+        };
+        let radius = match self.assets.resolve(key) {
+            cache::Model::Ready(radius) => radius,
+            cache::Model::Pending => return ModelRadius::Pending,
+            cache::Model::Missing => return ModelRadius::Unavailable,
+        };
         let scale = self
             .client
             .model_scale()
             .drawn_scale(s.race, s.gender, s.size, self.scale);
-        radius.scaled(factor, scale)
+        collision_factor(&self.assets.parameters, key)
+            .and_then(|factor| radius.scaled(factor, scale))
+            .into()
     }
 }
 

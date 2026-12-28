@@ -680,3 +680,6 @@ fn pending_logins_wait_for_ready_or_failure_while_earlier_slots_keep_running() {
         check_camp(&third.sent);
     }
 }
+
+#[path = "host/camp_zone_tests.rs"]
+mod camp_zone_tests;

@@ -9,8 +9,29 @@ use eq_client_core::{
     outbox::Sender,
     world::ClientWorld,
 };
-use eq_client_movement::{Attack, InputReads, KeyFacts, Online, StepState, Viewing};
+use eq_client_movement::{
+    Attack, InputReads, KeyFacts, Online, StepState, Viewing, driver::GuidanceFailure,
+};
 use std::time::{Duration, Instant};
+
+// Repeated policy requests (even with idle frames between them) must not
+// print a diagnostic on every movement frame. Each admission has its own clock.
+fn guidance_warning(
+    failure: Option<GuidanceFailure>,
+    last: &mut Option<Instant>,
+    now: Instant,
+) -> Option<&'static str> {
+    let message = match failure? {
+        GuidanceFailure::UnsupportedHeight => {
+            "cannot navigate because there is no supported floor at the requested camp or waypoint height. Check Z"
+        }
+    };
+    if last.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(30)) {
+        return None;
+    }
+    *last = Some(now);
+    Some(message)
+}
 
 impl Motion {
     pub(in crate::host) fn advance(
@@ -19,6 +40,7 @@ impl Motion {
         sender: &dyn Sender,
         now: Instant,
         agent: &mut AgentController,
+        slot: u32,
     ) {
         let prior = self.previous.replace(now).unwrap_or(now);
         let delta = now.saturating_duration_since(prior);
@@ -97,6 +119,34 @@ impl Motion {
             sender,
             floor.mesh.clone(),
             now,
+        );
+        if let Some(message) =
+            guidance_warning(self.driver.failure(), &mut self.last_guidance_warning, now)
+        {
+            eprintln!("slot {slot} {message}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_height_warnings_are_limited_per_slot_even_across_idle_frames() {
+        let now = Instant::now();
+        let failure = Some(GuidanceFailure::UnsupportedHeight);
+        let mut first = None;
+        let mut second = None;
+        assert!(guidance_warning(None, &mut first, now).is_none());
+        let warning = guidance_warning(failure, &mut first, now).unwrap();
+        assert!(warning.contains("height"));
+        assert_eq!(guidance_warning(failure, &mut second, now), Some(warning));
+        assert!(guidance_warning(None, &mut first, now).is_none());
+        assert!(guidance_warning(failure, &mut first, now + Duration::from_secs(29)).is_none());
+        assert_eq!(
+            guidance_warning(failure, &mut first, now + Duration::from_secs(30)),
+            Some(warning)
         );
     }
 }

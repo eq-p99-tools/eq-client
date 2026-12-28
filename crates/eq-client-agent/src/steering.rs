@@ -10,7 +10,7 @@ use eq_client_core::{
 };
 use eq_client_movement::{
     InputReads, StepOutput, StepState, TURN_RATE,
-    driver::{Driver, Frame, Guidance},
+    driver::{Driver, Frame, Guidance, GuidanceFailure},
 };
 use std::{
     sync::Arc,
@@ -79,6 +79,11 @@ impl Steering {
 }
 
 impl AgentMovement {
+    /// Why the last steering request was refused, if explicitly diagnosed.
+    pub fn failure(&self) -> Option<GuidanceFailure> {
+        self.driver.failure()
+    }
+
     /// A failed route is distinct from a search still in progress.
     pub fn blocked(&self) -> bool {
         self.driver.blocked()

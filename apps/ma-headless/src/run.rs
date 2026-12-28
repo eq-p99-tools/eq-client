@@ -21,6 +21,7 @@ const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Output {
+    pub(crate) camps: crate::host::CampZones,
     writer: Option<TrajectoryWriter>,
     missed: u64,
 }
@@ -41,7 +42,7 @@ impl Output {
             .map_err(|_| "cannot create new trajectory file")?;
         Ok(Self {
             writer: Some(writer),
-            missed: 0,
+            ..Self::default()
         })
     }
 

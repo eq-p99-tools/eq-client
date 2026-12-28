@@ -122,6 +122,16 @@ fn current_role(obs: &Obs) -> Option<Role> {
 }
 
 fn opponent(obs: &Obs, role: Role) -> Option<&ActorObs> {
+    // A solo camper already fighting a valid opponent need not restart the
+    // attack each time one NPC's five-second victim record expires.
+    if role == Role::Solo
+        && matches!(obs.goal, Goal::HoldCamp { .. })
+        && obs.self_state.auto_attack_on
+        && let Some(current) = obs.target.as_ref().filter(|a| eligible(obs, a))
+        && current.combat.in_melee_range
+    {
+        return Some(current);
+    }
     let selected = obs.target.as_ref().map(key);
     // A tank peels adds off group members. Otherwise keep a current opponent
     // within its priority class, using distance then identity to break ties.
@@ -961,6 +971,131 @@ mod tests {
             step.obs.target = input().obs.target;
             assert_eq!(policy.decide(&step).combat.auto_attack, Some(true));
         }
+    }
+
+    #[test]
+    fn solo_camp_switches_from_a_distant_opponent_to_a_melee_attacker() {
+        let mut step = input();
+        let obs = &mut step.obs;
+        obs.group.clear();
+        obs.goal = Goal::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 40.,
+            role: Role::Solo,
+            filter: crate::CampFilter::default(),
+        };
+        obs.self_state.auto_attack_on = true;
+        obs.self_state.status.stuck = true;
+        obs.nav_hint.target_los = Some(false);
+        let target = obs.target.as_mut().unwrap();
+        target.combat.hitting_group_member = None;
+        target.combat.is_hitting_me = false;
+        let mut attacker = target.clone();
+        attacker.spawn_id = 92;
+        attacker.combat.is_hitting_me = true;
+        attacker.combat.in_melee_range = true;
+        attacker.distance = 3.;
+        target.distance = 35.;
+        target.combat.in_melee_range = false;
+        obs.nearby = vec![attacker];
+        let intent = HeuristicMeleePolicy::default().decide(&step);
+        assert_eq!(intent.combat.auto_attack, Some(false));
+        assert_eq!(
+            intent.combat.target,
+            Some(Target::Select {
+                spawn_id: 92,
+                revision: 12,
+            })
+        );
+    }
+    #[test]
+    fn solo_camp_keeps_an_active_opponent_when_its_latest_swing_expires() {
+        use crate::{CampFilter, ConColor, LatestVictims, TargetEvidence};
+        use eq_network_game::combat::Consideration;
+        use std::time::Duration;
+
+        let mut step = input();
+        step.obs.goal = Goal::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 40.,
+            role: Role::Solo,
+            filter: CampFilter::default(),
+        };
+        step.obs.group.clear();
+        let current = step.obs.target.as_ref().unwrap();
+        let mut add = current.clone();
+        add.spawn_id = 92;
+        let admission = step.obs.admission_id;
+        let me = step.obs.self_state.spawn_id;
+        let mut victims = LatestVictims::new(admission);
+        victims.record(
+            admission,
+            key(current),
+            Some((me, admission)),
+            Duration::ZERO,
+        );
+        victims.record(
+            admission,
+            key(&add),
+            Some((me, admission)),
+            Duration::from_secs(4),
+        );
+        step.obs.nearby = vec![add];
+        let mut policy = HeuristicMeleePolicy::default();
+        for ms in [4_900, 5_000] {
+            step.obs.tick_ms = ms;
+            for actor in step.obs.target.iter_mut().chain(&mut step.obs.nearby) {
+                victims.project(admission, Duration::from_millis(ms), actor, me, &[]);
+                let facts = TargetEvidence {
+                    player_pet: false,
+                    merchant: false,
+                    assisted: None,
+                    considered: Some((
+                        actor.revision,
+                        Consideration {
+                            target_id: actor.spawn_id,
+                            faction: 6,
+                            color: ConColor::Blue,
+                            hit_points: None,
+                        },
+                    )),
+                };
+                assert!(step.obs.goal.assess(actor, facts));
+            }
+            assert_eq!(
+                step.obs.target.as_ref().unwrap().combat.is_hitting_me,
+                ms < 5_000
+            );
+            assert!(step.obs.nearby[0].combat.is_hitting_me);
+            let intent = policy.decide(&step);
+            assert_eq!(intent.combat.target, None);
+            assert_eq!(intent.combat.auto_attack, None);
+            assert!(matches!(
+                intent.locomotion,
+                Motion::StickTarget {
+                    spawn_id: 91,
+                    revision: 12,
+                    ..
+                }
+            ));
+            advance(&mut step);
+        }
+
+        // A target losing permission must still yield to the remaining add.
+        step.obs.target.as_mut().unwrap().combat.goal_authorized = false;
+        let switch = policy.decide(&step);
+        assert_eq!(switch.combat.auto_attack, Some(false));
+        assert_eq!(
+            switch.combat.target,
+            Some(Target::Select {
+                spawn_id: 92,
+                revision: 12
+            })
+        );
     }
 
     #[test]
