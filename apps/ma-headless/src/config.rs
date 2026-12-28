@@ -21,7 +21,7 @@ pub(crate) struct Args {
     pub sessions: u32,
     /// Form one group of 2 to 6 sessions with slot 1 as leader.
     #[arg(long, conflicts_with = "group_leader", requires_all = ["policy", "eq_dir"])]
-    group: bool,
+    pub group: bool,
     /// Have 1 to 5 sessions accept invitations only from this external leader.
     #[arg(long, value_name = "NAME", requires_all = ["policy", "eq_dir"])]
     group_leader: Option<String>,

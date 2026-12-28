@@ -57,13 +57,19 @@ impl<'a, R> From<SimulationFrame<'a, R>> for UpdateFrame<'a> {
     }
 }
 
+struct Defense {
+    goals: GoalSource,
+    policy: TrajectorySource,
+    group: bool,
+}
+
 /// One session, one producer identity, potentially several zone admissions.
 pub struct AgentController {
     timeline: ControlTimeline,
     evidence: ObservationOwner,
     dispatch: AgentDispatch,
     heuristic: HeuristicMeleePolicy,
-    after_defense: Option<(GoalSource, TrajectorySource)>,
+    after_defense: Option<Defense>,
     goals: GoalSource,
     motion: LocomotionIntent,
     navigation: Option<NavigationScope>,
@@ -195,15 +201,33 @@ impl AgentController {
     /// Start between intervals and arm separately. A recording-only session
     /// cannot enter this mode.
     pub fn begin_setup_defense(&mut self) {
+        self.begin_defense(false);
+    }
+
+    /// Keep helping the confirmed group during shutdown. Retain a pinned
+    /// assist, but never start a fresh pull for a hold-camp goal.
+    pub fn begin_group_defense(&mut self) {
+        self.begin_defense(true);
+    }
+
+    fn begin_defense(&mut self, group: bool) {
         if !self.setup_defending()
             && let Some(policy) = self.timeline.begin_setup_defense()
         {
-            let goals = std::mem::replace(&mut self.goals, GoalSource::new(GoalDirective::Idle));
-            self.after_defense = Some((goals, policy));
+            let goal = match self.base_goal() {
+                assist @ GoalDirective::AssistMember { .. } if group => assist.clone(),
+                _ => GoalDirective::Idle,
+            };
+            let goals = std::mem::replace(&mut self.goals, GoalSource::new(goal));
+            self.after_defense = Some(Defense {
+                goals,
+                policy,
+                group,
+            });
         }
     }
 
-    /// Whether the runner has reserved decisions for self-defense.
+    /// Whether the runner has reserved decisions for local defense.
     #[must_use]
     pub fn setup_defending(&self) -> bool {
         self.after_defense.is_some()
@@ -213,10 +237,10 @@ impl AgentController {
     /// configured policy. Pending gameplay receipts survive the transition.
     #[must_use]
     pub fn end_setup_defense(&mut self) -> Option<TrajectoryFrame> {
-        let (goals, policy) = self.after_defense.take()?;
+        let defense = self.after_defense.take()?;
         let completed = self.gap();
-        self.goals = goals;
-        self.timeline.restore_policy(policy);
+        self.goals = defense.goals;
+        self.timeline.restore_policy(defense.policy);
         completed
     }
 
@@ -405,7 +429,11 @@ impl AgentController {
         // Ordinary Idle can also protect a groupmate. While the roster is
         // incomplete, keep the victim evidence but narrow permission to self.
         // A missing attacker has already caused an observation gap.
-        if self.setup_defending() {
+        if self
+            .after_defense
+            .as_ref()
+            .is_some_and(|defense| !defense.group)
+        {
             obs.goal_has_live_target = false;
             for actor in obs.target.iter_mut().chain(&mut obs.nearby) {
                 actor.combat.goal_authorized &= actor.combat.is_hitting_me;

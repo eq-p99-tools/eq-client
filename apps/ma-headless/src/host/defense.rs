@@ -12,12 +12,35 @@ impl Host {
         self.defending() || (self.goal_bound && self.outage.is_none())
     }
 
-    pub(super) fn defend(&mut self, now: Instant, output: &mut Output) -> bool {
+    fn under_attack(&self, now: Instant) -> bool {
+        self.controller
+            .as_ref()
+            .is_some_and(|agent| agent.under_attack(&self.world, self.elapsed(now)))
+    }
+
+    pub(super) fn ending_together(&self, now: Instant) -> bool {
+        self.queue.group_managed && self.phase == super::CampPhase::Running && self.camp_due(now)
+    }
+
+    /// Sample all slots after draining events, before anyone can sit down.
+    pub fn group_under_attack<'a>(
+        members: impl IntoIterator<Item = &'a Self>,
+        now: Instant,
+    ) -> bool {
+        members
+            .into_iter()
+            .any(|member| !member.done() && member.ending_together(now) && member.under_attack(now))
+    }
+
+    pub(super) fn defend(&mut self, now: Instant, output: &mut Output, group: bool) -> bool {
+        if !group && !self.under_attack(now) {
+            return false;
+        }
         let elapsed = self.elapsed(now);
         let Some(agent) = self.controller.as_mut() else {
             return false;
         };
-        if self.options.policy.is_none() || !agent.under_attack(&self.world, elapsed) {
+        if self.options.policy.is_none() {
             return false;
         }
         if !agent.setup_defending() {
@@ -28,7 +51,11 @@ impl Host {
             if self.outage.is_some() {
                 agent.reconnect();
             }
-            agent.begin_setup_defense();
+            if group {
+                agent.begin_group_defense();
+            } else {
+                agent.begin_setup_defense();
+            }
             if !agent.setup_defending() {
                 return false;
             }

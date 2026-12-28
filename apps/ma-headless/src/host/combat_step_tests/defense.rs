@@ -100,7 +100,7 @@ fn final_camp_stops_model_decisions_but_a_recent_hit_defers_sitting() {
     rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
     assert!(rig.host.decide(rig.now, None, &mut rig.output).is_none());
     assert!(rig.host.world.attack().on());
-    assert!(!rig.host.camping);
+    assert!(!rig.host.phase.waiting_for_reply());
     assert!(
         rig.sent
             .try_iter()
@@ -200,4 +200,197 @@ fn setup_defense_does_not_camp_through_an_ongoing_fight_or_extend_the_deadline()
         Err("fight continued until camp deadline")
     );
     assert!(rig.sent.try_recv().is_err());
+}
+
+fn grouped() -> Rig {
+    let mut rig = forming("heuristic");
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.now += Duration::from_secs(20);
+    rig
+}
+
+fn group_frame(helper: &mut Rig, tank: &mut Rig, now: Instant) {
+    let fighting = Host::group_under_attack([&helper.host, &tank.host], now);
+    for rig in [helper, tank] {
+        rig.host.prepare_frame(None, now, &mut rig.output, fighting);
+    }
+}
+
+#[test]
+fn an_unhit_helper_waits_for_the_last_group_attack_before_sitting() {
+    let mut helper = grouped();
+    let mut tank = grouped();
+    let now = tank.now;
+    punched(&mut tank);
+    group_frame(&mut helper, &mut tank, now);
+    assert!(helper.host.defending());
+    assert!(helper.sent.try_recv().is_err());
+    helper.now = now + Duration::from_secs(4);
+    punched(&mut helper);
+    group_frame(&mut helper, &mut tank, now + Duration::from_secs(8));
+    assert!(tank.host.defending());
+    assert!(tank.sent.try_recv().is_err());
+    group_frame(&mut helper, &mut tank, now + Duration::from_secs(9));
+    check_camp(&helper.sent);
+    check_camp(&tank.sent);
+}
+
+#[test]
+fn every_slot_shares_the_first_fight_deadline() {
+    let mut helper = grouped();
+    let mut tank = grouped();
+    let start = tank.now;
+    for seconds in (0..=60).step_by(4) {
+        tank.now = start + Duration::from_secs(seconds);
+        punched(&mut tank);
+        group_frame(&mut helper, &mut tank, start + Duration::from_secs(seconds));
+    }
+    for rig in [helper, tank] {
+        assert_eq!(
+            rig.host.outcome(),
+            Err("fight continued until camp deadline")
+        );
+        assert!(rig.sent.try_recv().is_err());
+    }
+}
+
+fn status(rig: &mut Rig, status: CampStatus) {
+    rig.receive(ClientEvent::World(WorldEvent::Camp(status)));
+}
+
+fn posture(rig: &mut Rig, posture: PostureState) {
+    rig.receive(ClientEvent::World(WorldEvent::Posture {
+        spawn_id: 9,
+        posture,
+    }));
+}
+
+fn seated(rig: &mut Rig) {
+    rig.tick(0);
+    check_camp(&rig.sent);
+    posture(rig, PostureState::Sitting);
+    status(rig, CampStatus::Preparing);
+}
+
+fn interrupted(rig: &mut Rig) {
+    posture(rig, PostureState::Standing);
+    status(
+        rig,
+        CampStatus::Abandoned {
+            by: eq_client_core::CampEnd::Other,
+        },
+    );
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    punched(rig);
+}
+
+#[test]
+fn a_hit_during_preparation_allows_one_new_fight_and_reply_window() {
+    let mut rig = grouped();
+    seated(&mut rig);
+    rig.now += Duration::from_secs(59);
+    interrupted(&mut rig);
+    let start = rig.now;
+    for seconds in (0..=52).step_by(4) {
+        rig.now = start + Duration::from_secs(seconds);
+        punched(&mut rig);
+        rig.tick(0);
+        assert!(rig.host.defending());
+        assert!(rig.sent.try_recv().is_err());
+    }
+    rig.now = start + Duration::from_secs(59);
+    seated(&mut rig);
+    rig.now += Duration::from_secs(59);
+    status(&mut rig, CampStatus::LoggingOut);
+    status(&mut rig, CampStatus::Camped);
+    assert_eq!(rig.host.outcome(), Ok(()));
+}
+
+#[test]
+fn repeated_attacks_cannot_extend_the_recovery_window() {
+    let mut rig = grouped();
+    seated(&mut rig);
+    rig.now += Duration::from_secs(55);
+    interrupted(&mut rig);
+    let start = rig.now;
+    for seconds in (0..60).step_by(4) {
+        rig.now = start + Duration::from_secs(seconds);
+        punched(&mut rig);
+        rig.tick(0);
+        assert!(!rig.host.done());
+    }
+    rig.now = start + Duration::from_secs(60);
+    rig.tick(0);
+    assert_eq!(
+        rig.host.outcome(),
+        Err("fight continued until camp deadline")
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn neither_a_second_interruption_nor_a_sent_logout_can_repeat() {
+    for logout in [true, false] {
+        let mut rig = grouped();
+        seated(&mut rig);
+        if logout {
+            status(&mut rig, CampStatus::LoggingOut);
+        } else {
+            interrupted(&mut rig);
+            rig.now += Duration::from_secs(6);
+            seated(&mut rig);
+        }
+        interrupted(&mut rig);
+        rig.tick(6);
+        assert_eq!(rig.host.outcome(), Err("camp refused or interrupted"));
+        assert!(rig.sent.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_stun_waits_for_control_and_a_confirmed_stand_before_retry() {
+    let mut rig = grouped();
+    seated(&mut rig);
+    let stun = |revision, state| {
+        ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+            session_id: 7,
+            event: ControlAnswer::Stun { revision, state },
+        }))
+    };
+    rig.receive(stun(1, StunState::Stunned));
+    status(
+        &mut rig,
+        CampStatus::Abandoned {
+            by: eq_client_core::CampEnd::Stunned,
+        },
+    );
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    rig.receive(stun(2, StunState::Clear));
+    rig.tick(0);
+    assert!(
+        matches!(rig.sent.try_recv(), Ok(ClientCommand::Posture(command))
+        if matches!(command.command, PostureCommand::Set { posture: Posture::Standing, .. }))
+    );
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    posture(&mut rig, PostureState::Standing);
+    seated(&mut rig);
+    rig.tick(60);
+    assert_eq!(rig.host.outcome(), Err("camp reply timed out"));
+}
+
+#[test]
+fn an_unrelated_abandonment_never_authorizes_another_camp() {
+    use eq_client_core::CampEnd;
+    for by in [CampEnd::Other, CampEnd::Moving, CampEnd::Standing] {
+        let mut rig = grouped();
+        seated(&mut rig);
+        status(&mut rig, CampStatus::Abandoned { by });
+        punched(&mut rig);
+        rig.tick(6);
+        assert_eq!(rig.host.outcome(), Err("camp refused or interrupted"));
+        assert!(rig.sent.try_recv().is_err());
+    }
 }

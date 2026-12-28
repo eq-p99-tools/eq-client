@@ -132,6 +132,42 @@ fn setup_defense_counts_only_current_attacks_on_this_character() {
 }
 
 #[test]
+fn group_defense_keeps_the_assist_and_can_select_a_groupmates_attacker() {
+    use eq_client_core::{SpawnKind, group::GroupUpdate};
+    let (mut host, mut agent) = Host::new(Some(model()));
+    let mut peer = crate::actors::tests::npc(22);
+    peer.kind = SpawnKind::Player;
+    peer.name = "Rin".into();
+    host.apply(&mut agent, WorldEvent::Spawns(vec![peer]), 0);
+    host.apply(
+        &mut agent,
+        WorldEvent::Group(GroupUpdate::Members {
+            leader: "Example".into(),
+            members: vec!["Rin".into()],
+        }),
+        0,
+    );
+    let assist = GoalDirective::AssistMember {
+        member_spawn_id: 22,
+        member_revision: host.world.spawn(22).unwrap().revision,
+        role: CombatRole::MeleeDps,
+    };
+    agent.admission_goal(GoalSource::new(assist.clone()));
+    host.apply(&mut agent, swing(42, 22), 0);
+    agent.begin_group_defense();
+    agent.arm(0);
+    assert!(agent.beat(host.frame(0)).unwrap().request.is_none());
+    let defense = agent.end_setup_defense().unwrap();
+    assert_eq!(defense.source, TrajectorySource::Heuristic);
+    assert_eq!(defense.obs.goal, assist);
+    assert!(defense.obs.goal_has_live_target);
+    assert!(matches!(
+        defense.intent.combat.target,
+        Some(TargetAction::Select { spawn_id: 42, .. })
+    ));
+}
+
+#[test]
 fn setup_defense_ignores_the_selected_group_attack_and_restores_the_model() {
     use eq_client_core::{
         SpawnKind,

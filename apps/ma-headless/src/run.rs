@@ -111,7 +111,7 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
     let mut result = drive(
         &mut sessions,
         launches.into_iter(),
-        Duration::from_secs(args.seconds),
+        args,
         &mut cache,
         &mut link,
         &mut output,
@@ -145,11 +145,12 @@ pub(crate) fn next_login(
 fn drive(
     sessions: &mut Vec<Session>,
     mut pending: std::vec::IntoIter<Launch>,
-    duration: Duration,
+    args: &Args,
     cache: &mut Option<ZoneCache>,
     link: &mut Option<InferenceLink>,
     output: &mut Output,
 ) -> Outcome {
+    let duration = Duration::from_secs(args.seconds);
     let mut result = Ok(());
     let mut clock = Clock {
         next: Instant::now(),
@@ -177,8 +178,16 @@ fn drive(
         let frame = clock.due(Instant::now());
         for session in sessions.iter_mut() {
             session.drain(Instant::now(), output);
+        }
+        let now = Instant::now();
+        let fighting = args.group
+            && frame.is_some()
+            && crate::host::Host::group_under_attack(sessions.iter().map(|s| &s.host), now);
+        for session in sessions.iter_mut() {
             if frame.is_some() {
-                session.host.prepare(cache.as_mut(), Instant::now(), output);
+                session
+                    .host
+                    .prepare_frame(cache.as_mut(), now, output, fighting);
             }
             if session.host.done() {
                 session.host.close(Instant::now(), output);
