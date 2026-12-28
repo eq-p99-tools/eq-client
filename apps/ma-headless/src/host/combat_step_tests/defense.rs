@@ -211,7 +211,7 @@ fn grouped() -> Rig {
 
 fn group_frame(helper: &mut Rig, tank: &mut Rig, now: Instant) {
     let fighting = Host::group_under_attack([&helper.host, &tank.host], now);
-    for rig in [&helper, &tank] {
+    for rig in [helper, tank] {
         rig.host.prepare_frame(None, now, &mut rig.output, fighting);
     }
 }
@@ -245,7 +245,7 @@ fn every_slot_shares_the_first_fight_deadline() {
         punched(&mut tank);
         group_frame(&mut helper, &mut tank, start + Duration::from_secs(seconds));
     }
-    for rig in [helper, tank] {
+    for rig in [&helper, &tank] {
         assert_eq!(
             rig.host.outcome(),
             Err("fight continued until camp deadline")
