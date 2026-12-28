@@ -1,5 +1,7 @@
 //! One opt-in group per launch. The runner owns invitations until every
 //! slot sees the requested roster. Policy replies cannot change that roster.
+pub(crate) mod diagnostics;
+
 use eq_client_agent::{AgentController, CommandContext, SocialAction};
 use eq_client_core::{Capability, outbox::Sender, world::ClientWorld};
 
@@ -68,22 +70,25 @@ impl Group {
         if !self.admitted(world) {
             return;
         }
-        if self.me != self.leader {
-            if !self.accepted
-                && world.group().is_none()
-                && world
-                    .group_invitation()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(&self.leader))
-                && let Some(id) = world.group_invitation_id()
-            {
-                let action = SocialAction::GroupAccept {
-                    invitation_id: id.get(),
-                };
+        let leading = self.me == self.leader;
+        if let Some(inviter) = world.group_invitation() {
+            let Some(id) = world.group_invitation_id() else {
+                return;
+            };
+            let invitation_id = id.get();
+            if leading || !inviter.eq_ignore_ascii_case(&self.leader) {
+                // Only one invitation can wait. The ordinary response lane
+                // blocks repeats even on timeout, until the worker declines
+                // the offer or a different invitation takes its place.
+                let action = SocialAction::GroupDecline { invitation_id };
+                let _ = agent.setup_group(world, sender, commands, action);
+            } else if !self.accepted && world.group().is_none() {
+                let action = SocialAction::GroupAccept { invitation_id };
                 self.accepted = agent.setup_group(world, sender, commands, action).is_ok();
             }
             return;
         }
-        if world.group_invitation().is_some()
+        if !leading
             || world.group().is_some_and(|group| {
                 !world.leads_group()
                     || group.members.iter().any(|name| {

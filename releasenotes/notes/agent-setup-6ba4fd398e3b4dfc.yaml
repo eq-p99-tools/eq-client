@@ -1,0 +1,3 @@
+fixes:
+  - "During group setup, `ma-headless` declines unexpected invitations and reports missing slots if the group cannot form."
+  - "The melee policy stops asking to move once it reaches camp on sloping ground. When a destination is a storey above you, navigation can continue up the stairs."

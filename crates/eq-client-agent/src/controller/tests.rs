@@ -159,7 +159,7 @@ fn runner_invites_before_binding_use_the_real_queue_and_pending_peer() {
 }
 
 #[test]
-fn runner_answers_only_the_current_invitation_without_declining_or_disbanding() {
+fn runner_answers_only_the_current_invitation_once_and_never_disbands() {
     use eq_client_core::group::{GroupUpdate, InvitationId, InvitationKind};
     let (mut host, mut agent) = Host::new(None);
     host.apply(
@@ -174,7 +174,6 @@ fn runner_answers_only_the_current_invitation_without_declining_or_disbanding() 
     );
     let mut send = |action| agent.setup_group(&host.world, &host.queue, host.context, action);
     for action in [
-        SocialAction::GroupDecline { invitation_id: 7 },
         SocialAction::GroupDisband,
         SocialAction::Chat {
             channel: crate::ChatChannel::Say,
@@ -188,7 +187,15 @@ fn runner_answers_only_the_current_invitation_without_declining_or_disbanding() 
         send(SocialAction::GroupAccept { invitation_id: 6 }),
         Err(RejectionReason::StaleRevision)
     );
+    assert_eq!(
+        send(SocialAction::GroupDecline { invitation_id: 6 }),
+        Err(RejectionReason::StaleRevision)
+    );
     send(SocialAction::GroupAccept { invitation_id: 7 }).unwrap();
+    assert_eq!(
+        send(SocialAction::GroupDecline { invitation_id: 7 }),
+        Err(RejectionReason::ControlRevoked)
+    );
     assert_eq!(
         send(SocialAction::GroupAccept { invitation_id: 7 }),
         Err(RejectionReason::ControlRevoked)

@@ -66,15 +66,19 @@ ma-headless --eq-dir <installation> --sessions 2 --group-leader Leader --policy 
 ```
 
 Replace the example coordinates with a safe camp in the chosen zone.
-Followers answer only a current invitation from the configured leader.
-Other invitations stay unanswered. Each queued invitation consumes that
+During setup, followers accept only a current invitation from the
+configured leader and decline other invitations. The headless leader
+declines all incoming invitations during setup. Only one invitation
+can wait at a time. Let a decline finish before inviting a follower
+from a watched client. Each queued invitation consumes that
 peer's attempt for this login, including after a refusal or timeout. A new
 launch starts a fresh setup. No automatic disband or retry occurs.
 
 Setup allows two minutes after admission. All headless slots must see the
 configured leader, exact membership and each peer in the zone before the
 common run clock starts. The runner reports failure if it camps during
-setup. Managed policies cannot change group membership during the run.
+setup. Check the slot numbers and reasons on standard error for missing
+members. Managed policies cannot change group membership during the run.
 
 ## Inference and steering
 

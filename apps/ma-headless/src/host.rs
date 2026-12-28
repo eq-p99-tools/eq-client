@@ -522,6 +522,13 @@ impl Host {
         })
     }
 
+    /// Sample roster evidence before the first failed slot leaves the zone.
+    pub fn setup_snapshot(&self) -> Option<(&crate::group::Group, &ClientWorld, bool)> {
+        self.group
+            .as_ref()
+            .map(|group| (group, &self.world, self.done() || self.camping.is_some()))
+    }
+
     pub fn group_ready(&self) -> bool {
         !self.done()
             && self.camping.is_none()
