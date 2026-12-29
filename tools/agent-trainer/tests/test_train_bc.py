@@ -23,11 +23,20 @@ from eq_agent_trainer.contract import (
     TrajectorySource,
 )
 from eq_agent_trainer.dataset import (
+    RecordingExclusion,
+    RecordingExclusions,
     RecordingReport,
+    apply_recording_exclusions,
+    check_recording_self_velocity_consistency,
+    check_recording_stuck_safety,
     check_recording_velocity_sanity,
+    inspect_recording,
     read_eqtraj_checked,
+    read_recording_exclusions,
+    recording_exclude_path,
     recording_report_path,
     write_eqtraj,
+    write_recording_exclusions,
     write_recording_report,
 )
 from eq_agent_trainer.featurizer import FeaturizerConfig
@@ -95,6 +104,10 @@ def _make_episode_frames(
         raw_obs = make_solo_obs(tick_ms=1000 + t * 100, auto_attack_on=(t % 2 == 1))
         obs = dataclasses.replace(
             raw_obs,
+            self_state=dataclasses.replace(
+                raw_obs.self_state,
+                pos=(10.0 + 0.3 * t, 20.0 + 0.4 * t, 0.0),
+            ),
             goal=dataclasses.replace(
                 raw_obs.goal,
                 camp_filter=CampFilter(
@@ -1117,3 +1130,515 @@ def test_aggregate_stats_weights_loss_by_supervised_steps() -> None:
     zero_agg = _aggregate_stats([_chunk(4.2, 0), _chunk(1.5, 0)])
     assert zero_agg.supervised_steps == 0
     assert zero_agg.loss == 0.0
+
+
+def test_recording_exclusions_schema_roundtrip_and_validation(tmp_path: Path) -> None:
+    """`<recording>.exclude.json` round-trips cleanly and rejects malformed schemas loudly."""
+    eq_path = tmp_path / "run.eqtraj"
+    assert recording_exclude_path(eq_path).name == "run.eqtraj.exclude.json"
+    assert read_recording_exclusions(eq_path) is None
+
+    excls = RecordingExclusions(
+        exclusions=(
+            RecordingExclusion(
+                slot=3,
+                from_frame=4711,
+                to_frame=None,
+                from_tick=788,
+                to_tick=None,
+                reason="stuck at an obstacle",
+            ),
+            RecordingExclusion(slot=5, episode_id=2, reason="exclude episode 2 of slot 5"),
+        )
+    )
+    write_recording_exclusions(eq_path, excls)
+    loaded = read_recording_exclusions(eq_path)
+    assert loaded == excls
+
+    # Invalid top-level & entry payloads must raise ValueError
+    bad_payloads: list[object] = [
+        [],
+        {"version": 2, "exclusions": []},
+        {"version": True, "exclusions": []},
+        {"version": 1, "exclusions": [], "extra": 1},
+        {"version": 1, "exclusions": "not-a-list"},
+        {"version": 1, "exclusions": [{"slot": 1, "reason": "ok", "start_tick": 5}]},
+        {"version": 1, "exclusions": [{"slot": -1, "reason": "neg slot"}]},
+        {"version": 1, "exclusions": [{"slot": True, "reason": "bool slot"}]},
+        {"version": 1, "exclusions": [{"slot": 1, "reason": "   "}]},
+        {"version": 1, "exclusions": [{"slot": 1, "from_frame": 10, "to_frame": 5, "reason": "x"}]},
+        {"version": 1, "exclusions": [{"slot": 1, "from_tick": 10, "to_tick": 5, "reason": "x"}]},
+        {"version": 1, "exclusions": [{"slot": 1, "from_tick": True, "reason": "x"}]},
+    ]
+    for payload in bad_payloads:
+        with pytest.raises(ValueError):
+            RecordingExclusions.from_dict(payload)
+
+
+def test_apply_recording_exclusions_tail_middle_whole_slot_and_crosscheck() -> None:
+    """Exclusions cut episodes as truncated (never finished), never join gaps, and cross-check."""
+    heur = TrajectorySource(kind="Heuristic")
+    slot1 = _make_sourced_episode(agent_id=1, session_id=10, episode_id=2, sources=[heur] * 10)
+    slot3 = _make_sourced_episode(agent_id=3, session_id=30, episode_id=2, sources=[heur] * 10)
+
+    # Mark last frame of slot1 as SelfDied (natural finish) and tick 4 of slot3 as SelfDied
+    # (right before a tail cut — cut must still force truncated=True, terminated=False!).
+    slot1[-1] = dataclasses.replace(
+        slot1[-1],
+        obs=dataclasses.replace(slot1[-1].obs, events=(AgentEvent(kind="SelfDied"),)),
+    )
+    slot3[4] = dataclasses.replace(
+        slot3[4],
+        obs=dataclasses.replace(slot3[4].obs, events=(AgentEvent(kind="SelfDied"),)),
+    )
+
+    # Interleave slots so file_idx != tick_id: slot1 at even indices, slot3 at odd indices.
+    interleaved: list[TrajectoryFrame] = []
+    for f1, f3 in zip(slot1, slot3, strict=True):
+        interleaved.append(f1)
+        interleaved.append(f3)
+
+    # 1. Middle cut on slot 1 (ticks 3..5 == file 6..10) + tail cut on slot 3 (tick >= 5)
+    excls = RecordingExclusions(
+        exclusions=(
+            RecordingExclusion(
+                slot=1,
+                from_frame=6,
+                to_frame=10,
+                from_tick=3,
+                to_tick=5,
+                reason="middle glitch",
+            ),
+            RecordingExclusion(
+                slot=3,
+                from_frame=11,
+                to_frame=None,
+                from_tick=5,
+                to_tick=None,
+                reason="stuck at obstacle",
+            ),
+        )
+    )
+    applied = apply_recording_exclusions(interleaved, excls, source="interleaved.eqtraj")
+    assert applied.excluded_frame_count == 3 + 5
+    assert applied.kept_frame_count == 7 + 5
+    assert len(applied.segments) == 3
+
+    s1_a, s1_b, s3_a = applied.segments
+    # Slot 1 segment 0: ticks 0..2, ended by middle cut -> truncated=True, terminated=False
+    assert s1_a.key == (1, 10, 2)
+    assert s1_a.segment_index == 0
+    assert [f.tick_id for f in s1_a.frames] == [0, 1, 2]
+    assert s1_a.truncated is True
+    assert s1_a.terminated is False
+    assert s1_a.cut_by_exclusion is True
+    assert s1_a.started_after_cut is False
+
+    # Slot 1 segment 1: ticks 6..9, separate segment after gap (never joined!), natural SelfDied end
+    assert s1_b.key == (1, 10, 2)
+    assert s1_b.segment_index == 1
+    assert [f.tick_id for f in s1_b.frames] == [6, 7, 8, 9]
+    assert s1_b.started_after_cut is True
+    assert s1_b.cut_by_exclusion is False
+    assert s1_b.terminated is True
+    assert s1_b.truncated is False
+
+    # Slot 3 segment 0: ticks 0..4, cut off at tick 5 -> truncated=True, terminated=False
+    # even though tick 4 carried SelfDied!
+    assert s3_a.key == (3, 30, 2)
+    assert [f.tick_id for f in s3_a.frames] == [0, 1, 2, 3, 4]
+    assert s3_a.truncated is True
+    assert s3_a.terminated is False
+    assert s3_a.cut_by_exclusion is True
+
+    # 2. Whole-slot exclusion (all 4 bounds None) removes slot 3 completely
+    whole = apply_recording_exclusions(
+        interleaved,
+        RecordingExclusions(exclusions=(RecordingExclusion(slot=3, reason="bad slot"),)),
+    )
+    assert [seg.key for seg in whole.segments] == [(1, 10, 2)]
+    assert whole.excluded_frame_count == 10
+
+    # 3. Mismatched frame vs tick bounds raises ValueError (catches file-idx vs tick mixup)
+    bad_mismatch = RecordingExclusions(
+        exclusions=(
+            RecordingExclusion(
+                slot=3,
+                from_frame=11,
+                from_tick=11,  # wrong: file index 11 is tick 5!
+                reason="bad mixup",
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="mismatched frame bounds"):
+        apply_recording_exclusions(interleaved, bad_mismatch)
+
+    # 4. Nonexistent slot raises ValueError explicitly
+    bad_slot = RecordingExclusions(
+        exclusions=(RecordingExclusion(slot=99, from_tick=0, reason="nonexistent slot"),)
+    )
+    with pytest.raises(ValueError, match="not present"):
+        apply_recording_exclusions(interleaved, bad_slot)
+
+    # 5. Out-of-range bounds on an existing slot matching 0 frames raises ValueError
+    bad_zero = RecordingExclusions(
+        exclusions=(RecordingExclusion(slot=1, from_tick=999, reason="beyond end"),)
+    )
+    with pytest.raises(ValueError, match="matched 0 frames"):
+        apply_recording_exclusions(interleaved, bad_zero)
+
+    # 6. Overlapping exclusion ranges on the same slot raise ValueError
+    bad_overlap = RecordingExclusions(
+        exclusions=(
+            RecordingExclusion(slot=1, from_tick=2, to_tick=5, reason="first range"),
+            RecordingExclusion(slot=1, from_tick=5, to_tick=7, reason="overlaps tick 5"),
+        )
+    )
+    with pytest.raises(ValueError, match="overlaps earlier exclusion"):
+        apply_recording_exclusions(interleaved, bad_overlap)
+
+
+def test_load_episodes_and_train_bc_respect_exclusions_without_joining_gaps(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`load_episodes_from_paths` and `train_bc` keep cut segments disjoint and in one split."""
+    cfg = BCTrainConfig(
+        burn_in=1,
+        train_len=2,
+        window_stride=2,
+        batch_size=2,
+        epochs=1,
+        val_fraction=0.5,
+        device="cpu",
+        use_bf16=False,
+        enable_tensorboard=False,
+    )
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    # Two slots: slot 1 has a middle cut (ticks 4..6 excluded -> segments [0..3] and [7..11]),
+    # slot 2 is clean (ticks 0..7). Interleave so file_idx != tick_id.
+    slot1 = _make_sourced_episode(agent_id=1, session_id=11, episode_id=1, sources=[heur] * 12)
+    slot2 = _make_sourced_episode(agent_id=2, session_id=22, episode_id=1, sources=[heur] * 8)
+    frames: list[TrajectoryFrame] = []
+    for i in range(12):
+        frames.append(slot1[i])
+        if i < 8:
+            frames.append(slot2[i])
+
+    rec_path = tmp_path / "cut_run.eqtraj"
+    _write_clean_eqtraj(rec_path, header, frames)
+    write_recording_exclusions(
+        rec_path,
+        RecordingExclusions(
+            exclusions=(
+                RecordingExclusion(
+                    slot=1,
+                    from_frame=8,
+                    to_frame=12,
+                    from_tick=4,
+                    to_tick=6,
+                    reason="stuck mid-run",
+                ),
+            )
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        caplog.clear()
+        eps = load_episodes_from_paths([rec_path], cfg)
+    assert any(
+        "Excluded 3 frame(s)" in r.message
+        and "slot 1" in r.message
+        and "stuck mid-run" in r.message
+        for r in caplog.records
+    )
+    assert [(ep.key, ep.segment_index, ep.length) for ep in eps] == [
+        ((1, 11, 1), 0, 4),
+        ((1, 11, 1), 1, 5),
+        ((2, 22, 1), 0, 8),
+    ]
+    assert eps[0].truncated is True
+    assert eps[0].terminated is False
+    assert eps[0].cut_by_exclusion is True
+    assert eps[1].recurrent_reset[0]  # fresh recurrent reset after gap
+    assert eps[1].truncated is True and eps[1].terminated is False
+
+    # End-to-end train_bc must keep BOTH segments of slot 1 (neither overwritten!) in one split
+    res = train_bc([rec_path], tmp_path / "bc_out", cfg)
+    assert res.train_episodes + res.val_episodes == 3
+    assert {res.train_episodes, res.val_episodes} == {1, 2}
+
+    # Malformed .exclude.json must fail loudly rather than silently training on excluded frames
+    recording_exclude_path(rec_path).write_text(
+        '{"version": 99, "exclusions": []}\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Unsupported RecordingExclusions version"):
+        load_episodes_from_paths([rec_path], cfg)
+
+
+def test_check_recording_stuck_safety_and_loader_warnings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Stuck safety check reports per-slot stuck & still-with-target time and catches stalls."""
+    # 1. Empty frames -> clean report
+    empty = check_recording_stuck_safety([], source="empty.eqtraj")
+    assert empty.frames_checked == 0
+    assert empty.slots == ()
+    assert empty.warnings == ()
+
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    # Slot 1: healthy melee fighting (standing still IN melee range for 16 ticks = 1.6 s) +
+    # 4 moving ticks with zeroed velocity but changing pos (must NOT count as still!)
+    s1_raw = _make_sourced_episode(agent_id=1, session_id=101, episode_id=1, sources=[heur] * 20)
+    s1: list[TrajectoryFrame] = []
+    for t, f in enumerate(s1_raw):
+        pos = (float(t - 15) if t >= 16 else 0.0, 0.0, 0.0)
+        assert f.obs.target is not None
+        s1.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state, pos=pos, vel=(0.0, 0.0, 0.0), stuck=False
+                    ),
+                    target=dataclasses.replace(f.obs.target, in_melee_range=True),
+                ),
+            )
+        )
+
+    # Slot 2: stuck=True from tick 10..69 (60 ticks = 6.0 s >= 5.0 s warn threshold)
+    s2_raw = _make_sourced_episode(agent_id=2, session_id=102, episode_id=1, sources=[heur] * 70)
+    s2: list[TrajectoryFrame] = []
+    for t, f in enumerate(s2_raw):
+        assert f.obs.target is not None
+        s2.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state,
+                        pos=(float(t) if t < 10 else 9.0, 0.0, 0.0),
+                        vel=(10.0, 0.0, 0.0) if t < 10 else (0.0, 0.0, 0.0),
+                        stuck=(t >= 10),
+                    ),
+                    target=dataclasses.replace(f.obs.target, in_melee_range=(t < 10)),
+                ),
+            )
+        )
+
+    # Slot 3: stuck=False, standing still out of melee range with a target for 110 ticks (11.0 s)
+    s3_raw = _make_sourced_episode(agent_id=3, session_id=103, episode_id=1, sources=[heur] * 115)
+    s3: list[TrajectoryFrame] = []
+    for t, f in enumerate(s3_raw):
+        assert f.obs.target is not None
+        s3.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state,
+                        pos=(float(t) if t < 5 else 4.0, 0.0, 0.0),
+                        vel=(10.0, 0.0, 0.0) if t < 5 else (0.0, 0.0, 0.0),
+                        stuck=False,
+                    ),
+                    target=dataclasses.replace(f.obs.target, in_melee_range=(t < 5)),
+                ),
+            )
+        )
+
+    all_frames = [*s1, *s2, *s3]
+    report = check_recording_stuck_safety(all_frames, source="stalls.eqtraj")
+    assert [s.slot for s in report.slots] == [1, 2, 3]
+    st1, st2, st3 = report.slots
+
+    # Slot 1: 0 stuck, 1.6 s still in melee (moving ticks 16..19 excluded via pos delta)
+    assert st1.stuck_ticks == 0
+    assert st1.still_with_target_ticks == 16
+    assert st1.still_with_target_out_of_melee_ticks == 0
+
+    # Slot 2: 60 stuck ticks starting at file index 20+10=30, tick 10
+    assert st2.stuck_ticks == 60
+    assert st2.stuck_sec == pytest.approx(6.0)
+    assert st2.first_stuck_frame == 30
+    assert st2.first_stuck_tick == 10
+    assert st2.last_stuck_tick == 69
+
+    # Slot 3: 0 stuck ticks, 110 out-of-melee still ticks starting at file index 90+5=95, tick 5
+    assert st3.stuck_ticks == 0
+    assert st3.still_with_target_out_of_melee_ticks == 110
+    assert st3.max_still_out_of_melee_run_sec == pytest.approx(11.0)
+    assert st3.max_still_out_of_melee_start_frame == 95
+    assert st3.max_still_out_of_melee_start_tick == 5
+
+    # Warnings fire for slots 2 and 3, NOT slot 1
+    assert not any("Slot 1" in w for w in report.warnings)
+    assert any(
+        "Slot 2" in w and "first_frame=30" in w and "first_tick=10" in w for w in report.warnings
+    )
+    assert any(
+        "Slot 3" in w and "start_frame=95" in w and "start_tick=5" in w for w in report.warnings
+    )
+
+    # End-to-end: load_episodes_from_paths warns before exclusions, clean after .exclude.json
+    rec_path = tmp_path / "stalls.eqtraj"
+    _write_clean_eqtraj(rec_path, header, all_frames)
+    cfg = BCTrainConfig(burn_in=1, train_len=2, device="cpu", use_bf16=False)
+
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        load_episodes_from_paths([rec_path], cfg)
+    assert any("Slot 2" in r.message for r in caplog.records)
+    assert any("Slot 3" in r.message for r in caplog.records)
+
+    write_recording_exclusions(
+        rec_path,
+        RecordingExclusions(
+            exclusions=(
+                RecordingExclusion(slot=2, from_frame=30, from_tick=10, reason="stuck"),
+                RecordingExclusion(slot=3, from_frame=95, from_tick=5, reason="stalled oor"),
+            )
+        ),
+    )
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([rec_path], cfg)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert [(ep.key[0], ep.length, ep.truncated, ep.terminated) for ep in eps] == [
+        (1, 20, True, False),
+        (2, 10, True, False),
+        (3, 5, True, False),
+    ]
+
+    # inspect_recording reports both before and after exclusions accurately
+    inspected = inspect_recording(rec_path)
+    assert inspected["frames_excluded"] == 60 + 110
+    assert inspected["frames_kept"] == 20 + 10 + 5
+    assert len(inspected["stuck_before_exclusions"]["warnings"]) == 2
+    assert inspected["stuck_after_exclusions"]["warnings"] == []
+
+
+def test_check_recording_self_velocity_consistency_catches_mismatch_and_skips_jumps(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Self-velocity check flags `vel` vs `pos` delta mismatches and ignores zone/respawn jumps."""
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    # Slot 1: consistent 20 u/s run (2.0 u per 100 ms), with a ZoneChanged jump at tick 5
+    # and a SelfRespawned jump at tick 10 -> 0 mismatches, 2 jumps skipped.
+    s1_raw = _make_sourced_episode(agent_id=1, session_id=201, episode_id=1, sources=[heur] * 14)
+    s1: list[TrajectoryFrame] = []
+    x = 0.0
+    for t, f in enumerate(s1_raw):
+        events = ()
+        if t == 5:
+            x += 500.0
+            events = (AgentEvent(kind="ZoneChanged", zone="ecommons", admission_id=8),)
+        elif t == 10:
+            x -= 300.0
+            events = (AgentEvent(kind="SelfRespawned", zone="ecommons"),)
+        elif t > 0:
+            x += 2.0
+        s1.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    zone="ecommons" if t >= 5 else "qeynos2",
+                    admission_id=8 if t >= 5 else 7,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state,
+                        pos=(x, 0.0, 0.0),
+                        vel=(20.0, 0.0, 0.0) if t not in (5, 10) else (0.0, 0.0, 0.0),
+                    ),
+                    events=events,
+                ),
+            )
+        )
+
+    # Slot 2: moving 2.5 u per 100 ms (25 u/s) while self_state.vel stays (0, 0, 0) for 7 ticks
+    # (ticks 3..9) -> must warn naming slot 2, first_frame, and first_tick=3!
+    s2_raw = _make_sourced_episode(agent_id=2, session_id=202, episode_id=1, sources=[heur] * 12)
+    s2: list[TrajectoryFrame] = []
+    for t, f in enumerate(s2_raw):
+        moving = t >= 3
+        s2.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state,
+                        pos=(2.5 * max(0, t - 2), 0.0, 0.0),
+                        vel=(0.0, 0.0, 0.0),
+                    ),
+                    events=(),
+                ),
+            )
+            if moving
+            else dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state, pos=(0.0, 0.0, 0.0), vel=(0.0, 0.0, 0.0)
+                    ),
+                    events=(),
+                ),
+            )
+        )
+
+    all_frames = [*s1, *s2]
+    report = check_recording_self_velocity_consistency(all_frames, source="vel_check.eqtraj")
+    assert [s.slot for s in report.slots] == [1, 2]
+    st1, st2 = report.slots
+
+    assert st1.jumps_skipped == 2
+    assert st1.mismatch_ticks == 0
+    assert not any("Slot 1" in w for w in report.warnings)
+
+    assert st2.mismatch_ticks == 9
+    assert st2.first_mismatch_frame == 14 + 3
+    assert st2.first_mismatch_tick == 3
+    assert st2.first_reported_speed == pytest.approx(0.0)
+    assert st2.first_implied_speed == pytest.approx(25.0)
+    assert any(
+        "Slot 2" in w and "first_frame=17" in w and "first_tick=3" in w for w in report.warnings
+    )
+
+    # Wired into load_episodes_from_paths -> emits WARNING naming slot 2 & first_tick=3
+    rec_path = tmp_path / "vel_check.eqtraj"
+    _write_clean_eqtraj(rec_path, header, all_frames)
+    cfg = BCTrainConfig(burn_in=1, train_len=2, device="cpu", use_bf16=False)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        load_episodes_from_paths([rec_path], cfg)
+    assert any(
+        "Slot 2" in r.message
+        and "self_state.vel disagrees" in r.message
+        and "first_tick=3" in r.message
+        for r in caplog.records
+    )

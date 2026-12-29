@@ -21,6 +21,7 @@ import json
 import logging
 import math
 import random
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -36,13 +37,17 @@ from eq_agent_trainer.constants import ABILITY_SLOTS, MAX_GROUP_MEMBERS, MAX_NEA
 from eq_agent_trainer.contract import TrajectoryFrame
 from eq_agent_trainer.dataset import (
     EpisodeKey,
+    EpisodeSegment,
     SessionKey,
+    apply_recording_exclusions,
     check_recording_integrity,
+    check_recording_self_velocity_consistency,
+    check_recording_stuck_safety,
     check_recording_velocity_sanity,
     drop_last_episode_per_session,
-    group_episodes,
     read_eqtraj_checked,
     read_eqtraj_header,
+    read_recording_exclusions,
     split_episodes_by_id,
     validate_episode_continuity,
     validate_frame_privacy,
@@ -156,6 +161,10 @@ class PreparedEpisode:
     # Sample weighting & provenance
     sample_weight: np.ndarray  # float32[L] (0.0 for Model and fallback_tick frames)
     is_human: np.ndarray  # bool[L] (Human or HumanTakeover)
+    segment_index: int = 0
+    truncated: bool = False
+    terminated: bool = False
+    cut_by_exclusion: bool = False
 
 
 @dataclass(slots=True)
@@ -248,6 +257,11 @@ def prepare_episode(
     *,
     featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
     allow_human: bool = True,
+    segment_index: int = 0,
+    truncated: bool = False,
+    terminated: bool = False,
+    cut_by_exclusion: bool = False,
+    started_after_cut: bool = False,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
@@ -305,7 +319,9 @@ def prepare_episode(
         entity_mask[t] = feat.entity_mask
         group[t] = feat.group
         group_mask[t] = feat.group_mask
-        recurrent_reset[t] = bool(frame.recurrent_reset or frame.episode_reset)
+        recurrent_reset[t] = bool(
+            (t == 0 and started_after_cut) or frame.recurrent_reset or frame.episode_reset
+        )
 
         locomotion_mode[t] = labels.locomotion_mode
         steer[t] = labels.steer
@@ -349,6 +365,10 @@ def prepare_episode(
         posture_mask=posture_mask,
         sample_weight=sample_weight,
         is_human=is_human,
+        segment_index=segment_index,
+        truncated=truncated,
+        terminated=terminated,
+        cut_by_exclusion=cut_by_exclusion,
     )
 
 
@@ -802,7 +822,8 @@ def load_episodes_from_paths(
         else:
             raise FileNotFoundError(f"Trajectory path does not exist: {path}")
 
-    all_frames: list[TrajectoryFrame] = []
+    all_segments: list[EpisodeSegment] = []
+    seen_episode_keys: set[EpisodeKey] = set()
     disallowed_human_sessions: set[SessionKey] = set()
 
     for file_path in resolved:
@@ -825,40 +846,115 @@ def load_episodes_from_paths(
         integrity = check_recording_integrity(file_path, res)
         if not cfg.allow_legacy_recordings:
             validate_recording_observation_revision(integrity, source=file_path.name)
-        file_frames = res.frames
+
+        dropped_set: set[EpisodeKey] = set()
         if not integrity.clean:
-            file_frames, dropped = drop_last_episode_per_session(file_frames)
+            kept_after_drop, dropped = drop_last_episode_per_session(res.frames)
+            dropped_set = set(dropped)
             LOGGER.warning(
                 "Incomplete recording %s (%s); kept %d frames, dropped last episode per session: "
                 "%s",
                 file_path.name,
                 integrity.reason,
-                len(file_frames),
+                len(kept_after_drop),
                 dropped,
             )
 
-        vel_sanity = check_recording_velocity_sanity(file_frames, source=file_path.name)
+        exclusions = read_recording_exclusions(file_path)
+        applied = apply_recording_exclusions(
+            res.frames,
+            exclusions,
+            source=file_path.name,
+            require_contiguous_ticks=True,
+            dropped_episodes=dropped_set,
+        )
+        if exclusions is not None and applied.excluded_frame_count > 0:
+            LOGGER.info(
+                "Applied %d exclusion rule(s) to %s: excluded %d frame(s), kept %d frame(s) "
+                "across %d episode segment(s)",
+                len(applied.excluded_by_rule),
+                file_path.name,
+                applied.excluded_frame_count,
+                applied.kept_frame_count,
+                len(applied.segments),
+            )
+            for rule, count in applied.excluded_by_rule:
+                LOGGER.info(
+                    "Excluded %d frame(s) from %s slot %d (frames=%s..%s, ticks=%s..%s, reason=%r)",
+                    count,
+                    file_path.name,
+                    rule.slot,
+                    rule.from_frame,
+                    rule.to_frame,
+                    rule.from_tick,
+                    rule.to_tick,
+                    rule.reason,
+                )
+
+        kept_frames = [f for seg in applied.segments for f in seg.frames]
+        kept_indices = [i for seg in applied.segments for i in seg.frame_indices]
+
+        vel_sanity = check_recording_velocity_sanity(kept_frames, source=file_path.name)
         for warning_msg in vel_sanity.warnings:
             LOGGER.warning("%s", warning_msg)
 
-        all_frames.extend(file_frames)
+        self_vel_report = check_recording_self_velocity_consistency(
+            kept_frames, source=file_path.name, frame_indices=kept_indices
+        )
+        for warning_msg in self_vel_report.warnings:
+            LOGGER.warning("%s", warning_msg)
 
-    episodes = group_episodes(all_frames, require_contiguous_ticks=True)
+        stuck_report = check_recording_stuck_safety(
+            kept_frames, source=file_path.name, frame_indices=kept_indices
+        )
+        for slot_stat in stuck_report.slots:
+            LOGGER.info(
+                "Recording %s slot %d: %.1fs total, stuck=%.1fs (max_run=%.1fs), "
+                "still_with_target=%.1fs (out_of_melee=%.1fs, max_oor_run=%.1fs)",
+                file_path.name,
+                slot_stat.slot,
+                slot_stat.total_sec,
+                slot_stat.stuck_sec,
+                slot_stat.max_stuck_run_sec,
+                slot_stat.still_with_target_sec,
+                slot_stat.still_with_target_out_of_melee_sec,
+                slot_stat.max_still_out_of_melee_run_sec,
+            )
+        for warning_msg in stuck_report.warnings:
+            LOGGER.warning("%s", warning_msg)
+
+        file_keys: set[EpisodeKey] = set()
+        for seg in applied.segments:
+            if seg.key in seen_episode_keys:
+                raise ValueError(
+                    f"Duplicate episode {seg.key} across multiple files "
+                    "(check for merged files with a colliding session_id)"
+                )
+            file_keys.add(seg.key)
+            all_segments.append(seg)
+        seen_episode_keys.update(file_keys)
+
+    all_segments.sort(key=lambda seg: (seg.key, seg.segment_index))
     prepared: list[PreparedEpisode] = []
-    for key, ep_frames in sorted(episodes.items()):
-        skey = (key[0], key[1])
+    for seg in all_segments:
+        skey = (seg.key[0], seg.key[1])
         allow_human = skey not in disallowed_human_sessions
         # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
         # cannot consume train/val split slots with zero supervised steps.
-        if not allow_human and all(f.source.kind == "Human" for f in ep_frames):
+        if not allow_human and all(f.source.kind == "Human" for f in seg.frames):
             continue
         prepared.append(
             prepare_episode(
-                key,
-                ep_frames,
+                seg.key,
+                seg.frames,
                 cfg,
                 featurizer_config=featurizer_config,
                 allow_human=allow_human,
+                segment_index=seg.segment_index,
+                truncated=seg.truncated,
+                terminated=seg.terminated,
+                cut_by_exclusion=seg.cut_by_exclusion,
+                started_after_cut=seg.started_after_cut,
             )
         )
     return prepared
@@ -952,13 +1048,15 @@ def train_bc(
     if not prepared:
         raise ValueError("No episodes loaded from dataset_paths")
 
-    ep_map = {ep.key: [] for ep in prepared}
-    by_key = {ep.key: ep for ep in prepared}
+    by_key: dict[EpisodeKey, list[PreparedEpisode]] = defaultdict(list)
+    for ep in prepared:
+        by_key[ep.key].append(ep)
+    ep_map = {k: [] for k in by_key}
     train_keys, val_keys = split_episodes_by_id(
         ep_map, val_fraction=cfg.val_fraction, seed=cfg.seed
     )
-    train_eps = [by_key[k] for k in train_keys]
-    val_eps = [by_key[k] for k in val_keys]
+    train_eps = [ep for k in train_keys for ep in by_key[k]]
+    val_eps = [ep for k in val_keys for ep in by_key[k]]
 
     train_windows = build_window_index(
         train_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.window_stride
