@@ -189,3 +189,44 @@ fn unmatched_lines_expire_while_the_sender_is_still_present() {
     s.refresh(&roster, now + Duration::from_secs(90));
     assert!(s.unmatched.is_empty());
 }
+
+#[test]
+fn inc_keeps_a_multiword_name_and_does_not_answer_a_mana_check() {
+    let roster = members();
+    let now = Instant::now();
+    let mut s = Signals::default();
+    s.sent(Kind::Check, now);
+    s.listen(&roster, ChatChannel::Group, "Cleric", "incidental", now);
+    s.listen(&roster, ChatChannel::Tell, "Cleric", "inc a patrol", now);
+    s.listen(&roster, ChatChannel::Group, "Guest", "inc a patrol", now);
+    assert!(s.heard.is_empty());
+    s.listen(&roster, ChatChannel::Group, "Cleric", "INC a patrol", now);
+    assert_eq!(s.heard[0].kind, Kind::Incoming);
+    assert_eq!(s.heard[0].argument.as_deref(), Some("a patrol"));
+    assert!(!s.permits(now, true, TEAM, &roster));
+    s.listen(&roster, ChatChannel::Group, "Cleric", "inc", now);
+    assert!(s.heard[0].argument.is_none());
+    s.refresh(&roster, now + Duration::from_secs(60));
+    assert!(s.heard.is_empty());
+}
+
+#[test]
+fn an_incoming_call_shares_the_chat_budget_and_cannot_outlive_the_pull() {
+    let now = Instant::now();
+    let mut s = Signals::default();
+    s.sent(Kind::Check, now);
+    s.incoming = Some(("a patrol".into(), now + Duration::from_secs(15)));
+    assert_eq!(
+        s.outgoing(now + Duration::from_secs(9), None, (50, 80), true),
+        None
+    );
+    assert_eq!(
+        s.outgoing(now + Duration::from_secs(10), None, (50, 80), true),
+        Some(Kind::Incoming)
+    );
+    assert_eq!(
+        s.outgoing(now + Duration::from_secs(11), None, (50, 80), false),
+        None
+    );
+    assert!(s.incoming.is_none());
+}

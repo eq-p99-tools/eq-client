@@ -1,4 +1,4 @@
-//! Only a planned tag can start a pull. Ordinary defense stays independent.
+//! The puller knows its own tag. Others recognize the pull from local combat.
 mod handover;
 mod retreat;
 mod walk;
@@ -14,16 +14,23 @@ pub(crate) use walk::Sight;
 
 type Key = (u16, u64);
 
-/// Only melee involving this slot since the previous group snapshot.
+/// Melee seen by this slot since its previous decision.
 /// Keep misses, and never consume the policy's event stream.
 #[derive(Default)]
 pub(crate) struct Swings {
     incoming: BTreeSet<Key>,
     outgoing: BTreeSet<Key>,
+    seen: BTreeSet<(Key, Key)>,
 }
 
 impl Swings {
     pub fn record(&mut self, world: &ClientWorld, hit: &Damage) {
+        if eq_client_agent::observed_melee(world, hit)
+            && let (Some(from), Some(to)) = (world.spawn(hit.source_id), world.spawn(hit.target_id))
+        {
+            self.seen
+                .insert(((hit.source_id, from.revision), (hit.target_id, to.revision)));
+        }
         if let Some(key) = eq_client_agent::melee_opponent(world, hit) {
             if world.is_player(hit.source_id) {
                 self.outgoing.insert(key);
@@ -36,6 +43,7 @@ impl Swings {
     pub fn clear(&mut self) {
         self.incoming.clear();
         self.outgoing.clear();
+        self.seen.clear();
     }
 }
 
@@ -44,6 +52,7 @@ pub(crate) struct Pull {
     /// The pull routine supplies the tag once, in the puller's local identity.
     pub tag: Option<Key>,
     active: Option<Flight>,
+    observers: [Observer; 6],
     walk: walk::Walk,
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
@@ -62,20 +71,52 @@ struct Flight {
 
 #[derive(Default)]
 struct Creature {
-    // Bind once on each client. Spawn revisions are local to an admission.
-    bindings: [Option<(u64, u64)>; 6],
-    defending: [bool; 6],
+    defending: bool,
     arrived: Option<Instant>,
     released: bool,
 }
 
+/// Never transfer an identity or a hold across admissions or between clients.
+#[derive(Default)]
+struct Observer {
+    binding: Option<(u64, Key)>,
+    active: Option<Flight>,
+    // A stuck or timed-out pull must not reopen on the next blow.
+    released: BTreeMap<Key, Instant>,
+}
+
 struct View<'a> {
-    index: usize,
     role: &'a Role,
     world: &'a ClientWorld,
     swings: &'a Swings,
-    route: Option<f32>,
-    failed: bool,
+    roster: Vec<eq_client_agent::GroupMemberObs>,
+    names: &'a [String],
+}
+
+impl View<'_> {
+    fn member(&self, plan: &Plan, role: Role) -> Option<Key> {
+        let name = self
+            .names
+            .get(plan.roles.iter().position(|r| *r == role)?)?;
+        self.roster.iter().find_map(|row| {
+            let key = row.spawn_id.zip(row.revision)?;
+            (row.name.eq_ignore_ascii_case(name)
+                && row.hp_pct != Some(0)
+                && !self.world.spawn(key.0)?.is_corpse())
+            .then_some(key)
+        })
+    }
+
+    fn other_victim(&self, key: Key, puller: Option<Key>) -> bool {
+        self.swings.seen.iter().any(|&(source, target)| {
+            source == key
+                && Some(target) != puller
+                && self
+                    .roster
+                    .iter()
+                    .any(|row| row.spawn_id.zip(row.revision) == Some(target))
+        })
+    }
 }
 
 fn distance(plan: &Plan, p: WorldPosition) -> f32 {
@@ -91,162 +132,212 @@ fn local(world: &ClientWorld, id: u16) -> Option<Key> {
 
 impl Pull {
     pub fn apply(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) {
-        let mut lists: [Vec<Key>; 6] = Default::default();
-        if self.active.is_some() || self.tag.is_some() {
-            let views: Vec<_> = sessions
-                .iter()
-                .filter_map(|session| {
-                    let host = &session.host;
-                    let index = host.slot as usize - 1;
-                    Some(View {
-                        index,
-                        role: plan.roles.get(index)?,
-                        world: host.pull_world(now)?,
-                        swings: &host.swings,
-                        route: host.route_left(plan.anchor),
-                        // A failure at the tag belongs to the way out.
-                        failed: self.tag.is_none() && host.walk_failed(),
-                    })
-                })
-                .collect();
-            self.active = self.advance(plan, &views, now, &mut lists);
-        }
-        let role = |s: &Session| &plan.roles[s.host.slot as usize - 1];
-        let tank_alive = sessions
-            .iter()
-            .any(|s| *role(s) == Role::MainTank && s.host.pull_world(now).is_some());
+        let tag = self.tag.take();
         for session in &mut *sessions {
-            let role = role(session);
-            if self.departed[session.host.slot as usize - 1] {
+            let host = &mut session.host;
+            let index = host.slot as usize - 1;
+            let role = &plan.roles[index];
+            let own = *role == Role::Puller;
+            let Some(world) = host.pull_world(now).filter(|_| !self.departed[index]) else {
+                self.observers[index] = Observer::default();
+                if own {
+                    self.active = None;
+                }
+                host.set_hold(PullHold::default());
                 continue;
+            };
+            let view = View {
+                role,
+                world,
+                swings: &host.swings,
+                roster: eq_client_agent::observed_roster(world),
+                names: &host.agents,
+            };
+            let mut held = Vec::new();
+            if own {
+                let route = host.route_left(plan.anchor);
+                self.active = Flight::from_tag(
+                    self.active.take(),
+                    tag,
+                    &view,
+                    plan,
+                    now,
+                    route,
+                    tag.is_none() && host.walk_failed(),
+                );
+                if let Some(flight) = &mut self.active
+                    && !flight.observe(&view, plan, now, &mut held)
+                {
+                    self.active = None;
+                }
+                if let Some(key) = self.walk.tagging() {
+                    held.retain(|&k| k != key);
+                }
+            } else {
+                self.observers[index].observe(&view, plan, now, &mut held);
             }
-            let mut held = std::mem::take(&mut lists[session.host.slot as usize - 1]);
-            if *role == Role::Puller
-                && let Some(key) = self.walk.tagging()
-            {
-                held.retain(|&k| k != key);
-            }
-            let returning = !held.is_empty() && *role == Role::Puller;
-            let follows = tank_alive && *role != Role::MainTank;
-            session
-                .host
-                .set_hold(PullHold::new(returning, held).follow_tank(follows));
+            let follows = *role != Role::MainTank && view.member(plan, Role::MainTank).is_some();
+            host.set_hold(PullHold::new(own && !held.is_empty(), held).follow_tank(follows));
         }
         self.assisting = handover::assisting(plan, sessions, now, self.assisting);
         for session in sessions {
             session.host.swings.clear();
         }
     }
+}
 
-    fn advance(
-        &mut self,
+impl Flight {
+    fn new(admission: u64, now: Instant, gap: f32, route: Option<f32>) -> Self {
+        Self {
+            admission,
+            tagged: now,
+            progress: walk::Progress::new(now, gap, route),
+            creatures: BTreeMap::new(),
+        }
+    }
+
+    fn from_tag(
+        previous: Option<Self>,
+        tag: Option<Key>,
+        view: &View<'_>,
         plan: &Plan,
-        views: &[View<'_>],
         now: Instant,
-        held: &mut [Vec<Key>; 6],
-    ) -> Option<Flight> {
-        let tag = self.tag.take();
-        let puller = views.iter().find(|v| *v.role == Role::Puller)?;
-        let world = puller.world;
+        route: Option<f32>,
+        failed: bool,
+    ) -> Option<Self> {
+        let world = view.world;
         let admission = world.session_id()?;
         let gap = distance(plan, world.player()?.position);
         let mut flight = if let Some(key) = tag {
             if local(world, key.0) != Some(key) {
                 return None;
             }
-            Flight {
-                admission,
-                tagged: now,
-                progress: walk::Progress::new(now, gap, puller.route),
-                creatures: BTreeMap::from([(key, Creature::default())]),
-            }
+            let mut flight = Self::new(admission, now, gap, route);
+            flight.creatures.insert(key, Creature::default());
+            flight
         } else {
-            self.active.take()?
+            previous?
         };
         if flight.admission != admission
             || world.observed_player_health()? < 30
-            || now.duration_since(flight.tagged) >= Duration::from_secs(60)
+            || flight.expired(plan, now, gap, route, failed)
         {
             return None;
         }
-        // At the anchor the puller has arrived and only waits for the creature.
-        if gap <= plan.radius {
-            flight.progress = walk::Progress::new(now, gap, puller.route);
-        } else if puller.failed || flight.progress.stalled(now, gap, puller.route) {
-            return None;
-        }
-        for &key in &puller.swings.incoming {
+        for &key in &view.swings.incoming {
             flight.creatures.entry(key).or_default();
         }
-        for (&key, creature) in &mut flight.creatures {
-            if local(world, key.0) != Some(key) {
+        Some(flight)
+    }
+
+    fn expired(
+        &mut self,
+        plan: &Plan,
+        now: Instant,
+        gap: f32,
+        route: Option<f32>,
+        failed: bool,
+    ) -> bool {
+        if now.duration_since(self.tagged) >= Duration::from_secs(60) {
+            return true;
+        }
+        if gap <= plan.radius {
+            self.progress = walk::Progress::new(now, gap, route);
+            return false;
+        }
+        failed || self.progress.stalled(now, gap, route)
+    }
+
+    fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) -> bool {
+        let puller = view.member(plan, Role::Puller);
+        let tank = view.member(plan, Role::MainTank);
+        let is_tank = *view.role == Role::MainTank;
+        for (&key, creature) in &mut self.creatures {
+            if local(view.world, key.0) != Some(key) {
                 creature.released = true;
             }
-            if !creature.released {
-                creature.update(key.0, plan, views, now, held);
+            if creature.released {
+                continue;
+            }
+            creature.defending |= *view.role != Role::Puller && view.swings.incoming.contains(&key);
+            if creature.defending
+                || view.other_victim(key, puller)
+                || view
+                    .world
+                    .spawn(key.0)
+                    .is_some_and(|s| distance(plan, s.state.position) <= plan.radius)
+            {
+                creature.arrived.get_or_insert(now);
+            }
+            let swung = if is_tank {
+                view.swings.outgoing.contains(&key)
+            } else {
+                tank.is_some_and(|id| view.swings.seen.contains(&(id, key)))
+            };
+            if creature.arrived.is_some_and(|at| {
+                (!is_tank && tank.is_none())
+                    || swung
+                    || now.duration_since(at) >= Duration::from_secs(4)
+            }) {
+                creature.released = true;
+            } else if !(creature.defending || is_tank && creature.arrived.is_some()) {
+                held.push(key);
             }
         }
-        flight
-            .creatures
-            .values()
-            .any(|c| !c.released)
-            .then_some(flight)
+        self.creatures.values().any(|c| !c.released)
     }
 }
 
-impl Creature {
-    fn update(
-        &mut self,
-        id: u16,
-        plan: &Plan,
-        views: &[View<'_>],
-        now: Instant,
-        held: &mut [Vec<Key>; 6],
-    ) {
-        let mut keys = [None; 6];
-        let mut tank_alive = false;
-        let mut swung = false;
-        for view in views {
-            let i = view.index;
-            let tank = *view.role == Role::MainTank;
-            tank_alive |= tank;
-            let Some(key) = local(view.world, id) else {
-                continue;
-            };
-            let Some(admission) = view.world.session_id() else {
-                continue;
-            };
-            let binding = (admission, key.1);
-            if *self.bindings[i].get_or_insert(binding) != binding {
-                continue;
-            }
-            keys[i] = Some(key);
-            self.defending[i] |= *view.role != Role::Puller && view.swings.incoming.contains(&key);
-            if self.defending[i]
-                || view
-                    .world
-                    .spawn(id)
-                    .is_some_and(|spawn| distance(plan, spawn.state.position) <= plan.radius)
-            {
-                self.arrived.get_or_insert(now);
-            }
-            swung |= tank && view.swings.outgoing.contains(&key);
-        }
-        if self.arrived.is_some_and(|at| {
-            !tank_alive || swung || now.duration_since(at) >= Duration::from_secs(4)
-        }) {
-            self.released = true;
+impl Observer {
+    fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) {
+        let Some(binding) = view.world.session_id().zip(view.member(plan, Role::Puller)) else {
+            *self = Self::default();
             return;
+        };
+        if self.binding != Some(binding) {
+            *self = Self {
+                binding: Some(binding),
+                ..Self::default()
+            };
         }
-        for view in views {
-            let i = view.index;
-            let can_engage =
-                self.defending[i] || (self.arrived.is_some() && *view.role == Role::MainTank);
-            if let Some(key) = keys[i]
-                && !can_engage
-            {
-                held[i].push(key);
+        let (admission, puller) = binding;
+        let Some(actor) = view.world.spawn(puller.0) else {
+            return;
+        };
+        let gap = distance(plan, actor.state.position);
+        let hurt = view
+            .roster
+            .iter()
+            .any(|m| m.spawn_id == Some(puller.0) && m.hp_pct.is_some_and(|hp| hp < 30));
+        self.released.retain(|_, until| now < *until);
+        if gap > plan.radius {
+            for &(key, victim) in &view.swings.seen {
+                if victim != puller || local(view.world, key.0) != Some(key) {
+                    continue;
+                }
+                if let Some(until) = self.released.get_mut(&key) {
+                    *until = now + Duration::from_secs(5);
+                    continue;
+                }
+                let flight = self
+                    .active
+                    .get_or_insert_with(|| Flight::new(admission, now, gap, None));
+                flight.creatures.entry(key).or_default();
             }
+        }
+        let Some(flight) = &mut self.active else {
+            return;
+        };
+        // A bystander can measure the puller's distance but cannot see its route.
+        let expired = hurt || flight.expired(plan, now, gap, None, false);
+        let done = expired || !flight.observe(view, plan, now, held);
+        for (&key, c) in &flight.creatures {
+            if expired || c.released {
+                self.released.insert(key, now + Duration::from_secs(5));
+            }
+        }
+        if done {
+            self.active = None;
         }
     }
 }

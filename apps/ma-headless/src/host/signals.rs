@@ -10,6 +10,7 @@ enum Kind {
     Low,
     Ready,
     Check,
+    Incoming,
 }
 
 struct Phrase {
@@ -31,7 +32,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
-            Kind::Check => None,
+            Kind::Check | Kind::Incoming => None,
         },
     }
 }
@@ -48,6 +49,11 @@ const PHRASES: &[Phrase] = &[
     group("are you oom?", Kind::Check, 5),
     group("you oom", Kind::Check, 5),
     group("you oom?", Kind::Check, 5),
+    Phrase {
+        argument: true,
+        ..group("inc", Kind::Incoming, 60)
+    },
+    group("inc", Kind::Incoming, 60),
     group("lom", Kind::Low, 90),
     group("oom", Kind::Low, 90),
 ];
@@ -106,7 +112,7 @@ fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Opt
             if argument.is_empty() || !words.eq_ignore_ascii_case(row.words) {
                 continue;
             }
-            Some(argument.to_owned())
+            Some(argument.trim().chars().take(80).collect())
         } else if line.eq_ignore_ascii_case(row.words) {
             None
         } else {
@@ -132,6 +138,7 @@ pub(super) struct Signals {
     unmatched: VecDeque<(Member, Instant, String)>,
     check: Option<Instant>,
     asking: bool,
+    incoming: Option<(String, Instant)>,
     last_line: Option<Instant>,
     announced: Option<Kind>,
     low: bool,
@@ -193,7 +200,7 @@ impl Signals {
 
     fn accept(&mut self, signal: Signal) {
         // A check is a question. It cannot clear the sender's last low.
-        if signal.argument.is_some() {
+        if signal.argument.is_some() && signal.kind != Kind::Incoming {
             return;
         }
         if signal.origin == Origin::Interpreted {
@@ -221,8 +228,19 @@ impl Signals {
         let age = self
             .last_line
             .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
+        if !pulling
+            || self
+                .incoming
+                .as_ref()
+                .is_some_and(|(_, until)| now >= *until)
+        {
+            self.incoming = None;
+        }
         if age < Duration::from_secs(10) {
             return None;
+        }
+        if self.incoming.is_some() {
+            return Some(Kind::Incoming);
         }
         if self
             .heard
@@ -246,7 +264,9 @@ impl Signals {
 
     fn sent(&mut self, kind: Kind, now: Instant) {
         self.last_line = Some(now);
-        if kind == Kind::Check {
+        if kind == Kind::Incoming {
+            self.incoming = None;
+        } else if kind == Kind::Check {
             self.asking = false;
             self.check = Some(now);
         } else {
@@ -283,7 +303,7 @@ impl Signals {
             let status = self
                 .heard
                 .iter()
-                .find(|s| s.member == *member && s.kind != Kind::Check);
+                .find(|s| s.member == *member && matches!(s.kind, Kind::Low | Kind::Ready));
             low |= status.is_some_and(|s| s.kind == Kind::Low);
             if !self.check.is_some_and(|at| {
                 status.is_some_and(|s| s.heard >= at && s.heard <= at + Duration::from_secs(5))
@@ -311,6 +331,18 @@ impl Signals {
 }
 
 impl Host {
+    /// Only the transition home queues the call. The normal chat budget still applies.
+    pub(crate) fn announce_pull(&mut self, id: u16, now: Instant) {
+        if let Some(spawn) = self.world.spawn(id) {
+            let name = eq_client_core::entities::display_name(&spawn.state.name);
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            self.signals.incoming = Some((
+                name.chars().take(80).collect(),
+                now + Duration::from_secs(10),
+            ));
+        }
+    }
+
     pub(crate) fn group_line(&mut self, now: Instant, pulling: bool) -> bool {
         if self.pull_world(now).is_none() || self.world.group().is_none() {
             return false;
@@ -342,7 +374,12 @@ impl Host {
         let action = SocialAction::Chat {
             channel: row.channel,
             target: None,
-            text: row.words.to_owned(),
+            text: match &self.signals.incoming {
+                Some((name, _)) if row.argument && !name.is_empty() => {
+                    format!("{} {name}", row.words)
+                }
+                _ => row.words.to_owned(),
+            },
         };
         let Ok(command) = commands.command(&self.world, CombatRequest::Social(action)) else {
             return false;

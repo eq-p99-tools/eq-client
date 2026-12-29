@@ -432,3 +432,18 @@ fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
     assert_eq!(party.tick(1), Phase::Return);
     assert_eq!(party.pull.stage(), "home");
 }
+
+#[test]
+fn the_first_tag_announces_the_display_name_once_in_group() {
+    use eq_network_game::chat::{ChatCommand, OutboundChat};
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let now = party.start + Duration::from_secs(3);
+    let host = &mut party.slots[0].host;
+    assert!(host.group_line(now, true));
+    assert!(!host.group_line(now + Duration::from_secs(11), true));
+    assert!(party.sent[0].try_iter().any(|command| matches!(command,
+        ClientCommand::Chat(stamped) if matches!(&stamped.command,
+            ChatCommand::InAdmission {message:OutboundChat::Group(line),..} if line=="inc a patrol"))));
+}

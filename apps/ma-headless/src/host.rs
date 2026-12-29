@@ -116,7 +116,7 @@ pub(crate) struct Host {
     motion: Motion,
     controller: Option<AgentController>,
     mana: mana::Mana,
-    agents: Vec<String>,
+    pub(crate) agents: Vec<String>,
     signals: signals::Signals,
     healer: Option<healing::Healer>,
     terminal: Option<AgentStepInput>,
