@@ -41,6 +41,7 @@ All commands run from `tools/agent-trainer/` via `uv run python -m ...`:
 - `eq_agent_trainer.gpu_smoke --require-blackwell` — Verify CUDA BF16 execution on Blackwell (`sm_120`).
 - `eq_agent_trainer.benchmark` — Measure `p50`/`p95`/`p99` end-to-end and GPU forward latency for `B = 1, 6, 32, 64, 128`.
 - `eq_agent_trainer.serve --checkpoint ... --host 127.0.0.1 --port 7777` — Async loopback MessagePack IPC policy server (`--watch-checkpoint`, `--fault-injection`).
+- `eq_agent_trainer.fault_test_policy --host 127.0.0.1 --port 7777 --await-session-relaunch --fault-log faults.jsonl --timing-log timings.jsonl --summary-json summary.json` — Standalone loopback-only deterministic scheduled fault-injection test policy server for 6-agent IPC soak and fault testing (zero trained weights, never the default of `serve`; `--await-session-relaunch` and `--prior-eqtraj` are mutually exclusive).
 - `eq_agent_trainer.train_bc --data ... --run-dir runs/<name>` — Stage 1 BC & Stage 2 DAgger (`--init-checkpoint`).
 - `eq_agent_trainer.train_ppo --init-checkpoint ... --run-dir runs/<name>` — Stage 3 decoupled Actor/Learner async PPO.
 - `eq_agent_trainer.eval_arena --benchmark <name> --candidate ... --baseline ... --output eval_report.json` — Multi-run (`>= 5` trials) bootstrap-CI KPI evaluator.
