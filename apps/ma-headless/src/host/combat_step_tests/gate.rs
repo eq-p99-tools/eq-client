@@ -75,16 +75,15 @@ fn departing_damage_dealer_does_not_block_pulls_but_departing_tank_does() {
 }
 
 #[test]
-fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
+fn a_replacement_seen_during_a_fight_is_pulled_on_a_fresh_quiet_sighting() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
-    plan["spawns"][0]["respawn_secs"] = 30.into();
     plan["spawns"]
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({
-            "position":[0,-80,4],"radius":5,"names":["a_bandit"],"respawn_secs":640
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
         }));
     party.plan = serde_json::from_value(plan).unwrap();
     let near = Phase::WalkOut([30., 60., 3.75]);
@@ -103,6 +102,8 @@ fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
         }),
     );
     assert_eq!(party.tick(2), Phase::Hold);
+    // Another attacker is still fighting us when a new patrol appears.
+    party.swing(0, 3, 45, 9);
     let mut replacement = attacker();
     replacement.spawn_id = 49;
     replacement.name = "a_patrol002".into();
@@ -118,11 +119,14 @@ fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
         .unwrap();
     patrol.spawn_id = 49;
     patrol.revision = party.slots[0].host.world.spawn(49).unwrap().revision;
-    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
-    party.event(0, 13, WorldEvent::Despawn(45));
-    assert_eq!(party.tick(13), Phase::Hold);
-    assert_eq!(party.retry(31), Phase::Hold);
-    assert_eq!(party.retry(32), near);
+    obs.goal_has_live_target = true;
+    assert_eq!(party.retry(3), Phase::Hold);
+    party.event(0, 4, WorldEvent::Despawn(45));
+    party.sighting.as_mut().unwrap().goal_has_live_target = false;
+    // No stale sample may start a pull. A fresh sighting makes the
+    // replacement eligible even though we just killed its predecessor.
+    assert_eq!(party.tick(12), Phase::Hold);
+    assert_eq!(party.retry(13), near);
 }
 
 #[test]
@@ -132,7 +136,7 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
     plan["spawns"] = serde_json::json!([{
-        "position":[15,-10,4],"radius":90,"names":["a_patrol","a_bandit"],"respawn_secs":640
+        "position":[15,-10,4],"radius":90,"names":["a_patrol","a_bandit"]
     }]);
     party.plan = serde_json::from_value(plan).unwrap();
     assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 3.75]));

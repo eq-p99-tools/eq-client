@@ -1,0 +1,2 @@
+fixes:
+  - "Camp pullers can fetch a creature that appeared during a fight as soon as the group is ready. Remove respawn_secs from older camp plans."
