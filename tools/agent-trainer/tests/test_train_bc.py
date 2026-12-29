@@ -2159,15 +2159,40 @@ def test_simple_baseline_causality_priority_barrier_and_roles() -> None:
     assert pred_fight.ability == 1 + ABILITY_SLOTS.index("Kick")
 
     assert base_obs.target is not None
+    kick_idx = 1 + ABILITY_SLOTS.index("Kick")
+    # Taunt fires ONLY for MainTank when target is hitting a groupmate and NOT hitting me
     obs_taunt = dataclasses.replace(
         base_obs,
-        target=dataclasses.replace(base_obs.target, hitting_group_member=105),
+        goal=dataclasses.replace(base_obs.goal, role="MainTank"),
+        target=dataclasses.replace(base_obs.target, hitting_group_member=105, is_hitting_me=False),
     )
     feat_t = featurize_observation(obs_taunt)
     pred_t = predict_simple_baseline_tick(
         obs_taunt, feat_t.ordered_entities, feat_t.ordered_group, feat_t.masks
     )
     assert pred_t.ability == TAUNT_ABILITY_LABEL
+
+    # MeleeDps / Solo must NOT Taunt when target hits a groupmate (falls through to Kick)
+    for non_tank_role in ("MeleeDps", "Solo"):
+        obs_non_tank = dataclasses.replace(
+            obs_taunt, goal=dataclasses.replace(obs_taunt.goal, role=non_tank_role)
+        )
+        feat_nt = featurize_observation(obs_non_tank)
+        pred_nt = predict_simple_baseline_tick(
+            obs_non_tank, feat_nt.ordered_entities, feat_nt.ordered_group, feat_nt.masks
+        )
+        assert pred_nt.ability == kick_idx
+
+    # MainTank must NOT Taunt when target is already hitting me (falls through to Kick)
+    obs_hitting_tank = dataclasses.replace(
+        obs_taunt,
+        target=dataclasses.replace(base_obs.target, hitting_group_member=105, is_hitting_me=True),
+    )
+    feat_ht = featurize_observation(obs_hitting_tank)
+    pred_ht = predict_simple_baseline_tick(
+        obs_hitting_tank, feat_ht.ordered_entities, feat_ht.ordered_group, feat_ht.masks
+    )
+    assert pred_ht.ability == kick_idx
 
     # 4. AssistMember & EngageTarget target selection
     grp_obs = dataclasses.replace(make_group_obs(tick_ms=2000), target=None)

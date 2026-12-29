@@ -323,8 +323,9 @@ def predict_simple_baseline_tick(
       goal target on `EngageTarget`, or pick the nearest permitted living NPC (attacking me first).
     - Auto-attack: turn on when a living permitted target is selected and unmasked; turn off when
       unmasked without a valid permitted target or during `Rest`.
-    - Ability: `Taunt` if unmasked and current target is hitting a group member, else the first
-      unmasked melee strike in canonical `ABILITY_SLOTS` order.
+    - Ability: `Taunt` if unmasked, role is `MainTank`, and current target is hitting a
+      groupmate and not me; else the first unmasked melee strike in canonical `ABILITY_SLOTS`
+      order.
     - Posture: `Sit` during `Rest` below `target_hp_pct`; `Stand` otherwise when unmasked.
     - Locomotion: `StickTarget` on a living permitted target, `NavigateToGoal` on travel/follow
       or outside `HoldCamp.radius`, else `Idle`.
@@ -406,8 +407,10 @@ def predict_simple_baseline_tick(
     ab = 0
     if (
         post_masks.ability[TAUNT_ABILITY_LABEL]
+        and obs.goal.role == "MainTank"
         and obs.target is not None
         and obs.target.hitting_group_member is not None
+        and not obs.target.is_hitting_me
     ):
         ab = TAUNT_ABILITY_LABEL
     else:
