@@ -80,6 +80,7 @@ struct Creature {
 #[derive(Default)]
 struct Observer {
     binding: Option<(u64, Key)>,
+    movement: Option<(WorldPosition, Instant)>,
     active: Option<Flight>,
     // A stuck or timed-out pull must not reopen on the next blow.
     released: BTreeMap<Key, Instant>,
@@ -328,8 +329,20 @@ impl Observer {
         let Some(flight) = &mut self.active else {
             return;
         };
-        // A bystander can measure the puller's distance but cannot see its route.
-        let expired = hurt || flight.expired(plan, now, gap, None, false);
+        // A detour can take the puller farther from camp. Only its own client
+        // knows the route. Observe displacement since the last substantial move.
+        let at = actor.state.position;
+        let (previous, since) = self.movement.get_or_insert((at, now));
+        let moved = (at.x - previous.x)
+            .hypot(at.y - previous.y)
+            .hypot(at.z - previous.z);
+        if gap <= plan.radius || moved >= 2. {
+            *previous = at;
+            *since = now;
+        }
+        let expired = hurt
+            || now.duration_since(flight.tagged) >= Duration::from_secs(60)
+            || now.duration_since(*since) >= Duration::from_secs(5);
         let done = expired || !flight.observe(view, plan, now, held);
         for (&key, c) in &flight.creatures {
             if expired || c.released {
@@ -337,6 +350,7 @@ impl Observer {
             }
         }
         if done {
+            self.movement = None;
             self.active = None;
         }
     }

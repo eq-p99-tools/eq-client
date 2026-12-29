@@ -439,3 +439,37 @@ fn a_tank_swing_only_releases_a_helper_that_saw_it() {
     party.swing(2, 2, 44, 42);
     assert_eq!(party.snapshot(2), [true; 3]);
 }
+
+#[test]
+fn observers_keep_the_hold_on_an_eight_second_detour_away_from_camp() {
+    let mut party = Party::tagged();
+    // No shared tag or route. Each observer sees only the player and the blows.
+    party.pull.tag = None;
+    for second in 0..=8_u16 {
+        let t = u64::from(second);
+        party.walk_to(t, 1., -60. - f32::from(second));
+        party.incoming(t, 42);
+        assert_eq!(party.snapshot(t), [true, false, false], "detour at {t}");
+    }
+    for (t, y) in [(9, -45.), (10, -22.), (11, 2.)] {
+        party.walk_to(t, 1., y);
+        party.incoming(t, 42);
+        assert_eq!(party.snapshot(t), [true, false, false], "home at {t}");
+    }
+    party.arrive(12, 42);
+    assert_eq!(party.snapshot(12), [true, true, false]);
+}
+
+#[test]
+fn observers_release_after_five_stationary_seconds_even_under_attack() {
+    let mut party = Party::tagged();
+    party.pull.tag = None;
+    for t in 0..=6 {
+        party.incoming(t, 42);
+        assert_eq!(
+            party.snapshot(t),
+            [true, t >= 5, t >= 5],
+            "stationary at {t}"
+        );
+    }
+}
