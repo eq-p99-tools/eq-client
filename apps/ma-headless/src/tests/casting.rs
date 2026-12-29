@@ -296,3 +296,17 @@ fn an_enqueue_is_not_a_server_refusal_and_old_producers_cannot_settle_it() {
         Some(ResultOfCast::Refused("session"))
     );
 }
+
+#[test]
+fn missing_admission_and_empty_gem_have_separate_refusals() {
+    let launch = args(&["--eq-dir", ".", "--cast-gem", "1@self"])
+        .clients(field)
+        .unwrap()
+        .remove(0);
+    let gem = launch.cast_gem.unwrap();
+    let mut rig = Rig::for_slot(1, launch.options, 4);
+    assert_eq!(rig.host.press(gem, rig.now).unwrap_err(), "no admission");
+    rig.receive(entered(7));
+    rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+    assert_eq!(rig.host.press(gem, rig.now).unwrap_err(), "empty gem");
+}

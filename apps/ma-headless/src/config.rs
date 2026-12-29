@@ -183,6 +183,14 @@ impl Args {
             if self.ipc_timings.is_some() && !matches!(options.policy, Some(PolicyChoice::Ipc(_))) {
                 return Err("--ipc-timings requires an IPC policy");
             }
+            if self
+                .camp_plan
+                .as_ref()
+                .is_some_and(|plan| plan.healer(slot))
+                && !matches!(options.policy, Some(PolicyChoice::Heuristic))
+            {
+                return Err("a camp healer needs the built-in heuristic policy");
+            }
             if requested && options.policy.is_none() && options.record_trajectories.is_none() {
                 return Err("session goals require a policy or recording");
             }

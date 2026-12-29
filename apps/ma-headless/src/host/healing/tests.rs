@@ -1,0 +1,53 @@
+use super::*;
+use eq_client_assets::spells::Mechanics;
+
+#[test]
+fn only_the_victims_limit_counts_and_full_health_only_allows_a_cure() {
+    let mut patient = Patient {
+        key: (7, 9),
+        hp: Some(60),
+        below: 70,
+        distance: 5.,
+    };
+    assert_eq!(patient.need(false), Some((60, Care::Heal)));
+    patient.below = 60;
+    assert_eq!(patient.need(false), None);
+    patient.hp = Some(100);
+    assert_eq!(patient.need(false), None);
+    assert_eq!(patient.need(true), Some((100, Care::Cure)));
+    patient.hp = Some(0);
+    assert_eq!(patient.need(true), None);
+    patient.hp = None;
+    assert_eq!(patient.need(false), None);
+}
+
+#[test]
+fn the_healer_never_casts_an_offensive_blind_or_a_damage_spell() {
+    let mut data = Definition {
+        beneficial: Some(true),
+        target_type: Some(5),
+        mechanics: Mechanics::from_fields(&["0"; 183]),
+        ..Definition::default()
+    };
+    data.mechanics.as_mut().unwrap().effects[0].base = 10;
+    assert!(suitable(&data, Care::Heal));
+    data.mechanics.as_mut().unwrap().effects[0].base = -10;
+    assert!(!suitable(&data, Care::Heal));
+    data.mechanics.as_mut().unwrap().effects[0].id = BLIND;
+    data.beneficial = Some(false);
+    assert!(!suitable(&data, Care::Cure));
+    data.beneficial = Some(true);
+    assert!(suitable(&data, Care::Cure));
+}
+
+#[test]
+fn a_blocked_member_does_not_hold_up_the_whole_group() {
+    let mut healer = Healer::default();
+    let now = Instant::now();
+    healer.completed(4, ResultOfCast::NoLineOfSight, now);
+    assert_eq!(healer.retry[&4], now + Duration::from_secs(5));
+    assert!(!healer.retry.contains_key(&5));
+    assert!(healer.next.unwrap() < healer.retry[&4]);
+    healer.reset();
+    assert!(healer.retry.is_empty());
+}
