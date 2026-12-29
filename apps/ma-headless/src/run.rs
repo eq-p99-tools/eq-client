@@ -1,5 +1,6 @@
 //! One 20 Hz simulation and one 10 Hz batch. Only SDK workers and the
 //! trajectory writer can block on their own queues.
+pub(crate) mod camp;
 use crate::{
     Outcome,
     config::{Args, Launch},
@@ -177,6 +178,37 @@ pub(crate) fn next_login(
     pending.next()
 }
 
+pub(crate) fn prepare_frame(
+    sessions: &mut [Session],
+    args: &Args,
+    cache: &mut Option<ZoneCache>,
+    output: &mut Output,
+    now: Instant,
+) -> Outcome {
+    let orders = args
+        .camp_plan
+        .as_ref()
+        .map(|plan| plan.coordinate(sessions.iter().map(|s| &s.host), now))
+        .transpose();
+    if orders.is_err() {
+        for session in &mut *sessions {
+            session.host.end_group_run(now);
+        }
+    }
+    let fighting =
+        args.group && crate::host::Host::group_under_attack(sessions.iter().map(|s| &s.host), now);
+    for session in sessions {
+        session.host.prepare_ordered(
+            cache.as_mut(),
+            now,
+            output,
+            fighting,
+            orders.as_ref().ok().and_then(Option::as_ref),
+        );
+    }
+    orders.map(|_| ())
+}
+
 fn drive(
     sessions: &mut Vec<Session>,
     mut pending: std::vec::IntoIter<Launch>,
@@ -215,15 +247,10 @@ fn drive(
             session.drain(Instant::now(), output);
         }
         let now = Instant::now();
-        let fighting = args.group
-            && frame.is_some()
-            && crate::host::Host::group_under_attack(sessions.iter().map(|s| &s.host), now);
+        if frame.is_some() {
+            result = result.and(prepare_frame(sessions, args, cache, output, now));
+        }
         for session in sessions.iter_mut() {
-            if frame.is_some() {
-                session
-                    .host
-                    .prepare_frame(cache.as_mut(), now, output, fighting);
-            }
             if session.host.done() {
                 session.host.close(Instant::now(), output);
                 session.stop();

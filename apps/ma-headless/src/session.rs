@@ -18,6 +18,18 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    #[cfg(test)]
+    pub fn offline(host: Host) -> Self {
+        Self {
+            host,
+            incoming: None,
+            progress: diagnostics::Progress::default(),
+            cancel: CancellationToken::default(),
+            wake: Wake::new(),
+            worker: None,
+        }
+    }
+
     pub fn launch(launch: Launch, duration: Duration, now: Instant) -> Result<Self, &'static str> {
         let (tx, rx) = mpsc::sync_channel(16);
         let (events, incoming) = mpsc::sync_channel(256);

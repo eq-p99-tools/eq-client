@@ -606,6 +606,21 @@ impl Host {
         self.until = Some(now + self.duration);
     }
 
+    pub fn camp_member(&self, now: Instant) -> Option<(&str, bool)> {
+        (self.queue.group_managed
+            && !self.done()
+            && !self.camp_due(now)
+            && self.world.in_world()
+            && !self.world.is_dead())
+        .then(|| (self.world.zone(), self.goal_bound))
+    }
+
+    pub fn end_group_run(&mut self, now: Instant) {
+        if !self.camp_due(now) {
+            self.until = Some(now);
+        }
+    }
+
     /// Only the runner may change membership before the common start.
     fn form_group(&mut self, now: Instant) {
         let Some(commands) = self.commands(now) else {
@@ -621,13 +636,25 @@ impl Host {
         self.prepare_frame(cache, now, output, false);
     }
 
-    /// The deadline persists across transfers and respawns.
+    #[cfg(test)]
     pub fn prepare_frame(
         &mut self,
         cache: Option<&mut ZoneCache>,
         now: Instant,
         output: &mut Output,
         fighting: bool,
+    ) {
+        self.prepare_ordered(cache, now, output, fighting, None);
+    }
+
+    /// The deadline persists across transfers and respawns.
+    pub fn prepare_ordered(
+        &mut self,
+        cache: Option<&mut ZoneCache>,
+        now: Instant,
+        output: &mut Output,
+        fighting: bool,
+        orders: Option<&crate::run::camp::Orders>,
     ) {
         if self.done() {
             return;
@@ -683,7 +710,7 @@ impl Host {
                 self.attack_tick(now, true);
                 return;
             }
-        } else {
+        } else if orders.is_none_or(|orders| orders.starts_hold(self.slot)) {
             self.bind(now, output);
         }
         let halt = self.options.policy.is_some() && (self.gap.is_some() || !self.can_decide());

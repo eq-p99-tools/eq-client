@@ -14,6 +14,8 @@ use eq_client_core::{
 };
 use zone::cache::tests::{entry, ready_zone};
 
+#[path = "combat_step_tests/camp_plan.rs"]
+mod camp_plan;
 #[path = "combat_step_tests/defense.rs"]
 mod defense;
 #[path = "combat_step_tests/routes.rs"]

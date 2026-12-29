@@ -8,7 +8,7 @@ use eq_client_core::{
     group::{GroupCommand, GroupUpdate, InvitationId, InvitationKind},
 };
 
-fn roster_field(key: &str) -> Option<String> {
+pub(super) fn roster_field(key: &str) -> Option<String> {
     field(key).or_else(|| {
         let (name, index) = key.rsplit_once('_')?;
         let character = match index {
