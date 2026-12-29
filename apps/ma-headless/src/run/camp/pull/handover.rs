@@ -56,7 +56,7 @@ pub(super) fn assign(plan: &Plan, sessions: &[Session], now: Instant, orders: &m
     for s in sessions {
         let host = &s.host;
         let slot = host.slot as usize - 1;
-        if plan.roles[slot] == Role::MainTank {
+        if matches!(plan.roles[slot], Role::MainTank | Role::Healer) {
             continue;
         }
         let Some(m) = host.camp_member(now) else {

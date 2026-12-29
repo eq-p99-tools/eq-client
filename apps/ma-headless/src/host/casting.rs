@@ -13,8 +13,8 @@ use std::{
 /// The caller numbers gems from one. Only the SDK sees the zero-based slot.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Gem {
-    slot: u8,
-    target: Option<NonZeroU16>,
+    pub(super) slot: u8,
+    pub(super) target: Option<NonZeroU16>,
 }
 
 impl FromStr for Gem {
@@ -93,70 +93,90 @@ impl Host {
         let Some(Cast::Armed(gem)) = self.cast else {
             return;
         };
-        if self.camp_due(now)
-            || self.options.record_trajectories.is_some()
-            || self.options.policy.is_some()
-        {
-            self.end_cast(ResultOfCast::Refused("local"));
-            return;
-        }
-        if let Some(attempt) = self.press(gem, now) {
-            self.cast = Some(Cast::Waiting(attempt));
+        let result = if self.camp_due(now) {
+            Err("logging out")
+        } else if self.options.record_trajectories.is_some() {
+            Err("recording enabled")
+        } else if self.options.policy.is_some() {
+            Err("policy active")
         } else {
-            self.end_cast(ResultOfCast::Refused("local"));
+            self.press(gem, now)
+        };
+        match result {
+            Ok(attempt) => self.cast = Some(Cast::Waiting(attempt)),
+            Err(reason) => self.end_cast(ResultOfCast::Refused(reason)),
         }
     }
 
-    fn press(&mut self, gem: Gem, now: Instant) -> Option<Attempt> {
+    pub(super) fn press(&mut self, gem: Gem, now: Instant) -> Result<Attempt, &'static str> {
         let world = &self.world;
-        let session = world.session_id()?;
-        let player = world.player()?;
+        let session = world.session_id().ok_or("no admission")?;
+        let player = world.player().ok_or("no player")?;
         let caster = player.spawn_id;
-        let spell = player.memorized_spells[usize::from(gem.slot)]?;
-        let data = self.motion.spells.definition(spell)?;
-        let duration = Duration::from_millis(u64::from(data.cast_ms?));
+        let spell = player.memorized_spells[usize::from(gem.slot)].ok_or("empty gem")?;
+        let data = self
+            .motion
+            .spells
+            .definition(spell)
+            .ok_or("unknown spell")?;
+        let duration = Duration::from_millis(u64::from(data.cast_ms.ok_or("unknown cast time")?));
         let level = player
             .class
             .and_then(|class| usize::try_from(class.checked_sub(1)?).ok())
             .and_then(|index| data.class_levels.get(index).copied().flatten());
-        if world.is_stunned()
-            || world.is_unconscious()
-            || world.ability_reply_pending()
-            || world.casting().holds_item_use()
-            || level.is_some_and(|required| required > player.level)
-            || !world
-                .casting()
-                .gem_cast_wait(gem.slot, spell, data.linked_timer, now)?
-                .is_zero()
+        if world.is_stunned() {
+            return Err("stunned");
+        }
+        if world.is_unconscious() {
+            return Err("unconscious");
+        }
+        if world.ability_reply_pending() {
+            return Err("ability pending");
+        }
+        if world.casting().holds_item_use() {
+            return Err("casting busy");
+        }
+        if level.is_some_and(|required| required > player.level) {
+            return Err("class or level");
+        }
+        if !world
+            .casting()
+            .gem_cast_wait(gem.slot, spell, data.linked_timer, now)
+            .ok_or("unknown timer")?
+            .is_zero()
         {
-            return None;
+            return Err("recast");
         }
         let target = gem.target.map_or(caster, NonZeroU16::get);
         let aim = SpellAim {
-            target_type: data.target_type?,
+            target_type: data.target_type.ok_or("unknown target type")?,
             discipline: data.discipline().unwrap_or(false),
             never_on_caster: data.never_on_caster.unwrap_or(false),
             calls_pets: data
                 .mechanics
-                .as_ref()?
+                .as_ref()
+                .ok_or("unknown spell effects")?
                 .effects
                 .iter()
                 .any(|effect| effect.id == 152),
         };
-        if world.cast_target(Some(aim), Some(target), false).ok()? != target {
-            return None;
+        if world.cast_target(Some(aim), Some(target), false).ok() != Some(target) {
+            return Err("invalid target");
         }
         let revision = if target == caster {
             None
         } else {
-            let spawn = world.spawn(target)?;
+            let spawn = world.spawn(target).ok_or("target gone")?;
             if !world.can_see(&spawn.state) || world.refuses_target(&spawn.state) {
-                return None;
+                return Err("target unavailable");
             }
             Some(spawn.revision)
         };
-        let request = self.queue.post_gem(world, gem.slot, spell, target)?;
-        Some(Attempt {
+        let request = self
+            .queue
+            .post_gem(world, gem.slot, spell, target)
+            .ok_or("queue refused")?;
+        Ok(Attempt {
             session,
             request,
             caster,
@@ -178,6 +198,9 @@ impl Host {
             return None;
         };
         let result = attempt.observe(&self.world, update, now)?;
+        if let Some(healer) = &mut self.healer {
+            healer.completed(attempt.target, result, now);
+        }
         self.end_cast(result);
         Some(result)
     }

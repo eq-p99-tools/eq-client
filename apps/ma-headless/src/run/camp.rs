@@ -21,7 +21,13 @@ pub(crate) struct Plan {
     radius: f32,
     escape: [f32; 3],
     roles: Vec<Role>,
+    #[serde(default)]
+    heal_below: Option<Vec<u8>>,
     spawns: Vec<Spawn>,
+    #[serde(default = "essential")]
+    essential_roles: Vec<Role>,
+    #[serde(default)]
+    pub(crate) essential_players: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -30,6 +36,11 @@ enum Role {
     MainTank,
     Puller,
     MeleeDps,
+    Healer,
+}
+
+fn essential() -> Vec<Role> {
+    vec![Role::Healer]
 }
 
 #[derive(Clone, Deserialize)]
@@ -39,9 +50,34 @@ struct Spawn {
     radius: f32,
     names: Vec<String>,
     respawn_secs: u32,
+    #[serde(default)]
+    hard: bool,
 }
 
 impl Plan {
+    pub(crate) fn healer(&self, slot: u32) -> bool {
+        self.roles.get(slot as usize - 1) == Some(&Role::Healer)
+    }
+
+    pub(crate) fn heal_limits(&self) -> Vec<u8> {
+        self.heal_below.clone().unwrap_or_else(|| {
+            self.roles
+                .iter()
+                .map(|role| match role {
+                    Role::MainTank => 70,
+                    Role::Healer => 60,
+                    Role::MeleeDps | Role::Puller => 50,
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn essential(&self, index: usize) -> bool {
+        self.roles
+            .get(index)
+            .is_some_and(|role| *role != Role::Puller && self.essential_roles.contains(role))
+    }
+
     pub fn read(path: &str) -> Result<Self, &'static str> {
         let bytes = std::fs::read(path).map_err(|_| "cannot read camp plan")?;
         Self::parse(&bytes)
@@ -79,6 +115,13 @@ impl Plan {
             );
         }
         let count = |role| plan.roles.iter().filter(|r| **r == role).count();
+        if count(Role::Healer) > 1
+            || plan.heal_below.as_ref().is_some_and(|limits| {
+                limits.len() != plan.roles.len() || limits.iter().any(|n| !(1..=100).contains(n))
+            })
+        {
+            return Err("expected at most one healer and one heal percentage per slot");
+        }
         if count(Role::MainTank) != 1 || count(Role::Puller) != 1 || count(Role::MeleeDps) == 0 {
             return Err("expected one main-tank, one puller and at least one melee-dps");
         }
@@ -101,7 +144,7 @@ impl Plan {
             .map(|role| {
                 let job = match role {
                     Role::MainTank => "main-tank",
-                    Role::Puller | Role::MeleeDps => "melee-dps",
+                    Role::Puller | Role::MeleeDps | Role::Healer => "melee-dps",
                 };
                 options
                     .clone()
@@ -281,6 +324,25 @@ impl Orders {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn healer_is_essential_by_default_and_limits_follow_slot_order() {
+        let mut json: Value =
+            serde_json::from_slice(include_bytes!("../../examples/camp.json")).unwrap();
+        json["roles"] = json!(["main-tank", "puller", "healer", "melee-dps"]);
+        let parse = |value: &Value| Plan::parse(&serde_json::to_vec(value).unwrap());
+        let plan = parse(&json).unwrap();
+        assert!(plan.healer(3));
+        assert!(plan.essential(2));
+        assert!(!plan.essential(3));
+        assert_eq!(plan.heal_limits(), [70, 50, 60, 50]);
+        json["heal_below"] = json!([75, 40, 50, 60]);
+        assert_eq!(parse(&json).unwrap().heal_limits(), [75, 40, 50, 60]);
+        json["heal_below"] = json!([50, 50, 50]);
+        assert!(parse(&json).is_err());
+        json["heal_below"] = json!([50, 50, 101, 50]);
+        assert!(parse(&json).is_err());
+    }
 
     #[test]
     fn a_return_waits_for_pursuit_then_ends_at_the_walkers_arrival_boundary() {

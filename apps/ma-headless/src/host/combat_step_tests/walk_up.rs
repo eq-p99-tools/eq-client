@@ -179,22 +179,26 @@ fn a_successful_handover_does_not_defer_the_patrol() {
     party.swing(1, 7, 9, 42);
     party.tick(7);
     assert_eq!(party.pull.stage(), "done");
-    party.event(
-        0,
-        16,
-        WorldEvent::Position {
-            spawn_id: 42,
-            position: WorldPosition {
-                x: 30.,
-                y: 60.,
-                z: 3.75,
-                heading: 0.,
+    for slot in 0..3 {
+        party.event(
+            slot,
+            16,
+            WorldEvent::Position {
+                spawn_id: 42,
+                position: WorldPosition {
+                    x: 30.,
+                    y: 60.,
+                    z: 3.75,
+                    heading: 0.,
+                },
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
             },
-            velocity: [0.; 3],
-            forward: 0.,
-            turn: 0.,
-        },
-    );
+        );
+    }
+    // The others stop assisting first.
+    party.tick(16);
     assert!(matches!(party.retry(17), Phase::WalkOut(_)));
 }
 
@@ -431,4 +435,19 @@ fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
     party.incoming(1, 45);
     assert_eq!(party.tick(1), Phase::Return);
     assert_eq!(party.pull.stage(), "home");
+}
+
+#[test]
+fn the_first_tag_announces_the_display_name_once_in_group() {
+    use eq_network_game::chat::{ChatCommand, OutboundChat};
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let now = party.start + Duration::from_secs(3);
+    let host = &mut party.slots[0].host;
+    assert!(host.group_line(now, true));
+    assert!(!host.group_line(now + Duration::from_secs(11), true));
+    assert!(party.sent[0].try_iter().any(|command| matches!(command,
+        ClientCommand::Chat(stamped) if matches!(&stamped.command,
+            ChatCommand::InAdmission {message:OutboundChat::Group(line),..} if line=="inc a patrol"))));
 }

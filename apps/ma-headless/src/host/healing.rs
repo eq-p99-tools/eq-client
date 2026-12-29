@@ -1,0 +1,282 @@
+//! The healer sees its own character, the group window and local spell landings.
+use super::{
+    ClientWorld, Duration, Host, Instant, Phase, WorldEvent, WorldUpdate,
+    casting::{Cast, Gem, ResultOfCast},
+    spells::Spells,
+};
+use eq_client_assets::spells::{BaseDuration, Definition};
+use eq_client_core::PostureState;
+use std::{collections::BTreeMap, num::NonZeroU16};
+
+const BLIND: u32 = 20;
+type Key = (u16, u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Care {
+    Heal,
+    Cure,
+}
+
+#[derive(Clone, Copy)]
+struct Patient {
+    key: Key,
+    hp: Option<u8>,
+    below: u8,
+    distance: f32,
+}
+
+impl Patient {
+    /// Health is compared as a share of each one's own limit. A tank just
+    /// under its high limit can wait, but one at half of it goes before a
+    /// member who is a little lower and just under a low limit.
+    fn need(self, blind: bool) -> Option<(u8, Care)> {
+        match self.hp {
+            Some(0) => None,
+            Some(hp) if hp < self.below && hp < 100 => {
+                let share = u16::from(hp) * 100 / u16::from(self.below);
+                Some((u8::try_from(share).unwrap_or(99), Care::Heal))
+            }
+            _ if blind => Some((100, Care::Cure)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Healer {
+    limits: Vec<u8>,
+    blind: BTreeMap<Key, Instant>,
+    retry: BTreeMap<u16, Instant>,
+    next: Option<Instant>,
+    up: Option<Instant>,
+}
+
+impl Healer {
+    pub(super) fn reset(&mut self) {
+        self.blind.clear();
+        self.retry.clear();
+        self.next = None;
+        self.up = None;
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        world: &ClientWorld,
+        spells: &Spells,
+        update: &WorldUpdate,
+        now: Instant,
+    ) {
+        let WorldUpdate::Game(WorldEvent::SpellEffect(effect)) = update else {
+            return;
+        };
+        let id = effect.target_id;
+        if world.rules().and_then(|r| r.spell_landing_flag.value) != Some(effect.effect_flag) {
+            return;
+        }
+        let revision = if world.is_player(id) {
+            0
+        } else if let Some(row) = eq_client_agent::observed_roster(world)
+            .into_iter()
+            .find(|row| row.spawn_id == Some(id) && row.hp_pct != Some(0))
+            && let Some(revision) = row.revision
+        {
+            revision
+        } else {
+            return;
+        };
+        let Some(spell) = spells.definition(u32::from(effect.spell_id)) else {
+            return;
+        };
+        let Some(data) = &spell.mechanics else { return };
+        if !data.effects.iter().any(|e| e.id == BLIND) {
+            return;
+        }
+        let key = (id, revision);
+        match spell.beneficial {
+            Some(true) => {
+                self.blind.remove(&key);
+            }
+            Some(false) => {
+                if let Some(BaseDuration::Ticks(ticks)) = data.base_duration(effect.caster_level) {
+                    self.blind
+                        .insert(key, now + Duration::from_secs(u64::from(ticks) * 6));
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn completed(&mut self, target: u16, result: ResultOfCast, now: Instant) {
+        // Wait for fresh health after a landing. A bad target must not
+        // starve somebody else who is within range.
+        let seconds = match result {
+            ResultOfCast::NoLineOfSight | ResultOfCast::OutOfRange | ResultOfCast::NoEffect => 5,
+            ResultOfCast::Refused(_) | ResultOfCast::TimedOut => 2,
+            _ => 1,
+        };
+        self.retry
+            .insert(target, now + Duration::from_secs(seconds));
+        self.next = Some(now + Duration::from_millis(500));
+        self.up = Some(now + Duration::from_secs(seconds.min(2)) + Duration::from_millis(500));
+    }
+
+    /// Whether to stay on the spot and on one's feet. Between two casts the
+    /// healer does not sit down for a second. A retreat breaks off a cast.
+    fn busy(&self, casting: bool, phase: Option<Phase>, now: Instant) -> bool {
+        !matches!(phase, Some(Phase::Escape(_)))
+            && (casting || self.up.is_some_and(|until| now < until))
+    }
+}
+
+fn suitable(data: &Definition, care: Care) -> bool {
+    // Require a beneficial single-target gem. Do not select group heals,
+    // HoTs or an offensive blind that shares the cure's effect number.
+    data.beneficial == Some(true)
+        && data.target_type == Some(5)
+        && data.mechanics.as_ref().is_some_and(|m| match care {
+            Care::Heal => m.instant() && m.effects.iter().any(|e| e.id == 0 && e.base > 0),
+            Care::Cure => m.effects.iter().any(|e| e.id == BLIND),
+        })
+}
+
+impl Host {
+    pub(crate) fn configure_healer(&mut self, limits: Vec<u8>) {
+        self.healer = Some(Healer {
+            limits,
+            ..Healer::default()
+        });
+    }
+
+    fn patients(&self, healer: &Healer) -> Vec<Patient> {
+        let mut patients = Vec::new();
+        if let Some(player) = self.world.player()
+            && let Some(&below) = healer.limits.get(self.slot as usize - 1)
+        {
+            patients.push(Patient {
+                key: (player.spawn_id, 0),
+                hp: self.world.observed_player_health(),
+                below,
+                distance: 0.,
+            });
+        }
+        for row in eq_client_agent::observed_roster(&self.world) {
+            let below = self
+                .agents
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(&row.name))
+                .and_then(|index| healer.limits.get(index))
+                .copied()
+                .unwrap_or(50);
+            if let (Some(id), Some(revision), Some(distance)) =
+                (row.spawn_id, row.revision, row.distance)
+                && self.world.spawn(id).is_some_and(|s| !s.is_corpse())
+            {
+                patients.push(Patient {
+                    key: (id, revision),
+                    hp: row.hp_pct,
+                    below,
+                    distance,
+                });
+            }
+        }
+        patients
+    }
+
+    fn gem_for(&self, patient: Patient, care: Care, now: Instant) -> Option<Gem> {
+        let player = self.world.player()?;
+        let class = usize::try_from(player.class?.checked_sub(1)?).ok()?;
+        let available = self.world.vitals().mana?;
+        player
+            .memorized_spells
+            .iter()
+            .take(8)
+            .enumerate()
+            .find_map(|(slot, id)| {
+                let spell = (*id)?;
+                let slot = u8::try_from(slot).ok()?;
+                let data = self.motion.spells.definition(spell)?;
+                if !suitable(data, care)
+                    || data.mana? > available
+                    || (*data.class_levels.get(class)?)? > player.level
+                    || patient.distance > data.range?
+                    || !self
+                        .world
+                        .casting()
+                        .gem_cast_wait(slot, spell, data.linked_timer, now)?
+                        .is_zero()
+                {
+                    return None;
+                }
+                Some(Gem {
+                    slot,
+                    target: NonZeroU16::new(patient.key.0),
+                })
+            })
+    }
+
+    fn treatment(&self, now: Instant) -> Option<Gem> {
+        let healer = self.healer.as_ref()?;
+        if self.pull_world(now).is_none()
+            || self.gap.is_some()
+            || self.camp_phase != Some(Phase::Hold)
+            || !self.controller.as_ref()?.armed()
+            || healer.next.is_some_and(|at| now < at)
+        {
+            return None;
+        }
+        self.patients(healer)
+            .into_iter()
+            .filter_map(|patient| {
+                if healer.retry.get(&patient.key.0).is_some_and(|at| now < *at) {
+                    return None;
+                }
+                let blind = healer
+                    .blind
+                    .get(&patient.key)
+                    .is_some_and(|until| now < *until);
+                let (urgency, care) = patient.need(blind)?;
+                Some((urgency, patient.key, self.gem_for(patient, care, now)?))
+            })
+            .min_by_key(|(hp, key, _)| (*hp, *key))
+            .map(|(_, _, gem)| gem)
+    }
+
+    pub(super) fn heal(&mut self, now: Instant) {
+        if let Some(healer) = &mut self.healer {
+            healer.retry.retain(|_, until| now < *until);
+            healer.blind.retain(|_, until| now < *until);
+        }
+        let gem = if self.cast.is_none() {
+            self.treatment(now)
+        } else {
+            None
+        };
+        let casting = gem.is_some() || self.cast.is_some();
+        if let (Some(healer), Some(agent)) = (&self.healer, &mut self.controller) {
+            agent.set_healer(healer.busy(casting, self.camp_phase, now));
+        }
+        let Some(gem) = gem else { return };
+        let Some(player) = self.world.player() else {
+            return;
+        };
+        if self.world.posture(player.spawn_id).or(player.posture) != Some(PostureState::Standing)
+            || !self.motion.at_rest()
+            || self.world.attack().on()
+        {
+            return;
+        }
+        let target = gem.target.map_or(player.spawn_id, NonZeroU16::get);
+        match self.press(gem, now) {
+            Ok(attempt) => self.cast = Some(Cast::Waiting(attempt)),
+            Err(reason) => {
+                if let Some(healer) = &mut self.healer {
+                    healer.completed(target, ResultOfCast::Refused(reason), now);
+                }
+                eprintln!("slot {} heal refused ({reason})", self.slot);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

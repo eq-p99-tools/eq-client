@@ -151,3 +151,44 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
     assert_eq!(party.tick(1), Phase::Hold);
     assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
 }
+
+#[test]
+fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
+    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"][2] = "healer".into();
+    party.plan = serde_json::from_value(plan).unwrap();
+    let mut caster = attacker();
+    caster.spawn_id = 90;
+    caster.class = Some(2);
+    caster.kind = SpawnKind::Player;
+    caster.name = "Tavi".into();
+    party.event(0, 0, WorldEvent::Despawn(90));
+    party.event(0, 0, WorldEvent::Spawns(vec![caster]));
+    let line = |party: &mut Party, second, text: &str| {
+        let update = WorldUpdate::Chat(ChatLine {
+            channel: ChannelName::Group,
+            sender: Some("Tavi".into()),
+            target: None,
+            message: Message {
+                message: None,
+                message_hex: None,
+                text: text.into(),
+                item_links: vec![],
+            },
+            source: Source::Server,
+            message_type: None,
+            tongue: None,
+        });
+        let now = party.start + Duration::from_secs(second);
+        party.slots[0].host.apply(&update, now, &mut party.output);
+    };
+    line(&mut party, 0, "low mana, hold pulls");
+    assert_eq!(party.tick(0), Phase::Hold);
+    line(&mut party, 1, "ready");
+    assert!(matches!(party.retry(1), Phase::WalkOut(_)));
+    line(&mut party, 2, "oom");
+    assert!(matches!(party.tick(2), Phase::WalkOut(_)));
+}

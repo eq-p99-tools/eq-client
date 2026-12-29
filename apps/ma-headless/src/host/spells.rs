@@ -10,6 +10,12 @@ use std::{path::Path, sync::Arc};
 #[derive(Clone, Default)]
 pub(super) struct Spells(Arc<Definitions>);
 
+impl eq_client_movement::attributes::SpellNames for Spells {
+    fn mechanics(&self, id: u32) -> Option<&Mechanics> {
+        Self::mechanics(self, id)
+    }
+}
+
 impl Spells {
     #[cfg(test)]
     pub(super) fn example() -> Self {

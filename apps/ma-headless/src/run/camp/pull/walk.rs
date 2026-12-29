@@ -266,6 +266,10 @@ impl Walk {
 }
 
 impl Pull {
+    pub(crate) fn in_flight(&self) -> bool {
+        !matches!(self.walk, Walk::Waiting | Walk::Done(_))
+    }
+
     #[cfg(test)]
     pub(crate) fn stage(&self) -> &'static str {
         match self.walk {
@@ -303,9 +307,8 @@ impl Pull {
         if let Some(i) = puller {
             sessions[i].host.sight.watch();
             self.clocks.update(plan, &mut sessions[i].host, now);
-            let host = &sessions[i].host;
             let departed = self.departed;
-            let ready = || {
+            let ready = matches!(self.walk, Walk::Waiting | Walk::Done(_)) && {
                 sessions.len() == plan.roles.len()
                     && sessions.iter().all(|s| {
                         let slot = s.host.slot as usize - 1;
@@ -326,7 +329,7 @@ impl Pull {
             if tank_gone && matches!(self.walk, Walk::Out { .. } | Walk::Tag { .. }) {
                 self.walk = Walk::Done(now + RETRY);
             }
-            directive = self.step(plan, host, now, ready);
+            directive = self.step(plan, &mut sessions[i].host, now, ready);
         } else {
             self.walk = Walk::Waiting;
         }
@@ -361,13 +364,7 @@ impl Pull {
         Ok(orders)
     }
 
-    fn step(
-        &mut self,
-        plan: &Plan,
-        host: &Host,
-        now: Instant,
-        ready: impl FnOnce() -> bool,
-    ) -> Option<Phase> {
+    fn step(&mut self, plan: &Plan, host: &mut Host, now: Instant, ready: bool) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
             self.walk = Walk::Waiting;
             return None;
@@ -379,7 +376,7 @@ impl Pull {
         }
         match &mut self.walk {
             Walk::Waiting => {
-                if self.active.is_some() || self.tag.is_some() || !ready() {
+                if self.active.is_some() || self.tag.is_some() || !ready {
                     return None;
                 }
                 self.failed.retain(|target, until| {
@@ -389,6 +386,10 @@ impl Pull {
                     self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
                 })?;
                 let p = target.position(world)?;
+                let index = spawn_index(plan, world, target, p)?;
+                if !host.mana_gate(plan, plan.spawns[index].hard, now) {
+                    return None;
+                }
                 let point = [p.x, p.y, p.z];
                 self.walk = Walk::Out {
                     target,
@@ -423,6 +424,7 @@ impl Pull {
                     if self.active.is_none() {
                         self.tag = Some(key);
                     }
+                    host.announce_pull(key.0, now);
                     self.walk = Walk::Home {
                         target,
                         initial: distance(plan, p),

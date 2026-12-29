@@ -1,0 +1,446 @@
+//! Only displayed group speech from a current in-zone member reaches the rules.
+use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
+use crate::run::camp::Plan;
+use eq_client_agent::SignalOrigin as Origin;
+use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
+use std::{collections::VecDeque, time::Duration};
+
+/// One character says at most one line in this time.
+const SPACING: Duration = Duration::from_secs(10);
+/// A person who is low says so by then. An agent may have to wait for its
+/// own spacing first.
+const PERSON_ANSWERS: Duration = Duration::from_secs(5);
+const AGENT_ANSWERS: Duration = Duration::from_secs(12);
+/// Before a low line is repeated, or a check that nobody answered.
+const REPEAT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Low,
+    Ready,
+    Check,
+    Incoming,
+}
+
+struct Phrase {
+    words: &'static str,
+    kind: Kind,
+    channel: ChatChannel,
+    argument: bool,
+    lifetime: Duration,
+    closes: Option<Kind>,
+}
+
+const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
+    Phrase {
+        words,
+        kind,
+        channel: ChatChannel::Group,
+        argument: false,
+        lifetime: Duration::from_secs(seconds),
+        closes: match kind {
+            Kind::Low => Some(Kind::Ready),
+            Kind::Ready => Some(Kind::Low),
+            Kind::Check | Kind::Incoming => None,
+        },
+    }
+}
+
+// The first spelling of each signal is also its outgoing form.
+const PHRASES: &[Phrase] = &[
+    group("low mana, hold pulls", Kind::Low, 90),
+    group("ready", Kind::Ready, 90),
+    group("mana check", Kind::Check, SPACING.as_secs()),
+    group("oom?", Kind::Check, SPACING.as_secs()),
+    group("lom?", Kind::Check, SPACING.as_secs()),
+    group("mana?", Kind::Check, SPACING.as_secs()),
+    group("are you oom", Kind::Check, SPACING.as_secs()),
+    group("are you oom?", Kind::Check, SPACING.as_secs()),
+    group("you oom", Kind::Check, SPACING.as_secs()),
+    group("you oom?", Kind::Check, SPACING.as_secs()),
+    Phrase {
+        argument: true,
+        ..group("inc", Kind::Incoming, 60)
+    },
+    group("inc", Kind::Incoming, 60),
+    group("lom", Kind::Low, 90),
+    group("oom", Kind::Low, 90),
+];
+
+#[derive(Clone, PartialEq, Eq)]
+struct Member {
+    place: u8,
+    name: String,
+    binding: (u16, u64),
+    caster: bool,
+}
+
+fn has_mana(class: Option<u8>) -> bool {
+    use eq_client_core::resources::ManaAttribute;
+    matches!(
+        class.and_then(|id| ManaAttribute::for_class(u32::from(id))),
+        Some(ManaAttribute::Wisdom | ManaAttribute::Intelligence)
+    )
+}
+
+fn roster(world: &ClientWorld) -> Vec<Member> {
+    observed_roster(world)
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.spawn_id?;
+            if row.hp_pct == Some(0) || world.spawn(id)?.is_corpse() || world.is_player(id) {
+                return None;
+            }
+            Some(Member {
+                place: row.roster_index,
+                name: row.name,
+                binding: (id, row.revision?),
+                caster: has_mana(row.class_id),
+            })
+        })
+        .collect()
+}
+
+struct Signal {
+    member: Member,
+    kind: Kind,
+    heard: Instant,
+    expires: Instant,
+    closes: Option<Kind>,
+    origin: Origin,
+    argument: Option<String>,
+}
+
+fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Option<Signal> {
+    let line = text.trim();
+    for row in PHRASES.iter().filter(|row| row.channel == channel) {
+        let argument = if row.argument {
+            let Some((words, argument)) = line.split_once(' ') else {
+                continue;
+            };
+            if argument.is_empty() || !words.eq_ignore_ascii_case(row.words) {
+                continue;
+            }
+            Some(argument.trim().chars().take(80).collect())
+        } else if line.eq_ignore_ascii_case(row.words) {
+            None
+        } else {
+            continue;
+        };
+        return Some(Signal {
+            member: member.clone(),
+            kind: row.kind,
+            heard: now,
+            expires: now + row.lifetime,
+            closes: row.closes,
+            origin: Origin::Phrase,
+            argument,
+        });
+    }
+    None
+}
+
+#[derive(Default)]
+pub(super) struct Signals {
+    heard: Vec<Signal>,
+    // Private, bounded and never serialized. No free-text rules.
+    unmatched: VecDeque<(Member, Instant, String)>,
+    check: Option<Instant>,
+    // The last check, until it is answered.
+    unanswered: Option<Instant>,
+    asking: bool,
+    incoming: Option<(String, Instant)>,
+    last_line: Option<Instant>,
+    announced: Option<Kind>,
+    low: bool,
+}
+
+impl Signals {
+    fn refresh(&mut self, members: &[Member], now: Instant) {
+        self.heard
+            .retain(|s| now < s.expires && members.contains(&s.member));
+        self.unmatched.retain(|(m, at, _)| {
+            members.contains(m) && now.saturating_duration_since(*at) < Duration::from_secs(90)
+        });
+    }
+
+    pub(super) fn receive(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
+        let WorldUpdate::Chat(line) = update else {
+            // An intervening leave or death invalidates even a same-name rejoin.
+            if !self.heard.is_empty() || !self.unmatched.is_empty() {
+                self.refresh(&roster(world), now);
+            }
+            return;
+        };
+        if let Some(AgentEvent::Chat {
+            channel,
+            sender,
+            text,
+        }) = eq_client_agent::displayed_chat(world, line)
+        {
+            self.listen(&roster(world), channel, &sender, &text, now);
+        }
+    }
+
+    fn listen(
+        &mut self,
+        members: &[Member],
+        channel: ChatChannel,
+        from: &str,
+        line: &str,
+        now: Instant,
+    ) {
+        if channel != ChatChannel::Group {
+            return;
+        }
+        let mut matches = members.iter().filter(|m| m.name.eq_ignore_ascii_case(from));
+        let Some(member) = matches.next() else { return };
+        if matches.next().is_some() {
+            return;
+        }
+        if let Some(signal) = parse(member, channel, line, now) {
+            self.accept(signal);
+        } else {
+            if self.unmatched.len() == 8 {
+                self.unmatched.pop_front();
+            }
+            self.unmatched
+                .push_back((member.clone(), now, line.chars().take(160).collect()));
+        }
+    }
+
+    fn accept(&mut self, signal: Signal) {
+        // A check is a question. It cannot clear the sender's last low.
+        if signal.argument.is_some() && signal.kind != Kind::Incoming {
+            return;
+        }
+        if signal.origin == Origin::Interpreted {
+            eprintln!(
+                "interpreted group signal {:?} from roster place {}",
+                signal.kind, signal.member.place
+            );
+        }
+        self.heard.retain(|s| {
+            s.member != signal.member || (s.kind != signal.kind && signal.closes != Some(s.kind))
+        });
+        self.heard.push(signal);
+    }
+
+    fn outgoing(
+        &mut self,
+        now: Instant,
+        percent: Option<u8>,
+        band: (u8, u8),
+        pulling: bool,
+    ) -> Option<Kind> {
+        if let Some(value) = percent {
+            self.low = value < if self.low { band.1 } else { band.0 };
+        }
+        let age = self
+            .last_line
+            .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
+        if !pulling
+            || self
+                .incoming
+                .as_ref()
+                .is_some_and(|(_, until)| now >= *until)
+        {
+            self.incoming = None;
+        }
+        if age < SPACING {
+            return None;
+        }
+        if self.incoming.is_some() {
+            return Some(Kind::Incoming);
+        }
+        if self
+            .heard
+            .iter()
+            .any(|s| s.kind == Kind::Check && now < s.expires)
+        {
+            return percent.map(|_| if self.low { Kind::Low } else { Kind::Ready });
+        }
+        if self.asking
+            && !pulling
+            && self
+                .unanswered
+                .is_none_or(|at| now.saturating_duration_since(at) >= REPEAT)
+        {
+            return Some(Kind::Check);
+        }
+        percent?;
+        if self.low && !pulling && (self.announced != Some(Kind::Low) || age >= REPEAT) {
+            return Some(Kind::Low);
+        }
+        (!self.low && self.announced == Some(Kind::Low)).then_some(Kind::Ready)
+    }
+
+    fn sent(&mut self, kind: Kind, now: Instant) {
+        self.last_line = Some(now);
+        if kind == Kind::Incoming {
+            self.incoming = None;
+        } else if kind == Kind::Check {
+            self.asking = false;
+            self.check = Some(now);
+            self.unanswered = Some(now);
+        } else {
+            self.announced = Some(kind);
+            self.heard.retain(|s| s.kind != Kind::Check);
+        }
+    }
+
+    fn permits(
+        &mut self,
+        now: Instant,
+        hard: bool,
+        essential: &[(&str, bool)],
+        members: &[Member],
+    ) -> bool {
+        self.refresh(members, now);
+        if essential.is_empty() {
+            return true;
+        }
+        let mut any_caster = false;
+        let mut silent_agent = false;
+        let mut silent_person = false;
+        let mut low = false;
+        for &(name, agent) in essential {
+            let Some(member) = members.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
+                self.check = None;
+                self.asking = false;
+                return false;
+            };
+            if !member.caster {
+                continue;
+            }
+            any_caster = true;
+            let status = self
+                .heard
+                .iter()
+                .find(|s| s.member == *member && matches!(s.kind, Kind::Low | Kind::Ready));
+            low |= status.is_some_and(|s| s.kind == Kind::Low);
+            let window = if agent { AGENT_ANSWERS } else { PERSON_ANSWERS };
+            if !self
+                .check
+                .is_some_and(|at| status.is_some_and(|s| s.heard >= at && s.heard <= at + window))
+            {
+                silent_agent |= agent;
+                silent_person |= !agent;
+            }
+        }
+        // Whoever is low says "ready" unasked, so asking again only fills
+        // the chat.
+        if !hard || !any_caster || low {
+            self.check = None;
+            self.asking = false;
+            self.unanswered = self.unanswered.filter(|_| !low);
+            return !low;
+        }
+        let Some(start) = self.check else {
+            self.asking = true;
+            return false;
+        };
+        let age = now.saturating_duration_since(start);
+        if silent_agent && age < AGENT_ANSWERS || silent_person && age < PERSON_ANSWERS {
+            return false;
+        }
+        self.check = None;
+        if !silent_agent {
+            self.unanswered = None;
+        }
+        // An old answer counts for nothing when the group was not ready to
+        // go until now.
+        !silent_agent && age < AGENT_ANSWERS + PERSON_ANSWERS
+    }
+}
+
+impl Host {
+    /// Only the transition home queues the call. The normal chat budget still applies.
+    pub(crate) fn announce_pull(&mut self, id: u16, now: Instant) {
+        if let Some(spawn) = self.world.spawn(id) {
+            let name = eq_client_core::entities::display_name(&spawn.state.name);
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            self.signals.incoming = Some((
+                name.chars().take(80).collect(),
+                now + Duration::from_secs(10),
+            ));
+        }
+    }
+
+    pub(crate) fn group_line(&mut self, now: Instant, pulling: bool) -> bool {
+        if self.pull_world(now).is_none() || self.world.group().is_none() {
+            return false;
+        }
+        if !self.signals.heard.is_empty() || !self.signals.unmatched.is_empty() {
+            self.signals.refresh(&roster(&self.world), now);
+        }
+        let band = (self.options.rest_below(), self.options.rest_until());
+        let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {
+            return false;
+        };
+        self.send_signal(kind, now)
+    }
+
+    fn send_signal(&mut self, kind: Kind, now: Instant) -> bool {
+        if self
+            .signals
+            .last_line
+            .is_some_and(|at| now.saturating_duration_since(at) < SPACING)
+        {
+            return false;
+        }
+        let Some(row) = PHRASES.iter().find(|row| row.kind == kind) else {
+            return false;
+        };
+        let Some(commands) = self.commands(now) else {
+            return false;
+        };
+        let action = SocialAction::Chat {
+            channel: row.channel,
+            target: None,
+            text: match &self.signals.incoming {
+                Some((name, _)) if row.argument && !name.is_empty() => {
+                    format!("{} {name}", row.words)
+                }
+                _ => row.words.to_owned(),
+            },
+        };
+        let Ok(command) = commands.command(&self.world, CombatRequest::Social(action)) else {
+            return false;
+        };
+        self.queue.sample(&self.world, &self.motion, now);
+        if self.queue.deliver(&self.world, command.clone()).is_err() {
+            return false;
+        }
+        if let Some(agent) = self.controller.as_mut() {
+            agent.external_sent(&self.world, &command);
+        }
+        self.signals.sent(kind, now);
+        true
+    }
+
+    pub(crate) fn mana_gate(&mut self, plan: &Plan, hard: bool, now: Instant) -> bool {
+        if self.controller.as_ref().is_some_and(|agent| {
+            matches!(agent.goal(), eq_client_agent::GoalDirective::Rest { .. })
+        }) {
+            return false;
+        }
+        let essential: Vec<_> = self
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| plan.essential(*index))
+            .map(|(_, name)| (name.as_str(), true))
+            .chain(
+                plan.essential_players
+                    .iter()
+                    .map(|name| (name.as_str(), false)),
+            )
+            .collect();
+        self.signals
+            .permits(now, hard, &essential, &roster(&self.world))
+    }
+}
+
+#[cfg(test)]
+mod tests;

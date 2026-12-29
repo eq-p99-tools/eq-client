@@ -19,7 +19,7 @@ use eq_client_movement::speed::{
     Projected, ROOT, Remembered, Reported, calculate, calculate_with_weight, known_slowing,
     reported,
 };
-pub(super) use eq_client_movement::speed::{known_food, meal_stat, meals};
+pub(super) use eq_client_movement::speed::{known_food, meals};
 
 /// Whether the movement inputs leave a root out: the player's Ignore Roots
 /// setting ([`Fix::IgnoreRoots`]), where the session offers gameplay

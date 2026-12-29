@@ -20,12 +20,13 @@ import msgpack
 import zstandard as zstd
 
 from eq_agent_trainer.constants import (
+    COMPAT_OBSERVATION_REVISIONS,
     EQTRAJ_MAGIC,
     MAX_IPC_FRAME_BYTES,
-    OBSERVATION_REVISION,
     SOLO_COMPAT_OBSERVATION_REVISION,
 )
 from eq_agent_trainer.contract import (
+    ActorObs,
     TrajectoryFileHeader,
     TrajectoryFrame,
     decode_msgpack,
@@ -49,6 +50,13 @@ _STILL_SPEED_EPS = 0.05
 _STILL_POS_DELTA_EPS = 0.05
 _JUMP_EVENT_KINDS: frozenset[str] = frozenset({"ZoneChanged", "SelfRespawned", "SelfDied"})
 _SELF_VEL_JUMP_DIST = 25.0
+# Matches `SWING_MEMORY = Duration::from_secs(5)` in crates/eq-client-agent/src/goal.rs.
+_FIGHT_GAP_MS = 5_000
+_LARGE_FIGHT_MIN_ATTACKERS = 4
+_CALM_NEARBY_RADIUS = 60.0
+_LOW_HP_PCT_THRESHOLD = 40
+# Matches `Phase::Escape` (`stop_radius: 3.0`) in apps/ma-headless/src/run/camp.rs.
+_RETREAT_STOP_RADIUS = 3.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,9 +69,11 @@ class RecordingReport:
     error: str | None = None
     # None means unmarked; a writer has to state the revision itself.
     observation_revision: int | None = None
+    # Revision 5+ sidecar flag: whether any group chat lines were spoken during the recording.
+    group_lines_spoken: bool | None = None
 
-    def to_dict(self) -> dict[str, int | str | None]:
-        out: dict[str, int | str | None] = {
+    def to_dict(self) -> dict[str, int | bool | str | None]:
+        out: dict[str, int | bool | str | None] = {
             "frames": int(self.frames),
             "bytes": int(self.bytes),
             "lost": int(self.lost),
@@ -71,6 +81,8 @@ class RecordingReport:
         }
         if self.observation_revision is not None:
             out["observation_revision"] = int(self.observation_revision)
+        if self.group_lines_spoken is not None:
+            out["group_lines_spoken"] = bool(self.group_lines_spoken)
         return out
 
     @classmethod
@@ -100,12 +112,19 @@ class RecordingReport:
                     "RecordingReport field 'observation_revision' must be a non-negative integer"
                 )
             obs_rev = rev_val
+        group_lines_spoken: bool | None = None
+        if "group_lines_spoken" in raw:
+            spoken_val = raw["group_lines_spoken"]
+            if not isinstance(spoken_val, bool):
+                raise ValueError("RecordingReport field 'group_lines_spoken' must be a boolean")
+            group_lines_spoken = spoken_val
         return cls(
             frames=parsed["frames"],
             bytes=parsed["bytes"],
             lost=parsed["lost"],
             error=err,
             observation_revision=obs_rev,
+            group_lines_spoken=group_lines_spoken,
         )
 
 
@@ -134,36 +153,37 @@ def validate_recording_observation_revision(
     source: str = "",
     purpose: str = "training",
 ) -> None:
-    """Validate that a recording's `observation_revision` is eligible for training.
+    """Validate that a recording's `observation_revision` is eligible for training or evaluation.
 
-    Accepts `OBSERVATION_REVISION` (revision 4) unconditionally, and accepts
-    `SOLO_COMPAT_OBSERVATION_REVISION` (revision 3) only for solo recordings without any
-    group observations when `mask_stuck=True` blanks the differing `stuck` flag. Raises
-    `ValueError` with a specific reason when the companion `.report.json` is
+    Accepts revisions in `COMPAT_OBSERVATION_REVISIONS` (revisions 4 and 5) unconditionally,
+    and accepts `SOLO_COMPAT_OBSERVATION_REVISION` (revision 3) only for solo recordings
+    without any group observations when `mask_stuck=True` blanks the differing `stuck` flag.
+    Raises `ValueError` with a specific reason when the companion `.report.json` is
     missing/unreadable, omits `observation_revision`, carries a group in revision 3, or
     carries any other revision.
     """
     label = f" {source!r}" if source else ""
+    accepted_revs = ", ".join(str(r) for r in sorted(COMPAT_OBSERVATION_REVISIONS))
     if integrity.report is None:
         detail = integrity.reason or "missing report sidecar"
         raise ValueError(
             f"Refusing recording{label} for {purpose}: {detail} "
-            f"(cannot verify observation_revision {OBSERVATION_REVISION})"
+            f"(cannot verify observation_revision in {{{accepted_revs}}})"
         )
     rev = integrity.report.observation_revision
     if rev is None:
         raise ValueError(
             f"Refusing recording{label} for {purpose}: report sidecar is missing required "
-            f"'observation_revision' field (requires {OBSERVATION_REVISION})"
+            f"'observation_revision' field (requires one of {{{accepted_revs}}})"
         )
-    if rev == OBSERVATION_REVISION:
+    if rev in COMPAT_OBSERVATION_REVISIONS:
         return
     if rev == SOLO_COMPAT_OBSERVATION_REVISION:
         if not mask_stuck:
             raise ValueError(
                 f"Refusing recording{label} for {purpose}: observation_revision={rev} requires "
-                "featurizer_config.mask_stuck=True so stuck inputs match revision "
-                f"{OBSERVATION_REVISION}"
+                "featurizer_config.mask_stuck=True so stuck inputs match revisions "
+                f"{{{accepted_revs}}}"
             )
         if frames is None:
             raise ValueError(
@@ -175,12 +195,12 @@ def validate_recording_observation_revision(
                 f"Refusing recording{label} for {purpose}: observation_revision={rev} contains "
                 f"group observations; revision {SOLO_COMPAT_OBSERVATION_REVISION} is accepted "
                 "only for solo recordings without a group (group recordings require "
-                f"observation_revision={OBSERVATION_REVISION})"
+                f"observation_revision in {{{accepted_revs}}})"
             )
         return
     raise ValueError(
         f"Refusing recording{label} for {purpose}: observation_revision={rev} "
-        f"but this trainer understands only {OBSERVATION_REVISION} "
+        f"but this trainer understands only revisions {{{accepted_revs}}} "
         f"(or solo-only {SOLO_COMPAT_OBSERVATION_REVISION})"
     )
 
@@ -1191,36 +1211,471 @@ def check_recording_self_velocity_consistency(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CharacterTrainingValue:
+    """Per-character training-value summary for one `(agent_id, session_id)` in a recording."""
+
+    slot: int
+    session_id: int
+    roles: tuple[str, ...]
+    frames: int
+    fights_with_4plus_attackers: int
+    seconds_with_4plus_attackers: float
+    choices_while_being_hit: int
+    choices_while_being_hit_with_calm_nearby: int
+    choices_while_being_hit_low_hp: int
+    choices_while_being_hit_calm_and_low_hp: int
+    choices_among_several: int
+    target_switches: int
+    assists: int
+    taunts: int
+    retreat_sec: float
+    deaths: int
+
+    def to_dict(self) -> dict[str, Any]:
+        out = asdict(self)
+        out["roles"] = list(self.roles)
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class FileTrainingValue:
+    """File-level training-value summary (attackers deduplicated by `spawn_id`, not by slot)."""
+
+    is_group: bool
+    fights_with_4plus_attackers: int
+    seconds_with_4plus_attackers: float
+    choices_while_being_hit: int
+    choices_while_being_hit_with_calm_nearby: int
+    choices_while_being_hit_low_hp: int
+    choices_while_being_hit_calm_and_low_hp: int
+    choices_among_several: int
+    target_switches: int
+    assists: int
+    taunts: int
+    retreat_sec: float
+    deaths: int
+    lost_frames: int | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingTrainingValue:
+    """Combined file-level and per-character training-value summary for one `.eqtraj` file."""
+
+    file: FileTrainingValue
+    by_character: tuple[CharacterTrainingValue, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "file": self.file.to_dict(),
+            "by_character": [c.to_dict() for c in self.by_character],
+        }
+
+
+def _living_npcs_by_spawn_id(frame: TrajectoryFrame) -> dict[int, ActorObs]:
+    """Return deduplicated living NPCs in `obs.nearby` and `obs.target`, keyed by `spawn_id`."""
+    obs = frame.obs
+    living: dict[int, ActorObs] = {}
+    for actor in obs.nearby:
+        if (
+            actor.kind == "Npc"
+            and actor.posture != "Dead"
+            and (actor.hp_pct is None or actor.hp_pct > 0)
+        ):
+            living[actor.spawn_id] = actor
+    if obs.target is not None:
+        tgt = obs.target
+        if tgt.kind == "Npc" and tgt.posture != "Dead" and (tgt.hp_pct is None or tgt.hp_pct > 0):
+            living[tgt.spawn_id] = tgt
+    return living
+
+
+def _is_retreat_frame(
+    frame: TrajectoryFrame,
+    camp_anchors: Sequence[tuple[float, float, float]],
+) -> bool:
+    """Return True when `frame` reflects a camp retreat (`Phase::Escape`).
+
+    In `apps/ma-headless/src/run/camp.rs::Phase::goal`, `Phase::Escape` sets
+    `GoalDirective::MoveTo { stop_radius: 3.0 }` toward `plan.escape` (distinct from any
+    `HoldCamp` anchor), whereas `Phase::WalkOut` uses `stop_radius: 5.0` and `Phase::Return`
+    targets the `HoldCamp` anchor (even while a returning puller holds a vetoed attacker).
+    """
+    goal = frame.obs.goal
+    if goal.kind != "MoveTo":
+        return False
+    if (
+        goal.stop_radius is None
+        or abs(goal.stop_radius - _RETREAT_STOP_RADIUS) > 1e-3
+        or goal.x is None
+        or goal.y is None
+        or goal.z is None
+    ):
+        return False
+    return not any(
+        math.hypot(goal.x - cx, goal.y - cy) <= 0.5 and abs(goal.z - cz) <= 0.5
+        for cx, cy, cz in camp_anchors
+    )
+
+
+def summarize_recording_training_value(
+    segments: Sequence[EpisodeSegment],
+    *,
+    lost_frames: int | None = None,
+) -> RecordingTrainingValue:
+    """Summarize whether a recording holds high-value combat, target-choice, and retreat data.
+
+    Counts attacking creatures by `spawn_id` (not by slot). In group recordings, file-level
+    4+-attacker fights, seconds at 4+ attackers, and retreat seconds are computed on the shared
+    file clock across slots so concurrent party members are never double- or triple-counted.
+    In solo recordings, each character's independent timeline is summed into the file total.
+    """
+    non_empty = [seg for seg in segments if seg.frames]
+    all_frames = [frame for seg in non_empty for frame in seg.frames]
+    is_group = recording_has_group(all_frames)
+
+    by_char_segs: dict[SessionKey, list[EpisodeSegment]] = defaultdict(list)
+    for seg in non_empty:
+        by_char_segs[(seg.key[0], seg.key[1])].append(seg)
+
+    camp_anchors_by_char: dict[SessionKey, list[tuple[float, float, float]]] = {}
+    for skey, segs in by_char_segs.items():
+        anchors: list[tuple[float, float, float]] = []
+        for seg in segs:
+            for frame in seg.frames:
+                g = frame.obs.goal
+                if g.kind == "HoldCamp" and g.x is not None and g.y is not None and g.z is not None:
+                    pt = (float(g.x), float(g.y), float(g.z))
+                    if not any(
+                        math.hypot(pt[0] - ax, pt[1] - ay) <= 0.5 and abs(pt[2] - az) <= 0.5
+                        for ax, ay, az in anchors
+                    ):
+                        anchors.append(pt)
+        camp_anchors_by_char[skey] = anchors
+
+    char_reports: list[CharacterTrainingValue] = []
+    retreat_by_fidx: dict[int, bool] = {}
+    attackers_by_fidx: dict[int, set[int]] = {}
+
+    for skey in sorted(by_char_segs.keys()):
+        segs = sorted(by_char_segs[skey], key=lambda s: (s.key[2], s.segment_index))
+        anchors = camp_anchors_by_char[skey]
+        roles_seen: set[str] = set()
+        total_frames = 0
+        fights_4plus = 0
+        sec_4plus = 0.0
+        choices_hit = 0
+        choices_hit_calm = 0
+        choices_hit_low_hp = 0
+        choices_hit_calm_low_hp = 0
+        choices_multi = 0
+        switches = 0
+        assists = 0
+        taunts = 0
+        retreat_sec = 0.0
+        deaths = 0
+
+        in_fight = False
+        fight_peak = 0
+        last_combat_ms: int | None = None
+        last_admission: int | None = None
+        last_zone: str | None = None
+
+        char_items = sorted(
+            (f_idx, frame)
+            for seg in segs
+            for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+        )
+        prev_frame: TrajectoryFrame | None = None
+        for f_idx, frame in char_items:
+            total_frames += 1
+            obs = frame.obs
+            if obs.goal.role is not None:
+                roles_seen.add(obs.goal.role)
+
+            dt = _tick_duration_sec(prev_frame, frame)
+            if in_fight and (
+                (last_admission is not None and obs.admission_id != last_admission)
+                or (last_zone is not None and obs.zone != last_zone)
+                or (last_combat_ms is not None and obs.tick_ms < last_combat_ms)
+            ):
+                if fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
+                    fights_4plus += 1
+                in_fight = False
+                fight_peak = 0
+                last_combat_ms = None
+
+            living = _living_npcs_by_spawn_id(frame)
+            atk_ids = {
+                sid
+                for sid, actor in living.items()
+                if actor.is_hitting_me or actor.hitting_group_member is not None
+            }
+            attackers_by_fidx[f_idx] = atk_ids
+
+            if atk_ids:
+                gap_exceeded = (
+                    last_combat_ms is not None and (obs.tick_ms - last_combat_ms) > _FIGHT_GAP_MS
+                )
+                if not in_fight or gap_exceeded:
+                    if in_fight and fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
+                        fights_4plus += 1
+                    in_fight = True
+                    fight_peak = len(atk_ids)
+                else:
+                    fight_peak = max(fight_peak, len(atk_ids))
+                if len(atk_ids) >= _LARGE_FIGHT_MIN_ATTACKERS:
+                    sec_4plus += dt
+                last_combat_ms = obs.tick_ms
+                last_admission = obs.admission_id
+                last_zone = obs.zone
+
+            in_retreat = _is_retreat_frame(frame, anchors)
+            retreat_by_fidx[f_idx] = in_retreat
+            if in_retreat:
+                retreat_sec += dt
+
+            deaths += sum(1 for ev in obs.events if ev.kind == "SelfDied")
+
+            if not frame.fallback_tick:
+                tgt_act = frame.intent.combat.target
+                if tgt_act is not None:
+                    if tgt_act.kind == "Assist":
+                        assists += 1
+                        switches += 1
+                    elif tgt_act.kind == "Select":
+                        cur_tgt = obs.target
+                        same_tgt = cur_tgt is not None and (
+                            cur_tgt.spawn_id,
+                            cur_tgt.revision,
+                        ) == (tgt_act.spawn_id, tgt_act.revision)
+                        if not same_tgt:
+                            switches += 1
+                            n_permitted = sum(
+                                1
+                                for actor in living.values()
+                                if actor.attackable and actor.goal_authorized
+                            )
+                            if n_permitted >= 2:
+                                choices_multi += 1
+                            if any(actor.is_hitting_me for actor in living.values()):
+                                choices_hit += 1
+                                has_calm = any(
+                                    actor.attackable
+                                    and not actor.is_hitting_me
+                                    and actor.hitting_group_member is None
+                                    and actor.distance <= _CALM_NEARBY_RADIUS
+                                    for actor in living.values()
+                                )
+                                low_hp = obs.self_state.hp_pct <= _LOW_HP_PCT_THRESHOLD
+                                if has_calm:
+                                    choices_hit_calm += 1
+                                if low_hp:
+                                    choices_hit_low_hp += 1
+                                if has_calm and low_hp:
+                                    choices_hit_calm_low_hp += 1
+                if frame.intent.combat.ability == "Taunt":
+                    taunts += 1
+
+            prev_frame = frame
+
+        if in_fight and fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
+            fights_4plus += 1
+
+        char_reports.append(
+            CharacterTrainingValue(
+                slot=skey[0],
+                session_id=skey[1],
+                roles=tuple(sorted(roles_seen)),
+                frames=total_frames,
+                fights_with_4plus_attackers=fights_4plus,
+                seconds_with_4plus_attackers=round(sec_4plus, 1),
+                choices_while_being_hit=choices_hit,
+                choices_while_being_hit_with_calm_nearby=choices_hit_calm,
+                choices_while_being_hit_low_hp=choices_hit_low_hp,
+                choices_while_being_hit_calm_and_low_hp=choices_hit_calm_low_hp,
+                choices_among_several=choices_multi,
+                target_switches=switches,
+                assists=assists,
+                taunts=taunts,
+                retreat_sec=round(retreat_sec, 1),
+                deaths=deaths,
+            )
+        )
+
+    if is_group and non_empty:
+        shared_ms = _shared_file_clock_ms(non_empty)
+        bucket_attackers: dict[int, set[int]] = defaultdict(set)
+        bucket_retreat: dict[int, bool] = defaultdict(bool)
+        for f_idx, clk_ms in shared_ms.items():
+            bucket = round(clk_ms / 100.0)
+            atk = attackers_by_fidx.get(f_idx)
+            if atk:
+                bucket_attackers[bucket].update(atk)
+            if retreat_by_fidx.get(f_idx, False):
+                bucket_retreat[bucket] = True
+
+        file_fights_4plus = 0
+        file_sec_4plus = 0.0
+        in_fight = False
+        fight_peak = 0
+        last_combat_bucket: int | None = None
+        gap_buckets = _FIGHT_GAP_MS // 100
+
+        for bucket in sorted(bucket_attackers.keys()):
+            n_atk = len(bucket_attackers[bucket])
+            if n_atk <= 0:
+                continue
+            if not in_fight or (
+                last_combat_bucket is not None and (bucket - last_combat_bucket) > gap_buckets
+            ):
+                if in_fight and fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
+                    file_fights_4plus += 1
+                in_fight = True
+                fight_peak = n_atk
+            else:
+                fight_peak = max(fight_peak, n_atk)
+            if n_atk >= _LARGE_FIGHT_MIN_ATTACKERS:
+                file_sec_4plus += 0.1
+            last_combat_bucket = bucket
+        if in_fight and fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
+            file_fights_4plus += 1
+
+        file_retreat_sec = round(sum(1 for v in bucket_retreat.values() if v) * 0.1, 1)
+        file_sec_4plus = round(file_sec_4plus, 1)
+    else:
+        file_fights_4plus = sum(c.fights_with_4plus_attackers for c in char_reports)
+        file_sec_4plus = round(sum(c.seconds_with_4plus_attackers for c in char_reports), 1)
+        file_retreat_sec = round(sum(c.retreat_sec for c in char_reports), 1)
+
+    file_summary = FileTrainingValue(
+        is_group=is_group,
+        fights_with_4plus_attackers=file_fights_4plus,
+        seconds_with_4plus_attackers=file_sec_4plus,
+        choices_while_being_hit=sum(c.choices_while_being_hit for c in char_reports),
+        choices_while_being_hit_with_calm_nearby=sum(
+            c.choices_while_being_hit_with_calm_nearby for c in char_reports
+        ),
+        choices_while_being_hit_low_hp=sum(c.choices_while_being_hit_low_hp for c in char_reports),
+        choices_while_being_hit_calm_and_low_hp=sum(
+            c.choices_while_being_hit_calm_and_low_hp for c in char_reports
+        ),
+        choices_among_several=sum(c.choices_among_several for c in char_reports),
+        target_switches=sum(c.target_switches for c in char_reports),
+        assists=sum(c.assists for c in char_reports),
+        taunts=sum(c.taunts for c in char_reports),
+        retreat_sec=file_retreat_sec,
+        deaths=sum(c.deaths for c in char_reports),
+        lost_frames=lost_frames,
+    )
+    return RecordingTrainingValue(file=file_summary, by_character=tuple(char_reports))
+
+
+def format_inspection_report(report: dict[str, Any]) -> str:
+    """Format one `inspect_recording` dict as a compact, human-readable text report."""
+    tv = report["training_value"]
+    fsum = tv["file"]
+    chars = tv["by_character"]
+    kind = "group" if fsum["is_group"] else "solo"
+    rev = report.get("observation_revision")
+    spoken = report.get("group_lines_spoken")
+    clean = "clean" if report["clean"] else f"unclean ({report.get('integrity_reason')})"
+    lost = fsum["lost_frames"]
+    lost_str = "unknown" if lost is None else str(lost)
+    label = report.get("path") or report["file"]
+
+    lines = [
+        f"=== {label} ({kind}, rev={rev}, {clean}) ===",
+        (
+            f"  Frames: kept={report['frames_kept']}/{report['frames_total']} "
+            f"(excluded={report['frames_excluded']}, lost={lost_str}, "
+            f"group_lines_spoken={spoken})"
+        ),
+        (
+            f"  4+ attackers: {fsum['fights_with_4plus_attackers']} fight(s), "
+            f"{fsum['seconds_with_4plus_attackers']:.1f}s"
+        ),
+        (
+            f"  Choices while hit: {fsum['choices_while_being_hit']} "
+            f"(calm<=60: {fsum['choices_while_being_hit_with_calm_nearby']}, "
+            f"hp<=40%: {fsum['choices_while_being_hit_low_hp']}, "
+            f"calm&hp<=40%: {fsum['choices_while_being_hit_calm_and_low_hp']})"
+        ),
+        (
+            f"  Actions: choice_multi={fsum['choices_among_several']}, "
+            f"switches={fsum['target_switches']}, "
+            f"assist={fsum['assists']}, taunt={fsum['taunts']}"
+        ),
+        f"  Retreat: {fsum['retreat_sec']:.1f}s | Deaths: {fsum['deaths']} | Lost: {lost_str}",
+    ]
+    if chars:
+        lines.append("  Per character:")
+        for c in chars:
+            roles_str = ",".join(c["roles"]) if c["roles"] else "-"
+            lines.append(
+                f"    slot {c['slot']} ({roles_str}, {c['frames']}f): "
+                f"4+={c['fights_with_4plus_attackers']}f/"
+                f"{c['seconds_with_4plus_attackers']:.1f}s | "
+                f"hit_choice={c['choices_while_being_hit']}"
+                f"(calm={c['choices_while_being_hit_with_calm_nearby']},"
+                f"hp40={c['choices_while_being_hit_low_hp']},"
+                f"both={c['choices_while_being_hit_calm_and_low_hp']}) | "
+                f"multi={c['choices_among_several']} sw={c['target_switches']} "
+                f"ast={c['assists']} tnt={c['taunts']} | "
+                f"retreat={c['retreat_sec']:.1f}s deaths={c['deaths']}"
+            )
+    warnings: list[str] = []
+    warnings.extend(report.get("velocity_warnings", ()))
+    warnings.extend(report.get("self_velocity_consistency", {}).get("warnings", ()))
+    warnings.extend(report.get("stuck_after_exclusions", {}).get("warnings", ()))
+    if warnings:
+        lines.append(f"  Warnings ({len(warnings)}):")
+        for w in warnings:
+            lines.append(f"    - {w}")
+    return "\n".join(lines)
+
+
 def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
-    """Run integrity, revision, exclusion, velocity, and per-slot stuck checks on one file."""
+    """Run integrity, revision, exclusion, velocity, stuck, and training-value checks."""
+    given_path = str(eqtraj_path)
     path = Path(eqtraj_path)
     res = read_eqtraj_checked(path)
     integrity = check_recording_integrity(path, res)
     exclusions = read_recording_exclusions(path)
-    raw_stuck = check_recording_stuck_safety(res.frames, source=path.name)
+    raw_stuck = check_recording_stuck_safety(res.frames, source=given_path)
 
     applied = apply_recording_exclusions(
-        res.frames, exclusions, source=path.name, require_contiguous_ticks=False
+        res.frames, exclusions, source=given_path, require_contiguous_ticks=False
     )
     kept_frames = [f for seg in applied.segments for f in seg.frames]
     kept_indices = [i for seg in applied.segments for i in seg.frame_indices]
-    vel = check_recording_velocity_sanity(kept_frames, source=path.name)
+    vel = check_recording_velocity_sanity(kept_frames, source=given_path)
     self_vel = check_recording_self_velocity_consistency(
-        kept_frames, source=path.name, frame_indices=kept_indices
+        kept_frames, source=given_path, frame_indices=kept_indices
     )
     kept_stuck = check_recording_stuck_safety(
-        kept_frames, source=path.name, frame_indices=kept_indices
+        kept_frames, source=given_path, frame_indices=kept_indices
     )
+    lost_frames = None if integrity.report is None else integrity.report.lost
+    training_value = summarize_recording_training_value(applied.segments, lost_frames=lost_frames)
     return {
+        "path": given_path,
         "file": path.name,
         "clean": integrity.clean,
         "integrity_reason": integrity.reason,
         "observation_revision": (
             None if integrity.report is None else integrity.report.observation_revision
         ),
+        "group_lines_spoken": (
+            None if integrity.report is None else integrity.report.group_lines_spoken
+        ),
         "frames_total": len(res.frames),
         "frames_excluded": applied.excluded_frame_count,
         "frames_kept": applied.kept_frame_count,
+        "training_value": training_value.to_dict(),
         "segments": [
             {
                 "key": list(seg.key),
@@ -1725,10 +2180,17 @@ def split_episodes_by_id(
 def _build_inspect_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Inspect `.eqtraj` recordings for integrity, exclusions, velocity, and stuck slots."
+            "Inspect `.eqtraj` recordings for integrity, exclusions, velocity, stuck slots, "
+            "and training value."
         )
     )
     parser.add_argument("paths", nargs="+", help="One or more `.eqtraj` files to inspect.")
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format: compact human-readable 'text' (default) or structured 'json'.",
+    )
     return parser
 
 
@@ -1736,7 +2198,10 @@ def main(argv: list[str] | None = None) -> None:
     """CLI entrypoint for `python -m eq_agent_trainer.dataset <file.eqtraj> ...`."""
     args = _build_inspect_parser().parse_args(argv)
     reports = [inspect_recording(p) for p in args.paths]
-    print(json.dumps(reports[0] if len(reports) == 1 else reports, indent=2))
+    if args.format == "json":
+        print(json.dumps(reports[0] if len(reports) == 1 else reports, indent=2))
+    else:
+        print("\n\n".join(format_inspection_report(r) for r in reports))
 
 
 if __name__ == "__main__":

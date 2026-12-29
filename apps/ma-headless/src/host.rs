@@ -3,9 +3,12 @@
 mod casting;
 pub(crate) use casting::Gem;
 mod defense;
+mod healing;
+mod mana;
 mod motion;
 mod queue;
 mod shutdown;
+mod signals;
 mod spells;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -112,6 +115,10 @@ pub(crate) struct Host {
     queue: Queue,
     motion: Motion,
     controller: Option<AgentController>,
+    mana: mana::Mana,
+    pub(crate) agents: Vec<String>,
+    signals: signals::Signals,
+    healer: Option<healing::Healer>,
     terminal: Option<AgentStepInput>,
     started: Instant,
     duration: Duration,
@@ -168,6 +175,10 @@ impl Host {
             queue: Queue::new(commands, wake),
             motion: Motion::new(slot),
             controller: None,
+            mana: mana::Mana::default(),
+            agents: Vec::new(),
+            signals: signals::Signals::default(),
+            healer: None,
             terminal: None,
             started: now,
             duration,
@@ -361,6 +372,25 @@ impl Host {
         }
     }
 
+    /// What this character has seen and heard in one admission.
+    fn remember(&mut self, update: &WorldUpdate, afresh: bool, now: Instant) {
+        if let Some(healer) = &mut self.healer {
+            if afresh {
+                healer.reset();
+            } else {
+                healer.observe(&self.world, &self.motion.spells, update, now);
+            }
+        }
+        if afresh {
+            self.swings.clear();
+            self.sight = crate::run::camp::Sight::default();
+            self.camp_phase = None;
+            self.signals = signals::Signals::default();
+        } else if self.queue.group_managed {
+            self.signals.receive(&self.world, update, now);
+        }
+    }
+
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
@@ -368,11 +398,7 @@ impl Host {
         self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
-        if changes.entered || changes.reset.is_some() {
-            self.swings.clear();
-            self.sight = crate::run::camp::Sight::default();
-            self.camp_phase = None;
-        }
+        self.remember(update, changes.entered || changes.reset.is_some(), now);
         self.shot_answer(update);
         self.note_strike(update, now);
         if changes.reset.is_some() {
@@ -435,7 +461,8 @@ impl Host {
                                 }
                                 output.record(Some(record));
                             }
-                            Err(_) => output.missing_terminal(),
+                            Err(_) if self.healer.is_none() => output.missing_terminal(),
+                            Err(_) => {}
                         }
                     }
                 }
@@ -670,7 +697,9 @@ impl Host {
 
     pub fn start_group_run(&mut self, now: Instant, output: &mut Output) {
         self.end_defense(now, output);
-        self.group = None;
+        if let Some(group) = self.group.take() {
+            self.agents = group.agents;
+        }
         self.queue.group_managed = true;
         self.until = Some(now + self.duration);
     }
@@ -769,8 +798,9 @@ impl Host {
             && self.controller.as_ref().is_some_and(|agent| {
                 agent.armed()
                     && !agent.under_attack(&self.world, self.elapsed(now))
+                    && !agent.resting_for_health()
                     && matches!(
-                        agent.goal(),
+                        agent.base_goal(),
                         eq_client_agent::GoalDirective::HoldCamp { .. }
                     )
             })
@@ -908,6 +938,9 @@ impl Host {
         } else {
             self.bind(now, output, None);
         }
+        if self.healer.is_some() {
+            self.heal(now);
+        }
         let halt = self.options.policy.is_some()
             && (self.gap.is_some() || !self.can_decide() || leaving_tag);
         self.attack_tick(now, halt);
@@ -963,6 +996,11 @@ impl Host {
         let commands = self.commands(now)?;
         self.queue.sample(&self.world, &self.motion, now);
         let agent = self.controller.as_mut()?;
+        if reply.is_none() && !agent.setup_defending() {
+            self.mana
+                .sample(self.slot, &self.world, &self.motion.spells, now);
+            agent.set_mana_percent(self.mana.percent);
+        }
         let frame = SimulationFrame {
             world: &mut self.world,
             sender: &self.queue,

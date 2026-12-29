@@ -4,21 +4,8 @@ use eq_client_agent::Ability;
 
 fn arrival() -> Party {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    for i in [0, 2] {
-        let mut tank = attacker();
-        tank.spawn_id = 44;
-        tank.kind = SpawnKind::Player;
-        tank.name = "Tarin".into();
-        party.event(
-            i,
-            1,
-            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
-                leader: "Tarin".into(),
-                members: vec!["Rin".into(), "Tarin".into()],
-            }),
-        );
-        party.event(i, 1, WorldEvent::Spawns(vec![tank]));
-    }
+    // Everyone sees it far from camp first.
+    party.snapshot(0);
     for i in 0..3 {
         party.event(
             i,
@@ -180,6 +167,9 @@ fn a_tank_that_cannot_swing_releases_at_four_seconds_without_an_assist() {
 #[test]
 fn a_dead_tank_releases_both_members_on_the_next_snapshot() {
     let mut party = arrival();
+    for i in [0, 2] {
+        party.event(i, 2, WorldEvent::Despawn(44));
+    }
     party.event(
         1,
         2,

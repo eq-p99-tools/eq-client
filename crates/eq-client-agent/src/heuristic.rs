@@ -40,6 +40,8 @@ enum Selection {
 /// The policy has no wall clock, connection or access to unobserved world state.
 #[derive(Debug, Default)]
 pub struct HeuristicMeleePolicy {
+    pub(crate) mana_rest: bool,
+    pub(crate) healer: Option<bool>,
     scope: Option<Scope>,
     latest: Option<u64>,
     selection: Selection,
@@ -401,6 +403,8 @@ impl HeuristicMeleePolicy {
         if self.scope != Some(scope) || step.episode_reset || step.recurrent_reset {
             *self = Self {
                 scope: Some(scope),
+                mana_rest: self.mana_rest,
+                healer: self.healer,
                 ..Self::default()
             };
         }
@@ -414,6 +418,9 @@ impl HeuristicMeleePolicy {
                 if a.member == (member_spawn_id,member_revision))
         }) {
             self.confirmed = None;
+        }
+        if let Some(casting) = self.healer {
+            return Self::support(obs, casting);
         }
         let mut intent = self.plan(obs);
         if matches!(self.selection, Selection::Ready) {
@@ -521,6 +528,26 @@ impl HeuristicMeleePolicy {
         })
     }
 
+    fn support(obs: &Obs, casting: bool) -> AgentIntent {
+        let me = &obs.self_state;
+        let mut idle = AgentIntent::default();
+        idle.combat.auto_attack = me.auto_attack_on.then_some(false);
+        if me.status.stunned || me.status.unconscious || me.posture == PostureKind::Dead {
+            return idle;
+        }
+        let rest = !casting
+            && matches!(obs.goal, Goal::Rest { .. })
+            && !actors(obs).any(|actor| actor.combat.is_hitting_me);
+        if rest && me.posture == PostureKind::Standing {
+            idle.combat.posture = Some(Pose::Sit);
+        } else if !rest && me.posture != PostureKind::Standing {
+            idle.combat.posture = Some(Pose::Stand);
+        } else if !rest && !casting {
+            idle.locomotion = travel(obs);
+        }
+        idle
+    }
+
     fn plan(&mut self, obs: &Obs) -> AgentIntent {
         let me = &obs.self_state;
         let mut idle = AgentIntent::default();
@@ -572,7 +599,7 @@ impl HeuristicMeleePolicy {
             return fight;
         }
         if let Goal::Rest { target_hp_pct } = obs.goal {
-            let rest = me.hp_pct < target_hp_pct
+            let rest = (self.mana_rest || me.hp_pct < target_hp_pct)
                 && !actors(obs).any(|a| {
                     a.combat.is_hitting_me || (a.combat.goal_authorized && threatened_by(a))
                 });
@@ -980,6 +1007,54 @@ mod tests {
         let hit = policy.decide(&step);
         assert_eq!(hit.combat.auto_attack, Some(true));
         assert_eq!(hit.combat.ability, Some(Ability::Kick));
+    }
+
+    #[test]
+    fn a_healer_turns_attack_off_and_stands_to_cast_even_during_rest() {
+        let mut step = input();
+        step.obs.self_state.auto_attack_on = true;
+        let mut policy = HeuristicMeleePolicy {
+            healer: Some(false),
+            ..HeuristicMeleePolicy::default()
+        };
+        let action = policy.decide(&step);
+        assert_eq!(action.combat.auto_attack, Some(false));
+        assert_eq!(action.combat.ability, None);
+        assert_eq!(action.combat.target, None);
+        assert_eq!(action.locomotion, Motion::Idle);
+        advance(&mut step);
+        step.obs.goal = Goal::Rest { target_hp_pct: 90 };
+        step.obs.self_state.posture = PostureKind::Sitting;
+        policy.healer = Some(true);
+        assert_eq!(policy.decide(&step).combat.posture, Some(Pose::Stand));
+        // A cast keeps the healer on the spot, and nothing else does.
+        advance(&mut step);
+        step.obs.self_state.posture = PostureKind::Standing;
+        step.obs.goal = Goal::MoveTo {
+            x: 100.,
+            y: 0.,
+            z: step.obs.self_state.pos[2],
+            stop_radius: 3.,
+        };
+        assert_eq!(policy.decide(&step).locomotion, Motion::Idle);
+        advance(&mut step);
+        policy.healer = Some(false);
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::NavigateTo { .. }
+        ));
+    }
+
+    #[test]
+    fn automatic_mana_rest_sits_even_at_full_health() {
+        let mut step = assist();
+        step.obs.self_state.hp_pct = 100;
+        step.obs.goal = Goal::Rest { target_hp_pct: 90 };
+        let mut policy = HeuristicMeleePolicy {
+            mana_rest: true,
+            ..HeuristicMeleePolicy::default()
+        };
+        assert_eq!(policy.decide(&step).combat.posture, Some(Pose::Sit));
     }
 
     #[test]
