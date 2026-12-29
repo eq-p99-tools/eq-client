@@ -141,14 +141,15 @@ share the read timestamp. Two columns follow the three timestamps.
   Filtered, late and rejected answers count as `dropped`. Sends and
   empty reply batches leave this field empty.
 
-For clean samples, match one send and one receive by `session_id`,
-`connection` and `batch_tick_id`. Use a fresh file per process. Both
-connection and batch numbers restart after warm-up. Count missing,
+Use a fresh file per process. Match client and server rows by
+`session_id` and `batch_tick_id`. This pair stays unique across warm-up
+and relaunch even when the two logs number connections differently.
+For clean samples, require one send and one receive. Count missing,
 duplicate and dropped replies separately.
 End-to-end time is receive end minus send start. Subtract the matching
 server duration from receive start minus send end to estimate transport
-plus polling and scheduling delay. Align the two connection sequences
-before joining and use durations, since the clock origins can differ.
+plus polling and scheduling delay. Use durations because the clock
+origins can differ.
 Compute percentiles only after matching.
 
 ## Recording and shutdown
