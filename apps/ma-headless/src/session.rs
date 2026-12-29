@@ -57,6 +57,7 @@ impl Session {
             .map_err(|_| "cannot start session worker")?;
         let mut host = Host::new(launch.slot, launch.options, duration, tx, wake.clone(), now);
         host.group = launch.group;
+        host.arm_cast(launch.cast_gem);
         Ok(Self {
             host,
             incoming: Some(incoming),
@@ -93,6 +94,7 @@ impl Session {
 
     /// Release a blocked event sender now. Join only after all peers stop.
     pub fn stop(&mut self) {
+        self.host.finish_cast();
         if let Some(incoming) = self.incoming.take() {
             self.cancel.cancel();
             drop(incoming);

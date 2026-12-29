@@ -35,6 +35,9 @@ pub(crate) struct Args {
     /// Local installation for geometry. Required for decisions and recordings.
     #[arg(long)]
     pub eq_dir: Option<PathBuf>,
+    /// One fixed gem press on admission, e.g. 1@self or 2@123 (zone spawn ID).
+    #[arg(long, requires = "eq_dir", value_name = "GEM@TARGET")]
+    cast_gem: Option<crate::host::Gem>,
     /// Write payload-free per-batch IPC timings to a new CSV file on shutdown.
     #[arg(long, value_name = "FILE", requires = "policy")]
     pub ipc_timings: Option<PathBuf>,
@@ -52,6 +55,7 @@ pub(crate) struct Launch {
     pub client: Client,
     pub options: LocalAgentOptions,
     pub group: Option<Group>,
+    pub cast_gem: Option<crate::host::Gem>,
 }
 
 // A roster name must be one goal parameter and one named invitation argument.
@@ -88,6 +92,18 @@ impl Args {
         Ok(settings)
     }
 
+    fn check_cast(&self, grouped: bool) -> Checked<()> {
+        if self.cast_gem.is_some()
+            && (self.sessions != 1
+                || grouped
+                || self.agent.requested()
+                || !self.session_goal.is_empty())
+        {
+            return Err("--cast-gem needs one unrecorded session without a policy or goal");
+        }
+        Ok(())
+    }
+
     pub fn clients(&self, read: impl Fn(&str) -> Option<String>) -> Checked<Vec<Launch>> {
         if read("EQ_PROTOCOL").as_deref() != Some("eqemu") {
             return Err("requires EQ_PROTOCOL=eqemu");
@@ -100,6 +116,7 @@ impl Args {
             return Err("--group-leader requires 1 to 5 sessions");
         }
         let grouped = self.group || external.is_some();
+        self.check_cast(grouped)?;
         let mut goals = self.goals()?;
         if self.eq_dir.is_none() && (self.agent.requested() || !goals.is_empty()) {
             return Err("policy and recording require --eq-dir for zone geometry");
@@ -176,6 +193,7 @@ impl Args {
                 client,
                 options,
                 group: None,
+                cast_gem: self.cast_gem,
             });
         }
         if grouped {

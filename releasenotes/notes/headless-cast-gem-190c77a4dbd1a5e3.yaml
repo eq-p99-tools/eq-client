@@ -1,0 +1,2 @@
+features:
+  - "In a private ma-headless session, use --cast-gem 2@self to cast the second memorized spell once and see the result. You can also name a target by spawn ID. The caster cannot be recorded."

@@ -6,7 +6,7 @@ use eq_client_core::{
     targets::{TargetAnswer, TargetState},
 };
 
-fn spawn(spawn_id: u16) -> SpawnState {
+pub(super) fn spawn(spawn_id: u16) -> SpawnState {
     SpawnState {
         body_type: None,
         class: None,
