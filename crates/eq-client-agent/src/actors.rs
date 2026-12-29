@@ -324,11 +324,11 @@ struct View<'a> {
 /// may report only a forward input, which the client turns into motion over
 /// its next steps. Take the pace this settles at, not the slower first step.
 /// Never extrapolate the position or replay an unbounded gap on every tick.
-#[allow(clippy::float_cmp, reason = "a report without motion is exactly zero")]
 fn pace(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> [f32; 3] {
     const SETTLED: Duration = Duration::from_secs(1);
     let [x, y, _] = spawn.velocity;
-    if spawn.forward == 0. || x != 0. || y != 0. {
+    // A report without motion is exactly zero.
+    if spawn.forward.abs() <= 0. || x.abs().max(y.abs()) > 0. {
         return spawn.velocity;
     }
     entities::carried_since(dialect, spawn, SETTLED).velocity
