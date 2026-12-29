@@ -228,7 +228,9 @@ Choose a post where the guards attack these enemies. For a zone line, put
 the first point beyond the boundary and the gathering point just inside
 the named destination. Both kinds accept an optional `max_distance` in
 units, which defaults to 300. Arriving at the source coordinates alone
-never counts as a transfer. Once all survivors still in the plan have
+never counts as a transfer. If someone has already crossed, a member
+who stops to fight resumes the crossing after five quiet seconds and
+enough rest. Once all survivors still in the plan have
 crossed and gathered, they sit and camp together. A confirmed logout
 then logs "retreated". A member who dies and wakes up in the camp zone
 doesn't start the same escape again.

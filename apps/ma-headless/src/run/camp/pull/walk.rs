@@ -261,6 +261,17 @@ impl Pull {
             }
             return true;
         }
+        // A member across the line cannot regroup at the original camp.
+        // Let each stranded defender continue as soon as it recovers.
+        if sessions
+            .iter()
+            .any(|s| survivor(s) && s.host.retreat.across())
+        {
+            for s in sessions.iter_mut().filter(|s| survivor(s)) {
+                s.host.resume_crossing(plan, now);
+            }
+            return false;
+        }
         let regroup = sessions
             .iter()
             .any(|s| s.host.retreat.called() && s.host.in_run(now))

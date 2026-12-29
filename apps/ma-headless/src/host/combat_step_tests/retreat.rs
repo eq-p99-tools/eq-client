@@ -715,6 +715,58 @@ fn the_first_crossing_waits_for_the_last_before_camping() {
 }
 
 #[test]
+fn a_stranded_defender_recovers_and_follows_the_others_across() {
+    let mut party = zone_line_party();
+    line(&mut party, 0, "Tarin", "run");
+    for slot in [1, 2] {
+        line(&mut party, slot, "Rin", "run");
+    }
+    assert_eq!(party.tick(1), ESCAPE);
+    let crossing = party.start + Duration::from_secs(2);
+    for slot in [1, 2] {
+        enter_destination(&mut party, slot, crossing);
+    }
+    assert_eq!(party.tick(2), ESCAPE);
+    party.swing(0, 6, 42, 9);
+    assert!(matches!(party.tick(6), Phase::Defend(_)));
+    party.event(0, 7, WorldEvent::Despawn(42));
+    party.event(
+        0,
+        7,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 14,
+        },
+    );
+    assert!(matches!(party.tick(7), Phase::Defend(_)));
+    assert!(matches!(party.tick(13), Phase::Defend(_)));
+    party.event(
+        0,
+        14,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 100,
+        },
+    );
+    assert_eq!(party.tick(14), ESCAPE);
+    // A fresh progress window keeps the old stall from cancelling the retry.
+    assert_eq!(party.tick(15), ESCAPE);
+    let now = party.start + Duration::from_secs(16);
+    assert!(party.slots.iter().all(|s| !s.host.camp_due(now)));
+    enter_destination(&mut party, 0, now);
+    party
+        .pull
+        .coordinate(&party.plan, &mut party.slots, now)
+        .unwrap();
+    assert!(
+        party
+            .slots
+            .iter()
+            .all(|s| s.host.retreat.gathered() && s.host.camp_due(now))
+    );
+}
+
+#[test]
 fn a_departed_member_does_not_delay_the_other_two() {
     let mut party = zone_line_party();
     line(&mut party, 0, "Tarin", "run");

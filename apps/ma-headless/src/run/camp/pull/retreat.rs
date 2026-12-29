@@ -273,6 +273,19 @@ impl Host {
             && self.camp_rested(now)
     }
 
+    pub(super) fn resume_crossing(&mut self, plan: &Plan, now: Instant) {
+        if let Some(Exit::ZoneLine { point, .. }) = &plan.escape
+            && matches!(self.retreat.transfer, Transfer::Crossing)
+            && matches!(self.retreat.phase, Some(Phase::Defend(_)))
+            && self.recovered(now)
+        {
+            self.retreat.quiet = None;
+            self.retreat.escape = Escape::Waiting;
+            self.retreat.phase = Some(Phase::Escape(*point));
+            self.set_hold(PullHold::retreat());
+        }
+    }
+
     pub(super) fn resume_camp(&mut self) {
         self.retreat = Retreat::default();
         self.clear_run();
