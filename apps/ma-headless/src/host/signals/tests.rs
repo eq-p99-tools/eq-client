@@ -113,3 +113,17 @@ fn one_sender_spaces_checks_answers_and_repeats_and_waits_for_the_pull() {
         Some(Kind::Ready)
     );
 }
+
+#[test]
+fn the_source_does_not_change_what_a_signal_closes() {
+    let now = Instant::now();
+    let roster = members();
+    let mut s = Signals::default();
+    s.listen(&roster, ChatChannel::Group, "Cleric", "oom", now);
+    s.listen(&roster, ChatChannel::Group, "Cleric", "mana check", now);
+    assert!(!s.permits(now, false, TEAM, &roster));
+    let mut ready = parse(&roster[0], ChatChannel::Group, "ready", now).unwrap();
+    ready.origin = Origin::Interpreted;
+    s.accept(ready);
+    assert!(s.permits(now, false, TEAM, &roster));
+}

@@ -17,6 +17,7 @@ struct Phrase {
     channel: ChatChannel,
     argument: bool,
     lifetime: Duration,
+    closes: Option<Kind>,
 }
 
 const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
@@ -26,6 +27,11 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         channel: ChatChannel::Group,
         argument: false,
         lifetime: Duration::from_secs(seconds),
+        closes: match kind {
+            Kind::Low => Some(Kind::Ready),
+            Kind::Ready => Some(Kind::Low),
+            Kind::Check => None,
+        },
     }
 }
 
@@ -65,6 +71,8 @@ fn roster(world: &ClientWorld) -> Vec<Member> {
 #[derive(PartialEq, Eq)]
 enum Origin {
     Phrase,
+    #[cfg(test)]
+    Interpreted,
 }
 
 struct Signal {
@@ -72,6 +80,7 @@ struct Signal {
     kind: Kind,
     heard: Instant,
     expires: Instant,
+    closes: Option<Kind>,
     origin: Origin,
     argument: Option<String>,
 }
@@ -97,6 +106,7 @@ fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Opt
             kind: row.kind,
             heard: now,
             expires: now + row.lifetime,
+            closes: row.closes,
             origin: Origin::Phrase,
             argument,
         });
@@ -108,7 +118,7 @@ fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Opt
 pub(super) struct Signals {
     heard: Vec<Signal>,
     // Private, bounded and never serialized. No free-text rules.
-    unmatched: VecDeque<(Member, String)>,
+    unmatched: VecDeque<(Member, Instant, String)>,
     check: Option<Instant>,
     asking: bool,
     last_line: Option<Instant>,
@@ -120,7 +130,9 @@ impl Signals {
     fn refresh(&mut self, members: &[Member], now: Instant) {
         self.heard
             .retain(|s| now < s.expires && members.contains(&s.member));
-        self.unmatched.retain(|(m, _)| members.contains(m));
+        self.unmatched.retain(|(m, at, _)| {
+            members.contains(m) && now.saturating_duration_since(*at) < Duration::from_secs(90)
+        });
     }
 
     pub(super) fn receive(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
@@ -164,17 +176,18 @@ impl Signals {
                 self.unmatched.pop_front();
             }
             self.unmatched
-                .push_back((member.clone(), line.chars().take(160).collect()));
+                .push_back((member.clone(), now, line.chars().take(160).collect()));
         }
     }
 
     fn accept(&mut self, signal: Signal) {
         // A check is a question. It cannot clear the sender's last low.
-        if signal.origin != Origin::Phrase || signal.argument.is_some() {
+        if signal.argument.is_some() {
             return;
         }
+        let _source = &signal.origin;
         self.heard.retain(|s| {
-            s.member != signal.member || (s.kind == Kind::Check) != (signal.kind == Kind::Check)
+            s.member != signal.member || (s.kind != signal.kind && signal.closes != Some(s.kind))
         });
         self.heard.push(signal);
     }
@@ -288,6 +301,17 @@ impl Host {
         let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {
             return false;
         };
+        self.send_signal(kind, now)
+    }
+
+    fn send_signal(&mut self, kind: Kind, now: Instant) -> bool {
+        if self
+            .signals
+            .last_line
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(10))
+        {
+            return false;
+        }
         let Some(row) = PHRASES.iter().find(|row| row.kind == kind) else {
             return false;
         };
