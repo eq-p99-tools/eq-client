@@ -131,6 +131,14 @@ impl Driver {
         self.retry.is_some() && !self.searching()
     }
 
+    /// Remaining walk along the current pursuit route, including detours.
+    /// Without waypoints the caller can measure the direct gap instead.
+    pub fn pursuit_distance(&self, at: WorldPosition) -> Option<f32> {
+        let route = self.route.as_ref().filter(|r| r.remaining() != 0)?;
+        let feet = Vec3::from_array(render_position(at)) - Vec3::Y * self.scope.as_ref()?.body[2];
+        Some(route.distance_left(feet, self.planned_actor?))
+    }
+
     fn track_actor(&mut self, actor: Vec3, desired_range: f32) {
         // A rear waypoint rotates as we circle. Only movement of the
         // actual opponent can make the destination stale.
@@ -1470,7 +1478,9 @@ mod tests {
         }
         assert!(driver.route.is_some());
         assert!(found.is_some_and(|heading| heading.abs() > 0.01));
+        assert!(driver.pursuit_distance(at(0.)).unwrap() > 20.);
         driver.clear();
+        assert!(driver.pursuit_distance(at(0.)).is_none());
         assert!(driver.route.is_none() && driver.scope.is_none());
     }
 

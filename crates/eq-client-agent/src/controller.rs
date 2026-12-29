@@ -646,6 +646,27 @@ impl AgentController {
         &self.motion
     }
 
+    pub(crate) fn approach(
+        &mut self,
+        world: &ClientWorld,
+        span: Duration,
+        driver: &eq_client_movement::driver::Driver,
+    ) {
+        if let LocomotionIntent::StickTarget {
+            spawn_id, revision, ..
+        } = self.motion
+            && !driver.searching()
+            && world.target_intent().and_then(|t| t.spawn_id) == Some(spawn_id)
+            && world.spawn(spawn_id).is_some_and(|s| {
+                s.revision == revision && s.state.kind == eq_client_core::SpawnKind::Npc
+            })
+            && let Some(player) = world.player()
+        {
+            let route = driver.pursuit_distance(player.position);
+            self.goals.chases.walk((spawn_id, revision), span, route);
+        }
+    }
+
     /// Discard held steering until another decision passes arbitration.
     pub(crate) fn release_steering(&mut self) {
         self.timeline.release_steering();

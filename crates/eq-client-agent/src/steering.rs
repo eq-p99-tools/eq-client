@@ -354,6 +354,11 @@ impl AgentMovement {
                 reads.keys.scripted_guidance = steer.heading.map(|h| (h, owner.clone()));
                 reads.keys.script_stride.snaps = steer.direct && steer.heading.is_some();
                 state.controls.set_steering(steer.forward, steer.strafe);
+                // A blocked walk or being in apparent melee range without
+                // contact still counts. An outstanding search does not.
+                if let Some(span) = reads.delta {
+                    agent.approach(reads.online.world(), span, &self.driver);
+                }
             } else if self.owner.is_some()
                 || !self.driver.searching()
                 || *intent != LocomotionIntent::Idle
