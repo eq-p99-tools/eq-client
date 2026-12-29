@@ -320,6 +320,20 @@ struct View<'a> {
     evidence: &'a ActorEvidence,
 }
 
+/// The velocity between a spawn's reports, in EQ units per second. A server
+/// may report only a forward input, which the client turns into motion over
+/// its next steps. Take the pace this settles at, not the slower first step.
+/// Never extrapolate the position or replay an unbounded gap on every tick.
+#[allow(clippy::float_cmp, reason = "a report without motion is exactly zero")]
+fn pace(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> [f32; 3] {
+    const SETTLED: Duration = Duration::from_secs(1);
+    let [x, y, _] = spawn.velocity;
+    if spawn.forward == 0. || x != 0. || y != 0. {
+        return spawn.velocity;
+    }
+    entities::carried_since(dialect, spawn, SETTLED).velocity
+}
+
 fn valid_position(p: WorldPosition) -> bool {
     (0.0..eq_client_core::FULL_TURN).contains(&p.heading)
         && [p.x, p.y, p.z].into_iter().all(f32::is_finite)
@@ -379,14 +393,7 @@ impl View<'_> {
         let p = s.position;
         let (dx, dy) = (p.x - self.from.x, p.y - self.from.y);
         let distance = dx.hypot(dy).hypot(p.z - self.from.z);
-        // Pair the reported position with the first client step from that
-        // report. A forward-only NPC has no velocity until that step. Do not
-        // extrapolate its position or replay an unbounded gap on every tick.
-        let vel = if kind == ActorKind::Npc {
-            entities::carried_since(self.world.generation(), s, Duration::from_millis(50)).velocity
-        } else {
-            s.velocity
-        };
+        let vel = pace(self.world.generation(), s);
         if !valid_position(p)
             || !distance.is_finite()
             || !vel.into_iter().all(f32::is_finite)
@@ -670,6 +677,41 @@ pub(crate) mod tests {
                 .unwrap();
             assert!(seen.under_attack);
             assert_eq!(seen.unlisted_threats, 1);
+        }
+    }
+
+    #[test]
+    fn a_forward_input_gives_the_pace_the_spawn_is_drawn_at() {
+        use eq_client_core::GameDialect::{EqMac, Rof2, Titanium};
+        for (dialect, kind, per_input) in [
+            (Titanium, SpawnKind::Npc, 23.27),
+            (EqMac, SpawnKind::Npc, 23.27),
+            (Rof2, SpawnKind::Npc, 23.27),
+            (Titanium, SpawnKind::Player, 42.67),
+        ] {
+            let mut spawn = npc(8);
+            spawn.kind = kind;
+            spawn.velocity = [0.; 3];
+            spawn.forward = 0.5;
+            spawn.position.heading = 128.;
+            let at = |ms| entities::carried(dialect, &spawn, Duration::from_millis(ms)).x;
+            let drawn = at(2000) - at(1000);
+            let [x, y, z] = pace(dialect, &spawn);
+            assert!(
+                (x - drawn).abs() < 0.05,
+                "{dialect:?} {kind:?}: {x} {drawn}"
+            );
+            assert!(
+                (x - per_input * 0.5).abs() < 0.05,
+                "{dialect:?} {kind:?}: {x}"
+            );
+            assert!(y.abs() < 0.001 && z == 0.);
+            // A report with its own velocity already names the pace.
+            spawn.velocity = [x, 0., 0.];
+            assert_eq!(pace(dialect, &spawn), spawn.velocity);
+            spawn.velocity = [0.; 3];
+            spawn.forward = 0.;
+            assert_eq!(pace(dialect, &spawn), [0.; 3]);
         }
     }
 

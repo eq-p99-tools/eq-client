@@ -809,8 +809,8 @@ mod tests {
             let frame = scene.frame(tick).unwrap();
             let actor = &frame.nearby[0];
             assert_eq!(actor.pos, [position.x, position.y, position.z]);
-            for (actual, expected) in actor.vel.into_iter().zip([8. * x, 8. * y, 0.]) {
-                assert!((actual - expected).abs() < 0.001, "{:?}", actor.vel);
+            for (actual, expected) in actor.vel.into_iter().zip([11.636 * x, 11.636 * y, 0.]) {
+                assert!((actual - expected).abs() < 0.01, "{:?}", actor.vel);
             }
             assert!(crate::goal::fleeing(actor, frame.self_state.pos));
             // Flight seen at five seconds extends pursuit beyond the
