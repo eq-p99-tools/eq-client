@@ -355,7 +355,9 @@ The puller checks only before leaving. It pauses for "low mana, hold pulls"
 (also "lom" and "oom") from an essential member until "ready" or 90 seconds
 of silence. Casters repeat every 30 seconds while low between pulls. Hard
 pulls require a fresh answer to "mana check" within five seconds from each
-essential agent. A person can stay silent unless already low. A missing
+essential caster agent. A Warrior never owes a mana reply. The whole lines
+"oom?", "lom?", "mana?", "are you oom", "are you oom?", "you oom" and
+"you oom?" also ask for a check. A person can stay silent unless already low. A missing
 essential member blocks the pull. The shared sender spaces lines by ten
 seconds. Only whole group lines from current in-zone players count.
 

@@ -4,6 +4,7 @@ fn members() -> [Member; 2] {
     ["Cleric", "Wizard"].map(|name| Member {
         place: u8::from(name == "Wizard"),
         name: name.to_owned(),
+        caster: true,
         binding: if name == "Wizard" { (8, 3) } else { (9, 1) },
     })
 }
@@ -126,4 +127,65 @@ fn the_source_does_not_change_what_a_signal_closes() {
     ready.origin = Origin::Interpreted;
     s.accept(ready);
     assert!(s.permits(now, false, TEAM, &roster));
+}
+
+#[test]
+fn mana_questions_get_an_answer_without_marking_the_speaker_low() {
+    let now = Instant::now();
+    let roster = members();
+    for question in [
+        "oom?",
+        "lom?",
+        "mana?",
+        "are you oom",
+        "are you oom?",
+        "you oom",
+        "you oom?",
+    ] {
+        for (mana, answer) in [(90, Kind::Ready), (10, Kind::Low)] {
+            let mut s = Signals::default();
+            s.listen(&roster, ChatChannel::Group, "Cleric", question, now);
+            assert!(s.permits(now, false, TEAM, &roster), "{question}");
+            assert_eq!(s.outgoing(now, Some(mana), (50, 90), false), Some(answer));
+        }
+    }
+}
+
+#[test]
+fn an_essential_warrior_never_delays_a_hard_pull() {
+    let now = Instant::now();
+    let mut s = Signals::default();
+    let mut roster = members();
+    roster[0].name = "Warrior".into();
+    roster[0].caster = has_mana(Some(1));
+    assert!(s.permits(now, true, &[("Warrior", true)], &roster));
+    assert!(!s.asking);
+    roster[1].caster = has_mana(Some(12));
+    assert!(!s.permits(now, true, &[("Warrior", true), ("Wizard", true)], &roster));
+    s.sent(Kind::Check, now);
+    s.listen(
+        &roster,
+        ChatChannel::Group,
+        "Wizard",
+        "ready",
+        now + Duration::from_secs(1),
+    );
+    assert!(s.permits(
+        now + Duration::from_secs(1),
+        true,
+        &[("Warrior", true), ("Wizard", true)],
+        &roster
+    ));
+}
+
+#[test]
+fn unmatched_lines_expire_while_the_sender_is_still_present() {
+    let now = Instant::now();
+    let mut s = Signals::default();
+    let roster = members();
+    s.listen(&roster, ChatChannel::Group, "Cleric", "almost ready", now);
+    s.refresh(&roster, now + Duration::from_secs(89));
+    assert_eq!(s.unmatched.len(), 1);
+    s.refresh(&roster, now + Duration::from_secs(90));
+    assert!(s.unmatched.is_empty());
 }

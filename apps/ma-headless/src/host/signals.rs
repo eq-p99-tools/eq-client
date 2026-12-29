@@ -1,6 +1,7 @@
 //! Only displayed group speech from a current in-zone member reaches the rules.
 use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
 use crate::run::camp::Plan;
+use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
 use std::{collections::VecDeque, time::Duration};
 
@@ -40,6 +41,13 @@ const PHRASES: &[Phrase] = &[
     group("low mana, hold pulls", Kind::Low, 90),
     group("ready", Kind::Ready, 90),
     group("mana check", Kind::Check, 5),
+    group("oom?", Kind::Check, 5),
+    group("lom?", Kind::Check, 5),
+    group("mana?", Kind::Check, 5),
+    group("are you oom", Kind::Check, 5),
+    group("are you oom?", Kind::Check, 5),
+    group("you oom", Kind::Check, 5),
+    group("you oom?", Kind::Check, 5),
     group("lom", Kind::Low, 90),
     group("oom", Kind::Low, 90),
 ];
@@ -49,6 +57,15 @@ struct Member {
     place: u8,
     name: String,
     binding: (u16, u64),
+    caster: bool,
+}
+
+fn has_mana(class: Option<u8>) -> bool {
+    use eq_client_core::resources::ManaAttribute;
+    matches!(
+        class.and_then(|id| ManaAttribute::for_class(u32::from(id))),
+        Some(ManaAttribute::Wisdom | ManaAttribute::Intelligence)
+    )
 }
 
 fn roster(world: &ClientWorld) -> Vec<Member> {
@@ -63,16 +80,10 @@ fn roster(world: &ClientWorld) -> Vec<Member> {
                 place: row.roster_index,
                 name: row.name,
                 binding: (id, row.revision?),
+                caster: has_mana(row.class_id),
             })
         })
         .collect()
-}
-
-#[derive(PartialEq, Eq)]
-enum Origin {
-    Phrase,
-    #[cfg(test)]
-    Interpreted,
 }
 
 struct Signal {
@@ -185,7 +196,12 @@ impl Signals {
         if signal.argument.is_some() {
             return;
         }
-        let _source = &signal.origin;
+        if signal.origin == Origin::Interpreted {
+            eprintln!(
+                "interpreted group signal {:?} from roster place {}",
+                signal.kind, signal.member.place
+            );
+        }
         self.heard.retain(|s| {
             s.member != signal.member || (s.kind != signal.kind && signal.closes != Some(s.kind))
         });
@@ -250,6 +266,7 @@ impl Signals {
         if essential.is_empty() {
             return true;
         }
+        let mut any_caster = false;
         let mut silent_agent = false;
         let mut silent_person = false;
         let mut low = false;
@@ -259,6 +276,10 @@ impl Signals {
                 self.asking = false;
                 return false;
             };
+            if !member.caster {
+                continue;
+            }
+            any_caster = true;
             let status = self
                 .heard
                 .iter()
@@ -271,7 +292,7 @@ impl Signals {
                 silent_person |= !agent;
             }
         }
-        if !hard {
+        if !hard || !any_caster {
             self.check = None;
             self.asking = false;
             return !low;
