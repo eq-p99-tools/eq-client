@@ -130,7 +130,7 @@ impl Buffers {
         let start = self.timings.as_ref().map(|_| Instant::now());
         self.sending = encode_frame(batch)?;
         if let (Some(log), Some(start)) = (&mut self.timings, start) {
-            log.encoded(batch.batch_tick_id, start);
+            log.encoded(batch, start);
         }
         self.written = 0;
         Ok(())
@@ -164,7 +164,7 @@ impl Buffers {
         match decode_frame::<ActionBatch>(&self.incoming) {
             Ok((batch, rest)) => {
                 if let (Some(log), Some(start)) = (&mut self.timings, start) {
-                    log.decoded(batch.batch_tick_id, start);
+                    log.decoded(&batch, start);
                 }
                 self.incoming.drain(..self.incoming.len() - rest.len());
                 Ok(Some(batch))
@@ -291,7 +291,8 @@ mod tests {
         for (row, event) in rows.iter().zip(["send", "receive", "receive"]) {
             let fields: Vec<_> = row.split(',').collect();
             assert_eq!(&fields[..3], ["1", "905", event]);
-            let [a, b, c]: [u128; 3] = fields[3..]
+            assert_eq!(fields[6], "4294967301");
+            let [a, b, c]: [u128; 3] = fields[3..6]
                 .iter()
                 .map(|s| s.parse().unwrap())
                 .collect::<Vec<_>>()

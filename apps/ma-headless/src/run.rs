@@ -301,13 +301,14 @@ fn poll(link: &mut InferenceLink, sessions: &mut [Session], output: &mut Output)
                 }
             }
             Some(PolicyEvent::Replies(batch)) => {
-                for reply in batch.actions {
-                    if let Some(slot) = sessions.iter_mut().find(|s| s.host.slot == reply.agent_id)
-                    {
-                        slot.drain(Instant::now(), output);
-                        let _ = slot.host.decide(Instant::now(), Some(reply), output);
-                    }
-                }
+                link.dispatch_replies(batch, |reply| {
+                    let Some(slot) = sessions.iter_mut().find(|s| s.host.slot == reply.agent_id)
+                    else {
+                        return false;
+                    };
+                    slot.drain(Instant::now(), output);
+                    slot.host.apply_reply(Instant::now(), reply, output)
+                });
             }
         }
     }

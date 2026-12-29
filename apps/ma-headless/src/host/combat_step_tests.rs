@@ -212,11 +212,7 @@ fn walk(rig: &mut Rig, attack: bool) {
         policy_version: 1,
         intent,
     };
-    assert!(
-        rig.host
-            .decide(rig.now, Some(reply), &mut rig.output)
-            .is_none()
-    );
+    assert!(rig.host.apply_reply(rig.now, reply, &mut rig.output));
 }
 
 /// The first proposal establishes the start. Only advance from the worker's
@@ -349,11 +345,7 @@ fn assist_reply_expires_before_receive_can_submit_a_followup_selection() {
             policy_version: 1,
             intent,
         };
-        assert!(
-            rig.host
-                .decide(rig.now, Some(reply), &mut rig.output)
-                .is_none()
-        );
+        assert!(rig.host.apply_reply(rig.now, reply, &mut rig.output));
         let ClientCommand::Social(ask) = rig.sent.try_recv().unwrap() else {
             panic!("expected assist");
         };
@@ -606,11 +598,7 @@ fn moving_ipc_replies_survive_earlier_step_acknowledgements() {
             },
         };
         rig.now += Duration::from_millis(5);
-        assert!(
-            rig.host
-                .decide(rig.now, Some(reply), &mut rig.output)
-                .is_none()
-        );
+        assert!(rig.host.apply_reply(rig.now, reply, &mut rig.output));
         gaps += usize::from(rig.host.gap.is_some());
         if changed {
             assert!(rig.host.motion.velocity()[1] > 0.);

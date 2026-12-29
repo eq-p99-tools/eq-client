@@ -509,11 +509,7 @@ fn terminal_row_survives_fast_respawn_and_backpressure_but_not_reconnection() {
             policy_version: 1,
             intent: eq_client_agent::AgentIntent::default(),
         };
-        assert!(
-            rig.host
-                .decide(rig.now, Some(stale), &mut rig.output)
-                .is_none()
-        );
+        assert!(!rig.host.apply_reply(rig.now, stale, &mut rig.output));
         if step.agent_id == 1 {
             rig.ready(8);
             assert_eq!(rig.host.admission, Some(8));
@@ -564,11 +560,7 @@ fn motion_wakes_early_and_refuses_a_step_past_the_last_accepted_reply() {
             intent,
         };
         let accepted = rig.now + Duration::from_millis(15);
-        assert!(
-            rig.host
-                .decide(accepted, Some(reply), &mut rig.output)
-                .is_none()
-        );
+        assert!(rig.host.apply_reply(accepted, reply, &mut rig.output));
         let at = |ms| accepted + Duration::from_millis(ms);
         assert_eq!(rig.host.motion_wake(at(249), Some(at(299))), Some(at(280)));
         let (now, next) = if rig.host.slot == 1 {
@@ -590,6 +582,24 @@ fn motion_wakes_early_and_refuses_a_step_past_the_last_accepted_reply() {
 }
 
 #[test]
+fn late_ipc_reply_is_reported_as_dropped_even_with_matching_ids() {
+    let ([mut rig, _], rows) = ipc_peers();
+    let step = &rows[0];
+    let reply = AgentActionReply {
+        agent_id: step.agent_id,
+        session_id: step.session_id,
+        control_epoch: step.control_epoch,
+        tick_id: step.tick_id,
+        policy_version: 1,
+        intent: eq_client_agent::AgentIntent::default(),
+    };
+    assert!(
+        !rig.host
+            .apply_reply(rig.now + Duration::from_millis(81), reply, &mut rig.output)
+    );
+}
+
+#[test]
 fn one_ipc_decision_is_bound_to_the_observed_session_and_consumed_once() {
     use eq_client_agent::{AgentIntent, PostureChoice};
     let (mut peers, rows) = ipc_peers();
@@ -605,11 +615,11 @@ fn one_ipc_decision_is_bound_to_the_observed_session_and_consumed_once() {
         intent,
     };
     for rig in &mut peers {
-        for _ in 0..2 {
-            assert!(
+        for attempt in 0..2 {
+            assert_eq!(
                 rig.host
-                    .decide(rig.now, Some(reply.clone()), &mut rig.output)
-                    .is_none()
+                    .apply_reply(rig.now, reply.clone(), &mut rig.output),
+                rig.host.slot == step.agent_id && attempt == 0
             );
         }
     }

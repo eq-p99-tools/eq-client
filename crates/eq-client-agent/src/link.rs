@@ -59,15 +59,25 @@ impl Outstanding {
 
     // Keep only the first answer per exact request, even across multiple
     // frames. One valid peer must never qualify the rest of the batch.
-    fn take_matches(&mut self, reply: &mut ActionBatch) -> bool {
+    fn take_matches(
+        &mut self,
+        reply: &mut ActionBatch,
+        mut timings: Option<&mut IpcTimings>,
+    ) -> bool {
         if reply.batch_tick_id != self.batch {
             return false;
         }
+        let mut index = 0;
         reply.actions.retain(|r| {
+            let wire = index;
+            index += 1;
             if self.agents.get(&r.agent_id) != Some(&(r.session_id, r.control_epoch, r.tick_id)) {
                 return false;
             }
             self.agents.remove(&r.agent_id);
+            if let Some(log) = &mut timings {
+                log.matched(wire);
+            }
             true
         });
         !reply.actions.is_empty()
@@ -213,6 +223,22 @@ impl InferenceLink {
         self.poll_observing(now, |_| {})
     }
 
+    /// Dispatch the replies just returned by poll, before polling again.
+    /// Mark a reply used only when the host controller accepted the decision.
+    pub fn dispatch_replies(
+        &mut self,
+        batch: ActionBatch,
+        mut apply: impl FnMut(crate::AgentActionReply) -> bool,
+    ) {
+        for (index, reply) in batch.actions.into_iter().enumerate() {
+            if apply(reply)
+                && let Some(log) = self.timings()
+            {
+                log.used(index);
+            }
+        }
+    }
+
     /// Observe arrivals before transport filtering. A manual beat clears the
     /// pending batch, so its late reply need never reach the controller.
     pub(crate) fn poll_observing(
@@ -268,12 +294,9 @@ impl InferenceLink {
                         break;
                     };
                     observe(&batch);
-                    if active
-                        .delivery
-                        .pending
-                        .as_mut()
-                        .is_some_and(|sent| sent.take_matches(&mut batch))
-                    {
+                    if active.delivery.pending.as_mut().is_some_and(|sent| {
+                        sent.take_matches(&mut batch, active.socket.timings().as_deref_mut())
+                    }) {
                         active.delivery.watchdog = None;
                         self.delay = FIRST_RETRY;
                         return Ok(Some(PolicyEvent::Replies(batch)));
@@ -302,6 +325,11 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/ipc_tick_batch.json")).unwrap();
         let mut reply: ActionBatch =
             serde_json::from_str(include_str!("../fixtures/v1/ipc_action_batch.json")).unwrap();
+        tick.steps.reverse();
+        let mut stale = reply.actions[0].clone();
+        stale.session_id += 100;
+        reply.actions.insert(0, stale);
+        reply.actions.push(reply.actions[1].clone());
         let mut now = Instant::now();
         for id in [905, 906] {
             let poll = |link: &mut InferenceLink| {
@@ -327,7 +355,10 @@ mod tests {
             reply.batch_tick_id = id;
             peer.write_all(&crate::encode_frame(&reply).unwrap())
                 .unwrap();
-            assert!(matches!(poll(&mut link), PolicyEvent::Replies(_)));
+            let PolicyEvent::Replies(batch) = poll(&mut link) else {
+                panic!("missing replies")
+            };
+            link.dispatch_replies(batch, |reply| reply.agent_id == 1);
             drop(peer);
             assert!(matches!(poll(&mut link), PolicyEvent::Disconnected(_)));
             now += FIRST_RETRY;
@@ -335,6 +366,14 @@ mod tests {
         let mut bytes = Vec::new();
         link.write_timings(&mut bytes).unwrap();
         let csv = String::from_utf8(bytes).unwrap();
+        for (index, row) in csv.lines().skip(1).enumerate() {
+            let suffix = match index % 3 {
+                0 => ",4294967301,",
+                1 => ",,1=dropped|1=dropped|2=dropped|1=dropped",
+                _ => ",4294967301,1=dropped|1=used|2=dropped|1=dropped",
+            };
+            assert!(row.ends_with(suffix), "{row}");
+        }
         let keys: Vec<_> = csv
             .lines()
             .skip(1)
@@ -403,9 +442,9 @@ mod tests {
         only_death
             .actions
             .retain(|r| r.agent_id == tick.steps[0].agent_id);
-        assert!(!sent.take_matches(&mut only_death));
+        assert!(!sent.take_matches(&mut only_death, None));
         assert!(delivery.watchdog.is_some());
-        assert!(sent.take_matches(&mut reply));
+        assert!(sent.take_matches(&mut reply, None));
         assert_eq!(reply.actions.len(), 1);
         assert_eq!(reply.actions[0].agent_id, tick.steps[1].agent_id);
         tick.steps.truncate(1);
@@ -446,17 +485,17 @@ mod tests {
         let mut sent = Outstanding::send(&tick, |_| Ok(())).unwrap();
         reply.actions.reverse();
         reply.batch_tick_id += 1;
-        assert!(!sent.take_matches(&mut reply));
+        assert!(!sent.take_matches(&mut reply, None));
         reply.batch_tick_id = tick.batch_tick_id;
         let mut stale = reply.clone();
         for action in &mut stale.actions {
             action.control_epoch += 1;
         }
-        assert!(!sent.take_matches(&mut stale));
+        assert!(!sent.take_matches(&mut stale, None));
         assert_eq!(stale.actions, [] as [crate::AgentActionReply; 0]);
-        assert!(sent.take_matches(&mut reply));
+        assert!(sent.take_matches(&mut reply, None));
         assert_eq!(reply.actions.len(), tick.steps.len());
-        assert!(!sent.take_matches(&mut reply));
+        assert!(!sent.take_matches(&mut reply, None));
         assert_eq!(reply.actions, [] as [crate::AgentActionReply; 0]);
     }
 
@@ -474,10 +513,10 @@ mod tests {
         duplicate.policy_version += 1;
         let mut peer = reply.clone();
         reply.actions = vec![wrong, expected.clone(), duplicate];
-        assert!(sent.take_matches(&mut reply));
+        assert!(sent.take_matches(&mut reply, None));
         assert_eq!(reply.actions.as_slice(), std::slice::from_ref(&expected));
         // A later frame can answer another member but never the same one.
-        assert!(sent.take_matches(&mut peer));
+        assert!(sent.take_matches(&mut peer, None));
         assert_eq!(peer.actions.len(), tick.steps.len() - 1);
         assert!(!peer.actions.contains(&expected));
     }
