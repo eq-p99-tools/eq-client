@@ -37,8 +37,10 @@ from eq_agent_trainer.model import (
     unpack_policy_checkpoint_metadata,
 )
 from eq_agent_trainer.train_bc import (
+    HEAD_NAMES,
     BCEvalMetrics,
     BCTrainConfig,
+    _aggregate_stats,
     build_arg_parser,
     build_window_index,
     collate_windows,
@@ -1072,3 +1074,33 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
         ["--dataset", "a.eqtraj", "--run-dir", "out", "--allow-legacy-recordings"]
     )
     assert cli_opt_in.allow_legacy_recordings is True
+
+
+def test_aggregate_stats_weights_loss_by_supervised_steps() -> None:
+    """Epoch loss is weighted by `supervised_steps` so small/zero tail batches don't skew it."""
+
+    def _chunk(loss: float, steps: int) -> dict[str, object]:
+        zeros_head = dict.fromkeys(HEAD_NAMES, 0)
+        zeros_rare = {"taunt": 0, "assist": 0, "sit": 0, "target_switch": 0}
+        return {
+            "loss": loss,
+            "supervised_steps": steps,
+            "steer_mse_sum": 0.0,
+            "steer_cnt": 0,
+            "correct": dict(zeros_head),
+            "total": dict(zeros_head),
+            "masked_human": dict(zeros_head),
+            "masked_total": dict(zeros_head),
+            "rare_hits": dict(zeros_rare),
+            "rare_total": dict(zeros_rare),
+        }
+
+    # 100-step batch (loss=1.0), 10-step tail batch (loss=5.0), and 0-step warmup batch (loss=99.0)
+    agg = _aggregate_stats([_chunk(1.0, 100), _chunk(5.0, 10), _chunk(99.0, 0)])
+    assert agg.supervised_steps == 110
+    assert agg.loss == pytest.approx((1.0 * 100 + 5.0 * 10) / 110)
+
+    # All-zero supervised steps -> loss cleanly 0.0 without ZeroDivisionError
+    zero_agg = _aggregate_stats([_chunk(4.2, 0), _chunk(1.5, 0)])
+    assert zero_agg.supervised_steps == 0
+    assert zero_agg.loss == 0.0

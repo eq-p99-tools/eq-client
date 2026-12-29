@@ -103,6 +103,7 @@ def validate_recording_observation_revision(
     integrity: RecordingIntegrityCheck,
     *,
     source: str = "",
+    purpose: str = "training",
 ) -> None:
     """Refuse recordings that cannot prove `observation_revision == OBSERVATION_REVISION`.
 
@@ -115,18 +116,18 @@ def validate_recording_observation_revision(
     if integrity.report is None:
         detail = integrity.reason or "missing report sidecar"
         raise ValueError(
-            f"Refusing recording{label} for training: {detail} "
+            f"Refusing recording{label} for {purpose}: {detail} "
             f"(cannot verify observation_revision {OBSERVATION_REVISION})"
         )
     rev = integrity.report.observation_revision
     if rev is None:
         raise ValueError(
-            f"Refusing recording{label} for training: report sidecar is missing required "
+            f"Refusing recording{label} for {purpose}: report sidecar is missing required "
             f"'observation_revision' field (requires {OBSERVATION_REVISION})"
         )
     if rev != OBSERVATION_REVISION:
         raise ValueError(
-            f"Refusing recording{label} for training: observation_revision={rev} "
+            f"Refusing recording{label} for {purpose}: observation_revision={rev} "
             f"but this trainer understands only {OBSERVATION_REVISION}"
         )
 
