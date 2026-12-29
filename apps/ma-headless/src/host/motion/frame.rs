@@ -99,6 +99,12 @@ impl Motion {
             floor.mesh.clone(),
             now,
         );
+        // Ground frames wait for the last ordinary step to finish playing.
+        // Advance that clock as the renderer does, but keep the worker's
+        // accepted position as the only input to the next observation.
+        let mut drawn = floor.drawn;
+        self.controls
+            .advance_display(delta.as_secs_f32(), &mut drawn);
         if let Some(message) = self.driver.warning(now) {
             eprintln!("slot {slot} {message}");
         }
