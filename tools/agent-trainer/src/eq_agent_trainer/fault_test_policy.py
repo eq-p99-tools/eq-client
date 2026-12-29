@@ -91,6 +91,7 @@ class FaultScheduleConfig:
     delay_moving_ms: float = 350.0
     withhold_sec: float = 2.2
     active_speed_threshold: float = 0.5
+    await_session_relaunch: bool = False
 
     def __post_init__(self) -> None:
         if self.baseline_sec < 0.0:
@@ -453,6 +454,11 @@ class FaultScheduleController:
         }
 
     @property
+    def is_armed(self) -> bool:
+        """True once the timed schedule clock has started."""
+        return self._start_time is not None
+
+    @property
     def elapsed_sec(self) -> float:
         if self._start_time is None:
             return 0.0
@@ -546,6 +552,13 @@ class FaultScheduleController:
             with self._fault_log_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, sort_keys=True) + "\n")
 
+    def _all_slots_have_distinct_prior_session(self, tick_batch: TickBatch) -> bool:
+        """True iff every slot in `tick_batch` has a recorded earlier distinct `session_id`."""
+        return bool(tick_batch.steps) and all(
+            any(p != int(s.session_id) for p in self._prior_sessions.get(int(s.agent_id), ()))
+            for s in tick_batch.steps
+        )
+
     def plan_dispatch(
         self,
         conn_id: int,
@@ -560,7 +573,31 @@ class FaultScheduleController:
         is_full = len(tick_batch.steps) >= self.config.min_batch_size
 
         if self._start_time is None and is_full:
-            self._start_time = now
+            if self.config.await_session_relaunch:
+                if self._all_slots_have_distinct_prior_session(tick_batch):
+                    self._start_time = now
+                    verified = {
+                        str(int(s.agent_id)): {
+                            "prior_session_id": [
+                                p
+                                for p in self._prior_sessions.get(int(s.agent_id), ())
+                                if p != int(s.session_id)
+                            ][-1],
+                            "live_session_id": int(s.session_id),
+                        }
+                        for s in tick_batch.steps
+                    }
+                    self._record_fault(
+                        window_index=0,
+                        window_name="schedule_armed",
+                        slot_offset_sec=0.0,
+                        outcome="armed_after_relaunch",
+                        conn_id=conn_id,
+                        tick_batch=tick_batch,
+                        detail={"verified_slots": verified},
+                    )
+            else:
+                self._start_time = now
 
         # 1. If currently inside a 2.2 s withhold blackout, drop everything cleanly
         if self._withhold_until is not None:
@@ -985,6 +1022,7 @@ class FaultTestPolicyServer:
             "port": self.bound_port if self._server is not None else self.port,
             "clock_source": "time.perf_counter_ns + time.monotonic",
             "started_unix_ms": self._started_unix_ms,
+            "schedule_armed": self.controller.is_armed,
             "elapsed_sec": round(self.controller.elapsed_sec, 3),
             "connections_accepted": self.connections_accepted,
             "reconnects": max(0, self.connections_accepted - 1),
@@ -1129,6 +1167,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Prior .eqtraj file (e.g. Part A recording) supplying real prior session_ids.",
     )
     parser.add_argument(
+        "--await-session-relaunch",
+        action="store_true",
+        help=(
+            "Warmup/relaunch mode: record only numeric session_ids from an initial pass and "
+            "do not start the timed schedule until a full relaunched batch arrives with every "
+            "slot's session_id differing from its earlier value."
+        ),
+    )
+    parser.add_argument(
         "--fault-log",
         default=None,
         help="Path to structured JSONL fault log (tick, epoch, session, fault kind, outcome).",
@@ -1153,6 +1200,7 @@ def main(argv: list[str] | None = None) -> None:
         window_sec=args.window_sec,
         inject_offsets_sec=offsets,
         min_batch_size=args.min_batch_size,
+        await_session_relaunch=args.await_session_relaunch,
     )
     prior_sessions = (
         load_prior_sessions_from_eqtraj(args.prior_eqtraj) if args.prior_eqtraj else None

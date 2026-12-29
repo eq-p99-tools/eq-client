@@ -367,10 +367,15 @@ def test_full_ten_window_schedule_swap_prior_session_reconnect_and_split_timings
             tick += 1
 
             # Window 7 (660..720): previous_session at +10s -> REAL prior session IDs (9000+aid)
+            # Only session_id changes; batch_tick_id, tick_id, control_epoch stay identical!
             now[0] = 670.0
-            prev_sess_rep = await cli.step(_make_six_agent_batch(tick, session_base=1000))
+            prev_sess_rep = await cli.step(
+                _make_six_agent_batch(tick, session_base=1000, control_epoch=2)
+            )
             assert prev_sess_rep is not None
+            assert prev_sess_rep.batch_tick_id == tick
             assert [a.session_id for a in prev_sess_rep.actions] == [9000 + aid for aid in range(6)]
+            assert all(a.tick_id == tick and a.control_epoch == 2 for a in prev_sess_rep.actions)
             tick += 1
 
             # Window 8 (720..780): stale_epoch at +10s -> injects lower control_epoch (1 < 2)
@@ -499,3 +504,88 @@ def test_split_timing_tracker_percentiles_exact() -> None:
     assert s6["decode_ms"]["p95"] == pytest.approx(95.05)
     assert s6["decode_ms"]["p99"] == pytest.approx(99.01)
     assert s6["serialization_ms"]["p50"] == pytest.approx(51.5)
+
+
+def test_await_session_relaunch_arms_clock_only_after_all_ids_differ(tmp_path: Path) -> None:
+    """`--await-session-relaunch` holds the clock until all 6 slots relaunch with new IDs."""
+
+    async def _run() -> None:
+        now = [0.0]
+        fault_log = tmp_path / "relaunch_faults.jsonl"
+        cfg = FaultScheduleConfig(
+            baseline_sec=300.0,
+            window_sec=60.0,
+            inject_offsets_sec=(10.0,),
+            min_batch_size=6,
+            await_session_relaunch=True,
+        )
+        server = FaultTestPolicyServer(
+            host="127.0.0.1",
+            port=0,
+            schedule_config=cfg,
+            fault_log_path=fault_log,
+            clock=lambda: now[0],
+        )
+        await server.start()
+        try:
+            # Warmup run: 6 slots with session_ids 5000..5005 -> clock MUST NOT start!
+            cli1 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli1.connect()
+            for t_sec, tick in ((0.0, 1), (400.0, 2)):
+                now[0] = t_sec
+                rep = await cli1.step(
+                    _make_six_agent_batch(tick, session_base=5000, control_epoch=2)
+                )
+                assert rep is not None and rep.batch_tick_id == tick
+            assert not server.controller.is_armed
+            assert server.controller.current_window() is None
+            assert server.controller.fault_events == []
+            await cli1.close()
+
+            # Relaunch connection: partial change (slot 5 still has 5005) -> MUST NOT arm!
+            cli2 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli2.connect()
+            now[0] = 500.0
+            partial_relaunch = _make_six_agent_batch(1, session_base=6000, control_epoch=3)
+            steps_mut = list(partial_relaunch.steps)
+            steps_mut[5] = dataclasses.replace(steps_mut[5], session_id=5005)
+            partial_relaunch = dataclasses.replace(partial_relaunch, steps=tuple(steps_mut))
+            rep_partial = await cli2.step(partial_relaunch)
+            assert rep_partial is not None
+            assert not server.controller.is_armed
+
+            # Full relaunch: all 6 slots differ (6000..6005 != 5000..5005) -> clock arms at t=510!
+            now[0] = 510.0
+            rep_armed = await cli2.step(
+                _make_six_agent_batch(2, session_base=6000, control_epoch=3)
+            )
+            assert rep_armed is not None and rep_armed.batch_tick_id == 2
+            assert server.controller.is_armed
+            assert server.controller.elapsed_sec == 0.0
+
+            # Still in 300s baseline at t=510+200=710 (relative to relaunch, NOT warmup!)
+            now[0] = 710.0
+            assert server.controller.current_window() is None
+
+            # Window 7 (previous_session) at relaunch + 670s = 1180s:
+            # changes ONLY session_id to warmup IDs 5000..5005; tick_id & control_epoch stay live!
+            now[0] = 1180.0
+            prev_rep = await cli2.step(
+                _make_six_agent_batch(99, session_base=6000, control_epoch=3)
+            )
+            assert prev_rep is not None
+            assert prev_rep.batch_tick_id == 99
+            assert [a.session_id for a in prev_rep.actions] == [5000 + aid for aid in range(6)]
+            assert all(a.tick_id == 99 and a.control_epoch == 3 for a in prev_rep.actions)
+            await cli2.close()
+        finally:
+            await server.stop()
+
+        events = [json.loads(ln) for ln in fault_log.read_text(encoding="utf-8").splitlines()]
+        assert events[0]["outcome"] == "armed_after_relaunch"
+        assert events[1]["window_name"] == "previous_session"
+        assert events[1]["outcome"] == "injected"
+
+    asyncio.run(_run())
+    parsed = build_arg_parser().parse_args(["--await-session-relaunch"])
+    assert parsed.await_session_relaunch is True
