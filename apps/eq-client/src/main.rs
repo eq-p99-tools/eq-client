@@ -870,7 +870,7 @@ fn restore_packs(arguments: &mut Arguments, directory: &Path, settings: Option<&
 /// Noninteractive runs must never put a popup on the desktop.
 #[cfg(any(windows, test))]
 fn early_picture(mode: Mode, args: &Arguments) -> bool {
-    mode == Mode::Login
+    matches!(mode, Mode::Login | Mode::Online)
         && args.screenshot.is_none()
         && args.bench.is_none()
         && args.script.is_none()

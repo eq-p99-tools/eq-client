@@ -375,6 +375,17 @@ impl FrontEnd {
         self.session.is_some()
     }
 
+    /// A launcher already supplied the login. Leave Escape available, but
+    /// keep the painting until the session needs a choice or has ended.
+    /// labelled departure `automatic-login-picture`
+    pub(crate) fn launching(&self, online: &OnlineState) -> bool {
+        self.screen(online) == Screen::Login
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|running| running.login.is_none())
+    }
+
     /// The screen the player is at. A character list shows whenever one is
     /// up, and once a session has reached one it stays there between
     /// characters; before that, the login server's list shows while it is

@@ -793,7 +793,8 @@ pub(crate) fn watch(
     (front, online): (Res<FrontEnd>, Res<OnlineState>),
     settings: Res<ViewerSettings>,
 ) {
-    let wanted = login::up(&front, &online) && !comparison(&settings.0);
+    let wanted =
+        login::up(&front, &online) && !front.launching(&online) && !comparison(&settings.0);
     if live.wanted != wanted {
         live.wanted = wanted;
     }

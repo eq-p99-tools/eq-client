@@ -879,6 +879,77 @@ enum Outcome {
     Cancelled,
 }
 
+#[test]
+fn an_automatic_login_keeps_the_picture_until_a_choice_or_a_refusal() {
+    use crate::login::{Connection, Logins};
+    use eq_client_core::{WorldUpdate, world::Link};
+    for (name, files, refused) in [
+        ("automatic-refused", WHOLE.as_slice(), true),
+        ("automatic-plain", &[][..], true),
+        ("automatic-choice", WHOLE.as_slice(), false),
+    ] {
+        let install = installation(name, files);
+        let servers = vec![server("Example", "")];
+        let (mut app, heard) = login_host(&install, servers.clone());
+        let mut launcher = Fake {
+            servers,
+            heard: heard.clone(),
+        };
+        let Connection::Session(session) = launcher.connect(0, "example", "test").unwrap() else {
+            panic!("expected a session");
+        };
+        let (front, updates, _) = FrontEnd::launched(Box::new(launcher), Some(session));
+        app.insert_resource(front)
+            .insert_resource(crate::online::Updates(Mutex::new(updates)))
+            .add_systems(
+                Update,
+                (
+                    crate::online::receive,
+                    watch,
+                    claim,
+                    read,
+                    form::form,
+                    login_screen,
+                    worlds_screen,
+                )
+                    .chain(),
+            );
+        app.update();
+        advance_login(&mut app, 16000);
+        assert_centred(&mut app);
+        assert_eq!(count::<LoginRoot>(&mut app), 0);
+        assert_eq!(count::<form::Root>(&mut app), 0);
+        assert_eq!(count::<WorldsRoot>(&mut app), 0);
+        if refused {
+            {
+                let (tx, _, worker) = &heard.lock().unwrap().sessions[0];
+                *worker.reason.lock().unwrap() = Some("Login refused".into());
+                for state in [Link::LoggingIn, Link::Ended] {
+                    tx.send(WorldUpdate::Connection(state)).unwrap();
+                }
+            }
+            app.update();
+            app.update();
+            assert!(
+                shown(&mut app)
+                    .iter()
+                    .any(|text| text.contains("Login refused"))
+            );
+            assert_eq!(
+                count::<LoginRoot>(&mut app) + count::<form::Root>(&mut app),
+                1
+            );
+            assert!(!app.world().resource::<FrontEnd>().running());
+        } else {
+            list(&mut app);
+            assert_eq!(count::<WorldsRoot>(&mut app), 1);
+        }
+        assert_eq!(count::<OpeningCover>(&mut app), 0);
+        assert_eq!(heard.lock().unwrap().connects.len(), 1);
+        std::fs::remove_dir_all(install).unwrap();
+    }
+}
+
 fn slow_opening(start: LoginStart, end: Outcome) {
     use eq_client_core::{WorldUpdate, world::Link};
     let install = pictured(&format!("under-cover-{start:?}-{end:?}"));

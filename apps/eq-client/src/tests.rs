@@ -859,11 +859,11 @@ fn the_login_scene_demo_opens_the_login_screen_without_a_server() {
 }
 
 #[test]
-fn the_early_picture_is_only_for_an_interactive_login() {
+fn the_early_picture_covers_interactive_and_automatic_login() {
     use super::early_picture;
     let mut args = Arguments::try_parse_from(["eq-client"]).unwrap();
     assert!(early_picture(Mode::Login, &args));
-    assert!(!early_picture(Mode::Online, &args));
+    assert!(early_picture(Mode::Online, &args));
     assert!(!early_picture(Mode::Offline, &args));
     args.screenshot = Some("preview.png".into());
     assert!(!early_picture(Mode::Login, &args));
