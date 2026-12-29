@@ -5459,6 +5459,32 @@ fn a_move_holds_its_command_and_a_face_turns_until_the_server_has_the_heading() 
 }
 
 #[test]
+fn a_face_step_while_sitting_stops_at_once_with_a_reason() {
+    let mut app = pointing(vec![Step::FaceHeading(128.0)]);
+    let mut player = crate::online::testing::player(7);
+    player.position.heading = 0.0;
+    {
+        let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
+        crate::online::testing::admit(&mut online, 1, player);
+        crate::online::testing::news(
+            &mut online,
+            [eq_client_core::WorldEvent::Posture {
+                spawn_id: 7,
+                posture: eq_client_core::PostureState::Sitting,
+            }],
+        );
+    }
+    frame_at(&mut app, 0);
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    assert_eq!(
+        script.status().events().back().unwrap().message,
+        "face needs a standing character"
+    );
+    assert!(stopped(&app));
+}
+
+#[test]
 fn a_click_on_a_row_scrolled_out_of_view_turns_the_wheel_until_it_shows() {
     let (mut app, list, rows) = merchant_list(
         vec![

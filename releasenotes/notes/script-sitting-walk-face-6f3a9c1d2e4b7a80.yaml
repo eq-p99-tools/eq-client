@@ -1,0 +1,3 @@
+fixes:
+  - "A scripted `walk`, `walk object`, `walk_to` or `travel_to` that starts while the character is sitting now stands the character first when Allow Auto-Stand is on. With Allow Auto-Stand off, the walk stops at once and says the character is sitting."
+  - "`face(heading)` stops at once with a reason when the character is sitting, since a seat holds the character's facing."
