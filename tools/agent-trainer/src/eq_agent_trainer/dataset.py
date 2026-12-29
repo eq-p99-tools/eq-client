@@ -18,7 +18,11 @@ from typing import BinaryIO
 import msgpack
 import zstandard as zstd
 
-from eq_agent_trainer.constants import EQTRAJ_MAGIC, MAX_IPC_FRAME_BYTES
+from eq_agent_trainer.constants import (
+    EQTRAJ_MAGIC,
+    MAX_IPC_FRAME_BYTES,
+    OBSERVATION_REVISION,
+)
 from eq_agent_trainer.contract import (
     TrajectoryFileHeader,
     TrajectoryFrame,
@@ -45,14 +49,19 @@ class RecordingReport:
     bytes: int
     lost: int
     error: str | None = None
+    # None means unmarked; a writer has to state the revision itself.
+    observation_revision: int | None = None
 
     def to_dict(self) -> dict[str, int | str | None]:
-        return {
+        out: dict[str, int | str | None] = {
             "frames": int(self.frames),
             "bytes": int(self.bytes),
             "lost": int(self.lost),
             "error": self.error,
         }
+        if self.observation_revision is not None:
+            out["observation_revision"] = int(self.observation_revision)
+        return out
 
     @classmethod
     def from_dict(cls, raw: object) -> RecordingReport:
@@ -73,11 +82,52 @@ class RecordingReport:
         err = raw["error"]
         if err is not None and not isinstance(err, str):
             raise ValueError("RecordingReport field 'error' must be null or a string")
+        obs_rev: int | None = None
+        if "observation_revision" in raw:
+            rev_val = raw["observation_revision"]
+            if isinstance(rev_val, bool) or not isinstance(rev_val, int) or rev_val < 0:
+                raise ValueError(
+                    "RecordingReport field 'observation_revision' must be a non-negative integer"
+                )
+            obs_rev = rev_val
         return cls(
             frames=parsed["frames"],
             bytes=parsed["bytes"],
             lost=parsed["lost"],
             error=err,
+            observation_revision=obs_rev,
+        )
+
+
+def validate_recording_observation_revision(
+    integrity: RecordingIntegrityCheck,
+    *,
+    source: str = "",
+) -> None:
+    """Refuse recordings that cannot prove `observation_revision == OBSERVATION_REVISION`.
+
+    A different number, higher or lower, means that observed values had another
+    meaning. Raises `ValueError` with a specific reason when the companion
+    `.report.json` is missing/unreadable, omits `observation_revision`, or carries
+    another revision.
+    """
+    label = f" {source!r}" if source else ""
+    if integrity.report is None:
+        detail = integrity.reason or "missing report sidecar"
+        raise ValueError(
+            f"Refusing recording{label} for training: {detail} "
+            f"(cannot verify observation_revision {OBSERVATION_REVISION})"
+        )
+    rev = integrity.report.observation_revision
+    if rev is None:
+        raise ValueError(
+            f"Refusing recording{label} for training: report sidecar is missing required "
+            f"'observation_revision' field (requires {OBSERVATION_REVISION})"
+        )
+    if rev != OBSERVATION_REVISION:
+        raise ValueError(
+            f"Refusing recording{label} for training: observation_revision={rev} "
+            f"but this trainer understands only {OBSERVATION_REVISION}"
         )
 
 

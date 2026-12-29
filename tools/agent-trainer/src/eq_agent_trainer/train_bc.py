@@ -46,6 +46,7 @@ from eq_agent_trainer.dataset import (
     split_episodes_by_id,
     validate_episode_continuity,
     validate_frame_privacy,
+    validate_recording_observation_revision,
     validate_training_header,
 )
 from eq_agent_trainer.featurizer import (
@@ -116,6 +117,8 @@ class BCTrainConfig:
 
     policy_version: int | None = None
     enable_tensorboard: bool = True
+    # Test/recovery escape hatch only; never allow files without the trainer's revision by default.
+    allow_legacy_recordings: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -819,6 +822,8 @@ def load_episodes_from_paths(
                 disallowed_human_sessions.add(skey)
 
         integrity = check_recording_integrity(file_path, res)
+        if not cfg.allow_legacy_recordings:
+            validate_recording_observation_revision(integrity, source=file_path.name)
         file_frames = res.frames
         if not integrity.clean:
             file_frames, dropped = drop_last_episode_per_session(file_frames)
@@ -1101,6 +1106,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Explicit checkpoint policy_version (defaults to 1, or init version + 1 for DAgger).",
     )
     parser.add_argument("--no-tensorboard", action="store_true")
+    parser.add_argument(
+        "--allow-legacy-recordings",
+        action="store_true",
+        help=(
+            "Allow recordings without a valid report sidecar or with another "
+            "observation_revision (for tests only; never enabled by default)."
+        ),
+    )
     return parser
 
 
@@ -1120,6 +1133,7 @@ def main(argv: list[str] | None = None) -> None:
         device=args.device,
         policy_version=args.policy_version,
         enable_tensorboard=not args.no_tensorboard,
+        allow_legacy_recordings=args.allow_legacy_recordings,
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(
