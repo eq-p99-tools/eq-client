@@ -9,6 +9,8 @@ use std::{collections::BTreeMap, time::Duration};
 type Key = (u16, u64);
 const STALL: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(60);
+/// A runner this close is finished even while something else attacks.
+const FINISH_RANGE: f32 = 30.;
 
 #[derive(Debug)]
 struct Walk {
@@ -152,7 +154,7 @@ impl Chases {
 pub(crate) struct Pursuit<'a> {
     walk: Option<Walk>,
     state: &'a mut Chases,
-    unsafe_to_chase: bool,
+    attacked: bool,
     anchor: Option<([f32; 3], f32)>,
     now: Duration,
     me: &'a crate::SelfObs,
@@ -205,7 +207,7 @@ impl GoalSource {
             Pursuit {
                 walk: state.walk.take(),
                 state,
-                unsafe_to_chase: me.hp_pct < 20 || victims.under_attack(world, now),
+                attacked: victims.under_attack(world, now),
                 anchor,
                 now,
                 me,
@@ -217,6 +219,16 @@ impl GoalSource {
 }
 
 impl Pursuit<'_> {
+    // Another attacker hits either way, so finish a runner that is near.
+    // Below 40% only strike it while it is still in reach.
+    fn dangerous(&self, actor: &ActorObs) -> bool {
+        match self.me.hp_pct {
+            ..20 => true,
+            20..40 => self.attacked && !actor.combat.in_melee_range,
+            _ => self.attacked && actor.distance > FINISH_RANGE,
+        }
+    }
+
     fn excluded(&mut self, key: Key, actor: &ActorObs) -> bool {
         let approaches = &mut self.state.approaches;
         if approaches.get(&key).is_some_and(|a| a.retry_at.is_some()) {
@@ -248,9 +260,15 @@ impl Pursuit<'_> {
             return;
         }
         let contact = self.victims.contact(key, self.me.spawn_id, self.group);
-        if contact.is_some() {
+        let recent = contact.is_some_and(|hit| self.now.saturating_sub(hit) < STALL);
+        // A chase given up for danger or distance ends with its contact.
+        // Later the same NPC counts like any other inside the camp.
+        if !recent && self.state.trails.get(&key).is_some_and(|t| t.abandoned) {
+            self.state.trails.remove(&key);
+        }
+        if recent {
             self.state.approaches.remove(&key);
-        } else if self.excluded(key, actor) {
+        } else if !self.state.trails.contains_key(&key) && self.excluded(key, actor) {
             actor.combat.goal_authorized = false;
             return;
         }
@@ -259,13 +277,15 @@ impl Pursuit<'_> {
         };
         let running = fleeing(actor, self.me.pos);
         // A wounded passer-by must not gain priority just by crossing camp.
-        if running {
+        // A former opponent may be finished there, unless that is unsafe.
+        let dangerous = self.dangerous(actor);
+        if running && (contact.is_none() || dangerous) {
             actor.combat.goal_authorized = false;
         }
         let Some(hit) = contact else {
             return;
         };
-        if !self.state.trails.contains_key(&key) && self.now.saturating_sub(hit) >= STALL {
+        if !recent && !self.state.trails.contains_key(&key) {
             return;
         }
         let trail = self.state.trails.entry(key).or_insert(Trail {
@@ -318,7 +338,20 @@ impl Pursuit<'_> {
             trail.progress = self.now;
         }
         let stalled = self.now.saturating_sub(trail.progress) >= STALL;
-        if stalled || !within(actor.pos) || !within(self.me.pos) || self.unsafe_to_chase {
+        if stalled && !trail.abandoned && (running || trail.chasing) {
+            // Walking after it did not help. Leave it alone for a minute.
+            self.state.trails.remove(&key);
+            self.state.approaches.insert(
+                key,
+                Approach {
+                    retry_at: Some(self.now.saturating_add(RETRY)),
+                    ..Approach::default()
+                },
+            );
+            actor.combat.goal_authorized = false;
+            return;
+        }
+        if stalled || dangerous || !within(actor.pos) || !within(self.me.pos) {
             trail.abandoned = true;
         }
         if trail.abandoned {

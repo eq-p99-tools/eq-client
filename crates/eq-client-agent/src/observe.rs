@@ -826,6 +826,20 @@ mod tests {
         scene
     }
 
+    fn decision(obs: AgentObservation) -> crate::AgentStepInput {
+        crate::AgentStepInput {
+            agent_id: 1,
+            session_id: 1,
+            control_epoch: 1,
+            episode_id: 1,
+            tick_id: 1,
+            episode_reset: true,
+            recurrent_reset: true,
+            prev_tick_fallback: false,
+            obs,
+        }
+    }
+
     fn attempt(scene: &mut Scene, seconds: u64, active_ms: u64) -> AgentObservation {
         if active_ms > 0 {
             let key = (8, scene.world.spawn(8).unwrap().revision);
@@ -859,17 +873,7 @@ mod tests {
                 .combat
                 .goal_authorized
         );
-        let next = crate::HeuristicMeleePolicy::default().decide(&crate::AgentStepInput {
-            agent_id: 1,
-            session_id: 1,
-            control_epoch: 1,
-            episode_id: 1,
-            tick_id: 1,
-            episode_reset: true,
-            recurrent_reset: true,
-            prev_tick_fallback: false,
-            obs,
-        });
+        let next = crate::HeuristicMeleePolicy::default().decide(&decision(obs));
         assert!(matches!(
             next.combat.target,
             Some(crate::TargetAction::Select { spawn_id: 9, .. })
@@ -896,7 +900,27 @@ mod tests {
 
         let mut scene = before_contact();
         scene.hit(7, 8);
-        assert!(authorized(&mut scene, 11, 10000));
+        assert!(authorized(&mut scene, 9, 10000));
+        // An old hit buys no endless walk against a wall.
+        assert!(authorized(&mut scene, 11, 0));
+        assert!(authorized(&mut scene, 12, 9999));
+        assert!(!authorized(&mut scene, 13, 1));
+    }
+
+    fn hunted_at(scene: &mut Scene, distance: f32, seconds: u64) -> bool {
+        let frame = chase_at(scene, distance, seconds);
+        let runner = frame.nearby.iter().find(|a| a.spawn_id == 8).unwrap();
+        runner.combat.goal_authorized
+    }
+
+    fn former_opponent() -> Scene {
+        let mut scene = before_contact();
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 8,
+            percent: 25,
+        });
+        scene.hit(7, 8);
+        scene
     }
 
     fn moving_runner() -> Scene {
@@ -1154,6 +1178,79 @@ mod tests {
                     .goal_authorized
             );
         }
+    }
+
+    #[test]
+    fn a_near_runner_is_finished_while_another_opponent_attacks() {
+        // Own health, distance of the runner, still allowed.
+        for (health, distance, finished) in [
+            (40, 13., true),
+            (40, 30., true),
+            (40, 31., false),
+            (39, 13., false),
+            (39, 3., true),
+            (20, 3., true),
+            (19, 3., false),
+        ] {
+            let mut scene = moving_runner();
+            scene.game(WorldEvent::HealthPercent {
+                spawn_id: 7,
+                percent: health,
+            });
+            scene.game(WorldEvent::Spawns(vec![npc(9)]));
+            scene.hit(9, 7);
+            let frame = chase_at(&mut scene, distance, 2);
+            let runner = frame.nearby.iter().find(|a| a.spawn_id == 8).unwrap();
+            assert_eq!(
+                runner.combat.goal_authorized, finished,
+                "{health}% at {distance}"
+            );
+            assert!(crate::goal::fleeing(runner, frame.self_state.pos));
+            let intent = crate::HeuristicMeleePolicy::default().decide(&decision(frame));
+            let Some(crate::TargetAction::Select { spawn_id, .. }) = intent.combat.target else {
+                panic!("{:?}", intent.combat);
+            };
+            assert_eq!(spawn_id, if finished { 8 } else { 9 }, "{health}%");
+        }
+    }
+
+    #[test]
+    fn a_former_opponent_can_be_finished_when_it_runs_through_the_camp() {
+        // Lost over the limit, or given up for our own health.
+        for (health, far) in [(50, 170.), (19, 13.)] {
+            let mut scene = former_opponent();
+            let own = |scene: &mut Scene, percent| {
+                scene.game(WorldEvent::HealthPercent {
+                    spawn_id: 7,
+                    percent,
+                });
+            };
+            assert!(hunted_at(&mut scene, 13., 1));
+            own(&mut scene, health);
+            assert!(!hunted_at(&mut scene, far, 2));
+            own(&mut scene, 95);
+            assert!(!hunted_at(&mut scene, 8., 9));
+            assert!(hunted_at(&mut scene, 8., 10));
+            // The circle ends at ten units. Without a new hit so does the fight.
+            assert!(!hunted_at(&mut scene, 13., 11));
+            own(&mut scene, 19);
+            assert!(!hunted_at(&mut scene, 8., 12));
+        }
+        let mut stranger = before_contact();
+        stranger.game(WorldEvent::HealthPercent {
+            spawn_id: 8,
+            percent: 25,
+        });
+        assert!(!hunted_at(&mut stranger, 8., 10));
+    }
+
+    #[test]
+    fn a_stalled_chase_leaves_the_runner_alone_for_a_minute() {
+        let mut scene = former_opponent();
+        for (seconds, allowed) in [(1, true), (10, true), (11, false), (12, false), (70, false)] {
+            assert_eq!(hunted_at(&mut scene, 8., seconds), allowed, "{seconds} s");
+        }
+        assert!(hunted_at(&mut scene, 8., 71));
     }
 
     #[test]
