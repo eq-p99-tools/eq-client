@@ -99,6 +99,7 @@ class _AgentRuntimeState:
     hidden: Tensor  # [1, 1, gru_hidden]
     event_ring: EventRingAccumulator
     last_session_id: int
+    last_control_epoch: int
     ticks_since_swap: int = 0
 
 
@@ -409,28 +410,47 @@ class PolicyServerEngine:
         h_list: list[Tensor] = []
         states: list[_AgentRuntimeState] = []
         active_steps = []
+        active_recurrent_resets: list[bool] = []
         terminal_records: list[TerminalStepRecord] = []
 
         for step in tick_batch.steps:
             key = (conn_id, step.agent_id)
             st = self._agents.get(key)
+            same_session = st is not None and st.last_session_id == step.session_id
+            if same_session and step.control_epoch < st.last_control_epoch:
+                LOGGER.warning(
+                    "Ignoring stale step for conn_id=%d agent_id=%d session_id=%d "
+                    "(control_epoch=%d < last_control_epoch=%d, tick_id=%d)",
+                    conn_id,
+                    step.agent_id,
+                    step.session_id,
+                    step.control_epoch,
+                    st.last_control_epoch,
+                    step.tick_id,
+                )
+                continue
+
+            epoch_rose = same_session and step.control_epoch > st.last_control_epoch
             need_reset = (
                 st is None
                 or step.recurrent_reset
                 or step.episode_reset
-                or st.last_session_id != step.session_id
+                or not same_session
+                or epoch_rose
             )
             if st is None:
                 st = _AgentRuntimeState(
                     hidden=self.model.initial_hidden(1, device=self.device, dtype=self.infer_dtype),
                     event_ring=EventRingAccumulator(config=self.featurizer_config),
                     last_session_id=step.session_id,
+                    last_control_epoch=step.control_epoch,
                 )
                 self._agents[key] = st
             elif need_reset:
                 st.hidden.zero_()
                 st.event_ring.reset()
                 st.last_session_id = step.session_id
+                st.last_control_epoch = step.control_epoch
 
             feat = featurize_observation(
                 step.obs,
@@ -462,6 +482,7 @@ class PolicyServerEngine:
                 continue
 
             active_steps.append(step)
+            active_recurrent_resets.append(bool(step.recurrent_reset or epoch_rose))
             feats.append(feat)
             h_list.append(st.hidden)
             states.append(st)
@@ -616,7 +637,7 @@ class PolicyServerEngine:
                         episode_id=step.episode_id,
                         tick_id=step.tick_id,
                         episode_reset=step.episode_reset,
-                        recurrent_reset=step.recurrent_reset,
+                        recurrent_reset=active_recurrent_resets[i],
                         prev_tick_fallback=step.prev_tick_fallback,
                         policy_version=active_ver,
                         obs=step.obs,

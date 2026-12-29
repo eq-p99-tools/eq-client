@@ -36,6 +36,9 @@ from eq_agent_trainer.constants import ABILITY_SLOTS, MAX_GROUP_MEMBERS, MAX_NEA
 from eq_agent_trainer.contract import TrajectoryFrame
 from eq_agent_trainer.dataset import (
     EpisodeKey,
+    SessionKey,
+    check_recording_integrity,
+    drop_last_episode_per_session,
     group_episodes,
     read_eqtraj_checked,
     read_eqtraj_header,
@@ -206,8 +209,18 @@ class BCEvalMetrics:
         }
 
 
-def source_loss_weight(frame: TrajectoryFrame, cfg: BCTrainConfig) -> float:
-    """Return BC/DAgger loss weight (`0.0` for `Model`, `fallback_tick`, and `SelfDied`)."""
+def source_loss_weight(
+    frame: TrajectoryFrame,
+    cfg: BCTrainConfig,
+    *,
+    allow_human: bool = True,
+) -> float:
+    """Return BC/DAgger loss weight (`0.0` for `Model`, fallback, `SelfDied`, and paused `Human`).
+
+    Pass `allow_human=False` for `Headless` recordings and for sessions that also
+    contain `Heuristic` or `Model` frames (where `Human` frames come from pre-arm
+    `Owner::Paused` ticks). Recording-only `Graphical` sessions keep `allow_human=True`.
+    """
     if frame.fallback_tick:
         return 0.0
     if any(ev.kind == "SelfDied" for ev in frame.obs.events):
@@ -218,7 +231,7 @@ def source_loss_weight(frame: TrajectoryFrame, cfg: BCTrainConfig) -> float:
     if kind == "HumanTakeover":
         return float(cfg.human_takeover_weight)
     if kind == "Human":
-        return float(cfg.human_weight)
+        return float(cfg.human_weight) if allow_human else 0.0
     if kind == "Heuristic":
         return float(cfg.heuristic_weight)
     return 0.0
@@ -230,6 +243,7 @@ def prepare_episode(
     cfg: BCTrainConfig,
     *,
     featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
+    allow_human: bool = True,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
@@ -303,8 +317,10 @@ def prepare_episode(
         ability_mask[t] = masks.ability
         posture_mask[t] = masks.posture
 
-        sample_weight[t] = source_loss_weight(frame, cfg)
-        is_human[t] = frame.source.kind in ("Human", "HumanTakeover")
+        sample_weight[t] = source_loss_weight(frame, cfg, allow_human=allow_human)
+        is_human[t] = frame.source.kind == "HumanTakeover" or (
+            allow_human and frame.source.kind == "Human"
+        )
 
     return PreparedEpisode(
         key=key,
@@ -759,7 +775,18 @@ def load_episodes_from_paths(
     *,
     featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
 ) -> list[PreparedEpisode]:
-    """Load all `.eqtraj` files (accepting files or directories) and prepare complete episodes."""
+    """Load all `.eqtraj` files (accepting files or directories) and prepare complete episodes.
+
+    Enforces:
+    - Privacy checks on headers (`debug_text_included=False`) and every parsed frame.
+    - Sidecar report verification (`<file>.report.json`): on missing/invalid sidecar,
+      loss/error, stream truncation, or `bytes`/`frames` mismatch, keeps all complete
+      earlier episodes and drops only the last episode of each session in that file
+      with a warning.
+    - Pause filtering: `Human` frames are excluded on `Headless` hosts and in any
+      session that also contains `Heuristic` or `Model` frames (where `Human` ticks
+      precede `arm()`). Recording-only `Graphical` `Human` sessions are kept.
+    """
     resolved: list[Path] = []
     for p in paths:
         path = Path(p)
@@ -771,24 +798,59 @@ def load_episodes_from_paths(
             raise FileNotFoundError(f"Trajectory path does not exist: {path}")
 
     all_frames: list[TrajectoryFrame] = []
+    disallowed_human_sessions: set[SessionKey] = set()
+
     for file_path in resolved:
         # Reject debug_text_included headers before decompressing or loading frames.
         with file_path.open("rb") as stream:
-            validate_training_header(read_eqtraj_header(stream), source=file_path.name)
+            header = read_eqtraj_header(stream)
+            validate_training_header(header, source=file_path.name)
         res = read_eqtraj_checked(file_path)
-        if res.truncated:
-            LOGGER.warning(
-                "Loaded %d complete frames from truncated %s", len(res.frames), file_path
-            )
         for frame in res.frames:
             validate_frame_privacy(frame, source=file_path.name)
-        all_frames.extend(res.frames)
+
+        # Evaluate pause eligibility across all parsed frames of each session in this file
+        # before dropping an incomplete tail episode, so a truncated armed episode still
+        # identifies pre-arm paused Human frames in earlier episodes of the same session.
+        for frame in res.frames:
+            skey: SessionKey = (frame.agent_id, frame.session_id)
+            if header.host_kind == "Headless" or frame.source.kind in ("Heuristic", "Model"):
+                disallowed_human_sessions.add(skey)
+
+        integrity = check_recording_integrity(file_path, res)
+        file_frames = res.frames
+        if not integrity.clean:
+            file_frames, dropped = drop_last_episode_per_session(file_frames)
+            LOGGER.warning(
+                "Incomplete recording %s (%s); kept %d frames, dropped last episode per session: "
+                "%s",
+                file_path.name,
+                integrity.reason,
+                len(file_frames),
+                dropped,
+            )
+
+        all_frames.extend(file_frames)
 
     episodes = group_episodes(all_frames, require_contiguous_ticks=True)
-    return [
-        prepare_episode(key, ep_frames, cfg, featurizer_config=featurizer_config)
-        for key, ep_frames in sorted(episodes.items())
-    ]
+    prepared: list[PreparedEpisode] = []
+    for key, ep_frames in sorted(episodes.items()):
+        skey = (key[0], key[1])
+        allow_human = skey not in disallowed_human_sessions
+        # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
+        # cannot consume train/val split slots with zero supervised steps.
+        if not allow_human and all(f.source.kind == "Human" for f in ep_frames):
+            continue
+        prepared.append(
+            prepare_episode(
+                key,
+                ep_frames,
+                cfg,
+                featurizer_config=featurizer_config,
+                allow_human=allow_human,
+            )
+        )
+    return prepared
 
 
 @torch.no_grad()
