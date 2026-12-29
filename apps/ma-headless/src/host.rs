@@ -1,5 +1,7 @@
 //! A single character and its ordered SDK stream. Session identities stay
 //! distinct even when different workers assign the same admission number.
+mod casting;
+pub(crate) use casting::Gem;
 mod defense;
 mod motion;
 mod queue;
@@ -121,6 +123,7 @@ pub(crate) struct Host {
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
     shot: Shot,
+    cast: Option<casting::Cast>,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -176,6 +179,7 @@ impl Host {
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
             shot: Shot::default(),
+            cast: None,
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -363,6 +367,7 @@ impl Host {
         }
         self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
+        let _ = self.cast_update(Some(update), now);
         if changes.entered || changes.reset.is_some() {
             self.swings.clear();
             self.sight = crate::run::camp::Sight::default();
@@ -843,6 +848,7 @@ impl Host {
             return;
         }
         self.world.tick_spawns(now);
+        let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
             return self.fail(reason);
@@ -864,6 +870,7 @@ impl Host {
         if let Some(agent) = &mut self.controller {
             agent.expire(now, RECEIPT_LIMIT);
         }
+        self.start_cast(now);
         if self.camp_due(now) {
             if self.camp_deadline.is_none() {
                 let end = self.until.unwrap_or(now).min(now);

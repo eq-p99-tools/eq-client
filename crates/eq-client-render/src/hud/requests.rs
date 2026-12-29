@@ -1,8 +1,8 @@
 //! Local spell-request feedback; server notifications remain authoritative.
 
-use eq_client_core::CastCommand;
 use eq_client_core::PostureCommand;
 use eq_client_core::SpellbookCommand;
+use eq_client_core::outbox::Sender;
 use eq_client_core::world::TargetRefusal;
 use eq_client_core::{ClientCommand, PlayerState};
 use std::time::Instant;
@@ -351,19 +351,9 @@ pub(super) fn spell_at(
                     return Pressed { aimed, sent: false };
                 }
             };
-            let Some(request_id) = world.reserve_cast_producer_id() else {
-                return Pressed { aimed, sent: false };
-            };
-            let sent = outbox
-                .post(world, |stamp| {
-                    ClientCommand::Casting(stamp.on(CastCommand::Spell {
-                        request_id,
-                        gem,
-                        spell_id,
-                        target_id,
-                    }))
-                })
-                .is_ok();
+            let sent = (outbox as &dyn Sender)
+                .post_gem(world, gem, spell_id, target_id)
+                .is_some();
             Pressed { aimed, sent }
         }
     }

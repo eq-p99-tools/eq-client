@@ -56,6 +56,20 @@ running. If the route fails, check standard error for the slot number
 and reason. Navigation warnings are limited to one per slot every
 30 seconds.
 
+## Try one memorized spell
+
+On private EQEmu, use `ma-headless --eq-dir <directory> --cast-gem 2@self --seconds 30`
+to press the second gem once on entry. For a single target already in the
+zone, replace `self` with its numeric spawn ID. Choose the gem and target
+before launching. This check accepts one session and refuses policies, goals
+and trajectory recording. It makes no healing decisions and never retries.
+
+The slot logs one result. A refusal names its source (local checks, session
+or server). Only a matching successful spell action counts as landed.
+A begin starts the server's cast clock. Without a begin the installed cast
+time applies. Allow five extra seconds for the answer. Unknown messages and
+gem refreshes alone leave the cast waiting until timeout.
+
 ## Form one group before starting the clock
 
 By default all sessions are independent. EQEmu clears group membership

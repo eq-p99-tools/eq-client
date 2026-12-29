@@ -111,6 +111,29 @@ pub trait Sender {
 }
 
 impl dyn Sender + '_ {
+    /// Post a checked gem press. Both the HUD and rule-driven callers use
+    /// the same producer identity, stamp, refusal handling and SDK command.
+    /// Returns the local request ID on enqueue, never evidence of a landing.
+    pub fn post_gem(
+        &self,
+        world: &ClientWorld,
+        gem: u8,
+        spell_id: u32,
+        target_id: u16,
+    ) -> Option<u64> {
+        let request_id = world.reserve_cast_producer_id()?;
+        self.post(world, |stamp| {
+            ClientCommand::Casting(stamp.on(crate::CastCommand::Spell {
+                request_id,
+                gem,
+                spell_id,
+                target_id,
+            }))
+        })
+        .ok()?;
+        Some(request_id)
+    }
+
     /// Sends a command the player did not ask for, such as a setting the
     /// session must know. A refusal is not shown; the caller tries again.
     pub fn tell(&self, world: &ClientWorld, command: ClientCommand) -> bool {

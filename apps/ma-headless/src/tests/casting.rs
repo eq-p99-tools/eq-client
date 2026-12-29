@@ -1,0 +1,245 @@
+//! Decoded-event unit tests only. No captured player gem sequence is bundled.
+use super::*;
+use crate::host::casting::ResultOfCast;
+use eq_client_core::{
+    CastAnswer, CastCommand, CastProducerKey, CastProducerOutcome, SpellEffect, SpellUpdate,
+    stamp::Admitted,
+};
+
+#[test]
+fn fixed_cast_excludes_recording_and_policy_before_login() {
+    for extra in [
+        ["--record-trajectories", "unused.eqtraj"],
+        ["--policy", "heuristic"],
+        ["--sessions", "2"],
+    ] {
+        let mut flags = vec!["--eq-dir", ".", "--cast-gem", "8@42"];
+        flags.extend(extra);
+        assert!(args(&flags).clients(field).is_err());
+    }
+    for bad in ["0@self", "9@self", "1@0", "2", "2@65536"] {
+        assert!(Args::try_parse_from(["test", "--eq-dir", ".", "--cast-gem", bad]).is_err());
+    }
+}
+
+fn queued() -> (Rig, u64) {
+    let launch = args(&["--eq-dir", ".", "--cast-gem", "2@self"])
+        .clients(field)
+        .unwrap()
+        .remove(0);
+    let mut rig = Rig::for_slot(1, launch.options, 4);
+    rig.host.arm_cast(launch.cast_gem);
+    rig.host.motion.spells = spells::Spells::example();
+    let mut event = entered(7);
+    let ClientEvent::World(WorldEvent::Entered {
+        player,
+        capabilities,
+        ..
+    }) = &mut event
+    else {
+        unreachable!()
+    };
+    capabilities.push(Capability::Casting);
+    player.memorized_spells[1] = Some(73);
+    rig.receive(event);
+    rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+    rig.tick(0);
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().unwrap() else {
+        panic!("no gem press")
+    };
+    assert_eq!(cmd.stamp.session_id, 7);
+    let CastCommand::Spell {
+        gem: 1,
+        request_id,
+        spell_id: 73,
+        target_id: 9,
+    } = cmd.command
+    else {
+        panic!("wrong gem or target")
+    };
+    assert!(rig.host.world.casting().holds_actions());
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    (rig, request_id)
+}
+
+fn pending() -> WorldEvent {
+    WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::Pending {
+            spell_id: Some(73),
+            gem: Some(1),
+        },
+    })
+}
+
+fn sent() -> Rig {
+    let (mut rig, _) = queued();
+    rig.receive(ClientEvent::World(pending()));
+    rig
+}
+
+fn effect(caster_id: u16, target_id: u16, spell_id: u16, effect_flag: u8) -> WorldUpdate {
+    WorldUpdate::Game(WorldEvent::SpellEffect(SpellEffect {
+        target_id,
+        caster_id,
+        spell_id,
+        effect_flag,
+        caster_level: 1,
+        instrument_modifier: 0,
+        spell_level: 0,
+        push: None,
+    }))
+}
+
+#[test]
+fn only_the_sent_casts_success_on_the_requested_target_lands_once() {
+    let (mut rig, _) = queued();
+    let now = rig.now;
+    let success = effect(9, 9, 73, 4);
+    assert_eq!(rig.host.cast_update(Some(&success), now), None);
+    rig.receive(ClientEvent::World(pending()));
+    for update in [
+        effect(8, 9, 73, 4),
+        effect(9, 8, 73, 4),
+        effect(9, 9, 72, 4),
+        effect(9, 9, 73, 0),
+        WorldUpdate::Game(WorldEvent::Spell(SpellUpdate::BarRefresh {
+            slot: 1,
+            spell_id: 73,
+            reduction_ms: 0,
+        })),
+    ] {
+        assert_eq!(rig.host.cast_update(Some(&update), now), None);
+    }
+    assert_eq!(
+        rig.host.cast_update(Some(&success), now),
+        Some(ResultOfCast::Landed)
+    );
+    assert_eq!(rig.host.cast_update(Some(&success), now), None);
+    assert_eq!(
+        rig.host.cast_update(None, now + Duration::from_secs(20)),
+        None
+    );
+}
+
+#[test]
+fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
+    for (id, result) in [
+        (173, ResultOfCast::Fizzled),
+        (199, ResultOfCast::NoMana),
+        (100, ResultOfCast::OutOfRange),
+        (108, ResultOfCast::NoLineOfSight),
+        (263, ResultOfCast::Refused("server")),
+    ] {
+        let mut rig = sent();
+        let line = |string_id| WorldUpdate::ServerMessage {
+            string_id,
+            arguments: vec![],
+            message_type: None,
+        };
+        assert_eq!(rig.host.cast_update(Some(&line(1218)), rig.now), None);
+        assert_eq!(rig.host.cast_update(Some(&line(id)), rig.now), Some(result));
+        assert_eq!(rig.host.cast_update(Some(&line(id)), rig.now), None);
+    }
+}
+
+#[test]
+fn a_begin_is_not_a_landing_and_only_our_interrupt_counts() {
+    let mut rig = sent();
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Began {
+        caster_id: 9,
+        spell_id: 73,
+        duration_ms: 2000,
+    })));
+    let interrupt = |caster_id| {
+        WorldUpdate::Game(WorldEvent::Spell(SpellUpdate::Interrupted {
+            caster_id,
+            message_id: 439,
+            caster_name: None,
+        }))
+    };
+    let now = rig.now + Duration::from_secs(1);
+    assert_eq!(rig.host.cast_update(Some(&interrupt(10)), now), None);
+    assert_eq!(
+        rig.host.cast_update(Some(&interrupt(9)), now),
+        Some(ResultOfCast::Interrupted)
+    );
+    assert_eq!(rig.host.cast_update(Some(&effect(9, 9, 73, 4)), now), None);
+}
+
+#[test]
+fn a_real_host_tick_retires_the_attempt_on_silence_or_transfer() {
+    let mut silent = sent();
+    silent.tick(6);
+    assert!(silent.host.cast.is_none());
+    let mut transfer = sent();
+    transfer.host.apply(
+        &WorldUpdate::Connection(Link::Zoning),
+        transfer.now,
+        &mut transfer.output,
+    );
+    assert!(transfer.host.cast.is_none());
+    assert!(transfer.sent.try_recv().is_err());
+}
+
+#[test]
+fn missing_reply_expires_once_even_if_a_begin_repeats() {
+    for begun in [false, true] {
+        let mut rig = sent();
+        let begin = WorldUpdate::Game(WorldEvent::Spell(SpellUpdate::Began {
+            caster_id: 9,
+            spell_id: 73,
+            duration_ms: 2000,
+        }));
+        let deadline = rig.now + Duration::from_secs(if begun { 7 } else { 6 });
+        if begun {
+            for second in [0, 3] {
+                assert_eq!(
+                    rig.host
+                        .cast_update(Some(&begin), rig.now + Duration::from_secs(second)),
+                    None
+                );
+            }
+        }
+        assert_eq!(
+            rig.host
+                .cast_update(None, deadline - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(
+            rig.host.cast_update(None, deadline),
+            Some(ResultOfCast::TimedOut)
+        );
+        assert_eq!(rig.host.cast_update(None, deadline), None);
+    }
+}
+
+#[test]
+fn an_enqueue_is_not_a_server_refusal_and_old_producers_cannot_settle_it() {
+    let (mut rig, request) = queued();
+    let refused = |session_id, request_id| {
+        WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
+            session_id,
+            event: CastAnswer::ProducerSettled {
+                producer: CastProducerKey::Gem { request_id },
+                outcome: CastProducerOutcome::Refused {
+                    reason: "local".into(),
+                },
+            },
+        }))
+    };
+    assert_eq!(
+        rig.host.cast_update(Some(&refused(6, request)), rig.now),
+        None
+    );
+    assert_eq!(
+        rig.host
+            .cast_update(Some(&refused(7, request + 1)), rig.now),
+        None
+    );
+    assert_eq!(
+        rig.host.cast_update(Some(&refused(7, request)), rig.now),
+        Some(ResultOfCast::Refused("session"))
+    );
+}

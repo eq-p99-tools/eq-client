@@ -11,6 +11,27 @@ use std::{path::Path, sync::Arc};
 pub(super) struct Spells(Arc<Definitions>);
 
 impl Spells {
+    #[cfg(test)]
+    pub(super) fn example() -> Self {
+        let mut fields = vec!["0"; 220];
+        fields[0] = "73";
+        fields[1] = "Example";
+        fields[13] = "1000";
+        fields[14] = "123";
+        fields[15] = "456";
+        fields[86] = "3";
+        fields[87] = "74";
+        fields[98] = "5";
+        Self(Arc::new(Definitions::parse(
+            &fields.join("^"),
+            &eq_client_assets::spells::Layout::TITANIUM,
+        )))
+    }
+
+    pub(super) fn definition(&self, id: u32) -> Option<&eq_client_assets::spells::Definition> {
+        self.0.get(id)
+    }
+
     pub(super) fn read(path: &Path) -> Self {
         if path.as_os_str().is_empty() {
             return Self::default();
@@ -68,17 +89,7 @@ mod tests {
     use super::*;
     #[test]
     fn installed_mechanics_are_bound_to_the_exact_spell_id() {
-        let mut fields = vec!["0"; 220];
-        fields[0] = "73";
-        fields[1] = "Example";
-        fields[14] = "123";
-        fields[15] = "456";
-        fields[86] = "3";
-        fields[87] = "74";
-        let spells = Spells(Arc::new(Definitions::parse(
-            &fields.join("^"),
-            &eq_client_assets::spells::Layout::TITANIUM,
-        )));
+        let spells = Spells::example();
         assert_eq!(spells.effects(73).unwrap()[0].id, 3);
         assert!(spells.feigns(73));
         assert_eq!(spells.timing(73).unwrap().recast_ms, 456);

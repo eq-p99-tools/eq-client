@@ -4,6 +4,8 @@ mod combat_step;
 
 #[path = "tests/attack.rs"]
 mod attack;
+#[path = "tests/casting.rs"]
+mod cast_tests;
 #[path = "tests/events_tests.rs"]
 mod events_tests;
 use super::*;
@@ -105,6 +107,7 @@ fn neither_autostart_nor_recording_can_authorize_an_external_login() {
     for flags in [
         &["--policy", "heuristic", "--policy-autostart"][..],
         &["--record-trajectories", "example.eqtraj"][..],
+        &["--cast-gem", "1@self"][..],
     ] {
         let args = args(&[&["--eq-dir", "fixture"][..], flags].concat());
         assert!(args.clients(field).is_ok());

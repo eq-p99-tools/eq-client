@@ -25,9 +25,30 @@ pub(super) struct Queue {
     stamp: Option<Stamp>,
     stand: bool,
     sit: bool,
+    gem: Option<u32>,
 }
 
 impl Queue {
+    /// Admit just this checked gem for the duration of the synchronous post.
+    pub(super) fn post_gem(
+        &mut self,
+        world: &ClientWorld,
+        gem: u8,
+        spell: u32,
+        target: u16,
+    ) -> Option<u64> {
+        self.gem = Some(spell);
+        let request = (self as &dyn Sender).post_gem(world, gem, spell, target);
+        self.gem = None;
+        let request_id = request?;
+        world
+            .queued_cast_producer(
+                world.session_id()?,
+                eq_client_core::CastProducerKey::Gem { request_id },
+            )
+            .then_some(request_id)
+    }
+
     pub(super) fn new(tx: SyncSender<ClientCommand>, wake: Wake) -> Self {
         Self {
             group_managed: false,
@@ -36,6 +57,7 @@ impl Queue {
             stamp: None,
             stand: false,
             sit: false,
+            gem: None,
         }
     }
 
@@ -81,7 +103,17 @@ impl Sender for Queue {
         if command.session_id() != Some(stamp.session_id) {
             return Err(Refusal::Away);
         }
-        outbox::check(world, command, READY)?;
+        let spell_data = matches!(command, ClientCommand::Casting(request)
+            if matches!(&request.command, eq_client_core::CastCommand::Spell { spell_id, .. }
+                if self.gem == Some(*spell_id)));
+        outbox::check(
+            world,
+            command,
+            Ready {
+                spell_data,
+                ..READY
+            },
+        )?;
         if let ClientCommand::Posture(request) = command
             && let PostureCommand::Set { posture, spawn_id } = &request.command
             && (!world.is_player(*spawn_id) || !self.posture_allowed(world, *posture))
