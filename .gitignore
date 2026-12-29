@@ -18,3 +18,4 @@ spells_*.txt
 
 # Local agent recordings
 *.eqtraj
+*.eqtraj.report.json

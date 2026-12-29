@@ -265,6 +265,7 @@ mod tests {
                 .contains("Trajectory recording stopped")
         );
         let report = recording.join().unwrap();
+        std::fs::remove_file(path.with_added_extension("report.json")).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!((report.frames, report.lost), (1, 1));
         assert!(recording.join().is_none());

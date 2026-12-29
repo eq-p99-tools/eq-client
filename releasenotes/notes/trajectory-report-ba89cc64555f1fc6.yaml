@@ -1,0 +1,2 @@
+features:
+  - "Agent recordings now save a report beside the recording when capture ends. Check `run.eqtraj.report.json` for lost frames or errors and keep it with `run.eqtraj`."

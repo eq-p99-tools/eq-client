@@ -155,5 +155,21 @@ takeover stays in the episode. Handback resets the policy's recurrent state.
 
 Player names and chat text are stripped by default. Use `--record-debug-text`
 only for private diagnostics. Keep all recordings outside source control.
-A full queue or a write failure stops capture. Check the recorder's report
-before using a file for [training](agent-training-spec.md).
+A full queue or a write failure stops capture. Choose a fresh path for each
+run. Both hosts reserve the recording name and refuse to start if a report
+already exists beside it.
+
+When the writer finishes, it publishes a JSON report beside the recording.
+For `run.eqtraj`, look for `run.eqtraj.report.json`. Keep the two files together.
+The writer syncs a temporary file in the same directory before publishing it
+without replacing an existing file.
+
+Check the report before using a file for [training](agent-training-spec.md).
+Compare `bytes` (header and complete records) with the file size and `frames`
+with the decoded frame count. The third unsigned count, `lost`, includes
+rejected submissions. The `error` field is null or a short error code.
+Headless runs report missing terminal observations separately in the run log.
+
+A missing report can mean the run was interrupted. Read only complete frames
+and warn. For a missing report or writer loss, discard the last episode of
+each session, keeping the earlier complete episodes.
