@@ -263,6 +263,9 @@ fn handoff(
         cover.signal.stop();
         return;
     }
+    // During automatic login the painting draws without a live scene.
+    // Still wait for its first rendered frames before lifting the CPU cover.
+    let painted = painting.is_some();
     let presented = painting.and_then(|art| art.displayed());
     if presented.is_some()
         && let Some((start, ..)) = cover.signal.launched.get()
@@ -270,7 +273,7 @@ fn handoff(
         cover.signal.first_render.get_or_init(|| start.elapsed());
     }
     if unavailable.is_some()
-        || (!scene.opening() && !scene.lake())
+        || (!painted && !scene.opening() && !scene.lake())
         || presented.is_some_and(|elapsed| {
             check
                 .as_mut()

@@ -900,6 +900,9 @@ fn an_automatic_login_keeps_the_picture_until_a_choice_or_a_refusal() {
         };
         let (front, updates, _) = FrontEnd::launched(Box::new(launcher), Some(session));
         app.insert_resource(front)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
             .insert_resource(crate::online::Updates(Mutex::new(updates)))
             .add_systems(
                 Update,
@@ -914,9 +917,20 @@ fn an_automatic_login_keeps_the_picture_until_a_choice_or_a_refusal() {
                 )
                     .chain(),
             );
+        #[cfg(windows)]
+        {
+            app.init_resource::<crate::first_paint::Cover>();
+            crate::first_paint::install(&mut app);
+        }
         app.update();
         advance_login(&mut app, 16000);
         assert_centred(&mut app);
+        #[cfg(windows)]
+        assert!(
+            !app.world()
+                .resource::<crate::first_paint::Cover>()
+                .stopped()
+        );
         assert_eq!(count::<LoginRoot>(&mut app), 0);
         assert_eq!(count::<form::Root>(&mut app), 0);
         assert_eq!(count::<WorldsRoot>(&mut app), 0);
