@@ -4,7 +4,11 @@ use eq_client_agent::{AgentOptions, GoalDirective, GoalSource};
 use eq_client_core::WorldPosition;
 use eq_client_movement::driver::{point_arrived, point_height_allowance};
 use serde::Deserialize;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+fn arrival_radius(radius: f32) -> f32 {
+    (radius / 3.).max(3.)
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,16 +125,18 @@ impl Plan {
                         host.slot
                     ));
                 }
-                let next = self.phase(&member);
+                let (next, progress) = self.phase(&member, now);
+                let slot = host.slot as usize - 1;
+                orders.progress[slot] = progress;
                 if member.phase != Some(next) {
-                    orders.changes[host.slot as usize - 1] = Some(next);
+                    orders.changes[slot] = Some(next);
                 }
             }
         }
         Ok(orders)
     }
 
-    fn phase(&self, member: &Member<'_>) -> Phase {
+    fn phase(&self, member: &Member<'_>, now: Instant) -> (Phase, Option<Progress>) {
         let [x, y, z] = self.anchor;
         let at = member.position;
         // Use the same arrival test as the policy. An anchor can name
@@ -144,21 +150,53 @@ impl Plan {
                 heading: 0.,
             },
         );
-        let home = point_arrived(distance, at.z - z, self.radius, point_height_allowance());
-        // Preserve a live pursuit. During a return MoveTo already permits
-        // defense, so a new swing need not restart the trip or enable rest.
-        if home || member.fighting && member.phase != Some(Phase::Return) {
-            Phase::Hold
-        } else {
-            Phase::Return
+        let height = at.z - z;
+        let inside = |radius| point_arrived(distance, height, radius, point_height_allowance());
+        if member.phase != Some(Phase::Return) {
+            // Preserve pursuit and leave a resting member alone until
+            // displaced beyond the full circle.
+            return if member.fighting || inside(self.radius) {
+                (Phase::Hold, None)
+            } else {
+                (Phase::Return, None)
+            };
         }
+        if inside(arrival_radius(self.radius)) {
+            return (Phase::Hold, None);
+        }
+        // MoveTo permits defense. Never charge a fight or time outside
+        // camp against the last few steps through a crowded anchor.
+        if member.fighting || !inside(self.radius) {
+            return (Phase::Return, None);
+        }
+        // Track the distance still limiting arrival. A change of floor
+        // can bring us closer even if the horizontal gap stays the same.
+        let gap = distance.max(height.abs() - point_height_allowance());
+        let progress = match member.progress {
+            Some(previous) if gap + 0.5 > previous.best => previous,
+            _ => Progress {
+                best: gap,
+                since: now,
+            },
+        };
+        if now.saturating_duration_since(progress.since) >= Duration::from_secs(5) {
+            return (Phase::Hold, None);
+        }
+        (Phase::Return, Some(progress))
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Progress {
+    best: f32,
+    since: Instant,
 }
 
 pub(crate) struct Member<'a> {
     pub zone: &'a str,
     pub position: WorldPosition,
     pub phase: Option<Phase>,
+    pub progress: Option<Progress>,
     pub fighting: bool,
 }
 
@@ -181,7 +219,7 @@ impl Phase {
                 x,
                 y,
                 z,
-                stop_radius: radius,
+                stop_radius: arrival_radius(radius),
             });
         }
         launch
@@ -193,9 +231,14 @@ impl Phase {
 #[derive(Default)]
 pub(crate) struct Orders {
     changes: [Option<Phase>; 6],
+    progress: [Option<Progress>; 6],
 }
 
 impl Orders {
+    pub fn progress(&self, slot: u32) -> Option<Progress> {
+        self.progress[slot as usize - 1]
+    }
+
     pub fn change(&self, slot: u32) -> Option<Phase> {
         self.changes[slot as usize - 1]
     }
@@ -209,6 +252,8 @@ mod tests {
     #[test]
     fn a_return_waits_for_pursuit_then_ends_at_the_walkers_arrival_boundary() {
         let plan = Plan::parse(include_bytes!("../../examples/camp.json")).unwrap();
+        let now = Instant::now();
+        let phase = |member: &Member<'_>| plan.phase(member, now).0;
         let mut member = Member {
             zone: &plan.zone,
             position: WorldPosition {
@@ -218,22 +263,47 @@ mod tests {
                 heading: 0.,
             },
             phase: Some(Phase::Hold),
+            progress: None,
             fighting: true,
         };
-        assert_eq!(plan.phase(&member), Phase::Hold);
+        assert_eq!(phase(&member), Phase::Hold);
         member.fighting = false;
-        assert_eq!(plan.phase(&member), Phase::Return);
+        assert_eq!(phase(&member), Phase::Return);
         member.phase = Some(Phase::Return);
         member.fighting = true;
-        assert_eq!(plan.phase(&member), Phase::Return);
+        assert_eq!(phase(&member), Phase::Return);
         member.fighting = false;
-        member.position.y = 32.1;
-        assert_eq!(plan.phase(&member), Phase::Return);
         member.position.y = 32.;
+        assert_eq!(phase(&member), Phase::Return);
+        member.position.y = 12.1;
+        assert_eq!(phase(&member), Phase::Return);
+        member.position.y = 12.;
         member.position.z = 8.;
-        assert_eq!(plan.phase(&member), Phase::Hold);
+        assert_eq!(phase(&member), Phase::Hold);
         member.position.z = 50.;
-        assert_eq!(plan.phase(&member), Phase::Return);
+        assert_eq!(phase(&member), Phase::Return);
+    }
+
+    #[test]
+    fn a_small_camp_still_leaves_three_units_to_stop() {
+        let mut plan = Plan::parse(include_bytes!("../../examples/camp.json")).unwrap();
+        plan.radius = 6.;
+        let mut member = Member {
+            zone: &plan.zone,
+            position: WorldPosition {
+                x: 1.,
+                y: 5.1,
+                z: 4.,
+                heading: 0.,
+            },
+            phase: Some(Phase::Return),
+            progress: None,
+            fighting: false,
+        };
+        let now = Instant::now();
+        assert_eq!(plan.phase(&member, now).0, Phase::Return);
+        member.position.y = 5.;
+        assert_eq!(plan.phase(&member, now).0, Phase::Hold);
     }
 
     #[test]

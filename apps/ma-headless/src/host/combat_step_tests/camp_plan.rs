@@ -223,12 +223,16 @@ fn camp_plan_preserves_pursuit_beyond_the_first_contact_window() {
     }
 }
 
+fn camp_floor() -> ZoneCache {
+    let floor =
+        eq_client_movement::fixtures::solid_box([-60., -3., -110.].into(), [60., 0., 60.].into());
+    zone::cache::tests::meshed_zone(floor)
+}
+
 #[test]
 fn camp_plan_walks_everyone_back_eighty_units_before_the_injured_sit() {
     let (plan, mut rigs) = party_at(1., -78.);
-    let floor =
-        eq_client_movement::fixtures::solid_box([-60., -3., -110.].into(), [60., 0., 60.].into());
-    let mut cache = zone::cache::tests::meshed_zone(floor);
+    let mut cache = camp_floor();
     let start = rigs.last().unwrap().now;
     for rig in &mut rigs {
         rig.now = start;
@@ -262,16 +266,29 @@ fn camp_plan_walks_everyone_back_eighty_units_before_the_injured_sit() {
                 let step = rig.host.decide(now, None, &mut rig.output).unwrap();
                 let intent = policies[index].decide(&step);
                 let [x, y, _] = step.obs.self_state.pos;
-                if (x - 1.).hypot(y - 2.) <= 30. {
+                if (x - 1.).hypot(y - 2.) <= 10. {
                     assert_home(rig, &step, &intent);
                     home[index] = true;
                     continue;
                 }
-                assert!(matches!(step.obs.goal, GoalDirective::MoveTo { .. }));
-                assert!(matches!(
+                assert_eq!(
+                    step.obs.goal,
+                    GoalDirective::MoveTo {
+                        x: 1.,
+                        y: 2.,
+                        z: 4.,
+                        stop_radius: 10.,
+                    }
+                );
+                assert_eq!(
                     intent.locomotion,
-                    LocomotionIntent::NavigateTo { .. }
-                ));
+                    LocomotionIntent::NavigateTo {
+                        x: 1.,
+                        y: 2.,
+                        z: 4.,
+                        stop_radius: 10.,
+                    }
+                );
                 assert_ne!(intent.combat.posture, Some(PostureChoice::Sit));
                 let reply = AgentActionReply {
                     agent_id: step.agent_id,
@@ -305,4 +322,109 @@ fn assert_home(rig: &Rig, step: &AgentStepInput, intent: &AgentIntent) {
         assert_eq!(step.obs.goal, GoalDirective::Rest { target_hp_pct: 85 });
         assert_eq!(intent.combat.posture, Some(PostureChoice::Sit));
     }
+}
+
+fn push(rig: &mut Rig, distance: f32) {
+    let mut position = rig.host.world.player().unwrap().position;
+    position.y = 2. + distance;
+    rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+        created: rig.now,
+        position,
+        refused: None,
+    })));
+}
+
+#[test]
+fn only_a_push_beyond_the_outer_circle_interrupts_recovery() {
+    let (plan, mut rigs) = party_at(1., 12.);
+    let rig = &mut rigs[0];
+    let mut cache = camp_floor();
+    let mut policy = HeuristicMeleePolicy::default();
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 40,
+    }));
+    let first = sample(&plan, rig, &mut cache, 0);
+    assert_eq!(
+        policy.decide(&first).combat.posture,
+        Some(PostureChoice::Sit)
+    );
+    rig.receive(ClientEvent::World(WorldEvent::Posture {
+        spawn_id: 9,
+        posture: PostureState::Sitting,
+    }));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 70,
+    }));
+    for (second, distance) in [(1, 11.), (2, 30.)] {
+        push(rig, distance);
+        let seated = sample(&plan, rig, &mut cache, second);
+        assert_eq!(seated.episode_id, first.episode_id);
+        assert_eq!(seated.obs.goal, GoalDirective::Rest { target_hp_pct: 85 });
+        let intent = policy.decide(&seated);
+        assert_eq!(intent.combat.posture, None);
+        assert_eq!(intent.locomotion, LocomotionIntent::Idle);
+    }
+    push(rig, 30.1);
+    let outside = sample(&plan, rig, &mut cache, 3);
+    assert!(matches!(outside.obs.goal, GoalDirective::MoveTo { .. }));
+    assert_eq!(
+        policy.decide(&outside).combat.posture,
+        Some(PostureChoice::Stand)
+    );
+    rig.receive(ClientEvent::World(WorldEvent::Posture {
+        spawn_id: 9,
+        posture: PostureState::Standing,
+    }));
+    let standing = sample(&plan, rig, &mut cache, 4);
+    assert_eq!(
+        policy.decide(&standing).locomotion,
+        LocomotionIntent::NavigateTo {
+            x: 1.,
+            y: 2.,
+            z: 4.,
+            stop_radius: 10.,
+        }
+    );
+}
+
+#[test]
+fn a_blocked_member_can_stop_only_after_five_quiet_seconds_inside_camp() {
+    let (plan, mut rigs) = party_at(1., 42.);
+    let rig = &mut rigs[0];
+    let mut cache = camp_floor();
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 40,
+    }));
+    // The first six seconds outside do not count. A half-unit gain
+    // restarts the timer. Small oscillations against the obstacle do not.
+    for (second, distance) in [
+        (0, 40.),
+        (6, 40.),
+        (7, 22.),
+        (11, 21.5),
+        (12, 21.4),
+        (15, 21.6),
+    ] {
+        push(rig, distance);
+        let step = sample(&plan, rig, &mut cache, second);
+        assert!(
+            matches!(step.obs.goal, GoalDirective::MoveTo { .. }),
+            "at {second}s"
+        );
+        assert!(matches!(
+            HeuristicMeleePolicy::default().decide(&step).locomotion,
+            LocomotionIntent::NavigateTo { .. }
+        ));
+    }
+    let stopped = sample(&plan, rig, &mut cache, 16);
+    let intent = HeuristicMeleePolicy::default().decide(&stopped);
+    assert_home(rig, &stopped, &intent);
+    assert_eq!(intent.locomotion, LocomotionIntent::Idle);
 }

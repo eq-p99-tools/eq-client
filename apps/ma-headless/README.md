@@ -125,8 +125,13 @@ clear staging spot. Members can still pursue attackers outside the circle.
 
 Once a fight ends, each member outside the circle walks back to the anchor
 before resting. Members can defend themselves and the group on the way.
-Inside the circle each resumes its assigned role and uses the configured
-health thresholds for rest. Healthy Warriors can stay standing.
+The return ends within one third of the camp radius (at least 3 units)
+of the anchor. If a member is already inside the full circle and cannot
+gain half a unit toward the anchor in five quiet seconds, it can stop
+there too. Each member then resumes its assigned role and uses the
+configured health thresholds for rest. Healthy Warriors can stay standing.
+A push starts another return only if it takes the member outside the
+full circle.
 
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole

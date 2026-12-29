@@ -13,7 +13,7 @@ use crate::{
     Outcome, observe,
     run::{
         Output,
-        camp::{Member, Phase},
+        camp::{Member, Phase, Progress},
     },
 };
 use eq_client_agent::{
@@ -106,6 +106,7 @@ pub(crate) struct Host {
     until: Option<Instant>,
     admission: Option<u64>,
     goal_bound: bool,
+    return_progress: Option<Progress>,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -156,6 +157,7 @@ impl Host {
             until: None,
             admission: None,
             goal_bound: false,
+            return_progress: None,
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -649,6 +651,7 @@ impl Host {
         Some(Member {
             zone: self.world.zone(),
             position: self.world.player()?.position,
+            progress: self.return_progress,
             phase: self.goal_bound.then(|| match agent.base_goal() {
                 eq_client_agent::GoalDirective::MoveTo { .. } => Phase::Return,
                 _ => Phase::Hold,
@@ -754,6 +757,7 @@ impl Host {
                 return;
             }
         } else if let Some(orders) = orders {
+            self.return_progress = orders.progress(self.slot);
             if let Some(phase) = orders.change(self.slot) {
                 self.bind(now, output, Some(phase));
             }
