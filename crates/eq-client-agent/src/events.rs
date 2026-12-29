@@ -392,7 +392,7 @@ mod tests {
             let seen = evidence
                 .actors(
                     &feed.world,
-                    Duration::from_millis(check),
+                    (Instant::now(), Duration::from_millis(check)),
                     &goal,
                     None,
                     |_| Some(2.),

@@ -461,7 +461,7 @@ pub enum GoalDirective {
 
 ### D. Observations & Events (obs.rs)
 
-Positions and velocities use server world axes. An actor's position stays at the last report. Its velocity in units per second is the reported one. If the server reports only a forward input, it is the pace at which the client draws the actor along its heading. X increases west, Y north and Z up. Angles and clearance rays count clockwise from forward.
+Positions and velocities use server world axes. An actor's `pos` is the client's believed place at the tick. The client carries the latest report forward from its receipt time using the same generation rules as drawing. Distance, melee range, bearings, rear positioning, pursuit and nearby selection use this position. The velocity in units per second is the reported one. If the server reports only a forward input, it is the pace at which the client draws the actor along its heading. X increases west, Y north and Z up. Angles and clearance rays count clockwise from forward.
 
 The shared [observation builder](../crates/eq-client-agent/src/observe.rs) reads one immutable `ClientWorld`. The host supplies measured movement, model radii and geometry for the same tick. A target-specific line of sight or path result must identify the selected spawn and its current revision. A missing observation target alone cannot confirm that the session cleared its target.
 

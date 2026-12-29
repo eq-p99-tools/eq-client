@@ -77,6 +77,10 @@ fn xyz(position: WorldPosition) -> Option<[f32; 3]> {
 /// Roster slots are assigned before sorting. A missing, hidden or ambiguous
 /// spawn leaves the roster row present without issuing an actor binding.
 pub fn observed_roster(world: &ClientWorld) -> Vec<GroupMemberObs> {
+    roster_at(world, None)
+}
+
+fn roster_at(world: &ClientWorld, now: Option<Instant>) -> Vec<GroupMemberObs> {
     let Some(group) = world.group() else {
         return Vec::new();
     };
@@ -87,7 +91,9 @@ pub fn observed_roster(world: &ClientWorld) -> Vec<GroupMemberObs> {
             continue;
         };
         let actor = unique_player(world, name);
-        let pos = actor.and_then(|s| xyz(s.state.position));
+        let pos = actor.and_then(|s| {
+            xyz(now.map_or(s.state.position, |at| s.carried(world.generation(), at)))
+        });
         let distance = pos
             .zip(from)
             .map(|([x, y, z], [a, b, c])| (x - a).hypot(y - b).hypot(z - c))
@@ -312,7 +318,7 @@ pub fn observed_resources(
         });
     Ok(ObservedResources {
         self_state,
-        group: observed_roster(world),
+        group: roster_at(world, Some(now)),
         pending_invite,
         stun_known: world.stun_state().is_some(),
         buff_snapshot_received: world.buffs().slots().is_some(),

@@ -1,2 +1,2 @@
 fixes:
-  - Agents now recognize fleeing opponents when the server reports movement through forward speed and heading alone.
+  - Agents now recognize fleeing opponents when the server reports movement through forward speed and heading alone. They track moving targets between reports when approaching and checking melee range.

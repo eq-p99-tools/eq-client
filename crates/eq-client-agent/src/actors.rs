@@ -15,7 +15,10 @@ use eq_network_game::{
     abilities::{self, Body},
     combat::Consideration,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 /// A loading model may yet provide a usable radius. A failed model cannot.
 #[derive(Clone, Copy, Debug)]
@@ -115,14 +118,14 @@ impl ActorEvidence {
         }
     }
 
-    /// Project the last reported EQ coordinates, just as the shared control
-    /// observation does. Supply the current admission's confirmed assist, and
-    /// a lookup for the current model instance's scaled collision radius.
+    /// Project carried EQ coordinates at the simulation instant and use the
+    /// elapsed host time for victim evidence. Supply the current admission's
+    /// confirmed assist and a lookup for the current model instance's scaled collision radius.
     /// Returns None without an actionable admission or a usable player body.
     pub fn actors<R: Into<ModelRadius>>(
         &self,
         world: &ClientWorld,
-        now: Duration,
+        now: (Instant, Duration),
         goal: &GoalDirective,
         assisted: Option<AssistSelection>,
         radius: impl Fn(&Spawn) -> R,
@@ -141,7 +144,7 @@ impl ActorEvidence {
     pub(crate) fn actors_with_roster<R: Into<ModelRadius>>(
         &self,
         world: &ClientWorld,
-        now: Duration,
+        (instant, elapsed): (Instant, Duration),
         (goal, assisted): (&GoalDirective, Option<AssistSelection>),
         roster: &[crate::GroupMemberObs],
         radius: impl Fn(&Spawn) -> R,
@@ -165,6 +168,7 @@ impl ActorEvidence {
             .filter_map(|member| member.spawn_id.zip(member.revision))
             .collect();
         let view = View {
+            instant,
             world,
             from,
             own: Body {
@@ -179,8 +183,7 @@ impl ActorEvidence {
         };
         let selected = world.target_intent().and_then(|target| target.spawn_id);
         let mut out = ObservedActors::default();
-        let mut unknown = false;
-        let mut authorized = false;
+        let (mut unknown, mut authorized) = (false, false);
         let mut complete_threats = 0_usize;
         for spawn in world.spawns().values() {
             let state = &spawn.state;
@@ -199,7 +202,7 @@ impl ActorEvidence {
             let npc = kind == ActorKind::Npc;
             let victim = self
                 .victims
-                .victim(self.admission, now, id, spawn.revision)
+                .victim(self.admission, elapsed, id, spawn.revision)
                 .filter(|_| npc);
             let hitting_me = victim.is_some_and(|(other, _)| other == me.spawn_id);
             let hitting_group = victim.filter(|key| group.contains(key)).map(|key| key.0);
@@ -312,6 +315,7 @@ fn distance_order(a: &ActorObs, b: &ActorObs) -> std::cmp::Ordering {
 }
 
 struct View<'a> {
+    instant: Instant,
     world: &'a ClientWorld,
     from: WorldPosition,
     own: Body,
@@ -323,7 +327,6 @@ struct View<'a> {
 /// The velocity between a spawn's reports, in EQ units per second. A server
 /// may report only a forward input, which the client turns into motion over
 /// its next steps. Take the pace this settles at, not the slower first step.
-/// Never extrapolate the position or replay an unbounded gap on every tick.
 fn pace(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> [f32; 3] {
     const SETTLED: Duration = Duration::from_secs(1);
     let [x, y, _] = spawn.velocity;
@@ -366,7 +369,7 @@ impl View<'_> {
 
     fn omission_matters(&self, spawn: &Spawn, defending: bool) -> bool {
         let s = &spawn.state;
-        let p = s.position;
+        let p = spawn.carried(self.world.generation(), self.instant);
         let name = entities::display_name(&s.name);
         let named = !name.is_empty() && !s.name.chars().any(char::is_control);
         !merchant(s)
@@ -390,7 +393,7 @@ impl View<'_> {
         in_group: bool,
     ) -> Result<(ActorObs, TargetEvidence), ActorGap> {
         let s = &spawn.state;
-        let p = s.position;
+        let p = spawn.carried(self.world.generation(), self.instant);
         let (dx, dy) = (p.x - self.from.x, p.y - self.from.y);
         let distance = dx.hypot(dy).hypot(p.z - self.from.z);
         let vel = pace(self.world.generation(), s);
@@ -503,7 +506,6 @@ pub(crate) mod tests {
         world::{Link, NoSpells},
     };
     use std::f32::consts::TAU;
-    use std::time::Instant;
 
     fn game(w: &mut ClientWorld, event: WorldEvent) {
         w.apply(&WorldUpdate::Game(event), Instant::now(), &NoSpells);
@@ -623,8 +625,14 @@ pub(crate) mod tests {
             game(&mut world, WorldEvent::Spawns(vec![marker]));
             let mut evidence = ActorEvidence::new(1);
             let sample = |e: &ActorEvidence| {
-                e.actors(&world, Duration::ZERO, &goal, None, |_| model)
-                    .unwrap()
+                e.actors(
+                    &world,
+                    (Instant::now(), Duration::ZERO),
+                    &goal,
+                    None,
+                    |_| model,
+                )
+                .unwrap()
             };
             assert_eq!(sample(&evidence).goal_has_live_target, expected);
             evidence.victims.record(
@@ -655,7 +663,7 @@ pub(crate) mod tests {
             let mut evidence = ActorEvidence::new(1);
             for radius in [None, Some(2.)] {
                 let seen = evidence
-                    .actors(&world, Duration::ZERO, &goal, None, |s| {
+                    .actors(&world, (Instant::now(), Duration::ZERO), &goal, None, |s| {
                         if s.state.spawn_id == 8 {
                             radius
                         } else {
@@ -673,7 +681,13 @@ pub(crate) mod tests {
                 .victims
                 .record(1, (8, revision), Some((7, 1)), Duration::ZERO);
             let seen = evidence
-                .actors(&world, Duration::ZERO, &goal, None, |_| Some(2.))
+                .actors(
+                    &world,
+                    (Instant::now(), Duration::ZERO),
+                    &goal,
+                    None,
+                    |_| Some(2.),
+                )
                 .unwrap();
             assert!(seen.under_attack);
             assert_eq!(seen.unlisted_threats, 1);
@@ -724,9 +738,13 @@ pub(crate) mod tests {
         let evidence = ActorEvidence::new(1);
         let sample = |world: &ClientWorld| {
             evidence
-                .actors(world, Duration::ZERO, &GoalDirective::Idle, None, |_| {
-                    Some(2.)
-                })
+                .actors(
+                    world,
+                    (Instant::now(), Duration::ZERO),
+                    &GoalDirective::Idle,
+                    None,
+                    |_| Some(2.),
+                )
                 .unwrap()
                 .nearby
         };
@@ -767,9 +785,13 @@ pub(crate) mod tests {
             .victims
             .record(1, (9, revision), Some((7, 1)), Duration::ZERO);
         let seen = evidence
-            .actors(&w, Duration::ZERO, &GoalDirective::Idle, None, |s| {
-                (s.state.spawn_id != 9).then_some(2.0)
-            })
+            .actors(
+                &w,
+                (Instant::now(), Duration::ZERO),
+                &GoalDirective::Idle,
+                None,
+                |s| (s.state.spawn_id != 9).then_some(2.0),
+            )
             .unwrap();
         let ids: Vec<_> = seen.nearby.iter().map(|a| a.spawn_id).collect();
         assert_eq!(ids, (10..33).chain([40]).collect::<Vec<_>>());
@@ -805,9 +827,13 @@ pub(crate) mod tests {
         valid.position.heading = FULL_TURN - 0.1;
         game(&mut world, WorldEvent::Spawns(vec![negative, wrap, valid]));
         let seen = ActorEvidence::new(1)
-            .actors(&world, Duration::ZERO, &GoalDirective::Idle, None, |_| {
-                Some(1.0)
-            })
+            .actors(
+                &world,
+                (Instant::now(), Duration::ZERO),
+                &GoalDirective::Idle,
+                None,
+                |_| Some(1.0),
+            )
             .unwrap();
         assert_eq!(seen.nearby.len(), 1);
         assert_eq!(seen.nearby[0].spawn_id, 10);
@@ -838,7 +864,9 @@ pub(crate) mod tests {
             .victims
             .record(1, (42, revision), Some((7, 1)), Duration::ZERO);
         let before = evidence
-            .actors(&w, Duration::ZERO, &goal, None, |_| Some(1.0))
+            .actors(&w, (Instant::now(), Duration::ZERO), &goal, None, |_| {
+                Some(1.0)
+            })
             .unwrap();
         let first = &before.nearby[0];
         assert!(first.con_known && first.combat.is_hitting_me && first.combat.goal_authorized);
@@ -846,7 +874,9 @@ pub(crate) mod tests {
         game(&mut w, WorldEvent::Consideration(reply));
         evidence.considered(&w, stamp, reply);
         let after = evidence
-            .actors(&w, Duration::ZERO, &goal, None, |_| Some(1.0))
+            .actors(&w, (Instant::now(), Duration::ZERO), &goal, None, |_| {
+                Some(1.0)
+            })
             .unwrap();
         let next = &after.nearby[0];
         assert_ne!(next.revision, revision);

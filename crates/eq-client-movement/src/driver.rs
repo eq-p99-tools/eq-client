@@ -3,7 +3,7 @@
 //! normal turn, stride, posture and movement gates.
 use crate::{
     PlayerBody,
-    pursuit::{self, Chase, Edges, Ground, Leg},
+    pursuit::{self, Edges, Ground, Leg},
     walking::{self, Finish, Moves, Plan, Ways},
 };
 use eq_client_assets::{scale::ZoneScale, ui::InstalledClient};
@@ -53,6 +53,8 @@ pub struct Frame<'a> {
     pub airborne: Option<&'a AirborneController>,
     /// Time since the start of the simulation.
     pub now: Duration,
+    /// Simulation instant on the same clock as spawn reports.
+    pub instant: std::time::Instant,
 }
 
 #[derive(PartialEq)]
@@ -85,7 +87,6 @@ pub struct Driver {
     background: Option<Arc<dyn Background>>,
     scope: Option<Scope>,
     mesh: Option<Arc<NavMesh>>,
-    seen: Option<(WorldPosition, Duration)>,
     route: Option<Route>,
     edges: Edges,
     retry: Option<Retry>,
@@ -311,17 +312,11 @@ impl<'a> Step<'a> {
             return None;
         };
         let ground = self.start(Destination::Actor(id, revision, desired_range, behind))?;
-        let Chase::Aim(carried) = pursuit::chase(
-            world,
-            Some(id),
-            &mut self.driver.seen,
-            self.frame.now,
-            Duration::MAX,
-        )
-        .ok()?
-        else {
-            return None;
-        };
+        // A lease can begin between reports. Start at the report's own
+        // timestamp even when the destination or route was just reset.
+        let carried = world
+            .spawn(id)?
+            .carried(world.generation(), self.frame.instant);
         let scale = self.frame.client.model_scale();
         let zone = ZoneScale {
             classic_reduced: world.classic_model_scale_flag().is_some_and(|n| n != 0),
@@ -609,6 +604,7 @@ mod tests {
             mesh: None,
             airborne: None,
             now: Duration::ZERO,
+            instant: std::time::Instant::now(),
         }
     }
 
@@ -654,6 +650,28 @@ mod tests {
     }
 
     #[test]
+    fn stick_catches_up_even_when_first_requested_between_reports() {
+        let (mut session, revision) = actor();
+        let mut position = at(20.);
+        position.heading = 0.;
+        session.news([eq_client_core::WorldEvent::Position {
+            spawn_id: 2,
+            position,
+            velocity: [0.; 3],
+            forward: 0.5,
+            turn: 0.,
+        }]);
+        let collision = floor();
+        let mut input = frame(&session, &collision);
+        input.instant = session.world.spawn(2).unwrap().reported + Duration::from_secs(1);
+        let guide = Driver::default()
+            .frame(input)
+            .stick(2, revision, 5., false)
+            .unwrap();
+        assert!((guide.remaining - 26.4).abs() < 0.5, "{}", guide.remaining);
+    }
+
+    #[test]
     fn a_stick_turns_in_place_at_range_and_rejects_a_replaced_target() {
         let (mut session, revision) = actor();
         let collision = floor();
@@ -691,7 +709,7 @@ mod tests {
                 .stick(2, revision, 5., true)
                 .is_none()
         );
-        assert!(driver.seen.is_none());
+        assert!(driver.scope.is_none());
     }
 
     #[test]
@@ -1162,7 +1180,7 @@ mod tests {
         assert!(driver.route.is_some());
         assert!(found.is_some_and(|heading| heading.abs() > 0.01));
         driver.clear();
-        assert!(driver.route.is_none() && driver.seen.is_none());
+        assert!(driver.route.is_none() && driver.scope.is_none());
     }
 
     #[test]
