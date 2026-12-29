@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import logging
@@ -11,9 +12,9 @@ import random
 import struct
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import msgpack
 import zstandard as zstd
@@ -37,8 +38,14 @@ LOGGER = logging.getLogger(__name__)
 EpisodeKey = tuple[int, int, int]  # (agent_id, session_id, episode_id)
 SessionKey = tuple[int, int]  # (agent_id, session_id)
 RECORDING_REPORT_SUFFIX = ".report.json"
+RECORDING_EXCLUDE_SUFFIX = ".exclude.json"
+RECORDING_EXCLUDE_VERSION = 1
 _FRAME_HEADER = struct.Struct(">I")
 _ZSTD_READ_CHUNK_BYTES = 65_536
+_NOMINAL_TICK_SEC = 0.1
+_MAX_CONTIGUOUS_TICK_MS = 5_000
+_STILL_SPEED_EPS = 0.05
+_STILL_POS_DELTA_EPS = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +252,665 @@ def read_recording_report(eqtraj_path: Path | str) -> RecordingReport | None:
         return None
     raw = json.loads(report_path.read_text(encoding="utf-8"))
     return RecordingReport.from_dict(raw)
+
+
+_EXCLUSION_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"slot", "episode_id", "from_frame", "to_frame", "from_tick", "to_tick", "reason"}
+)
+_EXCLUSIONS_TOP_KEYS: frozenset[str] = frozenset({"version", "exclusions"})
+
+
+def _parse_optional_nonneg_int(raw: dict[str, Any], field: str, ctx: str) -> int | None:
+    val = raw.get(field)
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        raise ValueError(f"{ctx} field {field!r} must be null or a non-negative integer")
+    return val
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingExclusion:
+    """One excluded slot or frame/tick range in `<recording>.exclude.json`.
+
+    Bounds are inclusive on both ends; `None` means unbounded on that side.
+    Leaving all four of `from_frame`, `to_frame`, `from_tick`, `to_tick` as `None`
+    excludes the entire slot (or the entire `episode_id` of that slot when set).
+    """
+
+    slot: int
+    reason: str
+    from_frame: int | None = None
+    to_frame: int | None = None
+    from_tick: int | None = None
+    to_tick: int | None = None
+    episode_id: int | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.slot, bool) or not isinstance(self.slot, int) or self.slot < 0:
+            raise ValueError("RecordingExclusion field 'slot' must be a non-negative integer")
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise ValueError("RecordingExclusion field 'reason' must be a non-empty string")
+        for name in ("from_frame", "to_frame", "from_tick", "to_tick", "episode_id"):
+            val = getattr(self, name)
+            if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val < 0):
+                raise ValueError(
+                    f"RecordingExclusion field {name!r} must be null or a non-negative integer"
+                )
+        if (
+            self.from_frame is not None
+            and self.to_frame is not None
+            and self.from_frame > self.to_frame
+        ):
+            raise ValueError(
+                f"RecordingExclusion has from_frame ({self.from_frame}) > "
+                f"to_frame ({self.to_frame})"
+            )
+        if (
+            self.from_tick is not None
+            and self.to_tick is not None
+            and self.from_tick > self.to_tick
+        ):
+            raise ValueError(
+                f"RecordingExclusion has from_tick ({self.from_tick}) > to_tick ({self.to_tick})"
+            )
+
+    def to_dict(self) -> dict[str, int | str | None]:
+        out: dict[str, int | str | None] = {
+            "slot": int(self.slot),
+            "from_frame": None if self.from_frame is None else int(self.from_frame),
+            "to_frame": None if self.to_frame is None else int(self.to_frame),
+            "from_tick": None if self.from_tick is None else int(self.from_tick),
+            "to_tick": None if self.to_tick is None else int(self.to_tick),
+            "reason": self.reason,
+        }
+        if self.episode_id is not None:
+            out["episode_id"] = int(self.episode_id)
+        return out
+
+    @classmethod
+    def from_dict(cls, raw: object) -> RecordingExclusion:
+        if not isinstance(raw, dict):
+            raise ValueError("RecordingExclusion entry must be a JSON object")
+        unknown = sorted(set(raw.keys()) - _EXCLUSION_ALLOWED_KEYS)
+        if unknown:
+            raise ValueError(f"RecordingExclusion has unknown field(s): {unknown}")
+        if "slot" not in raw:
+            raise ValueError("RecordingExclusion missing required field 'slot'")
+        slot = raw["slot"]
+        if isinstance(slot, bool) or not isinstance(slot, int) or slot < 0:
+            raise ValueError("RecordingExclusion field 'slot' must be a non-negative integer")
+        if "reason" not in raw:
+            raise ValueError("RecordingExclusion missing required field 'reason'")
+        reason = raw["reason"]
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("RecordingExclusion field 'reason' must be a non-empty string")
+        return cls(
+            slot=slot,
+            reason=reason,
+            from_frame=_parse_optional_nonneg_int(raw, "from_frame", "RecordingExclusion"),
+            to_frame=_parse_optional_nonneg_int(raw, "to_frame", "RecordingExclusion"),
+            from_tick=_parse_optional_nonneg_int(raw, "from_tick", "RecordingExclusion"),
+            to_tick=_parse_optional_nonneg_int(raw, "to_tick", "RecordingExclusion"),
+            episode_id=_parse_optional_nonneg_int(raw, "episode_id", "RecordingExclusion"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingExclusions:
+    """Companion exclusion list sidecar (`<recording>.exclude.json`) for a `.eqtraj` file."""
+
+    exclusions: tuple[RecordingExclusion, ...] = ()
+    version: int = RECORDING_EXCLUDE_VERSION
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.version, bool)
+            or not isinstance(self.version, int)
+            or self.version != RECORDING_EXCLUDE_VERSION
+        ):
+            raise ValueError(
+                f"Unsupported RecordingExclusions version={self.version!r} "
+                f"(expected {RECORDING_EXCLUDE_VERSION})"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": int(self.version),
+            "exclusions": [e.to_dict() for e in self.exclusions],
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> RecordingExclusions:
+        if not isinstance(raw, dict):
+            raise ValueError("RecordingExclusions JSON must be an object")
+        unknown = sorted(set(raw.keys()) - _EXCLUSIONS_TOP_KEYS)
+        if unknown:
+            raise ValueError(f"RecordingExclusions has unknown field(s): {unknown}")
+        if "version" not in raw:
+            raise ValueError("RecordingExclusions missing required field 'version'")
+        ver = raw["version"]
+        if isinstance(ver, bool) or not isinstance(ver, int) or ver != RECORDING_EXCLUDE_VERSION:
+            raise ValueError(
+                f"Unsupported RecordingExclusions version={ver!r} "
+                f"(expected {RECORDING_EXCLUDE_VERSION})"
+            )
+        if "exclusions" not in raw or not isinstance(raw["exclusions"], list):
+            raise ValueError("RecordingExclusions field 'exclusions' must be a list")
+        entries = tuple(RecordingExclusion.from_dict(item) for item in raw["exclusions"])
+        return cls(exclusions=entries, version=ver)
+
+
+def recording_exclude_path(eqtraj_path: Path | str) -> Path:
+    """Return the companion exclusion sidecar path (`<path>.exclude.json`) for a `.eqtraj` file."""
+    path = Path(eqtraj_path)
+    return path.with_name(path.name + RECORDING_EXCLUDE_SUFFIX)
+
+
+def write_recording_exclusions(
+    eqtraj_path: Path | str,
+    exclusions: RecordingExclusions,
+) -> Path:
+    """Atomically write `<path>.exclude.json` via a temp file and rename."""
+    excl_path = recording_exclude_path(eqtraj_path)
+    tmp_path = excl_path.with_name(f".{excl_path.name}.{os.getpid()}.tmp")
+    payload = json.dumps(exclusions.to_dict(), indent=2) + "\n"
+    try:
+        tmp_path.write_text(payload, encoding="utf-8")
+        os.replace(tmp_path, excl_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return excl_path
+
+
+def read_recording_exclusions(eqtraj_path: Path | str) -> RecordingExclusions | None:
+    """Read and validate `<path>.exclude.json` if present; return `None` when missing."""
+    excl_path = recording_exclude_path(eqtraj_path)
+    if not excl_path.is_file():
+        return None
+    raw = json.loads(excl_path.read_text(encoding="utf-8"))
+    return RecordingExclusions.from_dict(raw)
+
+
+@dataclass(frozen=True, slots=True)
+class EpisodeSegment:
+    """Contiguous kept slice of one recorded episode, never joined across an exclusion gap.
+
+    When a segment ends because later frames of the same episode were excluded
+    (`cut_by_exclusion=True`), `truncated` is unconditionally `True` and `terminated`
+    is unconditionally `False` (cut off, never finished).
+    """
+
+    key: EpisodeKey
+    segment_index: int
+    frames: tuple[TrajectoryFrame, ...]
+    frame_indices: tuple[int, ...]
+    truncated: bool
+    terminated: bool
+    cut_by_exclusion: bool
+    started_after_cut: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ExclusionApplyResult:
+    """Outcome of applying optional `<recording>.exclude.json` rules to one file's frames."""
+
+    segments: tuple[EpisodeSegment, ...]
+    excluded_frame_count: int
+    kept_frame_count: int
+    excluded_by_rule: tuple[tuple[RecordingExclusion, int], ...]
+
+
+def resolve_excluded_frame_indices(
+    frames: Sequence[TrajectoryFrame],
+    exclusions: RecordingExclusions,
+    *,
+    source: str = "",
+) -> tuple[set[int], tuple[tuple[RecordingExclusion, int], ...]]:
+    """Resolve exclusion rules against 0-based file frame indices and per-slot `tick_id`.
+
+    When a rule supplies both frame bounds (`from_frame`/`to_frame`) and tick bounds
+    (`from_tick`/`to_tick`), both must select the exact same frame set for that slot
+    (catching file-index vs slot-tick mixups). Any rule matching zero frames raises
+    `ValueError`.
+    """
+    label = f" in {source}" if source else ""
+    excluded: set[int] = set()
+    by_rule: list[tuple[RecordingExclusion, int]] = []
+
+    for rule_idx, rule in enumerate(exclusions.exclusions):
+        candidates = [
+            (idx, frame)
+            for idx, frame in enumerate(frames)
+            if frame.agent_id == rule.slot
+            and (rule.episode_id is None or frame.episode_id == rule.episode_id)
+        ]
+        has_frame = rule.from_frame is not None or rule.to_frame is not None
+        has_tick = rule.from_tick is not None or rule.to_tick is not None
+
+        if not has_frame and not has_tick:
+            matched = {idx for idx, _ in candidates}
+        else:
+            frame_matched: set[int] | None = None
+            tick_matched: set[int] | None = None
+            if has_frame:
+                frame_matched = {
+                    idx
+                    for idx, _ in candidates
+                    if (rule.from_frame is None or idx >= rule.from_frame)
+                    and (rule.to_frame is None or idx <= rule.to_frame)
+                }
+            if has_tick:
+                tick_matched = {
+                    idx
+                    for idx, frame in candidates
+                    if (rule.from_tick is None or frame.tick_id >= rule.from_tick)
+                    and (rule.to_tick is None or frame.tick_id <= rule.to_tick)
+                }
+            if frame_matched is not None and tick_matched is not None:
+                if frame_matched != tick_matched:
+                    raise ValueError(
+                        f"Exclusion #{rule_idx} for slot {rule.slot}{label} has mismatched "
+                        f"frame bounds [{rule.from_frame}, {rule.to_frame}] "
+                        f"({len(frame_matched)} frames) vs tick bounds "
+                        f"[{rule.from_tick}, {rule.to_tick}] ({len(tick_matched)} frames)"
+                    )
+                matched = frame_matched
+            else:
+                matched = frame_matched if frame_matched is not None else (tick_matched or set())
+
+        if not matched:
+            raise ValueError(
+                f"Exclusion #{rule_idx} for slot {rule.slot}{label} matched 0 frames "
+                f"(from_frame={rule.from_frame}, to_frame={rule.to_frame}, "
+                f"from_tick={rule.from_tick}, to_tick={rule.to_tick}, "
+                f"episode_id={rule.episode_id})"
+            )
+
+        excluded.update(matched)
+        by_rule.append((rule, len(matched)))
+
+    return excluded, tuple(by_rule)
+
+
+def apply_recording_exclusions(
+    frames: Sequence[TrajectoryFrame],
+    exclusions: RecordingExclusions | None,
+    *,
+    source: str = "",
+    require_contiguous_ticks: bool = True,
+    dropped_episodes: set[EpisodeKey] | None = None,
+) -> ExclusionApplyResult:
+    """Apply exclusion rules to one file's frames and split episodes without joining across gaps.
+
+    Exclusions are resolved against the original 0-based file frame indices before any
+    `dropped_episodes` (e.g. incomplete tail recovery) are removed. Every episode split or cut
+    short by an exclusion ends as `truncated=True, terminated=False` (`cut_by_exclusion=True`)
+    and any frames kept after a middle cut begin a separate segment (`started_after_cut=True`).
+    """
+    excluded_indices: set[int] = set()
+    by_rule: tuple[tuple[RecordingExclusion, int], ...] = ()
+    if exclusions is not None and exclusions.exclusions:
+        excluded_indices, by_rule = resolve_excluded_frame_indices(
+            frames, exclusions, source=source
+        )
+
+    dropped_set = dropped_episodes or set()
+    grouped: dict[EpisodeKey, list[tuple[int, TrajectoryFrame]]] = defaultdict(list)
+    for file_idx, frame in enumerate(frames):
+        key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
+        if key in dropped_set:
+            continue
+        grouped[key].append((file_idx, frame))
+
+    segments: list[EpisodeSegment] = []
+    kept_total = 0
+
+    for key in sorted(grouped.keys()):
+        ep_items = grouped[key]
+        ep_items.sort(key=lambda item: item[1].tick_id)
+        # Reject duplicate tick_ids across the episode before cutting.
+        validate_episode_continuity(key, [f for _, f in ep_items], allow_gaps=True)
+
+        seg_idx = 0
+        pos = 0
+        n_ep = len(ep_items)
+        while pos < n_ep:
+            if ep_items[pos][0] in excluded_indices:
+                pos += 1
+                continue
+
+            start_pos = pos
+            run_frames: list[TrajectoryFrame] = []
+            run_indices: list[int] = []
+            while pos < n_ep and ep_items[pos][0] not in excluded_indices:
+                run_indices.append(ep_items[pos][0])
+                run_frames.append(ep_items[pos][1])
+                pos += 1
+
+            validate_episode_continuity(key, run_frames, allow_gaps=not require_contiguous_ticks)
+            cut_at_end = pos < n_ep
+            if cut_at_end:
+                # Cut off by exclusion: always truncated, never finished/terminated.
+                truncated = True
+                terminated = False
+            else:
+                terminated = any(ev.kind == "SelfDied" for ev in run_frames[-1].obs.events)
+                truncated = not terminated
+
+            segments.append(
+                EpisodeSegment(
+                    key=key,
+                    segment_index=seg_idx,
+                    frames=tuple(run_frames),
+                    frame_indices=tuple(run_indices),
+                    truncated=truncated,
+                    terminated=terminated,
+                    cut_by_exclusion=cut_at_end,
+                    started_after_cut=(start_pos > 0),
+                )
+            )
+            kept_total += len(run_frames)
+            seg_idx += 1
+
+    return ExclusionApplyResult(
+        segments=tuple(segments),
+        excluded_frame_count=len(excluded_indices),
+        kept_frame_count=kept_total,
+        excluded_by_rule=by_rule,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SlotStuckStats:
+    """Per-slot (`agent_id`) stuck and standing-still-with-target summary."""
+
+    slot: int
+    total_ticks: int
+    total_sec: float
+    stuck_ticks: int
+    stuck_sec: float
+    max_stuck_run_sec: float
+    first_stuck_frame: int | None
+    first_stuck_tick: int | None
+    last_stuck_frame: int | None
+    last_stuck_tick: int | None
+    still_with_target_ticks: int
+    still_with_target_sec: float
+    max_still_with_target_run_sec: float
+    still_with_target_out_of_melee_ticks: int
+    still_with_target_out_of_melee_sec: float
+    max_still_out_of_melee_run_sec: float
+    max_still_out_of_melee_start_frame: int | None
+    max_still_out_of_melee_start_tick: int | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingStuckReport:
+    """Per-slot stuck and still-with-target safety check for a recording."""
+
+    frames_checked: int
+    slots: tuple[SlotStuckStats, ...]
+    warnings: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "frames_checked": self.frames_checked,
+            "slots": [s.to_dict() for s in self.slots],
+            "warnings": list(self.warnings),
+        }
+
+
+def _tick_duration_sec(prev: TrajectoryFrame | None, curr: TrajectoryFrame) -> float:
+    if prev is not None and curr.tick_id == prev.tick_id + 1:
+        dt_ms = curr.obs.tick_ms - prev.obs.tick_ms
+        if 0 < dt_ms <= _MAX_CONTIGUOUS_TICK_MS:
+            return dt_ms / 1000.0
+    return _NOMINAL_TICK_SEC
+
+
+def _is_standing_still(prev: TrajectoryFrame | None, curr: TrajectoryFrame) -> bool:
+    vel = curr.obs.self_state.vel
+    if all(math.isfinite(c) for c in vel):
+        speed = math.sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2])
+        if speed >= _STILL_SPEED_EPS:
+            return False
+    if prev is not None and curr.tick_id == prev.tick_id + 1:
+        p0 = prev.obs.self_state.pos
+        p1 = curr.obs.self_state.pos
+        if all(math.isfinite(c) for c in (*p0, *p1)) and math.dist(p0, p1) > _STILL_POS_DELTA_EPS:
+            return False
+    return True
+
+
+def check_recording_stuck_safety(
+    frames: Sequence[TrajectoryFrame],
+    *,
+    source: str = "",
+    frame_indices: Sequence[int] | None = None,
+    stuck_warn_sec: float = 5.0,
+    still_out_of_melee_warn_sec: float = 10.0,
+    still_with_target_warn_sec: float = 60.0,
+) -> RecordingStuckReport:
+    """Report per-slot `stuck` time and standing-still-with-target time to catch stalled agents.
+
+    Distinguishes standing still while fighting in melee range (`still_with_target_sec`)
+    from standing still with a living target outside melee range
+    (`still_with_target_out_of_melee_sec`), and checks both velocity and position delta so
+    moving ticks with zeroed velocity do not count as standing still.
+    """
+    if frame_indices is not None and len(frame_indices) != len(frames):
+        raise ValueError(
+            f"frame_indices length ({len(frame_indices)}) must match frames length ({len(frames)})"
+        )
+    indices = frame_indices if frame_indices is not None else range(len(frames))
+
+    by_slot_ep: dict[int, dict[EpisodeKey, list[tuple[int, TrajectoryFrame]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for file_idx, frame in zip(indices, frames, strict=True):
+        key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
+        by_slot_ep[frame.agent_id][key].append((int(file_idx), frame))
+
+    label = f" in {source}" if source else ""
+    slot_reports: list[SlotStuckStats] = []
+    warnings: list[str] = []
+
+    for slot in sorted(by_slot_ep.keys()):
+        total_ticks = 0
+        total_sec = 0.0
+        stuck_ticks = 0
+        stuck_sec = 0.0
+        max_stuck_run = 0.0
+        first_stuck_frame: int | None = None
+        first_stuck_tick: int | None = None
+        last_stuck_frame: int | None = None
+        last_stuck_tick: int | None = None
+
+        still_tgt_ticks = 0
+        still_tgt_sec = 0.0
+        max_still_tgt_run = 0.0
+
+        still_oor_ticks = 0
+        still_oor_sec = 0.0
+        max_still_oor_run = 0.0
+        max_oor_start_frame: int | None = None
+        max_oor_start_tick: int | None = None
+
+        ep_map = by_slot_ep[slot]
+        for key in sorted(ep_map.keys()):
+            ep_items = ep_map[key]
+            ep_items.sort(key=lambda item: item[1].tick_id)
+            prev_frame: TrajectoryFrame | None = None
+            cur_stuck_run = 0.0
+            cur_still_tgt_run = 0.0
+            cur_still_oor_run = 0.0
+            cur_oor_start_frame: int | None = None
+            cur_oor_start_tick: int | None = None
+
+            for file_idx, frame in ep_items:
+                contiguous = prev_frame is not None and frame.tick_id == prev_frame.tick_id + 1
+                if not contiguous:
+                    cur_stuck_run = 0.0
+                    cur_still_tgt_run = 0.0
+                    cur_still_oor_run = 0.0
+                    cur_oor_start_frame = None
+                    cur_oor_start_tick = None
+
+                dt = _tick_duration_sec(prev_frame, frame)
+                total_ticks += 1
+                total_sec += dt
+
+                obs = frame.obs
+                if obs.self_state.stuck:
+                    stuck_ticks += 1
+                    stuck_sec += dt
+                    cur_stuck_run += dt
+                    if cur_stuck_run > max_stuck_run:
+                        max_stuck_run = cur_stuck_run
+                    if first_stuck_frame is None:
+                        first_stuck_frame = file_idx
+                        first_stuck_tick = frame.tick_id
+                    last_stuck_frame = file_idx
+                    last_stuck_tick = frame.tick_id
+                else:
+                    cur_stuck_run = 0.0
+
+                has_live_target = (
+                    obs.self_state.posture != "Dead"
+                    and obs.target is not None
+                    and obs.target.posture != "Dead"
+                )
+                still = has_live_target and _is_standing_still(prev_frame, frame)
+                if still:
+                    still_tgt_ticks += 1
+                    still_tgt_sec += dt
+                    cur_still_tgt_run += dt
+                    if cur_still_tgt_run > max_still_tgt_run:
+                        max_still_tgt_run = cur_still_tgt_run
+
+                    assert obs.target is not None
+                    if not obs.target.in_melee_range:
+                        if cur_oor_start_frame is None:
+                            cur_oor_start_frame = file_idx
+                            cur_oor_start_tick = frame.tick_id
+                        still_oor_ticks += 1
+                        still_oor_sec += dt
+                        cur_still_oor_run += dt
+                        if cur_still_oor_run > max_still_oor_run:
+                            max_still_oor_run = cur_still_oor_run
+                            max_oor_start_frame = cur_oor_start_frame
+                            max_oor_start_tick = cur_oor_start_tick
+                    else:
+                        cur_still_oor_run = 0.0
+                        cur_oor_start_frame = None
+                        cur_oor_start_tick = None
+                else:
+                    cur_still_tgt_run = 0.0
+                    cur_still_oor_run = 0.0
+                    cur_oor_start_frame = None
+                    cur_oor_start_tick = None
+
+                prev_frame = frame
+
+        stats = SlotStuckStats(
+            slot=slot,
+            total_ticks=total_ticks,
+            total_sec=round(total_sec, 3),
+            stuck_ticks=stuck_ticks,
+            stuck_sec=round(stuck_sec, 3),
+            max_stuck_run_sec=round(max_stuck_run, 3),
+            first_stuck_frame=first_stuck_frame,
+            first_stuck_tick=first_stuck_tick,
+            last_stuck_frame=last_stuck_frame,
+            last_stuck_tick=last_stuck_tick,
+            still_with_target_ticks=still_tgt_ticks,
+            still_with_target_sec=round(still_tgt_sec, 3),
+            max_still_with_target_run_sec=round(max_still_tgt_run, 3),
+            still_with_target_out_of_melee_ticks=still_oor_ticks,
+            still_with_target_out_of_melee_sec=round(still_oor_sec, 3),
+            max_still_out_of_melee_run_sec=round(max_still_oor_run, 3),
+            max_still_out_of_melee_start_frame=max_oor_start_frame,
+            max_still_out_of_melee_start_tick=max_oor_start_tick,
+        )
+        slot_reports.append(stats)
+
+        reasons: list[str] = []
+        if stats.stuck_sec >= stuck_warn_sec:
+            reasons.append(
+                f"stuck={stats.stuck_sec:.1f}s (max_run={stats.max_stuck_run_sec:.1f}s, "
+                f"first_frame={stats.first_stuck_frame}, first_tick={stats.first_stuck_tick})"
+            )
+        if stats.max_still_out_of_melee_run_sec >= still_out_of_melee_warn_sec:
+            reasons.append(
+                f"still_with_target_out_of_melee={stats.still_with_target_out_of_melee_sec:.1f}s "
+                f"(max_run={stats.max_still_out_of_melee_run_sec:.1f}s, "
+                f"start_frame={stats.max_still_out_of_melee_start_frame}, "
+                f"start_tick={stats.max_still_out_of_melee_start_tick})"
+            )
+        if stats.max_still_with_target_run_sec >= still_with_target_warn_sec:
+            reasons.append(
+                f"still_with_target={stats.still_with_target_sec:.1f}s "
+                f"(max_run={stats.max_still_with_target_run_sec:.1f}s)"
+            )
+        if reasons:
+            warnings.append(f"Slot {slot}{label} stalled: " + "; ".join(reasons))
+
+    return RecordingStuckReport(
+        frames_checked=len(frames),
+        slots=tuple(slot_reports),
+        warnings=tuple(warnings),
+    )
+
+
+def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
+    """Run integrity, revision, exclusion, velocity, and per-slot stuck checks on one file."""
+    path = Path(eqtraj_path)
+    res = read_eqtraj_checked(path)
+    integrity = check_recording_integrity(path, res)
+    exclusions = read_recording_exclusions(path)
+    raw_stuck = check_recording_stuck_safety(res.frames, source=path.name)
+
+    applied = apply_recording_exclusions(
+        res.frames, exclusions, source=path.name, require_contiguous_ticks=False
+    )
+    kept_frames = [f for seg in applied.segments for f in seg.frames]
+    kept_indices = [i for seg in applied.segments for i in seg.frame_indices]
+    vel = check_recording_velocity_sanity(kept_frames, source=path.name)
+    kept_stuck = check_recording_stuck_safety(
+        kept_frames, source=path.name, frame_indices=kept_indices
+    )
+    return {
+        "file": path.name,
+        "clean": integrity.clean,
+        "integrity_reason": integrity.reason,
+        "observation_revision": (
+            None if integrity.report is None else integrity.report.observation_revision
+        ),
+        "frames_total": len(res.frames),
+        "frames_excluded": applied.excluded_frame_count,
+        "frames_kept": applied.kept_frame_count,
+        "segments": [
+            {
+                "key": list(seg.key),
+                "segment_index": seg.segment_index,
+                "frames": len(seg.frames),
+                "first_tick": seg.frames[0].tick_id,
+                "last_tick": seg.frames[-1].tick_id,
+                "truncated": seg.truncated,
+                "terminated": seg.terminated,
+                "cut_by_exclusion": seg.cut_by_exclusion,
+            }
+            for seg in applied.segments
+        ],
+        "velocity_warnings": list(vel.warnings),
+        "stuck_before_exclusions": raw_stuck.to_dict(),
+        "stuck_after_exclusions": kept_stuck.to_dict(),
+    }
 
 
 def check_recording_integrity(
@@ -726,3 +1392,24 @@ def split_episodes_by_id(
     val_keys = sorted(shuffled[:n_val])
     train_keys = sorted(shuffled[n_val:])
     return train_keys, val_keys
+
+
+def _build_inspect_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Inspect `.eqtraj` recordings for integrity, exclusions, velocity, and stuck slots."
+        )
+    )
+    parser.add_argument("paths", nargs="+", help="One or more `.eqtraj` files to inspect.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for `python -m eq_agent_trainer.dataset <file.eqtraj> ...`."""
+    args = _build_inspect_parser().parse_args(argv)
+    reports = [inspect_recording(p) for p in args.paths]
+    print(json.dumps(reports[0] if len(reports) == 1 else reports, indent=2))
+
+
+if __name__ == "__main__":
+    main()
