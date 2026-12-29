@@ -1,12 +1,18 @@
 //! What the client adds up for the player: each attribute as it is in force,
 //! which Titanium's `EQType`s 5 to 11 print and its maxima are worked out from,
 //! and what is added straight to the maxima, the armor class and the attack.
-use crate::spellbook::SpellNames;
 use eq_client_core::{
+    resources::{EffectiveAttributes, ManaAttribute, eqemu_titanium_base},
     BaseAttributes, GameDialect, ItemBonuses, PlayerState, buffs::Carried, world::ClientWorld,
 };
 
 mod estimate;
+
+/// Look up the effects of equipped and active spells by server ID.
+pub trait SpellNames {
+    /// Missing data keeps the estimate marked as incomplete.
+    fn mechanics(&self, id: u32) -> Option<&eq_client_assets::spells::Mechanics>;
+}
 
 /// The effect that raises every attribute.
 const ALL_ATTRIBUTES: u32 = 159;
@@ -15,13 +21,20 @@ const ATTRIBUTE_CAP: u32 = 262;
 
 /// One of the sums.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Attribute {
+pub enum Attribute {
+    /// Effective strength.
     Strength,
+    /// Effective stamina.
     Stamina,
+    /// Effective dexterity.
     Dexterity,
+    /// Effective agility.
     Agility,
+    /// Effective wisdom.
     Wisdom,
+    /// Effective intelligence.
     Intelligence,
+    /// Effective charisma.
     Charisma,
     /// What is added to the maximum mana that the attributes give.
     AddedMana,
@@ -39,7 +52,7 @@ pub(crate) enum Attribute {
 
 impl Attribute {
     /// The attribute a label's `EQType` shows.
-    pub(crate) const fn labelled(kind: u32) -> Option<Self> {
+    pub const fn labelled(kind: u32) -> Option<Self> {
         Some(match kind {
             5 => Self::Strength,
             6 => Self::Stamina,
@@ -71,7 +84,8 @@ impl Attribute {
         }
     }
 
-    pub(crate) const fn base(self, base: &BaseAttributes) -> i32 {
+    /// Unmodified profile value.
+    pub const fn base(self, base: &BaseAttributes) -> i32 {
         match self {
             Self::Strength => base.strength,
             Self::Stamina => base.stamina,
@@ -135,7 +149,7 @@ impl Attribute {
 }
 
 /// A sum of a few thousand at most, for the program's floating point steps.
-pub(super) fn real(sum: i64) -> f64 {
+pub fn real(sum: i64) -> f64 {
     f64::from(i32::try_from(sum).unwrap_or(if sum < 0 { i32::MIN } else { i32::MAX }))
 }
 
@@ -144,17 +158,17 @@ pub(super) fn real(sum: i64) -> f64 {
     clippy::cast_possible_truncation,
     reason = "sums of a few thousand, cut as the program does"
 )]
-pub(super) const fn whole(result: f64) -> i64 {
+pub const fn whole(result: f64) -> i64 {
     result as i64
 }
 
 /// A sum times a fraction, cut toward zero.
-pub(super) fn cut(sum: i64, fraction: f64) -> i64 {
+pub fn cut(sum: i64, fraction: f64) -> i64 {
     whole(real(sum) * fraction)
 }
 
 /// The level of a warrior the server says is berserk.
-pub(super) fn berserk(world: &ClientWorld, player: &PlayerState) -> Option<u8> {
+pub fn berserk(world: &ClientWorld, player: &PlayerState) -> Option<u8> {
     world.berserk().then_some(player.level)
 }
 
@@ -162,9 +176,9 @@ pub(super) fn berserk(world: &ClientWorld, player: &PlayerState) -> Option<u8> {
 const LIGHTENED: Attribute = Attribute::Effect(221);
 
 /// The weight the inventory shows, as far as its inputs are known.
-pub(crate) fn weight(
+pub fn weight(
     world: &ClientWorld,
-    names: &SpellNames,
+    names: &dyn SpellNames,
 ) -> Option<eq_client_core::inventory::DisplayWeight> {
     let lightened = world
         .player()
@@ -180,7 +194,7 @@ const MARKETS: [u16; 2] = [151, 346];
 /// `EQType` 8 alone (0x4193c5), cut toward zero. None where an input is
 /// unknown. One state that lowers the health rule to level 1 (0x7864) isn't
 /// decoded.
-fn agility_left(world: &ClientWorld, names: &SpellNames, level: u8, sum: i64) -> Option<i64> {
+fn agility_left(world: &ClientWorld, names: &dyn SpellNames, level: u8, sum: i64) -> Option<i64> {
     let (health, maximum) = world.titanium_hit_points()?;
     let healthy = if level <= 3 {
         1.0
@@ -220,13 +234,15 @@ fn loaded(sum: i64, healthy: f64, (weight, strength): (i64, i64), market: bool) 
 
 /// What a sum is made of, by where it comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Terms {
+pub struct Terms {
     /// The items' own numbers, a meal's among them.
-    pub(crate) items: i64,
+    pub items: i64,
     /// The worn items' passive spells.
-    pub(crate) worn: i64,
-    pub(crate) advancement: i64,
-    pub(crate) buffs: i64,
+    pub worn: i64,
+    /// Alternate advancement bonuses.
+    pub advancement: i64,
+    /// Active spell bonuses.
+    pub buffs: i64,
 }
 
 impl Terms {
@@ -236,7 +252,7 @@ impl Terms {
 
     /// What buffs and worn spells add, which the program can tell from
     /// advancement (0x4106a3's tables).
-    pub(crate) const fn lent(self) -> i64 {
+    pub const fn lent(self) -> i64 {
         self.worn + self.buffs
     }
 }
@@ -312,7 +328,7 @@ impl Bonuses {
     fn spell(
         &mut self,
         source: Source,
-        names: &SpellNames,
+        names: &dyn SpellNames,
         carried: &Carried,
         dialect: GameDialect,
     ) -> Option<()> {
@@ -336,9 +352,9 @@ impl Bonuses {
 }
 
 /// The sum now, and whether every contributing value is known.
-pub(crate) fn value(
+pub fn value(
     world: &ClientWorld,
-    names: &SpellNames,
+    names: &dyn SpellNames,
     player: &PlayerState,
     of: Attribute,
 ) -> (i64, bool) {
@@ -348,9 +364,9 @@ pub(crate) fn value(
 
 /// The sum now, what it is made of and whether every contributing value is
 /// known.
-pub(super) fn parts(
+pub fn parts(
     world: &ClientWorld,
-    names: &SpellNames,
+    names: &dyn SpellNames,
     player: &PlayerState,
     of: Attribute,
 ) -> (i64, Terms, bool) {
@@ -364,7 +380,7 @@ pub(super) fn parts(
 /// Calculates the sum only when all contributing values are known. A move the
 /// server has yet to answer leaves none unknown: the program adds up the items
 /// it holds (0x4212b3).
-fn total(world: &ClientWorld, names: &SpellNames, of: Attribute) -> Option<(i64, Terms)> {
+fn total(world: &ClientWorld, names: &dyn SpellNames, of: Attribute) -> Option<(i64, Terms)> {
     if !world.connected() || world.session_id().is_none() {
         return None;
     }
@@ -420,6 +436,65 @@ fn total(world: &ClientWorld, names: &SpellNames, of: Attribute) -> Option<(i64,
         value = agility_left(world, names, level, value)?;
     }
     Some((bonuses.capped(value, level), bonuses.terms))
+}
+
+/// The maxima, and whether everything they are worked out from is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Maxima {
+    /// Maximum mana.
+    pub mana: u32,
+    /// Maximum endurance.
+    pub endurance: u32,
+    /// All inputs were available.
+    pub known: bool,
+}
+
+/// The maxima, worked out from the attributes in force, those its lines print,
+/// at every draw as Titanium does (0x4bc454, 0x416a40), but by `EQEmu`'s sum:
+/// labelled departure `server-resource-maxima`. The program halves an
+/// attribute's points from 200 and `EQEmu` from 199, and `EQEmu` rounds once
+/// more on the way. The current mana
+/// and endurance have no say, so a maximum that has just fallen stands beside
+/// the server's last current value. None without the class or the base
+/// attributes, and above level 60, where the formula is unread.
+pub fn maxima(world: &ClientWorld, names: &dyn SpellNames) -> Option<Maxima> {
+    let player = world.player()?;
+    player.base_attributes?;
+    let class = player.class?;
+    if player.level > 60 {
+        return None;
+    }
+    let mut known = true;
+    let mut value = |of| {
+        let (value, all) = self::value(world, names, player, of);
+        known &= all;
+        value
+    };
+    let mut stat = |of| u32::try_from(value(of)).unwrap_or_default();
+    let stats = EffectiveAttributes {
+        strength: stat(Attribute::Strength),
+        stamina: stat(Attribute::Stamina),
+        dexterity: stat(Attribute::Dexterity),
+        agility: stat(Attribute::Agility),
+        intelligence: stat(Attribute::Intelligence),
+        wisdom: stat(Attribute::Wisdom),
+    };
+    let base = eqemu_titanium_base(class, u16::from(player.level), stats)?;
+    let mut maximum = |base: u64, added| {
+        let sum = i64::try_from(base).ok()?.checked_add(value(added))?;
+        u32::try_from(sum.max(0)).ok()
+    };
+    let mana = if ManaAttribute::for_class(class)? == ManaAttribute::None {
+        0
+    } else {
+        maximum(base.mana, Attribute::AddedMana)?
+    };
+    let endurance = maximum(base.endurance, Attribute::AddedEndurance)?;
+    Some(Maxima {
+        mana,
+        endurance,
+        known,
+    })
 }
 
 #[cfg(test)]
