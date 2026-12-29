@@ -709,13 +709,18 @@ pub(crate) mod tests {
             spawn.velocity = [0.; 3];
             spawn.forward = 0.5;
             spawn.position.heading = 128.;
-            let at = |ms| entities::carried(dialect, &spawn, Duration::from_millis(ms)).x;
-            let drawn = at(2000) - at(1000);
-            let observed = |report: &SpawnState| {
+            let live = |report: &SpawnState| {
                 let mut world = admitted();
                 game(&mut world, WorldEvent::Spawns(vec![report.clone()]));
-                pace(dialect, world.spawn(report.spawn_id).unwrap())
+                world.spawn(report.spawn_id).unwrap().clone()
             };
+            let observed = |report: &SpawnState| pace(dialect, &live(report));
+            let walker = live(&spawn);
+            let at = |ms| {
+                let carried = walker.carried_since(dialect, Duration::from_millis(ms));
+                carried.position.x
+            };
+            let drawn = at(2000) - at(1000);
             let [x, y, z] = observed(&spawn);
             assert!(
                 (x - drawn).abs() < 0.05,

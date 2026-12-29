@@ -274,7 +274,7 @@ impl Spawn {
 
     /// Where the client generation has the spawn at `now`: carried on from
     /// its latest report as its program carries it
-    /// ([`crate::entities::carried`]), from when that report came, however
+    /// ([`Self::carried_since`]), from when that report came, however
     /// late the spawn is drawn.
     #[must_use]
     pub fn carried(&self, dialect: crate::GameDialect, now: Instant) -> crate::WorldPosition {

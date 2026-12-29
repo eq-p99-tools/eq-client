@@ -290,7 +290,10 @@ mod tests {
             chase(&session.world, Some(8), &mut seen, start, limit),
             Ok(Chase::Aim(actor.position))
         );
-        let moved = eq_client_core::entities::carried(session.world.generation(), &actor, step);
+        let walker = session.world.spawn(8).unwrap();
+        let moved = walker
+            .carried_since(session.world.generation(), step)
+            .position;
         assert_ne!(actor.position, moved);
         assert_eq!(
             chase(&session.world, Some(8), &mut seen, start + step, limit),

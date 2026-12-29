@@ -11,23 +11,12 @@ use std::time::Duration;
 /// rather than drawing it: one 50 ms span, the programs' unit of time.
 const CALL: Duration = Duration::from_millis(50);
 
-/// A spawn carried on `elapsed` from its last report, as the generation's
-/// program carries it ([`crate::movement::carry`]): from its reported
-/// velocity and forward input, one step each 50 ms span, as a client
+/// A spawn carried on `elapsed` from the reported motion, as the
+/// generation's program carries it ([`crate::movement::carry`]): from its
+/// reported velocity and forward input, one step each 50 ms span, as a client
 /// drawing it all along would have. A spawn reported standing, with
-/// neither, stays where it was reported.
-#[must_use]
-pub fn carried_since(dialect: GameDialect, spawn: &SpawnState, elapsed: Duration) -> Carried {
-    carry_from(
-        dialect,
-        spawn,
-        (spawn.position, spawn.velocity, spawn.forward),
-        elapsed,
-    )
-}
-
-/// A live spawn supplies its saved motion independently of its current
-/// appearance and kind. Packet fixtures supply the motion on the packet.
+/// neither, stays where it was reported. Its kind and race are the current
+/// ones, and the motion never comes from its believed place.
 pub(crate) fn carry_from(
     dialect: GameDialect,
     spawn: &SpawnState,
@@ -55,10 +44,16 @@ pub(crate) fn carry_from(
     carried
 }
 
-/// Where a spawn is `elapsed` after its last report ([`carried_since`]).
-#[must_use]
-pub fn carried(dialect: GameDialect, spawn: &SpawnState, elapsed: Duration) -> WorldPosition {
-    carried_since(dialect, spawn, elapsed).position
+/// Where a spawn packet puts its spawn `elapsed` after it arrives. Only for
+/// tests: a live spawn is carried from its report ([`crate::world::Spawn`]).
+#[cfg(test)]
+pub(crate) fn carried(
+    dialect: GameDialect,
+    packet: &SpawnState,
+    elapsed: Duration,
+) -> WorldPosition {
+    let motion = (packet.position, packet.velocity, packet.forward);
+    carry_from(dialect, packet, motion, elapsed).position
 }
 
 /// Selects nearby visible entities, nearest first, with an exit margin and hard cap.

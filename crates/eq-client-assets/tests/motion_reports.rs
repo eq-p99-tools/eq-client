@@ -1,5 +1,5 @@
 //! Keep direct reads of a spawn's last report visible in review.
-//! Gameplay normally wants state.position or Spawn::carried.
+//! Gameplay normally wants `state.position` or `Spawn::carried`.
 
 #[path = "../test_support/sources.rs"]
 mod sources;
