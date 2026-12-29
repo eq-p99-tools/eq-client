@@ -632,6 +632,7 @@ impl Host {
         if self.done() {
             return;
         }
+        self.world.tick_spawns(now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
             return self.fail(reason);

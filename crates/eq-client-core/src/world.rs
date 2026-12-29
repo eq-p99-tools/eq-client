@@ -213,7 +213,7 @@ impl MotionReport {
 #[derive(Clone, Debug)]
 pub struct Spawn {
     /// The client's view of the spawn. Its position is the believed place
-    /// (currently set only on updates). Never use it as a carry origin.
+    /// at the latest report or simulation tick. Never use it as a carry origin.
     pub state: SpawnState,
     /// Its health in percent, once reported.
     pub health: Option<u8>,
@@ -226,6 +226,7 @@ pub struct Spawn {
     /// becomes a corpse. A replacement using its ID gets a new identity.
     pub incarnation: u64,
     motion_report: MotionReport,
+    carry_cache: Option<crate::entities::CarryCache>,
     /// Whether its head was last built with its helm shown. A flag that
     /// changes on its own (appearance kind 43) doesn't rebuild the head in
     /// the Titanium program (read R49-13 a); the next head wear change does
@@ -278,11 +279,15 @@ impl Spawn {
     /// late the spawn is drawn.
     #[must_use]
     pub fn carried(&self, dialect: crate::GameDialect, now: Instant) -> crate::WorldPosition {
-        self.carried_since(
-            dialect,
-            now.saturating_duration_since(self.motion_report.at),
-        )
-        .position
+        let report = self.motion_report;
+        let elapsed = now.saturating_duration_since(report.at);
+        if let Some(cache) = self
+            .carry_cache
+            .filter(|c| c.usable(dialect, &self.state, elapsed))
+        {
+            return cache.at(&self.state, report.position, elapsed);
+        }
+        self.carried_since(dialect, elapsed).position
     }
 }
 
@@ -590,6 +595,7 @@ impl ClientWorld {
     /// refreshed gems start their timers once the spells' timing is known,
     /// and casts that nothing ended run out.
     pub fn tick(&mut self, now: Instant, spells: &dyn SpellCatalog) {
+        self.tick_spawns(now);
         self.buffs.end_receive_frame();
         self.zone.doors.close_due(now);
         self.zone.pet_buffs.expire_early(now);
@@ -597,6 +603,30 @@ impl ClientWorld {
         self.casting.gems.resolve(spells);
         self.expire_casts(now);
         self.settle_looted_item(now);
+    }
+
+    /// Publish remote places using the simulation clock. Hosts that run
+    /// movement without the other world clocks can call this on its own.
+    pub fn tick_spawns(&mut self, now: Instant) {
+        let own = self.player.as_ref().map(|player| player.spawn_id);
+        for (&id, spawn) in &mut self.zone.spawns {
+            if Some(id) == own {
+                continue;
+            }
+            if let Some(carrier) = self.zone.carriers.latest(id) {
+                spawn.state.position = carrier.pose(now);
+                spawn.carry_cache = None;
+                continue;
+            }
+            let report = spawn.motion_report();
+            crate::entities::publish(
+                &mut spawn.carry_cache,
+                self.generation,
+                &mut spawn.state,
+                report,
+                now.saturating_duration_since(report.at),
+            );
+        }
     }
 
     /// The player's choice, from their options, of what a session may leave

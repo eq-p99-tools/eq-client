@@ -101,18 +101,36 @@ entering. Creation claims `keys::Typing` before chat, Escape and gameplay input.
 ## Spawn positions
 
 A network `SpawnState` describes a report. Inside the world,
-`Spawn.state.position` is the client's believed place. It is currently
-set on updates only. Use `Spawn::carried` for the place at a particular
-tick. The carry always starts from the private motion report, including
-its time, velocity and forward input. A first death freezes the carried
-place. A server placement replaces it.
+`Spawn.state.position` is the client's believed place at the latest
+update or simulation tick. Targeting, Tracking, interaction ranges and
+scripts read it directly. Both front ends call `ClientWorld::tick_spawns`,
+the graphical one through `ClientWorld::tick`. The player owns its own
+position even when it also appears in the spawn list.
 
-Use `reported_position()` only for a comparison or diagnostic that needs
-the report itself. The renderer also needs `motion_report()` for late
-catch-up and for converting a rider into the boat's frame. The
-[reader list](crates/eq-client-assets/tests/motion_reports.rs) records the
-other exceptions. Carrying from the current place would count the same
-movement twice.
+From the last report, cache only complete 50 ms steps. Apply the remaining
+time once to a copy. Each step changes speed, so continuing from a partial
+step would make the result depend on frame timing. `Spawn::carried` can
+also sample an ordinary spawn between ticks without advancing the cache.
+Earlier samples and changes of generation, kind or race can start again
+from the report. A death freezes the carried place until a new placement.
+
+A boat uses the session's carrier pose. Only the renderer can identify a
+rider by testing the floor under its feet. Outside drawing, a stationary
+rider stays at its report and a moving rider advances by its own motion
+without the deck's displacement. Floor height, falling and visual smoothing
+also remain drawing concerns.
+
+| Reader of a report | Why it keeps the report |
+| --- | --- |
+| Arrival, movement, corrections and corpse placement | Establish a new origin and discard previous progress. |
+| Carry and late drawing, including boat-local rider conversion | Integrate each interval once from its own clock and motion. |
+| Packet clips and replay inputs | Preserve the original network updates. Replay samples use the simulation clock. |
+| Server comparisons, event logs, movement traces and model diagnostics | Compare the estimate or drawn model with the actual report. |
+| Agent pace, animation and map direction | Derive speed or direction from the reported input. |
+| Script chase timing, local sight diagnostics and `target.moving` | Detect a new report, check its origin or describe reported motion. Scripts read the predicted distance through `target.distance`. |
+
+The [reader list](crates/eq-client-assets/tests/motion_reports.rs) checks
+direct uses of `reported_position()` and `motion_report()`.
 
 ## Ordered work and asynchronous outcomes
 

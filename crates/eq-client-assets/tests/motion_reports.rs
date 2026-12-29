@@ -10,9 +10,11 @@ use std::{collections::BTreeMap, path::Path};
 const READS: &[(&str, usize)] = &[
     ("agent/src/actors.rs", 1),    // pace from the reported inputs
     ("agent/src/commands.rs", 1),  // test clock
-    ("core/src/world.rs", 4),      // accessors and carry origin
+    ("core/src/world.rs", 5),      // accessors, tick and carry origin
     ("core/src/world/zone.rs", 7), // reports and corpse placement
-    ("core/src/world/tests.rs", 6),
+    ("core/src/world/tests.rs", 7),
+    ("core/src/world/tests/banker.rs", 1),    // test clock
+    ("core/src/world/tests/targeting.rs", 1), // test clock
     ("core/src/world/tests/target_end.rs", 2),
     ("movement/src/driver.rs", 1),  // test clock
     ("movement/src/pursuit.rs", 1), // script chase changes its clock on a new place

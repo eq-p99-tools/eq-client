@@ -8,6 +8,10 @@ fn carrier_receipt_clock_survives_frontend_delay_and_replacement_clears_before_t
     let mut boat = spawn(8);
     boat.race = 72;
     boat.velocity = [10.0, 0.0, 0.0];
+    let mut rider = spawn(10);
+    rider.kind = SpawnKind::Player;
+    rider.position.z = 5.;
+    game(&mut world, WorldEvent::Spawns(vec![rider.clone()]));
     let spawned = WorldEvent::Spawns(vec![boat]);
     let mut session = Carriers::default();
     let updates = session.observe(&spawned, crate::GameDialect::Titanium, now);
@@ -26,6 +30,12 @@ fn carrier_receipt_clock_survives_frontend_delay_and_replacement_clears_before_t
             .unwrap()
             .pose(now + std::time::Duration::from_secs(1))
     );
+    let later = now + std::time::Duration::from_secs(2);
+    let pose = received.pose(later);
+    world.tick(later, &NoSpells);
+    assert_eq!(world.spawn(8).unwrap().state.position, pose);
+    // Only drawing knows that these stationary feet are on this deck.
+    assert_eq!(world.spawn(10).unwrap().state.position, rider.position);
     // The ordered pair may straddle frontend frame batches. Replacement
     // alone must already retire the old actor's collision/carry identity.
     game(&mut world, WorldEvent::Spawns(vec![spawn(8)]));
