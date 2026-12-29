@@ -137,6 +137,10 @@ impl Plan {
     }
 
     fn phase(&self, member: &Member<'_>, now: Instant) -> (Phase, Option<Progress>) {
+        // Hold can pursue a fleeing attacker after its last swing expires.
+        if member.fighting {
+            return (Phase::Hold, None);
+        }
         let [x, y, z] = self.anchor;
         let at = member.position;
         // Use the same arrival test as the policy. An anchor can name
@@ -153,9 +157,8 @@ impl Plan {
         let height = at.z - z;
         let inside = |radius| point_arrived(distance, height, radius, point_height_allowance());
         if member.phase != Some(Phase::Return) {
-            // Preserve pursuit and leave a resting member alone until
-            // displaced beyond the full circle.
-            return if member.fighting || inside(self.radius) {
+            // Leave a resting member alone until displaced beyond the full circle.
+            return if inside(self.radius) {
                 (Phase::Hold, None)
             } else {
                 (Phase::Return, None)
@@ -164,9 +167,8 @@ impl Plan {
         if inside(arrival_radius(self.radius)) {
             return (Phase::Hold, None);
         }
-        // MoveTo permits defense. Never charge a fight or time outside
-        // camp against the last few steps through a crowded anchor.
-        if member.fighting || !inside(self.radius) {
+        // Only count quiet time inside the full circle.
+        if !inside(self.radius) {
             return (Phase::Return, None);
         }
         // Track the distance still limiting arrival. A change of floor
@@ -271,7 +273,7 @@ mod tests {
         assert_eq!(phase(&member), Phase::Return);
         member.phase = Some(Phase::Return);
         member.fighting = true;
-        assert_eq!(phase(&member), Phase::Return);
+        assert_eq!(phase(&member), Phase::Hold);
         member.fighting = false;
         member.position.y = 32.;
         assert_eq!(phase(&member), Phase::Return);

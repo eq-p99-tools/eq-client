@@ -503,12 +503,14 @@ impl Host {
             }
         };
         if self.goal_bound {
-            // A late reply from the previous phase must not revive its
-            // steering. Keep the input owner and pending command receipts.
+            if phase.is_some() {
+                output.record(agent.change_camp_phase(goals));
+                return;
+            }
             output.record(agent.gap());
         }
         agent.admission_goal(goals);
-        if self.options.policy.is_some() && (!self.goal_bound || phase.is_none()) {
+        if self.options.policy.is_some() {
             agent.arm(u64::try_from(elapsed).unwrap_or(u64::MAX));
         }
         self.goal_bound = true;
@@ -656,7 +658,7 @@ impl Host {
                 eq_client_agent::GoalDirective::MoveTo { .. } => Phase::Return,
                 _ => Phase::Hold,
             }),
-            fighting: agent.under_attack(&self.world, elapsed)
+            fighting: agent.group_attacked(&self.world, elapsed)
                 || agent.finishing_fight(&self.world, elapsed),
         })
     }

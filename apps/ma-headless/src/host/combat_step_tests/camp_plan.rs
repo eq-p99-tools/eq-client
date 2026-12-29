@@ -225,8 +225,177 @@ fn camp_plan_preserves_pursuit_beyond_the_first_contact_window() {
 
 fn camp_floor() -> ZoneCache {
     let floor =
-        eq_client_movement::fixtures::solid_box([-60., -3., -110.].into(), [60., 0., 60.].into());
+        eq_client_movement::fixtures::solid_box([-110., -3., -60.].into(), [60., 0., 60.].into());
     zone::cache::tests::meshed_zone(floor)
+}
+
+fn quiet_member(y: f32, enemy_y: f32) -> (Plan, Rig) {
+    let args = planned();
+    let launch = args
+        .clients(group::roster_field)
+        .unwrap()
+        .into_iter()
+        .nth(2)
+        .unwrap();
+    let mut rig = Rig::for_slot(launch.slot, launch.options, 64);
+    rig.host.group = launch.group;
+    rig.host.duration = Duration::from_secs(100);
+    admit_beside(&mut rig, |me, enemy| {
+        me.position.x = 1.;
+        me.position.y = y;
+        enemy.position.x = 1.;
+        enemy.position.y = enemy_y;
+    });
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    (args.camp_plan.unwrap(), rig)
+}
+
+fn swing(rig: &mut Rig, source_id: u16, target_id: u16) {
+    rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+        source_id,
+        target_id,
+        kind: 4,
+        spell_id: None,
+        outcome: DamageOutcome::Hit(1),
+        push: None,
+    })));
+}
+
+#[test]
+fn returning_member_finishes_a_fleeing_attacker_before_walking_home() {
+    for victim in [9, 43] {
+        let (plan, mut rig) = quiet_member(-78., -72.);
+        let mut cache = camp_floor();
+        let mut member = attacker();
+        member.spawn_id = 43;
+        member.name = "Rin".into();
+        member.kind = SpawnKind::Player;
+        member.position.y = -76.;
+        rig.receive(ClientEvent::World(WorldEvent::Group(
+            eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: vec!["Rin".into()],
+            },
+        )));
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![member])));
+        let returning = |step: &AgentStepInput| {
+            assert!(matches!(step.obs.goal, GoalDirective::MoveTo { .. }));
+        };
+        returning(&sample(&plan, &mut rig, &mut cache, 0));
+        rig.now += Duration::from_secs(1);
+        swing(&mut rig, 999, 9); // Unknown damage alone must not turn us around.
+        returning(&sample(&plan, &mut rig, &mut cache, 1));
+
+        rig.now += Duration::from_secs(2);
+        swing(&mut rig, 42, victim);
+        let fight = sample(&plan, &mut rig, &mut cache, 1);
+        assert!(matches!(fight.obs.goal, GoalDirective::HoldCamp { .. }));
+        assert!(fight.obs.target.unwrap().combat.goal_authorized);
+        rig.now += Duration::from_secs(1);
+        rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+            spawn_id: 42,
+            percent: 10,
+        }));
+        rig.receive(ClientEvent::World(WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                x: 1.,
+                y: -50.,
+                z: 3.75,
+                heading: 0.,
+            },
+            velocity: [0., 1., 0.],
+            forward: 0.,
+            turn: 0.,
+        }));
+        // Six seconds since the last swing. Only pursuit can authorize this target.
+        let chase = sample(&plan, &mut rig, &mut cache, 5);
+        let combat = &chase.obs.target.as_ref().unwrap().combat;
+        assert!(!combat.is_hitting_me && combat.hitting_group_member.is_none());
+        assert!(combat.goal_authorized);
+        assert!(matches!(
+            HeuristicMeleePolicy::default().decide(&chase).locomotion,
+            LocomotionIntent::StickTarget { spawn_id: 42, .. }
+        ));
+        rig.now += Duration::from_secs(5);
+        rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+        returning(&sample(&plan, &mut rig, &mut cache, 1));
+    }
+}
+
+#[test]
+fn walking_home_preserves_the_retry_deadline_for_an_unreachable_opponent() {
+    let (plan, mut rig) = quiet_member(2., 30.);
+    // Put a closed pen around the opponent, entirely on the camp floor.
+    let faces = [
+        ([-60., -3., -40.], [80., 0., 40.]),
+        ([14., 0., -17.], [16., 20., 15.]),
+        ([44., 0., -17.], [46., 20., 15.]),
+        ([14., 0., -17.], [46., 20., -15.]),
+        ([14., 0., 13.], [46., 20., 15.]),
+    ]
+    .into_iter()
+    .flat_map(|(from, to)| eq_client_movement::fixtures::solid_box(from.into(), to.into()))
+    .collect();
+    let mut cache = zone::cache::tests::meshed_zone(faces);
+    let start = rig.now;
+    let orders = plan.coordinate(std::iter::once(&rig.host), start).unwrap();
+    rig.host.prepare_ordered(
+        Some(&mut cache),
+        start,
+        &mut rig.output,
+        false,
+        Some(&orders),
+    );
+    acknowledge_speed_at(&mut rig, true, 44.);
+    let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
+    *rig.host.motion.test_driver() = eq_client_agent::AgentMovement::with_background(jobs.clone());
+    let mut policy = HeuristicMeleePolicy::default();
+    let mut authorized = false;
+    loop {
+        rig.now += Duration::from_millis(50);
+        let now = rig.now;
+        assert!(
+            now - start < Duration::from_secs(20),
+            "never gave up the target"
+        );
+        rig.host.motion.test_clock(now);
+        let orders = plan.coordinate(std::iter::once(&rig.host), now).unwrap();
+        rig.host
+            .prepare_ordered(Some(&mut cache), now, &mut rig.output, false, Some(&orders));
+        if let Some(step) = rig.host.decide(now, None, &mut rig.output) {
+            let combat = &step.obs.target.as_ref().unwrap().combat;
+            if authorized && !combat.goal_authorized {
+                break;
+            }
+            authorized |= combat.goal_authorized;
+            let reply = AgentActionReply {
+                agent_id: step.agent_id,
+                session_id: step.session_id,
+                control_epoch: step.control_epoch,
+                tick_id: step.tick_id,
+                policy_version: 1,
+                intent: policy.decide(&step),
+            };
+            assert!(rig.host.apply_reply(now, reply, &mut rig.output));
+        }
+        rig.host.advance(now);
+        super::routes::answer(&mut rig);
+        jobs.run();
+    }
+    assert!(rig.now - start >= Duration::from_secs(10));
+    push(&mut rig, -36.);
+    let outside = sample(&plan, &mut rig, &mut cache, 1);
+    assert!(matches!(outside.obs.goal, GoalDirective::MoveTo { .. }));
+    push(&mut rig, 0.);
+    for second in [2, 59, 60] {
+        let home = sample(&plan, &mut rig, &mut cache, second);
+        assert!(matches!(home.obs.goal, GoalDirective::HoldCamp { .. }));
+        let target = home.obs.target.unwrap();
+        assert_eq!(target.spawn_id, 42);
+        assert!(target.attackable);
+        assert_eq!(target.combat.goal_authorized, second == 60, "at +{second}s");
+    }
 }
 
 #[test]

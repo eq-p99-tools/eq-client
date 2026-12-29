@@ -124,7 +124,11 @@ member enters a different zone, and the run reports an error. Pick a
 clear staging spot. Members can still pursue attackers outside the circle.
 
 Once a fight ends, each member outside the circle walks back to the anchor
-before resting. Members can defend themselves and the group on the way.
+before resting. If an identified NPC attacks a member on the way, the
+group resumes its combat roles and can pursue the attacker if it flees.
+Members still outside the circle return once the fight ends. Damage
+from an unknown source alone cannot trigger this switch. Phase changes
+preserve the 60-second exclusion of unreachable targets.
 The return ends within one third of the camp radius (at least 3 units)
 of the anchor. If a member is already inside the full circle and cannot
 gain half a unit toward the anchor in five quiet seconds, it can stop
