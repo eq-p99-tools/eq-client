@@ -67,10 +67,11 @@ pub struct AgentOptions {
     /// Exclude a camp opponent by name, even if included above. Repeatable.
     #[arg(long, value_parser = name)]
     camp_exclude_name: Vec<String>,
-    /// Rest below this health percentage when safe. Defaults to 50.
+    /// Rest below this percentage of health when safe, in ma-headless also
+    /// of mana. Defaults to 50.
     #[arg(long)]
     rest_below: Option<u8>,
-    /// Resume at this health percentage. Defaults to 90.
+    /// Resume at this percentage of both. Defaults to 90.
     #[arg(long)]
     rest_until: Option<u8>,
 }
