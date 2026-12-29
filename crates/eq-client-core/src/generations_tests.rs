@@ -311,6 +311,57 @@ fn the_scanner_counts_generation_names_outside_test_only_items() {
 }
 
 #[test]
+fn every_generation_table_has_the_same_dialect_and_installed_columns() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tables = [
+        ("crates/eq-client-core/src/generations.rs", false),
+        ("crates/eq-client-movement/src/generations.rs", true),
+        ("crates/eq-client-state/src/generations.rs", true),
+        ("apps/eq-client/src/generations.rs", true),
+    ];
+    for (path, has_installed) in tables {
+        let source = fs::read_to_string(root.join(path))
+            .unwrap()
+            .replace("\r\n", "\n");
+        for variant in ["Titanium", "EqMac", "Rof2"] {
+            let dialect = format!(
+                "GameDialect::{variant} => &DIALECT_{},",
+                variant.to_uppercase()
+            );
+            assert!(source.contains(&dialect), "{path}: missing {dialect}");
+            let constant = format!(
+                "const DIALECT_{}: Dialect = Dialect {{",
+                variant.to_uppercase()
+            );
+            assert!(source.contains(&constant), "{path}: missing {constant}");
+            if has_installed {
+                let arm = format!(
+                    "InstalledClient::{variant} => &INSTALLED_{},",
+                    variant.to_uppercase()
+                );
+                assert!(source.contains(&arm), "{path}: missing {arm}");
+                let constant = format!(
+                    "const INSTALLED_{}: Installed = Installed {{",
+                    variant.to_uppercase()
+                );
+                assert!(source.contains(&constant), "{path}: missing {constant}");
+            }
+        }
+        assert!(
+            source.contains("const fn dialect(dialect: GameDialect) -> &'static Dialect"),
+            "{path}: dialect() signature changed"
+        );
+        if has_installed {
+            assert!(
+                source
+                    .contains("const fn installed(client: InstalledClient) -> &'static Installed"),
+                "{path}: installed() signature changed"
+            );
+        }
+    }
+}
+
+#[test]
 fn feature_code_names_no_generation_outside_the_rules_tables() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
