@@ -12,6 +12,7 @@ use eq_client_core::{
     entities::nearby_with_invisible,
     player_models::{self, Generation, LuclinModels},
     races, render_position,
+    world::MotionReport,
 };
 use std::collections::BTreeSet;
 
@@ -621,12 +622,13 @@ pub(super) fn interpolate(
         let Some(spawn) = state.world().spawn(entity.id) else {
             continue;
         };
+        let motion = spawn.motion_report();
         if let Some(report) = state.world().carriers().latest(entity.id) {
             let pose = report.pose(now);
             transform.translation = Vec3::from_array(render_position(pose));
             transform.rotation =
                 Quat::from_rotation_y(eq_client_core::render_heading(pose.heading));
-            entity.seen = Some(spawn.reported);
+            entity.seen = Some(motion.at);
             entity.soles = None;
             entity.rest_report = false;
             entity.carried = None;
@@ -635,22 +637,15 @@ pub(super) fn interpolate(
         // A spawn moves on from its latest report, from when the report
         // came, however late it is drawn.
         let first = entity.seen.is_none();
-        let fresh = entity.seen != Some(spawn.reported);
+        let fresh = entity.seen != Some(motion.at);
         if fresh {
-            entity.seen = Some(spawn.reported);
+            entity.seen = Some(motion.at);
             entity.soles = None;
             entity.rest_report = false;
             entity.carried = None;
             let current = entity.ride.map(|(sample, ..)| sample.spawn_id);
             let linked = world.zip(entity.feet).and_then(|(world, feet)| {
-                ride(
-                    world,
-                    state.world().carriers(),
-                    &spawn.state,
-                    feet,
-                    current,
-                    spawn.reported,
-                )
+                ride(world, state.world().carriers(), motion, feet, current)
             });
             entity.ride = linked.map(|(sample, pose)| (sample, pose, pose));
         }
@@ -679,14 +674,11 @@ pub(super) fn interpolate(
         // One drawn late is caught up as if it had been drawn all along.
         let ride = entity.ride;
         let carried = entity.carried.get_or_insert_with(|| {
-            let reported = ride.map_or_else(
-                || spawn.state.clone(),
-                |(_, pose, _)| aboard(pose, &spawn.state),
-            );
-            eq_client_core::entities::carried_since(
+            let reported = ride.map_or(motion, |(_, pose, _)| aboard(pose, motion));
+            reported.carried_since(
                 dialect,
-                &reported,
-                now.saturating_duration_since(spawn.reported),
+                &spawn.state,
+                now.saturating_duration_since(motion.at),
             )
         });
         if !fresh {
@@ -697,7 +689,6 @@ pub(super) fn interpolate(
         });
         let mut target = Vec3::from_array(render_position(at));
         let spawn = &spawn.state;
-        let forward = spawn.forward;
         // A drawn model on the ground stands on the floor under it, whichever
         // rule put its z, and keeps to the floor as it is carried on, as
         // the generation's client does between reports; one whose client
@@ -755,9 +746,9 @@ pub(super) fn interpolate(
             }
         }
         if first {
-            report_drawn(entity.id, (spawn, forward));
+            report_drawn(entity.id, spawn, motion);
         } else if fresh {
-            report_snap(entity.id, (spawn, forward), transform.translation, target);
+            report_snap(entity.id, motion, transform.translation, target);
         }
         if first || transform.translation.distance_squared(target) > 100.0 * 100.0 {
             entity.correction = eq_client_core::Correction::NONE;
@@ -795,10 +786,9 @@ pub(super) fn interpolate(
 fn ride(
     world: &eq_client_core::movement::CollisionWorld,
     carriers: &eq_client_core::movement::Carriers,
-    spawn: &eq_client_core::SpawnState,
+    spawn: MotionReport,
     feet: f32,
     current: Option<u16>,
-    reported: std::time::Instant,
 ) -> Option<(
     eq_client_core::movement::CarrierSample,
     eq_client_core::WorldPosition,
@@ -808,16 +798,13 @@ fn ride(
     let (id, _) =
         world.spawn_floor_keeping(soles, 0.01, crate::motion::sweep_depth(soles), current)?;
     let report = carriers.latest(id)?;
-    Some((report.sample(), report.pose(reported)))
+    Some((report.sample(), report.pose(spawn.at)))
 }
 
 /// `spawn`'s report in the frame of the boat at `pose`: its place, and its
 /// velocity turned with the boat, which a rider's own velocity is (it
 /// leaves out the boat's motion, 0x4bf9b2 / 0x4bfc71, read R49-27 (a), (e)).
-fn aboard(
-    pose: eq_client_core::WorldPosition,
-    spawn: &eq_client_core::SpawnState,
-) -> eq_client_core::SpawnState {
+fn aboard(pose: eq_client_core::WorldPosition, spawn: MotionReport) -> MotionReport {
     use eq_client_core::{WorldPosition, movement::carrier_local};
     let [x, y, z] = spawn.velocity;
     let turned = carrier_local(
@@ -832,10 +819,10 @@ fn aboard(
             heading: 0.0,
         },
     );
-    eq_client_core::SpawnState {
+    MotionReport {
         position: carrier_local(pose, spawn.position),
         velocity: [turned.x, turned.y, turned.z],
-        ..spawn.clone()
+        ..spawn
     }
 }
 
@@ -870,14 +857,10 @@ fn in_world(
 /// carries it by), and how far it was drawn from where the report puts it
 /// (the snap) as the report came. Off unless the log filter asks for this
 /// module at debug level; it changes nothing drawn.
-fn report_snap(
-    id: u16,
-    (spawn, forward): (&eq_client_core::SpawnState, f32),
-    drawn: Vec3,
-    target: Vec3,
-) {
-    let p = spawn.position;
-    let [vx, vy, vz] = spawn.velocity;
+fn report_snap(id: u16, report: MotionReport, drawn: Vec3, target: Vec3) {
+    let p = report.position;
+    let forward = report.forward;
+    let [vx, vy, vz] = report.velocity;
     debug!(
         "spawn {id} report ({:.1}, {:.1}, {:.1}) heading {:.1} velocity ({vx:.1}, {vy:.1}, {vz:.1}) \
          forward {forward:.2} snap {:.2} (horizontal {:.2}, vertical {:+.2})",
@@ -896,9 +879,10 @@ fn report_snap(
 /// and the race, gender and size the server sent (0 for none), which set
 /// how large it is drawn. Off unless the log filter asks for this module at
 /// debug level.
-fn report_drawn(id: u16, (spawn, forward): (&eq_client_core::SpawnState, f32)) {
-    let p = spawn.position;
-    let [vx, vy, vz] = spawn.velocity;
+fn report_drawn(id: u16, spawn: &eq_client_core::SpawnState, report: MotionReport) {
+    let p = report.position;
+    let forward = report.forward;
+    let [vx, vy, vz] = report.velocity;
     debug!(
         "spawn {id} drawn as {:?} at report ({:.1}, {:.1}, {:.1}) velocity ({vx:.1}, {vy:.1}, {vz:.1}) \
          forward {forward:.2} race {} gender {} size sent {:.2}",

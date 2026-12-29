@@ -35,7 +35,10 @@ impl SpawnFields {
 
     fn current(world: &ClientWorld, id: u32) -> Option<Self> {
         if let Some(spawn) = u16::try_from(id).ok().and_then(|id| world.spawn(id)) {
-            return Some(Self::of(&spawn.state));
+            return Some(Self {
+                position: spawn.reported_position(),
+                ..Self::of(&spawn.state)
+            });
         }
         world
             .player()

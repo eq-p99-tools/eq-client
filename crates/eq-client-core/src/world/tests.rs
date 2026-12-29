@@ -808,7 +808,7 @@ fn corpse_placement_stops_the_actor_before_or_after_the_death() {
         let corpse = world.spawn(id).unwrap();
         assert_eq!(corpse.state.kind, SpawnKind::PlayerCorpse);
         assert_eq!(corpse.state.position, placed);
-        assert_eq!(corpse.reported, end);
+        assert_eq!(corpse.motion_report().at, end);
         assert_eq!(
             corpse.carried(world.generation(), end + Duration::from_secs(1)),
             placed
@@ -7071,6 +7071,7 @@ fn the_zone_keeps_how_spawns_show_their_names_and_where_corpses_lie() {
     assert_eq!(state.name, "Renamed");
     let position = state.position;
     assert_eq!([position.x, position.y, position.z], [1.0, 2.0, 3.0]);
+    assert_eq!(world.spawn(5).unwrap().reported_position(), position);
     assert!(world.player().unwrap().appearance.pvp);
 }
 
@@ -7750,6 +7751,52 @@ fn marquees_only_project_from_the_admitted_stream() {
 }
 
 #[test]
+fn carry_always_starts_with_the_motion_report() {
+    use std::time::Duration;
+
+    let mut world = admitted();
+    let dialect = world.generation();
+    let mut actor = spawn(5);
+    actor.position.heading = 128.0;
+    actor.forward = 0.5;
+    let start = Instant::now();
+    world.apply(
+        &WorldUpdate::Game(WorldEvent::Spawns(vec![actor.clone()])),
+        start,
+        &NoSpells,
+    );
+    let first = world.spawn(5).unwrap();
+    assert_eq!(first.motion_report().at, start);
+    let ahead = Duration::from_secs(3);
+    let expected = crate::entities::carried(dialect, &actor, ahead);
+    assert_ne!(expected, actor.position);
+    // Model a reader seeing an already advanced position between reports.
+    let walker = world.zone.spawns.get_mut(&5).unwrap();
+    walker.state.position = walker.carried(dialect, start + Duration::from_secs(1));
+    assert_ne!(walker.state.position, actor.position);
+    assert_eq!(walker.reported_position(), actor.position);
+    assert_eq!(walker.carried(dialect, start + ahead), expected);
+    assert_eq!(walker.carried(dialect, start), actor.position);
+
+    let stop = start + ahead;
+    world.apply(
+        &WorldUpdate::Game(WorldEvent::Position {
+            spawn_id: 5,
+            position: expected,
+            velocity: [0.0; 3],
+            forward: 0.0,
+            turn: 0.0,
+        }),
+        stop,
+        &NoSpells,
+    );
+    let stopped = world.spawn(5).unwrap();
+    assert_eq!(stopped.motion_report().at, stop);
+    assert_eq!(stopped.reported_position(), expected);
+    assert_eq!(stopped.carried(dialect, stop + ahead), expected);
+}
+
+#[test]
 fn a_spawn_that_dies_moving_lies_where_it_was_carried_and_moves_no_more() {
     let mut world = admitted();
     let reported = Instant::now();
@@ -7785,6 +7832,7 @@ fn a_spawn_that_dies_moving_lies_where_it_was_carried_and_moves_no_more() {
     };
     assert!(carried.x > 5.0 && (carried.x - expected(1)).abs() < 0.001);
     let at_death = expected(2);
+    world.zone.spawns.get_mut(&5).unwrap().state.position = carried;
     let died = reported + std::time::Duration::from_secs(2);
     at(
         &mut world,

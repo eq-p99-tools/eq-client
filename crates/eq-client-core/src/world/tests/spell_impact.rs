@@ -54,6 +54,12 @@ fn position(x: f32, y: f32, z: f32) -> WorldPosition {
     }
 }
 
+fn place(world: &mut ClientWorld, id: u16, position: WorldPosition) {
+    world
+        .zone
+        .moved(id, (position, [0.0; 3], 0.0), Instant::now());
+}
+
 fn fixture() -> ClientWorld {
     let mut world = admitted();
     world.carry_as(GameDialect::Titanium);
@@ -112,7 +118,7 @@ fn impact(changes: &Changes) -> (&SpellImpactLine, SpellImpactFilter, Option<u32
 #[test]
 fn caster_gets_one_other_description_without_amount_and_server_numeric_text_stays_independent() {
     let mut world = fixture();
-    world.zone.spawns.get_mut(&5).unwrap().state.position = position(1000.0, 0.0, 0.0);
+    place(&mut world, 5, position(1000.0, 0.0, 0.0));
     let changes = receive(&mut world, damage(9, 5, 33), &Catalog::default());
     assert_eq!(
         impact(&changes),
@@ -147,7 +153,7 @@ fn caster_gets_one_other_description_without_amount_and_server_numeric_text_stay
 #[test]
 fn target_gets_one_own_description_with_each_positive_amount_and_plain_text_at_zero() {
     let mut world = fixture();
-    world.zone.spawns.get_mut(&6).unwrap().state.position = position(1000.0, 0.0, 0.0);
+    place(&mut world, 6, position(1000.0, 0.0, 0.0));
     for amount in [1, 2, 33] {
         let changes = receive(&mut world, damage(6, 9, amount), &Catalog::default());
         assert_eq!(
@@ -186,8 +192,8 @@ fn bystander_range_uses_target_taxicab_distance_with_inclusive_75_and_role_bypas
         (position(0.0, 0.0, 0.0), position(0.0, 0.0, 75.0), true),
         (position(0.0, 0.0, 0.0), position(0.0, 0.0, 75.001), false),
     ] {
-        world.zone.spawns.get_mut(&6).unwrap().state.position = source;
-        world.zone.spawns.get_mut(&5).unwrap().state.position = target;
+        place(&mut world, 6, source);
+        place(&mut world, 5, target);
         let changes = receive(&mut world, damage(6, 5, 2), &Catalog::default());
         assert_eq!(
             !changes.notices.is_empty(),
@@ -397,7 +403,7 @@ fn bystander_melee_uses_the_received_target_range_and_own_pet_filters() {
         (position(50.0, 0.0, 25.0), 1),
         (position(50.0, 0.0, 26.0), 0),
     ] {
-        world.zone.spawns.get_mut(&5).unwrap().state.position = xyz;
+        place(&mut world, 5, xyz);
         assert_eq!(
             receive(&mut world, record, &Catalog::default())
                 .notices
@@ -406,7 +412,7 @@ fn bystander_melee_uses_the_received_target_range_and_own_pet_filters() {
         );
     }
     world.carry_as(GameDialect::EqMac);
-    world.zone.spawns.get_mut(&5).unwrap().state.position = WorldPosition::default();
+    place(&mut world, 5, WorldPosition::default());
     assert_eq!(
         receive(&mut world, record, &Catalog::default()).notices,
         [] as [Notice; 0]
@@ -526,7 +532,7 @@ fn fatal_hit(world: &mut ClientWorld, source: u16, target: u16, kind: u8) -> Cha
 #[test]
 fn fatal_hit_names_the_living_target_before_slain_even_after_an_equal_hit() {
     let mut world = fixture();
-    world.zone.spawns.get_mut(&5).unwrap().state.position = position(400.0, 0.0, 0.0);
+    place(&mut world, 5, position(400.0, 0.0, 0.0));
     let mut hit = damage(9, 5, 3);
     hit.kind = 4;
     hit.spell_id = None;
@@ -551,10 +557,9 @@ fn fatal_hit_bystanders_use_horizontal_victim_range_for_melee_and_spells() {
         for kind in [4, SPELL_DAMAGE_KIND] {
             let mut world = fixture();
             world.player.as_mut().unwrap().position = WorldPosition::default();
-            world.zone.spawns.get_mut(&5).unwrap().state.position = at;
-            let source = &mut world.zone.spawns.get_mut(&6).unwrap().state;
-            source.position = position(500.0, 0.0, 0.0);
-            source.pet_owner = Some(9);
+            place(&mut world, 5, at);
+            place(&mut world, 6, position(500.0, 0.0, 0.0));
+            world.zone.spawns.get_mut(&6).unwrap().state.pet_owner = Some(9);
             let result = fatal_hit(&mut world, 6, 5, kind);
             if !shown {
                 assert!(matches!(result.notices.as_slice(), [Notice::Slain { .. }]));
@@ -577,7 +582,7 @@ fn fatal_hit_bystanders_use_horizontal_victim_range_for_melee_and_spells() {
 fn fatal_hit_keeps_own_spell_words_before_reset_and_skips_an_unknown_victim() {
     let mut world = fixture();
     assert_eq!(fatal_hit(&mut world, 9, 77, 4).notices, [] as [Notice; 0]);
-    world.zone.spawns.get_mut(&6).unwrap().state.position = position(400.0, 0.0, 0.0);
+    place(&mut world, 6, position(400.0, 0.0, 0.0));
     let own = fatal_hit(&mut world, 6, 9, SPELL_DAMAGE_KIND);
     assert!(matches!(
         own.notices.as_slice(),
@@ -625,7 +630,7 @@ fn a_missing_attacker_does_not_turn_into_an_environmental_death_for_bystanders()
     for (source, shown) in [(0, true), (77, false)] {
         let mut world = fixture();
         world.player.as_mut().unwrap().position = WorldPosition::default();
-        world.zone.spawns.get_mut(&5).unwrap().state.position = WorldPosition::default();
+        place(&mut world, 5, WorldPosition::default());
         let result = fatal_hit(&mut world, source, 5, 250);
         if shown {
             assert!(matches!(result.notices.as_slice(), [

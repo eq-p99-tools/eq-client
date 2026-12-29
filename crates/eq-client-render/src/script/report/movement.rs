@@ -258,7 +258,7 @@ impl LocalTargetLos {
     fn read(world: &ClientWorld, collision: &CollisionWorld, origin: Vec3) -> Option<Self> {
         let spawn_id = world.target().selected.filter(|_| !world.target_stale())?;
         let spawn = world.spawn(spawn_id)?;
-        let target = Vec3::from_array(eq_client_core::render_position(spawn.state.position));
+        let target = Vec3::from_array(eq_client_core::render_position(spawn.reported_position()));
         let offset = target - origin;
         let direction = offset.try_normalize()?;
         Some(Self {

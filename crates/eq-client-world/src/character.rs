@@ -1626,15 +1626,16 @@ fn log_soles(
     let (Some(id), Some(spawn), true) = (id, spawn, feet.is_some()) else {
         return;
     };
-    let since = now.saturating_duration_since(spawn.reported);
-    let still = spawn.state.velocity.iter().all(|speed| *speed == 0.0);
+    let report = spawn.motion_report();
+    let since = now.saturating_duration_since(report.at);
+    let still = report.velocity.iter().all(|speed| *speed == 0.0);
     let due = character
         .measured
         .is_none_or(|last| now.saturating_duration_since(last) >= STILL_EVERY);
     if !(still && since <= STILL_FOR && due) {
         return;
     }
-    let reported = Vec3::from_array(eq_client_core::render_position(spawn.state.position));
+    let reported = Vec3::from_array(eq_client_core::render_position(report.position));
     let across = Vec2::new(root.x, root.z).distance(Vec2::new(reported.x, reported.z));
     let soles = soles().map_or_else(|| "none".to_owned(), |soles| soles.to_string());
     character.measured = Some(now);

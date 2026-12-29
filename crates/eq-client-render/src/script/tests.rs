@@ -511,7 +511,8 @@ fn a_chase_aims_where_its_target_is_drawn_and_ends_only_on_death_leaving_or_time
     // does, from when it was first seen: an NPC with an input of 0.5,
     // facing +X, at 11.64 a second once it settles.
     let world = online.world();
-    let expected = eq_client_core::entities::carried(world.generation(), &gnoll, at(500)).x;
+    let walker = world.spawn(9).unwrap();
+    let expected = walker.carried_since(world.generation(), at(500)).position.x;
     assert!((aim(chase(world, Some(9), &mut seen, at(1_000), limit)) - 10.0).abs() < 1e-3);
     let half = aim(chase(world, Some(9), &mut seen, at(1_500), limit));
     assert!((half - expected).abs() < 1e-3 && half > 14.5, "{half}");

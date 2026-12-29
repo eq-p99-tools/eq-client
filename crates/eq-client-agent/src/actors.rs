@@ -327,14 +327,15 @@ struct View<'a> {
 /// The velocity between a spawn's reports, in EQ units per second. A server
 /// may report only a forward input, which the client turns into motion over
 /// its next steps. Take the pace this settles at, not the slower first step.
-fn pace(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> [f32; 3] {
+fn pace(dialect: eq_client_core::GameDialect, actor: &Spawn) -> [f32; 3] {
     const SETTLED: Duration = Duration::from_secs(1);
-    let [x, y, _] = spawn.velocity;
+    let report = actor.motion_report();
+    let [x, y, _] = report.velocity;
     // A report without motion is exactly zero.
-    if spawn.forward.abs() <= 0. || x.abs().max(y.abs()) > 0. {
-        return spawn.velocity;
+    if report.forward.abs() <= 0. || x.abs().max(y.abs()) > 0. {
+        return report.velocity;
     }
-    entities::carried_since(dialect, spawn, SETTLED).velocity
+    actor.carried_since(dialect, SETTLED).velocity
 }
 
 fn valid_position(p: WorldPosition) -> bool {
@@ -396,7 +397,7 @@ impl View<'_> {
         let p = spawn.carried(self.world.generation(), self.instant);
         let (dx, dy) = (p.x - self.from.x, p.y - self.from.y);
         let distance = dx.hypot(dy).hypot(p.z - self.from.z);
-        let vel = pace(self.world.generation(), s);
+        let vel = pace(self.world.generation(), spawn);
         if !valid_position(p)
             || !distance.is_finite()
             || !vel.into_iter().all(f32::is_finite)
@@ -708,9 +709,19 @@ pub(crate) mod tests {
             spawn.velocity = [0.; 3];
             spawn.forward = 0.5;
             spawn.position.heading = 128.;
-            let at = |ms| entities::carried(dialect, &spawn, Duration::from_millis(ms)).x;
+            let live = |report: &SpawnState| {
+                let mut world = admitted();
+                game(&mut world, WorldEvent::Spawns(vec![report.clone()]));
+                world.spawn(report.spawn_id).unwrap().clone()
+            };
+            let observed = |report: &SpawnState| pace(dialect, &live(report));
+            let walker = live(&spawn);
+            let at = |ms| {
+                let carried = walker.carried_since(dialect, Duration::from_millis(ms));
+                carried.position.x
+            };
             let drawn = at(2000) - at(1000);
-            let [x, y, z] = pace(dialect, &spawn);
+            let [x, y, z] = observed(&spawn);
             assert!(
                 (x - drawn).abs() < 0.05,
                 "{dialect:?} {kind:?}: {x} {drawn}"
@@ -722,10 +733,10 @@ pub(crate) mod tests {
             assert!(y.abs() < 0.001 && z == 0.);
             // A report with its own velocity already names the pace.
             spawn.velocity = [x, 0., 0.];
-            assert_eq!(pace(dialect, &spawn), spawn.velocity);
+            assert_eq!(observed(&spawn), spawn.velocity);
             spawn.velocity = [0.; 3];
             spawn.forward = 0.;
-            assert_eq!(pace(dialect, &spawn), [0.; 3]);
+            assert_eq!(observed(&spawn), [0.; 3]);
         }
     }
 

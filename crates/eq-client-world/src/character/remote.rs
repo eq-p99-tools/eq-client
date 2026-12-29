@@ -63,18 +63,16 @@ impl Motion {
         if spawn.state.kind != eq_client_core::SpawnKind::Player {
             return None;
         }
-        let carried = remote.carried_velocity(spawn.reported);
+        let report = spawn.motion_report();
+        let carried = remote.carried_velocity(report.at);
         let velocity = carried.unwrap_or_else(|| {
-            eq_client_core::entities::carried_since(
-                world.generation(),
-                &spawn.state,
-                now.saturating_duration_since(spawn.reported),
-            )
-            .velocity
+            spawn
+                .carried_since(world.generation(), now.saturating_duration_since(report.at))
+                .velocity
         });
         Some(Self {
             race: spawn.state.race,
-            forward: spawn.state.forward,
+            forward: report.forward,
             velocity,
             vertical: carried.and(remote.carried_vertical()),
         })

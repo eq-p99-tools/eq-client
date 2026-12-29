@@ -167,10 +167,53 @@ pub struct ServerList {
     pub refused: Option<crate::servers::ServerRefusal>,
 }
 
+/// The motion from which a spawn is carried. A death or corpse placement
+/// can also establish a new, stationary origin.
+#[derive(Clone, Copy, Debug)]
+pub struct MotionReport {
+    /// Origin in world coordinates, including the reported heading.
+    pub position: crate::WorldPosition,
+    /// Velocity supplied by the report.
+    pub velocity: [f32; 3],
+    /// Forward input supplied by the report.
+    pub forward: f32,
+    /// Tick when the origin was established.
+    pub at: Instant,
+}
+
+impl MotionReport {
+    const fn new(state: &SpawnState, at: Instant) -> Self {
+        Self {
+            position: state.position,
+            velocity: state.velocity,
+            forward: state.forward,
+            at,
+        }
+    }
+
+    /// Carry this report, possibly transformed into a boat's local frame.
+    /// Only the kind and race come from the current state.
+    #[must_use]
+    pub fn carried_since(
+        self,
+        dialect: crate::GameDialect,
+        state: &SpawnState,
+        elapsed: std::time::Duration,
+    ) -> crate::movement::Carried {
+        crate::entities::carry_from(
+            dialect,
+            state,
+            (self.position, self.velocity, self.forward),
+            elapsed,
+        )
+    }
+}
+
 /// One spawn in the zone and what is known about it.
 #[derive(Clone, Debug)]
 pub struct Spawn {
-    /// The spawn as the server last described it.
+    /// The client's view of the spawn. Its position is the believed place
+    /// (currently set only on updates). Never use it as a carry origin.
     pub state: SpawnState,
     /// Its health in percent, once reported.
     pub health: Option<u8>,
@@ -182,9 +225,7 @@ pub struct Spawn {
     /// Local identity assigned on appearance, retained when this same actor
     /// becomes a corpse. A replacement using its ID gets a new identity.
     pub incarnation: u64,
-    /// When the server last said where the spawn is, from which the client
-    /// carries it on.
-    pub reported: Instant,
+    motion_report: MotionReport,
     /// Whether its head was last built with its helm shown. A flag that
     /// changes on its own (appearance kind 43) doesn't rebuild the head in
     /// the Titanium program (read R49-13 a); the next head wear change does
@@ -208,17 +249,40 @@ impl Spawn {
         self.helm = self.state.appearance.show_helm;
     }
 
+    /// Last motion report, for placement, timing and diagnostics.
+    #[must_use]
+    pub const fn motion_report(&self) -> MotionReport {
+        self.motion_report
+    }
+
+    /// The origin of the last report, independent of the believed place.
+    #[must_use]
+    pub const fn reported_position(&self) -> crate::WorldPosition {
+        self.motion_report.position
+    }
+
+    /// Motion after a specified interval from the report.
+    #[must_use]
+    pub fn carried_since(
+        &self,
+        dialect: crate::GameDialect,
+        elapsed: std::time::Duration,
+    ) -> crate::movement::Carried {
+        self.motion_report
+            .carried_since(dialect, &self.state, elapsed)
+    }
+
     /// Where the client generation has the spawn at `now`: carried on from
     /// its latest report as its program carries it
-    /// ([`crate::entities::carried`]), from when that report came, however
+    /// ([`Self::carried_since`]), from when that report came, however
     /// late the spawn is drawn.
     #[must_use]
     pub fn carried(&self, dialect: crate::GameDialect, now: Instant) -> crate::WorldPosition {
-        crate::entities::carried(
+        self.carried_since(
             dialect,
-            &self.state,
-            now.saturating_duration_since(self.reported),
+            now.saturating_duration_since(self.motion_report.at),
         )
+        .position
     }
 }
 

@@ -138,7 +138,7 @@ fn repeated_death_keeps_a_later_corpse_flight_update_and_the_first_death_time() 
         let after = world.spawn(5).unwrap();
         assert_eq!(after.state.appearance.fly_mode, mode);
         assert_eq!(after.state.position, before.state.position);
-        assert_eq!(after.reported, before.reported);
+        assert_eq!(after.motion_report().at, before.motion_report().at);
         assert_eq!(after.incarnation, before.incarnation);
         assert_eq!(world.died_at(5), fell);
     }
