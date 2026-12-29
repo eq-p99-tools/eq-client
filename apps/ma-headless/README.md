@@ -123,6 +123,10 @@ at camp. The group uses the usual defense and logout sequence if a live
 member enters a different zone, and the run reports an error. Pick a
 clear staging spot. Members can still pursue attackers outside the circle.
 
+While the tank lives, the others leave a creature in the circle alone until
+it has exchanged blows with the group, so only the tank and the pull start
+fights. If the tank is dead, they can start one themselves.
+
 Once a fight ends, each member outside the circle walks back to the anchor
 before resting. If an identified NPC attacks a member on the way, the
 group resumes its combat roles and can pursue the attacker if it flees.
@@ -137,10 +141,58 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
+Once everyone is holding camp, quiet and at half health or better, the
+puller picks the nearest visible NPC matching a planned name and spawn
+area outside camp. With an equipped throwing weapon or a bow and arrows,
+the puller approaches until it has a clear shot in range. It turns to the
+opponent, waits for the selection and checks the camp restrictions before
+firing once. If the session refuses the shot, one line gives the reason
+and the puller walks up instead. An opponent that leaves range or sight
+is aimed at again after three seconds at the earliest.
+Without usable equipment, or inside the 30-unit horizontal minimum, it
+walks up for one melee swing. If the creature dies, disappears or someone
+else engages it first, the puller gives up the tag. The first shot sent
+or melee swing starts the return even if the attack misses.
+An extra attacker can also bring the
+puller home early. A tag that draws no response for ten seconds ends
+the pull. The group waits ten seconds before trying another pull.
+If the outward walk fails or stalls, the tag fails, or nothing follows,
+the puller skips that particular creature for 60 seconds and tries the
+next nearest eligible one. It also skips targets already deferred by
+the pursuit rule. Successful pulls and low-health retreats add no delay
+for that creature. These pull choices never prevent self-defense.
+
+The v1 recording ends the puller's episode before aiming and starts a
+new one on return or when walking resumes. Other members keep recording
+while the puller selects, considers and fires.
+
+The five-second progress check follows the planned route around obstacles
+and uses direct distance when there is no route. Ordinary returns still
+defend against attackers. With a tag, the puller keeps walking home while
+the others wait for the opponent to reach camp. The tank goes first and
+the others wait for its first swing or four seconds. A member at camp
+can defend itself immediately. Each additional attacker has its own wait.
+
+At handover the tank uses Taunt when it is ready and the opponent is
+in melee range and attacking a groupmate. A hit on the tank alone does
+not release the others. After the tank swings, even if it misses, the
+puller and damage dealers at camp assist the tank. They keep assisting
+when it switches to another opponent in camp. Each member resolves the
+tank through its own group roster. The others return to ordinary camp
+defense if the tank is missing, has no opponent, leaves the circle by
+more than 10 units or cannot swing within four seconds.
+
+A helper finishes the opponent it is fighting, even when another one
+hits it, because the tank takes that one back. A fleeing opponent still
+comes first.
+
+Recording reports now carry observation revision 4. Train revision 3
+and revision 4 recordings separately. The v1 wire format is unchanged.
+
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
-respawn time in seconds. These fields are validated only. The group
-does not yet fetch spawns, time respawns or retreat to the escape point.
+respawn time in seconds. The group does not yet time respawns or retreat
+to the escape point.
 
 ## Inference and steering
 

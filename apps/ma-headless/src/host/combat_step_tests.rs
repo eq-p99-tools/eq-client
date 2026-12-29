@@ -89,6 +89,7 @@ fn admit_beside(rig: &mut Rig, setup: impl Fn(&mut PlayerState, &mut SpawnState)
         {
             capabilities.extend([
                 Capability::Combat,
+                Capability::RangedCombat,
                 Capability::Moving,
                 Capability::Targeting,
                 Capability::Assisting,

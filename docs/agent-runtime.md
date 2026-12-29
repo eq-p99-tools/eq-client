@@ -97,6 +97,10 @@ three seconds after the last answer or timeout. A visible hit by the
 member on a new opponent can prompt an earlier check. The helper stays
 put until it has an eligible opponent.
 
+When several opponents attack the group, a free damage dealer checks
+whom the member is fighting before it picks one. Without an answer it
+takes the nearest.
+
 For a camp or movement point the driver checks horizontal distance
 and height above or below the destination floor separately. Both must
 be within the requested radius. The heuristic sees standing positions
@@ -122,6 +126,11 @@ For camp goals, use
 precedence over an inclusion. Automatic recovery defaults to resting
 below 50% health when safe and resuming at 90%. Set `--rest-below` and
 `--rest-until` to change these thresholds.
+
+With a camp plan, the headless host can tag one planned opponent with
+a throwing weapon or a bow. The host handles aiming and firing between
+episodes for the puller alone. A v1 policy receives no requests during
+that interval because its actions cannot describe a ranged attack.
 
 An actor can still be alive at 0% health. Observations keep that value
 in `hp_pct`. Only a corpse has `Dead` posture among nearby actors and

@@ -78,6 +78,15 @@ impl Motion {
         !self.controls.moving() && !self.controls.waiting()
     }
 
+    pub(super) fn walk_failed(&self) -> bool {
+        self.driver.blocked() || self.driver.failure().is_some()
+    }
+
+    pub(super) fn point_distance(&self, world: &ClientWorld, destination: [f32; 3]) -> Option<f32> {
+        self.driver
+            .point_distance(world.player()?.position, destination)
+    }
+
     #[cfg(test)]
     pub(super) fn test_driver(&mut self) -> &mut AgentMovement {
         let collision = &self.ground.as_ref().unwrap().collision;
@@ -93,6 +102,14 @@ impl Motion {
     #[cfg(test)]
     pub(super) fn test_clock(&mut self, now: Instant) {
         self.controls.test.now = Some(now);
+    }
+
+    pub(super) fn clear_shot(&self, world: &ClientWorld, key: (u16, u64), now: Instant) -> bool {
+        self.zone.matches(world)
+            && self.ground.as_ref().is_some_and(|floor| {
+                eq_client_agent::spawn_sight(world, &floor.collision, now, key.0)
+                    == Some((key, true))
+            })
     }
 
     /// Preserve the installed collision view across the death reset only.
@@ -226,8 +243,10 @@ impl Motion {
             now,
             elapsed,
             velocity: self.decisions.speed.or(self.frame_velocity)?,
-            stuck: self.driver.blocked()
-                || (recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON),
+            stuck: self.driver.stuck(
+                now,
+                recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON,
+            ),
             in_combat: world.attack_off_waits(),
             assisted: None,
             nav_hint: NavHintObs {

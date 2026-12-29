@@ -15,6 +15,7 @@ use eq_client_core::{
 };
 use std::time::{Duration, Instant};
 
+mod ranged;
 mod trace;
 
 /// All facts for a single host update. Never reuse across world applications.
@@ -99,6 +100,8 @@ pub struct AgentController {
     goals: GoalSource,
     rear: crate::steering::RearGuard,
     motion: LocomotionIntent,
+    // The host turns to its shot between two episodes, for a moment only.
+    facing: Option<(f32, Instant)>,
     navigation: Option<NavigationScope>,
     death_pending: bool,
 }
@@ -180,6 +183,7 @@ impl AgentController {
                 goals,
                 rear: crate::steering::RearGuard::default(),
                 motion: LocomotionIntent::Idle,
+                facing: None,
                 navigation: None,
                 death_pending: false,
             }),
@@ -201,6 +205,12 @@ impl AgentController {
         self.goals.base()
     }
 
+    /// Whether the current admission's pursuit rule is still deferring this
+    /// spawn. Check before issuing a point walk to it.
+    pub fn approach_deferred(&self, key: (u16, u64), elapsed: Duration) -> bool {
+        self.goals.chases.deferred(key, elapsed)
+    }
+
     /// Resolve a roster-dependent launch directive before the first beat of
     /// a new admission, without changing the current input owner.
     pub fn admission_goal(&mut self, goals: GoalSource) {
@@ -213,6 +223,7 @@ impl AgentController {
     pub fn change_camp_phase(&mut self, mut goals: GoalSource) -> Option<TrajectoryFrame> {
         let completed = self.gap();
         goals.chases = std::mem::take(&mut self.goals.chases);
+        goals.hold = std::mem::take(&mut self.goals.hold);
         self.goals = goals;
         completed
     }
@@ -244,7 +255,26 @@ impl AgentController {
     /// A recent swing by an identified NPC against this character or a groupmate.
     #[must_use]
     pub fn group_attacked(&self, world: &ClientWorld, elapsed: Duration) -> bool {
-        self.evidence.group_attacked(world, elapsed)
+        self.evidence
+            .group_attacked(world, elapsed, &self.goals.hold)
+    }
+
+    /// Update before choosing a camp phase. Only walking to a held creature
+    /// stops. The walk home and the recorded sequence carry on, and a pending
+    /// reply is checked against the new hold when it arrives.
+    pub fn set_pull_hold(&mut self, hold: crate::PullHold) {
+        if self.goals.hold == hold {
+            return;
+        }
+        self.goals.chases.stop_held(&hold);
+        self.goals.hold = hold;
+        if let LocomotionIntent::StickTarget {
+            spawn_id, revision, ..
+        } = self.motion
+            && self.goals.hold.lists((spawn_id, revision))
+        {
+            self.release_steering();
+        }
     }
 
     /// A current fight that also interrupts automatic rest, including
@@ -530,6 +560,19 @@ impl AgentController {
         &mut self,
         frame: SimulationFrame<'_, R>,
     ) -> Result<Beat, ObservationGap> {
+        self.beat_observing(frame, |_| {})
+    }
+
+    /// Share exactly the policy's observation with a group coordinator.
+    /// This also works when the built-in policy consumes the request here.
+    ///
+    /// # Errors
+    /// Returns the same observation gaps as [`Self::beat`].
+    pub fn beat_observing<R: Into<crate::ModelRadius>>(
+        &mut self,
+        frame: SimulationFrame<'_, R>,
+        observe: impl FnOnce(&crate::AgentObservation),
+    ) -> Result<Beat, ObservationGap> {
         let now = frame.observation.now;
         let world = frame.world;
         let mut obs = self
@@ -571,6 +614,7 @@ impl AgentController {
                 obs.goal = GoalDirective::Idle;
             }
         }
+        observe(&obs);
         self.rear.observe(&obs);
         self.navigation = Some(NavigationScope::from_observation(&obs));
         let mut beat = self.timeline.beat(now, obs);
@@ -656,7 +700,12 @@ impl AgentController {
     /// Sample on every simulation frame. This enforces movement expiry while IPC is stalled.
     pub fn motion(&mut self, now: Instant) -> &LocomotionIntent {
         if self.timeline.motion(now) == &LocomotionIntent::Idle {
-            self.motion = LocomotionIntent::Idle;
+            self.motion = self
+                .facing
+                .filter(|&(_, until)| now < until)
+                .map_or(LocomotionIntent::Idle, |(heading, _)| {
+                    LocomotionIntent::FaceHeading(heading)
+                });
         }
         self.rear.constrain(&mut self.motion);
         &self.motion
@@ -687,6 +736,7 @@ impl AgentController {
     pub(crate) fn release_steering(&mut self) {
         self.timeline.release_steering();
         self.motion = LocomotionIntent::Idle;
+        self.facing = None;
     }
 
     /// Immediately halt on a connection loss or revoked game admission.
@@ -705,6 +755,7 @@ impl AgentController {
     #[must_use]
     pub fn gap(&mut self) -> Option<TrajectoryFrame> {
         self.navigation = None;
+        self.facing = None;
         self.timeline.gap(&mut Release(&mut self.motion))
     }
 
@@ -779,6 +830,8 @@ impl AgentController {
     #[must_use]
     pub fn new_episode(&mut self) -> Option<TrajectoryFrame> {
         self.navigation = None;
+        self.goals.hold = crate::PullHold::default();
+        self.goals.chases = crate::goal::Chases::default();
         self.timeline.new_episode(&mut Release(&mut self.motion))
     }
 

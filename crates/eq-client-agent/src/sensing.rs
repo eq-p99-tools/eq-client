@@ -56,6 +56,16 @@ pub fn target_sight(
     now: Instant,
 ) -> Option<((u16, u64), bool)> {
     let id = world.target_intent()?.spawn_id?;
+    spawn_sight(world, collision, now, id)
+}
+
+/// Check the same ray for a planned pull before changing the selection.
+pub fn spawn_sight(
+    world: &ClientWorld,
+    collision: &CollisionWorld,
+    now: Instant,
+    id: u16,
+) -> Option<((u16, u64), bool)> {
     let key = crate::receipts::visible(world, id)?;
     let target = world.spawn(id)?;
     if !matches!(

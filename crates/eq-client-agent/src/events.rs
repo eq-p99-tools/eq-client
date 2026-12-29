@@ -171,13 +171,7 @@ fn npc_revision(world: &ClientWorld, id: u16) -> Option<u64> {
         .then_some(spawn.revision)
 }
 
-fn combat(
-    world: &ClientWorld,
-    hit: &Damage,
-    admission: u64,
-    elapsed: Duration,
-    victims: &mut LatestVictims,
-) -> Option<AgentEvent> {
+fn classify_strike(hit: &Damage) -> Option<(i32, bool)> {
     let damage = match hit.outcome {
         DamageOutcome::Hit(n) => i32::try_from(n).ok()?,
         DamageOutcome::Tapped(_) | DamageOutcome::Landed | DamageOutcome::Other(_) => return None,
@@ -188,6 +182,47 @@ fn combat(
     // kicks as 30 and both piercing skills as 36.
     let is_melee =
         hit.spell_id.is_none() && matches!(hit.kind, 0 | 1 | 4 | 8 | 10 | 21 | 23 | 30 | 36 | 74);
+    Some((damage, is_melee))
+}
+
+/// An observed fight involving another character can claim a planned pull
+/// target. Both endpoints must be visible, just as for a combat event.
+pub fn other_fight(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {
+    let (damage, melee) = classify_strike(hit)?;
+    let source = visible(world, hit.source_id)?;
+    let target = visible(world, hit.target_id)?;
+    if world.is_player(source) || world.is_player(target) || (!melee && damage == 0) {
+        return None;
+    }
+    [target, source]
+        .into_iter()
+        .find_map(|id| npc_revision(world, id).map(|revision| (id, revision)))
+}
+
+/// Identify the visible NPC in a melee exchange involving this player.
+/// Use the same evidence as a combat event, including a missed swing.
+pub fn melee_opponent(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {
+    let (_, true) = classify_strike(hit)? else {
+        return None;
+    };
+    let id = if world.is_player(hit.source_id) {
+        hit.target_id
+    } else if world.is_player(hit.target_id) {
+        hit.source_id
+    } else {
+        return None;
+    };
+    Some((visible(world, id)?, npc_revision(world, id)?))
+}
+
+fn combat(
+    world: &ClientWorld,
+    hit: &Damage,
+    admission: u64,
+    elapsed: Duration,
+    victims: &mut LatestVictims,
+) -> Option<AgentEvent> {
+    let (damage, is_melee) = classify_strike(hit)?;
     let attacker_id = visible(world, hit.source_id);
     let defender_id = visible(world, hit.target_id);
     if attacker_id.is_none() && defender_id.is_none() {

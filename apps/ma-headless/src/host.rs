@@ -23,7 +23,7 @@ use eq_client_agent::{
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
     camp::{CampOutcome, CampTo},
-    combat::CombatCommand,
+    combat::{CombatAnswer, CombatCommand, CombatRequest, CombatRequestStatus},
     outbox::{Refusal, Sender},
     stamp::Stamp,
     world::{ClientWorld, Link, Reset},
@@ -92,6 +92,16 @@ impl CampZones {
     }
 }
 
+/// One ranged tag, from aiming to the session's answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Shot {
+    #[default]
+    Ready,
+    Queued,
+    Sent,
+    Refused,
+}
+
 pub(crate) struct Host {
     pub slot: u32,
     pub group: Option<crate::group::Group>,
@@ -107,6 +117,10 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     return_progress: Option<Progress>,
+    pub(crate) swings: crate::run::camp::Swings,
+    pub(crate) sight: crate::run::camp::Sight,
+    camp_phase: Option<Phase>,
+    shot: Shot,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -158,6 +172,10 @@ impl Host {
             admission: None,
             goal_bound: false,
             return_progress: None,
+            swings: crate::run::camp::Swings::default(),
+            sight: crate::run::camp::Sight::default(),
+            camp_phase: None,
+            shot: Shot::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -335,6 +353,18 @@ impl Host {
             return self.fail(reason);
         }
         let changes = self.world.apply(update, now, &self.motion.spells);
+        if changes.entered || changes.reset.is_some() {
+            self.swings.clear();
+            self.sight = crate::run::camp::Sight::default();
+            self.camp_phase = None;
+        }
+        self.shot_answer(update);
+        if self.queue.group_managed
+            && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
+        {
+            self.swings.record(&self.world, hit);
+            self.sight.contact(&self.world, hit, now);
+        }
         if changes.reset.is_some() {
             self.end_pause(now);
         }
@@ -502,14 +532,19 @@ impl Host {
                 return;
             }
         };
-        if self.goal_bound {
-            if phase.is_some() {
-                output.record(agent.change_camp_phase(goals));
+        if phase.is_some() {
+            self.camp_phase = phase;
+            self.shot = Shot::default();
+            output.record(agent.change_camp_phase(goals));
+            if self.goal_bound {
                 return;
             }
-            output.record(agent.gap());
+        } else {
+            if self.goal_bound {
+                output.record(agent.gap());
+            }
+            agent.admission_goal(goals);
         }
-        agent.admission_goal(goals);
         if self.options.policy.is_some() {
             agent.arm(u64::try_from(elapsed).unwrap_or(u64::MAX));
         }
@@ -641,23 +676,95 @@ impl Host {
         )
     }
 
-    pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {
+    pub(crate) fn pull_world(&self, now: Instant) -> Option<&ClientWorld> {
         (self.queue.group_managed
             && !self.done()
             && !self.camp_due(now)
             && self.world.in_world()
             && !self.world.is_dead())
-        .then_some(())?;
+        .then_some(&self.world)
+    }
+
+    pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {
+        if let Some(agent) = &mut self.controller {
+            agent.set_pull_hold(hold);
+        }
+    }
+
+    pub(crate) fn route_left(&self, destination: [f32; 3]) -> Option<f32> {
+        self.motion.point_distance(&self.world, destination)
+    }
+
+    pub(crate) fn can_aim(&self, key: (u16, u64), now: Instant) -> bool {
+        eq_client_agent::ranged_loadout(&self.world, key, now).is_some()
+            && self.motion.clear_shot(&self.world, key, now)
+    }
+
+    pub(crate) fn aiming_at(&self, (id, revision): (u16, u64)) -> Option<Shot> {
+        (self.camp_phase == Some(Phase::Aim(id, revision))).then_some(self.shot)
+    }
+
+    // The session makes the final range, skill and recovery checks.
+    fn shot_answer(&mut self, update: &WorldUpdate) {
+        if self.shot == Shot::Queued
+            && let WorldUpdate::Game(WorldEvent::CombatAnswer(answer)) = update
+            && Some(answer.session_id) == self.world.session_id()
+            && let CombatAnswer::Request {
+                request: CombatRequest::RangedAttack { .. },
+                status,
+            } = &answer.event
+        {
+            self.shot = if *status == CombatRequestStatus::Sent {
+                Shot::Sent
+            } else {
+                eprintln!("slot {} ranged tag not sent: {status:?}", self.slot);
+                Shot::Refused
+            };
+        }
+    }
+
+    pub(crate) fn walk_failed(&self) -> bool {
+        matches!(
+            self.camp_phase,
+            Some(Phase::WalkOut(_) | Phase::Tag(..) | Phase::Return)
+        ) && self.motion.walk_failed()
+    }
+
+    pub(crate) fn approach_deferred(&self, key: (u16, u64), now: Instant) -> bool {
+        self.controller
+            .as_ref()
+            .is_some_and(|agent| agent.approach_deferred(key, self.elapsed(now)))
+    }
+
+    pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {
+        self.camp_member(now)
+            .is_some_and(|m| !m.fighting && m.phase == Some(Phase::Hold))
+            && self
+                .world
+                .observed_player_health()
+                .is_some_and(|hp| hp >= 50)
+            && !self.world.attack().on()
+            && !self.world.attack_off_waits()
+            && self.gap.is_none()
+            && self.controller.as_ref().is_some_and(|agent| {
+                agent.armed()
+                    && !agent.under_attack(&self.world, self.elapsed(now))
+                    && matches!(
+                        agent.goal(),
+                        eq_client_agent::GoalDirective::HoldCamp { .. }
+                    )
+            })
+    }
+
+    pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {
+        self.pull_world(now)?;
         let agent = self.controller.as_ref()?;
         let elapsed = self.elapsed(now);
         Some(Member {
             zone: self.world.zone(),
             position: self.world.player()?.position,
             progress: self.return_progress,
-            phase: self.goal_bound.then(|| match agent.base_goal() {
-                eq_client_agent::GoalDirective::MoveTo { .. } => Phase::Return,
-                _ => Phase::Hold,
-            }),
+            phase: self.camp_phase.filter(|_| self.goal_bound),
             fighting: agent.group_attacked(&self.world, elapsed)
                 || agent.finishing_fight(&self.world, elapsed),
         })
@@ -704,6 +811,8 @@ impl Host {
         fighting: bool,
         orders: Option<&crate::run::camp::Orders>,
     ) {
+        let leaving_tag = matches!(self.camp_phase, Some(Phase::Tag(..)))
+            && orders.is_some_and(|o| o.change(self.slot).is_some());
         if self.done() {
             return;
         }
@@ -766,7 +875,8 @@ impl Host {
         } else {
             self.bind(now, output, None);
         }
-        let halt = self.options.policy.is_some() && (self.gap.is_some() || !self.can_decide());
+        let halt = self.options.policy.is_some()
+            && (self.gap.is_some() || !self.can_decide() || leaving_tag);
         self.attack_tick(now, halt);
         if let Some(cache) = cache {
             self.motion.prepare(cache, &self.world, &self.queue, now);
@@ -828,6 +938,14 @@ impl Host {
             radius: &|spawn| self.motion.radius(spawn),
             combat_ticks: COMBAT_TICKS,
         };
+        // Binding Aim closed just this slot's episode. Selection, consideration
+        // and the shot have no v1 policy beat. Return starts a fresh episode.
+        if matches!(self.camp_phase, Some(Phase::Aim(..))) && !agent.setup_defending() {
+            if reply.is_none() && self.shot == Shot::Ready && agent.ranged_tag(frame) {
+                self.shot = Shot::Queued;
+            }
+            return None;
+        }
         if let Some((reply, used)) = reply {
             match agent.reply(frame, reply) {
                 Ok(accepted) => *used = accepted,
@@ -836,7 +954,7 @@ impl Host {
             }
             return None;
         }
-        match agent.beat(frame) {
+        match agent.beat_observing(frame, |obs| self.sight.sample(obs, now)) {
             Ok(beat) => {
                 let overflow = agent.threat_overflow();
                 if overflow > 0 && !self.crowded {

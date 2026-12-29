@@ -1,8 +1,11 @@
-//! One plan per managed group. Only the anchor crosses the v1 policy boundary.
+//! One plan per managed group. Each slot receives an ordinary v1 directive.
+mod pull;
 use crate::host::Host;
 use eq_client_agent::{AgentOptions, GoalDirective, GoalSource};
 use eq_client_core::WorldPosition;
 use eq_client_movement::driver::{point_arrived, point_height_allowance};
+pub(crate) use pull::Sight;
+pub(crate) use pull::{Pull, Swings};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -202,16 +205,37 @@ pub(crate) struct Member<'a> {
     pub fighting: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Phase {
     Hold,
     Return,
+    WalkOut([f32; 3]),
+    Aim(u16, u64),
+    Tag(u16, u64),
+    Assist(u16, u64),
 }
 
 impl Phase {
     // Start from the launch plan on either transition so that arriving
     // restores this slot's role, filters and recovery thresholds.
     pub fn goal(self, mut launch: GoalSource) -> GoalSource {
+        match self {
+            Self::WalkOut([x, y, z]) => launch.set_goal(GoalDirective::MoveTo {
+                x,
+                y,
+                z,
+                stop_radius: 5.,
+            }),
+            Self::Tag(id, revision) | Self::Aim(id, revision) => launch.tag_from_camp(id, revision),
+            Self::Assist(member_spawn_id, member_revision) => {
+                launch.set_goal(GoalDirective::AssistMember {
+                    member_spawn_id,
+                    member_revision,
+                    role: eq_client_agent::CombatRole::MeleeDps,
+                });
+            }
+            Self::Hold | Self::Return => {}
+        }
         if self == Self::Return
             && let GoalDirective::HoldCamp {
                 x, y, z, radius, ..

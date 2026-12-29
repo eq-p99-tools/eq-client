@@ -2,6 +2,9 @@ use super::*;
 use crate::run::camp::{Phase, Plan};
 use eq_client_agent::{CombatRole, GoalDirective, HeuristicMeleePolicy, PostureChoice};
 
+#[path = "pull.rs"]
+mod pull;
+
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/camp.json");
 
 fn planned() -> Args {
@@ -144,6 +147,7 @@ fn camp_plan_checks_the_last_slot_before_anyone_gets_the_wrong_anchor() {
         prepare_frame(
             &mut sessions,
             &planned(),
+            &mut crate::run::camp::Pull::default(),
             &mut None,
             &mut Output::default(),
             now
@@ -394,6 +398,11 @@ fn walking_home_preserves_the_retry_deadline_for_an_unreachable_opponent() {
         let target = home.obs.target.unwrap();
         assert_eq!(target.spawn_id, 42);
         assert!(target.attackable);
+        assert_eq!(
+            rig.host
+                .approach_deferred((42, target.revision), rig.now + Duration::from_secs(second)),
+            second < 60
+        );
         assert_eq!(target.combat.goal_authorized, second == 60, "at +{second}s");
     }
 }

@@ -278,6 +278,36 @@ fn combat_npc(world: &ClientWorld, key: Key) -> Result<&Spawn, Why> {
     Ok(spawn)
 }
 
+/// Equipment and reach for one planned tag. Leave any extra allowance
+/// for unusually large bodies to the session's final range check.
+pub fn ranged_loadout(
+    world: &ClientWorld,
+    key: (u16, u64),
+    now: std::time::Instant,
+) -> Option<eq_client_core::combat::ranged::RangedLoadout> {
+    use eq_client_core::{Capability, combat::ranged::RangedLoadout};
+    if !world.can(Capability::RangedCombat) || world.attack().on() || world.attack_off_waits() {
+        return None;
+    }
+    let me = world.player()?;
+    if world.posture(me.spawn_id).or(me.posture) != Some(PostureState::Standing)
+        || world.feign_held()
+        || world.is_unconscious()
+    {
+        return None;
+    }
+    let loadout = RangedLoadout::current(world.inventory()).ok()?;
+    let to = combat_npc(world, key)
+        .ok()?
+        .carried(world.generation(), now);
+    let from = me.position;
+    let horizontal = (from.x - to.x).hypot(from.y - to.y);
+    // Titanium uses a horizontal minimum and a 3D maximum. The smallest
+    // size allowance in the network session's check_range is 20 units.
+    (horizontal >= 30. && horizontal.hypot(from.z - to.z) <= f32::from(loadout.item_range()) + 20.)
+        .then_some(loadout)
+}
+
 fn opponent(world: &ClientWorld, key: Key, melee: Option<std::time::Instant>) -> Result<(), Why> {
     let spawn = combat_npc(world, key)?;
     if world.target_intent().and_then(|t| t.spawn_id) != Some(key.0) {

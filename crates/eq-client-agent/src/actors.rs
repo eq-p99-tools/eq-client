@@ -133,7 +133,7 @@ impl ActorEvidence {
         self.actors_with_roster(
             world,
             now,
-            (goal, assisted),
+            (goal, assisted, &crate::PullHold::default()),
             &crate::observed_roster(world),
             radius,
             |_, _| {},
@@ -145,7 +145,7 @@ impl ActorEvidence {
         &self,
         world: &ClientWorld,
         (instant, elapsed): (Instant, Duration),
-        (goal, assisted): (&GoalDirective, Option<AssistSelection>),
+        (goal, assisted, hold): (&GoalDirective, Option<AssistSelection>, &crate::PullHold),
         roster: &[crate::GroupMemberObs],
         radius: impl Fn(&Spawn) -> R,
         mut on_actor: impl FnMut(&mut ActorObs, TargetEvidence),
@@ -155,14 +155,6 @@ impl ActorEvidence {
         }
         let me = world.player()?;
         let from = me.position;
-        let size = if me.size == 0.0 {
-            abilities::player_size(me.race)
-        } else {
-            me.size
-        };
-        if !size.is_finite() || size <= 0.0 || !valid_position(from) {
-            return None;
-        }
         let group: Vec<_> = roster
             .iter()
             .filter_map(|member| member.spawn_id.zip(member.revision))
@@ -171,12 +163,7 @@ impl ActorEvidence {
             instant,
             world,
             from,
-            own: Body {
-                race: me.race,
-                size,
-                x: from.x,
-                y: from.y,
-            },
+            own: player_body(me)?,
             goal,
             assisted: assisted.filter(|a| group.contains(&a.member)),
             evidence: self,
@@ -206,8 +193,10 @@ impl ActorEvidence {
                 .filter(|_| npc);
             let hitting_me = victim.is_some_and(|(other, _)| other == me.spawn_id);
             let hitting_group = victim.filter(|key| group.contains(key)).map(|key| key.0);
+            let vetoed = hold.veto(id, spawn.revision, hitting_me);
+            let threat = !vetoed && (hitting_me || hitting_group.is_some());
             out.under_attack |= hitting_me;
-            out.unlisted_threats += usize::from(hitting_me || hitting_group.is_some());
+            out.unlisted_threats += usize::from(threat);
             // The client refuses these as new targets, even with a model.
             // Preserve observed attacks above and an existing server selection.
             if world.hides_by_body(state)
@@ -232,16 +221,18 @@ impl ActorEvidence {
             ) {
                 Ok((mut actor, facts)) => {
                     on_actor(&mut actor, facts);
+                    // The same projection is used to validate a live reply.
+                    // Pursuit can grant permission even outside the camp.
+                    actor.combat.goal_authorized &= !vetoed;
                     authorized |= actor.combat.goal_authorized;
                     if selected == Some(id) {
                         out.target = Some(actor.clone());
                     }
-                    complete_threats += usize::from(hitting_me || hitting_group.is_some());
-                    out.insert(actor, selected);
+                    complete_threats += usize::from(threat);
+                    out.insert(actor, selected, hold);
                 }
                 Err(reason) => {
-                    unknown |=
-                        npc && view.omission_matters(spawn, hitting_me || hitting_group.is_some());
+                    unknown |= npc && !vetoed && view.omission_matters(spawn, threat);
                     *out.omissions.entry(reason).or_default() += 1;
                     if selected == Some(id) {
                         out.target_gap = Some(reason);
@@ -250,38 +241,36 @@ impl ActorEvidence {
             }
         }
         out.goal_has_live_target = (authorized || !unknown).then_some(authorized);
-        out.finish(complete_threats);
+        out.finish(complete_threats, hold);
         Some(out)
     }
 }
 
 impl ObservedActors {
-    fn finish(&mut self, complete_threats: usize) {
+    fn finish(&mut self, complete_threats: usize, hold: &crate::PullHold) {
         // The selection priority never changes the order on the wire.
         self.nearby.sort_unstable_by(distance_order);
         self.overflow = complete_threats.saturating_sub(MAX_NEARBY_ACTORS);
         self.incomplete_threats = self.unlisted_threats - complete_threats;
-        self.unlisted_threats -= self.shown_threats();
+        self.unlisted_threats -= self.shown_threats(hold);
     }
 
-    pub(crate) fn threatened(&self) -> bool {
-        self.unlisted_threats != 0 || self.shown_threats() != 0
+    pub(crate) fn threatened(&self, hold: &crate::PullHold) -> bool {
+        self.unlisted_threats != 0 || self.shown_threats(hold) != 0
     }
 
-    fn shown_threats(&self) -> usize {
+    fn shown_threats(&self, hold: &crate::PullHold) -> usize {
         let shown = self.nearby.iter().chain(
             self.target
                 .iter()
                 .filter(|target| !self.nearby.iter().any(|a| a.spawn_id == target.spawn_id)),
         );
-        shown
-            .filter(|a| a.combat.is_hitting_me || a.combat.hitting_group_member.is_some())
-            .count()
+        shown.filter(|a| attacking(a) && !hold.holds(a)).count()
     }
 
-    fn insert(&mut self, actor: ActorObs, selected: Option<u16>) {
+    fn insert(&mut self, actor: ActorObs, selected: Option<u16>, hold: &crate::PullHold) {
         let rank = |a: &ActorObs| {
-            if attacking(a) {
+            if attacking(a) && !hold.holds(a) {
                 0
             } else if selected == Some(a.spawn_id) {
                 1
@@ -302,6 +291,20 @@ impl ObservedActors {
             self.nearby.truncate(MAX_NEARBY_ACTORS);
         }
     }
+}
+
+fn player_body(me: &eq_client_core::PlayerState) -> Option<Body> {
+    let size = if me.size == 0.0 {
+        abilities::player_size(me.race)
+    } else {
+        me.size
+    };
+    (size.is_finite() && size > 0.0 && valid_position(me.position)).then_some(Body {
+        race: me.race,
+        size,
+        x: me.position.x,
+        y: me.position.y,
+    })
 }
 
 fn attacking(a: &ActorObs) -> bool {
@@ -675,7 +678,7 @@ pub(crate) mod tests {
                 assert_eq!(seen.goal_has_live_target, Some(false));
                 assert_eq!(seen.nearby.len(), 1);
                 assert_eq!(seen.nearby[0].spawn_id, 9);
-                assert!(!seen.threatened());
+                assert!(!seen.threatened(&crate::PullHold::default()));
             }
             let revision = world.spawn(8).unwrap().revision;
             evidence

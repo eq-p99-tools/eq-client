@@ -1,0 +1,434 @@
+use super::*;
+
+impl Party {
+    // Replay the unchanged view from the anchor at a new decision time.
+    fn retry(&mut self, second: u64) -> Phase {
+        self.slots[0].host.sight.sample(
+            self.sighting.as_ref().unwrap(),
+            self.start + Duration::from_secs(second),
+        );
+        self.tick(second)
+    }
+
+    fn outbound() -> Self {
+        let mut party = Self::setup(Some(&mut camp_floor()));
+        assert_eq!(party.pull.stage(), "waiting");
+        assert!(matches!(party.tick(0), Phase::WalkOut(_)));
+        assert_eq!(party.pull.stage(), "out");
+        party
+    }
+
+    pub(super) fn tick(&mut self, second: u64) -> Phase {
+        let now = self.start + Duration::from_secs(second);
+        let orders = self
+            .pull
+            .coordinate(&self.plan, &mut self.slots, now)
+            .unwrap();
+        for session in &mut self.slots {
+            let host = &mut session.host;
+            if let Some(phase) = orders.change(host.slot) {
+                host.bind(now, &mut self.output, Some(phase));
+            }
+        }
+        self.slots[0].host.camp_member(now).unwrap().phase.unwrap()
+    }
+
+    pub(super) fn walk_to(&mut self, second: u64, x: f32, y: f32) {
+        self.event(
+            0,
+            second,
+            motion(MotionAnswer::Sent {
+                created: self.start + Duration::from_secs(second),
+                position: WorldPosition {
+                    x,
+                    y,
+                    z: 4.,
+                    heading: 0.,
+                },
+                refused: None,
+            }),
+        );
+    }
+
+    fn near_patrol() -> Self {
+        let mut party = Self::outbound();
+        party.walk_to(2, 27., 55.);
+        assert!(matches!(party.tick(2), Phase::Tag(42, _)));
+        assert_eq!(party.pull.stage(), "tag");
+        assert!(matches!(
+            party.slots[0].host.controller.as_ref().unwrap().goal(),
+            GoalDirective::EngageTarget { spawn_id: 42, .. }
+        ));
+        party
+    }
+}
+
+#[test]
+fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
+    // The wall spans the floor between camp and the patrol at y=60.
+    // The second planned NPC is on the camp side at y=-80.
+    let faces = [
+        ([-110., -3., -60.], [90., 0., 60.]),
+        ([40., 0., -65.], [43., 25., 65.]),
+    ]
+    .into_iter()
+    .flat_map(|(a, b)| eq_client_movement::fixtures::solid_box(a.into(), b.into()))
+    .collect();
+    let mut cache = zone::cache::tests::meshed_zone(faces);
+    let mut party = Party::setup(Some(&mut cache));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["spawns"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"],"respawn_secs":640
+        }));
+    party.plan = serde_json::from_value(plan).unwrap();
+    let near = Phase::WalkOut([30., 60., 3.75]);
+    assert_eq!(party.tick(0), near);
+    let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
+    *party.slots[0].host.motion.test_driver() =
+        eq_client_agent::AgentMovement::with_background(jobs.clone());
+    let mut arrived = false;
+    for frame in 1..=40 {
+        let now = party.start + Duration::from_millis(frame * 50);
+        // The planner leads as near as it can. Stand at the end of that way.
+        if !arrived && party.slots[0].host.route_left([30., 60., 3.75]).is_some() {
+            arrived = true;
+            party.walk_to(0, 30., 38.);
+        }
+        let host = &mut party.slots[0].host;
+        host.motion.test_clock(now);
+        host.prepare_ordered(
+            Some(&mut cache),
+            now,
+            &mut party.output,
+            false,
+            Some(&crate::run::camp::Orders::default()),
+        );
+        if let Some(step) = host.decide(now, None, &mut party.output) {
+            let GoalDirective::MoveTo {
+                x,
+                y,
+                z,
+                stop_radius,
+            } = step.obs.goal
+            else {
+                panic!("expected walk out")
+            };
+            let reply = AgentActionReply {
+                agent_id: step.agent_id,
+                session_id: step.session_id,
+                control_epoch: step.control_epoch,
+                tick_id: step.tick_id,
+                policy_version: 1,
+                intent: AgentIntent {
+                    locomotion: LocomotionIntent::NavigateTo {
+                        x,
+                        y,
+                        z,
+                        stop_radius,
+                    },
+                    ..AgentIntent::default()
+                },
+            };
+            assert!(host.apply_reply(now, reply, &mut party.output));
+        }
+        host.advance(now);
+        jobs.run();
+        if host.walk_failed() {
+            break;
+        }
+    }
+    assert!(arrived && party.slots[0].host.motion.test_driver().blocked());
+    assert_eq!(party.tick(1), Phase::Return);
+    party.walk_to(2, 1., 2.);
+    assert_eq!(party.tick(2), Phase::Hold);
+    assert_eq!(party.retry(10), Phase::Hold);
+    assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 3.75]));
+    // End the second walk without moving the clock for the first one.
+    party.event(
+        0,
+        12,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 29,
+        },
+    );
+    assert_eq!(party.tick(12), Phase::Hold);
+    party.event(
+        0,
+        13,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 95,
+        },
+    );
+    assert_eq!(party.retry(61), near);
+}
+
+#[test]
+fn a_successful_handover_does_not_defer_the_patrol() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    party.walk_to(6, 1., 2.);
+    party.arrive(6, 42);
+    party.tick(6);
+    party.swing(1, 7, 9, 42);
+    party.tick(7);
+    assert_eq!(party.pull.stage(), "done");
+    party.event(
+        0,
+        16,
+        WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                x: 30.,
+                y: 60.,
+                z: 3.75,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    assert!(matches!(party.retry(17), Phase::WalkOut(_)));
+}
+
+#[test]
+fn failed_tags_and_silent_pulls_skip_the_spawn_but_low_health_does_not() {
+    let mut party = Party::near_patrol();
+    assert_eq!(party.tick(12), Phase::Return);
+    party.walk_to(13, 1., 2.);
+    assert_eq!(party.tick(13), Phase::Hold);
+    assert_eq!(party.retry(71), Phase::Hold);
+    assert!(matches!(party.retry(72), Phase::WalkOut(_)));
+
+    for low in [false, true] {
+        let mut party = Party::near_patrol();
+        party.swing(0, 3, 9, 42);
+        assert_eq!(party.tick(3), Phase::Return);
+        party.walk_to(6, 1., 2.);
+        assert_eq!(party.tick(6), Phase::Hold);
+        if low {
+            party.event(
+                0,
+                13,
+                WorldEvent::HealthPercent {
+                    spawn_id: 9,
+                    percent: 29,
+                },
+            );
+        }
+        party.tick(13);
+        party.event(
+            0,
+            14,
+            WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent: 95,
+            },
+        );
+        assert_eq!(matches!(party.retry(23), Phase::WalkOut(_)), low);
+    }
+}
+
+#[test]
+fn one_missed_swing_turns_home_even_with_an_add_and_another_hit_halfway_back() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    party.incoming(3, 45);
+    assert_eq!(party.tick(3), Phase::Return);
+    assert!(matches!(
+        party.slots[0].host.controller.as_ref().unwrap().goal(),
+        GoalDirective::MoveTo { .. }
+    ));
+    party.walk_to(5, 16., 32.);
+    party.event(
+        0,
+        5,
+        WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                x: 20.,
+                y: 40.,
+                z: 4.,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    for (slot, target_id) in [9, 43, 43].into_iter().enumerate() {
+        party.event(
+            slot,
+            5,
+            WorldEvent::Damage(Damage {
+                source_id: 42,
+                target_id,
+                kind: 4,
+                spell_id: None,
+                outcome: DamageOutcome::Hit(1),
+                push: None,
+            }),
+        );
+    }
+    assert_eq!(party.tick(5), Phase::Return);
+    let now = party.start + Duration::from_secs(5);
+    assert!(
+        party
+            .slots
+            .iter()
+            .all(|s| !s.host.camp_member(now).unwrap().fighting)
+    );
+    party.walk_to(7, 1., 2.);
+    party.arrive(7, 42);
+    assert_eq!(party.tick(7), Phase::Hold);
+    assert_eq!(party.pull.stage(), "handover");
+    party.arrive(8, 45);
+    party.swing(1, 8, 9, 42);
+    party.tick(8);
+    assert_eq!(party.pull.stage(), "handover");
+    party.swing(1, 9, 9, 45);
+    party.tick(9);
+    assert_eq!(party.pull.stage(), "done");
+}
+
+#[test]
+fn the_puller_waits_for_the_group_and_a_fresh_sighting() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.event(
+        1,
+        0,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 49,
+        },
+    );
+    assert_eq!(party.tick(0), Phase::Hold);
+    party.event(
+        1,
+        1,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 95,
+        },
+    );
+    assert_eq!(party.tick(1), Phase::Hold);
+    assert_eq!(party.pull.stage(), "waiting");
+}
+
+#[test]
+fn the_first_landed_blow_also_ends_the_tag_without_waiting_for_retaliation() {
+    let mut party = Party::near_patrol();
+    party.event(
+        0,
+        3,
+        WorldEvent::Damage(Damage {
+            source_id: 9,
+            target_id: 42,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(1),
+            push: None,
+        }),
+    );
+    assert_eq!(party.tick(3), Phase::Return);
+    party.event(0, 4, WorldEvent::Despawn(42));
+    assert_eq!(party.tick(4), Phase::Return);
+    assert_eq!(party.pull.stage(), "done");
+}
+
+#[test]
+fn an_incoming_miss_keeps_the_tank_home_but_allows_one_tag() {
+    let mut party = Party::near_patrol();
+    party.incoming(3, 42);
+    assert!(matches!(party.tick(3), Phase::Tag(42, _)));
+    let now = party.start + Duration::from_secs(3);
+    assert!(!party.slots[1].host.camp_member(now).unwrap().fighting);
+    party.swing(0, 4, 9, 42);
+    assert_eq!(party.tick(4), Phase::Return);
+}
+
+#[test]
+fn no_response_for_ten_seconds_ends_the_pull_even_if_already_home() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    party.walk_to(6, 1., 2.);
+    assert_eq!(party.tick(6), Phase::Hold);
+    party.tick(12);
+    assert_eq!(party.pull.stage(), "home");
+    party.tick(13);
+    assert_eq!(party.pull.stage(), "done");
+    party.incoming(14, 42);
+    party.tick(14);
+    assert!(
+        party.slots[1]
+            .host
+            .camp_member(party.start + Duration::from_secs(14))
+            .unwrap()
+            .fighting
+    );
+}
+
+#[test]
+fn a_dead_missing_or_replaced_target_cannot_be_tagged() {
+    for end in 0..3 {
+        let mut party = Party::outbound();
+        party.walk_to(1, 22., 42.);
+        if end == 0 {
+            party.event(
+                0,
+                1,
+                WorldEvent::Death(eq_client_core::Death {
+                    spawn_id: 42,
+                    killer_id: 45,
+                    corpse_id: 42,
+                    bind_zone_id: 0,
+                    killing_blow: None,
+                    corpse_name: None,
+                }),
+            );
+        } else {
+            party.event(0, 1, WorldEvent::Despawn(42));
+            if end == 2 {
+                party.event(0, 1, WorldEvent::Spawns(vec![attacker()]));
+            }
+        }
+        assert_eq!(party.tick(1), Phase::Return);
+        assert_eq!(party.pull.stage(), "done");
+    }
+}
+
+#[test]
+fn another_players_first_swing_abandons_the_tag() {
+    let mut party = Party::near_patrol();
+    let mut stranger = attacker();
+    stranger.spawn_id = 46;
+    stranger.name = "Stranger".into();
+    stranger.kind = SpawnKind::Player;
+    party.event(0, 3, WorldEvent::Spawns(vec![stranger]));
+    party.swing(0, 3, 46, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    assert_eq!(party.pull.stage(), "done");
+}
+
+#[test]
+fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
+    let mut party = Party::outbound();
+    party.walk_to(1, 20., 40.);
+    assert!(matches!(party.tick(1), Phase::WalkOut(_)));
+    assert_eq!(party.tick(6), Phase::Return);
+    let mut party = Party::near_patrol();
+    assert_eq!(party.tick(12), Phase::Return);
+    let mut party = Party::outbound();
+    party.walk_to(1, 20., 40.);
+    party.incoming(1, 45);
+    assert_eq!(party.tick(1), Phase::Return);
+    assert_eq!(party.pull.stage(), "home");
+}

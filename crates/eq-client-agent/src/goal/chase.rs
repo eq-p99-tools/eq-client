@@ -100,6 +100,39 @@ struct Trail {
     abandoned: bool,
 }
 
+impl Trail {
+    fn start(hit: Duration, distance: f32) -> Self {
+        Self {
+            contact: hit,
+            best: distance,
+            progress: hit,
+            chasing: false,
+            abandoned: false,
+        }
+    }
+
+    fn refresh(&mut self, hit: Duration, distance: f32) {
+        if hit > self.contact {
+            self.contact = hit;
+            self.progress = hit;
+            self.abandoned = false;
+            self.best = distance;
+        }
+    }
+
+    fn stalled(&mut self, now: Duration, distance: f32, running: bool) -> bool {
+        // Measure progress from the first visible flight. The victim window
+        // can hide the first few seconds after a swing.
+        let starting =
+            running && !self.chasing && !self.abandoned && now.saturating_sub(self.contact) < STALL;
+        if starting || distance + 0.5 < self.best {
+            self.best = distance;
+            self.progress = now;
+        }
+        now.saturating_sub(self.progress) >= STALL
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Chases {
     admission: Option<u64>,
@@ -111,6 +144,26 @@ pub(crate) struct Chases {
 }
 
 impl Chases {
+    pub(crate) fn deferred(&self, key: Key, now: Duration) -> bool {
+        self.approaches
+            .get(&key)
+            .and_then(|a| a.retry_at)
+            .is_some_and(|until| now < until)
+    }
+
+    pub(crate) fn stop_held(&mut self, hold: &crate::PullHold) {
+        if self
+            .walk
+            .as_ref()
+            .is_some_and(|w| hold.veto(w.key.0, w.key.1, false))
+        {
+            self.walk = None;
+        }
+        self.engaged.retain(|&(id, rev)| !hold.veto(id, rev, false));
+        self.trails
+            .retain(|&(id, rev), _| !hold.veto(id, rev, false));
+    }
+
     // Only movement frames contribute time. Live receipt checks and
     // automatic rest can project the same observation more than once.
     pub(crate) fn walk(&mut self, key: Key, span: Duration, route: Option<f32>) {
@@ -152,10 +205,13 @@ impl Chases {
 }
 
 pub(crate) struct Pursuit<'a> {
+    tag_filter: Option<&'a crate::CampFilter>,
+    pub(crate) hold: &'a crate::PullHold,
     walk: Option<Walk>,
     state: &'a mut Chases,
     attacked: bool,
     anchor: Option<([f32; 3], f32)>,
+    follows_tank: bool,
     now: Duration,
     me: &'a crate::SelfObs,
     group: &'a [GroupMemberObs],
@@ -205,10 +261,14 @@ impl GoalSource {
         (
             self.rest.as_ref().unwrap_or(&self.base),
             Pursuit {
+                tag_filter: self.tag_filter.as_ref(),
+                hold: &self.hold,
                 walk: state.walk.take(),
                 state,
                 attacked: victims.under_attack(world, now),
                 anchor,
+                follows_tank: self.hold.follows_tank
+                    && matches!(self.base, GoalDirective::HoldCamp { .. }),
                 now,
                 me,
                 group,
@@ -230,8 +290,7 @@ impl Pursuit<'_> {
     }
 
     fn excluded(&mut self, key: Key, actor: &ActorObs) -> bool {
-        let approaches = &mut self.state.approaches;
-        if approaches.get(&key).is_some_and(|a| a.retry_at.is_some()) {
+        if self.state.deferred(key, self.now) {
             return true;
         }
         if actor.combat.goal_authorized
@@ -240,7 +299,7 @@ impl Pursuit<'_> {
             && !self.me.status.unconscious
             && let Some(walk) = self.walk.as_ref().filter(|w| w.key == key)
         {
-            let approach = approaches.entry(key).or_default();
+            let approach = self.state.approaches.entry(key).or_default();
             if let Some(best) = approach.advance(walk, actor.distance) {
                 approach.retry_at = Some(self.now.saturating_add(RETRY));
                 eprintln!(
@@ -254,6 +313,9 @@ impl Pursuit<'_> {
     }
 
     pub(crate) fn assess(&mut self, actor: &mut ActorObs, facts: TargetEvidence) {
+        if let Some(filter) = self.tag_filter {
+            actor.combat.goal_authorized &= filter.matches(actor);
+        }
         let key = (actor.spawn_id, actor.revision);
         if !facts.eligible(actor) || actor.hostility == Hostility::Friendly {
             self.state.trails.remove(&key);
@@ -265,6 +327,9 @@ impl Pursuit<'_> {
         // Later the same NPC counts like any other inside the camp.
         if !recent && self.state.trails.get(&key).is_some_and(|t| t.abandoned) {
             self.state.trails.remove(&key);
+        }
+        if self.follows_tank && !recent && !self.state.trails.contains_key(&key) {
+            actor.combat.goal_authorized = false;
         }
         if recent {
             self.state.approaches.remove(&key);
@@ -288,23 +353,22 @@ impl Pursuit<'_> {
         if !recent && !self.state.trails.contains_key(&key) {
             return;
         }
-        let trail = self.state.trails.entry(key).or_insert(Trail {
-            contact: hit,
-            best: actor.distance,
-            progress: hit,
-            chasing: false,
-            abandoned: false,
-        });
-        if hit > trail.contact {
-            trail.contact = hit;
-            trail.progress = hit;
-            trail.abandoned = false;
-            trail.best = actor.distance;
-        }
+        // Still project attackability. Time spent waiting for the tank
+        // cannot make a runner count as a stalled pursuit.
+        let held = self.hold.holds(actor);
+        let mut candidate = Trail::start(hit, actor.distance);
+        let trail = if held {
+            &mut candidate
+        } else {
+            self.state.trails.entry(key).or_insert(candidate)
+        };
+        trail.refresh(hit, actor.distance);
         if actor.combat.is_hitting_me || actor.combat.hitting_group_member.is_some() {
             // Bridge the last swing to the first pursuit decision. The
             // regular victim window can expire between two host beats.
-            self.state.engaged.insert(key);
+            if !held {
+                self.state.engaged.insert(key);
+            }
             return;
         }
         // A switch to an outsider also ends pursuit. That victim is
@@ -323,22 +387,8 @@ impl Pursuit<'_> {
                 .hypot(p[2] - center[2])
                 <= limit
         };
-        // The last swing hides the flight for its whole window. Measure the
-        // pursuit from where it starts, not from melee range at that swing.
-        if running
-            && !trail.chasing
-            && !trail.abandoned
-            && self.now.saturating_sub(trail.contact) < STALL
-        {
-            trail.best = actor.distance;
-            trail.progress = self.now;
-        }
-        if actor.distance + 0.5 < trail.best {
-            trail.best = actor.distance;
-            trail.progress = self.now;
-        }
-        let stalled = self.now.saturating_sub(trail.progress) >= STALL;
-        if stalled && !trail.abandoned && (running || trail.chasing) {
+        let stalled = trail.stalled(self.now, actor.distance, running);
+        if stalled && !trail.abandoned && (running || trail.chasing) && !held {
             // Walking after it did not help. Leave it alone for a minute.
             self.state.trails.remove(&key);
             self.state.approaches.insert(
@@ -361,8 +411,10 @@ impl Pursuit<'_> {
             return;
         }
         trail.chasing |= running;
-        self.state.engaged.insert(key);
-        self.state.active = true;
+        if !held {
+            self.state.engaged.insert(key);
+            self.state.active = true;
+        }
         actor.attackable = true;
         actor.combat.goal_authorized = true;
     }

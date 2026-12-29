@@ -3,6 +3,31 @@
 //! answers a step.
 use super::*;
 
+#[test]
+fn a_stationary_fighter_does_not_inherit_a_stalled_walk() {
+    let mut rig = Rig::new(
+        16,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    acknowledge_speed(&mut rig, true);
+    for _ in 0..2 {
+        rig.host.motion.test_controls().sample.recent.record(
+            rig.now,
+            glam::Vec3::X,
+            glam::Vec3::ZERO,
+        );
+        rig.now += Duration::from_millis(50);
+    }
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    let step = rig.host.decide(rig.now, None, &mut rig.output).unwrap();
+    assert!(step.obs.target.as_ref().unwrap().combat.is_hitting_me);
+    assert!(!step.obs.self_state.status.stuck);
+}
+
 /// Walk for `walking` decisions, then stand. Returns each decision's place
 /// and speed. With `late`, the answers wait for every second frame.
 fn decisions(walking: u32, late: bool) -> Vec<([f32; 3], [f32; 3])> {

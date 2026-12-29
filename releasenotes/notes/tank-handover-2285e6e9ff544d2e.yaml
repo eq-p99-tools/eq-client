@@ -1,0 +1,3 @@
+features:
+  - "After the tank swings at a pulled opponent, the puller and damage dealers at camp assist the tank, also when it switches to another opponent there. If the tank cannot swing, the group resumes camp defense after four seconds."
+  - "A free damage dealer that assists a group member now joins that member's fight when several opponents attack, instead of taking the nearest one."

@@ -1,0 +1,340 @@
+//! Drive the coordinator with received melee events and local spawn identities.
+use super::*;
+use crate::{run::camp::Pull, session::Session};
+
+#[path = "handover.rs"]
+mod handover;
+#[path = "ranged.rs"]
+mod ranged;
+#[path = "walk_up.rs"]
+mod walk_up;
+
+struct Party {
+    // Keep the command channels open while exercising the real walker.
+    sent: Vec<std::sync::mpsc::Receiver<ClientCommand>>,
+    sighting: Option<eq_client_agent::AgentObservation>,
+    slots: Vec<Session>,
+    plan: Plan,
+    pull: Pull,
+    output: Output,
+    start: Instant,
+}
+
+impl Party {
+    fn tagged() -> Self {
+        Self::setup(None)
+    }
+
+    fn setup(cache: Option<&mut ZoneCache>) -> Self {
+        let walking = cache.is_some();
+        let args = planned();
+        let mut rigs = Vec::new();
+        for launch in args.clients(group::roster_field).unwrap() {
+            let mut rig = Rig::for_slot(launch.slot, launch.options, 64);
+            rig.host.group = launch.group;
+            rig.host.duration = Duration::from_secs(90);
+            admit_beside(&mut rig, |me, enemy| {
+                if launch.slot == 2 {
+                    me.name = "Tarin".into();
+                    let mut skills = vec![0; 80];
+                    skills[usize::try_from(eq_client_agent::Ability::Taunt.skill()).unwrap()] = 50;
+                    me.skills = Some(skills);
+                }
+                me.position.x = 1.;
+                me.position.y = if launch.slot == 1 { -60. } else { 2. };
+                enemy.position.y = -60.;
+                if walking {
+                    me.position.y = 2.;
+                    enemy.name = "a_patrol001".into();
+                    enemy.position.x = 30.;
+                    enemy.position.y = 60.;
+                }
+            });
+            let mut add = attacker();
+            add.spawn_id = 45;
+            add.position.y = -80.;
+            rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![add])));
+            if launch.slot != 1 {
+                let mut friend = attacker();
+                friend.spawn_id = 43;
+                friend.kind = SpawnKind::Player;
+                friend.name = "Rin".into();
+                friend.position.y = -60.;
+                rig.receive(ClientEvent::World(WorldEvent::Group(
+                    eq_client_core::group::GroupUpdate::Members {
+                        leader: "Rin".into(),
+                        members: vec!["Rin".into()],
+                    },
+                )));
+                rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![friend])));
+            }
+            rigs.push(rig);
+        }
+        let mut start = rigs.last().unwrap().now;
+        let mut sighting = None;
+        if let Some(cache) = cache {
+            for rig in &mut rigs {
+                rig.now = start;
+                rig.host.start_group_run(start, &mut rig.output);
+                if rig.host.slot == 1 {
+                    rig.host.sight.watch();
+                }
+                let step = sample(args.camp_plan.as_ref().unwrap(), rig, cache, 0);
+                if rig.host.slot == 1 {
+                    sighting = Some(step.obs);
+                }
+            }
+            start += Duration::from_millis(50);
+        }
+        let (slots, sent) = rigs
+            .into_iter()
+            .map(|mut rig| {
+                if !walking {
+                    rig.host.start_group_run(start, &mut rig.output);
+                }
+                (Session::offline(rig.host), rig.sent)
+            })
+            .unzip();
+        let mut party = Self {
+            sent,
+            sighting,
+            slots,
+            plan: args.camp_plan.unwrap(),
+            pull: Pull::default(),
+            output: Output::default(),
+            start,
+        };
+        if !walking {
+            party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
+        }
+        party
+    }
+
+    fn event(&mut self, index: usize, second: u64, event: WorldEvent) {
+        let now = self.start + Duration::from_secs(second);
+        self.slots[index]
+            .host
+            .receive(ClientEvent::World(event), now, &mut self.output);
+    }
+
+    fn swing(&mut self, slot: usize, second: u64, source_id: u16, target_id: u16) {
+        self.event(
+            slot,
+            second,
+            WorldEvent::Damage(Damage {
+                source_id,
+                target_id,
+                kind: 4,
+                spell_id: None,
+                outcome: DamageOutcome::Miss,
+                push: None,
+            }),
+        );
+    }
+
+    fn incoming(&mut self, second: u64, id: u16) {
+        for (slot, target) in [9, 43, 43].into_iter().enumerate() {
+            self.swing(slot, second, id, target);
+        }
+    }
+
+    fn snapshot(&mut self, second: u64) -> Vec<bool> {
+        let now = self.start + Duration::from_secs(second);
+        self.pull.apply(&self.plan, &mut self.slots, now);
+        self.slots
+            .iter()
+            .filter_map(|s| s.host.camp_member(now).map(|m| m.fighting))
+            .collect()
+    }
+
+    fn arrive(&mut self, second: u64, id: u16) {
+        self.event(
+            0,
+            second,
+            WorldEvent::Position {
+                spawn_id: id,
+                position: WorldPosition {
+                    x: 1.,
+                    y: 2.,
+                    z: 4.,
+                    heading: 0.,
+                },
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            },
+        );
+    }
+}
+
+#[test]
+fn hold_precedes_the_phase_decision_and_a_missed_tank_swing_releases_only_that_enemy() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    let orders = party
+        .plan
+        .coordinate(party.slots.iter().map(|s| &s.host), party.start)
+        .unwrap();
+    assert_eq!(orders.change(1), Some(Phase::Return));
+    assert_eq!(orders.change(2), Some(Phase::Hold));
+    party.incoming(1, 45);
+    assert_eq!(party.snapshot(1), [false; 3]);
+    party.arrive(2, 42);
+    assert_eq!(party.snapshot(2), [false, true, false]);
+    party.swing(1, 3, 9, 45);
+    assert_eq!(party.snapshot(3), [false, true, false]);
+    party.swing(1, 4, 9, 42);
+    assert_eq!(party.snapshot(4), [true; 3]);
+    // The first opponent's contact has expired. The add remains held.
+    party.incoming(5, 45);
+    party.arrive(5, 45);
+    // The puller is still on the way, so report progress before the stall limit.
+    party.event(
+        0,
+        5,
+        WorldEvent::MotionAnswer(Admitted {
+            session_id: 7,
+            event: MotionAnswer::Sent {
+                created: party.start + Duration::from_secs(5),
+                position: WorldPosition {
+                    y: -50.,
+                    x: 1.,
+                    z: 4.,
+                    heading: 0.,
+                },
+                refused: None,
+            },
+        }),
+    );
+    assert_eq!(party.snapshot(5), [false, true, false]);
+    assert_eq!(party.snapshot(9), [true; 3]);
+}
+
+#[test]
+fn a_missing_tank_skips_the_wait_and_a_dead_puller_ends_the_pull() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.slots.remove(1);
+    party.arrive(1, 42);
+    assert_eq!(party.snapshot(1), [true; 2]);
+
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.event(
+        0,
+        1,
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 9,
+            killer_id: 42,
+            corpse_id: 9,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+    assert_eq!(party.snapshot(1), [true; 2]);
+}
+
+#[test]
+fn an_attacked_helper_defends_immediately_and_the_tank_can_take_over() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.swing(2, 1, 42, 9);
+    assert_eq!(party.snapshot(1), [false, true, true]);
+}
+
+#[test]
+fn low_health_stall_and_loss_of_the_puller_end_the_hold() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    party.event(
+        0,
+        0,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 30,
+        },
+    );
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.event(
+        0,
+        1,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 29,
+        },
+    );
+    assert_eq!(party.snapshot(1), [true; 3]);
+
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.incoming(4, 42);
+    assert_eq!(party.snapshot(4), [false; 3]);
+    assert_eq!(party.snapshot(5), [true; 3]);
+
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.slots.remove(0);
+    assert_eq!(party.snapshot(1), [true; 2]);
+}
+
+#[test]
+fn even_a_moving_puller_loses_the_hold_at_sixty_seconds() {
+    let mut party = Party::tagged();
+    for step in 0..=15_u16 {
+        let second = u64::from(step) * 4;
+        party.event(
+            0,
+            second,
+            motion(MotionAnswer::Sent {
+                created: party.start + Duration::from_secs(second),
+                position: WorldPosition {
+                    y: -60. + f32::from(step),
+                    x: 1.,
+                    z: 4.,
+                    heading: 0.,
+                },
+                refused: None,
+            }),
+        );
+        party.incoming(second, 42);
+        assert_eq!(party.snapshot(second), [second == 60; 3]);
+    }
+}
+
+#[test]
+fn a_puller_already_at_the_anchor_waits_for_a_slower_creature() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.incoming(2, 42);
+    party.event(
+        0,
+        3,
+        motion(MotionAnswer::Sent {
+            created: party.start + Duration::from_secs(3),
+            position: WorldPosition {
+                y: 2.,
+                x: 1.,
+                z: 4.,
+                heading: 0.,
+            },
+            refused: None,
+        }),
+    );
+    // Standing at the anchor is no stall: the handover still comes.
+    for second in 3..=9 {
+        assert_eq!(party.snapshot(second), [false; 3], "{second}");
+    }
+    party.arrive(10, 42);
+    party.incoming(10, 42);
+    assert_eq!(party.snapshot(10), [false, true, false]);
+    party.swing(1, 11, 9, 42);
+    assert_eq!(party.snapshot(11), [true; 3]);
+}

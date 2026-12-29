@@ -181,14 +181,22 @@ pub(crate) fn next_login(
 pub(crate) fn prepare_frame(
     sessions: &mut [Session],
     args: &Args,
+    pull: &mut camp::Pull,
     cache: &mut Option<ZoneCache>,
     output: &mut Output,
     now: Instant,
 ) -> Result<(), String> {
+    // Only a planned pull can supply a tag. A hit on an ordinary
+    // return from combat must still switch the member back to fighting.
+    if args.camp_plan.is_none() {
+        for session in &mut *sessions {
+            session.host.swings.clear();
+        }
+    }
     let orders = args
         .camp_plan
         .as_ref()
-        .map(|plan| plan.coordinate(sessions.iter().map(|s| &s.host), now))
+        .map(|plan| pull.coordinate(plan, sessions, now))
         .transpose();
     if orders.is_err() {
         for session in &mut *sessions {
@@ -224,6 +232,7 @@ fn drive(
         phase: 0,
     };
     let mut batch_id = 0;
+    let mut pull = camp::Pull::default();
     let mut setup = crate::group::diagnostics::Setup::new(pending.as_slice());
     loop {
         if let Some(launch) = next_login(&mut pending, sessions.last().map(|s| &s.host)) {
@@ -248,7 +257,7 @@ fn drive(
         }
         let now = Instant::now();
         if frame.is_some() {
-            result = result.and(prepare_frame(sessions, args, cache, output, now));
+            result = result.and(prepare_frame(sessions, args, &mut pull, cache, output, now));
         }
         for session in sessions.iter_mut() {
             if session.host.done() {

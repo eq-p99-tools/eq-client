@@ -139,6 +139,29 @@ impl Driver {
         Some(route.distance_left(feet, self.planned_actor?))
     }
 
+    /// Remaining distance on a planned point walk. Never reuse the route
+    /// from a previous directive while the next walk is starting.
+    pub fn point_distance(&self, at: WorldPosition, destination: [f32; 3]) -> Option<f32> {
+        let scope = self.scope.as_ref()?;
+        let Destination::Point(point, _) = &scope.destination else {
+            return None;
+        };
+        let [x, y, z] = destination;
+        if *point
+            != Vec3::from_array(render_position(WorldPosition {
+                x,
+                y,
+                z,
+                heading: 0.,
+            }))
+        {
+            return None;
+        }
+        let route = self.route.as_ref().filter(|r| r.remaining() != 0)?;
+        let feet = Vec3::from_array(render_position(at)) - Vec3::Y * scope.body[2];
+        Some(route.distance_left(feet, *point))
+    }
+
     fn track_actor(&mut self, actor: Vec3, desired_range: f32) {
         // A rear waypoint rotates as we circle. Only movement of the
         // actual opponent can make the destination stale.
@@ -1458,6 +1481,32 @@ mod tests {
         );
         assert_eq!(jobs.run(), 1);
         assert!(!driver.searching());
+    }
+
+    #[test]
+    fn point_walk_measures_the_detour_only_for_its_own_destination() {
+        let (session, _) = actor();
+        let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+        faces.extend(solid_box(Vec3::new(8., 0., -5.), Vec3::new(10., 12., 5.)));
+        let collision = CollisionWorld::new(faces).unwrap();
+        let mut driver = Driver::default();
+        let goal = at(20.);
+        let destination = [goal.x, goal.y, goal.z];
+        for tick in 0..20 {
+            let mut input = frame(&session, &collision);
+            input.now = Duration::from_millis(tick * 50);
+            if driver
+                .frame(input)
+                .navigate(goal.x, goal.y, goal.z, 1.)
+                .is_some()
+            {
+                break;
+            }
+        }
+        assert!(driver.point_distance(at(0.), destination).unwrap() > 20.);
+        assert!(driver.point_distance(at(0.), [0.; 3]).is_none());
+        driver.clear();
+        assert!(driver.point_distance(at(0.), destination).is_none());
     }
 
     #[test]
