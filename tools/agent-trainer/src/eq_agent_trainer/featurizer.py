@@ -163,6 +163,8 @@ class FeaturizerConfig:
         if not isinstance(data, dict):
             raise ValueError(f"Expected dict for FeaturizerConfig, got {type(data).__name__}")
         kwargs = dict(data)
+        # A config saved before `mask_stuck` belongs to a model that learned with `stuck`.
+        kwargs.setdefault("mask_stuck", False)
         if "ability_slots" in kwargs:
             kwargs["ability_slots"] = tuple(kwargs["ability_slots"])
         if "con_color_slots" in kwargs:

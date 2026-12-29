@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
 from eq_agent_trainer.constants import ABILITY_SLOTS, MAX_GROUP_MEMBERS, MAX_NEARBY_ACTORS
 from eq_agent_trainer.contract import (
@@ -47,6 +48,8 @@ from eq_agent_trainer.featurizer import (
     featurize_observation,
     target_ptr_changes_target,
 )
+from eq_agent_trainer.ipc_server import load_engine_from_checkpoint
+from eq_agent_trainer.model import TacticalPolicyNet
 from tests.synthetic_fixtures import (
     make_abilities,
     make_actor,
@@ -684,3 +687,24 @@ def test_stuck_input_blanked_by_default_and_roundtrips_config(tmp_path: Path) ->
         cfg_path = tmp_path / f"fcfg_{flag}.json"
         FeaturizerConfig(mask_stuck=flag).save_json(cfg_path)
         assert FeaturizerConfig.load_json(cfg_path).mask_stuck is flag
+
+
+def test_a_model_saved_before_mask_stuck_keeps_seeing_stuck(tmp_path: Path) -> None:
+    """Models trained with the raw `stuck` input must be served with it."""
+    old = FeaturizerConfig().to_dict()
+    del old["mask_stuck"]
+    assert FeaturizerConfig.from_dict(old).mask_stuck is False
+
+    weights = TacticalPolicyNet().state_dict()
+    envelope = {"policy_version": 1, "state_dict": weights}
+    for name, payload, expected in (
+        ("old.pt", {**envelope, "featurizer_config": old}, False),
+        ("bare.pt", weights, False),
+        ("new.pt", {**envelope, "featurizer_config": FeaturizerConfig().to_dict()}, True),
+    ):
+        path = tmp_path / name
+        torch.save(payload, path)
+        engine = load_engine_from_checkpoint(path, device="cpu")
+        assert engine.featurizer_config.mask_stuck is expected, name
+    fresh = load_engine_from_checkpoint(None, device="cpu")
+    assert fresh.featurizer_config.mask_stuck is True

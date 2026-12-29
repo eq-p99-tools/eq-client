@@ -913,6 +913,9 @@ def load_engine_from_checkpoint(
             )
         if file_fcfg is not None:
             resolved_fcfg = file_fcfg
+        elif featurizer_config is None:
+            # Weights without any saved config also predate `mask_stuck`.
+            resolved_fcfg = dataclasses.replace(DEFAULT_FEATURIZER_CONFIG, mask_stuck=False)
         validated = validate_policy_state_dict(model, sd_raw)
         model.load_state_dict(validated)
         version = file_ver if file_ver is not None else 1
