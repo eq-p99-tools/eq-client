@@ -53,7 +53,7 @@ pub struct RecordingReport {
 }
 
 impl RecordingReport {
-    fn publish(&self, path: &Path) -> io::Result<()> {
+    fn publish(&self, path: &Path, time_limit_slots: &[u32]) -> io::Result<()> {
         // Do not copy paths or encoder diagnostics into a portable report.
         let error = self.error.as_ref().map(|error| match error {
             RecordingError::Compression => "compression",
@@ -64,10 +64,13 @@ impl RecordingReport {
             RecordingError::Frame(_) => "frame",
             RecordingError::Io(_) => "io",
         });
-        let data = serde_json::json!({
+        let mut data = serde_json::json!({
             "observation_revision": crate::observe::OBSERVATION_REVISION,
             "frames": self.frames, "bytes": self.bytes, "lost": self.lost, "error": error
         });
+        if !time_limit_slots.is_empty() {
+            data["time_limit_slots"] = serde_json::json!(time_limit_slots);
+        }
         let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
         serde_json::to_writer(&mut temp, &data)?;
@@ -178,7 +181,13 @@ impl TrajectoryWriter {
     /// Drain accepted frames, synchronize the file and join the worker.
     /// Publish the final counts beside the recording as `.report.json`.
     /// A recording error takes precedence over a failure to publish the report.
-    pub fn finish(mut self) -> RecordingReport {
+    pub fn finish(self) -> RecordingReport {
+        self.finish_with_time_limits(&[])
+    }
+
+    /// Finish a shared recording and identify the slots truncated by their
+    /// run clock. This is sidecar metadata, independent of the v1 frames.
+    pub fn finish_with_time_limits(mut self, slots: &[u32]) -> RecordingReport {
         self.stop();
         let mut report = self.worker.join().unwrap_or_else(|_| RecordingReport {
             error: Some(RecordingError::Worker),
@@ -188,7 +197,7 @@ impl TrajectoryWriter {
         if self.full && report.error.is_none() {
             report.error = Some(RecordingError::Full);
         }
-        if let Err(error) = report.publish(&self.report_path) {
+        if let Err(error) = report.publish(&self.report_path, slots) {
             report.error.get_or_insert(RecordingError::Io(error));
         }
         report
@@ -303,6 +312,19 @@ mod tests {
             })
         );
         assert_eq!(fs::read_dir(path.0.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_time_limit_marks_the_slot_without_a_terminal_frame() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let mut writer = TrajectoryWriter::create(&path.0, header, 100_000).unwrap();
+        let sample = frame();
+        let slot = sample.agent_id;
+        writer.submit(sample).unwrap();
+        let report = writer.finish_with_time_limits(&[slot]);
+        assert_eq!(report.frames, 1);
+        assert_eq!(path.report()["time_limit_slots"], serde_json::json!([slot]));
     }
 
     #[test]

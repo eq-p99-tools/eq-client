@@ -187,25 +187,32 @@ failure category on standard error. Raw SDK errors may contain private
 details and are omitted. A connection or protocol failure alone does not
 identify a specific server refusal. No failed login is retried.
 
-At the end of a run or a setup timeout the host waits up to 60 seconds
-for incoming attacks to stop, using the policy's five-second quiet window.
-Each character counts from the last swing at them, even if the attacker
-switches targets.
-After a confirmed `--group` start, all slots share that first wait.
-Helpers keep assisting while any member is under attack. The local
-heuristic handles defense without asking the model or starting new pulls.
-Once the group is quiet, each slot releases movement and waits for the
-character to stop before sitting and camping. Attacks during this wait
-still trigger defense. Stopping counts toward the same 60 seconds on
-both the first attempt and the retry.
+At the time limit, each slot closes its last normal recording interval
+before responding to further events. The host excludes the finishing fight
+and camp from training. The shared writer stops accepting frames when all
+slots have finished recording. After shutdown, `<file>.report.json` lists
+the IDs of any slots cut off by the clock in `time_limit_slots`. This adds
+no terminal observation and leaves the v1 file format unchanged.
 
-Each camp allows 60 seconds for the server's logout reply. If a hit or
-stun interrupts the first attempt before logout, the character stands
-and has another 60 seconds to defend itself and help any groupmates
-still fighting. Once quiet, it camps once more with a fresh 60 seconds
-for the reply. A second interruption, another refusal,
-a partial submission or a missing reply fails the slot. The host never
-repeats a logout. Recording alone grants no combat control.
+At the end of a run or a setup timeout, the built-in fighter handles
+defense without asking the model or starting new pulls. The group stays
+up while any member is under attack or has a pursuit that would prevent
+rest. The usual chase limits and five-second attack window still apply.
+After 90 seconds, the group stops pursuing and walks clear when safe.
+An opponent still hitting the party is fought first. The timer never
+restarts. Once quiet, each member stops moving before sitting to camp.
+
+A hit while the party prepares to camp brings the helpers back to their
+feet. The host waits for confirmation that the camp was interrupted and
+the character is standing before resuming defense. It tries again when
+the group is quiet. A partial submission, an ambiguous abandonment or
+a refusal fails the slot. A logout already sent is never repeated.
+
+Each slot has at most three camp attempts and three minutes in total
+from time up, including combat, withdrawal and retries. Each attempt
+allows up to 60 seconds for the logout reply within that total. The
+host logs attempts, interruptions and the slot's final result on
+standard error. Recording alone grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.

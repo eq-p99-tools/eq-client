@@ -37,6 +37,8 @@ use zone::ZoneCache;
 const COMBAT_TICKS: bool = true;
 const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
 const ENTRY_TIMEOUT: Duration = Duration::from_secs(120);
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(180);
+const PURSUIT_LIMIT: Duration = Duration::from_secs(90);
 const CAMP_PHASE_TIMEOUT: Duration = Duration::from_secs(60);
 // A short park on Windows can take a complete timer quantum (~16 ms).
 // Leave time for the scheduler to revisit every slot before steering expires.
@@ -104,9 +106,11 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     outage: Option<Instant>,
-    // Waiting for quiet and waiting for logout each get a full timeout.
+    // One clock across combat, withdrawal, sitting and retries.
     finish_until: Option<Instant>,
     camp_deadline: Option<Instant>,
+    reply_deadline: Option<Instant>,
+    camps: u8,
     phase: CampPhase,
     outcome: Option<Outcome>,
     gap: Option<ObservationGap>,
@@ -152,6 +156,8 @@ impl Host {
             outage,
             finish_until: None,
             camp_deadline: None,
+            reply_deadline: None,
+            camps: 0,
             phase: CampPhase::Running,
             outcome: None,
             gap: None,
@@ -202,6 +208,18 @@ impl Host {
             self.terminal = Some(step.clone());
         } else if let Some(agent) = &mut self.controller {
             agent.send_failed(step);
+        }
+    }
+
+    // Events and IPC replies can arrive before the first frame at the
+    // deadline. Flush the hunting interval before processing any of them.
+    fn cut_off_recording(&mut self, now: Instant, output: &mut Output) {
+        if self.until.is_some_and(|end| now >= end) && !output.timed_out(self.slot) {
+            output.time_limit(
+                self.slot,
+                self.controller.as_mut().and_then(AgentController::close),
+            );
+            eprintln!("slot {} reached its time limit", self.slot);
         }
     }
 
@@ -264,6 +282,7 @@ impl Host {
         if self.done() {
             return;
         }
+        self.cut_off_recording(now, output);
         let update = match event {
             ClientEvent::World(event) => WorldUpdate::Game(event),
             ClientEvent::Status(status) => WorldUpdate::Connection(match status.state {
@@ -336,7 +355,10 @@ impl Host {
             None
         };
         self.motion.receive(&self.world, &changes, now);
-        if !self.phase.waiting_for_reply()
+        // A client configured to stay seated on a hit reports damage
+        // without first breaking camp. Defense still needs that evidence.
+        if (!self.phase.waiting_for_reply()
+            || matches!(update, WorldUpdate::Game(WorldEvent::Damage(_))))
             && self.controller.is_some()
             && let Some(commands) = self.commands(now)
         {
@@ -359,14 +381,16 @@ impl Host {
                 if changes.reset == Some(Reset::Died) {
                     self.goal_bound = false;
                     output.record(agent.close());
-                    match agent.terminal(&self.world, collision.as_ref(), now, elapsed) {
-                        Ok(record) => {
-                            if let Some(step) = agent.terminal_input(&record) {
-                                self.terminal = Some(step);
+                    if !output.timed_out(self.slot) {
+                        match agent.terminal(&self.world, collision.as_ref(), now, elapsed) {
+                            Ok(record) => {
+                                if let Some(step) = agent.terminal_input(&record) {
+                                    self.terminal = Some(step);
+                                }
+                                output.record(Some(record));
                             }
-                            output.record(Some(record));
+                            Err(_) => output.missing_terminal(),
                         }
-                        Err(_) => output.missing_terminal(),
                     }
                 }
             }
@@ -537,12 +561,10 @@ impl Host {
                 .map_err(|_| "camp submission interrupted")?;
         }
         self.world.camp_to(CampTo::Desktop);
-        self.phase = if self.phase == CampPhase::Running {
-            CampPhase::First
-        } else {
-            CampPhase::Second
-        };
-        self.camp_deadline = Some(now + CAMP_PHASE_TIMEOUT);
+        self.camps += 1;
+        self.phase = CampPhase::Preparing;
+        self.reply_deadline = Some(now + CAMP_PHASE_TIMEOUT);
+        eprintln!("slot {} submitted camp {}", self.slot, self.camps);
         Ok(())
     }
 
@@ -609,14 +631,12 @@ impl Host {
         if self.done() {
             return;
         }
-        if self.camp_deadline.is_some_and(|deadline| now >= deadline) {
-            return self.fail(if self.phase.waiting_for_reply() {
-                "camp reply timed out"
-            } else {
-                "fight continued until camp deadline"
-            });
+        self.cut_off_recording(now, output);
+        if let Some(reason) = self.shutdown_timeout(now) {
+            return self.fail(reason);
         }
         if self.phase.waiting_for_reply() {
+            self.help_while_camping(now, fighting);
             return;
         }
         if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
@@ -633,9 +653,14 @@ impl Host {
             agent.expire(now, RECEIPT_LIMIT);
         }
         if self.camp_due(now) {
-            self.finish_until
-                .get_or_insert(now + Duration::from_secs(30));
-            self.camp_deadline.get_or_insert(now + CAMP_PHASE_TIMEOUT);
+            if self.camp_deadline.is_none() {
+                let end = self.until.unwrap_or(now).min(now);
+                self.finish_until = Some(end + PURSUIT_LIMIT);
+                self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
+                if let Some(reason) = self.shutdown_timeout(now) {
+                    return self.fail(reason);
+                }
+            }
             if self.recovering() {
                 return;
             }
@@ -684,6 +709,10 @@ impl Host {
         reply: Option<(AgentActionReply, &mut bool)>,
         output: &mut Output,
     ) -> Option<AgentStepInput> {
+        self.cut_off_recording(now, output);
+        if output.timed_out(self.slot) && !self.defending() {
+            return None;
+        }
         // The old episode closes on its next batch even if the character
         // is already back in the world. Polling a reply cannot consume it.
         if self.terminal.is_some() {

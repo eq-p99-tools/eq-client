@@ -1,0 +1,2 @@
+fixes:
+  - "In `ma-headless`, group members now stand up to help if a fight interrupts camping. Training recordings stop at the run time limit, before the group finishes fighting and logs out."

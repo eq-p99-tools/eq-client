@@ -12,7 +12,7 @@ impl Host {
         self.defending() || (self.goal_bound && self.outage.is_none())
     }
 
-    fn under_attack(&self, now: Instant) -> bool {
+    pub(super) fn under_attack(&self, now: Instant) -> bool {
         self.controller.as_ref().is_some_and(|agent| {
             agent.under_attack(&self.world, self.elapsed(now))
                 || self.group.is_none()
@@ -22,7 +22,7 @@ impl Host {
     }
 
     pub(super) fn ending_together(&self, now: Instant) -> bool {
-        self.queue.group_managed && !self.phase.waiting_for_reply() && self.camp_due(now)
+        self.queue.group_managed && self.phase != super::CampPhase::LoggingOut && self.camp_due(now)
     }
 
     /// Sample all slots after draining events, before anyone can sit down.
