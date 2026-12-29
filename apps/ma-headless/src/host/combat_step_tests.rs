@@ -63,6 +63,19 @@ fn admitted(rig: &mut Rig) {
 }
 
 fn admit_fight(rig: &mut Rig, kind: u8, setup: impl Fn(&mut PlayerState, &mut SpawnState)) {
+    admit_beside(rig, setup);
+    rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+        source_id: 42,
+        target_id: 9,
+        kind,
+        spell_id: None,
+        outcome: DamageOutcome::Hit(1),
+        push: None,
+    })));
+}
+
+/// Select an opponent that has not attacked anyone yet.
+fn admit_beside(rig: &mut Rig, setup: impl Fn(&mut PlayerState, &mut SpawnState)) {
     let mut enemy = attacker();
     rig.host.connected();
     for mut update in entry() {
@@ -129,14 +142,6 @@ fn admit_fight(rig: &mut Rig, kind: u8, setup: impl Fn(&mut PlayerState, &mut Sp
         }),
         motion(MotionAnswer::SpeedInputsRequired { revision: 1 }),
         WorldEvent::Spawns(vec![enemy]),
-        WorldEvent::Damage(Damage {
-            source_id: 42,
-            target_id: 9,
-            kind,
-            spell_id: None,
-            outcome: DamageOutcome::Hit(1),
-            push: None,
-        }),
         WorldEvent::TargetAnswer(Admitted {
             session_id: 7,
             event: TargetAnswer::Changed {
