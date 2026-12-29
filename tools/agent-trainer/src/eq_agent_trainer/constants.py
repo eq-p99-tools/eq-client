@@ -4,14 +4,19 @@ from __future__ import annotations
 
 PROTOCOL_VERSION: int = 1
 OBS_SCHEMA_VERSION: int = 1
-# The one meaning of observed values this trainer understands. Mirrors
+# The latest meaning of observed values this trainer understands. Mirrors
 # crates/eq-client-agent/src/observe.rs::OBSERVATION_REVISION (2 = carried NPC motion + speed,
 # 3 = the character's own speed over the whole step since the previous decision,
 # 4 = a pull hold or a living camp tank can leave a creature unauthorized, and stuck only
-# while asked to walk).
-OBSERVATION_REVISION: int = 4
-# Solo-only recordings (no group) from revision 3 remain eligible alongside revision 4 when
-# `FeaturizerConfig.mask_stuck` blanks the `stuck` flag across both revisions.
+# while asked to walk, 5 = group mana chat signals also gate the puller's goal_authorized).
+OBSERVATION_REVISION: int = 5
+# Full-compatibility revisions accepted unconditionally for both solo and group recordings
+# (identical v1 frame layout and per-tick `goal_authorized` input; mixing 4 and 5 in training
+# is allowed with a warning because revision 5 group recordings also reflect group mana chat
+# pull holds whereas revision 4 group recordings do not).
+COMPAT_OBSERVATION_REVISIONS: frozenset[int] = frozenset({4, OBSERVATION_REVISION})
+# Solo-only recordings (no group) from revision 3 remain eligible alongside revisions 4 and 5
+# when `FeaturizerConfig.mask_stuck` blanks the `stuck` flag across revisions.
 SOLO_COMPAT_OBSERVATION_REVISION: int = 3
 EQTRAJ_MAGIC: bytes = b"EQTRJ001"
 

@@ -20,9 +20,9 @@ import msgpack
 import zstandard as zstd
 
 from eq_agent_trainer.constants import (
+    COMPAT_OBSERVATION_REVISIONS,
     EQTRAJ_MAGIC,
     MAX_IPC_FRAME_BYTES,
-    OBSERVATION_REVISION,
     SOLO_COMPAT_OBSERVATION_REVISION,
 )
 from eq_agent_trainer.contract import (
@@ -61,9 +61,11 @@ class RecordingReport:
     error: str | None = None
     # None means unmarked; a writer has to state the revision itself.
     observation_revision: int | None = None
+    # Revision 5+ sidecar flag: whether any group chat lines were spoken during the recording.
+    group_lines_spoken: bool | None = None
 
-    def to_dict(self) -> dict[str, int | str | None]:
-        out: dict[str, int | str | None] = {
+    def to_dict(self) -> dict[str, int | bool | str | None]:
+        out: dict[str, int | bool | str | None] = {
             "frames": int(self.frames),
             "bytes": int(self.bytes),
             "lost": int(self.lost),
@@ -71,6 +73,8 @@ class RecordingReport:
         }
         if self.observation_revision is not None:
             out["observation_revision"] = int(self.observation_revision)
+        if self.group_lines_spoken is not None:
+            out["group_lines_spoken"] = bool(self.group_lines_spoken)
         return out
 
     @classmethod
@@ -100,12 +104,19 @@ class RecordingReport:
                     "RecordingReport field 'observation_revision' must be a non-negative integer"
                 )
             obs_rev = rev_val
+        group_lines_spoken: bool | None = None
+        if "group_lines_spoken" in raw:
+            spoken_val = raw["group_lines_spoken"]
+            if not isinstance(spoken_val, bool):
+                raise ValueError("RecordingReport field 'group_lines_spoken' must be a boolean")
+            group_lines_spoken = spoken_val
         return cls(
             frames=parsed["frames"],
             bytes=parsed["bytes"],
             lost=parsed["lost"],
             error=err,
             observation_revision=obs_rev,
+            group_lines_spoken=group_lines_spoken,
         )
 
 
@@ -134,36 +145,37 @@ def validate_recording_observation_revision(
     source: str = "",
     purpose: str = "training",
 ) -> None:
-    """Validate that a recording's `observation_revision` is eligible for training.
+    """Validate that a recording's `observation_revision` is eligible for training or evaluation.
 
-    Accepts `OBSERVATION_REVISION` (revision 4) unconditionally, and accepts
-    `SOLO_COMPAT_OBSERVATION_REVISION` (revision 3) only for solo recordings without any
-    group observations when `mask_stuck=True` blanks the differing `stuck` flag. Raises
-    `ValueError` with a specific reason when the companion `.report.json` is
+    Accepts revisions in `COMPAT_OBSERVATION_REVISIONS` (revisions 4 and 5) unconditionally,
+    and accepts `SOLO_COMPAT_OBSERVATION_REVISION` (revision 3) only for solo recordings
+    without any group observations when `mask_stuck=True` blanks the differing `stuck` flag.
+    Raises `ValueError` with a specific reason when the companion `.report.json` is
     missing/unreadable, omits `observation_revision`, carries a group in revision 3, or
     carries any other revision.
     """
     label = f" {source!r}" if source else ""
+    accepted_revs = ", ".join(str(r) for r in sorted(COMPAT_OBSERVATION_REVISIONS))
     if integrity.report is None:
         detail = integrity.reason or "missing report sidecar"
         raise ValueError(
             f"Refusing recording{label} for {purpose}: {detail} "
-            f"(cannot verify observation_revision {OBSERVATION_REVISION})"
+            f"(cannot verify observation_revision in {{{accepted_revs}}})"
         )
     rev = integrity.report.observation_revision
     if rev is None:
         raise ValueError(
             f"Refusing recording{label} for {purpose}: report sidecar is missing required "
-            f"'observation_revision' field (requires {OBSERVATION_REVISION})"
+            f"'observation_revision' field (requires one of {{{accepted_revs}}})"
         )
-    if rev == OBSERVATION_REVISION:
+    if rev in COMPAT_OBSERVATION_REVISIONS:
         return
     if rev == SOLO_COMPAT_OBSERVATION_REVISION:
         if not mask_stuck:
             raise ValueError(
                 f"Refusing recording{label} for {purpose}: observation_revision={rev} requires "
-                "featurizer_config.mask_stuck=True so stuck inputs match revision "
-                f"{OBSERVATION_REVISION}"
+                "featurizer_config.mask_stuck=True so stuck inputs match revisions "
+                f"{{{accepted_revs}}}"
             )
         if frames is None:
             raise ValueError(
@@ -175,12 +187,12 @@ def validate_recording_observation_revision(
                 f"Refusing recording{label} for {purpose}: observation_revision={rev} contains "
                 f"group observations; revision {SOLO_COMPAT_OBSERVATION_REVISION} is accepted "
                 "only for solo recordings without a group (group recordings require "
-                f"observation_revision={OBSERVATION_REVISION})"
+                f"observation_revision in {{{accepted_revs}}})"
             )
         return
     raise ValueError(
         f"Refusing recording{label} for {purpose}: observation_revision={rev} "
-        f"but this trainer understands only {OBSERVATION_REVISION} "
+        f"but this trainer understands only revisions {{{accepted_revs}}} "
         f"(or solo-only {SOLO_COMPAT_OBSERVATION_REVISION})"
     )
 
@@ -1217,6 +1229,9 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
         "integrity_reason": integrity.reason,
         "observation_revision": (
             None if integrity.report is None else integrity.report.observation_revision
+        ),
+        "group_lines_spoken": (
+            None if integrity.report is None else integrity.report.group_lines_spoken
         ),
         "frames_total": len(res.frames),
         "frames_excluded": applied.excluded_frame_count,

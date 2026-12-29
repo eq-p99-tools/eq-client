@@ -219,6 +219,7 @@ class PreparedEpisode:
     ptr_triggers_barrier: np.ndarray | None = None  # bool[L, 32]
     is_group: bool = False
     split_unit: tuple[Any, ...] | None = None
+    observation_revision: int | None = None
 
 
 @dataclass(slots=True)
@@ -515,6 +516,7 @@ def prepare_episode(
     started_after_cut: bool = False,
     is_group: bool = False,
     split_unit: tuple[Any, ...] | None = None,
+    observation_revision: int | None = None,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
@@ -677,6 +679,7 @@ def prepare_episode(
         ptr_triggers_barrier=ptr_triggers_barrier,
         is_group=is_group,
         split_unit=split_unit,
+        observation_revision=observation_revision,
     )
 
 
@@ -1862,9 +1865,11 @@ def load_episodes_from_paths(
         else:
             raise FileNotFoundError(f"Trajectory path does not exist: {path}")
 
-    all_entries: list[tuple[EpisodeSegment, bool, tuple[Any, ...]]] = []
+    all_entries: list[tuple[EpisodeSegment, bool, tuple[Any, ...], int | None]] = []
     seen_episode_keys: set[EpisodeKey] = set()
     disallowed_human_sessions: set[SessionKey] = set()
+    seen_file_revisions: set[int] = set()
+    group_file_revisions: set[int] = set()
 
     for file_idx, file_path in enumerate(resolved):
         # Reject debug_text_included headers before decompressing or loading frames.
@@ -1884,6 +1889,7 @@ def load_episodes_from_paths(
                 disallowed_human_sessions.add(skey)
 
         integrity = check_recording_integrity(file_path, res)
+        file_obs_rev = None if integrity.report is None else integrity.report.observation_revision
         if not cfg.allow_legacy_recordings:
             validate_recording_observation_revision(
                 integrity,
@@ -1891,6 +1897,8 @@ def load_episodes_from_paths(
                 mask_stuck=featurizer_config.mask_stuck,
                 source=file_path.name,
             )
+        if file_obs_rev is not None:
+            seen_file_revisions.add(file_obs_rev)
 
         dropped_set: set[EpisodeKey] = set()
         if not integrity.clean:
@@ -1979,24 +1987,47 @@ def load_episodes_from_paths(
         seen_episode_keys.update(file_keys)
 
         file_is_group = recording_has_group(res.frames)
+        if file_is_group and file_obs_rev is not None:
+            group_file_revisions.add(file_obs_rev)
         if file_is_group and cfg.group_split_mode == "stretch":
             stretch_ms = max(1, int(round(cfg.group_stretch_sec * 1000.0)))
             for sub_seg, bucket in split_segments_by_time_stretch(
                 applied.segments, stretch_ms=stretch_ms
             ):
-                all_entries.append((sub_seg, True, ("group_stretch", file_idx, bucket)))
+                all_entries.append(
+                    (sub_seg, True, ("group_stretch", file_idx, bucket), file_obs_rev)
+                )
         elif file_is_group and cfg.group_split_mode == "file":
             for seg in applied.segments:
-                all_entries.append((seg, True, ("group_file", file_idx)))
+                all_entries.append((seg, True, ("group_file", file_idx), file_obs_rev))
         else:
             for seg in applied.segments:
                 all_entries.append(
-                    (seg, file_is_group, ("episode", seg.key[0], seg.key[1], seg.key[2]))
+                    (
+                        seg,
+                        file_is_group,
+                        ("episode", seg.key[0], seg.key[1], seg.key[2]),
+                        file_obs_rev,
+                    )
                 )
+
+    # Mixing revision 4 and revision 5 in one training dataset is allowed because the v1 wire
+    # format and per-tick `goal_authorized` feature are identical (so existing rev-4 recordings
+    # stay reusable), but warn explicitly because rev-5 group recordings also reflect group mana
+    # chat pull holds whereas rev-4 group recordings do not.
+    if 4 in seen_file_revisions and 5 in seen_file_revisions:
+        LOGGER.warning(
+            "Mixed observation revisions 4 and 5 in training dataset (all_revisions=%s, "
+            "group_revisions=%s): allowed because frame layout and per-tick goal_authorized "
+            "inputs match, but revision 5 group recordings also reflect group mana chat pull "
+            "holds whereas revision 4 group recordings do not.",
+            sorted(seen_file_revisions),
+            sorted(group_file_revisions),
+        )
 
     all_entries.sort(key=lambda item: (item[0].key, item[0].segment_index))
     prepared: list[PreparedEpisode] = []
-    for seg, is_group, split_unit in all_entries:
+    for seg, is_group, split_unit, obs_rev in all_entries:
         skey = (seg.key[0], seg.key[1])
         allow_human = skey not in disallowed_human_sessions
         # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
@@ -2017,6 +2048,7 @@ def load_episodes_from_paths(
                 started_after_cut=seg.started_after_cut,
                 is_group=is_group,
                 split_unit=split_unit,
+                observation_revision=obs_rev,
             )
         )
     return prepared
@@ -2176,6 +2208,25 @@ def format_action_metrics_comparison(metrics: BCEvalMetrics) -> str:
     return "\n".join(lines)
 
 
+def summarize_observation_revisions(
+    episodes: Sequence[PreparedEpisode],
+) -> tuple[tuple[int, ...], dict[str, dict[str, int]]]:
+    """Return sorted observation revisions and per-revision episode/frame counts."""
+    revs: set[int] = set()
+    counts: dict[str, dict[str, int]] = {}
+    for ep in episodes:
+        if ep.observation_revision is None:
+            key = "unknown"
+        else:
+            revs.add(int(ep.observation_revision))
+            key = str(int(ep.observation_revision))
+        bucket = counts.setdefault(key, {"episodes": 0, "frames": 0})
+        bucket["episodes"] += 1
+        bucket["frames"] += ep.length
+    ordered_keys = sorted(counts, key=lambda k: (k == "unknown", int(k) if k.isdigit() else 0))
+    return tuple(sorted(revs)), {k: counts[k] for k in ordered_keys}
+
+
 @dataclass(frozen=True, slots=True)
 class BCTrainResult:
     """Summary returned by `train_bc`."""
@@ -2188,6 +2239,8 @@ class BCTrainResult:
     best_val_metrics: BCEvalMetrics
     peak_rss_mb: float | None = None
     dataset_action_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    observation_revisions: tuple[int, ...] = ()
+    observation_revision_counts: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def train_bc(
@@ -2249,6 +2302,7 @@ def train_bc(
     if not prepared:
         raise ValueError("No episodes loaded from dataset_paths")
     dataset_action_counts = summarize_dataset_action_counts(prepared)
+    observation_revisions, observation_revision_counts = summarize_observation_revisions(prepared)
 
     train_eps, val_eps = split_prepared_episodes(
         prepared,
@@ -2290,6 +2344,8 @@ def train_bc(
                 "model": model_cfg.to_dict(),
                 "train": train_cfg_dict,
                 "dataset_manifest": [str(Path(p).name) for p in dataset_paths],
+                "observation_revisions": list(observation_revisions),
+                "observation_revision_counts": observation_revision_counts,
                 "train_episodes": len(train_eps),
                 "val_episodes": len(val_eps),
             },
@@ -2384,6 +2440,8 @@ def train_bc(
         json.dumps(
             {
                 "peak_rss_mb": peak_rss_mb,
+                "observation_revisions": list(observation_revisions),
+                "observation_revision_counts": observation_revision_counts,
                 "dataset_action_counts": dataset_action_counts,
                 "final_train_metrics": final_train_metrics.to_dict(),
                 "best_val_metrics": best_val_metrics.to_dict(),
@@ -2403,6 +2461,8 @@ def train_bc(
         best_val_metrics=best_val_metrics,
         peak_rss_mb=peak_rss_mb,
         dataset_action_counts=dataset_action_counts,
+        observation_revisions=observation_revisions,
+        observation_revision_counts=observation_revision_counts,
     )
 
 
@@ -2495,9 +2555,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(
-        "BC/DAgger complete: train_loss=%.4f val_loss=%.4f checkpoint=%s",
+        "BC/DAgger complete: train_loss=%.4f val_loss=%.4f revisions=%s checkpoint=%s",
         res.final_train_metrics.loss,
         res.best_val_metrics.loss,
+        list(res.observation_revisions),
         res.best_checkpoint,
     )
     comparison = format_action_metrics_comparison(res.best_val_metrics)

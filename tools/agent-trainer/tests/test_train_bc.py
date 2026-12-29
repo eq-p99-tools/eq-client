@@ -33,6 +33,7 @@ from eq_agent_trainer.dataset import (
     inspect_recording,
     read_eqtraj_checked,
     read_recording_exclusions,
+    read_recording_report,
     recording_exclude_path,
     recording_report_path,
     write_eqtraj,
@@ -1037,7 +1038,7 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
     )
     with pytest.raises(
         ValueError,
-        match=rf"observation_revision=1 but this trainer understands only {OBSERVATION_REVISION}",
+        match=rf"observation_revision=1 but this trainer understands only.*{OBSERVATION_REVISION}",
     ):
         load_episodes_from_paths([rev1_path], cfg)
     assert [ep.key for ep in load_episodes_from_paths([rev1_path], legacy_cfg)] == [(0, 700, 1)]
@@ -1103,6 +1104,7 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
 
     # 6. A report whose writer states no revision stays unmarked
     assert "observation_revision" not in RecordingReport(frames=1, bytes=1, lost=0).to_dict()
+    assert "group_lines_spoken" not in RecordingReport(frames=1, bytes=1, lost=0).to_dict()
 
     # 7. CLI flag defaults to False and is opt-in only
     cli_default = build_arg_parser().parse_args(["--dataset", "a.eqtraj", "--run-dir", "out"])
@@ -1111,6 +1113,132 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
         ["--dataset", "a.eqtraj", "--run-dir", "out", "--allow-legacy-recordings"]
     )
     assert cli_opt_in.allow_legacy_recordings is True
+
+
+def test_observation_revision_5_report_field_and_mixing_with_rev4(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Revision 5 accepts `group_lines_spoken`, mixes with rev 4 with a warning, and logs revs."""
+    import json
+
+    from tests.synthetic_fixtures import make_group_obs
+
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    def _make_group_frames(agent_id: int, session_id: int, n_ticks: int) -> list[TrajectoryFrame]:
+        base = _make_sourced_episode(
+            agent_id=agent_id, session_id=session_id, episode_id=1, sources=[heur] * n_ticks
+        )
+        out: list[TrajectoryFrame] = []
+        for t, f in enumerate(base):
+            base_g = make_group_obs(tick_ms=1000 + t * 100)
+            g_obs = dataclasses.replace(
+                base_g,
+                self_state=dataclasses.replace(
+                    base_g.self_state,
+                    pos=(10.0 + t * 0.5, 20.0, 0.0),
+                    vel=(5.0, 0.0, 0.0),
+                    stuck=False,
+                ),
+            )
+            out.append(dataclasses.replace(f, obs=g_obs))
+        return out
+
+    rev4_path = tmp_path / "rev4_group.eqtraj"
+    n4 = write_eqtraj(rev4_path, header, _make_group_frames(agent_id=1, session_id=901, n_ticks=6))
+    write_recording_report(
+        rev4_path,
+        RecordingReport(
+            frames=n4,
+            bytes=rev4_path.stat().st_size,
+            lost=0,
+            observation_revision=4,
+        ),
+    )
+
+    rev5_path = tmp_path / "rev5_group.eqtraj"
+    n5 = write_eqtraj(rev5_path, header, _make_group_frames(agent_id=2, session_id=902, n_ticks=8))
+    write_recording_report(
+        rev5_path,
+        RecordingReport(
+            frames=n5,
+            bytes=rev5_path.stat().st_size,
+            lost=0,
+            observation_revision=5,
+            group_lines_spoken=True,
+        ),
+    )
+
+    # 1. group_lines_spoken round-trips in report JSON & inspect_recording, and rejects non-bool
+    rep5 = read_recording_report(rev5_path)
+    assert rep5 is not None
+    assert rep5.observation_revision == 5
+    assert rep5.group_lines_spoken is True
+    insp5 = inspect_recording(rev5_path)
+    assert insp5["observation_revision"] == 5
+    assert insp5["group_lines_spoken"] is True
+    assert inspect_recording(rev4_path)["group_lines_spoken"] is None
+
+    bad_spoken_path = tmp_path / "bad_spoken.eqtraj"
+    nb = write_eqtraj(
+        bad_spoken_path, header, _make_group_frames(agent_id=3, session_id=903, n_ticks=6)
+    )
+    recording_report_path(bad_spoken_path).write_text(
+        f'{{"frames": {nb}, "bytes": {bad_spoken_path.stat().st_size}, "lost": 0, '
+        '"error": null, "observation_revision": 5, "group_lines_spoken": 1}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"invalid report sidecar.*group_lines_spoken"):
+        load_episodes_from_paths([bad_spoken_path], BCTrainConfig(device="cpu", use_bf16=False))
+
+    cfg = BCTrainConfig(
+        burn_in=1,
+        train_len=3,
+        window_stride=2,
+        batch_size=2,
+        epochs=1,
+        val_fraction=0.5,
+        device="cpu",
+        use_bf16=False,
+        enable_tensorboard=False,
+    )
+
+    # 2. Revision 4 alone and revision 5 alone both load cleanly with zero warnings
+    for single_path, expected_rev in ((rev4_path, 4), (rev5_path, 5)):
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            eps = load_episodes_from_paths([single_path], cfg)
+        assert len(eps) == 1
+        assert eps[0].observation_revision == expected_rev
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    # 3. Mixing rev 4 + rev 5 is allowed with a clear warning, and recorded in training reports
+    run_dir = tmp_path / "run_mixed_4_5"
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        res = train_bc([rev4_path, rev5_path], run_dir, cfg)
+    assert any(
+        "Mixed observation revisions 4 and 5" in r.message and "group mana chat" in r.message
+        for r in caplog.records
+    )
+    assert res.observation_revisions == (4, 5)
+    assert res.observation_revision_counts == {
+        "4": {"episodes": 1, "frames": 6},
+        "5": {"episodes": 1, "frames": 8},
+    }
+    cfg_json = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    metrics_json = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert cfg_json["observation_revisions"] == [4, 5]
+    assert cfg_json["observation_revision_counts"] == res.observation_revision_counts
+    assert metrics_json["observation_revisions"] == [4, 5]
+    assert metrics_json["observation_revision_counts"] == res.observation_revision_counts
 
 
 def test_aggregate_stats_weights_loss_by_supervised_steps() -> None:
