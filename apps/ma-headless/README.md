@@ -123,6 +123,10 @@ at camp. The group uses the usual defense and logout sequence if a live
 member enters a different zone, and the run reports an error. Pick a
 clear staging spot. Members can still pursue attackers outside the circle.
 
+While the tank lives, the others leave a creature in the circle alone until
+it has exchanged blows with the group, so only the tank and the pull start
+fights. If the tank is dead, they can start one themselves.
+
 Once a fight ends, each member outside the circle walks back to the anchor
 before resting. If an identified NPC attacks a member on the way, the
 group resumes its combat roles and can pursue the attacker if it flees.

@@ -18,6 +18,7 @@ pub(crate) use chase::{Chases, fleeing};
 pub struct PullHold {
     returning: bool,
     held: std::collections::BTreeSet<(u16, u64)>,
+    follows_tank: bool,
 }
 
 impl PullHold {
@@ -26,7 +27,16 @@ impl PullHold {
         Self {
             returning,
             held: held.into_iter().collect(),
+            follows_tank: false,
         }
+    }
+
+    /// While the tank lives, the others at camp leave a creature alone until
+    /// it fights the group. Otherwise each would open its own fight.
+    #[must_use]
+    pub fn follow_tank(mut self, alive: bool) -> Self {
+        self.follows_tank = alive;
+        self
     }
 
     pub(crate) fn veto(&self, id: u16, revision: u64, hitting_me: bool) -> bool {

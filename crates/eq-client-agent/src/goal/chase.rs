@@ -211,6 +211,7 @@ pub(crate) struct Pursuit<'a> {
     state: &'a mut Chases,
     attacked: bool,
     anchor: Option<([f32; 3], f32)>,
+    follows_tank: bool,
     now: Duration,
     me: &'a crate::SelfObs,
     group: &'a [GroupMemberObs],
@@ -266,6 +267,8 @@ impl GoalSource {
                 state,
                 attacked: victims.under_attack(world, now),
                 anchor,
+                follows_tank: self.hold.follows_tank
+                    && matches!(self.base, GoalDirective::HoldCamp { .. }),
                 now,
                 me,
                 group,
@@ -324,6 +327,9 @@ impl Pursuit<'_> {
         // Later the same NPC counts like any other inside the camp.
         if !recent && self.state.trails.get(&key).is_some_and(|t| t.abandoned) {
             self.state.trails.remove(&key);
+        }
+        if self.follows_tank && !recent && !self.state.trails.contains_key(&key) {
+            actor.combat.goal_authorized = false;
         }
         if recent {
             self.state.approaches.remove(&key);

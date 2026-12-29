@@ -87,6 +87,7 @@ fn local(world: &ClientWorld, id: u16) -> Option<Key> {
 
 impl Pull {
     pub fn apply(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) {
+        let mut lists: [Vec<Key>; 6] = Default::default();
         if self.active.is_some() || self.tag.is_some() {
             let views: Vec<_> = sessions
                 .iter()
@@ -104,20 +105,25 @@ impl Pull {
                     })
                 })
                 .collect();
-            let mut held: [Vec<Key>; 6] = Default::default();
-            let next = self.advance(plan, &views, now, &mut held);
-            self.active = next;
-            for session in &mut *sessions {
-                let index = session.host.slot as usize - 1;
-                if plan.roles[index] == Role::Puller
-                    && let Some(key) = self.walk.tagging()
-                {
-                    held[index].retain(|&k| k != key);
-                }
-                let returning = !held[index].is_empty() && plan.roles[index] == Role::Puller;
-                let list = std::mem::take(&mut held[index]);
-                session.host.set_hold(PullHold::new(returning, list));
+            self.active = self.advance(plan, &views, now, &mut lists);
+        }
+        let role = |s: &Session| &plan.roles[s.host.slot as usize - 1];
+        let tank_alive = sessions
+            .iter()
+            .any(|s| *role(s) == Role::MainTank && s.host.pull_world(now).is_some());
+        for session in &mut *sessions {
+            let role = role(session);
+            let mut held = std::mem::take(&mut lists[session.host.slot as usize - 1]);
+            if *role == Role::Puller
+                && let Some(key) = self.walk.tagging()
+            {
+                held.retain(|&k| k != key);
             }
+            let returning = !held.is_empty() && *role == Role::Puller;
+            let follows = tank_alive && *role != Role::MainTank;
+            session
+                .host
+                .set_hold(PullHold::new(returning, held).follow_tank(follows));
         }
         self.assisting = handover::assisting(plan, sessions, now, self.assisting);
         for session in sessions {

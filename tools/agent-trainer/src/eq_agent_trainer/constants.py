@@ -7,7 +7,8 @@ OBS_SCHEMA_VERSION: int = 1
 # The one meaning of observed values this trainer understands. Mirrors
 # crates/eq-client-agent/src/observe.rs::OBSERVATION_REVISION (2 = carried NPC motion + speed,
 # 3 = the character's own speed over the whole step since the previous decision,
-# 4 = a pull hold leaves a creature unauthorized, and stuck only while asked to walk).
+# 4 = a pull hold or a living camp tank can leave a creature unauthorized, and stuck only
+# while asked to walk).
 OBSERVATION_REVISION: int = 4
 EQTRAJ_MAGIC: bytes = b"EQTRJ001"
 
