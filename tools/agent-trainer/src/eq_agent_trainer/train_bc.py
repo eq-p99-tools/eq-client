@@ -877,6 +877,18 @@ def load_episodes_from_paths(
                 applied.kept_frame_count,
                 len(applied.segments),
             )
+            for rule, count in applied.excluded_by_rule:
+                LOGGER.info(
+                    "Excluded %d frame(s) from %s slot %d (frames=%s..%s, ticks=%s..%s, reason=%r)",
+                    count,
+                    file_path.name,
+                    rule.slot,
+                    rule.from_frame,
+                    rule.to_frame,
+                    rule.from_tick,
+                    rule.to_tick,
+                    rule.reason,
+                )
 
         kept_frames = [f for seg in applied.segments for f in seg.frames]
         kept_indices = [i for seg in applied.segments for i in seg.frame_indices]

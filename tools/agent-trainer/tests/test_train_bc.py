@@ -1255,16 +1255,33 @@ def test_apply_recording_exclusions_tail_middle_whole_slot_and_crosscheck() -> N
     with pytest.raises(ValueError, match="mismatched frame bounds"):
         apply_recording_exclusions(interleaved, bad_mismatch)
 
-    # 4. Zero-match exclusion raises ValueError
-    bad_zero = RecordingExclusions(
+    # 4. Nonexistent slot raises ValueError explicitly
+    bad_slot = RecordingExclusions(
         exclusions=(RecordingExclusion(slot=99, from_tick=0, reason="nonexistent slot"),)
+    )
+    with pytest.raises(ValueError, match="not present"):
+        apply_recording_exclusions(interleaved, bad_slot)
+
+    # 5. Out-of-range bounds on an existing slot matching 0 frames raises ValueError
+    bad_zero = RecordingExclusions(
+        exclusions=(RecordingExclusion(slot=1, from_tick=999, reason="beyond end"),)
     )
     with pytest.raises(ValueError, match="matched 0 frames"):
         apply_recording_exclusions(interleaved, bad_zero)
 
+    # 6. Overlapping exclusion ranges on the same slot raise ValueError
+    bad_overlap = RecordingExclusions(
+        exclusions=(
+            RecordingExclusion(slot=1, from_tick=2, to_tick=5, reason="first range"),
+            RecordingExclusion(slot=1, from_tick=5, to_tick=7, reason="overlaps tick 5"),
+        )
+    )
+    with pytest.raises(ValueError, match="overlaps earlier exclusion"):
+        apply_recording_exclusions(interleaved, bad_overlap)
+
 
 def test_load_episodes_and_train_bc_respect_exclusions_without_joining_gaps(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """`load_episodes_from_paths` and `train_bc` keep cut segments disjoint and in one split."""
     cfg = BCTrainConfig(
@@ -1314,7 +1331,15 @@ def test_load_episodes_and_train_bc_respect_exclusions_without_joining_gaps(
         ),
     )
 
-    eps = load_episodes_from_paths([rec_path], cfg)
+    with caplog.at_level(logging.INFO):
+        caplog.clear()
+        eps = load_episodes_from_paths([rec_path], cfg)
+    assert any(
+        "Excluded 3 frame(s)" in r.message
+        and "slot 1" in r.message
+        and "stuck mid-run" in r.message
+        for r in caplog.records
+    )
     assert [(ep.key, ep.segment_index, ep.length) for ep in eps] == [
         ((1, 11, 1), 0, 4),
         ((1, 11, 1), 1, 5),

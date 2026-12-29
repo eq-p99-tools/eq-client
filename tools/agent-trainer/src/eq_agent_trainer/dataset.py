@@ -489,6 +489,13 @@ def resolve_excluded_frame_indices(
         has_frame = rule.from_frame is not None or rule.to_frame is not None
         has_tick = rule.from_tick is not None or rule.to_tick is not None
 
+        if not candidates:
+            raise ValueError(
+                f"Exclusion #{rule_idx} references slot {rule.slot}"
+                + (f" episode_id={rule.episode_id}" if rule.episode_id is not None else "")
+                + f" which is not present{label}"
+            )
+
         if not has_frame and not has_tick:
             matched = {idx for idx, _ in candidates}
         else:
@@ -526,6 +533,13 @@ def resolve_excluded_frame_indices(
                 f"(from_frame={rule.from_frame}, to_frame={rule.to_frame}, "
                 f"from_tick={rule.from_tick}, to_tick={rule.to_tick}, "
                 f"episode_id={rule.episode_id})"
+            )
+
+        overlap = excluded & matched
+        if overlap:
+            raise ValueError(
+                f"Exclusion #{rule_idx} for slot {rule.slot}{label} overlaps earlier "
+                f"exclusion(s) on {len(overlap)} frame(s)"
             )
 
         excluded.update(matched)
