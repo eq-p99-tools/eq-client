@@ -144,19 +144,16 @@ impl Host {
             });
         }
         for row in eq_client_agent::observed_roster(&self.world) {
-            let Some(index) = self
+            let below = self
                 .agents
                 .iter()
                 .position(|name| name.eq_ignore_ascii_case(&row.name))
-            else {
-                continue;
-            };
-            if let (Some(id), Some(revision), Some(distance), Some(&below)) = (
-                row.spawn_id,
-                row.revision,
-                row.distance,
-                healer.limits.get(index),
-            ) && self.world.spawn(id).is_some_and(|s| !s.is_corpse())
+                .and_then(|index| healer.limits.get(index))
+                .copied()
+                .unwrap_or(50);
+            if let (Some(id), Some(revision), Some(distance)) =
+                (row.spawn_id, row.revision, row.distance)
+                && self.world.spawn(id).is_some_and(|s| !s.is_corpse())
             {
                 patients.push(Patient {
                     key: (id, revision),

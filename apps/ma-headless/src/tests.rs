@@ -839,3 +839,24 @@ fn pending_logins_wait_for_ready_or_failure_while_earlier_slots_keep_running() {
 
 #[path = "host/camp_zone_tests.rs"]
 mod camp_zone_tests;
+
+pub(super) fn healer_with_guest() -> Host {
+    let mut rig = Rig::new(8, &[]);
+    rig.ready(7);
+    rig.host.agents = vec!["Example".into()];
+    rig.receive(ClientEvent::World(WorldEvent::Group(
+        eq_client_core::group::GroupUpdate::Members {
+            leader: "Example".into(),
+            members: vec!["Guest".into()],
+        },
+    )));
+    let mut guest = attack::spawn(42);
+    guest.kind = eq_client_core::SpawnKind::Player;
+    guest.name = "Guest".into();
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![guest])));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 49,
+    }));
+    rig.host
+}

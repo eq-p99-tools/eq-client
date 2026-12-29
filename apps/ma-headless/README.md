@@ -369,7 +369,8 @@ The v1 frame format stays unchanged. Revision 5 reports include
 Assign one `healer` slot running `--policy heuristic`. For example, use
 `"roles": ["main-tank", "puller", "healer", "melee-dps"]`. Optionally set
 `"heal_below": [70, 50, 60, 50]` in that same slot order. These are the
-defaults for those roles. The threshold is exclusive. The healer checks
+defaults for those roles. A group member with no plan slot is healed below
+50% health. The threshold is exclusive. The healer checks
 the group window and its own health and acts on the lowest eligible health
 percentage. It stays out of melee and the trajectory file.
 

@@ -51,3 +51,20 @@ fn a_blocked_member_does_not_hold_up_the_whole_group() {
     healer.reset();
     assert!(healer.retry.is_empty());
 }
+
+#[test]
+fn a_player_outside_the_plan_is_healed_below_half_health() {
+    let host = crate::host::tests::healer_with_guest();
+    let healer = Healer {
+        limits: vec![35],
+        ..Healer::default()
+    };
+    let mut guest = host
+        .patients(&healer)
+        .into_iter()
+        .find(|p| p.key.0 == 42)
+        .unwrap();
+    assert_eq!(guest.need(false), Some((49, Care::Heal)));
+    guest.hp = Some(50);
+    assert_eq!(guest.need(false), None);
+}
