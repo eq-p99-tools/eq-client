@@ -27,6 +27,16 @@ impl TerrainCache {
     /// Largest solid input worth retaining alongside the cover faces.
     pub const MAX_PAIRED_FACES: usize = MAX_FACES;
 
+    /// Retained mesh count and bytes in this cache for memory measurements.
+    #[must_use]
+    pub fn retained(&self) -> (usize, usize) {
+        let recent = lock(&self.recent);
+        (
+            recent.len(),
+            recent.iter().map(|mesh| mesh.total_memory_size()).sum(),
+        )
+    }
+
     /// Builds a fresh world for this entry, sharing only the immutable index.
     ///
     /// # Errors

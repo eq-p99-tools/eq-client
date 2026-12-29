@@ -1149,6 +1149,40 @@ impl ZoneRegions {
     }
 }
 
+impl ZoneRegions {
+    /// Heap bytes the spatial tree holds, counted from its capacities and
+    /// map lengths (an estimate for B-tree node overhead). Clones share this
+    /// storage after PR #1780.
+    #[must_use]
+    pub fn tree_memory_bytes(&self) -> usize {
+        let map = |entries: usize, item: usize| entries * (item + 16);
+        self.nodes.capacity() * size_of::<Node>()
+            + self.dead_lines.capacity() * size_of::<String>()
+            + self
+                .dead_lines
+                .iter()
+                .map(|line| line.capacity())
+                .sum::<usize>()
+            + map(self.routes.len(), size_of::<(usize, ZoneLine)>())
+            + map(self.media.len(), size_of::<(usize, Medium)>())
+            + map(self.kinds.len(), size_of::<(usize, RegionKind)>())
+    }
+
+    /// Heap bytes this value's liquids table holds.
+    #[must_use]
+    pub fn liquids_memory_bytes(&self) -> usize {
+        let item = size_of::<(usize, Liquid)>();
+        self.liquids.len() * (item + 16)
+    }
+
+    /// Number of live `ZoneRegions` values sharing this tree. Always 1 with
+    /// a tree copied per value; PR #1780 makes this `Arc::strong_count`.
+    #[must_use]
+    pub fn tree_handles(&self) -> usize {
+        1
+    }
+}
+
 fn invalid(message: &str) -> LoadError {
     LoadError::ParseWorld(message.into())
 }

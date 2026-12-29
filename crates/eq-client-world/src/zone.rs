@@ -93,6 +93,43 @@ pub struct PreparedEntry {
 }
 
 impl PreparedEntry {
+    /// Bytes and counts of the copies prepared for one zone entry, counted
+    /// in code for the DRY memory audit (`eq-phx5`).
+    #[must_use]
+    pub fn memory_bytes(&self) -> serde_json::Value {
+        let (staged_images, staged_meshes, staged_materials, staged_bindposes) =
+            self.staged.counts();
+        serde_json::json!({
+            "collision_terrain_bytes": self
+                .collision
+                .0
+                .as_ref()
+                .map_or(0, eq_client_core::movement::CollisionWorld::terrain_memory_bytes),
+            "bare_terrain_bytes": self.bare.as_ref().map_or(0, |bare| bare.0.memory_bytes()),
+            "cover_terrain_bytes": self
+                .cover
+                .0
+                .as_ref()
+                .map_or(0, eq_client_core::movement::CollisionWorld::terrain_memory_bytes),
+            "terrain_surface_bytes": self.terrain.0.capacity() * size_of::<[Vec3; 3]>(),
+            "terrain_surface_triangles": self.terrain.0.len(),
+            "navmesh_input_triangles": self.navmesh.as_ref().map_or(0, Vec::len),
+            "navmesh_input_bytes": self
+                .navmesh
+                .as_ref()
+                .map_or(0, |triangles| triangles.capacity() * size_of::<[[f32; 3]; 3]>()),
+            "regions_tree_bytes": self.regions.tree_memory_bytes(),
+            "regions_liquids_bytes": self.regions.liquids_memory_bytes(),
+            "regions_tree_handles": self.regions.tree_handles(),
+            "scene_cpu": self.scene.cpu_memory_bytes(),
+            "character_cpu_bytes": self.character.as_ref().map_or(0, crate::character::PreparedCharacter::memory_bytes),
+            "staged_images": staged_images,
+            "staged_meshes": staged_meshes,
+            "staged_materials": staged_materials,
+            "staged_bindposes": staged_bindposes,
+        })
+    }
+
     /// Uses the latest placement, including corrections received while loading.
     pub fn place(&mut self, position: eq_client_core::WorldPosition) {
         self.placed = placement(position);
@@ -450,6 +487,14 @@ impl Entry {
             navmesh,
         }
     }
+}
+
+/// Retained meshes and bytes in the process-wide terrain index cache used by
+/// [`Entry::prepare`]. Grows across zone changes up to its 24-mesh /
+/// 256 MiB bound.
+#[must_use]
+pub fn retained_terrain_index() -> (usize, usize) {
+    INDICES.retained()
 }
 
 /// Logs what a zone's files hold that its scene leaves out or draws plain,

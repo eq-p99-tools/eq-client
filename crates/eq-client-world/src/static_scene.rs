@@ -48,6 +48,20 @@ pub struct StaticScene {
 }
 
 impl StaticScene {
+    /// CPU copies the built scene keeps for lighting, picking and doors.
+    #[must_use]
+    pub fn cpu_memory_bytes(&self) -> serde_json::Value {
+        let (door_bytes, door_models) = self.doors.memory_bytes();
+        serde_json::json!({
+            "lights": self.lights.memory_bytes(),
+            "door_collision_and_pick_bytes": door_bytes,
+            "door_models": door_models,
+            "terrain_draws": self.terrain.len(),
+            "object_draws": self.objects.len(),
+            "animations": self.animations.len(),
+        })
+    }
+
     /// Builds the scene, its assets going into the given stores. With
     /// `terrain_only` it holds no objects and no doors.
     pub fn build(

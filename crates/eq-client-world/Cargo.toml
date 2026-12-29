@@ -26,6 +26,7 @@ eq-client-movement = { workspace = true, features = ["bevy", "testing"] }
 eq-client-state = { workspace = true, features = ["testing"] }
 eq-network-game.workspace = true
 libeq.workspace = true
+sysinfo.workspace = true
 
 [features]
 # Test helpers other crates' tests build worlds with.
