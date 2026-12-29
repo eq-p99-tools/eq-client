@@ -132,6 +132,8 @@ pub struct Ground<'a> {
     body: PlayerBody,
     /// Collision view at the observed posture.
     pub collision: CollisionWorld,
+    /// The body's own movement view, while `collision` is the capsule's.
+    own: Option<CollisionWorld>,
     /// Player feet in render coordinates.
     pub feet: Vec3,
     height: f32,
@@ -159,12 +161,22 @@ impl<'a> Ground<'a> {
             client,
             body,
             collision: collision.clone().with_collision_height(height),
+            own: None,
             feet,
             height,
             falling: airborne.is_some_and(|state| state.peak().is_some()),
             falls: airborne.is_some(),
             allow_drops,
         })
+    }
+
+    /// Probe and plan with the walking capsule, like a route. Keep the
+    /// player's own body for the way it walks without one.
+    #[must_use]
+    pub fn as_capsule(mut self) -> Self {
+        self.own = (self.collision.body_sphere().is_some()).then(|| self.collision.clone());
+        self.collision = self.collision.without_body_model();
+        self
     }
 
     /// Horizontal proximity alone cannot finish a chase on another floor.
@@ -178,9 +190,9 @@ impl<'a> Ground<'a> {
         self.falls && (self.allow_drops || edges == Edges::WithDrops)
     }
 
-    fn probe(&self, to: Vec3) -> Result<Vec3, &'static str> {
+    fn probe(&self, collision: &CollisionWorld, to: Vec3) -> Result<Vec3, &'static str> {
         drops::leg(
-            &self.collision,
+            collision,
             self.world,
             self.client,
             self.body,
@@ -191,7 +203,10 @@ impl<'a> Ground<'a> {
     }
 
     /// Preserve direction during a fall. Otherwise probe all the way to the
-    /// target before choosing direct pursuit over route search.
+    /// target before choosing direct pursuit over route search. Nothing
+    /// watches a direct walk for progress, so the body that takes the steps
+    /// has to get there too. It can catch under a leaning trunk that the
+    /// capsule passes.
     ///
     /// # Errors
     /// Returns the reason a direct leg needs a safe route instead.
@@ -199,15 +214,16 @@ impl<'a> Ground<'a> {
         if self.falling {
             return Ok(());
         }
-        let end = self.probe(goal)?;
-        if (end - goal).with_y(0.).length() <= range
-            && (self.collision.support(goal).is_none()
-                || (end.y - goal.y).abs() <= MAX_GROUNDED_STEP)
-        {
-            Ok(())
-        } else {
-            Err("chase target is on a different floor")
+        let floor = self.collision.support(goal).is_some();
+        for collision in std::iter::once(&self.collision).chain(&self.own) {
+            let end = self.probe(collision, goal)?;
+            if (end - goal).with_y(0.).length() > range
+                || floor && (end.y - goal.y).abs() > MAX_GROUNDED_STEP
+            {
+                return Err("chase target is on a different floor");
+            }
         }
+        Ok(())
     }
 
     /// Step an existing route after checking immediate arrival. A chase
@@ -242,7 +258,7 @@ impl<'a> Ground<'a> {
             RouteStep::Searching => Ok(Leg::Searching),
             RouteStep::Toward(toward) => {
                 if !self.falling {
-                    self.probe(toward)?;
+                    self.probe(&self.collision, toward)?;
                 }
                 Ok(Leg::Toward(toward))
             }

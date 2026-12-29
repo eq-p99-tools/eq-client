@@ -99,8 +99,12 @@ pub(in crate::host) fn route_zone(enclosed: bool) -> ZoneCache {
 }
 
 pub(in crate::host) fn withdrawal_zone() -> ZoneCache {
+    meshed_zone(eq_client_movement::fixtures::route_scene(false))
+}
+
+pub(in crate::host) fn meshed_zone(collision: Vec<[[f32; 3]; 3]>) -> ZoneCache {
     let area = eq_client_assets::ZoneAsset {
-        collision: eq_client_movement::fixtures::route_scene(false),
+        collision,
         regions: ZoneRegions::test_region_above(-100.),
         ..Default::default()
     };
