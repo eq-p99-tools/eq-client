@@ -19,6 +19,49 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A swing is already remembered by the observation. Wait three more
+// seconds after that evidence clears before circling back. A fresh hit
+// always wins immediately, even during a turn or a pending model lease.
+#[derive(Default, Debug)]
+pub(crate) struct RearGuard {
+    admission: Option<u64>,
+    hold: std::collections::BTreeMap<(u16, u64), u64>,
+}
+
+impl RearGuard {
+    pub(crate) fn observe(&mut self, obs: &crate::AgentObservation) {
+        if self.admission != Some(obs.admission_id) {
+            self.hold.clear();
+            self.admission = Some(obs.admission_id);
+        }
+        self.hold.retain(|_, until| *until > obs.tick_ms);
+        for actor in obs.target.iter().chain(&obs.nearby) {
+            if actor.combat.is_hitting_me {
+                self.hold.insert(
+                    (actor.spawn_id, actor.revision),
+                    obs.tick_ms.saturating_add(3000),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn allows(&self, id: u16, revision: u64) -> bool {
+        !self.hold.contains_key(&(id, revision))
+    }
+
+    pub(crate) fn constrain(&self, motion: &mut LocomotionIntent) {
+        if let LocomotionIntent::StickTarget {
+            spawn_id,
+            revision,
+            behind,
+            ..
+        } = motion
+        {
+            *behind &= self.allows(*spawn_id, *revision);
+        }
+    }
+}
+
 /// Only one admission and one owner may continue a planned route.
 pub struct AgentMovement {
     last_warning: Option<Instant>,

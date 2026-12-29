@@ -336,7 +336,7 @@ pub(crate) fn member(obs: &Obs, key: Key) -> bool {
             || actor_in(obs, key).is_some_and(|a| a.kind == ActorKind::Player && living(a)))
 }
 
-// A crowded scene may push the member out of the nearest 24. Position
+// A crowded scene may push the member out of the nearby list. Position
 // still belongs to the same uniquely resolved roster entry in this admission.
 pub(crate) fn follow_position(obs: &Obs, key: Key) -> Option<[f32; 3]> {
     if !member(obs, key) {

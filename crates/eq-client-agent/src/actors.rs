@@ -56,7 +56,7 @@ pub enum ActorGap {
 pub struct ObservedActors {
     /// Reconciled visible target, independent of the nearby limit.
     pub target: Option<ActorObs>,
-    /// Nearest complete visible actors, ordered by 3D distance then spawn ID.
+    /// Priority-selected visible actors, ordered by 3D distance then spawn ID.
     pub nearby: Vec<ActorObs>,
     /// Counts of visible actors that could not be represented.
     pub omissions: BTreeMap<ActorGap, usize>,
@@ -64,6 +64,10 @@ pub struct ObservedActors {
     pub target_gap: Option<ActorGap>,
     /// Visible NPCs attacking self or group missing from both output fields.
     pub unlisted_threats: usize,
+    /// Complete attackers beyond the nearby limit, including a separate target.
+    pub overflow: usize,
+    /// Attackers with missing evidence, independent of list capacity.
+    pub incomplete_threats: usize,
     /// Includes attackers omitted from the nearby list and selected target.
     pub under_attack: bool,
     /// Evidence for reward accounting over all visible actors. None means
@@ -126,10 +130,10 @@ impl ActorEvidence {
         self.actors_with_roster(
             world,
             now,
-            goal,
-            assisted,
+            (goal, assisted),
             &crate::observed_roster(world),
             radius,
+            |_, _| {},
         )
     }
 
@@ -138,10 +142,10 @@ impl ActorEvidence {
         &self,
         world: &ClientWorld,
         now: Duration,
-        goal: &GoalDirective,
-        assisted: Option<AssistSelection>,
+        (goal, assisted): (&GoalDirective, Option<AssistSelection>),
         roster: &[crate::GroupMemberObs],
         radius: impl Fn(&Spawn) -> R,
+        mut on_actor: impl FnMut(&mut ActorObs, TargetEvidence),
     ) -> Option<ObservedActors> {
         if !world.in_world() || world.session_id() != Some(self.admission) {
             return None;
@@ -177,6 +181,7 @@ impl ActorEvidence {
         let mut out = ObservedActors::default();
         let mut unknown = false;
         let mut authorized = false;
+        let mut complete_threats = 0_usize;
         for spawn in world.spawns().values() {
             let state = &spawn.state;
             let id = state.spawn_id;
@@ -222,12 +227,14 @@ impl ActorEvidence {
                 hitting_group,
                 group.contains(&(id, spawn.revision)),
             ) {
-                Ok(actor) => {
+                Ok((mut actor, facts)) => {
+                    on_actor(&mut actor, facts);
                     authorized |= actor.combat.goal_authorized;
                     if selected == Some(id) {
                         out.target = Some(actor.clone());
                     }
-                    out.insert(actor);
+                    complete_threats += usize::from(hitting_me || hitting_group.is_some());
+                    out.insert(actor, selected);
                 }
                 Err(reason) => {
                     unknown |=
@@ -240,12 +247,20 @@ impl ActorEvidence {
             }
         }
         out.goal_has_live_target = (authorized || !unknown).then_some(authorized);
-        out.unlisted_threats -= out.shown_threats();
+        out.finish(complete_threats);
         Some(out)
     }
 }
 
 impl ObservedActors {
+    fn finish(&mut self, complete_threats: usize) {
+        // The selection priority never changes the order on the wire.
+        self.nearby.sort_unstable_by(distance_order);
+        self.overflow = complete_threats.saturating_sub(MAX_NEARBY_ACTORS);
+        self.incomplete_threats = self.unlisted_threats - complete_threats;
+        self.unlisted_threats -= self.shown_threats();
+    }
+
     pub(crate) fn threatened(&self) -> bool {
         self.unlisted_threats != 0 || self.shown_threats() != 0
     }
@@ -261,11 +276,22 @@ impl ObservedActors {
             .count()
     }
 
-    fn insert(&mut self, actor: ActorObs) {
+    fn insert(&mut self, actor: ActorObs, selected: Option<u16>) {
+        let rank = |a: &ActorObs| {
+            if attacking(a) {
+                0
+            } else if selected == Some(a.spawn_id) {
+                1
+            } else if a.kind == ActorKind::PlayerCorpse {
+                3
+            } else {
+                2
+            }
+        };
         let place = self.nearby.partition_point(|a| {
-            a.distance
-                .total_cmp(&actor.distance)
-                .then(a.spawn_id.cmp(&actor.spawn_id))
+            rank(a)
+                .cmp(&rank(&actor))
+                .then_with(|| distance_order(a, &actor))
                 .is_lt()
         });
         if place < MAX_NEARBY_ACTORS {
@@ -273,6 +299,16 @@ impl ObservedActors {
             self.nearby.truncate(MAX_NEARBY_ACTORS);
         }
     }
+}
+
+fn attacking(a: &ActorObs) -> bool {
+    a.combat.is_hitting_me || a.combat.hitting_group_member.is_some()
+}
+
+fn distance_order(a: &ActorObs, b: &ActorObs) -> std::cmp::Ordering {
+    a.distance
+        .total_cmp(&b.distance)
+        .then(a.spawn_id.cmp(&b.spawn_id))
 }
 
 struct View<'a> {
@@ -338,7 +374,7 @@ impl View<'_> {
         hitting_me: bool,
         hitting_group: Option<u16>,
         in_group: bool,
-    ) -> Result<ActorObs, ActorGap> {
+    ) -> Result<(ActorObs, TargetEvidence), ActorGap> {
         let s = &spawn.state;
         let p = s.position;
         let (dx, dy) = (p.x - self.from.x, p.y - self.from.y);
@@ -416,7 +452,7 @@ impl View<'_> {
             assisted: self.assisted,
         };
         self.goal.assess(&mut actor, facts);
-        Ok(actor)
+        Ok((actor, facts))
     }
 }
 
@@ -630,7 +666,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nearest_visible_complete_actors_and_distant_target_use_separate_limits() {
+    fn a_corpse_yields_to_living_actors_only_when_full() {
+        let mut w = admitted();
+        let mut corpse = npc(8);
+        corpse.kind = SpawnKind::PlayerCorpse;
+        game(&mut w, WorldEvent::Spawns(vec![corpse]));
+        let evidence = ActorEvidence::new(1);
+        let sample = |world: &ClientWorld| {
+            evidence
+                .actors(world, Duration::ZERO, &GoalDirective::Idle, None, |_| {
+                    Some(2.)
+                })
+                .unwrap()
+                .nearby
+        };
+        assert_eq!(sample(&w)[0].kind, ActorKind::PlayerCorpse);
+        game(&mut w, WorldEvent::Spawns((9..=32).map(npc).collect()));
+        assert_eq!(
+            sample(&w).iter().map(|a| a.spawn_id).collect::<Vec<_>>(),
+            (9..=32).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn distant_target_displaces_the_last_bystander_but_missing_evidence_still_counts() {
         let mut w = admitted();
         let mut list: Vec<_> = (7..=40).rev().map(npc).collect();
         list[0].position.z = 22.0;
@@ -663,7 +722,7 @@ pub(crate) mod tests {
             })
             .unwrap();
         let ids: Vec<_> = seen.nearby.iter().map(|a| a.spawn_id).collect();
-        assert_eq!(ids, (10..34).collect::<Vec<_>>());
+        assert_eq!(ids, (10..33).chain([40]).collect::<Vec<_>>());
         assert_eq!(seen.omissions[&ActorGap::Radius], 1);
         assert_eq!(seen.unlisted_threats, 1);
         let far = seen.target.unwrap();

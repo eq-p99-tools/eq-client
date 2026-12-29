@@ -78,36 +78,48 @@ pub fn observe<R: Into<crate::ModelRadius>>(
     let tick_ms = u64::try_from(tick.elapsed.as_millis()).map_err(|_| ObservationGap::Clock)?;
     let resources = observed_resources(world, tick.now, tick.velocity, tick.stuck)
         .map_err(ObservationGap::Resources)?;
+    goals.overflow = 0;
     let actors = if world.is_dead() {
+        goals.chases = crate::goal::Chases::default();
         // The world has revoked gameplay authority. No actor is eligible.
         ObservedActors {
             goal_has_live_target: Some(false),
             ..ObservedActors::default()
         }
     } else {
-        let project = |goal: &GoalDirective| {
+        let project = |source: &mut GoalSource| {
+            let (goal, mut pursuit) = source.pursuit(
+                tick.elapsed,
+                &resources.self_state,
+                &resources.group,
+                &evidence.victims,
+                world,
+            );
             evidence
                 .actors_with_roster(
                     world,
                     tick.elapsed,
-                    goal,
-                    tick.assisted,
+                    (goal, tick.assisted),
                     &resources.group,
                     &radius,
+                    |actor, facts| pursuit.assess(actor, facts),
                 )
                 .ok_or(ObservationGap::Admission)
         };
-        let seen = project(goals.active())?;
+        let seen = project(goals)?;
         let resting = matches!(goals.active(), GoalDirective::Rest { .. });
         let blocked = tick.in_combat
             || resources.self_state.auto_attack_on
             || seen.threatened()
             || seen.goal_has_live_target.is_none()
             || !resources.stun_known;
-        let attacked = seen.under_attack || evidence.victims.rest_interrupted(tick.elapsed);
+        let attacked = goals.chases.active
+            || seen.under_attack
+            || evidence.victims.rest_interrupted(tick.elapsed);
         let goal = goals.update_combat(resources.self_state.hp_pct, blocked, attacked);
-        if seen.unlisted_threats > 0 {
-            return Err(ObservationGap::UnlistedThreats(seen.unlisted_threats));
+        let missing = seen.incomplete_threats;
+        if missing > 0 {
+            return Err(ObservationGap::UnlistedThreats(missing));
         }
         if !resources.stun_known {
             return Err(ObservationGap::Stun);
@@ -128,9 +140,10 @@ pub fn observe<R: Into<crate::ModelRadius>>(
         if resting == matches!(goal, GoalDirective::Rest { .. }) {
             seen
         } else {
-            project(goal)?
+            project(goals)?
         }
     };
+    goals.overflow = actors.overflow;
     let goal_has_live_target = actors
         .goal_has_live_target
         .ok_or(ObservationGap::GoalTarget)?;
@@ -438,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn unlisted_hit_interrupts_automatic_rest_even_when_the_frame_is_withheld() {
+    fn distant_attacker_displaces_a_bystander_and_interrupts_rest() {
         let mut scene = Scene::new();
         scene.ready();
         scene.game(WorldEvent::Spawns((8..=32).map(npc).collect()));
@@ -447,10 +460,11 @@ mod tests {
             GoalDirective::Rest { .. }
         ));
         scene.hit(32, 7);
-        assert_eq!(
-            scene.frame(scene.tick()),
-            Err(ObservationGap::UnlistedThreats(1))
-        );
+        let first = scene.frame(scene.tick()).unwrap();
+        assert_eq!(first.events.len(), 1);
+        assert_eq!(first.nearby.len(), 24);
+        assert_eq!(first.nearby.last().unwrap().spawn_id, 32);
+        assert!(first.nearby.last().unwrap().combat.is_hitting_me);
         assert!(matches!(
             scene.goals.active(),
             GoalDirective::HoldCamp { .. }
@@ -475,8 +489,81 @@ mod tests {
         tick.nav_target = Some((32, scene.world.spawn(32).unwrap().revision));
         let frame = scene.frame(tick).unwrap();
         assert!(frame.goal_has_live_target && frame.target.unwrap().combat.goal_authorized);
-        assert!(frame.nearby.iter().all(|a| a.spawn_id != 32));
-        assert_eq!(frame.events.len(), 1);
+        assert!(frame.nearby.iter().any(|a| a.spawn_id == 32));
+        assert_eq!(frame.events, [] as [AgentEvent; 0]);
+    }
+
+    #[test]
+    fn a_group_attacker_beyond_the_nearest_twenty_four_is_still_seen() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut member = npc(8);
+        member.kind = SpawnKind::Player;
+        member.name = "Rin".into();
+        let mut attacker = npc(44);
+        attacker.position.x = 35.7;
+        let mut list = vec![member, attacker];
+        for id in 9..=32 {
+            let mut actor = npc(id);
+            if id < 23 {
+                actor.kind = SpawnKind::PlayerCorpse;
+            }
+            actor.position.x = if id < 23 { 8.6 } else { 30.7 };
+            list.push(actor);
+        }
+        scene.game(WorldEvent::Spawns(list));
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        scene.hit(44, 8);
+        let frame = scene.frame(scene.tick()).unwrap();
+        assert_eq!(frame.nearby.len(), 24);
+        let distant = frame.nearby.last().unwrap();
+        assert_eq!(distant.spawn_id, 44);
+        assert_eq!(distant.combat.hitting_group_member, Some(8));
+        assert!(
+            frame
+                .nearby
+                .windows(2)
+                .all(|p| p[0].distance <= p[1].distance)
+        );
+        assert_eq!(
+            frame
+                .nearby
+                .iter()
+                .filter(|a| a.kind == crate::ActorKind::PlayerCorpse)
+                .count(),
+            12
+        );
+        // Corpses alone must not account for the attacker keeping its slot.
+        scene.game(WorldEvent::Spawns((45..=68).map(npc).collect()));
+        let crowded = scene.frame(scene.tick()).unwrap();
+        assert_eq!(crowded.nearby.last().unwrap().spawn_id, 44);
+        assert!(
+            crowded
+                .nearby
+                .iter()
+                .all(|a| a.kind != crate::ActorKind::PlayerCorpse)
+        );
+    }
+
+    #[test]
+    fn twenty_five_complete_attackers_do_not_pause_the_agent() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns((8..=32).map(npc).collect()));
+        for id in 8..=32 {
+            scene.hit(id, 7);
+        }
+        let frame = scene.frame(scene.tick()).unwrap();
+        assert_eq!(
+            frame.nearby.iter().map(|a| a.spawn_id).collect::<Vec<_>>(),
+            (8..32).collect::<Vec<_>>()
+        );
+        assert!(frame.nearby.iter().all(|a| a.combat.is_hitting_me));
+        assert_eq!(scene.goals.overflow, 1);
+        assert!(matches!(frame.goal, GoalDirective::HoldCamp { .. }));
     }
 
     #[test]
@@ -640,6 +727,201 @@ mod tests {
             .decide(&step)
             .combat
             .posture
+    }
+
+    #[test]
+    fn confirmed_hits_never_make_a_friend_merchant_or_player_pet_chaseable() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut merchant = npc(9);
+        merchant.class = Some(eq_client_core::services::MERCHANT_CLASS);
+        let mut pet = npc(10);
+        pet.pet_owner = Some(7);
+        scene.game(WorldEvent::Spawns(vec![npc(8), merchant, pet]));
+        let reply = eq_network_game::combat::Consideration {
+            target_id: 8,
+            faction: 4,
+            color: crate::ConColor::Blue,
+            hit_points: None,
+        };
+        scene.game(WorldEvent::Consideration(reply));
+        scene.evidence.considered(
+            &scene.world,
+            Some((1, 8, scene.world.spawn(8).unwrap().revision)),
+            reply,
+        );
+        for id in 8..=10 {
+            scene.game(WorldEvent::HealthPercent {
+                spawn_id: id,
+                percent: 10,
+            });
+            scene.hit(7, id);
+            scene.hit(id, 7);
+        }
+        for seconds in [1, 6] {
+            let frame = chase_at(&mut scene, 40., seconds);
+            assert_eq!(frame.nearby.len(), 3);
+            assert!(
+                frame
+                    .nearby
+                    .iter()
+                    .all(|a| !a.attackable && !a.combat.goal_authorized)
+            );
+            assert!(!frame.goal_has_live_target);
+        }
+    }
+
+    fn moving_runner() -> Scene {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 8,
+            percent: 25,
+        });
+        scene.hit(7, 8);
+        scene
+    }
+
+    fn chase_at(scene: &mut Scene, distance: f32, seconds: u64) -> AgentObservation {
+        let mut position = scene.world.spawn(8).unwrap().state.position;
+        position.x = -distance;
+        scene.game(WorldEvent::Position {
+            spawn_id: 8,
+            position,
+            velocity: [-3., 0., 0.],
+            forward: 0.,
+            turn: 0.,
+        });
+        let mut tick = scene.tick();
+        tick.elapsed = Duration::from_secs(seconds);
+        scene.frame(tick).unwrap()
+    }
+
+    #[test]
+    fn the_chase_band_neither_starts_nor_breaks_a_chase() {
+        // Camp radius is ten. A fresh opponent at +135 is too far away.
+        let mut outside = moving_runner();
+        let frame = chase_at(&mut outside, 145., 1);
+        assert!(!frame.goal_has_live_target);
+        assert_eq!(posture(frame, outside.now), Some(crate::PostureChoice::Sit));
+
+        let mut scene = moving_runner();
+        for (seconds, distance) in [(1, 130.), (2, 145.), (3, 160.)] {
+            let frame = chase_at(&mut scene, distance, seconds);
+            assert!(frame.nearby[0].combat.goal_authorized);
+            assert!(matches!(frame.goal, GoalDirective::HoldCamp { .. }));
+        }
+        for (seconds, distance) in [(4, 161.), (5, 145.), (6, 90.)] {
+            let frame = chase_at(&mut scene, distance, seconds);
+            assert!(!frame.nearby[0].combat.goal_authorized);
+            assert_eq!(posture(frame, scene.now), Some(crate::PostureChoice::Sit));
+        }
+        scene.evidence.victims.record(
+            1,
+            (8, scene.world.spawn(8).unwrap().revision),
+            Some((7, 1)),
+            Duration::from_secs(7),
+        );
+        assert!(chase_at(&mut scene, 90., 7).goal_has_live_target);
+    }
+
+    #[test]
+    fn progress_extends_the_chase_but_danger_or_a_new_spawn_ends_it() {
+        let mut scene = moving_runner();
+        assert!(chase_at(&mut scene, 90., 1).goal_has_live_target);
+        assert!(chase_at(&mut scene, 70., 9).goal_has_live_target);
+        assert!(chase_at(&mut scene, 70., 18).goal_has_live_target);
+        assert!(!chase_at(&mut scene, 70., 19).goal_has_live_target);
+
+        for reason in 0..3 {
+            let mut scene = moving_runner();
+            scene.game(WorldEvent::HealthPercent {
+                spawn_id: 7,
+                percent: 20,
+            });
+            assert!(chase_at(&mut scene, 40., 1).goal_has_live_target);
+            match reason {
+                0 => scene.game(WorldEvent::HealthPercent {
+                    spawn_id: 7,
+                    percent: 19,
+                }),
+                1 => {
+                    scene.game(WorldEvent::Spawns(vec![npc(9)]));
+                    scene.hit(9, 7);
+                }
+                _ => scene.game(WorldEvent::Spawns(vec![npc(8)])),
+            }
+            let frame = chase_at(&mut scene, 40., 2);
+            assert!(
+                !frame
+                    .nearby
+                    .iter()
+                    .find(|a| a.spawn_id == 8)
+                    .unwrap()
+                    .combat
+                    .goal_authorized
+            );
+        }
+    }
+
+    #[test]
+    fn assist_chase_uses_the_bound_members_position_and_victim_evidence() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut friend = npc(22);
+        friend.kind = SpawnKind::Player;
+        friend.name = "Rin".into();
+        friend.position.x = -40.;
+        scene.game(WorldEvent::Spawns(vec![friend, npc(8)]));
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        scene.goals.set_goal(GoalDirective::AssistMember {
+            member_spawn_id: 22,
+            member_revision: scene.world.spawn(22).unwrap().revision,
+            role: CombatRole::MeleeDps,
+        });
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 8,
+            percent: 10,
+        });
+        scene.hit(8, 22);
+        assert!(chase_at(&mut scene, 155., 5).goal_has_live_target);
+        assert!(chase_at(&mut scene, 185., 6).goal_has_live_target);
+        assert!(!chase_at(&mut scene, 191., 7).goal_has_live_target);
+    }
+
+    #[test]
+    fn a_runner_outside_camp_blocks_rest_until_the_chase_stalls() {
+        for (from, to) in [(7, 8), (8, 7)] {
+            let mut scene = Scene::new();
+            scene.ready();
+            let mut runner = npc(8);
+            runner.position.x = -40.;
+            runner.velocity = [-3., 0., 0.];
+            scene.game(WorldEvent::Spawns(vec![runner]));
+            scene.game(WorldEvent::HealthPercent {
+                spawn_id: 8,
+                percent: 10,
+            });
+            scene.hit(from, to);
+            for seconds in [0, 5, 9, 10, 11] {
+                let mut tick = scene.tick();
+                tick.elapsed = Duration::from_secs(seconds);
+                let obs = scene.frame(tick).unwrap();
+                assert_eq!(
+                    obs.nearby[0].combat.goal_authorized,
+                    seconds < 10,
+                    "{from} at {seconds}"
+                );
+                assert_eq!(
+                    matches!(obs.goal, GoalDirective::Rest { .. }),
+                    seconds >= 10
+                );
+            }
+        }
     }
 
     #[test]

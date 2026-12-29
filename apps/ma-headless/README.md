@@ -110,6 +110,16 @@ step. It releases steering early if the next planned step would reach the
 deadline. This check neither runs an extra simulation step nor replays a
 combat action. An OS stall can still delay the process beyond its wake time.
 
+In a crowd the 24 nearby slots go to attackers first, then the current
+target, then other actors by distance, with player corpses last. If more
+than 24 attackers have complete observations, the slot logs the overflow
+and keeps deciding. A missing fact about an attacker can still cause a pause.
+
+Melee helpers hold their ground when their target turns on them. They
+wait three seconds after the last victim evidence clears before circling
+behind again. The built-in fighter can finish a wounded fleeing opponent
+before resting, subject to the [chase limits](../../docs/agent-architecture-spec.md).
+
 The windowless host advances the same movement playback clock as the
 graphical client so that a completed step can hand control back to ground
 movement. Observations still use the position accepted by the session.

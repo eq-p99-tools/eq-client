@@ -178,6 +178,25 @@ fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
     collision.ground(point, FLOOR_MARGIN, point_height_allowance())
 }
 
+// Limit each leg to an eighth turn around the actor. At the exact
+// front either side is equally short, so consistently take the same one.
+fn around(feet: Vec3, actor: Vec3, rear: Vec3) -> Vec3 {
+    let radial = (feet - actor).with_y(0.).normalize_or_zero();
+    let offset = (rear - actor).with_y(0.);
+    let side = Vec3::new(-radial.z, 0., radial.x);
+    if radial == Vec3::ZERO
+        || offset.dot(radial) >= offset.length() * std::f32::consts::FRAC_1_SQRT_2
+    {
+        return offset;
+    }
+    let tangent = if offset.dot(side) < -0.001 {
+        -side
+    } else {
+        side
+    };
+    (radial + tangent) * (offset.length() * std::f32::consts::FRAC_1_SQRT_2)
+}
+
 // A reachable waypoint on the wrong side of a wall is not a melee position.
 // Shorten the rear offset on the actor's floor before falling back to range.
 fn rear_point(
@@ -300,6 +319,13 @@ impl<'a> Step<'a> {
                 desired_range,
                 self.frame.body.feet_offset,
             )
+            .and_then(|(rear, tolerance)| {
+                let point = actor + around(ground.feet, actor, rear);
+                let floor = ground.collision.ground(point, 0.5, 0.5)?;
+                let point = point.with_y(floor);
+                visible(&ground.collision, actor, point, self.frame.body.feet_offset)
+                    .then_some((point, tolerance))
+            })
             .unwrap_or((actor, desired_range))
         } else {
             (actor, desired_range)
@@ -389,6 +415,20 @@ impl<'a> Step<'a> {
             };
             (self.waypoint(ground, goal, reach)?, 0.)
         };
+        // A detour waypoint can otherwise cut across the actor even when
+        // the direct rear waypoint lies safely on the near side.
+        if let Some(actor) = face
+            && matches!(
+                self.driver.scope.as_ref().map(|scope| &scope.destination),
+                Some(Destination::Actor(_, _, _, true))
+            )
+        {
+            let from = (feet - actor).with_y(0.);
+            let to = (toward - actor).with_y(0.);
+            if from.dot(to) < 0. {
+                return None;
+            }
+        }
         let (heading, distance) = pursuit::direction(feet, toward);
         Some(Guidance {
             heading,
@@ -592,7 +632,8 @@ mod tests {
             .frame(frame(&session, &collision))
             .stick(2, revision, 5., true)
             .unwrap();
-        assert!(rear.advance && (rear.heading.unwrap() - 256.).abs() < 1e-4);
+        // A direct half-turn would take the short path straight through the NPC.
+        assert!(rear.advance && (rear.heading.unwrap() - 256.).abs() > 32.);
         session.place(at(16.));
         let hold = driver
             .frame(frame(&session, &collision))
@@ -911,6 +952,22 @@ mod tests {
             }
         }
         panic!("no detour after entering range");
+    }
+
+    #[test]
+    fn rear_legs_stay_outside_the_target_and_converge_from_both_sides() {
+        for side in [-1., 0., 1.] {
+            let actor = Vec3::X * 20.;
+            let rear = actor - Vec3::X * 7.2;
+            let mut feet = actor + Vec3::new(5.1, 0., side);
+            for _ in 0..5 {
+                let next = actor + around(feet, actor, rear);
+                assert!((feet - actor).dot(next - actor) > 0.);
+                assert!(feet.lerp(next, 0.5).distance(actor) > 4.);
+                feet = next;
+            }
+            assert!(feet.distance(rear) < 0.01);
+        }
     }
 
     #[test]

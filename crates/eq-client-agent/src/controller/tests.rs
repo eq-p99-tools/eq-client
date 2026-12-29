@@ -487,6 +487,49 @@ fn model_and_baseline_consider_the_same_observed_actor_without_a_network_session
 }
 
 #[test]
+fn model_cannot_send_a_helper_behind_an_attacker() {
+    use eq_client_core::targets::{TargetAnswer, TargetState};
+    let (mut host, mut agent) = Host::new(Some(model()));
+    host.apply(
+        &mut agent,
+        WorldEvent::TargetAnswer(Admitted {
+            session_id: 2,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(42),
+                    available: true,
+                },
+            },
+        }),
+        0,
+    );
+    host.apply(&mut agent, swing(42, 7), 1);
+    agent.arm(0);
+    let step = agent.beat(host.frame(10)).unwrap().request.unwrap();
+    let target = step.obs.target.as_ref().unwrap();
+    assert!(target.combat.is_hitting_me);
+    let mut reply = action(&step);
+    reply.intent.locomotion = LocomotionIntent::StickTarget {
+        spawn_id: 42,
+        revision: target.revision,
+        desired_range: 9.,
+        behind: true,
+    };
+    assert!(agent.reply(host.frame(15), reply).unwrap());
+    let now = host.context.stamp.created + Duration::from_millis(16);
+    assert!(matches!(
+        agent.motion(now),
+        LocomotionIntent::StickTarget {
+            spawn_id: 42,
+            behind: false,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_policy_attack_stop_reaches_the_recording_and_next_observation_once() {
     use crate::{ActionHead, ActionOutcomeStage as Stage, ConfirmationKind};
     let (mut host, mut agent) = Host::new(Some(model()));

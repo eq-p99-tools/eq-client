@@ -9,9 +9,14 @@ use crate::{
 use eq_network_game::combat::Consideration;
 use std::{collections::BTreeMap, time::Duration};
 
+mod chase;
+pub(crate) use chase::{Chases, fleeing};
+
 /// A player-selected objective and an optional automatic recovery period.
 #[derive(Debug)]
 pub struct GoalSource {
+    pub(crate) overflow: usize,
+    pub(crate) chases: Chases,
     base: GoalDirective,
     rest: Option<GoalDirective>,
     below: u8,
@@ -34,6 +39,8 @@ impl GoalSource {
         Self {
             base,
             rest: None,
+            overflow: 0,
+            chases: Chases::default(),
             below: 50,
             until: 90,
         }
@@ -53,6 +60,7 @@ impl GoalSource {
 
     /// A manual change immediately replaces any automatic rest.
     pub fn set_goal(&mut self, goal: GoalDirective) {
+        self.chases = Chases::default();
         self.base = goal;
         self.rest = None;
     }
@@ -63,7 +71,7 @@ impl GoalSource {
     }
 
     /// Update after projecting the latest victims for all relevant actors,
-    /// before limiting the observation to its nearest actors. Supply any
+    /// before limiting the observation to its nearby actors. Supply any
     /// independent combat evidence from the host in `in_combat`.
     pub fn update(&mut self, hp_pct: u8, in_combat: bool, actors: &[ActorObs]) -> &GoalDirective {
         let under_attack = actors.iter().any(|a| a.combat.is_hitting_me);
@@ -291,6 +299,7 @@ impl Contact {
 pub struct LatestVictims {
     admission: u64,
     contacts: BTreeMap<u16, Contact>,
+    dealt: BTreeMap<u16, (u64, Duration)>,
     untracked_attack: Option<Duration>,
 }
 
@@ -300,6 +309,7 @@ impl LatestVictims {
         Self {
             admission,
             contacts: BTreeMap::new(),
+            dealt: BTreeMap::new(),
             untracked_attack: None,
         }
     }

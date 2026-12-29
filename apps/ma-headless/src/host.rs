@@ -110,6 +110,7 @@ pub(crate) struct Host {
     outcome: Option<Outcome>,
     gap: Option<ObservationGap>,
     gap_since: Instant,
+    crowded: bool,
     paused: std::collections::BTreeMap<String, Duration>,
 }
 
@@ -153,6 +154,7 @@ impl Host {
             outcome: None,
             gap: None,
             gap_since: now,
+            crowded: false,
             paused: std::collections::BTreeMap::new(),
         }
     }
@@ -720,6 +722,14 @@ impl Host {
         }
         match agent.beat(frame) {
             Ok(beat) => {
+                let overflow = agent.threat_overflow();
+                if overflow > 0 && !self.crowded {
+                    eprintln!(
+                        "slot {} continuing with the nearest 24 attackers ({overflow} more)",
+                        self.slot
+                    );
+                }
+                self.crowded = overflow > 0;
                 self.end_pause(now);
                 output.record(beat.completed);
                 beat.request

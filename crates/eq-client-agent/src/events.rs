@@ -194,6 +194,14 @@ fn combat(
         return None;
     }
     if is_melee
+        && damage > 0
+        && world.is_player(hit.source_id)
+        && let Some(id) = defender_id
+        && let Some(revision) = npc_revision(world, id)
+    {
+        victims.dealt_hit(admission, (id, revision), elapsed);
+    }
+    if is_melee
         && let Some(id) = attacker_id
         && let Some(revision) = npc_revision(world, id)
     {
