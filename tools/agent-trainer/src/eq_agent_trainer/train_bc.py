@@ -38,6 +38,7 @@ from eq_agent_trainer.dataset import (
     EpisodeKey,
     SessionKey,
     check_recording_integrity,
+    check_recording_velocity_sanity,
     drop_last_episode_per_session,
     group_episodes,
     read_eqtraj_checked,
@@ -829,6 +830,10 @@ def load_episodes_from_paths(
                 len(file_frames),
                 dropped,
             )
+
+        vel_sanity = check_recording_velocity_sanity(file_frames, source=file_path.name)
+        for warning_msg in vel_sanity.warnings:
+            LOGGER.warning("%s", warning_msg)
 
         all_frames.extend(file_frames)
 

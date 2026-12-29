@@ -23,6 +23,7 @@ from eq_agent_trainer.contract import (
 )
 from eq_agent_trainer.dataset import (
     RecordingReport,
+    check_recording_velocity_sanity,
     read_eqtraj_checked,
     recording_report_path,
     write_eqtraj,
@@ -735,3 +736,193 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
         eps = load_episodes_from_paths([bad_bytes_path], cfg)
     assert [ep.key for ep in eps] == recovered_keys
     assert any("bytes mismatch" in r.message for r in caplog.records)
+
+
+def test_check_recording_velocity_sanity_branches() -> None:
+    """Velocity sanity check catches all-zero NPC or self speeds without false positives."""
+    # 1. Empty recording -> zero counts, no warnings
+    empty = check_recording_velocity_sanity([], source="empty.eqtraj")
+    assert empty.frames_checked == 0
+    assert empty.npc_observations == 0
+    assert empty.self_observations == 0
+    assert empty.warnings == ()
+
+    heur_src = TrajectorySource(kind="Heuristic")
+    base_frames = _make_sourced_episode(
+        agent_id=0, session_id=500, episode_id=1, sources=[heur_src] * 4
+    )
+
+    # 2. Normal frames: target (201) is also in nearby -> deduplicated to 2 NPCs/frame = 8 total
+    clean = check_recording_velocity_sanity(base_frames, source="ok.eqtraj")
+    assert clean.frames_checked == 4
+    assert clean.npc_observations == 8
+    assert clean.nonzero_npc_vel_observations == 4
+    assert clean.self_observations == 4
+    assert clean.nonzero_self_vel_observations == 4
+    assert clean.warnings == ()
+
+    # 3. All-zero NPC velocity (self still moving) -> NPC warning only
+    zero_npc_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                target=(
+                    dataclasses.replace(f.obs.target, vel=(0.0, 0.0, 0.0))
+                    if f.obs.target is not None
+                    else None
+                ),
+                nearby=tuple(dataclasses.replace(a, vel=(0.0, 0.0, 0.0)) for a in f.obs.nearby),
+            ),
+        )
+        for f in base_frames
+    ]
+    npc_warn = check_recording_velocity_sanity(zero_npc_frames, source="zero_npc.eqtraj")
+    assert npc_warn.npc_observations == 8
+    assert npc_warn.nonzero_npc_vel_observations == 0
+    assert npc_warn.nonzero_self_vel_observations == 4
+    assert len(npc_warn.warnings) == 1
+    assert "NPC observations" in npc_warn.warnings[0]
+    assert "zero_npc.eqtraj" in npc_warn.warnings[0]
+
+    # 4. All-zero self velocity (NPCs still moving) -> self warning only
+    zero_self_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                self_state=dataclasses.replace(f.obs.self_state, vel=(0.0, 0.0, 0.0)),
+            ),
+        )
+        for f in base_frames
+    ]
+    self_warn = check_recording_velocity_sanity(zero_self_frames, source="zero_self.eqtraj")
+    assert self_warn.nonzero_npc_vel_observations == 4
+    assert self_warn.nonzero_self_vel_observations == 0
+    assert len(self_warn.warnings) == 1
+    assert "self observations" in self_warn.warnings[0]
+
+    # 5. Non-finite (NaN) NPC velocity must not count as a valid non-zero speed
+    nan_npc_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                target=(
+                    dataclasses.replace(f.obs.target, vel=(float("nan"), 0.0, 0.0))
+                    if f.obs.target is not None
+                    else None
+                ),
+                nearby=tuple(
+                    dataclasses.replace(a, vel=(float("nan"), 0.0, 0.0)) for a in f.obs.nearby
+                ),
+            ),
+        )
+        for f in base_frames
+    ]
+    nan_warn = check_recording_velocity_sanity(nan_npc_frames)
+    assert nan_warn.nonzero_npc_vel_observations == 0
+    assert any("NPC observations" in w for w in nan_warn.warnings)
+
+    # 6. Non-NPC actors only (Players/Corpses with zero vel) -> no false NPC warning
+    players_only = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                target=None,
+                nearby=tuple(
+                    dataclasses.replace(a, kind="Player", vel=(0.0, 0.0, 0.0)) for a in f.obs.nearby
+                ),
+            ),
+        )
+        for f in base_frames
+    ]
+    no_npc_warn = check_recording_velocity_sanity(players_only)
+    assert no_npc_warn.npc_observations == 0
+    assert no_npc_warn.warnings == ()
+
+    # 7. NPC present only in obs.target (nearby empty) with zero vel -> still caught
+    target_only_zero = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                target=(
+                    dataclasses.replace(f.obs.target, vel=(0.0, 0.0, 0.0))
+                    if f.obs.target is not None
+                    else None
+                ),
+                nearby=(),
+            ),
+        )
+        for f in base_frames
+    ]
+    tgt_warn = check_recording_velocity_sanity(target_only_zero)
+    assert tgt_warn.npc_observations == 4
+    assert any("NPC observations" in w for w in tgt_warn.warnings)
+
+
+def test_load_episodes_from_paths_warns_on_all_zero_velocities(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`load_episodes_from_paths` emits warnings on all-zero NPC or self speed files."""
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    heur_src = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    base_frames = _make_sourced_episode(
+        agent_id=0, session_id=600, episode_id=1, sources=[heur_src] * 4
+    )
+
+    zero_npc_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                target=(
+                    dataclasses.replace(f.obs.target, vel=(0.0, 0.0, 0.0))
+                    if f.obs.target is not None
+                    else None
+                ),
+                nearby=tuple(dataclasses.replace(a, vel=(0.0, 0.0, 0.0)) for a in f.obs.nearby),
+            ),
+        )
+        for f in base_frames
+    ]
+    npc_path = tmp_path / "all_zero_npc.eqtraj"
+    _write_clean_eqtraj(npc_path, header, zero_npc_frames)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([npc_path], cfg)
+    assert [ep.key for ep in eps] == [(0, 600, 1)]
+    assert any(
+        "NPC observations" in r.message and "all_zero_npc.eqtraj" in r.message
+        for r in caplog.records
+    )
+
+    zero_self_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                self_state=dataclasses.replace(f.obs.self_state, vel=(0.0, 0.0, 0.0)),
+            ),
+        )
+        for f in base_frames
+    ]
+    self_path = tmp_path / "all_zero_self.eqtraj"
+    _write_clean_eqtraj(self_path, header, zero_self_frames)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps2 = load_episodes_from_paths([self_path], cfg)
+    assert [ep.key for ep in eps2] == [(0, 600, 1)]
+    assert any(
+        "self observations" in r.message and "all_zero_self.eqtraj" in r.message
+        for r in caplog.records
+    )
