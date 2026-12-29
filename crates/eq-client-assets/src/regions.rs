@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
+    sync::Arc,
 };
 
 use glam::Vec3;
@@ -194,24 +195,41 @@ impl RegionKind {
 /// Region prefixes checked by Awater's S3D converter.
 const REGION_KINDS: [&str; 7] = ["WT", "LA", "DRNTP", "DRP_", "SL", "DRN", "VWA"];
 
-/// Spatial lookup for zone-line references in classic WLD assets, and for
-/// the regions filled with water or lava, in the renderer's frame like the
-/// rest of a zone's geometry.
-///
-/// Numbers refer to the server's zone-point table, not destination zone IDs.
-/// Unrecognized or malformed tags intentionally produce no route.
+/// The part of a [`ZoneRegions`] that its clones and its views share. Built
+/// once and then only read: a view with other liquids needs no other tree.
 #[derive(Clone, Debug, Default)]
-pub struct ZoneRegions {
+struct ZoneTree {
     nodes: Vec<Node>,
     boundaries_inclusive: bool,
     routes: BTreeMap<usize, ZoneLine>,
-    liquids: BTreeMap<usize, Liquid>,
     media: BTreeMap<usize, Medium>,
     kinds: BTreeMap<usize, RegionKind>,
     dead_lines: Vec<String>,
 }
 
+/// Spatial lookup for zone-line references in classic WLD assets, and for
+/// the regions filled with water or lava, in the renderer's frame like the
+/// rest of a zone's geometry.
+///
+/// Clones share the spatial tree. Only the table of liquids is copied, so
+/// each of the Titanium program's views costs one small map.
+///
+/// Numbers refer to the server's zone-point table, not destination zone IDs.
+/// Unrecognized or malformed tags intentionally produce no route.
+#[derive(Clone, Debug, Default)]
+pub struct ZoneRegions {
+    tree: Arc<ZoneTree>,
+    liquids: BTreeMap<usize, Liquid>,
+}
+
 impl ZoneRegions {
+    fn from_tree(tree: ZoneTree, liquids: BTreeMap<usize, Liquid>) -> Self {
+        Self {
+            tree: Arc::new(tree),
+            liquids,
+        }
+    }
+
     /// Reuses the spatial tree with the Titanium program's liquids: every
     /// kind of 5 or more is liquid its motion step swims (R33, R49-26), so
     /// slime, Velious water and the second and third waters move as water,
@@ -220,6 +238,7 @@ impl ZoneRegions {
     #[must_use]
     pub fn with_titanium_liquids(mut self) -> Self {
         self.liquids = self
+            .tree
             .kinds
             .iter()
             .filter_map(|(&region, &kind)| match kind {
@@ -239,6 +258,7 @@ impl ZoneRegions {
     #[must_use]
     pub fn with_titanium_own_liquids(mut self) -> Self {
         self.liquids = self
+            .tree
             .kinds
             .iter()
             .filter(|(_, kind)| kind.is_liquid())
@@ -262,28 +282,31 @@ impl ZoneRegions {
             front: None,
             back: None,
         };
-        Self {
-            nodes: vec![
-                Node {
-                    normal: [1., 0., 0.],
-                    distance: -low,
-                    region: None,
-                    front: Some(1),
-                    back: Some(2),
-                },
-                Node {
-                    normal: [1., 0., 0.],
-                    distance: -high,
-                    region: None,
-                    front: Some(2),
-                    back: Some(3),
-                },
-                leaf(1),
-                leaf(0),
-            ],
-            routes: BTreeMap::from([(0, route)]),
-            ..Self::default()
-        }
+        Self::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    Node {
+                        normal: [1., 0., 0.],
+                        distance: -low,
+                        region: None,
+                        front: Some(1),
+                        back: Some(2),
+                    },
+                    Node {
+                        normal: [1., 0., 0.],
+                        distance: -high,
+                        region: None,
+                        front: Some(2),
+                        back: Some(3),
+                    },
+                    leaf(1),
+                    leaf(0),
+                ],
+                routes: BTreeMap::from([(0, route)]),
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        )
     }
 
     /// One region but for the inside of a ledge, which has none: past x 0 and
@@ -299,10 +322,11 @@ impl ZoneRegions {
             front: Some(2),
             back: Some(1),
         };
-        for node in &mut regions.nodes {
+        let nodes = &mut Arc::make_mut(&mut regions.tree).nodes;
+        for node in &mut *nodes {
             node.front = node.front.map(|next| next + 1);
         }
-        regions.nodes.insert(0, side);
+        nodes.insert(0, side);
         regions
     }
 
@@ -310,25 +334,28 @@ impl ZoneRegions {
     #[cfg(feature = "testing")]
     #[must_use]
     pub fn test_region_above(height: f32) -> Self {
-        Self {
-            nodes: vec![
-                Node {
-                    normal: [0., 1., 0.],
-                    distance: -height,
-                    region: None,
-                    front: Some(1),
-                    back: None,
-                },
-                Node {
-                    normal: [0.; 3],
-                    distance: 0.,
-                    region: Some(0),
-                    front: None,
-                    back: None,
-                },
-            ],
-            ..Self::default()
-        }
+        Self::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    Node {
+                        normal: [0., 1., 0.],
+                        distance: -height,
+                        region: None,
+                        front: Some(1),
+                        back: None,
+                    },
+                    Node {
+                        normal: [0.; 3],
+                        distance: 0.,
+                        region: Some(0),
+                        front: None,
+                        back: None,
+                    },
+                ],
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        )
     }
 
     /// Constructs a horizontal liquid surface for other crates' synthetic tests.
@@ -361,25 +388,27 @@ impl ZoneRegions {
             Medium::Lava => BTreeMap::from([(1, Liquid::Lava)]),
             Medium::Air | Medium::OtherSubmerging => BTreeMap::new(),
         };
-        Self {
-            nodes: vec![
-                Node {
-                    normal: [0.0, 1.0, 0.0],
-                    distance: -height,
-                    region: None,
-                    front: Some(1),
-                    back: Some(2),
-                },
-                leaf(0),
-                leaf(1),
-            ],
+        Self::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    Node {
+                        normal: [0.0, 1.0, 0.0],
+                        distance: -height,
+                        region: None,
+                        front: Some(1),
+                        back: Some(2),
+                    },
+                    leaf(0),
+                    leaf(1),
+                ],
+                media: BTreeMap::from([(1, medium)]),
+                kinds: BTreeMap::from([(1, kind)]),
+                routes: BTreeMap::new(),
+                boundaries_inclusive: false,
+                dead_lines: Vec::new(),
+            },
             liquids,
-            media: BTreeMap::from([(1, medium)]),
-            kinds: BTreeMap::from([(1, kind)]),
-            routes: BTreeMap::new(),
-            boundaries_inclusive: false,
-            dead_lines: Vec::new(),
-        }
+        )
     }
 
     /// Constructs a liquid top falling by `slope` per renderer X unit.
@@ -387,7 +416,7 @@ impl ZoneRegions {
     #[must_use]
     pub fn test_sloping_liquid_surface(height: f32, slope: f32, liquid: Liquid) -> Self {
         let mut regions = Self::test_liquid_surface(height, liquid);
-        regions.nodes[0].normal[0] = slope;
+        Arc::make_mut(&mut regions.tree).nodes[0].normal[0] = slope;
         regions
     }
 
@@ -403,11 +432,11 @@ impl ZoneRegions {
             }
         };
         write(b"zone-liquids-v1");
-        if self.boundaries_inclusive {
+        if self.tree.boundaries_inclusive {
             write(b"eqg-inclusive-regions-v1");
         }
-        write(&(self.nodes.len() as u64).to_le_bytes());
-        for node in &self.nodes {
+        write(&(self.tree.nodes.len() as u64).to_le_bytes());
+        for node in &self.tree.nodes {
             for value in node.normal.into_iter().chain([node.distance]) {
                 write(&value.to_le_bytes());
             }
@@ -513,34 +542,36 @@ impl ZoneRegions {
                 }
             }
         }
-        Ok(Self {
-            nodes,
-            routes,
+        Ok(Self::from_tree(
+            ZoneTree {
+                nodes,
+                routes,
+                media,
+                kinds,
+                boundaries_inclusive: false,
+                dead_lines,
+            },
             liquids,
-            media,
-            kinds,
-            boundaries_inclusive: false,
-            dead_lines,
-        })
+        ))
     }
 
     /// The tags that mark a zone line but name no zone, so that crossing
     /// there does nothing.
     #[must_use]
     pub fn dead_zone_lines(&self) -> &[String] {
-        &self.dead_lines
+        &self.tree.dead_lines
     }
 
     /// The zone's boundaries, one for each region that has one.
     pub fn zone_lines(&self) -> impl Iterator<Item = ZoneLine> + '_ {
-        self.routes.values().copied()
+        self.tree.routes.values().copied()
     }
 
     /// Finds a boundary at a position in the renderer's frame.
     ///
     /// A broken tree or a cycle yields no route.
     pub fn zone_line_at(&self, position: [f32; 3]) -> Option<ZoneLine> {
-        self.routes.get(&self.region_at(position)?).copied()
+        self.tree.routes.get(&self.region_at(position)?).copied()
     }
 
     /// The numbers its zone lines look up in the server's table.
@@ -549,7 +580,7 @@ impl ZoneRegions {
             ZoneLine::Reference(number) => Some(*number),
             ZoneLine::Absolute { .. } => None,
         };
-        self.routes.values().filter_map(number).collect()
+        self.tree.routes.values().filter_map(number).collect()
     }
 
     /// Floor points inside matching source boundary regions. Embedded arrival
@@ -564,7 +595,7 @@ impl ZoneRegions {
         keep: impl Fn(ZoneLine) -> bool,
         cancelled: &impl Fn() -> bool,
     ) -> Vec<[f32; 3]> {
-        if !feet_offset.is_finite() || self.routes.is_empty() {
+        if !feet_offset.is_finite() || self.tree.routes.is_empty() {
             return Vec::new();
         }
         let mut points = Vec::new();
@@ -587,14 +618,15 @@ impl ZoneRegions {
             // every piece's own descent, so the work is bounded even where
             // pieces share the rest of an explicit volume list.
             while let Some((index, polygon, depth)) = pending.pop() {
-                if depth >= self.nodes.len() || cancelled() {
+                if depth >= self.tree.nodes.len() || cancelled() {
                     continue;
                 }
-                let Some(node) = self.nodes.get(index) else {
+                let Some(node) = self.tree.nodes.get(index) else {
                     continue;
                 };
                 if let Some(region) = node.region {
-                    if !flat(&polygon) && self.routes.get(&region).copied().is_some_and(&keep) {
+                    if !flat(&polygon) && self.tree.routes.get(&region).copied().is_some_and(&keep)
+                    {
                         #[allow(clippy::cast_precision_loss)]
                         // A clipped triangle has few vertices.
                         let centre = polygon.iter().copied().sum::<Vec3>() / polygon.len() as f32;
@@ -612,7 +644,8 @@ impl ZoneRegions {
                 }
                 for (child, front) in [(node.front, true), (node.back, false)] {
                     let Some(child) = child else { continue };
-                    let clipped = clip_boundary(&polygon, node, front, self.boundaries_inclusive);
+                    let clipped =
+                        clip_boundary(&polygon, node, front, self.tree.boundaries_inclusive);
                     if clipped.len() >= 3 {
                         pending.push((child, clipped, depth + 1));
                     }
@@ -635,7 +668,13 @@ impl ZoneRegions {
     #[must_use]
     pub fn kind_at(&self, position: [f32; 3]) -> Option<RegionKind> {
         let region = self.region_at(position)?;
-        Some(self.kinds.get(&region).copied().unwrap_or(RegionKind::DRY))
+        Some(
+            self.tree
+                .kinds
+                .get(&region)
+                .copied()
+                .unwrap_or(RegionKind::DRY),
+        )
     }
 
     /// The kind that sets the lift of a player's body with its origin at a
@@ -655,7 +694,7 @@ impl ZoneRegions {
     #[must_use]
     pub fn medium_at(&self, position: [f32; 3]) -> Option<Medium> {
         let region = self.region_at(position)?;
-        Some(self.media.get(&region).copied().unwrap_or(Medium::Air))
+        Some(self.tree.media.get(&region).copied().unwrap_or(Medium::Air))
     }
 
     /// Whether a segment in the renderer's frame passes through this
@@ -675,7 +714,7 @@ impl ZoneRegions {
     /// impose no region boundary on movement.
     #[must_use]
     pub fn inside(&self, position: [f32; 3]) -> bool {
-        self.nodes.is_empty() || self.region_at(position).is_some()
+        self.tree.nodes.is_empty() || self.region_at(position).is_some()
     }
 
     /// Whether every positive-length part of the segment resolves to a region.
@@ -693,10 +732,15 @@ impl ZoneRegions {
     #[must_use]
     pub fn surface_motion_region(&self, at: [f32; 3]) -> Option<RegionKind> {
         let region = self.region_at(at)?;
-        if self.routes.contains_key(&region) {
+        if self.tree.routes.contains_key(&region) {
             return None;
         }
-        let kind = self.kinds.get(&region).copied().unwrap_or(RegionKind::DRY);
+        let kind = self
+            .tree
+            .kinds
+            .get(&region)
+            .copied()
+            .unwrap_or(RegionKind::DRY);
         match kind {
             RegionKind::WATER | RegionKind::WATER_2 | RegionKind::WATER_3
                 if self.liquids.get(&region) == Some(&Liquid::Water) =>
@@ -704,7 +748,11 @@ impl ZoneRegions {
                 Some(kind)
             }
             RegionKind::DRY
-                if self.media.get(&region).is_none_or(|&m| m == Medium::Air)
+                if self
+                    .tree
+                    .media
+                    .get(&region)
+                    .is_none_or(|&m| m == Medium::Air)
                     && !self.liquids.contains_key(&region) =>
             {
                 Some(kind)
@@ -736,15 +784,24 @@ impl ZoneRegions {
                     start,
                     end,
                     |region| {
-                        if self.routes.contains_key(&region) {
+                        if self.tree.routes.contains_key(&region) {
                             return SpanKind::Unresolved;
                         }
-                        let kind = self.kinds.get(&region).copied().unwrap_or(RegionKind::DRY);
+                        let kind = self
+                            .tree
+                            .kinds
+                            .get(&region)
+                            .copied()
+                            .unwrap_or(RegionKind::DRY);
                         if kind == water && self.liquids.get(&region) == Some(&Liquid::Water) {
                             SpanKind::Wet(Liquid::Water)
                         } else if kind == RegionKind::DRY
                             && !self.liquids.contains_key(&region)
-                            && self.media.get(&region).is_none_or(|&m| m == Medium::Air)
+                            && self
+                                .tree
+                                .media
+                                .get(&region)
+                                .is_none_or(|&m| m == Medium::Air)
                         {
                             SpanKind::Dry
                         } else {
@@ -793,10 +850,15 @@ impl ZoneRegions {
             top,
             end,
             |region| {
-                if self.routes.contains_key(&region) {
+                if self.tree.routes.contains_key(&region) {
                     return SpanKind::Unresolved;
                 }
-                let kind = self.kinds.get(&region).copied().unwrap_or(RegionKind::DRY);
+                let kind = self
+                    .tree
+                    .kinds
+                    .get(&region)
+                    .copied()
+                    .unwrap_or(RegionKind::DRY);
                 if region == water_region
                     && kind == water
                     && self.liquids.get(&region) == Some(&Liquid::Water)
@@ -805,6 +867,7 @@ impl ZoneRegions {
                 } else if kind == RegionKind::DRY
                     && !self.liquids.contains_key(&region)
                     && self
+                        .tree
                         .media
                         .get(&region)
                         .is_none_or(|&medium| medium == Medium::Air)
@@ -877,12 +940,14 @@ impl ZoneRegions {
                     |region| match self.liquids.get(&region) {
                         Some(Liquid::Water) => SpanKind::Wet(Liquid::Water),
                         Some(Liquid::Lava) => SpanKind::Unresolved,
-                        None => match self.media.get(&region).copied().unwrap_or(Medium::Air) {
-                            Medium::Air => SpanKind::Dry,
-                            Medium::Water | Medium::Lava | Medium::OtherSubmerging => {
-                                SpanKind::Unresolved
+                        None => {
+                            match self.tree.media.get(&region).copied().unwrap_or(Medium::Air) {
+                                Medium::Air => SpanKind::Dry,
+                                Medium::Water | Medium::Lava | Medium::OtherSubmerging => {
+                                    SpanKind::Unresolved
+                                }
                             }
-                        },
+                        }
                     },
                     |kind| !matches!(kind, SpanKind::Dry | SpanKind::Wet(Liquid::Water)),
                 )
@@ -921,8 +986,8 @@ impl ZoneRegions {
         let mut parts = vec![(Some(0), 0.0_f64..1.0, 0)];
         while let Some((cursor, part, depth)) = parts.pop() {
             let node = cursor
-                .and_then(|i| self.nodes.get(i))
-                .filter(|_| depth < self.nodes.len());
+                .and_then(|i| self.tree.nodes.get(i))
+                .filter(|_| depth < self.tree.nodes.len());
             let Some(node) = node else {
                 if matches(SpanKind::Unresolved) {
                     return Some((part, SpanKind::Unresolved));
@@ -981,8 +1046,8 @@ impl ZoneRegions {
             return None;
         }
         let mut cursor = 0;
-        for _ in 0..self.nodes.len() {
-            let node = self.nodes.get(cursor)?;
+        for _ in 0..self.tree.nodes.len() {
+            let node = self.tree.nodes.get(cursor)?;
             if let Some(region) = node.region {
                 return Some(Leaf::Region(region));
             }
@@ -1011,7 +1076,7 @@ impl ZoneRegions {
     /// admission does not trigger zoning.
     #[allow(clippy::cast_possible_truncation)] // Interpolation stays between finite f32 endpoints.
     pub fn zone_line_entry(&self, start: [f32; 3], end: [f32; 3]) -> Option<[f32; 3]> {
-        if self.routes.is_empty()
+        if self.tree.routes.is_empty()
             || !start.iter().chain(&end).all(|v| v.is_finite())
             || self.zone_line_at(start).is_some()
         {
@@ -1020,7 +1085,7 @@ impl ZoneRegions {
         // Every leaf transition crosses a BSP plane. Partitioning at all plane
         // intersections avoids a sampling stride that could skip narrow regions.
         let mut cuts = vec![0.0_f64, 1.0];
-        for node in &self.nodes {
+        for node in &self.tree.nodes {
             if node.region.is_some() {
                 continue;
             }
@@ -1056,7 +1121,7 @@ impl ZoneRegions {
 
     /// Number of BSP leaf regions linked to numbered zone points.
     pub fn boundary_region_count(&self) -> usize {
-        self.routes.len()
+        self.tree.routes.len()
     }
 
     /// Number of BSP leaf regions filled with water or lava.
@@ -1077,15 +1142,24 @@ impl ZoneRegions {
             return None;
         }
         let (middle, half) = ((low + high) / 2.0, (high - low).abs() / 2.0);
-        let mut pruned = Self {
-            boundaries_inclusive: self.boundaries_inclusive,
-            ..Self::default()
+        let mut pruned = ZoneTree {
+            boundaries_inclusive: self.tree.boundaries_inclusive,
+            ..ZoneTree::default()
         };
-        self.prune(0, middle, half, 0, &mut pruned, &mut BTreeMap::new())?;
-        (!pruned.liquids.is_empty()).then_some(pruned)
+        self.tree
+            .prune(0, middle, half, 0, &mut pruned, &mut BTreeMap::new())?;
+        let liquids: BTreeMap<_, _> = pruned
+            .nodes
+            .iter()
+            .filter_map(|node| node.region)
+            .filter_map(|region| Some((region, *self.liquids.get(&region)?)))
+            .collect();
+        (!liquids.is_empty()).then(|| Self::from_tree(pruned, liquids))
     }
+}
 
-    /// Copies the node at `cursor` into `pruned`, as [`within`](Self::within)
+impl ZoneTree {
+    /// Copies the node at `cursor` into `pruned`, as [`ZoneRegions::within`]
     /// keeps it, and gives its new index; None for a missing node, or one
     /// past as many steps as the tree has nodes, a cycle. `kept` holds each
     /// finished node's new index: explicit volumes share the rest of their
@@ -1107,9 +1181,6 @@ impl ZoneRegions {
             .get(cursor)
             .filter(|_| depth < self.nodes.len())?;
         if let Some(region) = node.region {
-            if let Some(&liquid) = self.liquids.get(&region) {
-                pruned.liquids.insert(region, liquid);
-            }
             if let Some(&route) = self.routes.get(&region) {
                 pruned.routes.insert(region, route);
             }
