@@ -51,6 +51,14 @@ impl LoginScene {
         });
     }
 
+    /// The read fails while a login the launch began is still under way.
+    pub(crate) fn fail_read_for_launch_tests(app: &mut App) {
+        let send = reading(app);
+        send.send(Err("no zone".to_owned())).ok().unwrap();
+        until(app, "failed login scene", |live| live.given_up);
+        assert!(live(app).holds_launch() && live(app).opening());
+    }
+
     pub(crate) fn opening_for_tests() -> Self {
         Self {
             wanted: true,

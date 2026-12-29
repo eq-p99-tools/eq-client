@@ -879,88 +879,189 @@ enum Outcome {
     Cancelled,
 }
 
-#[test]
-fn an_automatic_login_keeps_the_picture_until_a_choice_or_a_refusal() {
+/// A client whose launch began the login, as `--online` does, after its
+/// first frames.
+fn launched(files: &[&str], prepare: impl FnOnce(&mut App)) -> (App, Arc<Mutex<Heard>>, PathBuf) {
     use crate::login::{Connection, Logins};
-    use eq_client_core::{WorldUpdate, world::Link};
-    for (name, files, refused) in [
-        ("automatic-refused", WHOLE.as_slice(), true),
-        ("automatic-plain", &[][..], true),
-        ("automatic-choice", WHOLE.as_slice(), false),
-    ] {
-        let install = installation(name, files);
-        let servers = vec![server("Example", "")];
-        let (mut app, heard) = login_host(&install, servers.clone());
-        let mut launcher = Fake {
-            servers,
-            heard: heard.clone(),
-        };
-        let Connection::Session(session) = launcher.connect(0, "example", "test").unwrap() else {
-            panic!("expected a session");
-        };
-        let (front, updates, _) = FrontEnd::launched(Box::new(launcher), Some(session));
-        app.insert_resource(front)
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
-            .insert_resource(crate::online::Updates(Mutex::new(updates)))
-            .add_systems(
-                Update,
-                (
-                    crate::online::receive,
-                    watch,
-                    claim,
-                    read,
-                    form::form,
-                    login_screen,
-                    worlds_screen,
-                )
-                    .chain(),
-            );
-        #[cfg(windows)]
-        {
-            app.init_resource::<crate::first_paint::Cover>();
-            crate::first_paint::install(&mut app);
-        }
-        app.update();
-        advance_login(&mut app, 16000);
-        assert_centred(&mut app);
-        #[cfg(windows)]
-        assert!(
-            !app.world()
-                .resource::<crate::first_paint::Cover>()
-                .stopped()
-        );
-        assert_eq!(count::<LoginRoot>(&mut app), 0);
-        assert_eq!(count::<form::Root>(&mut app), 0);
-        assert_eq!(count::<WorldsRoot>(&mut app), 0);
-        if refused {
-            {
-                let (tx, _, worker) = &heard.lock().unwrap().sessions[0];
-                *worker.reason.lock().unwrap() = Some("Login refused".into());
-                for state in [Link::LoggingIn, Link::Ended] {
-                    tx.send(WorldUpdate::Connection(state)).unwrap();
+    static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let install = installation(&format!("automatic-{run}"), files);
+    let servers = vec![server("Example", "remembered")];
+    let (mut app, heard) = login_host(&install, servers.clone());
+    let mut launcher = Fake {
+        servers,
+        heard: heard.clone(),
+    };
+    let Connection::Session(session) = launcher.connect(0, "example", "test").unwrap() else {
+        panic!("expected a session");
+    };
+    let (front, updates, _) = FrontEnd::launched(Box::new(launcher), Some(session));
+    app.insert_resource(front)
+        .insert_resource(crate::online::Updates(Mutex::new(updates)));
+    with_live_scene(&mut app);
+    app.add_systems(
+        Update,
+        (
+            (crate::online::receive, watch)
+                .chain()
+                .before(crate::login_scene::watch),
+            worlds_screen.after(login_screen),
+        ),
+    )
+    .add_systems(
+        PreUpdate,
+        crate::escape_route::route.after(crate::clicks::track),
+    );
+    prepare(&mut app);
+    app.update();
+    app.update();
+    (app, heard, install)
+}
+
+fn login_forms(app: &mut App) -> usize {
+    count::<LoginRoot>(app) + count::<form::Root>(app)
+}
+
+/// The skin's screen offers its Cancel, and the client's own the words.
+fn assert_says_it_logs_in(app: &mut App, files: &[&str]) {
+    assert_eq!(login_forms(app), 1);
+    if files.is_empty() {
+        let words = shown(app);
+        assert!(words.iter().any(|text| text.starts_with("Logging in...")));
+    } else {
+        assert_eq!(control(app, &form::Action::Cancel), (false, false));
+    }
+}
+
+#[test]
+fn an_automatic_login_shows_the_painting_until_fifteen_seconds_then_what_it_does() {
+    for off in [false, true] {
+        for files in [WHOLE.as_slice(), &[]] {
+            let (mut app, heard, install) = launched(files, |app| {
+                if off {
+                    turn_off_scene(app);
                 }
+                #[cfg(windows)]
+                {
+                    app.init_resource::<crate::first_paint::Cover>();
+                    crate::first_paint::install(app);
+                }
+            });
+            // The scene fails to load early on. The painting still stays.
+            if !off {
+                LoginScene::fail_read_for_launch_tests(&mut app);
             }
-            app.update();
-            app.update();
-            assert!(
-                shown(&mut app)
-                    .iter()
-                    .any(|text| text.contains("Login refused"))
-            );
-            assert_eq!(
-                count::<LoginRoot>(&mut app) + count::<form::Root>(&mut app),
-                1
-            );
-            assert!(!app.world().resource::<FrontEnd>().running());
-        } else {
-            list(&mut app);
-            assert_eq!(count::<WorldsRoot>(&mut app), 1);
+            for millis in [3000, 9000] {
+                assert_centred(&mut app);
+                assert_eq!(login_forms(&mut app), 0);
+                // The first picture waits for the game's own painting.
+                #[cfg(windows)]
+                assert!(
+                    !app.world()
+                        .resource::<crate::first_paint::Cover>()
+                        .stopped()
+                );
+                advance_login(&mut app, millis);
+            }
+            assert_centred(&mut app);
+            assert_eq!(login_forms(&mut app), 0);
+            advance_login(&mut app, 3000);
+            assert!(app.world().resource::<LoginScene>().lake());
+            assert_says_it_logs_in(&mut app, files);
+            advance_login(&mut app, 30000);
+            assert_eq!(login_forms(&mut app), 1);
+            assert!(app.world().resource::<FrontEnd>().running());
+            assert_eq!(heard.lock().unwrap().connects.len(), 1);
+            std::fs::remove_dir_all(install).unwrap();
         }
-        assert_eq!(count::<OpeningCover>(&mut app), 0);
-        assert_eq!(heard.lock().unwrap().connects.len(), 1);
+    }
+}
+
+#[test]
+fn an_automatic_login_that_ends_opens_the_form_without_a_flash_and_can_be_tried_again() {
+    use eq_client_core::{WorldUpdate, world::Link};
+    for (refused, files) in [
+        (true, WHOLE.as_slice()),
+        (true, &[]),
+        (false, WHOLE.as_slice()),
+        (false, &[]),
+    ] {
+        let (mut app, heard, install) = launched(files, |_| {});
+        let finish = LoginScene::late_for_tests(&mut app);
+        advance_login(&mut app, 3000);
+        assert_centred(&mut app);
+        if refused {
+            let (updates, _, worker) = &heard.lock().unwrap().sessions[0];
+            *worker.reason.lock().unwrap() = Some("Login refused".into());
+            for state in [Link::LoggingIn, Link::Ended] {
+                updates.send(WorldUpdate::Connection(state)).unwrap();
+            }
+        }
+        if refused {
+            app.update();
+        } else {
+            opening_key(&mut app, KeyCode::Escape);
+        }
+        // The scene is still being read: the same painting stays up.
+        for _ in 0..3 {
+            assert!(!app.world().resource::<FrontEnd>().running());
+            assert_centred(&mut app);
+            app.update();
+        }
+        let stopped = &heard.lock().unwrap().sessions[0].2.stopped.clone();
+        assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+        advance_login(&mut app, 12000);
+        finish(&mut app);
+        assert_eq!(login_forms(&mut app), 1);
+        assert_eq!(control(&mut app, &form::Action::Connect), (false, false));
+        let words = shown(&mut app);
+        assert_eq!(words.iter().any(|text| text == "Login refused"), refused);
+        // A second try is the player's own and shows its progress.
+        type_text(&mut app, "abc");
+        opening_key(&mut app, KeyCode::Enter);
+        app.update();
+        assert!(app.world().resource::<FrontEnd>().running());
+        assert_eq!(heard.lock().unwrap().connects.len(), 2);
+        assert_says_it_logs_in(&mut app, files);
         std::fs::remove_dir_all(install).unwrap();
+    }
+}
+
+#[test]
+fn an_automatic_login_gives_way_to_the_list_of_worlds() {
+    let (mut app, heard, install) = launched(&WHOLE, |_| {});
+    let _reading = LoginScene::late_for_tests(&mut app);
+    advance_login(&mut app, 3000);
+    assert_centred(&mut app);
+    list(&mut app);
+    assert_eq!(count::<WorldsRoot>(&mut app), 1);
+    assert_eq!(login_forms(&mut app), 0);
+    // Past its two seconds the logo goes to the corner, behind the list.
+    let mut covers = app.world_mut().query::<&OpeningCover>();
+    assert!(matches!(covers.single(app.world()), Ok(OpeningCover::Lake)));
+    assert_eq!(heard.lock().unwrap().connects.len(), 1);
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
+fn an_automatic_login_keeps_the_form_where_the_painting_cannot_stand_in() {
+    let screenshot = |app: &mut App| {
+        let mut settings = app.world_mut().resource_mut::<crate::ViewerSettings>();
+        settings.0.screenshot = Some("login.png".into());
+    };
+    for files in [WHOLE.as_slice(), &[]] {
+        for unavailable in [false, true] {
+            let (mut app, _, install) = launched(files, |app| {
+                if unavailable {
+                    app.insert_resource(crate::login_scene::CoverUnavailable);
+                } else {
+                    screenshot(app);
+                }
+            });
+            assert_says_it_logs_in(&mut app, files);
+            assert_eq!(count::<OpeningCover>(&mut app), 0);
+            std::fs::remove_dir_all(install).unwrap();
+        }
     }
 }
 

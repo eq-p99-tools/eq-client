@@ -410,7 +410,7 @@ pub(crate) fn login_screen(
         return;
     };
     let login = front.has_login() && front.screen(&online) == Showing::Login;
-    let automatic = front.launching(&online);
+    let automatic = scene.holds_launch();
     let opening = automatic || backdrop.opening(&front);
     let screens = look.current.as_ref().filter(|_| login && !opening);
     let over = scene.shown() || scene.opening() || scene.lake();

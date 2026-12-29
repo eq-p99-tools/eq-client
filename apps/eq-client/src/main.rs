@@ -875,6 +875,7 @@ fn early_picture(mode: Mode, args: &Arguments) -> bool {
         && args.bench.is_none()
         && args.script.is_none()
         && args.script_control.is_none()
+        && !args.agent.requested()
         && !args.script_editor
         && !args.script_follow
         && !args.script_background

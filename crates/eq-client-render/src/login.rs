@@ -375,9 +375,8 @@ impl FrontEnd {
         self.session.is_some()
     }
 
-    /// A launcher already supplied the login. Leave Escape available, but
-    /// keep the painting until the session needs a choice or has ended.
-    /// labelled departure `automatic-login-picture`
+    /// Whether the login the launch began is under way, with nothing for
+    /// the player to choose yet.
     pub(crate) fn launching(&self, online: &OnlineState) -> bool {
         self.screen(online) == Screen::Login
             && self
@@ -954,6 +953,13 @@ impl Backdrop<'_> {
 
     fn opening(&self, front: &FrontEnd) -> bool {
         self.scene.as_ref().is_some_and(|scene| scene.opening()) && self.idle(front)
+    }
+
+    /// Whether the painting stands in for the form.
+    fn holds_launch(&self) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.holds_launch())
     }
 
     /// Whether the live scene stands behind them.

@@ -880,3 +880,12 @@ fn the_early_picture_covers_interactive_and_automatic_login() {
     args.session_seconds = Some(1);
     assert!(!early_picture(Mode::Login, &args));
 }
+
+/// A program starts an agent, with nobody there to look at a picture.
+#[test]
+fn an_agent_logging_in_by_itself_shows_no_early_picture() {
+    use super::early_picture;
+    let args = Arguments::try_parse_from(["eq-client", "--online", "--policy", "heuristic"]);
+    let args = args.unwrap();
+    assert!(!early_picture(Mode::Online, &args));
+}

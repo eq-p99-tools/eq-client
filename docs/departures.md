@@ -45,7 +45,7 @@ other pages here do, and a test keeps the lists the same. What a player can swit
 | `floor-in-steps` | Cosmetic | Where a zone is lit by its own baked light, stepping from dark ground to bright changes the least light around the player in steps; the original eases it over a second or two |
 | `fog-dark-at-night` | Cosmetic | In a hall or a pool of slime whose fog the dark dims to nothing, the fog is black; the original's step that turns black into light grey may apply there |
 | `group-leader-mark` | Cosmetic | An asterisk marks the group leader's name in **Group**, or in **Player** when you lead |
-| `automatic-login-picture` | Cosmetic | A launcher that supplies the login keeps the opening picture up until a choice is needed, login fails or the player cancels. |
+| `automatic-login-picture` | Cosmetic | A launcher that supplies the login keeps the opening picture up until a choice is needed, login fails, the player cancels or 15 seconds have passed |
 | `login-picture` | Cosmetic | The form opens over a painted lake when Live Login Scene is off, fails or runs too slowly. If the painting is unavailable and the installed login picture is blank or missing, the client looks for a complete picture in another installed skin and uses a plain background if none is usable. Scripts and screenshots without the live scene keep the chosen picture |
 | `login-paste` | Permissive | You can paste one line of text into the account or password box. |
 | `character-list-buttons` | Cosmetic | At character selection a disabled tutorial or home button that overlaps a working button is hidden. Some skins put them in the same place. The original's final drawing order there is unknown |
