@@ -215,6 +215,10 @@ pub struct Script {
     walk_waiting: Option<&'static str>,
     /// Posture change count when a seated walk asked the player to stand.
     walk_stand: Option<u32>,
+    /// Since when the walk has waited for the seated player to stand.
+    walk_stand_since: Option<Duration>,
+    /// Whether this walk has started steering (standing, or after its opening stand).
+    walk_started: bool,
     /// Detached camera time does not spend a destination's steering timeout.
     walk_camera_pause: Option<Duration>,
     place: Option<walking::PlaceGoal>,
@@ -415,6 +419,8 @@ impl Script {
             carried: None,
             walk_waiting: None,
             walk_stand: None,
+            walk_stand_since: None,
+            walk_started: false,
             walk_camera_pause: None,
             place: None,
             place_lookup: None,
@@ -1170,6 +1176,8 @@ impl Script {
         self.carried = None;
         self.walk_waiting = None;
         self.walk_stand = None;
+        self.walk_stand_since = None;
+        self.walk_started = false;
         self.walk_camera_pause = None;
         self.place = None;
         self.place_lookup = None;

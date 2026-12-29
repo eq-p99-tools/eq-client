@@ -282,8 +282,7 @@ pub const fn seat_holds_facing(sitting: bool) -> bool {
 /// seated player is turned by no script, mouse turn or follow.
 #[must_use]
 pub const fn steering(facts: SteeringFacts) -> Steering {
-    let script_facing =
-        facts.focused && facts.script_faces && !facts.lying && !facts.seated;
+    let script_facing = facts.focused && facts.script_faces && !facts.lying && !facts.seated;
     let script_turn = facts.script_turns && !facts.lying && !facts.seated;
     // Mouse look turns a lying player in the chase views only.
     let held_in_view = facts.lying && facts.first_person;
