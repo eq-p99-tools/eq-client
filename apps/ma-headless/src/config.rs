@@ -1,7 +1,7 @@
 //! Validate the complete roster before launching any session worker.
 use crate::group::Group;
 use clap::Parser;
-use eq_client_agent::{AgentOptions, LocalAgentOptions};
+use eq_client_agent::{AgentOptions, LocalAgentOptions, PolicyChoice};
 use eq_network::client::{Client, ClientConfig, ClientIdentity, ServerProtocol};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,6 +31,9 @@ pub(crate) struct Args {
     /// Local installation for geometry. Required for decisions and recordings.
     #[arg(long)]
     pub eq_dir: Option<PathBuf>,
+    /// Write payload-free per-batch IPC timings to a new CSV file on shutdown.
+    #[arg(long, value_name = "FILE", requires = "policy")]
+    pub ipc_timings: Option<PathBuf>,
     /// Seconds from first admission or requested group formation until seated camp.
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub seconds: u64,
@@ -152,6 +155,9 @@ impl Args {
             config.port = port;
             let requested = args.requested();
             let options = args.headless(&mut config)?;
+            if self.ipc_timings.is_some() && !matches!(options.policy, Some(PolicyChoice::Ipc(_))) {
+                return Err("--ipc-timings requires an IPC policy");
+            }
             if requested && options.policy.is_none() && options.record_trajectories.is_none() {
                 return Err("session goals require a policy or recording");
             }

@@ -106,6 +106,13 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
         }
         _ => None,
     };
+    let timing_file = if let (Some(service), Some(path)) = (&mut link, &args.ipc_timings) {
+        let file = std::fs::File::create_new(path).map_err(|_| "cannot create IPC timing log")?;
+        service.enable_timings();
+        Some(file)
+    } else {
+        None
+    };
     let mut output = Output::open(options)?;
     let mut sessions = Vec::with_capacity(launches.len());
     let mut result = drive(
@@ -126,6 +133,13 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
             eprintln!("slot {id} ended ({reason})");
             result = result.and(Err("one or more sessions failed"));
         }
+    }
+    if let (Some(mut service), Some(file)) = (link, timing_file) {
+        result = result.and(
+            service
+                .write_timings(std::io::BufWriter::new(file))
+                .map_err(|_| "IPC timing log incomplete"),
+        );
     }
     result.and(output.finish())
 }

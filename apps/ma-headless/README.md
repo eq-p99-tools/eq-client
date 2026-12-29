@@ -114,6 +114,34 @@ combat action. An OS stall can still delay the process beyond its wake time.
 ma-headless --eq-dir <installation> --policy ipc://127.0.0.1:5000 --disconnect-camp-secs 30
 ```
 
+### Measure loopback latency
+
+Add `--ipc-timings client.csv` to an IPC run to reserve a new file. By
+default there is no timing log. The host keeps up to 131,072 events in
+memory and writes them at shutdown. A crash can leave an empty file.
+Overflow or a write failure fails the run. The log contains only these
+columns, even with debug text enabled.
+
+| event | start_ns | split_ns | end_ns |
+| --- | --- | --- | --- |
+| send | encode begins | encode ends | final byte written to socket |
+| receive | read returns final byte | decode begins | decode ends |
+
+Each row begins with `connection,batch_tick_id,event`. Connections count
+from 1 per run. Times are monotonic nanoseconds from a common client
+origin. Partial writes include waits between polls. Replies read together
+share the read timestamp. Every decoded reply appears before filtering,
+including stale and duplicate replies. A receive row alone proves no action
+was accepted.
+
+For clean samples, match one send and one receive by connection and
+`batch_tick_id` within the run. Count missing or duplicate replies separately.
+End-to-end time is receive end minus send start. Subtract the matching
+server duration from receive start minus send end to estimate transport
+plus polling and scheduling delay. Align the two connection sequences
+before joining and use durations, since the clock origins can differ.
+Compute percentiles only after matching.
+
 ## Recording and shutdown
 
 `--record-trajectories <new-file>` requires `--eq-dir`. Recording by itself

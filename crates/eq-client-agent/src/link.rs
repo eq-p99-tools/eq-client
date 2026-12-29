@@ -2,6 +2,7 @@
 //! The caller fans connection transitions out to its decision trackers before
 //! building the next batch, and submits only fresh observations after reconnect.
 
+use crate::ipc::IpcTimings;
 use crate::{ActionBatch, BatchWatchdog, Connecting, IpcError, PolicySocket, TickBatch};
 use std::{
     collections::BTreeMap,
@@ -118,6 +119,8 @@ enum State {
 
 /// A single local inference connection shared across many characters.
 pub struct InferenceLink {
+    // While connected the socket owns the log, including partial writes.
+    timings: Option<Box<IpcTimings>>,
     address: SocketAddr,
     state: State,
     delay: Duration,
@@ -132,6 +135,7 @@ impl InferenceLink {
         let opening = Connecting::start(address)?;
         Ok(Self {
             address,
+            timings: None,
             state: State::Opening(opening),
             delay: FIRST_RETRY,
         })
@@ -142,7 +146,38 @@ impl InferenceLink {
         matches!(self.state, State::Ready(_))
     }
 
+    /// Enable bounded, payload-free transport measurements for this link.
+    pub fn enable_timings(&mut self) {
+        let connected = self.ready();
+        self.timings().get_or_insert_with(|| {
+            let mut log = Box::<IpcTimings>::default();
+            if connected {
+                log.connected();
+            }
+            log
+        });
+    }
+
+    fn timings(&mut self) -> &mut Option<Box<IpcTimings>> {
+        match &mut self.state {
+            State::Ready(active) => active.socket.timings(),
+            _ => &mut self.timings,
+        }
+    }
+
+    /// Write the collected transport events after the simulation stops.
+    ///
+    /// # Errors
+    /// Reports missing instrumentation, a full log or a failed write.
+    pub fn write_timings(&mut self, out: impl std::io::Write) -> std::io::Result<()> {
+        self.timings()
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("timings disabled"))?
+            .write_csv(out)
+    }
+
     fn retry(&mut self, now: Instant) {
+        self.timings = self.timings().take();
         self.state = State::Waiting(now + self.delay);
         self.delay = (self.delay * 2).min(MAX_RETRY);
     }
@@ -207,7 +242,11 @@ impl InferenceLink {
                 }
             }
             State::Opening(opening) => {
-                if let Some(socket) = opening.poll()? {
+                if let Some(mut socket) = opening.poll()? {
+                    if let Some(mut log) = self.timings.take() {
+                        log.connected();
+                        *socket.timings() = Some(log);
+                    }
                     self.state = State::Ready(Running {
                         socket,
                         delivery: Delivery::default(),
@@ -248,6 +287,71 @@ impl InferenceLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timing_survives_reconnect_and_includes_rejected_replies() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut link = InferenceLink::new(listener.local_addr().unwrap()).unwrap();
+        assert!(link.write_timings(Vec::new()).is_err());
+        link.enable_timings();
+        let mut tick: TickBatch =
+            serde_json::from_str(include_str!("../fixtures/v1/ipc_tick_batch.json")).unwrap();
+        let mut reply: ActionBatch =
+            serde_json::from_str(include_str!("../fixtures/v1/ipc_action_batch.json")).unwrap();
+        let mut now = Instant::now();
+        for id in [905, 906] {
+            let poll = |link: &mut InferenceLink| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    if let Some(event) = link.poll(now) {
+                        break event;
+                    }
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+            };
+            assert!(matches!(poll(&mut link), PolicyEvent::Connected));
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            tick.batch_tick_id = id;
+            link.send(now, &tick).unwrap();
+            let mut wire = crate::encode_frame(&tick).unwrap();
+            peer.read_exact(&mut wire).unwrap();
+            reply.batch_tick_id = id - 1;
+            peer.write_all(&crate::encode_frame(&reply).unwrap())
+                .unwrap();
+            reply.batch_tick_id = id;
+            peer.write_all(&crate::encode_frame(&reply).unwrap())
+                .unwrap();
+            assert!(matches!(poll(&mut link), PolicyEvent::Replies(_)));
+            drop(peer);
+            assert!(matches!(poll(&mut link), PolicyEvent::Disconnected(_)));
+            now += FIRST_RETRY;
+        }
+        let mut bytes = Vec::new();
+        link.write_timings(&mut bytes).unwrap();
+        let csv = String::from_utf8(bytes).unwrap();
+        let keys: Vec<_> = csv
+            .lines()
+            .skip(1)
+            .map(|row| row.split(',').take(3).collect::<Vec<_>>().join(","))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "1,905,send",
+                "1,904,receive",
+                "1,905,receive",
+                "2,906,send",
+                "2,905,receive",
+                "2,906,receive"
+            ]
+        );
+    }
 
     #[test]
     fn blocked_tail_after_takeover_cannot_disable_handback_timeout() {

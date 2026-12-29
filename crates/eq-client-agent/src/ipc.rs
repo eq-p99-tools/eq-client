@@ -5,14 +5,16 @@
 //! The host handles reconnection by replacing the whole connection, so old
 //! requests cannot cross into a new session.
 
+mod timing;
 use crate::{ActionBatch, FrameError, MAX_FRAME_BYTES, TickBatch, decode_frame, encode_frame};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{SocketAddr, TcpStream},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+pub(crate) use timing::IpcTimings;
 
 /// Failures requiring a new transport and a fresh episode.
 #[derive(Debug, thiserror::Error)]
@@ -88,6 +90,10 @@ pub struct PolicySocket {
 }
 
 impl PolicySocket {
+    pub(crate) fn timings(&mut self) -> &mut Option<Box<IpcTimings>> {
+        &mut self.buffers.timings
+    }
+
     /// Start one batched request. Poll even when no agent has a new request.
     ///
     /// # Errors
@@ -110,6 +116,7 @@ impl PolicySocket {
 
 #[derive(Default)]
 struct Buffers {
+    timings: Option<Box<IpcTimings>>,
     sending: Vec<u8>,
     written: usize,
     incoming: Vec<u8>,
@@ -120,7 +127,11 @@ impl Buffers {
         if self.written < self.sending.len() {
             return Err(IpcError::Busy);
         }
+        let start = self.timings.as_ref().map(|_| Instant::now());
         self.sending = encode_frame(batch)?;
+        if let (Some(log), Some(start)) = (&mut self.timings, start) {
+            log.encoded(batch.batch_tick_id, start);
+        }
         self.written = 0;
         Ok(())
     }
@@ -129,7 +140,14 @@ impl Buffers {
         if self.written < self.sending.len() {
             match socket.write(&self.sending[self.written..]) {
                 Ok(0) => return Err(IpcError::Closed),
-                Ok(n) => self.written += n,
+                Ok(n) => {
+                    self.written += n;
+                    if self.written == self.sending.len()
+                        && let Some(log) = &mut self.timings
+                    {
+                        log.sent();
+                    }
+                }
                 Err(e) if pending(&e) => {}
                 Err(e) => return Err(e.into()),
             }
@@ -138,8 +156,16 @@ impl Buffers {
     }
 
     fn take(&mut self) -> Result<Option<ActionBatch>, IpcError> {
+        let start = self
+            .timings
+            .as_ref()
+            .filter(|_| !self.incoming.is_empty())
+            .map(|_| Instant::now());
         match decode_frame::<ActionBatch>(&self.incoming) {
             Ok((batch, rest)) => {
+                if let (Some(log), Some(start)) = (&mut self.timings, start) {
+                    log.decoded(batch.batch_tick_id, start);
+                }
                 self.incoming.drain(..self.incoming.len() - rest.len());
                 Ok(Some(batch))
             }
@@ -161,6 +187,9 @@ impl Buffers {
             match socket.read(&mut buf[..limit]) {
                 Ok(0) => return Err(IpcError::Closed),
                 Ok(n) => {
+                    if let Some(log) = &mut self.timings {
+                        log.received();
+                    }
                     self.incoming.extend_from_slice(&buf[..n]);
                     if let Some(batch) = self.take()? {
                         return Ok(Some(batch));
@@ -217,6 +246,61 @@ mod tests {
                 return Err(ErrorKind::WouldBlock.into());
             }
             self.0.read(out)
+        }
+    }
+
+    #[test]
+    fn timing_waits_for_complete_writes_and_retains_coalesced_arrivals() {
+        let mut request: TickBatch =
+            serde_json::from_str(include_str!("../fixtures/v1/ipc_tick_batch.json")).unwrap();
+        let reply: ActionBatch =
+            serde_json::from_str(include_str!("../fixtures/v1/ipc_action_batch.json")).unwrap();
+        let mut state = Buffers {
+            timings: Some(Box::default()),
+            ..Buffers::default()
+        };
+        state.timings.as_mut().unwrap().connected();
+        state.start(&request).unwrap();
+        let mut prefix = &mut [0; 2][..];
+        state.flush(&mut prefix).unwrap();
+        request.batch_tick_id += 1;
+        assert!(matches!(state.start(&request), Err(IpcError::Busy)));
+        let mut pending = Vec::new();
+        state
+            .timings
+            .as_ref()
+            .unwrap()
+            .write_csv(&mut pending)
+            .unwrap();
+        assert_eq!(String::from_utf8(pending).unwrap().lines().count(), 1);
+        state.flush(&mut io::sink()).unwrap();
+        state.flush(&mut io::sink()).unwrap();
+
+        let wire = encode_frame(&reply).unwrap().repeat(2);
+        assert!(state.receive(&mut Fragment(&wire[..3])).unwrap().is_none());
+        let mut rest = Fragment(&wire[3..]);
+        for _ in 0..2 {
+            assert_eq!(state.receive(&mut rest).unwrap().as_ref(), Some(&reply));
+        }
+        let mut bytes = Vec::new();
+        state.timings.unwrap().write_csv(&mut bytes).unwrap();
+        let csv = String::from_utf8(bytes).unwrap();
+        let rows: Vec<_> = csv.lines().skip(1).collect();
+        assert_eq!(rows.len(), 3);
+        let mut arrival = None;
+        for (row, event) in rows.iter().zip(["send", "receive", "receive"]) {
+            let fields: Vec<_> = row.split(',').collect();
+            assert_eq!(&fields[..3], ["1", "905", event]);
+            let [a, b, c]: [u128; 3] = fields[3..]
+                .iter()
+                .map(|s| s.parse().unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            assert!(a <= b && b <= c);
+            if event == "receive" {
+                assert_eq!(*arrival.get_or_insert(a), a);
+            }
         }
     }
 

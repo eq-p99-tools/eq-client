@@ -38,6 +38,31 @@ fn args(extra: &[&str]) -> Args {
 }
 
 #[test]
+fn timing_path_is_opt_in_and_requires_an_ipc_policy() {
+    assert!(args(&[]).ipc_timings.is_none());
+    let parse = |policy| {
+        args(&[
+            "--eq-dir",
+            ".",
+            "--ipc-timings",
+            "log.csv",
+            "--policy",
+            policy,
+        ])
+    };
+    let ipc = parse("ipc://127.0.0.1:7777");
+    assert_eq!(
+        ipc.ipc_timings.as_deref(),
+        Some(std::path::Path::new("log.csv"))
+    );
+    assert!(ipc.clients(field).is_ok());
+    assert_eq!(
+        parse("heuristic").clients(field).err(),
+        Some("--ipc-timings requires an IPC policy")
+    );
+}
+
+#[test]
 fn only_explicit_private_sessions_can_construct_a_client() {
     assert!(args(&[]).clients(field).is_ok());
     for key in [
