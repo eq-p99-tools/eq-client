@@ -1,0 +1,2 @@
+fixes:
+  - "A group of characters driven by a policy no longer loses a member that is hit while it sits down to log out at the end of a run. The group stands up, fights, and then logs out."

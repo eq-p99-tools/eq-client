@@ -146,13 +146,13 @@ fn opponent(obs: &Obs, role: Role) -> Option<&ActorObs> {
         return Some(current);
     }
     let selected = obs.target.as_ref().map(key);
-    // A tank peels adds off group members. Otherwise keep a current opponent
-    // within its priority class, using distance then identity to break ties.
+    // A tank protects group members first, then itself, then finishes a
+    // runner before starting a fresh fight. Keep the current target on ties.
     let priority = |actor: &ActorObs| {
         (
-            role == Role::MainTank && runner(actor),
             role == Role::MainTank && actor.combat.hitting_group_member.is_none(),
             role != Role::MeleeDps && !threatened_by(actor),
+            role == Role::MainTank && !runner(actor),
             selected != Some(key(actor)),
         )
     };
@@ -1363,6 +1363,70 @@ mod tests {
         assert!(!crate::goal::fleeing(&actor, [0.; 3]));
         actor.hp_pct = None;
         assert!(!crate::goal::fleeing(&actor, [0.; 3]));
+    }
+
+    fn tank_chasing_a_runner() -> AgentStepInput {
+        let mut step = input();
+        step.obs.goal = Goal::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 80.,
+            role: Role::MainTank,
+            filter: crate::CampFilter::default(),
+        };
+        let runner = step.obs.target.as_mut().unwrap();
+        runner.hp_pct = Some(12);
+        runner.combat.hitting_group_member = None;
+        runner.vel = [0., 6., 0.];
+        let mut other = runner.clone();
+        other.spawn_id = 92;
+        other.hp_pct = Some(100);
+        other.vel = [0.; 3];
+        step.obs.nearby = vec![other];
+        step
+    }
+
+    #[test]
+    fn a_tank_finishes_a_runner_before_starting_a_fresh_fight() {
+        let mut step = tank_chasing_a_runner();
+        let other = &mut step.obs.nearby[0];
+        other.pos = [0., 60., 0.];
+        other.distance = 60.;
+        other.combat.in_melee_range = false;
+        let intent = HeuristicMeleePolicy::default().decide(&step);
+        assert_eq!(intent.combat.target, None);
+        assert!(matches!(
+            intent.locomotion,
+            Motion::StickTarget { spawn_id: 91, .. }
+        ));
+
+        // Even if the fresh opponent is already selected, the runner comes first.
+        std::mem::swap(step.obs.target.as_mut().unwrap(), &mut step.obs.nearby[0]);
+        assert_eq!(
+            HeuristicMeleePolicy::default().decide(&step).combat.target,
+            Some(Target::Select {
+                spawn_id: 91,
+                revision: 12
+            })
+        );
+    }
+
+    #[test]
+    fn a_tank_leaves_a_runner_to_defend_a_group_member_or_itself() {
+        for victim in [Some(8), None] {
+            let mut step = tank_chasing_a_runner();
+            let combat = &mut step.obs.nearby[0].combat;
+            combat.hitting_group_member = victim;
+            combat.is_hitting_me = victim.is_none();
+            assert_eq!(
+                HeuristicMeleePolicy::default().decide(&step).combat.target,
+                Some(Target::Select {
+                    spawn_id: 92,
+                    revision: 12
+                })
+            );
+        }
     }
 
     #[test]

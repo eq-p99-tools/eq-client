@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 2, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
+                "observation_revision": 3, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
                 "lost": 0, "error": null
             })
         );
@@ -391,7 +391,7 @@ mod tests {
             assert_eq!(
                 path.report(),
                 serde_json::json!({
-                    "observation_revision": 2, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
+                    "observation_revision": 3, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
                 })
             );
             let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 2, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
+                "observation_revision": 3, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
             })
         );
         assert!(
@@ -481,7 +481,7 @@ mod tests {
         assert!(fs::metadata(&path.0).unwrap().len() > 0);
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 2, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+            serde_json::json!({"observation_revision": 3, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
         );
     }
 
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 2, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+            serde_json::json!({"observation_revision": 3, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
         );
         assert_eq!(fs::read(&path.0).unwrap(), partial);
     }

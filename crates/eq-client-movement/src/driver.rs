@@ -357,10 +357,9 @@ impl<'a> Step<'a> {
             self.driver.scope = Some(scope);
             self.driver.mesh.clone_from(&self.frame.mesh);
         }
-        let mut ground = Ground::new(world, client, body, collision, airborne, false)?;
         // Both hosts lend us the current movement view. Like script chases,
         // probe and plan with the walking capsule, keeping the live doors.
-        ground.collision = ground.collision.without_body_model();
+        let ground = Ground::new(world, client, body, collision, airborne, false)?.as_capsule();
         ground.feet.is_finite().then_some(ground)
     }
 

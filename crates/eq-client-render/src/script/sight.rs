@@ -466,8 +466,7 @@ fn target(field: Field, world: &ClientWorld) -> Value {
         Field::TargetKind => {
             kind_word(spawn.state.kind).map_or(Value::Unknown, |word| Value::Text(word.into()))
         }
-        // As far as `/loc` and the target's last reported place tell it,
-        // to the nearest whole unit.
+        // Straight-line distance to the target at this tick, to the nearest whole unit.
         #[expect(
             clippy::cast_possible_truncation,
             reason = "a zone's distances are far inside i64"

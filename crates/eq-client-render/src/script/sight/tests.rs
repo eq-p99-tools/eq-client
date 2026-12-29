@@ -647,7 +647,7 @@ fn inventory_fields_read_the_inventory_and_bag_windows() {
 }
 
 #[test]
-fn target_distance_and_motion_read_its_last_reported_place() {
+fn target_distance_tracks_a_running_creature_between_reports() {
     let mut online = OnlineState::new(true);
     session::admit(&mut online, 1, session::player(PLAYER));
     let mut spawn = session::pet(TARGET, 99);
@@ -657,6 +657,7 @@ fn target_distance_and_motion_read_its_last_reported_place() {
     spawn.position.x = 30.0;
     spawn.position.y = 40.0;
     spawn.velocity = [0.0, 2.5, 0.0];
+    spawn.position.heading = 0.;
     session::spawn_entry(&mut online, TARGET, spawn);
     assert_eq!(read(&online, "target.distance"), Value::Unknown);
     assert_eq!(read(&online, "target.moving"), Value::Unknown);
@@ -678,10 +679,9 @@ fn target_distance_and_motion_read_its_last_reported_place() {
     assert_eq!(read(&online, "target.moving"), Value::Bool(true));
     // A server that sends no velocity moves its spawns on their forward
     // input alone; with neither, the target stands still.
-    let still = |online: &mut OnlineState, forward: f32| {
-        let mut position = online.world().spawn(TARGET).unwrap().state.position;
-        position.x += 1.0;
-        session::news(
+    let report = |online: &mut OnlineState, forward: f32, at| {
+        let position = online.world().spawn(TARGET).unwrap().state.position;
+        session::news_at(
             online,
             [WorldEvent::Position {
                 spawn_id: TARGET,
@@ -690,11 +690,22 @@ fn target_distance_and_motion_read_its_last_reported_place() {
                 forward,
                 turn: 0.0,
             }],
+            at,
         );
     };
-    still(&mut online, 0.5);
+    let start = std::time::Instant::now();
+    let later = start + std::time::Duration::from_secs(1);
+    report(&mut online, 0.5, start);
     assert_eq!(read(&online, "target.moving"), Value::Bool(true));
-    still(&mut online, 0.0);
+    online.tick(later, &eq_client_core::world::NoSpells);
+    let distance = read(&online, "target.distance");
+    assert!(matches!(distance, Value::Int(n) if n > 50));
+    report(&mut online, 0.0, later);
+    online.tick(
+        later + std::time::Duration::from_secs(1),
+        &eq_client_core::world::NoSpells,
+    );
+    assert_eq!(read(&online, "target.distance"), distance);
     assert_eq!(read(&online, "target.moving"), Value::Bool(false));
 }
 

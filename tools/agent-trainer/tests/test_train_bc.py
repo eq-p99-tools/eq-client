@@ -74,7 +74,11 @@ def _write_clean_eqtraj(
     write_recording_report(
         path,
         RecordingReport(
-            frames=n, bytes=path.stat().st_size, lost=0, error=None, observation_revision=2
+            frames=n,
+            bytes=path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
 
@@ -678,7 +682,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
             bytes=loss_path.stat().st_size,
             lost=2,
             error="full",
-            observation_revision=2,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -693,7 +697,11 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     write_recording_report(
         worker_path,
         RecordingReport(
-            frames=0, bytes=0, lost=len(all_frames), error="worker", observation_revision=2
+            frames=0,
+            bytes=0,
+            lost=len(all_frames),
+            error="worker",
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -712,7 +720,11 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     write_recording_report(
         trailing_path,
         RecordingReport(
-            frames=n_trail, bytes=complete_size, lost=1, error="io", observation_revision=2
+            frames=n_trail,
+            bytes=complete_size,
+            lost=1,
+            error="io",
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -722,7 +734,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     assert any("bytes mismatch" in r.message and "truncated" in r.message for r in caplog.records)
 
     # 5. Missing sidecar (e.g., crash before finish()) + mid-frame truncation:
-    # Refused by default (cannot establish observation_revision 2); recoverable only with
+    # Refused by default (cannot establish the observation revision); recoverable only with
     # explicit `allow_legacy_recordings=True`.
     missing_path = tmp_path / "missing_sidecar.eqtraj"
     write_eqtraj(missing_path, header, all_frames)
@@ -759,7 +771,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
             bytes=bad_frames_path.stat().st_size,
             lost=0,
             error=None,
-            observation_revision=2,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -778,7 +790,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
             bytes=bad_bytes_path.stat().st_size - 1,
             lost=0,
             error=None,
-            observation_revision=2,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -1013,7 +1025,8 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
         ),
     )
     with pytest.raises(
-        ValueError, match=r"observation_revision=1 but this trainer understands only 2"
+        ValueError,
+        match=rf"observation_revision=1 but this trainer understands only {OBSERVATION_REVISION}",
     ):
         load_episodes_from_paths([rev1_path], cfg)
     assert [ep.key for ep in load_episodes_from_paths([rev1_path], legacy_cfg)] == [(0, 700, 1)]

@@ -1,0 +1,2 @@
+fixes:
+  - "Characters driven by a policy no longer stand still at a leaning tree trunk on the way to their target. They look for a way round it."

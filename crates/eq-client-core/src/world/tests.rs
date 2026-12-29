@@ -7751,6 +7751,119 @@ fn marquees_only_project_from_the_admitted_stream() {
 }
 
 #[test]
+fn spawn_ticks_match_a_single_carry_across_uneven_frames() {
+    use std::time::Duration;
+
+    for dialect in [
+        crate::GameDialect::Titanium,
+        crate::GameDialect::EqMac,
+        crate::GameDialect::Rof2,
+    ] {
+        let mut world = admitted();
+        world.carry_as(dialect);
+        let mut actor = spawn(5);
+        actor.forward = 0.5;
+        actor.position.heading = 93.;
+        let mut own = actor.clone();
+        own.spawn_id = 9;
+        own.kind = SpawnKind::Player;
+        let start = Instant::now();
+        world.apply(
+            &WorldUpdate::Game(WorldEvent::Spawns(vec![actor.clone(), own.clone()])),
+            start,
+            &NoSpells,
+        );
+        for ms in [7, 49, 50, 51, 87, 162, 162, 308, 12_001, 30_000, 49] {
+            let elapsed = Duration::from_millis(ms);
+            world.tick(start + elapsed, &NoSpells);
+            let expected = crate::entities::carried(dialect, &actor, elapsed);
+            let walker = world.spawn(5).unwrap();
+            assert_eq!(walker.state.position, expected, "{dialect:?} {ms}");
+            assert_eq!(walker.reported_position(), actor.position);
+            assert_eq!(world.spawn(9).unwrap().state.position, own.position);
+        }
+    }
+}
+
+#[test]
+fn a_correction_replaces_even_a_cache_of_the_same_age() {
+    use std::time::Duration;
+    let mut world = admitted();
+    let mut now = Instant::now();
+    for x in [0., 70.] {
+        let position = crate::WorldPosition {
+            x,
+            ..Default::default()
+        };
+        world.apply(
+            &WorldUpdate::Game(WorldEvent::Position {
+                spawn_id: 5,
+                position,
+                velocity: [0.; 3],
+                forward: 0.5,
+                turn: 0.,
+            }),
+            now,
+            &NoSpells,
+        );
+        now += Duration::from_millis(51);
+        world.tick_spawns(now);
+        let walker = world.spawn(5).unwrap();
+        assert_eq!(
+            walker.state.position,
+            walker
+                .carried_since(world.generation(), Duration::from_millis(51))
+                .position
+        );
+        assert!(walker.state.position.y > 0.);
+    }
+}
+
+#[test]
+fn cached_samples_match_fresh_carries_at_random_times_and_after_corrections() {
+    use std::time::Duration;
+    let mut world = admitted();
+    let mut seed = 714_u32;
+    let mut at = Instant::now();
+    for forward in [0.5, -0.25, 0.] {
+        let position = crate::WorldPosition {
+            x: 47.,
+            heading: 81.,
+            ..Default::default()
+        };
+        world.apply(
+            &WorldUpdate::Game(WorldEvent::Position {
+                spawn_id: 5,
+                position,
+                velocity: [0.; 3],
+                forward,
+                turn: 0.,
+            }),
+            at,
+            &NoSpells,
+        );
+        let report = world.spawn(5).unwrap().clone();
+        let start = at;
+        for _ in 0..256 {
+            // A fixed seed makes the irregular frame times repeatable.
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            at += Duration::from_nanos(u64::from(seed % 173_000_000));
+            world.tick_spawns(at);
+            for sample in [at, at + Duration::from_millis(17)] {
+                let expected = report
+                    .carried_since(world.generation(), sample.duration_since(start))
+                    .position;
+                let walker = world.spawn(5).unwrap();
+                assert_eq!(walker.carried(world.generation(), sample), expected);
+                if sample == at {
+                    assert_eq!(walker.state.position, expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn carry_always_starts_with_the_motion_report() {
     use std::time::Duration;
 
