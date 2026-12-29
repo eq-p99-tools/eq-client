@@ -27,6 +27,7 @@ from eq_agent_trainer.dataset import (
     RecordingExclusions,
     RecordingReport,
     apply_recording_exclusions,
+    check_recording_self_velocity_consistency,
     check_recording_stuck_safety,
     check_recording_velocity_sanity,
     inspect_recording,
@@ -99,6 +100,10 @@ def _make_episode_frames(
         raw_obs = make_solo_obs(tick_ms=1000 + t * 100, auto_attack_on=(t % 2 == 1))
         obs = dataclasses.replace(
             raw_obs,
+            self_state=dataclasses.replace(
+                raw_obs.self_state,
+                pos=(10.0 + 0.3 * t, 20.0 + 0.4 * t, 0.0),
+            ),
             goal=dataclasses.replace(
                 raw_obs.goal,
                 camp_filter=CampFilter(
@@ -1383,12 +1388,12 @@ def test_check_recording_stuck_safety_and_loader_warnings(
         host_kind="Headless",
     )
 
-    # Slot 1: healthy melee fighting (standing still IN melee range for 15 ticks = 1.5 s) +
-    # 5 moving ticks with zeroed velocity but changing pos (must NOT count as still!)
+    # Slot 1: healthy melee fighting (standing still IN melee range for 16 ticks = 1.6 s) +
+    # 4 moving ticks with zeroed velocity but changing pos (must NOT count as still!)
     s1_raw = _make_sourced_episode(agent_id=1, session_id=101, episode_id=1, sources=[heur] * 20)
     s1: list[TrajectoryFrame] = []
     for t, f in enumerate(s1_raw):
-        pos = (float(t) if t >= 15 else 0.0, 0.0, 0.0)
+        pos = (float(t - 15) if t >= 16 else 0.0, 0.0, 0.0)
         assert f.obs.target is not None
         s1.append(
             dataclasses.replace(
@@ -1415,8 +1420,8 @@ def test_check_recording_stuck_safety_and_loader_warnings(
                     f.obs,
                     self_state=dataclasses.replace(
                         f.obs.self_state,
-                        pos=(float(t) if t < 10 else 10.0, 0.0, 0.0),
-                        vel=(5.0, 0.0, 0.0) if t < 10 else (0.0, 0.0, 0.0),
+                        pos=(float(t) if t < 10 else 9.0, 0.0, 0.0),
+                        vel=(10.0, 0.0, 0.0) if t < 10 else (0.0, 0.0, 0.0),
                         stuck=(t >= 10),
                     ),
                     target=dataclasses.replace(f.obs.target, in_melee_range=(t < 10)),
@@ -1437,7 +1442,7 @@ def test_check_recording_stuck_safety_and_loader_warnings(
                     self_state=dataclasses.replace(
                         f.obs.self_state,
                         pos=(float(t) if t < 5 else 4.0, 0.0, 0.0),
-                        vel=(5.0, 0.0, 0.0) if t < 5 else (0.0, 0.0, 0.0),
+                        vel=(10.0, 0.0, 0.0) if t < 5 else (0.0, 0.0, 0.0),
                         stuck=False,
                     ),
                     target=dataclasses.replace(f.obs.target, in_melee_range=(t < 5)),
@@ -1450,9 +1455,9 @@ def test_check_recording_stuck_safety_and_loader_warnings(
     assert [s.slot for s in report.slots] == [1, 2, 3]
     st1, st2, st3 = report.slots
 
-    # Slot 1: 0 stuck, 1.5 s still in melee (moving ticks 15..19 excluded via pos delta)
+    # Slot 1: 0 stuck, 1.6 s still in melee (moving ticks 16..19 excluded via pos delta)
     assert st1.stuck_ticks == 0
-    assert st1.still_with_target_ticks == 15
+    assert st1.still_with_target_ticks == 16
     assert st1.still_with_target_out_of_melee_ticks == 0
 
     # Slot 2: 60 stuck ticks starting at file index 20+10=30, tick 10
@@ -1514,3 +1519,113 @@ def test_check_recording_stuck_safety_and_loader_warnings(
     assert inspected["frames_kept"] == 20 + 10 + 5
     assert len(inspected["stuck_before_exclusions"]["warnings"]) == 2
     assert inspected["stuck_after_exclusions"]["warnings"] == []
+
+
+def test_check_recording_self_velocity_consistency_catches_mismatch_and_skips_jumps(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Self-velocity check flags `vel` vs `pos` delta mismatches and ignores zone/respawn jumps."""
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    # Slot 1: consistent 20 u/s run (2.0 u per 100 ms), with a ZoneChanged jump at tick 5
+    # and a SelfRespawned jump at tick 10 -> 0 mismatches, 2 jumps skipped.
+    s1_raw = _make_sourced_episode(agent_id=1, session_id=201, episode_id=1, sources=[heur] * 14)
+    s1: list[TrajectoryFrame] = []
+    x = 0.0
+    for t, f in enumerate(s1_raw):
+        events = ()
+        if t == 5:
+            x += 500.0
+            events = (AgentEvent(kind="ZoneChanged", zone="ecommons", admission_id=8),)
+        elif t == 10:
+            x -= 300.0
+            events = (AgentEvent(kind="SelfRespawned", zone="ecommons"),)
+        elif t > 0:
+            x += 2.0
+        s1.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    zone="ecommons" if t >= 5 else "qeynos2",
+                    admission_id=8 if t >= 5 else 7,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state,
+                        pos=(x, 0.0, 0.0),
+                        vel=(20.0, 0.0, 0.0) if t not in (5, 10) else (0.0, 0.0, 0.0),
+                    ),
+                    events=events,
+                ),
+            )
+        )
+
+    # Slot 2: moving 2.5 u per 100 ms (25 u/s) while self_state.vel stays (0, 0, 0) for 7 ticks
+    # (ticks 3..9) -> must warn naming slot 2, first_frame, and first_tick=3!
+    s2_raw = _make_sourced_episode(agent_id=2, session_id=202, episode_id=1, sources=[heur] * 12)
+    s2: list[TrajectoryFrame] = []
+    for t, f in enumerate(s2_raw):
+        moving = t >= 3
+        s2.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state,
+                        pos=(2.5 * max(0, t - 2), 0.0, 0.0),
+                        vel=(0.0, 0.0, 0.0),
+                    ),
+                    events=(),
+                ),
+            )
+            if moving
+            else dataclasses.replace(
+                f,
+                obs=dataclasses.replace(
+                    f.obs,
+                    self_state=dataclasses.replace(
+                        f.obs.self_state, pos=(0.0, 0.0, 0.0), vel=(0.0, 0.0, 0.0)
+                    ),
+                    events=(),
+                ),
+            )
+        )
+
+    all_frames = [*s1, *s2]
+    report = check_recording_self_velocity_consistency(all_frames, source="vel_check.eqtraj")
+    assert [s.slot for s in report.slots] == [1, 2]
+    st1, st2 = report.slots
+
+    assert st1.jumps_skipped == 2
+    assert st1.mismatch_ticks == 0
+    assert not any("Slot 1" in w for w in report.warnings)
+
+    assert st2.mismatch_ticks == 9
+    assert st2.first_mismatch_frame == 14 + 3
+    assert st2.first_mismatch_tick == 3
+    assert st2.first_reported_speed == pytest.approx(0.0)
+    assert st2.first_implied_speed == pytest.approx(25.0)
+    assert any(
+        "Slot 2" in w and "first_frame=17" in w and "first_tick=3" in w for w in report.warnings
+    )
+
+    # Wired into load_episodes_from_paths -> emits WARNING naming slot 2 & first_tick=3
+    rec_path = tmp_path / "vel_check.eqtraj"
+    _write_clean_eqtraj(rec_path, header, all_frames)
+    cfg = BCTrainConfig(burn_in=1, train_len=2, device="cpu", use_bf16=False)
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        load_episodes_from_paths([rec_path], cfg)
+    assert any(
+        "Slot 2" in r.message
+        and "self_state.vel disagrees" in r.message
+        and "first_tick=3" in r.message
+        for r in caplog.records
+    )

@@ -41,6 +41,7 @@ from eq_agent_trainer.dataset import (
     SessionKey,
     apply_recording_exclusions,
     check_recording_integrity,
+    check_recording_self_velocity_consistency,
     check_recording_stuck_safety,
     check_recording_velocity_sanity,
     drop_last_episode_per_session,
@@ -895,6 +896,12 @@ def load_episodes_from_paths(
 
         vel_sanity = check_recording_velocity_sanity(kept_frames, source=file_path.name)
         for warning_msg in vel_sanity.warnings:
+            LOGGER.warning("%s", warning_msg)
+
+        self_vel_report = check_recording_self_velocity_consistency(
+            kept_frames, source=file_path.name, frame_indices=kept_indices
+        )
+        for warning_msg in self_vel_report.warnings:
             LOGGER.warning("%s", warning_msg)
 
         stuck_report = check_recording_stuck_safety(

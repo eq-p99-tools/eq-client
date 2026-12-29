@@ -46,6 +46,8 @@ _NOMINAL_TICK_SEC = 0.1
 _MAX_CONTIGUOUS_TICK_MS = 5_000
 _STILL_SPEED_EPS = 0.05
 _STILL_POS_DELTA_EPS = 0.05
+_JUMP_EVENT_KINDS: frozenset[str] = frozenset({"ZoneChanged", "SelfRespawned", "SelfDied"})
+_SELF_VEL_JUMP_DIST = 25.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -881,6 +883,180 @@ def check_recording_stuck_safety(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class SlotSelfVelocityStats:
+    """Per-slot consistency check between `self_state.vel` and `(pos_t - pos_{t-1}) / dt`."""
+
+    slot: int
+    transitions_checked: int
+    jumps_skipped: int
+    mismatch_ticks: int
+    first_mismatch_frame: int | None
+    first_mismatch_tick: int | None
+    first_reported_speed: float | None
+    first_implied_speed: float | None
+    max_speed_error: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingSelfVelocityReport:
+    """Recording-level check that reported self velocity matches position deltas over time."""
+
+    frames_checked: int
+    slots: tuple[SlotSelfVelocityStats, ...]
+    warnings: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "frames_checked": self.frames_checked,
+            "slots": [s.to_dict() for s in self.slots],
+            "warnings": list(self.warnings),
+        }
+
+
+def _is_non_locomotion_jump(
+    prev: TrajectoryFrame,
+    curr: TrajectoryFrame,
+    dist: float,
+    jump_dist_threshold: float,
+) -> bool:
+    if curr.episode_reset or curr.recurrent_reset:
+        return True
+    if curr.obs.admission_id != prev.obs.admission_id or curr.obs.zone != prev.obs.zone:
+        return True
+    if prev.obs.self_state.posture == "Dead" or curr.obs.self_state.posture == "Dead":
+        return True
+    if any(ev.kind in _JUMP_EVENT_KINDS for ev in curr.obs.events):
+        return True
+    return dist > jump_dist_threshold
+
+
+def check_recording_self_velocity_consistency(
+    frames: Sequence[TrajectoryFrame],
+    *,
+    source: str = "",
+    frame_indices: Sequence[int] | None = None,
+    abs_tol: float = 2.0,
+    rel_tol: float = 0.25,
+    min_mismatch_ticks: int = 5,
+    jump_dist_threshold: float = _SELF_VEL_JUMP_DIST,
+) -> RecordingSelfVelocityReport:
+    """Verify per slot that `self_state.vel` matches `(pos_t - pos_{t-1}) / dt`.
+
+    Skips non-contiguous ticks and non-locomotion jumps (zone changes, respawns, deaths,
+    episode/recurrent resets, and teleports exceeding `jump_dist_threshold`). Warns per slot
+    when at least `min_mismatch_ticks` transitions disagree, naming the slot, mismatch count,
+    and first offending frame/tick.
+    """
+    if frame_indices is not None and len(frame_indices) != len(frames):
+        raise ValueError(
+            f"frame_indices length ({len(frame_indices)}) must match frames length ({len(frames)})"
+        )
+    indices = frame_indices if frame_indices is not None else range(len(frames))
+
+    by_slot_ep: dict[int, dict[EpisodeKey, list[tuple[int, TrajectoryFrame]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for file_idx, frame in zip(indices, frames, strict=True):
+        key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
+        by_slot_ep[frame.agent_id][key].append((int(file_idx), frame))
+
+    label = f" in {source}" if source else ""
+    slot_reports: list[SlotSelfVelocityStats] = []
+    warnings: list[str] = []
+
+    for slot in sorted(by_slot_ep.keys()):
+        checked = 0
+        jumps_skipped = 0
+        mismatches = 0
+        first_frame: int | None = None
+        first_tick: int | None = None
+        first_rep_spd: float | None = None
+        first_imp_spd: float | None = None
+        max_err = 0.0
+
+        ep_map = by_slot_ep[slot]
+        for key in sorted(ep_map.keys()):
+            ep_items = ep_map[key]
+            ep_items.sort(key=lambda item: item[1].tick_id)
+            for (_, prev), (curr_idx, curr) in zip(ep_items, ep_items[1:], strict=False):
+                if curr.tick_id != prev.tick_id + 1:
+                    continue
+                dt_ms = curr.obs.tick_ms - prev.obs.tick_ms
+                if dt_ms <= 0 or dt_ms > _MAX_CONTIGUOUS_TICK_MS:
+                    continue
+
+                p0 = prev.obs.self_state.pos
+                p1 = curr.obs.self_state.pos
+                vel = curr.obs.self_state.vel
+                if not all(math.isfinite(c) for c in (*p0, *p1)):
+                    continue
+
+                dist = math.dist(p0, p1)
+                if _is_non_locomotion_jump(prev, curr, dist, jump_dist_threshold):
+                    jumps_skipped += 1
+                    continue
+
+                checked += 1
+                dt_sec = dt_ms / 1000.0
+                implied_vel = (
+                    (p1[0] - p0[0]) / dt_sec,
+                    (p1[1] - p0[1]) / dt_sec,
+                    (p1[2] - p0[2]) / dt_sec,
+                )
+                implied_spd = dist / dt_sec
+
+                if not all(math.isfinite(c) for c in vel):
+                    err = float("inf")
+                    rep_spd = float("nan")
+                    is_mismatch = True
+                else:
+                    rep_spd = math.sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2])
+                    err = math.dist(vel, implied_vel)
+                    tol = max(abs_tol, rel_tol * max(rep_spd, implied_spd))
+                    is_mismatch = err > tol
+
+                if math.isfinite(err) and err > max_err:
+                    max_err = err
+                if is_mismatch:
+                    mismatches += 1
+                    if first_frame is None:
+                        first_frame = curr_idx
+                        first_tick = curr.tick_id
+                        first_rep_spd = round(rep_spd, 2) if math.isfinite(rep_spd) else None
+                        first_imp_spd = round(implied_spd, 2)
+
+        stats = SlotSelfVelocityStats(
+            slot=slot,
+            transitions_checked=checked,
+            jumps_skipped=jumps_skipped,
+            mismatch_ticks=mismatches,
+            first_mismatch_frame=first_frame,
+            first_mismatch_tick=first_tick,
+            first_reported_speed=first_rep_spd,
+            first_implied_speed=first_imp_spd,
+            max_speed_error=round(max_err, 3),
+        )
+        slot_reports.append(stats)
+
+        if mismatches >= min_mismatch_ticks:
+            warnings.append(
+                f"Slot {slot}{label} self_state.vel disagrees with position delta on "
+                f"{mismatches}/{checked} ticks (first_frame={first_frame}, "
+                f"first_tick={first_tick}, reported={first_rep_spd} u/s vs "
+                f"implied={first_imp_spd} u/s, max_err={stats.max_speed_error:.1f} u/s)"
+            )
+
+    return RecordingSelfVelocityReport(
+        frames_checked=len(frames),
+        slots=tuple(slot_reports),
+        warnings=tuple(warnings),
+    )
+
+
 def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
     """Run integrity, revision, exclusion, velocity, and per-slot stuck checks on one file."""
     path = Path(eqtraj_path)
@@ -895,6 +1071,9 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
     kept_frames = [f for seg in applied.segments for f in seg.frames]
     kept_indices = [i for seg in applied.segments for i in seg.frame_indices]
     vel = check_recording_velocity_sanity(kept_frames, source=path.name)
+    self_vel = check_recording_self_velocity_consistency(
+        kept_frames, source=path.name, frame_indices=kept_indices
+    )
     kept_stuck = check_recording_stuck_safety(
         kept_frames, source=path.name, frame_indices=kept_indices
     )
@@ -922,6 +1101,7 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
             for seg in applied.segments
         ],
         "velocity_warnings": list(vel.warnings),
+        "self_velocity_consistency": self_vel.to_dict(),
         "stuck_before_exclusions": raw_stuck.to_dict(),
         "stuck_after_exclusions": kept_stuck.to_dict(),
     }
