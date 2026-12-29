@@ -1,8 +1,17 @@
 use super::*;
 
 impl Party {
+    // Replay the unchanged view from the anchor at a new decision time.
+    fn retry(&mut self, second: u64) -> Phase {
+        self.slots[0].host.sight.sample(
+            self.sighting.as_ref().unwrap(),
+            self.start + Duration::from_secs(second),
+        );
+        self.tick(second)
+    }
+
     fn outbound() -> Self {
-        let mut party = Self::setup(true);
+        let mut party = Self::setup(Some(&mut camp_floor()));
         assert_eq!(party.pull.stage(), "waiting");
         assert!(matches!(party.tick(0), Phase::WalkOut(_)));
         assert_eq!(party.pull.stage(), "out");
@@ -51,6 +60,170 @@ impl Party {
             GoalDirective::EngageTarget { spawn_id: 42, .. }
         ));
         party
+    }
+}
+
+#[test]
+fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
+    // The wall spans the floor between camp and the patrol at y=60.
+    // The second planned NPC is on the camp side at y=-80.
+    let faces = [
+        ([-110., -3., -60.], [90., 0., 60.]),
+        ([40., 0., -65.], [43., 25., 65.]),
+    ]
+    .into_iter()
+    .flat_map(|(a, b)| eq_client_movement::fixtures::solid_box(a.into(), b.into()))
+    .collect();
+    let mut cache = zone::cache::tests::meshed_zone(faces);
+    let mut party = Party::setup(Some(&mut cache));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["spawns"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"],"respawn_secs":640
+        }));
+    party.plan = serde_json::from_value(plan).unwrap();
+    let near = Phase::WalkOut([30., 60., 3.75]);
+    assert_eq!(party.tick(0), near);
+    let host = &mut party.slots[0].host;
+    let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
+    *host.motion.test_driver() = eq_client_agent::AgentMovement::with_background(jobs.clone());
+    for frame in 1..=20 {
+        let now = party.start + Duration::from_millis(frame * 50);
+        host.motion.test_clock(now);
+        host.prepare_ordered(
+            Some(&mut cache),
+            now,
+            &mut party.output,
+            false,
+            Some(&crate::run::camp::Orders::default()),
+        );
+        if let Some(step) = host.decide(now, None, &mut party.output) {
+            let GoalDirective::MoveTo {
+                x,
+                y,
+                z,
+                stop_radius,
+            } = step.obs.goal
+            else {
+                panic!("expected walk out")
+            };
+            let reply = AgentActionReply {
+                agent_id: step.agent_id,
+                session_id: step.session_id,
+                control_epoch: step.control_epoch,
+                tick_id: step.tick_id,
+                policy_version: 1,
+                intent: AgentIntent {
+                    locomotion: LocomotionIntent::NavigateTo {
+                        x,
+                        y,
+                        z,
+                        stop_radius,
+                    },
+                    ..AgentIntent::default()
+                },
+            };
+            assert!(host.apply_reply(now, reply, &mut party.output));
+        }
+        host.advance(now);
+        jobs.run();
+        if host.walk_failed() {
+            break;
+        }
+    }
+    assert!(host.motion.test_driver().blocked());
+    assert_eq!(party.tick(1), Phase::Hold);
+    assert_eq!(party.retry(10), Phase::Hold);
+    assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 3.75]));
+    // End the second walk without moving the clock for the first one.
+    party.event(
+        0,
+        12,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 29,
+        },
+    );
+    assert_eq!(party.tick(12), Phase::Hold);
+    party.event(
+        0,
+        13,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 95,
+        },
+    );
+    assert_eq!(party.retry(61), near);
+}
+
+#[test]
+fn a_successful_handover_does_not_defer_the_patrol() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    party.walk_to(6, 1., 2.);
+    party.arrive(6, 42);
+    party.tick(6);
+    party.swing(1, 7, 9, 42);
+    party.tick(7);
+    assert_eq!(party.pull.stage(), "done");
+    party.event(
+        0,
+        16,
+        WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                x: 30.,
+                y: 60.,
+                z: 3.75,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    assert!(matches!(party.retry(17), Phase::WalkOut(_)));
+}
+
+#[test]
+fn failed_tags_and_silent_pulls_skip_the_spawn_but_low_health_does_not() {
+    let mut party = Party::near_patrol();
+    assert_eq!(party.tick(12), Phase::Return);
+    party.walk_to(13, 1., 2.);
+    assert_eq!(party.tick(13), Phase::Hold);
+    assert_eq!(party.retry(71), Phase::Hold);
+    assert!(matches!(party.retry(72), Phase::WalkOut(_)));
+
+    for low in [false, true] {
+        let mut party = Party::near_patrol();
+        party.swing(0, 3, 9, 42);
+        assert_eq!(party.tick(3), Phase::Return);
+        party.walk_to(6, 1., 2.);
+        assert_eq!(party.tick(6), Phase::Hold);
+        if low {
+            party.event(
+                0,
+                13,
+                WorldEvent::HealthPercent {
+                    spawn_id: 9,
+                    percent: 29,
+                },
+            );
+        }
+        party.tick(13);
+        party.event(
+            0,
+            14,
+            WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent: 95,
+            },
+        );
+        assert_eq!(matches!(party.retry(23), Phase::WalkOut(_)), low);
     }
 }
 
@@ -118,7 +291,7 @@ fn one_missed_swing_turns_home_even_with_an_add_and_another_hit_halfway_back() {
 
 #[test]
 fn the_puller_waits_for_the_group_and_a_fresh_sighting() {
-    let mut party = Party::setup(true);
+    let mut party = Party::setup(Some(&mut camp_floor()));
     party.event(
         1,
         0,

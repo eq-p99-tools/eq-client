@@ -145,6 +145,11 @@ it first, the puller gives up the tag. The first swing, even a miss,
 starts the return immediately. An extra attacker can also bring the
 puller home early. A tag that draws no response for ten seconds ends
 the pull. The group waits ten seconds before trying another pull.
+If the outward walk fails or stalls, the tag fails, or nothing follows,
+the puller skips that particular creature for 60 seconds and tries the
+next nearest eligible one. It also skips targets already deferred by
+the pursuit rule. Successful pulls and low-health retreats add no delay
+for that creature. These pull choices never prevent self-defense.
 
 The five-second progress check follows the planned route around obstacles
 and uses direct distance when there is no route. Ordinary returns still

@@ -6,6 +6,9 @@ use crate::{run::camp::Pull, session::Session};
 mod walk_up;
 
 struct Party {
+    // Keep the command channels open while exercising the real walker.
+    _sent: Vec<std::sync::mpsc::Receiver<ClientCommand>>,
+    sighting: Option<eq_client_agent::AgentObservation>,
     slots: Vec<Session>,
     plan: Plan,
     pull: Pull,
@@ -15,10 +18,11 @@ struct Party {
 
 impl Party {
     fn tagged() -> Self {
-        Self::setup(false)
+        Self::setup(None)
     }
 
-    fn setup(walking: bool) -> Self {
+    fn setup(cache: Option<&mut ZoneCache>) -> Self {
+        let walking = cache.is_some();
         let args = planned();
         let mut rigs = Vec::new();
         for launch in args.clients(group::roster_field).unwrap() {
@@ -57,27 +61,33 @@ impl Party {
             rigs.push(rig);
         }
         let mut start = rigs.last().unwrap().now;
-        if walking {
+        let mut sighting = None;
+        if let Some(cache) = cache {
             for rig in &mut rigs {
                 rig.now = start;
                 rig.host.start_group_run(start, &mut rig.output);
                 if rig.host.slot == 1 {
                     rig.host.sight.watch();
                 }
-                sample(args.camp_plan.as_ref().unwrap(), rig, &mut camp_floor(), 0);
+                let step = sample(args.camp_plan.as_ref().unwrap(), rig, cache, 0);
+                if rig.host.slot == 1 {
+                    sighting = Some(step.obs);
+                }
             }
             start += Duration::from_millis(50);
         }
-        let slots: Vec<_> = rigs
+        let (slots, sent) = rigs
             .into_iter()
             .map(|mut rig| {
                 if !walking {
                     rig.host.start_group_run(start, &mut rig.output);
                 }
-                Session::offline(rig.host)
+                (Session::offline(rig.host), rig.sent)
             })
-            .collect();
+            .unzip();
         let mut party = Self {
+            _sent: sent,
+            sighting,
             slots,
             plan: args.camp_plan.unwrap(),
             pull: Pull::default(),

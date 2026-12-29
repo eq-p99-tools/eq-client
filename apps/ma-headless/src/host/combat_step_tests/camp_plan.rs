@@ -398,6 +398,11 @@ fn walking_home_preserves_the_retry_deadline_for_an_unreachable_opponent() {
         let target = home.obs.target.unwrap();
         assert_eq!(target.spawn_id, 42);
         assert!(target.attackable);
+        assert_eq!(
+            rig.host
+                .approach_deferred((42, target.revision), rig.now + Duration::from_secs(second)),
+            second < 60
+        );
         assert_eq!(target.combat.goal_authorized, second == 60, "at +{second}s");
     }
 }

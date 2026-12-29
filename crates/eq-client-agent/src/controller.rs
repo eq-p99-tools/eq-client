@@ -201,6 +201,12 @@ impl AgentController {
         self.goals.base()
     }
 
+    /// Whether the current admission's pursuit rule is still deferring this
+    /// spawn. Check before issuing a point walk to it.
+    pub fn approach_deferred(&self, key: (u16, u64), elapsed: Duration) -> bool {
+        self.goals.chases.deferred(key, elapsed)
+    }
+
     /// Resolve a roster-dependent launch directive before the first beat of
     /// a new admission, without changing the current input owner.
     pub fn admission_goal(&mut self, goals: GoalSource) {

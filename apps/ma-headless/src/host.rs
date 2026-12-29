@@ -682,8 +682,16 @@ impl Host {
     }
 
     pub(crate) fn walk_failed(&self) -> bool {
-        matches!(self.camp_phase, Some(Phase::WalkOut(_) | Phase::Return))
-            && self.motion.walk_failed()
+        matches!(
+            self.camp_phase,
+            Some(Phase::WalkOut(_) | Phase::Tag(..) | Phase::Return)
+        ) && self.motion.walk_failed()
+    }
+
+    pub(crate) fn approach_deferred(&self, key: (u16, u64), now: Instant) -> bool {
+        self.controller
+            .as_ref()
+            .is_some_and(|agent| agent.approach_deferred(key, self.elapsed(now)))
     }
 
     pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {

@@ -144,6 +144,13 @@ pub(crate) struct Chases {
 }
 
 impl Chases {
+    pub(crate) fn deferred(&self, key: Key, now: Duration) -> bool {
+        self.approaches
+            .get(&key)
+            .and_then(|a| a.retry_at)
+            .is_some_and(|until| now < until)
+    }
+
     pub(crate) fn stop_held(&mut self, hold: &crate::PullHold) {
         if self
             .walk
@@ -280,8 +287,7 @@ impl Pursuit<'_> {
     }
 
     fn excluded(&mut self, key: Key, actor: &ActorObs) -> bool {
-        let approaches = &mut self.state.approaches;
-        if approaches.get(&key).is_some_and(|a| a.retry_at.is_some()) {
+        if self.state.deferred(key, self.now) {
             return true;
         }
         if actor.combat.goal_authorized
@@ -290,7 +296,7 @@ impl Pursuit<'_> {
             && !self.me.status.unconscious
             && let Some(walk) = self.walk.as_ref().filter(|w| w.key == key)
         {
-            let approach = approaches.entry(key).or_default();
+            let approach = self.state.approaches.entry(key).or_default();
             if let Some(best) = approach.advance(walk, actor.distance) {
                 approach.retry_at = Some(self.now.saturating_add(RETRY));
                 eprintln!(

@@ -11,6 +11,7 @@ use std::{
 };
 
 const RETRY: Duration = Duration::from_secs(10);
+const FAILED_PULL: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub(crate) struct Sight {
@@ -67,7 +68,13 @@ impl Sight {
         self.claimed.get(&key).is_some_and(|until| *until > now)
     }
 
-    fn pick(&self, plan: &Plan, world: &ClientWorld, now: Instant) -> Option<Target> {
+    fn pick(
+        &self,
+        plan: &Plan,
+        world: &ClientWorld,
+        now: Instant,
+        skip: impl Fn(Target) -> bool,
+    ) -> Option<Target> {
         if now.saturating_duration_since(self.sampled?) > Duration::from_millis(250) {
             return None;
         }
@@ -77,7 +84,10 @@ impl Sight {
             .copied()
             .filter_map(|target| {
                 let point = target.position(world)?;
-                if self.claimed(target.key, now) || distance(plan, point) <= plan.radius {
+                if skip(target)
+                    || self.claimed(target.key, now)
+                    || distance(plan, point) <= plan.radius
+                {
                     return None;
                 }
                 let name =
@@ -132,7 +142,7 @@ impl Progress {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Target {
     key: Key,
     admission: u64,
@@ -273,7 +283,12 @@ impl Pull {
                 if self.active.is_some() || self.tag.is_some() || !ready() {
                     return None;
                 }
-                let target = host.sight.pick(plan, world, now)?;
+                self.failed.retain(|target, until| {
+                    *until > now && world.session_id() == Some(target.admission)
+                });
+                let target = host.sight.pick(plan, world, now, |t| {
+                    self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
+                })?;
                 let p = target.position(world)?;
                 let point = [p.x, p.y, p.z];
                 self.walk = Walk::Out {
@@ -287,6 +302,7 @@ impl Pull {
                 let target = *target;
                 let Some(p) = target.position(world).filter(|_| {
                     !host.sight.claimed(target.key, now)
+                        && !host.approach_deferred(target.key, now)
                         && world.observed_player_health().is_some_and(|hp| hp >= 30)
                 }) else {
                     self.walk = Walk::Done(now + RETRY);
@@ -316,7 +332,11 @@ impl Pull {
                 if contact && self.active.is_none() {
                     self.tag = Some(target.key);
                 }
-                self.approach(host, me, p, now, contact)
+                let phase = self.approach(host, me, p, now, contact);
+                if phase.is_none() {
+                    self.failed.insert(target, now + FAILED_PULL);
+                }
+                phase
             }
             Walk::Home {
                 target,
@@ -329,6 +349,11 @@ impl Pull {
                         .position(world)
                         .is_some_and(|p| distance(plan, p) + 0.5 <= *initial);
                 if !*drawn && now.duration_since(flight.tagged) >= RETRY {
+                    if world.observed_player_health().is_some_and(|hp| hp >= 30)
+                        && target.position(world).is_some()
+                    {
+                        self.failed.insert(*target, now + FAILED_PULL);
+                    }
                     self.walk = Walk::Done(now + RETRY);
                 }
                 // The normal return handles inner arrival and blocked arrivals.
@@ -366,7 +391,7 @@ impl Pull {
                     return Some(Phase::WalkOut(*point));
                 }
             }
-            Walk::Tag { target, until } if now < *until => {
+            Walk::Tag { target, until } if now < *until && !host.walk_failed() => {
                 return Some(Phase::Tag(target.key.0, target.key.1));
             }
             _ => {}

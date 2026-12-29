@@ -43,6 +43,8 @@ pub(crate) struct Pull {
     pub tag: Option<Key>,
     active: Option<Flight>,
     walk: walk::Walk,
+    // A failed pull only affects selection. It never suppresses defense.
+    failed: BTreeMap<walk::Target, Instant>,
 }
 
 struct Flight {
