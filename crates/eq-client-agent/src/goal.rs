@@ -12,9 +12,36 @@ use std::{collections::BTreeMap, time::Duration};
 mod chase;
 pub(crate) use chase::{Chases, fleeing};
 
+/// One member's local spawn identities for this pull. Only the returning
+/// puller keeps moving when struck by one of these creatures.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PullHold {
+    returning: bool,
+    held: std::collections::BTreeSet<(u16, u64)>,
+}
+
+impl PullHold {
+    /// Bind the coordinator's list using this client's own spawn revisions.
+    pub fn new(returning: bool, held: impl IntoIterator<Item = (u16, u64)>) -> Self {
+        Self {
+            returning,
+            held: held.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn veto(&self, id: u16, revision: u64, hitting_me: bool) -> bool {
+        (self.returning || !hitting_me) && self.held.contains(&(id, revision))
+    }
+
+    pub(crate) fn holds(&self, actor: &ActorObs) -> bool {
+        self.veto(actor.spawn_id, actor.revision, actor.combat.is_hitting_me)
+    }
+}
+
 /// A player-selected objective and an optional automatic recovery period.
 #[derive(Debug)]
 pub struct GoalSource {
+    pub(crate) hold: PullHold,
     pub(crate) overflow: usize,
     pub(crate) chases: Chases,
     base: GoalDirective,
@@ -37,6 +64,7 @@ impl GoalSource {
     /// Start with a resolved directive. Automatic rest defaults to 50% and 90%.
     pub fn new(base: GoalDirective) -> Self {
         Self {
+            hold: PullHold::default(),
             base,
             rest: None,
             overflow: 0,
@@ -60,6 +88,7 @@ impl GoalSource {
 
     /// A manual change immediately replaces any automatic rest.
     pub fn set_goal(&mut self, goal: GoalDirective) {
+        self.hold = PullHold::default();
         self.chases = Chases::default();
         self.base = goal;
         self.rest = None;
@@ -74,10 +103,9 @@ impl GoalSource {
     /// before limiting the observation to its nearby actors. Supply any
     /// independent combat evidence from the host in `in_combat`.
     pub fn update(&mut self, hp_pct: u8, in_combat: bool, actors: &[ActorObs]) -> &GoalDirective {
-        let under_attack = actors.iter().any(|a| a.combat.is_hitting_me);
-        let defending = actors
-            .iter()
-            .any(|a| a.combat.hitting_group_member.is_some());
+        let mut free = actors.iter().filter(|a| !self.hold.holds(a));
+        let under_attack = free.clone().any(|a| a.combat.is_hitting_me);
+        let defending = free.any(|a| a.combat.hitting_group_member.is_some());
         self.update_combat(hp_pct, in_combat || defending, under_attack)
     }
 
@@ -365,6 +393,7 @@ impl LatestVictims {
         &self,
         world: &eq_client_core::world::ClientWorld,
         now: Duration,
+        hold: &PullHold,
     ) -> bool {
         if !world.in_world() || world.session_id() != Some(self.admission) {
             return false;
@@ -377,7 +406,11 @@ impl LatestVictims {
             let Some(victim) = contact.current_victim(now) else {
                 return false;
             };
-            contact.live_npc(world, id)
+            !hold.veto(
+                id,
+                contact.revision,
+                victim == (me.spawn_id, self.admission),
+            ) && contact.live_npc(world, id)
                 && (victim == (me.spawn_id, self.admission)
                     || roster
                         .get_or_insert_with(|| crate::resources::observed_roster(world))

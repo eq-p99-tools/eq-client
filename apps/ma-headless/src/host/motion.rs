@@ -226,8 +226,10 @@ impl Motion {
             now,
             elapsed,
             velocity: self.decisions.speed.or(self.frame_velocity)?,
-            stuck: self.driver.blocked()
-                || (recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON),
+            stuck: self.driver.stuck(
+                now,
+                recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON,
+            ),
             in_combat: world.attack_off_waits(),
             assisted: None,
             nav_hint: NavHintObs {

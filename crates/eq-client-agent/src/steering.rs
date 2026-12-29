@@ -64,6 +64,7 @@ impl RearGuard {
 
 /// Only one admission and one owner may continue a planned route.
 pub struct AgentMovement {
+    walking_at: Option<Instant>,
     slot: Option<u32>,
     searching_since: Option<(Instant, bool)>,
     last_warning: Option<Instant>,
@@ -212,6 +213,7 @@ impl AgentMovement {
     pub fn with_background(background: Arc<dyn eq_client_core::movement::Background>) -> Self {
         Self {
             driver: Driver::with_background(background),
+            walking_at: None,
             slot: None,
             searching_since: None,
             last_warning: None,
@@ -241,8 +243,22 @@ impl AgentMovement {
         self.driver.blocked()
     }
 
+    /// Old samples can outlive the actual walk. Require a recent applied
+    /// translation request, including strafing, before reporting a stall.
+    #[must_use]
+    pub fn stuck(&self, now: Instant, stalled: bool) -> bool {
+        self.walking_at
+            .is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(250))
+            && (self.blocked() || stalled)
+    }
+
+    fn record_walk(&mut self, now: Instant, applied: &eq_client_movement::AppliedSteering) {
+        self.walking_at = (applied.forward.abs() > 0. || applied.strafe.abs() > 0.).then_some(now);
+    }
+
     /// Cancel all planned waypoints and the turn source for this actor.
     pub fn clear(&mut self) {
+        self.walking_at = None;
         self.driver.clear();
         self.owner = None;
         self.start = None;
@@ -321,6 +337,7 @@ impl AgentMovement {
         mesh: Option<Arc<NavMesh>>,
         now: Instant,
     ) -> StepOutput {
+        self.walking_at = None;
         // Idle and a missing decision both mean no policy movement. Neither
         // may inherit the player's autorun latch or a queued or active /follow.
         let armed = agent.armed();
@@ -371,6 +388,7 @@ impl AgentMovement {
             self.clear();
         }
         let output = eq_client_movement::step(reads, state, sender);
+        self.record_walk(now, &output.applied);
         if let Some(capture) = agent.capture() {
             let v = &output.applied;
             let _ = capture.movement(v.span, v.forward, v.strafe, v.heading_delta);
@@ -382,6 +400,28 @@ impl AgentMovement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stalled_samples_require_current_translation_even_when_sticking_to_a_target() {
+        let mut movement = AgentMovement::default();
+        let now = Instant::now();
+        for (forward, strafe, stuck) in [(1., 0., true), (0., 0., false), (0., -1., true)] {
+            movement.record_walk(
+                now,
+                &eq_client_movement::AppliedSteering {
+                    forward,
+                    strafe,
+                    heading_delta: 1.,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(movement.stuck(now, true), stuck);
+            assert!(!movement.stuck(now, false));
+        }
+        assert!(!movement.stuck(now + Duration::from_secs(1), true));
+        movement.clear();
+        assert!(!movement.stuck(now, true));
+    }
 
     #[test]
     fn unsupported_height_warnings_are_limited_per_slot_even_across_idle_frames() {

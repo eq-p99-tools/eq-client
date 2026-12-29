@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 /// Raise this whenever the meaning of an observed value changes, even
 /// when the trajectory wire format stays the same.
-pub(crate) const OBSERVATION_REVISION: u32 = 3;
+pub(crate) const OBSERVATION_REVISION: u32 = 4;
 
 /// Facts supplied by the host for the current simulation tick.
 pub struct ObservationInput {
@@ -99,11 +99,12 @@ pub fn observe<R: Into<crate::ModelRadius>>(
                 &evidence.victims,
                 world,
             );
+            let hold = pursuit.hold;
             evidence
                 .actors_with_roster(
                     world,
                     (tick.now, tick.elapsed),
-                    (goal, tick.assisted),
+                    (goal, tick.assisted, hold),
                     &resources.group,
                     &radius,
                     |actor, facts| pursuit.assess(actor, facts),
@@ -114,7 +115,7 @@ pub fn observe<R: Into<crate::ModelRadius>>(
         let resting = matches!(goals.active(), GoalDirective::Rest { .. });
         let blocked = tick.in_combat
             || resources.self_state.auto_attack_on
-            || seen.threatened()
+            || seen.threatened(&goals.hold)
             || seen.goal_has_live_target.is_none()
             || !resources.stun_known;
         let attacked = goals.chases.active
@@ -495,6 +496,105 @@ mod tests {
         assert!(frame.goal_has_live_target && frame.target.unwrap().combat.goal_authorized);
         assert!(frame.nearby.iter().any(|a| a.spawn_id == 32));
         assert_eq!(frame.events, [] as [AgentEvent; 0]);
+    }
+
+    #[test]
+    fn a_held_group_attacker_stays_visible_without_blocking_rest_or_drawing_the_tank() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut member = npc(8);
+        member.kind = SpawnKind::Player;
+        member.name = "Rin".into();
+        let mut attacker = npc(44);
+        attacker.position.x = 80.;
+        scene.game(WorldEvent::Spawns(vec![member, attacker]));
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        scene.hit(44, 8);
+        let key = (44, scene.world.spawn(44).unwrap().revision);
+        scene.goals.hold = crate::PullHold::new(false, [key]);
+        let tick = scene.tick();
+        let attacked = |s: &Scene| {
+            s.evidence
+                .victims
+                .group_attacked(&s.world, s.tick().elapsed, &s.goals.hold)
+        };
+        assert!(!attacked(&scene));
+        let frame = scene.frame(tick).unwrap();
+        let mob = frame.nearby.iter().find(|a| a.spawn_id == 44).unwrap();
+        assert_eq!(mob.combat.hitting_group_member, Some(8));
+        assert!(mob.attackable && !mob.combat.goal_authorized);
+        assert!(!frame.goal_has_live_target);
+        assert!(matches!(frame.goal, GoalDirective::Rest { .. }));
+        assert_eq!(posture(frame, scene.now), Some(crate::PostureChoice::Sit));
+        scene.game(WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Sitting,
+        });
+        let seated = scene.frame(scene.tick()).unwrap();
+        assert_eq!(posture(seated, scene.now), None);
+        scene.hit(44, 7);
+        assert!(attacked(&scene));
+        let defense = scene.frame(scene.tick()).unwrap();
+        assert!(defense.goal_has_live_target);
+        assert_eq!(
+            posture(defense, scene.now),
+            Some(crate::PostureChoice::Stand)
+        );
+    }
+
+    #[test]
+    fn a_held_runner_cannot_win_back_permission_beside_an_add() {
+        let mut scene = moving_runner();
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 7,
+            percent: 80,
+        });
+        scene.game(WorldEvent::Spawns(vec![npc(9)]));
+        scene.hit(9, 7);
+        let key = (8, scene.world.spawn(8).unwrap().revision);
+        assert!(hunted_at(&mut scene, 16., 1));
+        scene.goals.hold = crate::PullHold::new(false, [key]);
+        let chase = chase_at(&mut scene, 13., 2);
+        let runner = chase.nearby.iter().find(|a| a.spawn_id == 8).unwrap();
+        assert!(runner.attackable && !runner.combat.goal_authorized);
+        assert!(!scene.goals.chases.permits(runner));
+        let intent = crate::HeuristicMeleePolicy::default().decide(&decision(chase));
+        assert!(matches!(
+            intent.combat.target,
+            Some(crate::TargetAction::Select { spawn_id: 9, .. })
+        ));
+    }
+
+    #[test]
+    fn a_returning_puller_keeps_walking_when_the_tagged_creature_hits() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.hit(8, 7);
+        scene.goals.set_goal(GoalDirective::MoveTo {
+            x: 80.,
+            y: 0.,
+            z: 0.,
+            stop_radius: 5.,
+        });
+        let key = (8, scene.world.spawn(8).unwrap().revision);
+        scene.goals.hold = crate::PullHold::new(true, [key]);
+        let frame = scene.frame(scene.tick()).unwrap();
+        let actor = &frame.nearby[0];
+        assert!(actor.combat.is_hitting_me && actor.attackable);
+        assert!(!actor.combat.goal_authorized && !frame.goal_has_live_target);
+        let intent = crate::HeuristicMeleePolicy::default().decide(&decision(frame));
+        assert!(matches!(
+            intent.locomotion,
+            crate::LocomotionIntent::NavigateTo { .. }
+        ));
+        scene.game(WorldEvent::Despawn(8));
+        scene.game(WorldEvent::Spawns(vec![npc(8)]));
+        scene.hit(8, 7);
+        assert!(scene.frame(scene.tick()).unwrap().goal_has_live_target);
     }
 
     #[test]

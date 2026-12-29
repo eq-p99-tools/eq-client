@@ -1,0 +1,2 @@
+fixes:
+  - "Agent recordings no longer mark a character as stuck while it stands still in melee. Keep revision 4 recordings separate from revision 3 when training."

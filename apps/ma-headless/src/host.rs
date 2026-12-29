@@ -107,6 +107,7 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     return_progress: Option<Progress>,
+    pub(crate) swings: crate::run::camp::Swings,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -158,6 +159,7 @@ impl Host {
             admission: None,
             goal_bound: false,
             return_progress: None,
+            swings: crate::run::camp::Swings::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -335,6 +337,14 @@ impl Host {
             return self.fail(reason);
         }
         let changes = self.world.apply(update, now, &self.motion.spells);
+        if changes.entered || changes.reset.is_some() {
+            self.swings.clear();
+        }
+        if self.queue.group_managed
+            && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
+        {
+            self.swings.record(&self.world, hit);
+        }
         if changes.reset.is_some() {
             self.end_pause(now);
         }
@@ -502,14 +512,17 @@ impl Host {
                 return;
             }
         };
-        if self.goal_bound {
-            if phase.is_some() {
-                output.record(agent.change_camp_phase(goals));
+        if phase.is_some() {
+            output.record(agent.change_camp_phase(goals));
+            if self.goal_bound {
                 return;
             }
-            output.record(agent.gap());
+        } else {
+            if self.goal_bound {
+                output.record(agent.gap());
+            }
+            agent.admission_goal(goals);
         }
-        agent.admission_goal(goals);
         if self.options.policy.is_some() {
             agent.arm(u64::try_from(elapsed).unwrap_or(u64::MAX));
         }
@@ -641,13 +654,23 @@ impl Host {
         )
     }
 
-    pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {
+    pub(crate) fn pull_world(&self, now: Instant) -> Option<&ClientWorld> {
         (self.queue.group_managed
             && !self.done()
             && !self.camp_due(now)
             && self.world.in_world()
             && !self.world.is_dead())
-        .then_some(())?;
+        .then_some(&self.world)
+    }
+
+    pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold, output: &mut Output) {
+        if let Some(agent) = &mut self.controller {
+            output.record(agent.set_pull_hold(hold));
+        }
+    }
+
+    pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {
+        self.pull_world(now)?;
         let agent = self.controller.as_ref()?;
         let elapsed = self.elapsed(now);
         Some(Member {

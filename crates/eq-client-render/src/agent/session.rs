@@ -372,7 +372,7 @@ impl Session {
         let radius = |spawn: &eq_client_core::world::Spawn| sample.radius(spawn);
         let frame = |world: &mut ClientWorld| {
             let mut observation = sample.tick(world, now, elapsed)?;
-            observation.stuck |= self.driver.blocked();
+            observation.stuck = self.driver.stuck(now, observation.stuck);
             let commands = CommandContext {
                 stamp: Stamp {
                     session_id: self.admission,

@@ -2,6 +2,9 @@ use super::*;
 use crate::run::camp::{Phase, Plan};
 use eq_client_agent::{CombatRole, GoalDirective, HeuristicMeleePolicy, PostureChoice};
 
+#[path = "pull.rs"]
+mod pull;
+
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/camp.json");
 
 fn planned() -> Args {
@@ -144,6 +147,7 @@ fn camp_plan_checks_the_last_slot_before_anyone_gets_the_wrong_anchor() {
         prepare_frame(
             &mut sessions,
             &planned(),
+            &mut crate::run::camp::Pull::default(),
             &mut None,
             &mut Output::default(),
             now

@@ -213,6 +213,7 @@ impl AgentController {
     pub fn change_camp_phase(&mut self, mut goals: GoalSource) -> Option<TrajectoryFrame> {
         let completed = self.gap();
         goals.chases = std::mem::take(&mut self.goals.chases);
+        goals.hold = std::mem::take(&mut self.goals.hold);
         self.goals = goals;
         completed
     }
@@ -244,7 +245,20 @@ impl AgentController {
     /// A recent swing by an identified NPC against this character or a groupmate.
     #[must_use]
     pub fn group_attacked(&self, world: &ClientWorld, elapsed: Duration) -> bool {
-        self.evidence.group_attacked(world, elapsed)
+        self.evidence
+            .group_attacked(world, elapsed, &self.goals.hold)
+    }
+
+    /// Update before choosing a camp phase. A new hold also revokes steering
+    /// and outstanding decisions that could still take us to the puller.
+    #[must_use]
+    pub fn set_pull_hold(&mut self, hold: crate::PullHold) -> Option<TrajectoryFrame> {
+        if self.goals.hold == hold {
+            return None;
+        }
+        self.goals.chases.stop_held(&hold);
+        self.goals.hold = hold;
+        self.gap()
     }
 
     /// A current fight that also interrupts automatic rest, including
@@ -779,6 +793,8 @@ impl AgentController {
     #[must_use]
     pub fn new_episode(&mut self) -> Option<TrajectoryFrame> {
         self.navigation = None;
+        self.goals.hold = crate::PullHold::default();
+        self.goals.chases = crate::goal::Chases::default();
         self.timeline.new_episode(&mut Release(&mut self.motion))
     }
 

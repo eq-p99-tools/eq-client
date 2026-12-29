@@ -1,8 +1,10 @@
 //! One plan per managed group. Only the anchor crosses the v1 policy boundary.
+mod pull;
 use crate::host::Host;
 use eq_client_agent::{AgentOptions, GoalDirective, GoalSource};
 use eq_client_core::WorldPosition;
 use eq_client_movement::driver::{point_arrived, point_height_allowance};
+pub(crate) use pull::{Pull, Swings};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 

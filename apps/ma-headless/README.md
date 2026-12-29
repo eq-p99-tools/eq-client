@@ -137,6 +137,16 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
+The group coordinator can now hold fire for a tagged pull. The walk-up
+routine that supplies the tag comes separately. Ordinary returns still
+defend against attackers. With a tag, the puller keeps walking home while
+the others wait for the opponent to reach camp. The tank goes first and
+the others wait for its first swing or four seconds. A member at camp
+can defend itself immediately. Each additional attacker has its own wait.
+
+Recording reports now carry observation revision 4. Train revision 3
+and revision 4 recordings separately. The v1 wire format is unchanged.
+
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
 respawn time in seconds. These fields are validated only. The group
