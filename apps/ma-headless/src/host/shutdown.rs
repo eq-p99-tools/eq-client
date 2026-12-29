@@ -31,25 +31,24 @@ impl CampPhase {
 }
 
 impl Host {
+    /// The run clock ends fighting and starts no more camps. A camp already
+    /// submitted keeps its own reply window, so a logout on its way counts.
     pub(super) fn shutdown_timeout(&self, now: Instant) -> Option<&'static str> {
-        if self.camp_deadline.is_some_and(|end| now >= end) {
-            Some(if self.phase.waiting_for_reply() {
-                "camp reply timed out"
-            } else {
-                "fight continued until camp deadline"
-            })
-        } else if self.reply_deadline.is_some_and(|end| now >= end) {
-            Some("camp reply timed out")
+        let (deadline, reason) = if self.phase.waiting_for_reply() {
+            (self.reply_deadline, "camp reply timed out")
         } else {
-            None
-        }
+            (self.camp_deadline, "fight continued until camp deadline")
+        };
+        deadline.is_some_and(|end| now >= end).then_some(reason)
     }
 
     // A hit on a peer must interrupt our own preparation too. Never
-    // submit a second stand while the first is still in the SDK queue.
+    // submit a second stand while the first is still in the SDK queue, or
+    // give up a camp that the clock would not let us repeat.
     pub(super) fn help_while_camping(&mut self, now: Instant, fighting: bool) {
         if self.phase != CampPhase::Preparing
             || self.options.policy.is_none()
+            || self.camp_deadline.is_some_and(|end| now >= end)
             || !(fighting || self.under_attack(now))
             || self.world.is_stunned()
         {
@@ -113,9 +112,6 @@ impl Host {
         if matches!(self.phase, Recover | CampPhase::StandingUp) {
             self.reply_deadline = None;
             eprintln!("slot {} camp {} interrupted", self.slot, self.camps);
-            if self.camps >= 3 {
-                return Err("three camps interrupted");
-            }
         }
         Ok(())
     }

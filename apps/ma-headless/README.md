@@ -208,10 +208,11 @@ the character is standing before resuming defense. It tries again when
 the group is quiet. A partial submission, an ambiguous abandonment or
 a refusal fails the slot. A logout already sent is never repeated.
 
-Each slot has at most three camp attempts and three minutes in total
-from time up, including combat, withdrawal and retries. Each attempt
-allows up to 60 seconds for the logout reply within that total. The
-host logs attempts, interruptions and the slot's final result on
+Each slot has three minutes from time up to fight, withdraw and start
+to camp, however often it is interrupted. Each camp allows up to 60
+seconds for the logout reply. A camp under way when the three minutes end
+keeps the rest of its reply time, but an interruption then fails the
+slot. The host logs attempts, interruptions and the slot's final result on
 standard error. Recording alone grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any

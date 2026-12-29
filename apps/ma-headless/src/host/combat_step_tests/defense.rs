@@ -773,15 +773,23 @@ fn logout_already_sent_cannot_repeat() {
 }
 
 #[test]
-fn a_third_interruption_never_starts_a_fourth_camp() {
+fn only_the_clock_ends_interrupted_camps() {
     let mut rig = grouped();
-    for _ in 0..3 {
+    let end = rig.now;
+    // A new opponent interrupts every camp, as in a busy place.
+    while rig.now < end + Duration::from_secs(180) {
         seated(&mut rig);
         interrupted(&mut rig);
+        assert!(!rig.host.done());
+        rig.tick(0);
+        assert!(rig.host.defending());
         rig.now += Duration::from_secs(6);
     }
     rig.tick(0);
-    assert_eq!(rig.host.outcome(), Err("three camps interrupted"));
+    assert_eq!(
+        rig.host.outcome(),
+        Err("fight continued until camp deadline")
+    );
     assert!(rig.sent.try_recv().is_err());
 }
 
@@ -907,24 +915,38 @@ fn only_the_last_hunting_interval_is_flushed_at_time_up() {
 }
 
 #[test]
-fn late_retry_cannot_extend_the_three_minute_deadline() {
-    let mut rig = grouped();
-    let end = rig.now;
-    seated(&mut rig);
-    rig.now = end + Duration::from_secs(55);
-    interrupted(&mut rig);
-    for seconds in (55..=155).step_by(4) {
-        rig.now = end + Duration::from_secs(seconds);
-        punched(&mut rig);
-        rig.tick(0);
+fn a_late_camp_keeps_its_reply_time_but_cannot_repeat() {
+    for hit in [false, true] {
+        let mut rig = grouped();
+        let end = rig.now;
+        seated(&mut rig);
+        rig.now = end + Duration::from_secs(55);
+        interrupted(&mut rig);
+        for seconds in (55..=155).step_by(4) {
+            rig.now = end + Duration::from_secs(seconds);
+            punched(&mut rig);
+            rig.tick(0);
+        }
+        rig.now = end + Duration::from_secs(161);
+        seated(&mut rig);
+        rig.now = end + Duration::from_secs(181);
+        // Standing up for a groupmate would forfeit the only way out.
+        rig.host.prepare_frame(None, rig.now, &mut rig.output, true);
+        assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+        if hit {
+            interrupted(&mut rig);
+            rig.tick(0);
+            assert_eq!(
+                rig.host.outcome(),
+                Err("fight continued until camp deadline")
+            );
+        } else {
+            status(&mut rig, CampStatus::LoggingOut);
+            rig.tick(3);
+            status(&mut rig, CampStatus::Camped);
+            assert_eq!(rig.host.outcome(), Ok(()));
+        }
     }
-    rig.now = end + Duration::from_secs(161);
-    seated(&mut rig);
-    rig.tick(18);
-    assert!(!rig.host.done());
-    rig.now = end + Duration::from_secs(180);
-    status(&mut rig, CampStatus::Camped);
-    assert_eq!(rig.host.outcome(), Err("camp reply timed out"));
 }
 
 #[test]

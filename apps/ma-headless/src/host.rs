@@ -106,11 +106,12 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     outage: Option<Instant>,
-    // One clock across combat, withdrawal, sitting and retries.
+    // One clock across combat, withdrawal and retries. The last camp
+    // submitted before it runs out keeps its own reply deadline.
     finish_until: Option<Instant>,
     camp_deadline: Option<Instant>,
     reply_deadline: Option<Instant>,
-    camps: u8,
+    camps: u32,
     phase: CampPhase,
     outcome: Option<Outcome>,
     gap: Option<ObservationGap>,
