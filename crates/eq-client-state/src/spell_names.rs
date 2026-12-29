@@ -143,6 +143,12 @@ impl Default for SpellNames {
     }
 }
 
+impl eq_client_movement::attributes::SpellNames for SpellNames {
+    fn mechanics(&self, id: u32) -> Option<&eq_client_assets::spells::Mechanics> {
+        Self::mechanics(self, id)
+    }
+}
+
 impl SpellNames {
     /// The given spell definitions, read under the installed client's own
     /// spell tables until a server binds others.

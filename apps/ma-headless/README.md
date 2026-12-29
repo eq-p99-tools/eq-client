@@ -346,3 +346,26 @@ standard error. Recording alone grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.
+
+### Mana before a pull
+
+A camp plan can set `"essential_roles": ["healer"]` (the default), and
+`"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
+The puller checks only before leaving. It pauses for "low mana, hold pulls"
+(also "lom" and "oom") from an essential member until "ready" or 90 seconds
+of silence. Casters repeat every 30 seconds while low between pulls.
+
+Before a hard pull the puller says "mana check", unless an essential member
+is known to be low, and every essential caster agent must answer. It waits up
+to 12 seconds, because a caster that has just said something else may only
+speak again after ten. A person has five seconds and can stay silent unless
+low. If an agent stays silent, the puller asks again after 30 seconds. A
+Warrior never owes a mana reply. The whole lines "oom?", "lom?", "mana?",
+"are you oom", "are you oom?", "you oom" and "you oom?" also ask for a check.
+
+A missing essential member blocks the pull. One character says at most one
+line in ten seconds. Only whole group lines from current in-zone players
+count.
+
+The v1 frame format stays unchanged. Revision 5 reports include
+`group_lines_spoken` for rule-driven group lines submitted during the run.

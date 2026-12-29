@@ -25,6 +25,7 @@ pub(crate) struct Output {
     pub(crate) camps: crate::host::CampZones,
     writer: Option<TrajectoryWriter>,
     missed: u64,
+    spoken: bool,
     time_limit_slots: Vec<u32>,
     #[cfg(test)]
     pub(crate) recorded: Vec<(u32, u64)>,
@@ -83,7 +84,7 @@ impl Output {
         let Some(writer) = self.writer else {
             return Ok(());
         };
-        let report = writer.finish_with_time_limits(&self.time_limit_slots);
+        let report = writer.finish_group(&self.time_limit_slots, self.spoken);
         eprintln!(
             "recorded {} frames, lost {} frames and {} terminal observations",
             report.frames, report.lost, self.missed
@@ -191,6 +192,11 @@ pub(crate) fn prepare_frame(
     if args.camp_plan.is_none() {
         for session in &mut *sessions {
             session.host.swings.clear();
+        }
+    }
+    if args.camp_plan.is_some() {
+        for session in &mut *sessions {
+            output.spoken |= session.host.group_line(now, pull.in_flight());
         }
     }
     let orders = args

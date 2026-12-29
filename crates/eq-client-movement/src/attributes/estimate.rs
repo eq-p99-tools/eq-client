@@ -5,7 +5,7 @@ use eq_client_core::{PlayerState, buffs::Carried, resources, world::ClientWorld}
 
 pub(super) fn known(
     world: &ClientWorld,
-    names: &SpellNames,
+    names: &dyn SpellNames,
     player: &PlayerState,
     of: Attribute,
 ) -> (i64, Terms) {
@@ -35,7 +35,7 @@ pub(super) fn known(
 /// program adds up the items it holds (0x4212b3).
 fn add_equipment(
     world: &ClientWorld,
-    names: &SpellNames,
+    names: &dyn SpellNames,
     player: &PlayerState,
     bonuses: &mut Bonuses,
 ) {
@@ -102,7 +102,7 @@ fn add_aa(world: &ClientWorld, player: &PlayerState, bonuses: &mut Bonuses) {
     }
 }
 
-fn add_buffs(world: &ClientWorld, names: &SpellNames, bonuses: &mut Bonuses) {
+fn add_buffs(world: &ClientWorld, names: &dyn SpellNames, bonuses: &mut Bonuses) {
     // Raw landing values cannot replace an unresolved native record choice.
     let known = world.buffs().summed().into_iter().flatten();
     for carried in known.filter(Carried::settled) {

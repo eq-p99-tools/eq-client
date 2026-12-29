@@ -6,6 +6,7 @@ use eq_client_agent::{AgentController, CommandContext, SocialAction};
 use eq_client_core::{Capability, outbox::Sender, world::ClientWorld};
 
 pub(crate) struct Group {
+    pub(crate) agents: Vec<String>,
     me: String,
     leader: String,
     peers: Vec<String>,
@@ -25,6 +26,7 @@ impl Group {
             .chain(external.map(str::to_owned))
             .collect();
         Self {
+            agents: characters.to_vec(),
             me,
             leader,
             sent: vec![false; peers.len()],

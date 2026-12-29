@@ -12,6 +12,15 @@ use eq_client_core::{
 };
 use std::time::Duration;
 
+/// How a group signal was understood. Independent of the v1 chat event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalOrigin {
+    /// An exact phrase in the fixed vocabulary.
+    Phrase,
+    /// An interpretation of free text.
+    Interpreted,
+}
+
 const LIMIT: usize = 256;
 
 /// One character on one connection. Drain once per observation. Do not
@@ -97,7 +106,7 @@ impl EventRing {
                     switch_to_self(world, admission, elapsed, victims, *id);
                 }
                 WorldUpdate::Chat(line) => {
-                    if let Some(event) = chat(world, line) {
+                    if let Some(event) = displayed_chat(world, line) {
                         self.push(event);
                     }
                 }
@@ -288,7 +297,8 @@ fn switch_to_self(
     }
 }
 
-fn chat(world: &ClientWorld, line: &ChatLine) -> Option<AgentEvent> {
+/// Apply the listener's language rules before interpreting a group line.
+pub fn displayed_chat(world: &ClientWorld, line: &ChatLine) -> Option<AgentEvent> {
     if line.source != Source::Server {
         return None;
     }
