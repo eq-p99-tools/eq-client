@@ -56,7 +56,6 @@ pub(crate) struct Pull {
     walk: walk::Walk,
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
-    clocks: walk::Clocks,
     departed: [bool; 6],
     assisting: bool,
     retreat: retreat::Retreat,

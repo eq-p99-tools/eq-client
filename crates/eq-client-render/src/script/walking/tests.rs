@@ -1353,6 +1353,203 @@ fn exit_selection_prices_the_walk_before_limiting_nearby_choices() {
     assert_eq!(choose(choices), road);
 }
 
+#[test]
+fn a_walk_started_while_sitting_stops_at_once_with_auto_stand_off() {
+    let mut app = pending_walk();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    app.insert_resource(crate::options::OptionsState::new(
+        &eq_client_core::options::Options::default(),
+    ));
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .allow_auto_stand = false;
+    app.world_mut()
+        .resource_mut::<ZoneNavMesh>()
+        .complete_for_test(Some(walker_mesh(&floor())));
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Sitting,
+        }],
+    );
+    frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    assert_eq!(
+        script.status().events().back().unwrap().message,
+        "the character is sitting and Allow Auto-Stand is off"
+    );
+    assert!(!script.acts.contains(&FORWARD));
+    assert!(script.route.is_none());
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn a_walk_started_while_sitting_stands_first_with_auto_stand_on() {
+    let mut app = pending_walk();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    // Face away from the first waypoint: the sit must not wait for a turn.
+    testing::place(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        eq_client_core::world_position([0.0, 3.75, 0.0], 0.0),
+    );
+    app.world_mut()
+        .resource_mut::<ZoneNavMesh>()
+        .complete_for_test(Some(walker_mesh(&floor())));
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Sitting,
+        }],
+    );
+    frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
+    assert!(!app.world().resource::<Script>().acts.contains(&FORWARD));
+    let stand = receiver
+        .try_recv()
+        .expect("the sitting walk asks to stand first");
+    assert!(
+        matches!(
+            stand,
+            eq_client_core::ClientCommand::Posture(eq_client_core::stamp::Stamped {
+                command: eq_client_core::PostureCommand::Set {
+                    spawn_id: 7,
+                    posture: eq_client_core::Posture::Standing,
+                    ..
+                },
+                ..
+            })
+        ),
+        "unexpected command {stand:?}"
+    );
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Standing,
+        }],
+    );
+    let began = Instant::now();
+    let mut ms = 50;
+    loop {
+        frame_at(&mut app, ms);
+        let script = app.world().resource::<Script>();
+        assert_eq!(script.status().phase(), Phase::Running);
+        if let Some(goal) = script.guidance {
+            assert!(!script.acts.contains(&FORWARD));
+            testing::place(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                eq_client_core::world_position([0.0, 3.75, 0.0], goal),
+            );
+            frame_at(&mut app, ms + 1);
+            assert!(app.world().resource::<Script>().acts.contains(&FORWARD));
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30));
+        ms += 1;
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn a_walk_started_while_sitting_gives_up_when_the_character_never_stands() {
+    let mut app = pending_walk();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    app.world_mut()
+        .resource_mut::<ZoneNavMesh>()
+        .complete_for_test(Some(walker_mesh(&floor())));
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Sitting,
+        }],
+    );
+    frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
+    let stand = receiver
+        .try_recv()
+        .expect("the sitting walk asks to stand first");
+    assert!(matches!(
+        stand,
+        eq_client_core::ClientCommand::Posture(eq_client_core::stamp::Stamped {
+            command: eq_client_core::PostureCommand::Set {
+                spawn_id: 7,
+                posture: eq_client_core::Posture::Standing,
+                ..
+            },
+            ..
+        })
+    ));
+    frame_at(&mut app, 3_000);
+    assert_eq!(
+        app.world().resource::<Script>().status().phase(),
+        Phase::Running
+    );
+    frame_at(&mut app, 3_001);
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    assert_eq!(
+        script.status().events().back().unwrap().message,
+        "the character did not stand up"
+    );
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn a_walk_stops_when_the_character_sits_down_later() {
+    let mut app = pending_walk();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    app.world_mut()
+        .resource_mut::<ZoneNavMesh>()
+        .complete_for_test(Some(walker_mesh(&floor())));
+    let began = Instant::now();
+    let mut ms = 0;
+    loop {
+        frame_at(&mut app, ms);
+        let script = app.world().resource::<Script>();
+        assert_eq!(script.status().phase(), Phase::Running);
+        if script.guidance.is_some() {
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30));
+        ms += 1;
+        std::thread::yield_now();
+    }
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Sitting,
+        }],
+    );
+    frame_at(&mut app, ms + 1);
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    assert_eq!(
+        script.status().events().back().unwrap().message,
+        "the character sat down during the walk"
+    );
+    assert!(!receiver.try_iter().any(|command| matches!(
+        command,
+        eq_client_core::ClientCommand::Posture(eq_client_core::stamp::Stamped {
+            command: eq_client_core::PostureCommand::Set {
+                posture: eq_client_core::Posture::Standing,
+                ..
+            },
+            ..
+        })
+    )));
+}
+
 /// Give the exit search back its actual result only when the test asks.
 pub(in crate::script) fn hold_exit_answer(
     app: &mut App,

@@ -82,7 +82,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({
-            "position":[0,-80,4],"radius":5,"names":["a_bandit"],"respawn_secs":640
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
         }));
     party.plan = serde_json::from_value(plan).unwrap();
     let near = Phase::WalkOut([30., 60., 3.75]);
@@ -420,6 +420,38 @@ fn another_players_first_swing_abandons_the_tag() {
     party.swing(0, 3, 46, 42);
     assert_eq!(party.tick(3), Phase::Return);
     assert_eq!(party.pull.stage(), "done");
+}
+
+#[test]
+fn a_creature_in_another_fight_or_dead_leaves_the_puller_waiting_at_camp() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut stranger = attacker();
+    stranger.spawn_id = 46;
+    stranger.name = "Stranger".into();
+    stranger.kind = SpawnKind::Player;
+    party.event(0, 0, WorldEvent::Spawns(vec![stranger]));
+    for second in (0..=30).step_by(5) {
+        party.swing(0, second, 46, 42);
+        assert_eq!(party.retry(second), Phase::Hold, "{second}");
+    }
+    assert_eq!(party.retry(39), Phase::Hold);
+    party.event(
+        0,
+        39,
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 46,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+    // Nothing else stands in the planned area.
+    for second in 40..60 {
+        assert_eq!(party.retry(second), Phase::Hold, "{second}");
+        assert_eq!(party.pull.stage(), "waiting");
+    }
 }
 
 #[test]

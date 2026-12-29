@@ -266,10 +266,10 @@ pub struct Steering {
 /// gate stays open for a standing or ducking player only (eqgame.exe
 /// 0x4a1e42, 0x4a1e50), and the turn keys write no turn rate behind it
 /// (0x4a2019, 0x4a2345): a seated player is turned by no turn key, mouse
-/// turn or follow, camping or not. The camera stays free, a turn tried
-/// ends no camp, no heading is saved or put back, and a facing written
-/// outright (a face command, or the server's own direction) still lands.
-/// Read from the Titanium program; taken for every generation.
+/// turn or follow, camping or not. The camera stays free, a turn tried ends
+/// no camp, no heading is saved or put back, and the server's own direction
+/// still lands. Read from the Titanium program; taken for every generation.
+/// A script's facing is ours and follows the same rule.
 #[must_use]
 pub const fn seat_holds_facing(sitting: bool) -> bool {
     sitting
@@ -279,10 +279,10 @@ pub const fn seat_holds_facing(sitting: bool) -> bool {
 /// mouse in the chase views only. A script's facing or turn keys and a
 /// follow each take the heading from the mouse, and a held look takes it
 /// from a script's guidance unless the script also names a facing. A
-/// seated player is turned by a script's outright facing alone.
+/// seated player is turned by no script, mouse turn or follow.
 #[must_use]
 pub const fn steering(facts: SteeringFacts) -> Steering {
-    let script_facing = facts.focused && facts.script_faces && !facts.lying;
+    let script_facing = facts.focused && facts.script_faces && !facts.lying && !facts.seated;
     let script_turn = facts.script_turns && !facts.lying && !facts.seated;
     // Mouse look turns a lying player in the chase views only.
     let held_in_view = facts.lying && facts.first_person;
