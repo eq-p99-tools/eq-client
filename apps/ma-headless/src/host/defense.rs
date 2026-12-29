@@ -1,4 +1,4 @@
-//! Only incoming attacks permit local decisions during setup or shutdown.
+//! Defend during setup and finish confirmed fights at shutdown.
 use super::{AgentController, Host, Instant, Output};
 
 impl Host {
@@ -13,9 +13,12 @@ impl Host {
     }
 
     fn under_attack(&self, now: Instant) -> bool {
-        self.controller
-            .as_ref()
-            .is_some_and(|agent| agent.under_attack(&self.world, self.elapsed(now)))
+        self.controller.as_ref().is_some_and(|agent| {
+            agent.under_attack(&self.world, self.elapsed(now))
+                || self.group.is_none()
+                    && self.camp_due(now)
+                    && agent.finishing_fight(&self.world, self.elapsed(now))
+        })
     }
 
     pub(super) fn ending_together(&self, now: Instant) -> bool {
@@ -51,7 +54,7 @@ impl Host {
             if self.outage.is_some() {
                 agent.reconnect();
             }
-            if group {
+            if group || self.group.is_none() {
                 agent.begin_group_defense();
             } else {
                 agent.begin_setup_defense();
@@ -60,6 +63,9 @@ impl Host {
                 return false;
             }
             agent.arm(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX));
+        }
+        if self.finish_until.is_some_and(|end| now >= end) {
+            agent.withdraw(&self.world, elapsed);
         }
         true
     }

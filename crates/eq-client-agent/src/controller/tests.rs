@@ -171,6 +171,28 @@ fn group_defense_keeps_the_assist_and_can_select_a_groupmates_attacker() {
 }
 
 #[test]
+fn final_defense_cannot_start_a_new_camp_pull() {
+    let (mut host, mut agent) = Host::new(Some(model()));
+    agent.admission_goal(GoalSource::new(GoalDirective::HoldCamp {
+        x: 0.,
+        y: 0.,
+        z: 0.,
+        radius: 100.,
+        role: CombatRole::MainTank,
+        filter: crate::CampFilter::default(),
+    }));
+    agent.begin_group_defense();
+    agent.arm(0);
+    assert!(agent.beat(host.frame(0)).unwrap().request.is_none());
+    let frame = agent.end_setup_defense().unwrap();
+    assert_eq!(frame.obs.goal, GoalDirective::Idle);
+    assert!(!frame.obs.goal_has_live_target);
+    assert!(frame.intent.combat.target.is_none());
+    assert_eq!(frame.intent.locomotion, LocomotionIntent::Idle);
+    assert!(host.queue.sent.borrow().is_empty());
+}
+
+#[test]
 fn setup_defense_ignores_the_selected_group_attack_and_restores_the_model() {
     use eq_client_core::{
         SpawnKind,

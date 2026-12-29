@@ -105,6 +105,7 @@ pub(crate) struct Host {
     goal_bound: bool,
     outage: Option<Instant>,
     // Waiting for quiet and waiting for logout each get a full timeout.
+    finish_until: Option<Instant>,
     camp_deadline: Option<Instant>,
     phase: CampPhase,
     outcome: Option<Outcome>,
@@ -149,6 +150,7 @@ impl Host {
             admission: None,
             goal_bound: false,
             outage,
+            finish_until: None,
             camp_deadline: None,
             phase: CampPhase::Running,
             outcome: None,
@@ -631,6 +633,8 @@ impl Host {
             agent.expire(now, RECEIPT_LIMIT);
         }
         if self.camp_due(now) {
+            self.finish_until
+                .get_or_insert(now + Duration::from_secs(30));
             self.camp_deadline.get_or_insert(now + CAMP_PHASE_TIMEOUT);
             if self.recovering() {
                 return;

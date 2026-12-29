@@ -1,0 +1,2 @@
+fixes:
+  - Headless parties wait for a fight to end before camping, including when a wounded opponent runs away. After 30 seconds they try to move clear.

@@ -474,6 +474,151 @@ fn alternating_victims_keep_both_slots_up_during_the_first_wait() {
     check_group_quiet(&mut helper, &mut tank, start + Duration::from_secs(18));
 }
 
+fn finishing_tank(cache: &mut ZoneCache) -> Rig {
+    use eq_client_agent::{CampFilter, CombatRole, GoalDirective, GoalSource};
+    let mut tank = forming("heuristic");
+    tank.host.start_group_run(tank.now, &mut tank.output);
+    tank.host.prepare(Some(cache), tank.now, &mut tank.output);
+    acknowledge_speed(&mut tank, true);
+    let agent = tank.host.controller.as_mut().unwrap();
+    agent.admission_goal(GoalSource::new(GoalDirective::HoldCamp {
+        x: 0.,
+        y: 0.,
+        z: 0.,
+        radius: 10.,
+        role: CombatRole::MainTank,
+        filter: CampFilter::default(),
+    }));
+    tank
+}
+
+#[test]
+fn the_group_keeps_an_earned_fight_through_the_last_swing_window() {
+    let mut helper = grouped();
+    let mut cache = ready_zone();
+    let mut tank = finishing_tank(&mut cache);
+    tank.now += Duration::from_secs(18);
+    tank.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 15,
+    }));
+    punched(&mut tank);
+    tank.now += Duration::from_secs(1);
+    tank.host.motion.test_clock(tank.now);
+    tank.host
+        .prepare(Some(&mut cache), tank.now, &mut tank.output);
+    tank.host.decide(tank.now, None, &mut tank.output);
+    let _ = tank.sent.try_iter().count();
+    tank.now += Duration::from_secs(1);
+    let start = tank.now.max(helper.now);
+    group_frame(&mut helper, &mut tank, start);
+    for slot in [&tank, &helper] {
+        assert!(slot.host.defending());
+    }
+    tank.now = start + Duration::from_secs(4);
+    tank.receive(ClientEvent::World(WorldEvent::Position {
+        spawn_id: 42,
+        position: WorldPosition {
+            y: 35.,
+            z: 3.75,
+            ..WorldPosition::default()
+        },
+        velocity: [0.; 3],
+        forward: 0.5,
+        turn: 0.,
+    }));
+    let now = tank.now;
+    group_frame(&mut helper, &mut tank, now);
+    assert!(
+        tank.host.defending() && helper.host.defending(),
+        "camped on withdrawal"
+    );
+    tank.host.motion.test_clock(now);
+    tank.host
+        .prepare_frame(Some(&mut cache), now, &mut tank.output, true);
+    tank.host.decide(now, None, &mut tank.output);
+    assert!(matches!(
+        tank.host.controller.as_mut().unwrap().motion(now),
+        eq_client_agent::LocomotionIntent::StickTarget { spawn_id: 42, .. }
+    ));
+    tank.receive(ClientEvent::World(WorldEvent::Death(
+        eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 9,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        },
+    )));
+    group_frame(&mut helper, &mut tank, now + Duration::from_millis(100));
+    assert!(helper.host.phase.waiting_for_reply());
+    assert!(!tank.host.defending());
+}
+
+#[test]
+fn fresh_hits_do_not_restart_the_thirty_second_finish_window() {
+    use eq_client_agent::{GoalDirective, LocomotionIntent};
+    let mut cache = zone::cache::tests::withdrawal_zone();
+    let mut tank = finishing_tank(&mut cache);
+    let start = tank.now + Duration::from_secs(20);
+    for seconds in [0, 4, 8, 12, 16, 20, 24, 28, 30, 31] {
+        tank.now = start + Duration::from_secs(seconds);
+        tank.receive(ClientEvent::World(WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                y: 6.,
+                z: 3.75,
+                ..WorldPosition::default()
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        }));
+        punched(&mut tank);
+        tank.host.motion.test_clock(tank.now);
+        tank.host
+            .prepare(Some(&mut cache), tank.now, &mut tank.output);
+        tank.host.decide(tank.now, None, &mut tank.output);
+        assert!(tank.host.defending());
+        let agent = tank.host.controller.as_mut().unwrap();
+        if seconds >= 30 {
+            let frame = agent.close().unwrap();
+            assert!(
+                matches!(frame.obs.goal, GoalDirective::MoveTo {y, ..} if y < -15.),
+                "{:?}",
+                frame.obs.goal
+            );
+            assert!(!frame.obs.goal_has_live_target);
+            assert!(!frame.obs.target.unwrap().combat.goal_authorized);
+            assert!(
+                matches!(frame.intent.locomotion, LocomotionIntent::NavigateTo { y, .. } if y < -15.)
+            );
+            assert!(!matches!(frame.intent.combat.auto_attack, Some(true)));
+        }
+        assert!(
+            tank.sent
+                .try_iter()
+                .all(|c| !matches!(c, ClientCommand::Leave(_)))
+        );
+    }
+    // A quiet window alone cannot authorize sitting at the old location.
+    tank.now = start + Duration::from_secs(40);
+    tank.tick(0);
+    assert!(tank.host.defending() && !tank.host.phase.waiting_for_reply());
+    let mut position = tank.host.world.player().unwrap().position;
+    position.y -= 24.;
+    tank.receive(ClientEvent::World(WorldEvent::Position {
+        spawn_id: 9,
+        position,
+        velocity: [0.; 3],
+        forward: 0.,
+        turn: 0.,
+    }));
+    tank.tick(0);
+    assert!(tank.host.phase.waiting_for_reply());
+}
+
 #[test]
 fn an_unhit_helper_waits_for_the_last_group_attack_before_sitting() {
     let mut helper = grouped();
