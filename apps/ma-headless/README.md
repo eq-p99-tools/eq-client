@@ -158,6 +158,14 @@ the others wait for the opponent to reach camp. The tank goes first and
 the others wait for its first swing or four seconds. A member at camp
 can defend itself immediately. Each additional attacker has its own wait.
 
+At handover the tank uses Taunt when it is ready and the opponent is
+in melee range and attacking a groupmate. A hit on the tank alone does
+not release the others. After the tank swings, even if it misses, the
+puller and damage dealers at camp assist the tank while it keeps that
+opponent selected in camp. Each member resolves the tank through its
+own group roster. If the tank is missing, changes targets or cannot
+swing within four seconds, the others use ordinary camp defense.
+
 Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.
 

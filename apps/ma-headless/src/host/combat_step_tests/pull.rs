@@ -2,12 +2,14 @@
 use super::*;
 use crate::{run::camp::Pull, session::Session};
 
+#[path = "handover.rs"]
+mod handover;
 #[path = "walk_up.rs"]
 mod walk_up;
 
 struct Party {
     // Keep the command channels open while exercising the real walker.
-    _sent: Vec<std::sync::mpsc::Receiver<ClientCommand>>,
+    sent: Vec<std::sync::mpsc::Receiver<ClientCommand>>,
     sighting: Option<eq_client_agent::AgentObservation>,
     slots: Vec<Session>,
     plan: Plan,
@@ -30,6 +32,12 @@ impl Party {
             rig.host.group = launch.group;
             rig.host.duration = Duration::from_secs(90);
             admit_beside(&mut rig, |me, enemy| {
+                if launch.slot == 2 {
+                    me.name = "Tarin".into();
+                    let mut skills = vec![0; 80];
+                    skills[usize::try_from(eq_client_agent::Ability::Taunt.skill()).unwrap()] = 50;
+                    me.skills = Some(skills);
+                }
                 me.position.x = 1.;
                 me.position.y = if launch.slot == 1 { -60. } else { 2. };
                 enemy.position.y = -60.;
@@ -86,7 +94,7 @@ impl Party {
             })
             .unzip();
         let mut party = Self {
-            _sent: sent,
+            sent,
             sighting,
             slots,
             plan: args.camp_plan.unwrap(),

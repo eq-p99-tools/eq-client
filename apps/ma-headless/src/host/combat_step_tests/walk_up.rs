@@ -18,7 +18,7 @@ impl Party {
         party
     }
 
-    fn tick(&mut self, second: u64) -> Phase {
+    pub(super) fn tick(&mut self, second: u64) -> Phase {
         let now = self.start + Duration::from_secs(second);
         let orders = self
             .pull

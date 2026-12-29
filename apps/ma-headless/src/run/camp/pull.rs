@@ -1,4 +1,5 @@
 //! Only a planned walk-up can start a pull. Ordinary defense stays independent.
+mod handover;
 mod walk;
 use super::{Plan, Role};
 use crate::session::Session;
@@ -45,6 +46,7 @@ pub(crate) struct Pull {
     walk: walk::Walk,
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
+    handover: Option<handover::Handover>,
 }
 
 struct Flight {
@@ -166,8 +168,10 @@ impl Pull {
             if local(world, key.0) != Some(key) {
                 creature.released = true;
             }
-            if !creature.released {
-                creature.update(key.0, plan, views, now, held);
+            if !creature.released
+                && let Some(taken) = creature.update(key.0, plan, views, now, held)
+            {
+                self.handover = Some(taken);
             }
         }
         flight
@@ -186,10 +190,10 @@ impl Creature {
         views: &[View<'_>],
         now: Instant,
         held: &mut [Vec<Key>; 6],
-    ) {
+    ) -> Option<handover::Handover> {
         let mut keys = [None; 6];
         let mut tank_alive = false;
-        let mut swung = false;
+        let mut swung = None;
         for view in views {
             let i = view.index;
             let tank = *view.role == Role::MainTank;
@@ -214,13 +218,16 @@ impl Creature {
             {
                 self.arrived.get_or_insert(now);
             }
-            swung |= tank && view.swings.outgoing.contains(&key);
+            if tank && view.swings.outgoing.contains(&key) {
+                swung = Some(view.world);
+            }
         }
         if self.arrived.is_some_and(|at| {
-            !tank_alive || swung || now.duration_since(at) >= Duration::from_secs(4)
+            !tank_alive || swung.is_some() || now.duration_since(at) >= Duration::from_secs(4)
         }) {
             self.released = true;
-            return;
+            // A timeout permits defense but is no evidence of a tank target.
+            return handover::Handover::taken(swung?, id, self.bindings);
         }
         for view in views {
             let i = view.index;
@@ -232,5 +239,6 @@ impl Creature {
                 held[i].push(key);
             }
         }
+        None
     }
 }

@@ -211,6 +211,7 @@ pub(crate) enum Phase {
     Return,
     WalkOut([f32; 3]),
     Tag(u16, u64),
+    Assist(u16, u64),
 }
 
 impl Phase {
@@ -225,6 +226,13 @@ impl Phase {
                 stop_radius: 5.,
             }),
             Self::Tag(id, revision) => launch.tag_from_camp(id, revision),
+            Self::Assist(member_spawn_id, member_revision) => {
+                launch.set_goal(GoalDirective::AssistMember {
+                    member_spawn_id,
+                    member_revision,
+                    role: eq_client_agent::CombatRole::MeleeDps,
+                })
+            }
             Self::Hold | Self::Return => {}
         }
         if self == Self::Return
