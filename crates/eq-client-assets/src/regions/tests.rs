@@ -1,5 +1,10 @@
 use super::*;
 
+/// The tree of `regions` for a test to change, apart from any clone's.
+fn edit(regions: &mut ZoneRegions) -> &mut ZoneTree {
+    Arc::make_mut(&mut regions.tree)
+}
+
 #[test]
 fn navigation_identity_tracks_planes_and_liquid_assignments() {
     let mut regions = ZoneRegions::from_tree(
@@ -17,13 +22,13 @@ fn navigation_identity_tracks_planes_and_liquid_assignments() {
     );
     let first = regions.liquid_fingerprint();
     assert_eq!(regions.clone().liquid_fingerprint(), first);
-    regions.nodes[0].distance = 1.0;
+    edit(&mut regions).nodes[0].distance = 1.0;
     assert_ne!(regions.liquid_fingerprint(), first);
-    regions.nodes[0].distance = 0.0;
+    edit(&mut regions).nodes[0].distance = 0.0;
     regions.liquids.insert(0, Liquid::Lava);
     assert_ne!(regions.liquid_fingerprint(), first);
     regions.liquids.insert(0, Liquid::Water);
-    regions.routes.insert(0, ZoneLine::Reference(42));
+    edit(&mut regions).routes.insert(0, ZoneLine::Reference(42));
     assert_eq!(regions.liquid_fingerprint(), first);
 }
 
@@ -261,7 +266,7 @@ fn tree() -> ZoneRegions {
 #[test]
 fn movement_region_boundary_uses_the_endpoint_and_allows_zones_without_a_tree() {
     let mut regions = tree();
-    regions.nodes[0].back = None;
+    edit(&mut regions).nodes[0].back = None;
     assert!(regions.inside([11., 0., 0.]));
     assert!(!regions.inside([9., 0., 0.]));
     assert!(ZoneRegions::default().inside([9., 0., 0.]));
@@ -408,7 +413,7 @@ fn liquid_surface_requires_a_resolved_dry_prefix() {
     // Keep valid dry air at the start of the probe. The unresolved
     // interval just before mapped water can be missing, cyclic or
     // coplanar with a later split.
-    regions.nodes[3] = Node {
+    edit(&mut regions).nodes[3] = Node {
         normal: [1.0, 0.0, 0.0],
         distance: 0.0,
         region: None,
@@ -416,12 +421,12 @@ fn liquid_surface_requires_a_resolved_dry_prefix() {
         back: None,
     };
     for unresolved in [None, Some(2), Some(3)] {
-        regions.nodes[2].front = unresolved;
+        edit(&mut regions).nodes[2].front = unresolved;
         assert_eq!(regions.liquid_surface(top, bottom[1]), None);
         assert!(regions.passes_through(top, bottom, Liquid::Water));
     }
     // Swimming still treats an unresolved span as outside the water.
-    regions.nodes[0].front = None;
+    edit(&mut regions).nodes[0].front = None;
     assert_eq!(
         regions.first_outside(top, bottom, Liquid::Water),
         Some(0.0..0.5)
@@ -470,8 +475,12 @@ fn titanium_collision_uses_native_assignments_for_point_and_segment_queries() {
     let air = [0.0, 1.0, 0.0];
     // A native AWT assignment has no equivalent on the server-map side.
     regions.liquids.remove(&2);
-    regions.media.insert(2, titanium_medium("OTHER", "AWT_"));
-    regions.kinds.insert(2, titanium_kind("OTHER", "AWT_"));
+    edit(&mut regions)
+        .media
+        .insert(2, titanium_medium("OTHER", "AWT_"));
+    edit(&mut regions)
+        .kinds
+        .insert(2, titanium_kind("OTHER", "AWT_"));
     assert!(!regions.passes_through(air, water, Liquid::Water));
     let regions = regions.with_titanium_liquids();
     assert_eq!(regions.liquid_at(water), Some(Liquid::Water));
@@ -613,8 +622,8 @@ fn every_water_kind_keeps_forbidden_and_unknown_surface_exit_spans() {
             "own lava: {kind:?}"
         );
         regions.liquids.remove(&1);
-        regions.kinds.remove(&1);
-        regions.media.insert(1, Medium::OtherSubmerging);
+        edit(&mut regions).kinds.remove(&1);
+        edit(&mut regions).media.insert(1, Medium::OtherSubmerging);
         assert!(!regions.water_surface_exit(wet, air), "unmapped: {kind:?}");
         assert!(
             !regions
@@ -623,7 +632,7 @@ fn every_water_kind_keeps_forbidden_and_unknown_surface_exit_spans() {
                 .water_surface_exit(wet, air),
             "own unmapped: {kind:?}"
         );
-        regions.nodes[2].back = None;
+        edit(&mut regions).nodes[2].back = None;
         assert!(!regions.water_surface_exit(wet, air), "unknown: {kind:?}");
         assert!(
             !regions
@@ -726,11 +735,11 @@ fn a_water_surface_exit_requires_resolved_air_and_no_other_medium() {
     assert!(!regions.water_surface_exit(air, water));
     assert!(regions.water_surface_exit(water, [0.0; 3]));
     for medium in [Medium::Lava, Medium::OtherSubmerging] {
-        regions.media.insert(0, medium);
+        edit(&mut regions).media.insert(0, medium);
         assert!(!regions.water_surface_exit(water, air));
     }
-    regions.media.remove(&0);
-    regions.nodes[0].front = None;
+    edit(&mut regions).media.remove(&0);
+    edit(&mut regions).nodes[0].front = None;
     assert!(!regions.water_surface_exit(water, air));
 }
 
@@ -761,10 +770,10 @@ fn a_water_surface_exit_cannot_skip_a_thin_other_medium() {
         BTreeMap::from([(0, Liquid::Water)]),
     );
     for medium in [Medium::OtherSubmerging, Medium::Lava] {
-        regions.media.insert(1, medium);
+        edit(&mut regions).media.insert(1, medium);
         assert!(!regions.water_surface_exit([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
     }
-    regions.nodes[2].back = None;
+    edit(&mut regions).nodes[2].back = None;
     assert!(!regions.water_surface_exit([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
 }
 
@@ -804,27 +813,27 @@ fn surface_motion_preserves_exact_kind_and_the_entire_bsp_path() {
         } else {
             RegionKind::WATER
         };
-        regions.kinds.insert(1, different);
+        edit(&mut regions).kinds.insert(1, different);
         regions.liquids.insert(1, Liquid::Water);
         assert!(
             !regions.surface_motion_segment(wet, air, water),
             "thin other water kind"
         );
-        regions.kinds.remove(&1);
+        edit(&mut regions).kinds.remove(&1);
         regions.liquids.remove(&1);
-        regions.routes.insert(1, ZoneLine::Reference(7));
+        edit(&mut regions).routes.insert(1, ZoneLine::Reference(7));
         assert!(
             !regions.surface_motion_segment(wet, air, water),
             "thin zone line"
         );
-        regions.routes.clear();
-        regions.media.insert(1, Medium::OtherSubmerging);
+        edit(&mut regions).routes.clear();
+        edit(&mut regions).media.insert(1, Medium::OtherSubmerging);
         assert!(
             !regions.surface_motion_segment(wet, air, water),
             "unmapped medium"
         );
-        regions.media.clear();
-        regions.nodes[2].back = None;
+        edit(&mut regions).media.clear();
+        edit(&mut regions).nodes[2].back = None;
         assert!(
             !regions.surface_motion_segment(wet, air, water),
             "unknown interior"
@@ -867,7 +876,9 @@ fn surface_water_below_is_original_resolved_exact_kind_evidence() {
             None
         );
         let wet = regions.region_at([0., -1., 0.]).unwrap();
-        regions.routes.insert(wet, ZoneLine::Reference(7));
+        edit(&mut regions)
+            .routes
+            .insert(wet, ZoneLine::Reference(7));
         assert_eq!(
             regions.surface_motion_water_below([0., 2., 0.], -1000., kind, identity),
             None
@@ -925,7 +936,7 @@ fn a_box_s_own_tree_finds_the_liquids_the_whole_tree_does_inside_it() {
     // Water at x under 10 (the tree's back side), and the layers' lava
     // and water under y 0 behind a plane at x 20.
     let mut regions = layers();
-    let shift = regions.nodes.len();
+    let shift = regions.tree.nodes.len();
     let mut nodes = vec![
         Node {
             normal: [1.0, 0.0, 0.0],
@@ -944,20 +955,20 @@ fn a_box_s_own_tree_finds_the_liquids_the_whole_tree_does_inside_it() {
         },
         leaf(4),
     ];
-    for node in &mut regions.nodes {
+    for node in &mut edit(&mut regions).nodes {
         node.front = node.front.map(|i| i + 4);
         node.back = node.back.map(|i| i + 4);
     }
-    nodes.append(&mut regions.nodes);
+    nodes.append(&mut edit(&mut regions).nodes);
     assert_eq!(nodes.len(), shift + 4);
-    regions.nodes = nodes;
+    edit(&mut regions).nodes = nodes;
     regions.liquids.insert(3, Liquid::Water);
     // A box across the plane at x 20 keeps the layers; one between the
     // planes holds no liquid.
     let across = regions
         .within([15.0, -5.0, -5.0], [25.0, 5.0, 5.0])
         .unwrap();
-    assert!(across.nodes.len() < regions.nodes.len());
+    assert!(across.tree.nodes.len() < regions.tree.nodes.len());
     // Points inside and on its faces, at several heights: deep, just
     // under the water's top, in the lava, at its top, above it.
     for x in [15.0, 15.5, 19.5, 20.5, 24.5, 25.0] {
@@ -983,13 +994,13 @@ fn a_box_s_own_tree_finds_the_liquids_the_whole_tree_does_inside_it() {
 #[test]
 fn a_box_s_tree_through_a_break_or_a_cycle_holds_nothing_there() {
     let mut regions = layers();
-    regions.nodes[2].back = Some(99);
+    edit(&mut regions).nodes[2].back = Some(99);
     // The lava is still found; the broken water side is in neither.
     let pruned = regions.within([-1.0, -5.0, -1.0], [1.0, 5.0, 1.0]).unwrap();
     assert_eq!(pruned.liquid_at([0.0, -0.0625, 0.0]), Some(Liquid::Lava));
     assert_eq!(pruned.liquid_at([0.0, -3.0, 0.0]), None);
-    regions.nodes[2].back = Some(0);
-    regions.nodes[2].front = Some(2);
+    edit(&mut regions).nodes[2].back = Some(0);
+    edit(&mut regions).nodes[2].front = Some(2);
     assert!(
         regions
             .within([-1.0, -5.0, -1.0], [1.0, -1.0, 1.0])
@@ -1001,11 +1012,11 @@ fn a_box_s_tree_through_a_break_or_a_cycle_holds_nothing_there() {
 fn a_segment_in_a_broken_tree_or_a_cycle_passes_through_nothing_there() {
     let mut regions = layers();
     let (high, below, low) = ([0.0, 10.0, 0.0], [0.0, -1.0, 0.0], [0.0, -10.0, 0.0]);
-    regions.nodes[2].back = Some(99);
+    edit(&mut regions).nodes[2].back = Some(99);
     assert!(!regions.passes_through(below, low, Liquid::Water));
     // The lava above the break is still found.
     assert!(regions.passes_through(high, low, Liquid::Lava));
-    regions.nodes[2].back = Some(0);
+    edit(&mut regions).nodes[2].back = Some(0);
     assert!(!regions.passes_through(below, low, Liquid::Water));
 }
 
@@ -1022,9 +1033,9 @@ fn positive_plane_side_enters_boundary_and_invalid_queries_fail_closed() {
         Some(ZoneLine::Reference(7))
     );
     assert_eq!(regions.zone_line_at([f32::NAN, 0.0, 0.0]), None);
-    regions.nodes[0].front = Some(0);
+    edit(&mut regions).nodes[0].front = Some(0);
     assert_eq!(regions.zone_line_at([11.0, 0.0, 0.0]), None);
-    regions.nodes[0].front = Some(99);
+    edit(&mut regions).nodes[0].front = Some(99);
     assert_eq!(regions.zone_line_at([11.0, 0.0, 0.0]), None);
 }
 
@@ -1046,18 +1057,13 @@ fn clones_and_titanium_views_share_one_tree() {
     assert!(Arc::ptr_eq(&regions.tree, &own.tree));
     assert_eq!(regions.liquids, guarded.liquids);
     assert_ne!(guarded.liquids, own.liquids);
-    // A mutation through DerefMut unshares only the changed value.
-    let mut changed = regions.clone();
-    changed.nodes[0].distance = 9.0;
-    assert!(!Arc::ptr_eq(&regions.tree, &changed.tree));
-    assert_eq!(regions.nodes[0].distance, 0.0);
 }
 
 #[test]
 fn explicit_volumes_keep_their_own_cache_identity() {
     let mut regions = tree();
     let classic = regions.liquid_fingerprint();
-    regions.boundaries_inclusive = true;
+    edit(&mut regions).boundaries_inclusive = true;
     assert_ne!(regions.liquid_fingerprint(), classic);
 }
 

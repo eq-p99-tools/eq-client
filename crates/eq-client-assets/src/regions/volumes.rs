@@ -53,13 +53,11 @@ impl ZoneRegions {
         if volumes.len() > MOST {
             return Err(invalid("too many explicit regions"));
         }
-        let mut result = Self::from_tree(
-            ZoneTree {
-                boundaries_inclusive: true,
-                ..ZoneTree::default()
-            },
-            BTreeMap::new(),
-        );
+        let mut liquids = BTreeMap::new();
+        let mut tree = ZoneTree {
+            boundaries_inclusive: true,
+            ..ZoneTree::default()
+        };
         for (region, volume) in volumes.iter().enumerate() {
             if volume.planes.iter().any(|plane| {
                 !plane.iter().all(|value| value.is_finite())
@@ -73,27 +71,29 @@ impl ZoneRegions {
                 return Err(invalid("unusable explicit region plane"));
             }
             if let Some(route) = volume.route {
-                result.routes.insert(region, route);
+                tree.routes.insert(region, route);
             }
             if volume.kind != RegionKind::DRY {
-                result.kinds.insert(region, volume.kind);
+                tree.kinds.insert(region, volume.kind);
             }
             // The server's own map of these volumes knows water and lava, as
             // `liquid_tag` reads it for a classic zone.
             match volume.kind {
-                RegionKind::WATER => result.liquids.insert(region, Liquid::Water),
-                RegionKind::LAVA => result.liquids.insert(region, Liquid::Lava),
+                RegionKind::WATER => liquids.insert(region, Liquid::Water),
+                RegionKind::LAVA => liquids.insert(region, Liquid::Lava),
                 _ => None,
             };
             let medium = volume.kind.medium();
             if medium != Medium::Air {
-                result.media.insert(region, medium);
+                tree.media.insert(region, medium);
             }
         }
-        result.cell(volumes, &(0..volumes.len()).collect::<Vec<_>>())?;
-        Ok(result)
+        tree.cell(volumes, &(0..volumes.len()).collect::<Vec<_>>())?;
+        Ok(Self::from_tree(tree, liquids))
     }
+}
 
+impl ZoneTree {
     /// Adds the tree over the `listed` volumes, in their order, and gives its
     /// first node.
     fn cell(&mut self, volumes: &[BoundaryVolume], listed: &[usize]) -> Result<usize, LoadError> {
