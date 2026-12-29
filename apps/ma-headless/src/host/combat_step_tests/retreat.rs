@@ -449,3 +449,59 @@ fn a_call_before_the_speakers_death_still_takes_effect() {
     die(&mut party, 1, 1);
     assert_eq!(party.tick(1), ESCAPE);
 }
+
+#[test]
+fn a_far_puller_counts_and_a_member_in_another_zone_does_not() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    // The tank's own client. The puller is 300 units from camp.
+    party.relay(1, || WorldEvent::Position {
+        spawn_id: 43,
+        position: WorldPosition {
+            x: 1.,
+            y: -300.,
+            z: 4.,
+            heading: 0.,
+        },
+        velocity: [0.; 3],
+        forward: 0.,
+        turn: 0.,
+    });
+    health(&mut party, 1, 49);
+    for id in [46, 47, 48] {
+        let mut npc = attacker();
+        npc.spawn_id = id;
+        party.event(1, 1, WorldEvent::Spawns(vec![npc]));
+        party.swing(1, 1, id, 9);
+    }
+    party.tick(1);
+    assert_ne!(party.slots[1].host.camp_phase, Some(ESCAPE));
+    party.event(1, 2, WorldEvent::Despawn(43));
+    party.tick(2);
+    assert_eq!(party.slots[1].host.camp_phase, Some(ESCAPE));
+}
+
+#[test]
+fn a_death_is_forgotten_even_if_someone_else_is_in_another_zone() {
+    for (away, runs) in [(90, false), (91, true)] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        die(&mut party, 1, 1);
+        party.tick(1);
+        respawn(&mut party, 1, 20, 2.);
+        party.event(0, 20, WorldEvent::Despawn(away));
+        party.tick(20);
+        // The puller's own death would be the second one.
+        party.event(
+            0,
+            60,
+            WorldEvent::Spawns(vec![{
+                let mut helper = attacker();
+                helper.spawn_id = 90;
+                helper.kind = SpawnKind::Player;
+                helper.name = "Tavi".into();
+                helper
+            }]),
+        );
+        die(&mut party, 2, 60);
+        assert_eq!(party.tick(60) == ESCAPE, runs, "{away}");
+    }
+}

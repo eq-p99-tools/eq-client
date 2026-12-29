@@ -45,6 +45,10 @@ impl Retreat {
         self.called
     }
 
+    fn fell(&self, name: &str) -> bool {
+        self.fallen.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+
     // Bind the death to a roster name before applying the corpse replacement.
     // A missing spawn alone does not mean a member died.
     pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate) {
@@ -72,13 +76,7 @@ impl Host {
         let world = self.pull_world(now)?;
         let me = world.player()?;
         let roster = observed_roster(world);
-        let fallen = |name: &str| {
-            self.retreat
-                .fallen
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(name))
-        };
-        let waiting = fallen(&me.name);
+        let waiting = self.retreat.fell(&me.name);
         let mut dead = usize::from(waiting);
         let mut living = usize::from(!waiting);
         let mut highest = if waiting { 0 } else { me.level };
@@ -87,7 +85,7 @@ impl Host {
             weak.insert(me.spawn_id);
         }
         for row in &roster {
-            if fallen(&row.name) || row.hp_pct == Some(0) {
+            if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
                 dead += 1;
                 continue;
             }
@@ -129,14 +127,14 @@ impl Host {
             && self.camp_threats(now).next().is_none()
             && world.group().is_some()
             && observed_roster(world).iter().all(|row| {
-                row.hp_pct != Some(0)
-                    && row
-                        .spawn_id
-                        .and_then(|id| world.spawn(id))
-                        .is_some_and(|member| {
-                            !member.is_corpse()
-                                && distance(plan, member.state.position) <= plan.radius
-                        })
+                match row.spawn_id.and_then(|id| world.spawn(id)) {
+                    Some(member) => {
+                        row.hp_pct != Some(0)
+                            && distance(plan, member.state.position) <= plan.radius
+                    }
+                    // Someone in another zone is only waited for after a death.
+                    None => !self.retreat.fell(&row.name),
+                }
             })
     }
 
