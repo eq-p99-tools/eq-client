@@ -439,11 +439,38 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_panic_does_not_claim_any_written_frames() {
+        let path = Output::new();
+        let mut file = File::create(&path.0).unwrap();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
+            file.write_all(&header.encode_prefix().unwrap()).unwrap();
+            let record = header.encode_record(queue.recv().unwrap()).unwrap();
+            file.write_all(&record).unwrap();
+            panic!("synthetic failure after writing a frame");
+        })
+        .unwrap();
+        writer.submit(frame()).unwrap();
+        assert!(matches!(
+            writer.finish().error,
+            Some(RecordingError::Worker)
+        ));
+        assert!(fs::metadata(&path.0).unwrap().len() > 0);
+        assert_eq!(
+            path.report(),
+            serde_json::json!({"frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+        );
+    }
+
+    #[test]
     fn a_file_error_is_reported_and_no_unwritten_records_are_counted() {
         let path = Output::new();
         let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
         let prefix = header.encode_prefix().unwrap();
-        fs::write(&path.0, &prefix).unwrap();
+        // Leave a partial tail that the read-only handle cannot truncate.
+        let mut partial = prefix.clone();
+        partial.extend_from_slice(&header.encode_record(frame()).unwrap()[..5]);
+        fs::write(&path.0, &partial).unwrap();
         let read_only = File::open(&path.0).unwrap();
         let bytes = prefix.len() as u64;
         let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
@@ -454,8 +481,11 @@ mod tests {
         let report = writer.finish();
         assert!(matches!(report.error, Some(RecordingError::Io(_))));
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
-        assert_eq!(path.report()["error"], "io");
-        assert_eq!(fs::read(&path.0).unwrap(), prefix);
+        assert_eq!(
+            path.report(),
+            serde_json::json!({"frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+        );
+        assert_eq!(fs::read(&path.0).unwrap(), partial);
     }
 
     #[test]

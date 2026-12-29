@@ -170,6 +170,9 @@ with the decoded frame count. The third unsigned count, `lost`, includes
 rejected submissions. The `error` field is null or a short error code.
 Headless runs report missing terminal observations separately in the run log.
 
-A missing report can mean the run was interrupted. Read only complete frames
-and warn. For a missing report or writer loss, discard the last episode of
-each session, keeping the earlier complete episodes.
+A missing report can mean the run was interrupted. A worker crash can leave
+both counts at zero even when frames reached disk. A failed write can leave
+a partial frame after the reported bytes. If the report is missing, the
+counts disagree, or the writer reports a loss or error, warn and read only
+complete frames. Discard the last episode of each session, keeping earlier
+complete episodes.
