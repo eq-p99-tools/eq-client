@@ -97,6 +97,10 @@ three seconds after the last answer or timeout. A visible hit by the
 member on a new opponent can prompt an earlier check. The helper stays
 put until it has an eligible opponent.
 
+When several opponents attack the group, a free damage dealer checks
+whom the member is fighting before it picks one. Without an answer it
+takes the nearest.
+
 For a camp or movement point the driver checks horizontal distance
 and height above or below the destination floor separately. Both must
 be within the requested radius. The heuristic sees standing positions

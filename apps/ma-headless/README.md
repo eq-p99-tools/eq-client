@@ -161,10 +161,15 @@ can defend itself immediately. Each additional attacker has its own wait.
 At handover the tank uses Taunt when it is ready and the opponent is
 in melee range and attacking a groupmate. A hit on the tank alone does
 not release the others. After the tank swings, even if it misses, the
-puller and damage dealers at camp assist the tank while it keeps that
-opponent selected in camp. Each member resolves the tank through its
-own group roster. If the tank is missing, changes targets or cannot
-swing within four seconds, the others use ordinary camp defense.
+puller and damage dealers at camp assist the tank. They keep assisting
+when it switches to another opponent in camp. Each member resolves the
+tank through its own group roster. The others return to ordinary camp
+defense if the tank is missing, has no opponent, leaves the circle by
+more than 10 units or cannot swing within four seconds.
+
+A helper finishes the opponent it is fighting, even when another one
+hits it, because the tank takes that one back. A fleeing opponent still
+comes first.
 
 Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.

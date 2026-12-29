@@ -491,6 +491,36 @@ impl HeuristicMeleePolicy {
         }
     }
 
+    // The nearest of several attackers can differ for each helper. Ask once
+    // whom the member fights, and choose alone only if that didn't help.
+    fn pick(&self, obs: &Obs, actor: &ActorObs) -> Target {
+        match obs.goal {
+            Goal::AssistMember {
+                member_spawn_id,
+                member_revision,
+                role: Role::MeleeDps,
+            } if !crate::goal::fleeing(actor, obs.self_state.pos)
+                && self.may_ask(obs, (member_spawn_id, member_revision))
+                && actors(obs).filter(|a| eligible(obs, a)).nth(1).is_some() =>
+            {
+                Target::Assist {
+                    member_spawn_id,
+                    member_revision,
+                }
+            }
+            _ => Target::Select {
+                spawn_id: actor.spawn_id,
+                revision: actor.revision,
+            },
+        }
+    }
+
+    fn may_ask(&self, obs: &Obs, who: Key) -> bool {
+        self.assisted.is_none_or(|(member, settled)| {
+            member != who || obs.tick_ms.saturating_sub(settled) >= 3_000
+        })
+    }
+
     fn plan(&mut self, obs: &Obs) -> AgentIntent {
         let me = &obs.self_state;
         let mut idle = AgentIntent::default();
@@ -524,10 +554,7 @@ impl HeuristicMeleePolicy {
                 return idle;
             }
             if obs.target.as_ref().map(key) != Some(key(actor)) {
-                idle.combat.target = Some(Target::Select {
-                    spawn_id: actor.spawn_id,
-                    revision: actor.revision,
-                });
+                idle.combat.target = Some(self.pick(obs, actor));
                 return idle;
             }
             let mut fight = AgentIntent {
@@ -578,9 +605,7 @@ impl HeuristicMeleePolicy {
             }
             let opponent = member_opponent(obs, who);
             // The member's attacks may be outside our observation range.
-            if self.assisted.is_none_or(|(member, settled)| {
-                member != who || obs.tick_ms.saturating_sub(settled) >= 3_000
-            }) || opponent.is_some_and(|key| self.last_opponent != Some(key))
+            if self.may_ask(obs, who) || opponent.is_some_and(|key| self.last_opponent != Some(key))
             {
                 self.last_opponent = opponent;
                 idle.combat.target = Some(Target::Assist {
@@ -1493,6 +1518,65 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_free_damage_dealer_asks_the_member_which_of_two_attackers_to_fight() {
+        let mut step = input();
+        step.obs.goal = Goal::AssistMember {
+            member_spawn_id: 8,
+            member_revision: 3,
+            role: Role::MeleeDps,
+        };
+        let far = step.obs.target.take().unwrap();
+        let mut near = far.clone();
+        near.spawn_id = 92;
+        near.distance = 1.;
+        step.obs.nearby.extend([far.clone(), near]);
+        let nearest = Some(Target::Select {
+            spawn_id: 92,
+            revision: 12,
+        });
+
+        let mut policy = HeuristicMeleePolicy::default();
+        let origin = step.tick_id;
+        let ask = policy.decide(&step);
+        assert!(matches!(
+            ask.combat.target,
+            Some(Target::Assist {
+                member_spawn_id: 8,
+                member_revision: 3
+            })
+        ));
+        // An answer that names no one leaves the nearest attacker.
+        let mut silent = step.clone();
+        let mut alone = HeuristicMeleePolicy::default();
+        assert_eq!(alone.decide(&step), ask);
+        evidence(
+            &mut silent,
+            origin,
+            Stage::Failed(crate::FeedbackKind::TargetDead),
+        );
+        assert_eq!(alone.decide(&silent).combat.target, nearest);
+
+        step.obs.target = Some(far);
+        evidence(
+            &mut step,
+            origin,
+            Stage::Confirmed(ConfirmationKind::TargetChanged),
+        );
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::StickTarget { spawn_id: 91, .. }
+        ));
+
+        // A single attacker needs no question.
+        step.obs.target = None;
+        step.obs.nearby.retain(|a| a.spawn_id != 91);
+        assert_eq!(
+            HeuristicMeleePolicy::default().decide(&step).combat.target,
+            nearest
+        );
     }
 
     #[test]

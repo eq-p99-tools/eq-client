@@ -250,10 +250,8 @@ impl Pull {
             }
         }
         let mut orders = plan.coordinate(sessions.iter().map(|s| &s.host), now)?;
-        if let Some(taken) = &self.handover
-            && !taken.assign(plan, sessions, now, &mut orders)
-        {
-            self.handover = None;
+        if self.assisting {
+            super::handover::assign(plan, sessions, now, &mut orders);
         }
         if let (Some(i), Some(phase)) = (puller, directive) {
             let host = &sessions[i].host;

@@ -46,7 +46,7 @@ pub(crate) struct Pull {
     walk: walk::Walk,
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
-    handover: Option<handover::Handover>,
+    assisting: bool,
 }
 
 struct Flight {
@@ -119,6 +119,7 @@ impl Pull {
                 session.host.set_hold(PullHold::new(returning, list));
             }
         }
+        self.assisting = handover::assisting(plan, sessions, now, self.assisting);
         for session in sessions {
             session.host.swings.clear();
         }
@@ -168,10 +169,8 @@ impl Pull {
             if local(world, key.0) != Some(key) {
                 creature.released = true;
             }
-            if !creature.released
-                && let Some(taken) = creature.update(key.0, plan, views, now, held)
-            {
-                self.handover = Some(taken);
+            if !creature.released {
+                creature.update(key.0, plan, views, now, held);
             }
         }
         flight
@@ -190,10 +189,10 @@ impl Creature {
         views: &[View<'_>],
         now: Instant,
         held: &mut [Vec<Key>; 6],
-    ) -> Option<handover::Handover> {
+    ) {
         let mut keys = [None; 6];
         let mut tank_alive = false;
-        let mut swung = None;
+        let mut swung = false;
         for view in views {
             let i = view.index;
             let tank = *view.role == Role::MainTank;
@@ -218,16 +217,13 @@ impl Creature {
             {
                 self.arrived.get_or_insert(now);
             }
-            if tank && view.swings.outgoing.contains(&key) {
-                swung = Some(view.world);
-            }
+            swung |= tank && view.swings.outgoing.contains(&key);
         }
         if self.arrived.is_some_and(|at| {
-            !tank_alive || swung.is_some() || now.duration_since(at) >= Duration::from_secs(4)
+            !tank_alive || swung || now.duration_since(at) >= Duration::from_secs(4)
         }) {
             self.released = true;
-            // A timeout permits defense but is no evidence of a tank target.
-            return handover::Handover::taken(swung?, id, self.bindings);
+            return;
         }
         for view in views {
             let i = view.index;
@@ -239,6 +235,5 @@ impl Creature {
                 held[i].push(key);
             }
         }
-        None
     }
 }

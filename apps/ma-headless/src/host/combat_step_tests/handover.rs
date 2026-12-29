@@ -199,3 +199,176 @@ fn a_dead_tank_releases_both_members_on_the_next_snapshot() {
         assert!(step.obs.target.unwrap().combat.goal_authorized);
     }
 }
+
+fn put(party: &mut Party, second: u64, id: u16, y: f32, speed: f32) {
+    for i in 0..3 {
+        party.event(
+            i,
+            second,
+            WorldEvent::Position {
+                spawn_id: id,
+                position: WorldPosition {
+                    x: 1.,
+                    y,
+                    z: 3.75,
+                    heading: 0.,
+                },
+                velocity: [0., speed, 0.],
+                forward: 0.,
+                turn: 0.,
+            },
+        );
+    }
+}
+
+fn aim(party: &mut Party, slot: usize, second: u64, id: u16, revision: u64) {
+    party.event(
+        slot,
+        second,
+        WorldEvent::TargetAnswer(Admitted {
+            session_id: 7,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision,
+                    spawn_id: Some(id),
+                    available: true,
+                },
+            },
+        }),
+    );
+}
+
+fn on_tank(party: &mut Party, second: u64, id: u16) {
+    for (slot, tank) in [44, 9, 44].into_iter().enumerate() {
+        party.swing(slot, second, id, tank);
+    }
+}
+
+// Follow the goal of both helpers and what each of them does next.
+fn helpers(party: &mut Party, second: u64) -> [(bool, u64, AgentIntent); 2] {
+    [0, 2].map(|slot| {
+        let step = decision(party, slot, second);
+        (
+            matches!(step.obs.goal, GoalDirective::AssistMember { .. }),
+            step.episode_id,
+            HeuristicMeleePolicy::default().decide(&step),
+        )
+    })
+}
+
+fn fights(intent: &AgentIntent, id: u16) -> bool {
+    intent.combat.target.is_none()
+        && matches!(intent.locomotion, LocomotionIntent::StickTarget { spawn_id, .. } if spawn_id == id)
+}
+
+#[test]
+fn a_tank_that_switches_between_two_attackers_keeps_its_helpers() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    let [(_, episode, _), _] = helpers(&mut party, 2);
+    // The second attacker hits a helper, then the tank takes it, then returns.
+    put(&mut party, 3, 45, 0., 0.);
+    party.swing(2, 3, 45, 9);
+    for (second, target, revision) in [(4, 45, 2), (5, 42, 3), (6, 45, 4)] {
+        aim(&mut party, 1, second, target, revision);
+        on_tank(&mut party, second, 42);
+        // The first beat after a switch comes before the tank's swing.
+        party.tick(second);
+        for (assists, now, intent) in helpers(&mut party, second) {
+            assert!(assists && now == episode, "{second}");
+            // Even the helper being hit finishes the first opponent.
+            assert!(fights(&intent, 42), "{second} {intent:?}");
+        }
+    }
+}
+
+#[test]
+fn free_helpers_ask_for_the_tanks_opponent_instead_of_taking_the_nearest() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    let mut third = attacker();
+    third.spawn_id = 46;
+    for i in 0..3 {
+        party.event(i, 2, WorldEvent::Spawns(vec![third.clone()]));
+    }
+    put(&mut party, 3, 45, 9., 0.);
+    put(&mut party, 3, 46, 0., 0.);
+    aim(&mut party, 1, 3, 45, 2);
+    on_tank(&mut party, 3, 45);
+    on_tank(&mut party, 3, 46);
+    for i in [0, 2] {
+        party.event(i, 3, WorldEvent::Despawn(42));
+    }
+    party.tick(3);
+    for (assists, _, intent) in helpers(&mut party, 3) {
+        assert!(assists);
+        assert!(matches!(
+            intent.combat.target,
+            Some(eq_client_agent::TargetAction::Assist {
+                member_spawn_id: 44,
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn a_fight_at_the_edge_of_the_circle_does_not_restart_the_assist() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    let [(_, episode, _), _] = helpers(&mut party, 2);
+    for second in 3..12_u16 {
+        // The camp has a radius of 30.
+        let y = if second % 2 == 0 { 28. } else { 34. };
+        put(&mut party, second.into(), 42, y, 0.);
+        party.walk_to(second.into(), 1., y);
+        on_tank(&mut party, second.into(), 42);
+        party.swing(1, second.into(), 9, 42);
+        party.tick(second.into());
+        for (assists, now, _) in helpers(&mut party, second.into()) {
+            assert!(assists && now == episode, "{second}");
+        }
+    }
+    put(&mut party, 12, 42, 46., 0.);
+    party.swing(1, 12, 9, 42);
+    party.tick(12);
+    assert!(helpers(&mut party, 12).iter().all(|(assists, ..)| !assists));
+}
+
+#[test]
+fn helpers_finish_a_runner_while_the_tank_holds_the_other_attacker() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    put(&mut party, 3, 45, 0., 0.);
+    aim(&mut party, 1, 3, 45, 2);
+    for i in 0..3 {
+        party.event(
+            i,
+            3,
+            WorldEvent::HealthPercent {
+                spawn_id: 42,
+                percent: 20,
+            },
+        );
+    }
+    let mut chased = 0;
+    for second in 3..12_u16 {
+        put(&mut party, second.into(), 42, f32::from(second) * 6., 6.);
+        on_tank(&mut party, second.into(), 45);
+        party.tick(second.into());
+        for (assists, _, intent) in helpers(&mut party, second.into()) {
+            assert!(assists);
+            // The last blow on the group counts as an attack for 5 s.
+            if second > 6 {
+                assert!(fights(&intent, 42), "{second} {intent:?}");
+                chased += 1;
+            }
+        }
+    }
+    assert_eq!(chased, 10);
+}

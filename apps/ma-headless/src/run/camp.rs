@@ -231,7 +231,7 @@ impl Phase {
                     member_spawn_id,
                     member_revision,
                     role: eq_client_agent::CombatRole::MeleeDps,
-                })
+                });
             }
             Self::Hold | Self::Return => {}
         }

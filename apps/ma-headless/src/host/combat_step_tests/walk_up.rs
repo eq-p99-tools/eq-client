@@ -33,7 +33,7 @@ impl Party {
         self.slots[0].host.camp_member(now).unwrap().phase.unwrap()
     }
 
-    fn walk_to(&mut self, second: u64, x: f32, y: f32) {
+    pub(super) fn walk_to(&mut self, second: u64, x: f32, y: f32) {
         self.event(
             0,
             second,
