@@ -2558,3 +2558,235 @@ def test_eval_uses_model_own_target_mutation_barrier() -> None:
     assert ev_switch.action_metrics["auto_attack:AttackOff"].support == 1
     assert ev_switch.action_metrics["auto_attack:AttackOff"].predicted == 1
     assert ev_switch.action_metrics["auto_attack:AttackOff"].true_positives == 1
+
+
+def test_rev3_solo_only_mix_with_rev4_group_and_saved_mask_stuck_roundtrip(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Rev-3 solo mixes with rev-4 group, rev-3 group is refused, and `mask_stuck` persists."""
+    import numpy as np
+
+    from eq_agent_trainer.constants import SOLO_COMPAT_OBSERVATION_REVISION
+    from eq_agent_trainer.contract import AgentStepInput, GoalDirective, TickBatch
+    from eq_agent_trainer.ipc_server import StepInferenceRecord
+    from eq_agent_trainer.model import save_policy_weights
+    from tests.synthetic_fixtures import make_group_obs
+
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    # 1. Rev-3 solo recording with stuck=True on half its ticks
+    solo_raw = _make_sourced_episode(agent_id=1, session_id=801, episode_id=1, sources=[heur] * 6)
+    solo_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                self_state=dataclasses.replace(f.obs.self_state, stuck=(t % 2 == 1)),
+            ),
+        )
+        for t, f in enumerate(solo_raw)
+    ]
+    rev3_solo_path = tmp_path / "rev3_solo.eqtraj"
+    n_s = write_eqtraj(rev3_solo_path, header, solo_frames)
+    write_recording_report(
+        rev3_solo_path,
+        RecordingReport(
+            frames=n_s,
+            bytes=rev3_solo_path.stat().st_size,
+            lost=0,
+            observation_revision=SOLO_COMPAT_OBSERVATION_REVISION,
+        ),
+    )
+
+    # 2. Group recording frames (used both as invalid rev-3 and valid rev-4)
+    def _make_group_frames(session_id: int) -> list[TrajectoryFrame]:
+        base = _make_sourced_episode(
+            agent_id=2, session_id=session_id, episode_id=1, sources=[heur] * 6
+        )
+        out: list[TrajectoryFrame] = []
+        for t, f in enumerate(base):
+            g_obs = dataclasses.replace(
+                make_group_obs(tick_ms=1000 + t * 100),
+                self_state=dataclasses.replace(
+                    make_group_obs(tick_ms=1000 + t * 100).self_state,
+                    pos=(10.0 + t * 0.5, 20.0, 0.0),
+                    vel=(5.0, 0.0, 0.0),
+                    stuck=False,
+                ),
+            )
+            out.append(dataclasses.replace(f, obs=g_obs))
+        return out
+
+    rev3_group_path = tmp_path / "rev3_group.eqtraj"
+    n_g3 = write_eqtraj(rev3_group_path, header, _make_group_frames(session_id=802))
+    write_recording_report(
+        rev3_group_path,
+        RecordingReport(
+            frames=n_g3,
+            bytes=rev3_group_path.stat().st_size,
+            lost=0,
+            observation_revision=SOLO_COMPAT_OBSERVATION_REVISION,
+        ),
+    )
+
+    # Rev-3 with empty roster but group role (MainTank) must also be refused
+    rev3_role_frames = [
+        dataclasses.replace(
+            f,
+            obs=dataclasses.replace(
+                f.obs,
+                goal=GoalDirective(kind="HoldCamp", x=15.0, y=25.0, z=0.0, role="MainTank"),
+            ),
+        )
+        for f in solo_frames
+    ]
+    rev3_role_path = tmp_path / "rev3_role.eqtraj"
+    n_r3 = write_eqtraj(rev3_role_path, header, rev3_role_frames)
+    write_recording_report(
+        rev3_role_path,
+        RecordingReport(
+            frames=n_r3,
+            bytes=rev3_role_path.stat().st_size,
+            lost=0,
+            observation_revision=SOLO_COMPAT_OBSERVATION_REVISION,
+        ),
+    )
+
+    rev4_group_path = tmp_path / "rev4_group.eqtraj"
+    n_g4 = write_eqtraj(rev4_group_path, header, _make_group_frames(session_id=803))
+    write_recording_report(
+        rev4_group_path,
+        RecordingReport(
+            frames=n_g4,
+            bytes=rev4_group_path.stat().st_size,
+            lost=0,
+            observation_revision=OBSERVATION_REVISION,
+        ),
+    )
+
+    cfg = BCTrainConfig(
+        burn_in=1,
+        train_len=3,
+        window_stride=2,
+        batch_size=2,
+        epochs=1,
+        val_fraction=0.5,
+        device="cpu",
+        use_bf16=False,
+        enable_tensorboard=False,
+    )
+
+    # A. Revision 3 with group roster or group role is refused with a clear message
+    with pytest.raises(ValueError, match=r"observation_revision=3.*group.*solo"):
+        load_episodes_from_paths([rev3_group_path], cfg)
+    with pytest.raises(ValueError, match=r"observation_revision=3.*group.*solo"):
+        load_episodes_from_paths([rev3_role_path], cfg)
+    with pytest.raises(ValueError, match=r"mask_stuck=True"):
+        load_episodes_from_paths(
+            [rev3_solo_path], cfg, featurizer_config=FeaturizerConfig(mask_stuck=False)
+        )
+
+    # B. Mixed rev-3 solo + rev-4 group loads cleanly with stuck blanked on all ticks
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        mixed_eps = load_episodes_from_paths([rev3_solo_path, rev4_group_path], cfg)
+    assert [ep.key for ep in mixed_eps] == [(1, 801, 1), (2, 803, 1)]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    for ep in mixed_eps:
+        assert np.all(ep.self_vec[:, 6] == 0.0)
+
+    # C. Training saves mask_stuck=True in featurizer_config.json & checkpoint, and serving loads it
+    res = train_bc([rev3_solo_path, rev4_group_path], tmp_path / "mixed_run", cfg)
+    saved_fcfg = FeaturizerConfig.load_json(res.run_dir / "featurizer_config.json")
+    assert saved_fcfg.mask_stuck is True
+    _, _, ckpt_fcfg = unpack_policy_checkpoint_metadata(
+        torch.load(res.best_checkpoint, map_location="cpu", weights_only=True)
+    )
+    assert ckpt_fcfg is not None and ckpt_fcfg.mask_stuck is True
+
+    recorded: list[StepInferenceRecord] = []
+    engine = load_engine_from_checkpoint(res.best_checkpoint, device="cpu", deterministic=True)
+    engine.step_callback = recorded.extend
+    assert engine.featurizer_config.mask_stuck is True
+
+    obs_off = dataclasses.replace(
+        make_solo_obs(tick_ms=1000),
+        self_state=dataclasses.replace(make_solo_obs(tick_ms=1000).self_state, stuck=False),
+    )
+    obs_on = dataclasses.replace(
+        obs_off,
+        self_state=dataclasses.replace(obs_off.self_state, stuck=True),
+    )
+    rep_off = engine.step_batch(
+        1,
+        TickBatch(
+            protocol_version=1,
+            schema_version=OBS_SCHEMA_VERSION,
+            batch_tick_id=1,
+            steps=(
+                AgentStepInput(
+                    agent_id=1,
+                    session_id=900,
+                    control_epoch=1,
+                    episode_id=1,
+                    tick_id=1,
+                    episode_reset=True,
+                    recurrent_reset=True,
+                    prev_tick_fallback=False,
+                    obs=obs_off,
+                ),
+            ),
+        ),
+    )
+    rep_on = engine.step_batch(
+        1,
+        TickBatch(
+            protocol_version=1,
+            schema_version=OBS_SCHEMA_VERSION,
+            batch_tick_id=2,
+            steps=(
+                AgentStepInput(
+                    agent_id=1,
+                    session_id=900,
+                    control_epoch=1,
+                    episode_id=1,
+                    tick_id=2,
+                    episode_reset=True,
+                    recurrent_reset=True,
+                    prev_tick_fallback=False,
+                    obs=obs_on,
+                ),
+            ),
+        ),
+    )
+    assert len(recorded) == 2
+    assert recorded[0].featurized.self_vec[6] == 0.0
+    assert recorded[1].featurized.self_vec[6] == 0.0
+    np.testing.assert_array_equal(recorded[0].featurized.self_vec, recorded[1].featurized.self_vec)
+    assert rep_off.actions[0].intent == rep_on.actions[0].intent
+
+    # D. Non-default mask_stuck=False also round-trips (both embedded and sibling JSON)
+    emb_path = tmp_path / "unmasked_embedded.pt"
+    save_policy_weights(
+        TacticalPolicyNet(),
+        emb_path,
+        policy_version=2,
+        featurizer_config=FeaturizerConfig(mask_stuck=False),
+    )
+    eng_emb = load_engine_from_checkpoint(emb_path, device="cpu", deterministic=True)
+    assert eng_emb.featurizer_config.mask_stuck is False
+
+    sib_dir = tmp_path / "sibling_run"
+    sib_dir.mkdir()
+    sib_ckpt = sib_dir / "model_best.pt"
+    save_policy_weights(TacticalPolicyNet(), sib_ckpt)
+    FeaturizerConfig(mask_stuck=False).save_json(sib_dir / "featurizer_config.json")
+    eng_sib = load_engine_from_checkpoint(sib_ckpt, device="cpu", deterministic=True)
+    assert eng_sib.featurizer_config.mask_stuck is False

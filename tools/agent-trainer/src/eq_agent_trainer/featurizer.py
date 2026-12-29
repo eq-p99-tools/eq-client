@@ -145,6 +145,9 @@ class FeaturizerConfig:
     cooldown_scale_ms: float = 10000.0
     dmg_log_scale: float = 2.0
     allow_steer: bool = True
+    # Blank `self_state.stuck` in `self_vec[6]` for both rev-3 solo and rev-4 recordings so
+    # training and live serving never drift on `stuck` semantics.
+    mask_stuck: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -160,6 +163,8 @@ class FeaturizerConfig:
         if not isinstance(data, dict):
             raise ValueError(f"Expected dict for FeaturizerConfig, got {type(data).__name__}")
         kwargs = dict(data)
+        # A config saved before `mask_stuck` belongs to a model that learned with `stuck`.
+        kwargs.setdefault("mask_stuck", False)
         if "ability_slots" in kwargs:
             kwargs["ability_slots"] = tuple(kwargs["ability_slots"])
         if "con_color_slots" in kwargs:
@@ -553,7 +558,7 @@ def featurize_observation(
     self_vec[off + 3] = 1.0 if self_s.auto_attack_on else 0.0
     self_vec[off + 4] = 1.0 if self_s.stunned else 0.0
     self_vec[off + 5] = 1.0 if self_s.unconscious else 0.0
-    self_vec[off + 6] = 1.0 if self_s.stuck else 0.0
+    self_vec[off + 6] = 0.0 if config.mask_stuck else (1.0 if self_s.stuck else 0.0)
     off += 7
 
     # Egocentric self velocity (3) — NO absolute heading

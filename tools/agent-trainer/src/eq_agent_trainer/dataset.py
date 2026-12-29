@@ -23,6 +23,7 @@ from eq_agent_trainer.constants import (
     EQTRAJ_MAGIC,
     MAX_IPC_FRAME_BYTES,
     OBSERVATION_REVISION,
+    SOLO_COMPAT_OBSERVATION_REVISION,
 )
 from eq_agent_trainer.contract import (
     TrajectoryFileHeader,
@@ -108,18 +109,39 @@ class RecordingReport:
         )
 
 
+def recording_has_group(frames: Sequence[TrajectoryFrame]) -> bool:
+    """Return True if any frame has group roster entries, group roles, or group goals."""
+    for frame in frames:
+        obs = frame.obs
+        if obs.group:
+            return True
+        if obs.goal.kind in ("AssistMember", "FollowMember"):
+            return True
+        if obs.goal.role in ("MainTank", "MeleeDps"):
+            return True
+        if obs.target is not None and obs.target.is_group_member:
+            return True
+        if any(actor.is_group_member for actor in obs.nearby):
+            return True
+    return False
+
+
 def validate_recording_observation_revision(
     integrity: RecordingIntegrityCheck,
     *,
+    frames: Sequence[TrajectoryFrame] | None = None,
+    mask_stuck: bool = True,
     source: str = "",
     purpose: str = "training",
 ) -> None:
-    """Refuse recordings that cannot prove `observation_revision == OBSERVATION_REVISION`.
+    """Validate that a recording's `observation_revision` is eligible for training.
 
-    A different number, higher or lower, means that observed values had another
-    meaning. Raises `ValueError` with a specific reason when the companion
-    `.report.json` is missing/unreadable, omits `observation_revision`, or carries
-    another revision.
+    Accepts `OBSERVATION_REVISION` (revision 4) unconditionally, and accepts
+    `SOLO_COMPAT_OBSERVATION_REVISION` (revision 3) only for solo recordings without any
+    group observations when `mask_stuck=True` blanks the differing `stuck` flag. Raises
+    `ValueError` with a specific reason when the companion `.report.json` is
+    missing/unreadable, omits `observation_revision`, carries a group in revision 3, or
+    carries any other revision.
     """
     label = f" {source!r}" if source else ""
     if integrity.report is None:
@@ -134,11 +156,33 @@ def validate_recording_observation_revision(
             f"Refusing recording{label} for {purpose}: report sidecar is missing required "
             f"'observation_revision' field (requires {OBSERVATION_REVISION})"
         )
-    if rev != OBSERVATION_REVISION:
-        raise ValueError(
-            f"Refusing recording{label} for {purpose}: observation_revision={rev} "
-            f"but this trainer understands only {OBSERVATION_REVISION}"
-        )
+    if rev == OBSERVATION_REVISION:
+        return
+    if rev == SOLO_COMPAT_OBSERVATION_REVISION:
+        if not mask_stuck:
+            raise ValueError(
+                f"Refusing recording{label} for {purpose}: observation_revision={rev} requires "
+                "featurizer_config.mask_stuck=True so stuck inputs match revision "
+                f"{OBSERVATION_REVISION}"
+            )
+        if frames is None:
+            raise ValueError(
+                f"Refusing recording{label} for {purpose}: observation_revision={rev} is "
+                "accepted only for solo recordings without a group (frames required to verify)"
+            )
+        if recording_has_group(frames):
+            raise ValueError(
+                f"Refusing recording{label} for {purpose}: observation_revision={rev} contains "
+                f"group observations; revision {SOLO_COMPAT_OBSERVATION_REVISION} is accepted "
+                "only for solo recordings without a group (group recordings require "
+                f"observation_revision={OBSERVATION_REVISION})"
+            )
+        return
+    raise ValueError(
+        f"Refusing recording{label} for {purpose}: observation_revision={rev} "
+        f"but this trainer understands only {OBSERVATION_REVISION} "
+        f"(or solo-only {SOLO_COMPAT_OBSERVATION_REVISION})"
+    )
 
 
 @dataclass(frozen=True, slots=True)
