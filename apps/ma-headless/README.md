@@ -353,13 +353,19 @@ A camp plan can set `"essential_roles": ["healer"]` (the default), and
 `"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
 The puller checks only before leaving. It pauses for "low mana, hold pulls"
 (also "lom" and "oom") from an essential member until "ready" or 90 seconds
-of silence. Casters repeat every 30 seconds while low between pulls. Hard
-pulls require a fresh answer to "mana check" within five seconds from each
-essential caster agent. A Warrior never owes a mana reply. The whole lines
-"oom?", "lom?", "mana?", "are you oom", "are you oom?", "you oom" and
-"you oom?" also ask for a check. A person can stay silent unless already low. A missing
-essential member blocks the pull. The shared sender spaces lines by ten
-seconds. Only whole group lines from current in-zone players count.
+of silence. Casters repeat every 30 seconds while low between pulls.
+
+Before a hard pull the puller says "mana check", unless an essential member
+is known to be low, and every essential caster agent must answer. It waits up
+to 12 seconds, because a caster that has just said something else may only
+speak again after ten. A person has five seconds and can stay silent unless
+low. If an agent stays silent, the puller asks again after 30 seconds. A
+Warrior never owes a mana reply. The whole lines "oom?", "lom?", "mana?",
+"are you oom", "are you oom?", "you oom" and "you oom?" also ask for a check.
+
+A missing essential member blocks the pull. One character says at most one
+line in ten seconds. Only whole group lines from current in-zone players
+count.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
@@ -371,8 +377,9 @@ Assign one `healer` slot running `--policy heuristic`. For example, use
 `"heal_below": [70, 50, 60, 50]` in that same slot order. These are the
 defaults for those roles. A group member with no plan slot is healed below
 50% health. The threshold is exclusive. The healer checks
-the group window and its own health and acts on the lowest eligible health
-percentage. It stays out of melee and the trajectory file.
+the group window and its own health. Among those below their limits it heals
+the one with the smallest share of their own limit left. It stays out of
+melee and the trajectory file.
 
 Memorize a direct, single-target heal and Cure Blindness. Gem order sets
 preference among affordable, available spells within range. The healer
@@ -380,4 +387,4 @@ stands and stops to cast. It infers blindness from observed detrimental
 spell landings and the spell file's duration. A successful cure clears the
 estimate. Effects already active on entry or removed early may be missed.
 Injuries below the limit take priority over a cure. The healer returns or
-retreats with the camp before resuming casts.
+retreats with the camp before resuming casts. A retreat breaks off a cast.

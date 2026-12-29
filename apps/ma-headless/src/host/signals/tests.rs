@@ -190,6 +190,74 @@ fn unmatched_lines_expire_while_the_sender_is_still_present() {
     assert!(s.unmatched.is_empty());
 }
 
+/// A puller before a hard pull and its Cleric, who hear each other at once.
+struct Pair {
+    puller: Signals,
+    cleric: Signals,
+    start: Instant,
+    checks: usize,
+    answers: usize,
+}
+
+impl Pair {
+    fn new() -> Self {
+        Self {
+            puller: Signals::default(),
+            cleric: Signals::default(),
+            start: Instant::now(),
+            checks: 0,
+            answers: 0,
+        }
+    }
+
+    /// One second of both characters. True when the hard pull may start.
+    fn second(&mut self, second: u64, mana: Option<u8>) -> bool {
+        const WORDS: [&str; 3] = ["low mana, hold pulls", "ready", "mana check"];
+        let now = self.start + Duration::from_secs(second);
+        let roster = members();
+        let go = self.puller.permits(now, true, TEAM, &roster);
+        self.cleric.refresh(&roster, now);
+        if let Some(kind) = self.cleric.outgoing(now, mana, (50, 90), false) {
+            self.cleric.sent(kind, now);
+            self.answers += 1;
+            let words = WORDS[kind as usize];
+            self.puller
+                .listen(&roster, ChatChannel::Group, "Cleric", words, now);
+        }
+        if let Some(kind) = self.puller.outgoing(now, None, (50, 90), false) {
+            self.puller.sent(kind, now);
+            self.checks += 1;
+            let words = WORDS[kind as usize];
+            self.cleric
+                .listen(&roster, ChatChannel::Group, "Wizard", words, now);
+        }
+        go
+    }
+}
+
+#[test]
+fn a_caster_that_has_just_spoken_still_answers_the_check() {
+    let mut pair = Pair::new();
+    // Back over the limit at 60 s, it says so and is asked at once.
+    let mana = |second| Some(if second < 60 { 40 } else { 95 });
+    assert!((0..=60).all(|s| !pair.second(s, mana(s))));
+    let before = pair.checks;
+    let go = (61..200).find(|s| pair.second(*s, mana(*s)));
+    assert!(go.is_some_and(|s| s <= 72), "{go:?}");
+    assert_eq!(pair.checks, before + 1);
+}
+
+#[test]
+fn a_low_caster_is_not_asked_again_and_a_silent_one_only_now_and_then() {
+    let mut pair = Pair::new();
+    assert!((0..300).all(|s| !pair.second(s, Some(40))));
+    assert_eq!(pair.checks, 1);
+    assert!(pair.answers <= 11, "{}", pair.answers);
+    let mut pair = Pair::new();
+    assert!((0..300).all(|s| !pair.second(s, None)));
+    assert!((2..=10).contains(&pair.checks), "{}", pair.checks);
+}
+
 #[test]
 fn inc_keeps_a_multiword_name_and_does_not_answer_a_mana_check() {
     let roster = members();

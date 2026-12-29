@@ -2,8 +2,10 @@
 //! which Titanium's `EQType`s 5 to 11 print and its maxima are worked out from,
 //! and what is added straight to the maxima, the armor class and the attack.
 use eq_client_core::{
+    BaseAttributes, GameDialect, ItemBonuses, PlayerState,
+    buffs::Carried,
     resources::{EffectiveAttributes, ManaAttribute, eqemu_titanium_base},
-    BaseAttributes, GameDialect, ItemBonuses, PlayerState, buffs::Carried, world::ClientWorld,
+    world::ClientWorld,
 };
 
 mod estimate;

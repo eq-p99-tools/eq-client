@@ -104,6 +104,24 @@ impl Args {
         Ok(())
     }
 
+    fn check_policy(&self, slot: u32, requested: bool, options: &LocalAgentOptions) -> Checked<()> {
+        if self.ipc_timings.is_some() && !matches!(options.policy, Some(PolicyChoice::Ipc(_))) {
+            return Err("--ipc-timings requires an IPC policy");
+        }
+        if self
+            .camp_plan
+            .as_ref()
+            .is_some_and(|plan| plan.healer(slot))
+            && !matches!(options.policy, Some(PolicyChoice::Heuristic))
+        {
+            return Err("a camp healer needs the built-in heuristic policy");
+        }
+        if requested && options.policy.is_none() && options.record_trajectories.is_none() {
+            return Err("session goals require a policy or recording");
+        }
+        Ok(())
+    }
+
     pub fn clients(&self, read: impl Fn(&str) -> Option<String>) -> Checked<Vec<Launch>> {
         if read("EQ_PROTOCOL").as_deref() != Some("eqemu") {
             return Err("requires EQ_PROTOCOL=eqemu");
@@ -180,20 +198,7 @@ impl Args {
             config.port = port;
             let requested = args.requested();
             let options = args.headless(&mut config)?;
-            if self.ipc_timings.is_some() && !matches!(options.policy, Some(PolicyChoice::Ipc(_))) {
-                return Err("--ipc-timings requires an IPC policy");
-            }
-            if self
-                .camp_plan
-                .as_ref()
-                .is_some_and(|plan| plan.healer(slot))
-                && !matches!(options.policy, Some(PolicyChoice::Heuristic))
-            {
-                return Err("a camp healer needs the built-in heuristic policy");
-            }
-            if requested && options.policy.is_none() && options.record_trajectories.is_none() {
-                return Err("session goals require a policy or recording");
-            }
+            self.check_policy(slot, requested, &options)?;
             let client =
                 Client::new(config, identity(&read)).map_err(|_| "invalid private test session")?;
             clients.push(Launch {
