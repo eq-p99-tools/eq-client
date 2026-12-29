@@ -348,14 +348,20 @@ impl Host {
         self.apply(&update, now, output);
     }
 
+    fn note_strike(&mut self, update: &WorldUpdate, now: Instant) {
+        if self.queue.group_managed
+            && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
+        {
+            self.swings.record(&self.world, hit);
+            self.sight.contact(&self.world, hit, now);
+        }
+    }
+
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
-        // Resolve the live revision before the corpse can replace it.
-        if let WorldUpdate::Game(WorldEvent::Death(death)) = update {
-            self.sight.death(&self.world, death.spawn_id, now);
-        }
+        self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
         if changes.entered || changes.reset.is_some() {
             self.swings.clear();
@@ -363,12 +369,7 @@ impl Host {
             self.camp_phase = None;
         }
         self.shot_answer(update);
-        if self.queue.group_managed
-            && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
-        {
-            self.swings.record(&self.world, hit);
-            self.sight.contact(&self.world, hit, now);
-        }
+        self.note_strike(update, now);
         if changes.reset.is_some() {
             self.end_pause(now);
         }

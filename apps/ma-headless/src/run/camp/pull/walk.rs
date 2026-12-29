@@ -7,7 +7,7 @@ use crate::{
     session::Session,
 };
 use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility};
-use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
+use eq_client_core::{WorldEvent, WorldPosition, WorldUpdate, combat::Damage, world::ClientWorld};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -71,8 +71,12 @@ impl Sight {
         }
     }
 
-    pub(crate) fn death(&mut self, world: &ClientWorld, id: u16, now: Instant) {
+    /// Call before the world applies the update, because the corpse then
+    /// replaces the live revision.
+    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
         if self.watching
+            && let WorldUpdate::Game(WorldEvent::Death(death)) = update
+            && let Ok(id) = u16::try_from(death.spawn_id)
             && let (Some(key), Some(admission)) = (local(world, id), world.session_id())
         {
             self.deaths.push((Target { key, admission }, now));
@@ -106,8 +110,11 @@ impl Sight {
                 {
                     return None;
                 }
-                let index = spawn_index(plan, world, target, point)?;
-                (!clocks.dead.contains_key(&index))
+                spawn_index(plan, world, target, point)?;
+                // A kill never hides the others already seen in the same area.
+                clocks
+                    .origins
+                    .contains_key(&target)
                     .then_some((gap(me, [point.x, point.y, point.z]), target))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)))

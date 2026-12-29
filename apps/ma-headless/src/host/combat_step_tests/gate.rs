@@ -124,3 +124,30 @@ fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
     assert_eq!(party.retry(31), Phase::Hold);
     assert_eq!(party.retry(32), near);
 }
+
+#[test]
+fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    // Both creatures the puller can see stand in one planned area.
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["spawns"] = serde_json::json!([{
+        "position":[15,-10,4],"radius":90,"names":["a_patrol","a_bandit"],"respawn_secs":640
+    }]);
+    party.plan = serde_json::from_value(plan).unwrap();
+    assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 3.75]));
+    party.event(
+        0,
+        1,
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 9,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+    assert_eq!(party.tick(1), Phase::Hold);
+    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
+}
