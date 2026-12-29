@@ -5,6 +5,15 @@ use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
 use std::{collections::VecDeque, time::Duration};
 
+/// One character says at most one line in this time.
+const SPACING: Duration = Duration::from_secs(10);
+/// A person who is low says so by then. An agent may have to wait for its
+/// own spacing first.
+const PERSON_ANSWERS: Duration = Duration::from_secs(5);
+const AGENT_ANSWERS: Duration = Duration::from_secs(12);
+/// Before a low line is repeated, or a check that nobody answered.
+const REPEAT: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Low,
@@ -40,14 +49,14 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
 const PHRASES: &[Phrase] = &[
     group("low mana, hold pulls", Kind::Low, 90),
     group("ready", Kind::Ready, 90),
-    group("mana check", Kind::Check, 5),
-    group("oom?", Kind::Check, 5),
-    group("lom?", Kind::Check, 5),
-    group("mana?", Kind::Check, 5),
-    group("are you oom", Kind::Check, 5),
-    group("are you oom?", Kind::Check, 5),
-    group("you oom", Kind::Check, 5),
-    group("you oom?", Kind::Check, 5),
+    group("mana check", Kind::Check, SPACING.as_secs()),
+    group("oom?", Kind::Check, SPACING.as_secs()),
+    group("lom?", Kind::Check, SPACING.as_secs()),
+    group("mana?", Kind::Check, SPACING.as_secs()),
+    group("are you oom", Kind::Check, SPACING.as_secs()),
+    group("are you oom?", Kind::Check, SPACING.as_secs()),
+    group("you oom", Kind::Check, SPACING.as_secs()),
+    group("you oom?", Kind::Check, SPACING.as_secs()),
     group("lom", Kind::Low, 90),
     group("oom", Kind::Low, 90),
 ];
@@ -131,6 +140,8 @@ pub(super) struct Signals {
     // Private, bounded and never serialized. No free-text rules.
     unmatched: VecDeque<(Member, Instant, String)>,
     check: Option<Instant>,
+    // The last check, until it is answered.
+    unanswered: Option<Instant>,
     asking: bool,
     last_line: Option<Instant>,
     announced: Option<Kind>,
@@ -221,7 +232,7 @@ impl Signals {
         let age = self
             .last_line
             .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
-        if age < Duration::from_secs(10) {
+        if age < SPACING {
             return None;
         }
         if self
@@ -231,14 +242,16 @@ impl Signals {
         {
             return percent.map(|_| if self.low { Kind::Low } else { Kind::Ready });
         }
-        if self.asking && !pulling {
+        if self.asking
+            && !pulling
+            && self
+                .unanswered
+                .is_none_or(|at| now.saturating_duration_since(at) >= REPEAT)
+        {
             return Some(Kind::Check);
         }
         percent?;
-        if self.low
-            && !pulling
-            && (self.announced != Some(Kind::Low) || age >= Duration::from_secs(30))
-        {
+        if self.low && !pulling && (self.announced != Some(Kind::Low) || age >= REPEAT) {
             return Some(Kind::Low);
         }
         (!self.low && self.announced == Some(Kind::Low)).then_some(Kind::Ready)
@@ -249,6 +262,7 @@ impl Signals {
         if kind == Kind::Check {
             self.asking = false;
             self.check = Some(now);
+            self.unanswered = Some(now);
         } else {
             self.announced = Some(kind);
             self.heard.retain(|s| s.kind != Kind::Check);
@@ -285,16 +299,21 @@ impl Signals {
                 .iter()
                 .find(|s| s.member == *member && s.kind != Kind::Check);
             low |= status.is_some_and(|s| s.kind == Kind::Low);
-            if !self.check.is_some_and(|at| {
-                status.is_some_and(|s| s.heard >= at && s.heard <= at + Duration::from_secs(5))
-            }) {
+            let window = if agent { AGENT_ANSWERS } else { PERSON_ANSWERS };
+            if !self
+                .check
+                .is_some_and(|at| status.is_some_and(|s| s.heard >= at && s.heard <= at + window))
+            {
                 silent_agent |= agent;
                 silent_person |= !agent;
             }
         }
-        if !hard || !any_caster {
+        // Whoever is low says "ready" unasked, so asking again only fills
+        // the chat.
+        if !hard || !any_caster || low {
             self.check = None;
             self.asking = false;
+            self.unanswered = self.unanswered.filter(|_| !low);
             return !low;
         }
         let Some(start) = self.check else {
@@ -302,11 +321,16 @@ impl Signals {
             return false;
         };
         let age = now.saturating_duration_since(start);
-        if (silent_person || silent_agent) && age < Duration::from_secs(5) {
+        if silent_agent && age < AGENT_ANSWERS || silent_person && age < PERSON_ANSWERS {
             return false;
         }
         self.check = None;
-        !silent_agent && !low && age < Duration::from_secs(10)
+        if !silent_agent {
+            self.unanswered = None;
+        }
+        // An old answer counts for nothing when the group was not ready to
+        // go until now.
+        !silent_agent && age < AGENT_ANSWERS + PERSON_ANSWERS
     }
 }
 
@@ -329,7 +353,7 @@ impl Host {
         if self
             .signals
             .last_line
-            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(10))
+            .is_some_and(|at| now.saturating_duration_since(at) < SPACING)
         {
             return false;
         }

@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 /// whatever the calculation says.
 const FULL_AFTER: Duration = Duration::from_secs(30);
 
+/// The calculation may be too high, but not by this much. A caster whose
+/// mana stands still below a quarter of it is empty: it rests on, and says
+/// so to its group.
+const FULL_FROM: u32 = 4;
+
 #[derive(Default)]
 pub(super) struct Mana {
     /// The latest value, its admission and when it last changed.
@@ -55,7 +60,9 @@ impl Mana {
     /// for more than the server gives.
     fn read(&mut self, slot: u32, current: u32, limit: Option<Maxima>) -> Option<u8> {
         let calculated = limit.filter(|m| m.known && m.mana > 0)?.mana;
-        let full = self.full.filter(|full| *full < calculated);
+        let full = self
+            .full
+            .filter(|full| *full < calculated && *full >= calculated.div_ceil(FULL_FROM));
         if !self.told && (current > calculated || full.is_some()) {
             self.told = true;
             let server = full.unwrap_or(current);
@@ -149,9 +156,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_mana_that_never_returns_ends_the_wait() {
-        let mut reports = Reports::new();
-        assert_eq!(reports.at(0, 0, 100), 0);
-        assert_eq!(reports.at(30, 0, 100), 100);
+    fn standing_still_is_full_from_a_quarter_up_and_empty_below() {
+        for (mana, first, later) in [(0, 0, 0), (24, 24, 24), (25, 25, 100), (40, 40, 100)] {
+            let mut reports = Reports::new();
+            assert_eq!(reports.at(0, mana, 100), first);
+            assert_eq!(reports.at(600, mana, 100), later);
+        }
     }
 }

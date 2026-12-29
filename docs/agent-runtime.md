@@ -128,7 +128,7 @@ below 50% health when safe and resuming at 90%. Set `--rest-below` and
 `--rest-until` to change these thresholds. In `ma-headless` the built-in
 rules apply the same thresholds to the mana of a class that has it, and
 resume once both are back. Mana that hasn't changed for 30 seconds counts
-as full.
+as full, unless it is below a quarter of the calculated maximum.
 
 With a camp plan, the headless host can tag one planned opponent with
 a throwing weapon or a bow. The host handles aiming and firing between

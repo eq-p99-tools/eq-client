@@ -369,6 +369,18 @@ impl Host {
         }
     }
 
+    /// What this character has seen and heard in one admission.
+    fn remember(&mut self, update: &WorldUpdate, afresh: bool, now: Instant) {
+        if afresh {
+            self.swings.clear();
+            self.sight = crate::run::camp::Sight::default();
+            self.camp_phase = None;
+            self.signals = signals::Signals::default();
+        } else if self.queue.group_managed {
+            self.signals.receive(&self.world, update, now);
+        }
+    }
+
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
@@ -376,16 +388,7 @@ impl Host {
         self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
-        if changes.entered || changes.reset.is_some() {
-            self.swings.clear();
-            self.sight = crate::run::camp::Sight::default();
-            self.camp_phase = None;
-        }
-        if changes.entered || changes.reset.is_some() {
-            self.signals = signals::Signals::default();
-        } else if self.queue.group_managed {
-            self.signals.receive(&self.world, update, now);
-        }
+        self.remember(update, changes.entered || changes.reset.is_some(), now);
         self.shot_answer(update);
         self.note_strike(update, now);
         if changes.reset.is_some() {
