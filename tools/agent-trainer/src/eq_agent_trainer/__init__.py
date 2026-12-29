@@ -16,6 +16,7 @@ from eq_agent_trainer.constants import (
     OBSERVATION_REVISION,
     POSTURE_KINDS,
     PROTOCOL_VERSION,
+    SOLO_COMPAT_OBSERVATION_REVISION,
     TURN_RATE_HEADING_UNITS_PER_SEC,
 )
 from eq_agent_trainer.contract import (
@@ -78,6 +79,7 @@ from eq_agent_trainer.dataset import (
     read_recording_exclusions,
     read_recording_report,
     recording_exclude_path,
+    recording_has_group,
     recording_report_path,
     resolve_excluded_frame_indices,
     split_episodes_by_id,
@@ -192,6 +194,7 @@ __all__ = [
     "RECORDING_EXCLUDE_VERSION",
     "RECORDING_REPORT_SUFFIX",
     "SELF_DIM",
+    "SOLO_COMPAT_OBSERVATION_REVISION",
     "TURN_RATE_HEADING_UNITS_PER_SEC",
     "AbilityState",
     "ActionBatch",
@@ -299,6 +302,7 @@ __all__ = [
     "read_recording_exclusions",
     "read_recording_report",
     "recording_exclude_path",
+    "recording_has_group",
     "recording_report_path",
     "resolve_excluded_frame_indices",
     "run_ppo_server_and_learner",

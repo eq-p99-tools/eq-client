@@ -653,3 +653,34 @@ def test_taunt_and_strikes_require_melee_range_while_mend_and_bind_wound_do_not(
     masks_near = featurize_observation(near_obs).masks
     assert bool(masks_near.ability[1 + ABILITY_SLOTS.index("Kick")]) is True
     assert bool(masks_near.ability[1 + ABILITY_SLOTS.index("Taunt")]) is True
+
+
+def test_stuck_input_blanked_by_default_and_roundtrips_config(tmp_path: Path) -> None:
+    """Default `mask_stuck=True` blanks `stuck` identically on solo and group inputs."""
+    assert FeaturizerConfig().mask_stuck is True
+
+    for base_obs in (make_solo_obs(), make_group_obs()):
+        obs_off = dataclasses.replace(
+            base_obs, self_state=dataclasses.replace(base_obs.self_state, stuck=False)
+        )
+        obs_on = dataclasses.replace(
+            base_obs, self_state=dataclasses.replace(base_obs.self_state, stuck=True)
+        )
+        f_off = featurize_observation(obs_off)
+        f_on = featurize_observation(obs_on)
+        assert f_off.self_vec[6] == 0.0
+        assert f_on.self_vec[6] == 0.0
+        np.testing.assert_array_equal(f_off.self_vec, f_on.self_vec)
+        np.testing.assert_array_equal(f_off.entities, f_on.entities)
+        np.testing.assert_array_equal(f_off.group, f_on.group)
+
+        # Explicit opt-out restores the raw stuck bit (proving mask_stuck controls index 6)
+        unmasked_cfg = FeaturizerConfig(mask_stuck=False)
+        assert featurize_observation(obs_off, config=unmasked_cfg).self_vec[6] == 0.0
+        assert featurize_observation(obs_on, config=unmasked_cfg).self_vec[6] == 1.0
+
+    # JSON round-trip preserves mask_stuck for both True and False
+    for flag in (True, False):
+        cfg_path = tmp_path / f"fcfg_{flag}.json"
+        FeaturizerConfig(mask_stuck=flag).save_json(cfg_path)
+        assert FeaturizerConfig.load_json(cfg_path).mask_stuck is flag

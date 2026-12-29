@@ -899,6 +899,10 @@ def load_engine_from_checkpoint(
     else:
         raw = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=True)
         sd_raw, file_ver, file_fcfg = unpack_policy_checkpoint_metadata(raw)
+        if file_fcfg is None:
+            sibling_fcfg = Path(checkpoint_path).parent / "featurizer_config.json"
+            if sibling_fcfg.is_file():
+                file_fcfg = FeaturizerConfig.load_json(sibling_fcfg)
         if (
             featurizer_config is not None
             and file_fcfg is not None

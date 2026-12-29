@@ -9,6 +9,9 @@ OBS_SCHEMA_VERSION: int = 1
 # 3 = the character's own speed over the whole step since the previous decision,
 # 4 = a pull hold leaves a creature unauthorized, and stuck only while asked to walk).
 OBSERVATION_REVISION: int = 4
+# Solo-only recordings (no group) from revision 3 remain eligible alongside revision 4 when
+# `FeaturizerConfig.mask_stuck` blanks the `stuck` flag across both revisions.
+SOLO_COMPAT_OBSERVATION_REVISION: int = 3
 EQTRAJ_MAGIC: bytes = b"EQTRJ001"
 
 MAX_NEARBY_ACTORS: int = 24

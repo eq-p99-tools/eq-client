@@ -1353,7 +1353,12 @@ def load_episodes_from_paths(
 
         integrity = check_recording_integrity(file_path, res)
         if not cfg.allow_legacy_recordings:
-            validate_recording_observation_revision(integrity, source=file_path.name)
+            validate_recording_observation_revision(
+                integrity,
+                frames=res.frames,
+                mask_stuck=featurizer_config.mask_stuck,
+                source=file_path.name,
+            )
 
         dropped_set: set[EpisodeKey] = set()
         if not integrity.clean:
