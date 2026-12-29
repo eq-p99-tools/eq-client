@@ -498,6 +498,15 @@ def resolve_excluded_frame_indices(
                 + f" which is not present{label}"
             )
 
+        if has_tick and not has_frame and rule.episode_id is None:
+            slot_episodes = sorted({frame.episode_id for _, frame in candidates})
+            if len(slot_episodes) > 1:
+                raise ValueError(
+                    f"Exclusion #{rule_idx} for slot {rule.slot}{label} specifies tick bounds "
+                    f"without 'episode_id' or frame bounds across {len(slot_episodes)} episodes "
+                    f"({slot_episodes}); specify 'episode_id' or frame bounds"
+                )
+
         if not has_frame and not has_tick:
             matched = {idx for idx, _ in candidates}
         else:

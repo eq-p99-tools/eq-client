@@ -39,7 +39,8 @@ from eq_agent_trainer.dataset import (
     write_recording_exclusions,
     write_recording_report,
 )
-from eq_agent_trainer.featurizer import FeaturizerConfig
+from eq_agent_trainer.featurizer import FeaturizerConfig, featurize_observation
+from eq_agent_trainer.ipc_server import load_engine_from_checkpoint
 from eq_agent_trainer.model import (
     TacticalPolicyNet,
     unpack_policy_checkpoint,
@@ -47,16 +48,21 @@ from eq_agent_trainer.model import (
 )
 from eq_agent_trainer.train_bc import (
     HEAD_NAMES,
+    ActionClassMetrics,
     BCEvalMetrics,
     BCTrainConfig,
+    EpisodeActionPredictions,
     _aggregate_stats,
     build_arg_parser,
     build_window_index,
     collate_windows,
     compute_bc_chunk_loss,
+    compute_tolerant_action_metrics,
     load_episodes_from_paths,
+    match_events_within_tolerance,
     prepare_episode,
     source_loss_weight,
+    summarize_dataset_action_counts,
     train_bc,
 )
 from tests.synthetic_fixtures import make_solo_obs
@@ -1642,3 +1648,398 @@ def test_check_recording_self_velocity_consistency_catches_mismatch_and_skips_ju
         and "first_tick=3" in r.message
         for r in caplog.records
     )
+
+
+def test_multi_episode_tick_only_exclusion_rejected_without_episode_id() -> None:
+    """Tick-only exclusion without `episode_id` is refused when a slot has > 1 episode."""
+    heur = TrajectorySource(kind="Heuristic")
+    ep1 = _make_sourced_episode(agent_id=1, session_id=10, episode_id=1, sources=[heur] * 5)
+    ep2 = _make_sourced_episode(agent_id=1, session_id=10, episode_id=2, sources=[heur] * 5)
+    frames = [*ep1, *ep2]
+
+    # Ambiguous tick-only exclusion across 2 episodes -> refused
+    ambiguous = RecordingExclusions(
+        exclusions=(RecordingExclusion(slot=1, from_tick=2, to_tick=3, reason="ambiguous"),)
+    )
+    with pytest.raises(ValueError, match="without 'episode_id' or frame bounds"):
+        apply_recording_exclusions(frames, ambiguous, source="multi_ep.eqtraj")
+
+    # Naming episode_id disambiguates and cuts only episode 2, leaving episode 1 intact
+    scoped = RecordingExclusions(
+        exclusions=(
+            RecordingExclusion(slot=1, episode_id=2, from_tick=2, to_tick=3, reason="ep2 only"),
+        )
+    )
+    res = apply_recording_exclusions(frames, scoped)
+    assert [(s.key[2], [f.tick_id for f in s.frames]) for s in res.segments] == [
+        (1, [0, 1, 2, 3, 4]),
+        (2, [0, 1]),
+        (2, [4]),
+    ]
+
+    # Using frame bounds without episode_id also disambiguates cleanly (indices 7..8 = ep2 t2..3)
+    by_frame = RecordingExclusions(
+        exclusions=(RecordingExclusion(slot=1, from_frame=7, to_frame=8, reason="ep2 frames"),)
+    )
+    res_f = apply_recording_exclusions(frames, by_frame)
+    assert [(s.key[2], [f.tick_id for f in s.frames]) for s in res_f.segments] == [
+        (1, [0, 1, 2, 3, 4]),
+        (2, [0, 1]),
+        (2, [4]),
+    ]
+
+
+def test_disable_steer_masks_training_and_checkpoint_serving(tmp_path: Path) -> None:
+    """`allow_steer=False` (`--disable-steer`) masks out `Steer` in training and serving."""
+    from eq_agent_trainer.contract import AgentStepInput, TickBatch
+
+    cli_default = build_arg_parser().parse_args(["--dataset", "a.eqtraj", "--run-dir", "out"])
+    assert cli_default.disable_steer is False
+    cli_disabled = build_arg_parser().parse_args(
+        ["--dataset", "a.eqtraj", "--run-dir", "out", "--disable-steer"]
+    )
+    assert cli_disabled.disable_steer is True
+
+    # Featurizer mask check
+    obs = make_solo_obs(tick_ms=1000)
+    feat_no_steer = featurize_observation(obs, config=FeaturizerConfig(allow_steer=False))
+    assert bool(feat_no_steer.masks.locomotion_mode[1]) is False
+    assert feat_no_steer.masks.steer_active is False
+
+    # Train tiny heuristic-only checkpoint with allow_steer=False (StickTarget / Idle only)
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    frames: list[TrajectoryFrame] = []
+    for ep_id in (1, 2):
+        raw = _make_sourced_episode(agent_id=1, session_id=10, episode_id=ep_id, sources=[heur] * 6)
+        for t, f in enumerate(raw):
+            loco = (
+                LocomotionIntent(kind="StickTarget", spawn_id=201, revision=3, desired_range=8.0)
+                if t % 2 == 0
+                else LocomotionIntent(kind="Idle")
+            )
+            frames.append(
+                dataclasses.replace(
+                    f,
+                    intent=dataclasses.replace(f.intent, locomotion=loco),
+                    applied_steer=(0.0, 0.0, 0.0),
+                )
+            )
+    rec_path = tmp_path / "no_steer.eqtraj"
+    _write_clean_eqtraj(rec_path, header, frames)
+
+    cfg = BCTrainConfig(
+        burn_in=1,
+        train_len=3,
+        window_stride=2,
+        batch_size=2,
+        epochs=1,
+        val_fraction=0.5,
+        device="cpu",
+        use_bf16=False,
+        enable_tensorboard=False,
+        allow_steer=False,
+    )
+    res = train_bc([rec_path], tmp_path / "run_no_steer", cfg)
+    assert res.final_train_metrics.steer_mse == 0.0
+    assert res.final_train_metrics.action_metrics["loco:Steer"].predicted == 0
+    assert "ability:Kick" in res.best_val_metrics.action_metrics_tol5
+
+    # Checkpoint metadata & featurizer_config.json persist allow_steer=False
+    loaded_fcfg = FeaturizerConfig.load_json(res.run_dir / "featurizer_config.json")
+    assert loaded_fcfg.allow_steer is False
+    _, _, ckpt_fcfg = unpack_policy_checkpoint_metadata(
+        torch.load(res.best_checkpoint, map_location="cpu", weights_only=True)
+    )
+    assert ckpt_fcfg is not None and ckpt_fcfg.allow_steer is False
+
+    # Loaded inference engine must NEVER pick Steer even with +1000 logit bias on Steer (index 1)
+    # and even when target_changed triggers mask recomputation!
+    engine = load_engine_from_checkpoint(res.best_checkpoint, device="cpu", deterministic=True)
+    with torch.no_grad():
+        engine.model.locomotion_mode_head.bias.zero_()
+        engine.model.locomotion_mode_head.bias[1] = 1000.0
+        engine.model.target_fixed_head.bias.zero_()
+        engine.model.target_fixed_head.bias[1] = 1000.0  # force ClearTarget -> target_changed=True
+
+    batch = TickBatch(
+        protocol_version=1,
+        schema_version=OBS_SCHEMA_VERSION,
+        batch_tick_id=1,
+        steps=(
+            AgentStepInput(
+                agent_id=1,
+                session_id=10,
+                control_epoch=1,
+                episode_id=1,
+                tick_id=1,
+                episode_reset=True,
+                recurrent_reset=True,
+                prev_tick_fallback=False,
+                obs=obs,
+            ),
+        ),
+    )
+    reply = engine.step_batch(1, batch)
+    assert reply.actions[0].intent.locomotion.kind != "Steer"
+
+    # Conflicting allow_steer=False with explicit FeaturizerConfig(allow_steer=True) raises
+    with pytest.raises(ValueError, match="allow_steer=False conflicts"):
+        train_bc(
+            [rec_path],
+            tmp_path / "run_conflict",
+            cfg,
+            featurizer_config=FeaturizerConfig(allow_steer=True),
+        )
+
+
+def test_per_action_precision_recall_fp_rate_and_metrics_json(tmp_path: Path) -> None:
+    """Per-action metrics track exact support, predicted, TP, FP, recall, precision, and RSS."""
+    import json
+
+    from eq_agent_trainer.constants import ABILITY_SLOTS
+
+    # Verify exact TP/FP/recall/precision math in _aggregate_stats
+    kick_idx = 1 + ABILITY_SLOTS.index("Kick")
+    model = TacticalPolicyNet()
+    with torch.no_grad():
+        # Force deterministic predictions: Kick always, Sit always, AttackOn never
+        for head in (
+            model.locomotion_mode_head,
+            model.target_fixed_head,
+            model.auto_attack_head,
+            model.ability_head,
+            model.posture_head,
+        ):
+            head.weight.zero_()
+            head.bias.zero_()
+        model.ability_head.bias[kick_idx] = 20.0
+        model.posture_head.bias[2] = 20.0  # Sit
+        model.auto_attack_head.bias[0] = 20.0  # NoOp (misses AttackOn)
+
+    heur = TrajectorySource(kind="Heuristic")
+    raw = _make_sourced_episode(agent_id=1, session_id=50, episode_id=1, sources=[heur] * 4)
+    # Build 4 ticks where Kick & Sit are always unmasked, with labels:
+    # tick 0: Kick=True, Sit=False, AttackOn=True
+    # tick 1: Kick=False, Sit=False, AttackOn=False
+    # tick 2: Kick=True, Sit=True, AttackOn=False
+    # tick 3: Kick=False, Sit=False, AttackOn=False
+    frames: list[TrajectoryFrame] = []
+    for t, f in enumerate(raw):
+        assert f.obs.target is not None
+        obs = dataclasses.replace(
+            f.obs,
+            self_state=dataclasses.replace(
+                f.obs.self_state, auto_attack_on=False, posture="Standing"
+            ),
+            target=dataclasses.replace(f.obs.target, is_hitting_me=False),
+            nearby=tuple(dataclasses.replace(a, is_hitting_me=False) for a in f.obs.nearby),
+        )
+        combat = CombatIntent(
+            auto_attack=True if t == 0 else None,
+            ability="Kick" if t in (0, 2) else None,
+            posture="Sit" if t == 2 else None,
+        )
+        frames.append(
+            dataclasses.replace(
+                f,
+                obs=obs,
+                intent=dataclasses.replace(f.intent, combat=combat),
+            )
+        )
+
+    cfg = BCTrainConfig(burn_in=0, train_len=4, batch_size=1, device="cpu", use_bf16=False)
+    ep = prepare_episode((1, 50, 1), frames, cfg)
+    batch = collate_windows([ep], [(0, 0)], burn_in=0, train_len=4, device="cpu")
+    _, st = compute_bc_chunk_loss(model, batch, cfg)
+    agg = _aggregate_stats([st])
+
+    # Kick: support=2 (t=0,2), predicted=4 (all 4 ticks), tp=2, fp=2 -> recall=1.0, precision=0.5
+    m_kick = agg.action_metrics["ability:Kick"]
+    assert isinstance(m_kick, ActionClassMetrics)
+    assert m_kick.support == 2
+    assert m_kick.predicted == 4
+    assert m_kick.true_positives == 2
+    assert m_kick.false_positives == 2
+    assert m_kick.recall == pytest.approx(1.0)
+    assert m_kick.precision == pytest.approx(0.5)
+    assert m_kick.fp_rate == pytest.approx(1.0)  # 2 FP out of 2 negative ticks
+
+    # Sit: support=1 (t=2), predicted=4, tp=1, fp=3 -> recall=1.0, precision=0.25, fp_rate=1.0
+    m_sit = agg.action_metrics["posture:Sit"]
+    assert m_sit.support == 1
+    assert m_sit.true_positives == 1
+    assert m_sit.false_positives == 3
+    assert m_sit.precision == pytest.approx(0.25)
+
+    # AttackOn: support=1 (t=0), predicted=0 -> recall=0.0, precision=None
+    m_atk = agg.action_metrics["auto_attack:AttackOn"]
+    assert m_atk.support == 1
+    assert m_atk.predicted == 0
+    assert m_atk.recall == pytest.approx(0.0)
+    assert m_atk.precision is None
+
+    # summarize_dataset_action_counts & train_bc metrics.json
+    counts = summarize_dataset_action_counts([ep])
+    assert counts["ability"]["Kick"] == 2
+    assert counts["posture"]["Sit"] == 1
+    assert counts["auto_attack"]["AttackOn"] == 1
+
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    rec_path = tmp_path / "metrics_run.eqtraj"
+    _write_clean_eqtraj(rec_path, header, frames)
+    res = train_bc(
+        [rec_path],
+        tmp_path / "metrics_out",
+        BCTrainConfig(
+            burn_in=0,
+            train_len=4,
+            batch_size=1,
+            epochs=1,
+            val_fraction=0.0,
+            device="cpu",
+            use_bf16=False,
+            enable_tensorboard=False,
+        ),
+    )
+    assert res.peak_rss_mb is not None and res.peak_rss_mb > 0.0
+    assert res.dataset_action_counts["ability"]["Kick"] == 2
+    saved = json.loads((res.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert saved["peak_rss_mb"] == res.peak_rss_mb
+    assert saved["dataset_action_counts"]["ability"]["Kick"] == 2
+    assert "ability:Kick" in saved["best_val_metrics"]["action_metrics"]
+    assert "posture:Sit" in saved["best_val_metrics"]["action_metrics"]
+    assert "ability:Kick" in saved["best_val_metrics"]["action_metrics_tol5"]
+    assert "posture:Sit" in saved["best_val_metrics"]["action_metrics_tol5"]
+    assert not any(k.startswith("loco:") for k in saved["best_val_metrics"]["action_metrics_tol5"])
+
+
+def test_tolerant_action_metrics_1to1_creature_identity_and_boundaries() -> None:
+    """±5-tick metrics enforce 1-to-1 matching, creature identity, and episode/gap boundaries."""
+    import numpy as np
+
+    from eq_agent_trainer.constants import ABILITY_SLOTS
+    from eq_agent_trainer.featurizer import TARGET_PTR_ENTITY_OFFSET
+    from tests.synthetic_fixtures import make_actor
+
+    # 1. Exact 1-to-1 matcher boundary & spam tests
+    assert match_events_within_tolerance([10], [11], tolerance_ticks=5) == 1
+    assert match_events_within_tolerance([10], [5], tolerance_ticks=5) == 1
+    assert match_events_within_tolerance([10], [15], tolerance_ticks=5) == 1
+    assert match_events_within_tolerance([10], [16], tolerance_ticks=5) == 0
+    # 10 consecutive predictions around a single GT tick -> ONLY 1 hit (9 false positives)
+    assert match_events_within_tolerance([10], list(range(6, 16)), tolerance_ticks=5) == 1
+
+    # 2. Target change matches by creature (spawn_id, revision), NOT entity list slot index!
+    heur = TrajectorySource(kind="Heuristic")
+    raw = _make_sourced_episode(agent_id=1, session_id=77, episode_id=1, sources=[heur] * 16)
+    mob_a_near = make_actor(spawn_id=501, revision=2, distance=8.0, pos=(10.0, 28.0, 0.0))
+    mob_b_far = make_actor(spawn_id=502, revision=2, distance=18.0, pos=(10.0, 38.0, 0.0))
+    mob_b_near = make_actor(spawn_id=502, revision=2, distance=7.0, pos=(10.0, 27.0, 0.0))
+    mob_a_far = make_actor(spawn_id=501, revision=2, distance=19.0, pos=(10.0, 39.0, 0.0))
+
+    frames: list[TrajectoryFrame] = []
+    for t, f in enumerate(raw):
+        # At t < 11: mob A (501) is closer -> slot 0 (ptr=8), mob B (502) -> slot 1 (ptr=9).
+        # At t >= 11: mob B (502) is closer -> slot 0 (ptr=8), mob A (501) -> slot 1 (ptr=9).
+        nearby = (mob_a_near, mob_b_far) if t < 11 else (mob_b_near, mob_a_far)
+        tgt_act = TargetAction(kind="Select", spawn_id=501, revision=2) if t == 10 else None
+        combat = CombatIntent(
+            target=tgt_act,
+            auto_attack=True if t == 10 else None,
+            ability="Kick" if t == 4 else None,
+            posture="Sit" if t == 15 else None,
+        )
+        frames.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(f.obs, nearby=nearby, target=mob_a_near),
+                intent=dataclasses.replace(f.intent, combat=combat),
+            )
+        )
+
+    cfg = BCTrainConfig(burn_in=0, train_len=16, device="cpu", use_bf16=False)
+    ep0 = prepare_episode((1, 77, 1), frames, cfg)
+    # Second episode (or post-gap segment) with a predicted Sit at tick 0 -> MUST NOT match ep0[15]
+    ep1 = prepare_episode((1, 77, 2), frames[:6], cfg)
+
+    kick_idx = 1 + ABILITY_SLOTS.index("Kick")
+    # Case A: model picks mob A at tick 12 via its NEW slot index 1 (ptr=9),
+    # predicts AttackOn on 10 consecutive ticks 6..15 (10 predictions -> 1 TP, 9 FP),
+    # predicts Kick at tick 9 (5 ticks after tick 4 -> TP=1),
+    # predicts Sit at ep1 tick 0 (across episode boundary from ep0 tick 15 -> TP=0, FP=1).
+    p0 = EpisodeActionPredictions.empty(ep0.length)
+    p0.filled[:] = True
+    p0.ptr_valid[:] = True
+    p0.atk_valid[:] = True
+    p0.ab_valid[:] = True
+    p0.pos_valid[:] = True
+    p0.ptr_pred[12] = TARGET_PTR_ENTITY_OFFSET + 1  # mob A (501, 2) after swap!
+    p0.atk_pred[6:16] = 1  # 10 AttackOn predictions around single GT tick 10
+    p0.ab_pred[9] = kick_idx  # +5 ticks from GT Kick at tick 4
+
+    p1 = EpisodeActionPredictions.empty(ep1.length)
+    p1.filled[:] = True
+    p1.ptr_valid[:] = True
+    p1.atk_valid[:] = True
+    p1.ab_valid[:] = True
+    p1.pos_valid[:] = True
+    p1.pos_pred[0] = 2  # Sit right after boundary; ep0 GT Sit was at tick 15!
+
+    m_a = compute_tolerant_action_metrics([ep0, ep1], [p0, p1], tolerance_ticks=5)
+    assert not any(k.startswith("loco:") for k in m_a)
+    # Same creature A at swapped slot index -> matched!
+    assert m_a["target:entity"].support == 1
+    assert m_a["target:entity"].true_positives == 1
+    assert m_a["target:entity"].false_positives == 0
+    assert m_a["target:switch"].true_positives == 1
+    # 10 consecutive AttackOn predictions -> 1 TP and 9 FP (recall=1.0, precision=0.1)
+    assert m_a["auto_attack:AttackOn"].support == 1
+    assert m_a["auto_attack:AttackOn"].predicted == 10
+    assert m_a["auto_attack:AttackOn"].true_positives == 1
+    assert m_a["auto_attack:AttackOn"].false_positives == 9
+    assert m_a["auto_attack:AttackOn"].precision == pytest.approx(0.1)
+    # Kick 5 ticks later -> matched!
+    assert m_a["ability:Kick"].true_positives == 1
+    # Sit across episode boundary -> NEVER matched!
+    assert m_a["posture:Sit"].support == 1
+    assert m_a["posture:Sit"].predicted == 1
+    assert m_a["posture:Sit"].true_positives == 0
+    assert m_a["posture:Sit"].false_positives == 1
+
+    # Case B: model predicts the SAME list index (slot 0, ptr=8) at tick 12, which is now
+    # DIFFERENT creature B (502, 2) -> MUST NOT match creature A (501, 2)!
+    p0_wrong = EpisodeActionPredictions.empty(ep0.length)
+    p0_wrong.filled[:] = True
+    p0_wrong.ptr_valid[:] = True
+    p0_wrong.ptr_pred[12] = TARGET_PTR_ENTITY_OFFSET + 0  # mob B (502, 2)!
+    m_b = compute_tolerant_action_metrics([ep0], [p0_wrong], tolerance_ticks=5)
+    assert m_b["target:entity"].support == 1
+    assert m_b["target:entity"].predicted == 1
+    assert m_b["target:entity"].true_positives == 0
+    assert m_b["target:entity"].false_positives == 1
+
+    # Case C: internal recurrent_reset at tick 5 blocks matching GT Kick at tick 4 with pred tick 5
+    ep0_reset = dataclasses.replace(
+        ep0,
+        recurrent_reset=np.array([t in (0, 5) for t in range(ep0.length)], dtype=np.bool_),
+    )
+    p0_reset = EpisodeActionPredictions.empty(ep0.length)
+    p0_reset.filled[:] = True
+    p0_reset.ab_valid[:] = True
+    p0_reset.ab_pred[5] = kick_idx
+    m_c = compute_tolerant_action_metrics([ep0_reset], [p0_reset], tolerance_ticks=5)
+    assert m_c["ability:Kick"].true_positives == 0
+    assert m_c["ability:Kick"].false_positives == 1

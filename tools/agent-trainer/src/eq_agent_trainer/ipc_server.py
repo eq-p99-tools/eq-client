@@ -532,7 +532,11 @@ class PolicyServerEngine:
             if t_changed:
                 post_masks.append(
                     compute_action_masks(
-                        step.obs, feat.ordered_entities, feat.ordered_group, target_changed=True
+                        step.obs,
+                        feat.ordered_entities,
+                        feat.ordered_group,
+                        target_changed=True,
+                        allow_steer=self.featurizer_config.allow_steer,
                     )
                 )
             else:
