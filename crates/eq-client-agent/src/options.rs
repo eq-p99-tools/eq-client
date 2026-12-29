@@ -333,6 +333,11 @@ impl AgentOptions {
 }
 
 impl LocalAgentOptions {
+    /// Health percentage below which this slot starts resting when safe.
+    pub fn rest_below(&self) -> u8 {
+        self.below
+    }
+
     /// A HUD choice replaces the launch objective. Its spawn pin belongs to
     /// this admission only, even if a new zone uses the same spawn numbers.
     pub fn select(&mut self, goal: GoalDirective) {

@@ -352,6 +352,10 @@ impl Host {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
+        // Resolve the live revision before the corpse can replace it.
+        if let WorldUpdate::Game(WorldEvent::Death(death)) = update {
+            self.sight.death(&self.world, death.spawn_id, now);
+        }
         let changes = self.world.apply(update, now, &self.motion.spells);
         if changes.entered || changes.reset.is_some() {
             self.swings.clear();
@@ -742,7 +746,7 @@ impl Host {
             && self
                 .world
                 .observed_player_health()
-                .is_some_and(|hp| hp >= 50)
+                .is_some_and(|hp| hp >= self.options.rest_below())
             && !self.world.attack().on()
             && !self.world.attack_off_waits()
             && self.gap.is_none()
@@ -768,6 +772,17 @@ impl Host {
             fighting: agent.group_attacked(&self.world, elapsed)
                 || agent.finishing_fight(&self.world, elapsed),
         })
+    }
+
+    pub(crate) fn leave_plan(&mut self, now: Instant) {
+        let zone = self.zone_label().unwrap_or_else(|| "unknown zone".into());
+        eprintln!(
+            "slot {} in {zone} left the camp zone, logging out separately",
+            self.slot
+        );
+        self.queue.group_managed = false;
+        self.set_hold(eq_client_agent::PullHold::default());
+        self.end_group_run(now);
     }
 
     pub fn end_group_run(&mut self, now: Instant) {

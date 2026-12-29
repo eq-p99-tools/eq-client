@@ -2,7 +2,7 @@ use super::*;
 
 impl Party {
     // Replay the unchanged view from the anchor at a new decision time.
-    fn retry(&mut self, second: u64) -> Phase {
+    pub(super) fn retry(&mut self, second: u64) -> Phase {
         self.slots[0].host.sight.sample(
             self.sighting.as_ref().unwrap(),
             self.start + Duration::from_secs(second),

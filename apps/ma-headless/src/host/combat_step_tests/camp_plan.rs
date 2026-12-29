@@ -123,7 +123,7 @@ fn camp_plan_binds_each_role_once_after_setup_without_takeover() {
 }
 
 #[test]
-fn camp_plan_checks_the_last_slot_before_anyone_gets_the_wrong_anchor() {
+fn only_the_member_in_another_zone_logs_out() {
     use crate::{run::prepare_frame, session::Session};
     let (_, mut rigs) = party();
     let now = rigs.last().unwrap().now;
@@ -152,11 +152,11 @@ fn camp_plan_checks_the_last_slot_before_anyone_gets_the_wrong_anchor() {
             &mut Output::default(),
             now
         ),
-        Err("group outside the camp plan zone (slot 3 in qeynos)".into())
+        Ok(())
     );
     for session in sessions {
-        assert!(session.host.camp_due(now));
-        assert!(!session.host.goal_bound);
+        assert_eq!(session.host.camp_due(now), session.host.slot == 3);
+        assert_eq!(session.host.goal_bound, session.host.slot != 3);
     }
 }
 

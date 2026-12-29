@@ -115,13 +115,13 @@ Slot 1 still forms the group. The plan supplies all goals, so omit
 `--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
 thresholds still apply.
 
-Bind every character in the camp's zone before starting. A character
-that respawns in another zone ends the run for the whole group.
+Bind every character in the camp's zone before starting. A living member
+in another zone logs out separately. Losing the tank or puller stops new
+pulls. The others can continue without a departed damage dealer.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
-at camp. The group uses the usual defense and logout sequence if a live
-member enters a different zone, and the run reports an error. Pick a
-clear staging spot. Members can still pursue attackers outside the circle.
+at camp. Pick a clear staging spot. Members can still pursue attackers
+outside the circle.
 
 While the tank lives, the others leave a creature in the circle alone until
 it has exchanged blows with the group, so only the tank and the pull start
@@ -141,7 +141,8 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
-Once everyone is holding camp, quiet and at half health or better, the
+Once everyone is holding camp, quiet and at or above their own
+`--rest-below` threshold, the
 puller picks the nearest visible NPC matching a planned name and spawn
 area outside camp. With an equipped throwing weapon or a bow and arrows,
 the puller approaches until it has a clear shot in range. It turns to the
@@ -191,8 +192,10 @@ and revision 4 recordings separately. The v1 wire format is unchanged.
 
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
-respawn time in seconds. The group does not yet time respawns or retreat
-to the escape point.
+respawn time in seconds. When the puller sees a planned creature die,
+its original spawn area is skipped for that interval, even if the kill
+happens at camp. Disappearance alone starts no clock. When the time
+expires, a matching creature must still be visible to be selected.
 
 ## Inference and steering
 

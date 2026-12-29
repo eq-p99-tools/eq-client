@@ -1,0 +1,126 @@
+use super::*;
+
+#[test]
+fn fighting_or_still_returning_blocks_a_new_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.swing(2, 0, 45, 9);
+    party.tick(0);
+    assert_eq!(party.pull.stage(), "waiting");
+
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.slots[2].host.camp_phase = Some(Phase::Return);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert!(matches!(party.retry(1), Phase::WalkOut(_)));
+}
+
+#[test]
+fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let settings = args(&[
+        "--sessions",
+        "3",
+        "--group",
+        "--policy",
+        "ipc://127.0.0.1:5000",
+        "--eq-dir",
+        "fixture",
+        "--camp-plan",
+        FILE,
+        "--rest-below",
+        "70",
+    ]);
+    party.slots[2].host.options = settings
+        .clients(group::roster_field)
+        .unwrap()
+        .pop()
+        .unwrap()
+        .options;
+    for percent in [69, 70] {
+        party.event(
+            2,
+            0,
+            WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent,
+            },
+        );
+        assert_eq!(matches!(party.tick(0), Phase::WalkOut(_)), percent == 70);
+    }
+}
+
+#[test]
+fn departing_damage_dealer_does_not_block_pulls_but_departing_tank_does() {
+    for slot in [1, 2] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        let host = &mut party.slots[slot].host;
+        host.receive(
+            ClientEvent::Progress(ConnectionStage::ConnectingZone),
+            party.start,
+            &mut party.output,
+        );
+        let mut event = entered(8);
+        if let ClientEvent::World(WorldEvent::Entered { zone, zone_id, .. }) = &mut event {
+            *zone = "qeynos".into();
+            *zone_id = 1;
+        }
+        host.receive(event, party.start, &mut party.output);
+        host.receive(
+            ClientEvent::Progress(ConnectionStage::Ready),
+            party.start,
+            &mut party.output,
+        );
+        assert_eq!(matches!(party.tick(0), Phase::WalkOut(_)), slot == 2);
+        assert!(party.slots[slot].host.camp_due(party.start));
+    }
+}
+
+#[test]
+fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["spawns"][0]["respawn_secs"] = 30.into();
+    plan["spawns"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"],"respawn_secs":640
+        }));
+    party.plan = serde_json::from_value(plan).unwrap();
+    let near = Phase::WalkOut([30., 60., 3.75]);
+    assert_eq!(party.tick(0), near);
+    party.arrive(1, 42);
+    party.event(
+        0,
+        2,
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 9,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+    assert_eq!(party.tick(2), Phase::Hold);
+    let mut replacement = attacker();
+    replacement.spawn_id = 49;
+    replacement.name = "a_patrol002".into();
+    replacement.position.x = 30.;
+    replacement.position.y = 60.;
+    party.event(0, 3, WorldEvent::Spawns(vec![replacement]));
+    let obs = party.sighting.as_mut().unwrap();
+    let patrol = obs
+        .nearby
+        .iter_mut()
+        .chain(&mut obs.target)
+        .find(|a| a.spawn_id == 42)
+        .unwrap();
+    patrol.spawn_id = 49;
+    patrol.revision = party.slots[0].host.world.spawn(49).unwrap().revision;
+    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
+    party.event(0, 13, WorldEvent::Despawn(45));
+    assert_eq!(party.tick(13), Phase::Hold);
+    assert_eq!(party.retry(31), Phase::Hold);
+    assert_eq!(party.retry(32), near);
+}
