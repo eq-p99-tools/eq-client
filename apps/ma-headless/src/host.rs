@@ -981,7 +981,7 @@ impl Host {
         let agent = self.controller.as_mut()?;
         if reply.is_none() && !agent.setup_defending() {
             self.mana
-                .sample(self.slot, &self.world, &self.motion.spells);
+                .sample(self.slot, &self.world, &self.motion.spells, now);
             agent.set_mana_percent(self.mana.percent);
         }
         let frame = SimulationFrame {
