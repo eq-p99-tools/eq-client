@@ -685,6 +685,16 @@ impl Host {
         .then_some(&self.world)
     }
 
+    pub(crate) fn camp_dead(&self, now: Instant) -> bool {
+        self.queue.group_managed && !self.done() && !self.camp_due(now) && self.world.is_dead()
+    }
+
+    pub(crate) fn camp_attackers(&self, now: Instant) -> impl Iterator<Item = u16> + '_ {
+        self.controller
+            .iter()
+            .flat_map(move |agent| agent.group_attackers(&self.world, self.elapsed(now)))
+    }
+
     pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {
         if let Some(agent) = &mut self.controller {
             agent.set_pull_hold(hold);

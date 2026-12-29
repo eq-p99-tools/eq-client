@@ -6,6 +6,8 @@ use crate::{run::camp::Pull, session::Session};
 mod handover;
 #[path = "ranged.rs"]
 mod ranged;
+#[path = "retreat.rs"]
+mod retreat;
 #[path = "walk_up.rs"]
 mod walk_up;
 

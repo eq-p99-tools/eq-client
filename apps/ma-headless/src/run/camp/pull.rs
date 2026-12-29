@@ -1,5 +1,6 @@
 //! Only a planned tag can start a pull. Ordinary defense stays independent.
 mod handover;
+mod retreat;
 mod walk;
 use super::{Plan, Role};
 use crate::session::Session;
@@ -47,6 +48,7 @@ pub(crate) struct Pull {
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
     assisting: bool,
+    retreat: retreat::Retreat,
 }
 
 struct Flight {

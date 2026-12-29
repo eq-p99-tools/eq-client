@@ -259,6 +259,16 @@ impl AgentController {
             .group_attacked(world, elapsed, &self.goals.hold)
     }
 
+    /// Live NPCs attacking this group in the victim window, including those
+    /// held during a pull. These IDs describe danger, never permission to hit.
+    pub fn group_attackers<'a>(
+        &'a self,
+        world: &'a ClientWorld,
+        elapsed: Duration,
+    ) -> impl Iterator<Item = u16> + 'a {
+        self.evidence.group_attackers(world, elapsed)
+    }
+
     /// Update before choosing a camp phase. Only walking to a held creature
     /// stops. The walk home and the recorded sequence carry on, and a pending
     /// reply is checked against the new hold when it arrives.

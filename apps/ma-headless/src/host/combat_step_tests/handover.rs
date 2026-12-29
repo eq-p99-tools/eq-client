@@ -43,7 +43,7 @@ fn arrival() -> Party {
     party
 }
 
-fn decision(party: &mut Party, slot: usize, second: u64) -> AgentStepInput {
+pub(super) fn decision(party: &mut Party, slot: usize, second: u64) -> AgentStepInput {
     let now = party.start + Duration::from_secs(second);
     let host = &mut party.slots[slot].host;
     host.motion.test_clock(now);
@@ -200,7 +200,7 @@ fn a_dead_tank_releases_both_members_on_the_next_snapshot() {
     }
 }
 
-fn put(party: &mut Party, second: u64, id: u16, y: f32, speed: f32) {
+pub(super) fn put(party: &mut Party, second: u64, id: u16, y: f32, speed: f32) {
     for i in 0..3 {
         party.event(
             i,

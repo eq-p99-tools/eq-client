@@ -186,13 +186,20 @@ A helper finishes the opponent it is fighting, even when another one
 hits it, because the tank takes that one back. A fleeing opponent still
 comes first.
 
+Two members dead, more distinct attackers than living members, or an attacker
+at least ten levels above the highest living member trigger a retreat.
+The group counts recent attacks even during a pull. Every survivor heads
+for the escape point while under attack. After five seconds without gaining
+half a unit along the route (or toward the point without a route), that
+member can defend itself. The escape point stays the destination for the
+rest of the run. No new pulls start.
+
 Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.
 
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
-respawn time in seconds. The group does not yet time respawns or retreat
-to the escape point.
+respawn time in seconds.
 
 ## Inference and steering
 
