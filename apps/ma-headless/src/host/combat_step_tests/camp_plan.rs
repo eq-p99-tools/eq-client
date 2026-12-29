@@ -139,7 +139,7 @@ fn camp_plan_checks_the_last_slot_before_anyone_gets_the_wrong_anchor() {
             &mut Output::default(),
             now
         ),
-        Err("group outside the camp plan zone")
+        Err("group outside the camp plan zone (slot 3 in qeynos)".into())
     );
     for session in sessions {
         assert!(session.host.camp_due(now));

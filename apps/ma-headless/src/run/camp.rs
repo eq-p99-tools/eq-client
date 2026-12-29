@@ -108,12 +108,16 @@ impl Plan {
         &self,
         hosts: impl Iterator<Item = &'a Host>,
         now: Instant,
-    ) -> Result<Orders, &'static str> {
+    ) -> Result<Orders, String> {
         let mut orders = Orders::default();
         for host in hosts {
             if let Some((zone, bound)) = host.camp_member(now) {
                 if !self.zone.eq_ignore_ascii_case(zone) {
-                    return Err("group outside the camp plan zone");
+                    let label = host.zone_label().unwrap_or_else(|| "unknown zone".into());
+                    return Err(format!(
+                        "group outside the camp plan zone (slot {} in {label})",
+                        host.slot
+                    ));
                 }
                 orders.hold[host.slot as usize - 1] = !bound;
             }

@@ -52,15 +52,10 @@ pub(crate) struct CampZones(std::collections::BTreeMap<u32, ([u32; 3], String)>)
 impl CampZones {
     fn entered(&mut self, host: &Host) -> Option<String> {
         use eq_client_agent::GoalDirective;
-        use eq_client_core::zones;
 
         let slot = host.slot;
         let world = &host.world;
-        // Only print names from the SDK table, never server-provided text.
-        let number = world.zone_number()?;
-        let zone = zones::number(world.zone())
-            .and_then(|id| zones::short_name(u32::from(id)))
-            .map_or_else(|| format!("unlisted zone {number}"), str::to_owned);
+        let zone = host.zone_label()?;
         let point = if let Some((point, previous)) = self.0.get(&slot) {
             if *previous == zone {
                 return None;
@@ -609,6 +604,17 @@ impl Host {
         self.group = None;
         self.queue.group_managed = true;
         self.until = Some(now + self.duration);
+    }
+
+    /// Only print names from the SDK table, never server-provided text.
+    pub fn zone_label(&self) -> Option<String> {
+        use eq_client_core::zones;
+        let number = self.world.zone_number()?;
+        Some(
+            zones::number(self.world.zone())
+                .and_then(|id| zones::short_name(u32::from(id)))
+                .map_or_else(|| format!("unlisted zone {number}"), str::to_owned),
+        )
     }
 
     pub fn camp_member(&self, now: Instant) -> Option<(&str, bool)> {

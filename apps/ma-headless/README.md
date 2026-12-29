@@ -115,6 +115,9 @@ Slot 1 still forms the group. The plan supplies all goals, so omit
 `--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
 thresholds still apply.
 
+Bind every character in the camp's zone before starting. A character
+that respawns in another zone ends the run for the whole group.
+
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. The group uses the usual defense and logout sequence if a live
 member enters a different zone, and the run reports an error. Pick a

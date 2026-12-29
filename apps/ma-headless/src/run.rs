@@ -116,7 +116,7 @@ impl Clock {
     }
 }
 
-pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
+pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     let options = &launches.first().ok_or("no sessions")?.options;
     let mut cache = args.eq_dir.clone().map(ZoneCache::new);
     let mut link = match options.policy {
@@ -152,7 +152,7 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
             Ok(()) => eprintln!("slot {id} ended (logout confirmed)"),
             Err(reason) => {
                 eprintln!("slot {id} ended ({reason})");
-                result = result.and(Err("one or more sessions failed"));
+                result = result.and(Err("one or more sessions failed".into()));
             }
         }
     }
@@ -160,10 +160,10 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
         result = result.and(
             service
                 .write_timings(std::io::BufWriter::new(file))
-                .map_err(|_| "IPC timing log incomplete"),
+                .map_err(|_| "IPC timing log incomplete".into()),
         );
     }
-    result.and(output.finish())
+    result.and(output.finish().map_err(str::to_owned))
 }
 
 /// Advance the queue only after the last worker reached a live admission
@@ -184,7 +184,7 @@ pub(crate) fn prepare_frame(
     cache: &mut Option<ZoneCache>,
     output: &mut Output,
     now: Instant,
-) -> Outcome {
+) -> Result<(), String> {
     let orders = args
         .camp_plan
         .as_ref()
@@ -216,7 +216,7 @@ fn drive(
     cache: &mut Option<ZoneCache>,
     link: &mut Option<InferenceLink>,
     output: &mut Output,
-) -> Outcome {
+) -> Result<(), String> {
     let duration = Duration::from_secs(args.seconds);
     let mut result = Ok(());
     let mut clock = Clock {
@@ -238,7 +238,7 @@ fn drive(
                 }
                 Err(reason) => {
                     eprintln!("slot {id} ended before login ({reason})");
-                    result = Err("one or more sessions failed");
+                    result = Err("one or more sessions failed".into());
                 }
             }
         }
