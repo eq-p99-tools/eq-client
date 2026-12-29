@@ -416,8 +416,7 @@ impl<'a> Step<'a> {
         if behind
             && desired_range > 0.
             && !ground.reached(actor, desired_range)
-            && ground.feet.distance(actor) <= 200.
-            && ground.direct(actor, 0.).is_ok()
+            && self.clear(&ground, actor, desired_range, true)
         {
             self.driver.route = None;
             self.driver.retry = None;
@@ -488,6 +487,20 @@ impl<'a> Step<'a> {
             .unwrap_or_default()
     }
 
+    /// Whether a straight walk leads to `goal`, without a search. A walk that
+    /// only comes within `stop` may end at a wall. It is good enough to set
+    /// out, but only a walk to the place itself replaces a way already
+    /// planned, or the two would take turns. On a slope the walk misses the
+    /// place by a little.
+    fn clear(&self, ground: &Ground<'_>, goal: Vec3, stop: f32, chase: bool) -> bool {
+        const PLACE: f32 = 1.;
+        let planned = self.driver.route.is_some() || self.driver.edges != Edges::Grounded;
+        let within = if planned { stop.min(PLACE) } else { stop };
+        (chase || !planned)
+            && ground.feet.distance(goal) <= 200.
+            && ground.direct(goal, within).is_ok()
+    }
+
     fn approach(
         &mut self,
         ground: &Ground<'_>,
@@ -527,13 +540,7 @@ impl<'a> Step<'a> {
         let stop = if flat <= range { 0. } else { range };
         // Long legs belong to the bounded planner. Never run an unbounded
         // drop forecast on a policy-supplied coordinate.
-        let direct = !in_range
-            && (face.is_some()
-                || (self.driver.route.is_none() && self.driver.edges == Edges::Grounded))
-            && distance <= 200.
-            && ground
-                .direct(goal, if face.is_some() { 0. } else { stop })
-                .is_ok();
+        let direct = !in_range && self.clear(ground, goal, stop, face.is_some());
         let (toward, stop) = if direct {
             self.driver.route = None;
             self.driver.edges = Edges::Grounded;
@@ -1293,6 +1300,66 @@ mod tests {
             assert_eq!(jobs.run(), 1);
             assert_eq!(stick(&mut driver, &session).unwrap().heading, guide.heading);
             assert!(pending.is_some_and(|g| !g.advance && g.heading.is_some()));
+        }
+    }
+
+    #[test]
+    fn a_clear_approach_on_uneven_ground_needs_no_search() {
+        use crate::fixtures::HeldRoutes;
+
+        // Cells of five units with a bump of up to a unit at each corner.
+        let height = |x: i16, z: i16| f32::from((x * 7 + z * 13).rem_euclid(5)) * 0.25;
+        let corner = |x: i16, z: i16| [f32::from(x) * 5., height(x, z), f32::from(z) * 5.];
+        let mut faces = Vec::new();
+        for x in -10..10 {
+            for z in -10..10 {
+                let [a, b, c, d] = [
+                    corner(x, z),
+                    corner(x + 1, z),
+                    corner(x, z + 1),
+                    corner(x + 1, z + 1),
+                ];
+                faces.extend([[a, c, d], [a, d, b]]);
+            }
+        }
+        faces.extend(solid_box(Vec3::new(8., -1., -6.), Vec3::new(8.2, 12., 6.)));
+        let ground = CollisionWorld::new(faces).unwrap();
+        let stand = |x: f32, z: f32| {
+            let floor = ground.ground(Vec3::new(x, 5., z), 0., 10.).unwrap();
+            world_position([x, floor + BODY.feet_offset, z], 0.)
+        };
+        let (mut session, revision) = actor();
+        session.place(stand(0.3, 0.2));
+        for behind in [false, true] {
+            let jobs = Arc::new(HeldRoutes::default());
+            let mut driver = Driver::with_background(jobs.clone());
+            for step in 0..24_u8 {
+                let (sin, cos) = (f32::from(step) * 0.26).sin_cos();
+                // Every other place lies behind the wall and leaves a search
+                // pending. It must not hide the clear way to the next one.
+                let blocked = step % 2 == 0;
+                let at = if blocked {
+                    stand(20., 0.)
+                } else {
+                    stand(-20. - 8. * cos.abs(), 20. * sin)
+                };
+                session.news([eq_client_core::WorldEvent::Position {
+                    spawn_id: 2,
+                    position: at,
+                    velocity: [0.; 3],
+                    forward: 0.,
+                    turn: 0.,
+                }]);
+                let guide = driver
+                    .frame(frame(&session, &ground))
+                    .stick(2, revision, 5., behind)
+                    .unwrap();
+                assert_eq!(
+                    (guide.advance, driver.searching()),
+                    (!blocked, blocked),
+                    "{step} {behind}"
+                );
+            }
         }
     }
 
