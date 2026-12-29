@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,13 @@ from eq_agent_trainer.contract import (
     TrajectoryFrame,
     TrajectorySource,
 )
-from eq_agent_trainer.dataset import read_eqtraj_checked, write_eqtraj
+from eq_agent_trainer.dataset import (
+    RecordingReport,
+    read_eqtraj_checked,
+    recording_report_path,
+    write_eqtraj,
+    write_recording_report,
+)
 from eq_agent_trainer.featurizer import FeaturizerConfig
 from eq_agent_trainer.model import (
     TacticalPolicyNet,
@@ -39,6 +46,19 @@ from eq_agent_trainer.train_bc import (
     train_bc,
 )
 from tests.synthetic_fixtures import make_solo_obs
+
+
+def _write_clean_eqtraj(
+    path: Path,
+    header: TrajectoryFileHeader,
+    frames: list[TrajectoryFrame],
+) -> None:
+    """Write a `.eqtraj` file together with a matching clean `.report.json` sidecar."""
+    n = write_eqtraj(path, header, frames)
+    write_recording_report(
+        path,
+        RecordingReport(frames=n, bytes=path.stat().st_size, lost=0, error=None),
+    )
 
 
 def _make_episode_frames(
@@ -247,16 +267,21 @@ def test_end_to_end_bc_and_dagger_training_with_episode_split_and_safe_checkpoin
         created_unix_ms=1_766_800_000_000,
         zstd_compressed=True,
         debug_text_included=False,
-        host_kind="Headless",
+        host_kind="Graphical",
     )
     all_frames: list[TrajectoryFrame] = []
     for ep_id in range(1, 11):
         all_frames.extend(
-            _make_episode_frames(ep_id, 24, model_prefix=4, takeover_after_prefix=(ep_id == 1))
+            _make_episode_frames(
+                ep_id,
+                24,
+                model_prefix=4 if ep_id % 2 == 0 or ep_id == 1 else 0,
+                takeover_after_prefix=(ep_id == 1),
+            )
         )
 
     traj_path = tmp_path / "train_mix.eqtraj"
-    write_eqtraj(traj_path, header, all_frames)
+    _write_clean_eqtraj(traj_path, header, all_frames)
 
     # Stage 1 BC (episode-level 90/10 split -> 9 train, 1 val)
     bc_dir = tmp_path / "runs" / "stage1_bc"
@@ -336,13 +361,13 @@ def test_dagger_inherits_checkpoint_featurizer_config_and_increments_policy_vers
         created_unix_ms=1_766_800_000_000,
         zstd_compressed=False,
         debug_text_included=False,
-        host_kind="Headless",
+        host_kind="Graphical",
     )
     all_frames: list[TrajectoryFrame] = []
     for ep_id in range(1, 5):
-        all_frames.extend(_make_episode_frames(ep_id, 16, model_prefix=2))
+        all_frames.extend(_make_episode_frames(ep_id, 16, model_prefix=2 if ep_id % 2 == 0 else 0))
     traj_path = tmp_path / "dagger_data.eqtraj"
-    write_eqtraj(traj_path, header, all_frames)
+    _write_clean_eqtraj(traj_path, header, all_frames)
 
     custom_fcfg = FeaturizerConfig(dist_scale=123.0, vel_scale=9.5, dmg_log_scale=3.0)
     stage1_cfg = BCTrainConfig(
@@ -465,7 +490,7 @@ def test_training_loader_enforces_privacy_and_tick_continuity(tmp_path: Path) ->
         dataclasses.replace(clean_frames[1], tick_id=1),
         dataclasses.replace(clean_frames[2], tick_id=3),
     ]
-    write_eqtraj(gap_path, clean_header, gap_frames)
+    _write_clean_eqtraj(gap_path, clean_header, gap_frames)
     assert len(read_eqtraj_checked(gap_path).frames) == 3
     with pytest.raises(ValueError, match="Non-contiguous tick_id"):
         load_episodes_from_paths([gap_path], cfg)
@@ -491,3 +516,222 @@ def test_training_loader_enforces_privacy_and_tick_continuity(tmp_path: Path) ->
     with pytest.raises(ValueError, match="excluded_names") as exc_excl:
         prepare_episode((0, 101, 1), excl_bad, cfg)
     assert secret not in str(exc_excl.value)
+
+
+def _make_sourced_episode(
+    *,
+    agent_id: int,
+    session_id: int,
+    episode_id: int,
+    sources: list[TrajectorySource],
+) -> list[TrajectoryFrame]:
+    base = _make_episode_frames(episode_id, len(sources), model_prefix=0)
+    return [
+        dataclasses.replace(
+            f,
+            agent_id=agent_id,
+            session_id=session_id,
+            episode_id=episode_id,
+            tick_id=t,
+            episode_reset=(t == 0),
+            recurrent_reset=(t == 0),
+            source=src,
+        )
+        for t, (f, src) in enumerate(zip(base, sources, strict=True))
+    ]
+
+
+def test_pause_filtering_excludes_pre_arm_and_headless_human_while_keeping_recording_only(
+    tmp_path: Path,
+) -> None:
+    """Exclude `Human` in mixed sessions & `Headless`; keep recording-only `Graphical`."""
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    h_src = TrajectorySource(kind="Human")
+    ht_src = TrajectorySource(kind="HumanTakeover")
+    heur_src = TrajectorySource(kind="Heuristic")
+    mod_src = TrajectorySource(kind="Model", model_id="bc_v1")
+
+    # 1. Graphical file with two sessions:
+    #    - Session 10 (recording-only): ONLY Human frames -> kept at human_weight (3.0)
+    #    - Session 20 (mixed): ep 1 is pure pre-arm Human (omitted), ep 2 has pre-arm Human
+    #      ticks (weight 0.0, is_human=False) followed by Heuristic + Model + HumanTakeover
+    g_header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Graphical",
+    )
+    g_frames = [
+        *_make_sourced_episode(agent_id=0, session_id=10, episode_id=1, sources=[h_src] * 4),
+        *_make_sourced_episode(agent_id=0, session_id=20, episode_id=1, sources=[h_src] * 4),
+        *_make_sourced_episode(
+            agent_id=0,
+            session_id=20,
+            episode_id=2,
+            sources=[h_src, h_src, heur_src, mod_src, ht_src, ht_src],
+        ),
+    ]
+    g_path = tmp_path / "graphical_mix.eqtraj"
+    _write_clean_eqtraj(g_path, g_header, g_frames)
+
+    g_eps = {ep.key: ep for ep in load_episodes_from_paths([g_path], cfg)}
+    # Recording-only session 10 stays in with full human_weight
+    assert (0, 10, 1) in g_eps
+    ep10 = g_eps[(0, 10, 1)]
+    assert ep10.sample_weight.tolist() == pytest.approx([cfg.human_weight] * 4)
+    assert ep10.is_human.tolist() == [True, True, True, True]
+
+    # Mixed session 20 omits pure pre-arm Human episode 1, keeps episode 2 with Human ticks zeroed
+    assert (0, 20, 1) not in g_eps
+    assert (0, 20, 2) in g_eps
+    ep20 = g_eps[(0, 20, 2)]
+    assert ep20.sample_weight.tolist() == pytest.approx(
+        [0.0, 0.0, cfg.heuristic_weight, 0.0, cfg.human_takeover_weight, cfg.human_takeover_weight]
+    )
+    assert ep20.is_human.tolist() == [False, False, False, False, True, True]
+
+    # 2. Headless file: Human frames ALWAYS excluded even in a Human-only session
+    hl_header = dataclasses.replace(g_header, host_kind="Headless")
+    hl_frames = [
+        *_make_sourced_episode(agent_id=1, session_id=30, episode_id=1, sources=[h_src] * 4),
+        *_make_sourced_episode(
+            agent_id=1, session_id=40, episode_id=1, sources=[h_src, heur_src, heur_src, ht_src]
+        ),
+    ]
+    hl_path = tmp_path / "headless_mix.eqtraj"
+    _write_clean_eqtraj(hl_path, hl_header, hl_frames)
+
+    hl_eps = {ep.key: ep for ep in load_episodes_from_paths([hl_path], cfg)}
+    assert (1, 30, 1) not in hl_eps  # Human-only headless episode excluded
+    assert (1, 40, 1) in hl_eps
+    ep40 = hl_eps[(1, 40, 1)]
+    assert ep40.sample_weight.tolist() == pytest.approx(
+        [0.0, cfg.heuristic_weight, cfg.heuristic_weight, cfg.human_takeover_weight]
+    )
+    assert ep40.is_human.tolist() == [False, False, False, True]
+
+
+def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_missing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sidecar checks keep complete files intact and recover earlier episodes on any mismatch."""
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    heur_src = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    # Two sessions: A=(0, 100) has episodes 1, 2, 3; B=(1, 200) has episodes 1, 2
+    all_frames = [
+        *_make_sourced_episode(agent_id=0, session_id=100, episode_id=1, sources=[heur_src] * 4),
+        *_make_sourced_episode(agent_id=0, session_id=100, episode_id=2, sources=[heur_src] * 4),
+        *_make_sourced_episode(agent_id=0, session_id=100, episode_id=3, sources=[heur_src] * 4),
+        *_make_sourced_episode(agent_id=1, session_id=200, episode_id=1, sources=[heur_src] * 4),
+        *_make_sourced_episode(agent_id=1, session_id=200, episode_id=2, sources=[heur_src] * 4),
+    ]
+    all_keys = [(0, 100, 1), (0, 100, 2), (0, 100, 3), (1, 200, 1), (1, 200, 2)]
+    recovered_keys = [(0, 100, 1), (0, 100, 2), (1, 200, 1)]
+
+    # 1. Clean close sidecar -> all 5 episodes kept, no warnings
+    clean_path = tmp_path / "clean.run.eqtraj"
+    _write_clean_eqtraj(clean_path, header, all_frames)
+    assert recording_report_path(clean_path).name == "clean.run.eqtraj.report.json"
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([clean_path], cfg)
+    assert [ep.key for ep in eps] == all_keys
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    # 2. Lossy close (lost > 0, error="full") -> keep earlier episodes, drop last per session, warn
+    loss_path = tmp_path / "loss.eqtraj"
+    n_loss = write_eqtraj(loss_path, header, all_frames)
+    write_recording_report(
+        loss_path,
+        RecordingReport(frames=n_loss, bytes=loss_path.stat().st_size, lost=2, error="full"),
+    )
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([loss_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("lost=2" in r.message and "full" in r.message for r in caplog.records)
+
+    # 3. Worker crash (report says frames=0, bytes=0, error="worker" while file has valid frames)
+    worker_path = tmp_path / "worker_crash.eqtraj"
+    write_eqtraj(worker_path, header, all_frames)
+    write_recording_report(
+        worker_path,
+        RecordingReport(frames=0, bytes=0, lost=len(all_frames), error="worker"),
+    )
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([worker_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("worker" in r.message and "bytes mismatch" in r.message for r in caplog.records)
+
+    # 4. Failed write leaving trailing partial bytes after report.bytes (cannot truncate back)
+    trailing_path = tmp_path / "trailing_half_frame.eqtraj"
+    n_trail = write_eqtraj(trailing_path, header, all_frames)
+    complete_size = trailing_path.stat().st_size
+    with trailing_path.open("ab") as fh:
+        # Length header claiming 200 bytes, but only 12 bytes written
+        fh.write(b"\x00\x00\x00\xc8" + b"\xab" * 12)
+    write_recording_report(
+        trailing_path,
+        RecordingReport(frames=n_trail, bytes=complete_size, lost=1, error="io"),
+    )
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([trailing_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("bytes mismatch" in r.message and "truncated" in r.message for r in caplog.records)
+
+    # 5. Missing sidecar (e.g., crash before finish()) + mid-frame truncation
+    missing_path = tmp_path / "missing_sidecar.eqtraj"
+    write_eqtraj(missing_path, header, all_frames)
+    raw = missing_path.read_bytes()
+    missing_path.write_bytes(raw[:-7])  # cut off tail of final frame
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([missing_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("missing report sidecar" in r.message for r in caplog.records)
+
+    # 6. Corrupt JSON sidecar -> treated as incomplete (drops last episode per session + warns)
+    corrupt_path = tmp_path / "corrupt_sidecar.eqtraj"
+    write_eqtraj(corrupt_path, header, all_frames)
+    recording_report_path(corrupt_path).write_text("{not valid json", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([corrupt_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("invalid report sidecar" in r.message for r in caplog.records)
+
+    # 7. Isolated frames mismatch (lost=0, error=None, bytes match, frames off by 1)
+    bad_frames_path = tmp_path / "bad_frames_count.eqtraj"
+    n_bf = write_eqtraj(bad_frames_path, header, all_frames)
+    write_recording_report(
+        bad_frames_path,
+        RecordingReport(frames=n_bf - 1, bytes=bad_frames_path.stat().st_size, lost=0, error=None),
+    )
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([bad_frames_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("frames mismatch" in r.message for r in caplog.records)
+
+    # 8. Isolated bytes mismatch (lost=0, error=None, frames match, bytes off by 1)
+    bad_bytes_path = tmp_path / "bad_bytes_count.eqtraj"
+    n_bb = write_eqtraj(bad_bytes_path, header, all_frames)
+    write_recording_report(
+        bad_bytes_path,
+        RecordingReport(frames=n_bb, bytes=bad_bytes_path.stat().st_size - 1, lost=0, error=None),
+    )
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps = load_episodes_from_paths([bad_bytes_path], cfg)
+    assert [ep.key for ep in eps] == recovered_keys
+    assert any("bytes mismatch" in r.message for r in caplog.records)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
+import os
 import random
 import struct
 from collections import defaultdict
@@ -28,8 +30,184 @@ from eq_agent_trainer.contract import (
 
 LOGGER = logging.getLogger(__name__)
 EpisodeKey = tuple[int, int, int]  # (agent_id, session_id, episode_id)
+SessionKey = tuple[int, int]  # (agent_id, session_id)
+RECORDING_REPORT_SUFFIX = ".report.json"
 _FRAME_HEADER = struct.Struct(">I")
 _ZSTD_READ_CHUNK_BYTES = 65_536
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingReport:
+    """Atomic writer close-out sidecar (`<recording>.report.json`) for a `.eqtraj` file."""
+
+    frames: int
+    bytes: int
+    lost: int
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, int | str | None]:
+        return {
+            "frames": int(self.frames),
+            "bytes": int(self.bytes),
+            "lost": int(self.lost),
+            "error": self.error,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> RecordingReport:
+        if not isinstance(raw, dict):
+            raise ValueError("RecordingReport JSON must be an object")
+        parsed: dict[str, int] = {}
+        for field_name in ("frames", "bytes", "lost"):
+            if field_name not in raw:
+                raise ValueError(f"RecordingReport missing required field {field_name!r}")
+            val = raw[field_name]
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                raise ValueError(
+                    f"RecordingReport field {field_name!r} must be a non-negative integer"
+                )
+            parsed[field_name] = val
+        if "error" not in raw:
+            raise ValueError("RecordingReport missing required field 'error'")
+        err = raw["error"]
+        if err is not None and not isinstance(err, str):
+            raise ValueError("RecordingReport field 'error' must be null or a string")
+        return cls(
+            frames=parsed["frames"],
+            bytes=parsed["bytes"],
+            lost=parsed["lost"],
+            error=err,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingIntegrityCheck:
+    """Outcome of verifying a `.eqtraj` read result against its `.report.json` sidecar."""
+
+    clean: bool
+    report: RecordingReport | None
+    actual_bytes: int
+    parsed_frames: int
+    reason: str | None = None
+
+
+def recording_report_path(eqtraj_path: Path | str) -> Path:
+    """Return the companion sidecar path (`<path>.report.json`) for a `.eqtraj` file."""
+    path = Path(eqtraj_path)
+    return path.with_name(path.name + RECORDING_REPORT_SUFFIX)
+
+
+def write_recording_report(eqtraj_path: Path | str, report: RecordingReport) -> Path:
+    """Atomically write `<path>.report.json` via a temp file and rename."""
+    report_path = recording_report_path(eqtraj_path)
+    tmp_path = report_path.with_name(f".{report_path.name}.{os.getpid()}.tmp")
+    payload = json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n"
+    try:
+        tmp_path.write_text(payload, encoding="utf-8")
+        os.replace(tmp_path, report_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return report_path
+
+
+def read_recording_report(eqtraj_path: Path | str) -> RecordingReport | None:
+    """Read `<path>.report.json` if present; return `None` when missing."""
+    report_path = recording_report_path(eqtraj_path)
+    if not report_path.is_file():
+        return None
+    raw = json.loads(report_path.read_text(encoding="utf-8"))
+    return RecordingReport.from_dict(raw)
+
+
+def check_recording_integrity(
+    eqtraj_path: Path | str,
+    read_result: EqtrajReadResult,
+) -> RecordingIntegrityCheck:
+    """Verify a `.eqtraj` file against its `.report.json` sidecar without discarding it.
+
+    A clean close requires the sidecar to exist and parse cleanly, `lost == 0`,
+    `error is None`, no stream truncation, `report.bytes == file_size`, and
+    `report.frames == len(read_result.frames)`. Any mismatch, loss, error, or
+    missing/unreadable sidecar marks `clean=False` with a diagnostic `reason` so
+    training loaders can drop only the last episode per session and warn.
+    """
+    path = Path(eqtraj_path)
+    actual_bytes = path.stat().st_size
+    parsed_frames = len(read_result.frames)
+
+    try:
+        report = read_recording_report(path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return RecordingIntegrityCheck(
+            clean=False,
+            report=None,
+            actual_bytes=actual_bytes,
+            parsed_frames=parsed_frames,
+            reason=f"invalid report sidecar ({exc})",
+        )
+
+    if report is None:
+        return RecordingIntegrityCheck(
+            clean=False,
+            report=None,
+            actual_bytes=actual_bytes,
+            parsed_frames=parsed_frames,
+            reason="missing report sidecar",
+        )
+
+    reasons: list[str] = []
+    if read_result.truncated:
+        reasons.append(f"truncated stream ({read_result.truncation_reason or 'unexpected EOF'})")
+    if report.lost > 0:
+        reasons.append(f"lost={report.lost}")
+    if report.error is not None:
+        reasons.append(f"error={report.error!r}")
+    if report.bytes != actual_bytes:
+        reasons.append(f"bytes mismatch (report={report.bytes}, file={actual_bytes})")
+    if report.frames != parsed_frames:
+        reasons.append(f"frames mismatch (report={report.frames}, parsed={parsed_frames})")
+
+    if reasons:
+        return RecordingIntegrityCheck(
+            clean=False,
+            report=report,
+            actual_bytes=actual_bytes,
+            parsed_frames=parsed_frames,
+            reason="; ".join(reasons),
+        )
+    return RecordingIntegrityCheck(
+        clean=True,
+        report=report,
+        actual_bytes=actual_bytes,
+        parsed_frames=parsed_frames,
+        reason=None,
+    )
+
+
+def drop_last_episode_per_session(
+    frames: Sequence[TrajectoryFrame],
+) -> tuple[list[TrajectoryFrame], list[EpisodeKey]]:
+    """Drop the highest `episode_id` for each `(agent_id, session_id)` present in `frames`.
+
+    Because the Rust writer stops at the first loss, every episode preceding the
+    final episode of each session is complete and kept.
+    """
+    max_ep_by_session: dict[SessionKey, int] = {}
+    for frame in frames:
+        skey: SessionKey = (frame.agent_id, frame.session_id)
+        prev = max_ep_by_session.get(skey)
+        if prev is None or frame.episode_id > prev:
+            max_ep_by_session[skey] = frame.episode_id
+
+    dropped_keys = sorted((aid, sid, ep_id) for (aid, sid), ep_id in max_ep_by_session.items())
+    dropped_set = set(dropped_keys)
+    kept = [
+        frame
+        for frame in frames
+        if (frame.agent_id, frame.session_id, frame.episode_id) not in dropped_set
+    ]
+    return kept, dropped_keys
 
 
 @dataclass(frozen=True, slots=True)

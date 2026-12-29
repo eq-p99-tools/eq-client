@@ -686,3 +686,257 @@ def test_featurizer_config_persists_in_checkpoint_and_mismatched_swap_is_refused
     joined = " ".join(rec.message for rec in caplog.records)
     assert "version=5" in joined
     assert "tensor(" not in joined
+
+
+def test_control_epoch_rising_resets_lower_is_stale_and_new_session_resets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Rising `control_epoch` clears GRU/EventRing; lower epoch is stale; new session resets."""
+    torch.manual_seed(17)
+    recorded: list[StepInferenceRecord] = []
+    engine = PolicyServerEngine(
+        TacticalPolicyNet(),
+        device="cpu",
+        deterministic=True,
+        policy_version=3,
+        step_callback=recorded.extend,
+    )
+
+    def _step(
+        *,
+        aid: int,
+        sid: int,
+        epoch: int,
+        tick: int,
+        dmg: int = 0,
+        recurrent_reset: bool = False,
+        episode_reset: bool = False,
+    ) -> AgentStepInput:
+        obs = dataclasses.replace(
+            make_solo_obs(tick_ms=1000 + tick * 100), events=(), action_outcomes=()
+        )
+        if dmg > 0:
+            obs = dataclasses.replace(
+                obs,
+                events=(
+                    AgentEvent(
+                        kind="CombatHit",
+                        attacker_id=obs.self_state.spawn_id,
+                        defender_id=999,
+                        damage=dmg,
+                        is_melee=True,
+                    ),
+                ),
+            )
+        return AgentStepInput(
+            agent_id=aid,
+            session_id=sid,
+            control_epoch=epoch,
+            episode_id=1,
+            tick_id=tick,
+            episode_reset=episode_reset,
+            recurrent_reset=recurrent_reset,
+            prev_tick_fallback=False,
+            obs=obs,
+        )
+
+    def _batch(tick_id: int, *steps: AgentStepInput) -> TickBatch:
+        return TickBatch(
+            protocol_version=PROTOCOL_VERSION,
+            schema_version=OBS_SCHEMA_VERSION,
+            batch_tick_id=tick_id,
+            steps=steps,
+        )
+
+    # Tick 1: baseline epoch=3 with damage event so GRU and EventRing are non-zero
+    r1 = engine.step_batch(1, _batch(1, _step(aid=0, sid=500, epoch=3, tick=1, dmg=50)))
+    assert len(r1.actions) == 1
+    h_after_t1 = engine.get_agent_hidden(1, 0)
+    assert h_after_t1 is not None and not torch.all(h_after_t1 == 0.0)
+    assert float(recorded[-1].featurized.self_vec[-16:].sum()) > 0.0
+
+    # Tick 2: same epoch=3, no damage -> GRU evolves and EventRing still carries decayed damage
+    engine.step_batch(1, _batch(2, _step(aid=0, sid=500, epoch=3, tick=2, dmg=0)))
+    h_after_t2 = engine.get_agent_hidden(1, 0)
+    assert h_after_t2 is not None and not torch.allclose(h_after_t1, h_after_t2)
+    ring_tail_before_rise = recorded[-1].featurized.self_vec[-16:].copy()
+    assert float(ring_tail_before_rise.sum()) > 0.0
+
+    # Tick 3: rising control_epoch (3 -> 4) with recurrent_reset=False & episode_reset=False
+    # MUST clear GRU (h_in == 0) AND clear EventRing, and record recurrent_reset=True!
+    r3 = engine.step_batch(
+        1,
+        _batch(
+            3,
+            _step(
+                aid=0, sid=500, epoch=4, tick=3, dmg=0, recurrent_reset=False, episode_reset=False
+            ),
+        ),
+    )
+    assert len(r3.actions) == 1
+    assert r3.actions[0].control_epoch == 4
+    assert torch.all(recorded[-1].h_in == 0.0)
+    assert recorded[-1].recurrent_reset is True
+    assert float(recorded[-1].featurized.self_vec[-16:].sum()) == 0.0
+    h_after_rise = engine.get_agent_hidden(1, 0)
+    assert h_after_rise is not None
+    h_snapshot_before_stale = h_after_rise.clone()
+
+    # Tick 4: lower control_epoch (3 < 4) for agent 0 alongside healthy peer agent 1
+    # Even if recurrent_reset=True on the stale step, it MUST be ignored without resetting agent 0!
+    recorded.clear()
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        r4 = engine.step_batch(
+            1,
+            _batch(
+                4,
+                _step(aid=0, sid=500, epoch=3, tick=4, dmg=99, recurrent_reset=True),
+                _step(aid=1, sid=600, epoch=1, tick=4, dmg=0),
+            ),
+        )
+    assert [a.agent_id for a in r4.actions] == [1]
+    assert [rec.agent_id for rec in recorded] == [1]
+    assert any(
+        "stale step" in rec.message and "control_epoch=3" in rec.message for rec in caplog.records
+    )
+    h_after_stale = engine.get_agent_hidden(1, 0)
+    assert h_after_stale is not None
+    torch.testing.assert_close(h_after_stale, h_snapshot_before_stale)
+
+    # Tick 5: continuing at epoch=4 uses the intact hidden state from tick 3 (NOT zeroed)
+    recorded.clear()
+    r5 = engine.step_batch(1, _batch(5, _step(aid=0, sid=500, epoch=4, tick=5)))
+    assert len(r5.actions) == 1
+    torch.testing.assert_close(recorded[0].h_in, h_snapshot_before_stale)
+
+    # Tick 6: new session_id=501 starting at lower control_epoch=0 is NOT stale — it resets cleanly
+    recorded.clear()
+    r6 = engine.step_batch(1, _batch(6, _step(aid=0, sid=501, epoch=0, tick=1)))
+    assert len(r6.actions) == 1
+    assert r6.actions[0].session_id == 501
+    assert r6.actions[0].control_epoch == 0
+    assert torch.all(recorded[0].h_in == 0.0)
+
+
+def test_tcp_reconnect_clears_state_with_and_without_recurrent_reset() -> None:
+    """TCP disconnect + reconnect clears GRU/EventRing even if `recurrent_reset` is False."""
+
+    async def _run() -> None:
+        torch.manual_seed(23)
+        recorded: list[StepInferenceRecord] = []
+        engine = PolicyServerEngine(
+            TacticalPolicyNet(),
+            device="cpu",
+            deterministic=True,
+            policy_version=1,
+            step_callback=recorded.extend,
+        )
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        await server.start()
+        try:
+            # First connection builds non-zero GRU state and EventRing
+            c1 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await c1.connect()
+            base_obs = make_solo_obs(tick_ms=1100)
+            dmg_obs = dataclasses.replace(
+                base_obs,
+                events=(
+                    *base_obs.events,
+                    AgentEvent(
+                        kind="CombatHit",
+                        attacker_id=base_obs.self_state.spawn_id,
+                        defender_id=999,
+                        damage=40,
+                        is_melee=True,
+                    ),
+                ),
+            )
+            b1 = TickBatch(
+                protocol_version=PROTOCOL_VERSION,
+                schema_version=OBS_SCHEMA_VERSION,
+                batch_tick_id=1,
+                steps=(
+                    AgentStepInput(
+                        agent_id=0,
+                        session_id=700,
+                        control_epoch=1,
+                        episode_id=1,
+                        tick_id=1,
+                        episode_reset=True,
+                        recurrent_reset=True,
+                        prev_tick_fallback=False,
+                        obs=dmg_obs,
+                    ),
+                ),
+            )
+            assert await c1.step(b1) is not None
+            await c1.close()
+            await asyncio.sleep(0.05)
+            assert engine.active_agent_count == 0
+
+            # Reconnect #1 (Rust DecisionTracker::reconnect() path: bumped epoch + resets)
+            quiet_obs = dataclasses.replace(
+                make_solo_obs(tick_ms=1200), events=(), action_outcomes=()
+            )
+            c2 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await c2.connect()
+            recorded.clear()
+            r_reconn_flag = await c2.step(
+                TickBatch(
+                    protocol_version=PROTOCOL_VERSION,
+                    schema_version=OBS_SCHEMA_VERSION,
+                    batch_tick_id=2,
+                    steps=(
+                        AgentStepInput(
+                            agent_id=0,
+                            session_id=700,
+                            control_epoch=3,
+                            episode_id=2,
+                            tick_id=2,
+                            episode_reset=True,
+                            recurrent_reset=True,
+                            prev_tick_fallback=False,
+                            obs=quiet_obs,
+                        ),
+                    ),
+                )
+            )
+            assert r_reconn_flag is not None
+            assert torch.all(recorded[0].h_in == 0.0)
+            assert float(recorded[0].featurized.self_vec[-16:].sum()) == 0.0
+            await c2.close()
+            await asyncio.sleep(0.05)
+
+            # Reconnect #2 (defensive check: even if client reconnects with recurrent_reset=False)
+            c3 = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await c3.connect()
+            recorded.clear()
+            r_reconn_no_flag = await c3.step(
+                TickBatch(
+                    protocol_version=PROTOCOL_VERSION,
+                    schema_version=OBS_SCHEMA_VERSION,
+                    batch_tick_id=3,
+                    steps=(
+                        AgentStepInput(
+                            agent_id=0,
+                            session_id=700,
+                            control_epoch=5,
+                            episode_id=3,
+                            tick_id=3,
+                            episode_reset=False,
+                            recurrent_reset=False,
+                            prev_tick_fallback=False,
+                            obs=dataclasses.replace(quiet_obs, tick_ms=1300),
+                        ),
+                    ),
+                )
+            )
+            assert r_reconn_no_flag is not None
+            assert torch.all(recorded[0].h_in == 0.0)
+            assert float(recorded[0].featurized.self_vec[-16:].sum()) == 0.0
+            await c3.close()
+        finally:
+            await server.stop()
+
+    asyncio.run(_run())
