@@ -208,6 +208,12 @@ A helper finishes the opponent it is fighting, even when another one
 hits it, because the tank takes that one back. A fleeing opponent still
 comes first.
 
+Each character decides when to retreat from its own view of the group and
+the fight. It heads for safety immediately and queues one "run" in group
+chat under the shared ten-second limit. A whole "run" line from a current
+group member starts the same retreat without an echo. If the line is lost,
+each member still checks for danger independently.
+
 Two members dead, or an attacker at least ten levels above the highest living
 member, trigger a retreat. So do more distinct attackers than living members
 once a living member under attack is below 50% health. A healthy group fights

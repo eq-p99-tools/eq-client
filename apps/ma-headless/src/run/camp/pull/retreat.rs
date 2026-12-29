@@ -1,76 +1,19 @@
-//! A retreat replaces pulling for the rest of this run. Keep one movement
-//! goal even when a trapped member has to defend itself.
-use super::super::{Orders, Phase};
-use super::{Plan, Session, distance, walk::Progress};
-use eq_client_agent::PullHold;
+//! Each member acts on its own roster, combat evidence and group chat.
+//! The call persists for this run, but movement progress is admission-local.
+use super::{Plan, distance, walk::Progress};
+use crate::host::Host;
+use eq_client_agent::{PullHold, observed_roster};
+use eq_client_core::{WorldEvent, WorldUpdate, world::ClientWorld};
 use std::{collections::BTreeSet, time::Instant};
 
 const LEVEL_GAP: u8 = 10;
-// A healthy group can beat a larger pull. Below this health, a member under
-// attack shows that it is losing.
 const LOSING: u8 = 50;
 
-// A member who died and came back alone is not at hand yet.
-fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'static str> {
-    let dead = fallen.iter().filter(|&&f| f).count();
-    let mut living = 0;
-    let mut highest = 0;
-    let mut strongest: u8 = 0;
-    let mut losing = false;
-    // Each client has its own revisions, but the same zone spawn IDs.
-    let mut attackers = BTreeSet::new();
-    for session in sessions {
-        let host = &session.host;
-        let Some(world) = host.pull_world(now) else {
-            continue;
-        };
-        let Some(player) = world.player() else {
-            continue;
-        };
-        let at_hand = !fallen[host.slot as usize - 1];
-        let weak = at_hand && world.observed_player_health().is_some_and(|hp| hp < LOSING);
-        if at_hand {
-            living += 1;
-            highest = highest.max(player.level);
-        }
-        for (id, personal) in host.camp_attackers(now) {
-            losing |= weak && personal;
-            if let Some(enemy) = world.spawn(id) {
-                attackers.insert(id);
-                strongest = strongest.max(enemy.state.level);
-            }
-        }
-    }
-    if dead >= 2 {
-        Some("two members dead")
-    } else if losing && attackers.len() > living {
-        Some("outnumbered and losing")
-    } else if highest > 0 && strongest.saturating_sub(highest) >= LEVEL_GAP {
-        Some("attacker far above group level")
-    } else {
-        None
-    }
-}
-
-// Everyone still in the run is alive and at camp, with nobody attacking.
-fn regrouped(plan: &Plan, sessions: &[Session], now: Instant) -> bool {
-    sessions.iter().all(|s| {
-        let host = &s.host;
-        !host.in_run(now)
-            || host.camp_member(now).is_some_and(|m| {
-                m.phase == Some(Phase::Hold)
-                    && !m.fighting
-                    && distance(plan, m.position) <= plan.radius
-            }) && host.camp_attackers(now).next().is_none()
-    })
-}
-
 #[derive(Default)]
-pub(super) struct Retreat {
+pub(crate) struct Retreat {
     called: bool,
-    // Deaths count until the group has regrouped. A respawn takes seconds.
-    fallen: [bool; 6],
-    members: [Escape; 6],
+    fallen: BTreeSet<String>,
+    escape: Escape,
 }
 
 #[derive(Default)]
@@ -98,48 +41,131 @@ impl Escape {
 }
 
 impl Retreat {
-    pub(super) fn orders(
-        &mut self,
-        plan: &Plan,
-        sessions: &mut [Session],
-        now: Instant,
-    ) -> Option<Orders> {
-        if sessions.iter().any(|s| {
-            s.host
-                .pull_world(now)
-                .is_some_and(|w| !plan.zone.eq_ignore_ascii_case(w.zone()))
-        }) {
-            return None;
+    pub(crate) fn called(&self) -> bool {
+        self.called
+    }
+
+    // Bind the death to a roster name before applying the corpse replacement.
+    // A missing spawn alone does not mean a member died.
+    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate) {
+        let WorldUpdate::Game(WorldEvent::Death(death)) = update else {
+            return;
+        };
+        let Ok(id) = u16::try_from(death.spawn_id) else {
+            return;
+        };
+        if let Some(me) = world.player().filter(|me| me.spawn_id == id) {
+            self.fallen.insert(me.name.clone());
+        } else if let Some(row) = observed_roster(world)
+            .into_iter()
+            .find(|m| m.spawn_id == Some(id))
+        {
+            self.fallen.insert(row.name);
         }
-        if !self.called {
-            for s in &*sessions {
-                self.fallen[s.host.slot as usize - 1] |= s.host.camp_dead(now);
-            }
-            if regrouped(plan, sessions, now) {
-                self.fallen = [false; 6];
-            }
-            let reason = danger(sessions, self.fallen, now)?;
-            eprintln!("camp retreat to {:?} ({reason})", plan.escape);
-            self.called = true;
+    }
+}
+
+impl Host {
+    // Check each attacker's current victim, never just the lowest health in
+    // the group. Held creatures still count, and each NPC counts only once.
+    fn danger(&self, now: Instant) -> Option<&'static str> {
+        let world = self.pull_world(now)?;
+        let me = world.player()?;
+        let roster = observed_roster(world);
+        let fallen = |name: &str| {
+            self.retreat
+                .fallen
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(name))
+        };
+        let waiting = fallen(&me.name);
+        let mut dead = usize::from(waiting);
+        let mut living = usize::from(!waiting);
+        let mut highest = if waiting { 0 } else { me.level };
+        let mut weak = BTreeSet::new();
+        if !waiting && world.observed_player_health().is_some_and(|hp| hp < LOSING) {
+            weak.insert(me.spawn_id);
         }
-        let mut orders = Orders::default();
-        let phase = Phase::Escape(plan.escape);
-        let [x, y, z] = plan.escape;
-        for s in sessions {
-            let host = &mut s.host;
-            host.swings.clear();
-            let i = host.slot as usize - 1;
-            let Some(member) = host.camp_member(now) else {
-                // A new admission starts fresh. Never veto logout defense.
-                self.members[i] = Escape::Waiting;
-                host.set_hold(PullHold::default());
+        for row in &roster {
+            if fallen(&row.name) || row.hp_pct == Some(0) {
+                dead += 1;
                 continue;
-            };
-            let at = member.position;
-            let gap = (at.x - x).hypot(at.y - y).hypot(at.z - z);
-            orders.changes[i] = (member.phase != Some(phase)).then_some(phase);
-            host.set_hold(self.members[i].hold(now, gap, host.route_left(plan.escape)));
+            }
+            if let Some(id) = row.spawn_id
+                && let Some(member) = world.spawn(id)
+            {
+                living += 1;
+                highest = highest.max(member.state.level);
+                if row.hp_pct.is_some_and(|hp| hp < LOSING) {
+                    weak.insert(id);
+                }
+            }
         }
-        Some(orders)
+        if dead >= 2 {
+            return Some("two members dead");
+        }
+        let mut attackers = 0_usize;
+        let mut losing = false;
+        for (id, victim) in self.camp_threats(now) {
+            if highest > 0
+                && world
+                    .spawn(id)
+                    .is_some_and(|enemy| enemy.state.level.saturating_sub(highest) >= LEVEL_GAP)
+            {
+                return Some("attacker far above group level");
+            }
+            attackers += 1;
+            losing |= weak.contains(&victim);
+        }
+        (losing && attackers > living).then_some("outnumbered and losing")
+    }
+
+    fn regrouped(&self, plan: &Plan, now: Instant) -> bool {
+        let Some(world) = self.pull_world(now) else {
+            return false;
+        };
+        self.camp_member(now)
+            .is_some_and(|me| !me.fighting && distance(plan, me.position) <= plan.radius)
+            && self.camp_threats(now).next().is_none()
+            && world.group().is_some()
+            && observed_roster(world).iter().all(|row| {
+                row.hp_pct != Some(0)
+                    && row
+                        .spawn_id
+                        .and_then(|id| world.spawn(id))
+                        .is_some_and(|member| {
+                            !member.is_corpse()
+                                && distance(plan, member.state.position) <= plan.radius
+                        })
+            })
+    }
+
+    pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant) {
+        let Some(member) = self.camp_member(now) else {
+            self.retreat.escape = Escape::Waiting;
+            self.set_hold(PullHold::default());
+            return;
+        };
+        let at = member.position;
+        if !self.retreat.called {
+            if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
+                self.retreat.fallen.clear();
+            }
+            let reason = if self.heard_run() {
+                "group call"
+            } else if let Some(reason) = self.danger(now) {
+                self.announce_run();
+                reason
+            } else {
+                return;
+            };
+            eprintln!("slot {} retreat to {:?} ({reason})", self.slot, plan.escape);
+            self.retreat.called = true;
+        }
+        let [x, y, z] = plan.escape;
+        let gap = (at.x - x).hypot(at.y - y).hypot(at.z - z);
+        let route = self.route_left(plan.escape);
+        let hold = self.retreat.escape.hold(now, gap, route);
+        self.set_hold(hold);
     }
 }

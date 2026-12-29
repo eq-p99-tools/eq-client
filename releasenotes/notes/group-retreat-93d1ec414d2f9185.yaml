@@ -1,0 +1,2 @@
+features:
+  - 'Each camp member now judges danger locally and calls "run" in group chat. Helpers follow a group member’s call even if they have not seen the danger.'

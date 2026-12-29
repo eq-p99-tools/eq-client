@@ -5,7 +5,7 @@ use eq_client_agent::{AgentOptions, GoalDirective, GoalSource};
 use eq_client_core::WorldPosition;
 use eq_client_movement::driver::{point_arrived, point_height_allowance};
 pub(crate) use pull::Sight;
-pub(crate) use pull::{Pull, Swings};
+pub(crate) use pull::{Pull, Retreat, Swings};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -171,7 +171,11 @@ impl Plan {
                         host.slot
                     ));
                 }
-                let (next, progress) = self.phase(&member, now);
+                let (next, progress) = if host.retreat.called() {
+                    (Phase::Escape(self.escape), None)
+                } else {
+                    self.phase(&member, now)
+                };
                 let slot = host.slot as usize - 1;
                 orders.progress[slot] = progress;
                 if member.phase != Some(next) {

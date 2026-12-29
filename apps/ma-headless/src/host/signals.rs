@@ -20,6 +20,7 @@ enum Kind {
     Ready,
     Check,
     Incoming,
+    Run,
 }
 
 struct Phrase {
@@ -41,7 +42,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
-            Kind::Check | Kind::Incoming => None,
+            Kind::Check | Kind::Incoming | Kind::Run => None,
         },
     }
 }
@@ -63,6 +64,7 @@ const PHRASES: &[Phrase] = &[
         ..group("inc", Kind::Incoming, 60)
     },
     group("inc", Kind::Incoming, 60),
+    group("run", Kind::Run, SPACING.as_secs()),
     group("lom", Kind::Low, 90),
     group("oom", Kind::Low, 90),
 ];
@@ -140,6 +142,15 @@ fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Opt
     None
 }
 
+#[derive(Default, PartialEq)]
+enum RetreatCall {
+    #[default]
+    Quiet,
+    Pending,
+    Heard,
+    Sent,
+}
+
 #[derive(Default)]
 pub(super) struct Signals {
     heard: Vec<Signal>,
@@ -149,6 +160,7 @@ pub(super) struct Signals {
     // The last check, until it is answered.
     unanswered: Option<Instant>,
     asking: bool,
+    retreat_call: RetreatCall,
     incoming: Option<(String, Instant)>,
     last_line: Option<Instant>,
     announced: Option<Kind>,
@@ -220,6 +232,11 @@ impl Signals {
                 signal.kind, signal.member.place
             );
         }
+        if signal.kind == Kind::Run {
+            // A valid order takes effect even if the caller dies in the
+            // same event drain. It also cancels a pending echo.
+            self.retreat_call = RetreatCall::Heard;
+        }
         self.heard.retain(|s| {
             s.member != signal.member || (s.kind != signal.kind && signal.closes != Some(s.kind))
         });
@@ -277,7 +294,9 @@ impl Signals {
 
     fn sent(&mut self, kind: Kind, now: Instant) {
         self.last_line = Some(now);
-        if kind == Kind::Incoming {
+        if kind == Kind::Run {
+            self.retreat_call = RetreatCall::Sent;
+        } else if kind == Kind::Incoming {
             self.incoming = None;
         } else if kind == Kind::Check {
             self.asking = false;
@@ -367,12 +386,24 @@ impl Host {
         }
     }
 
+    pub(crate) fn heard_run(&self) -> bool {
+        self.signals.retreat_call == RetreatCall::Heard
+    }
+
+    pub(crate) fn announce_run(&mut self) {
+        self.signals.retreat_call = RetreatCall::Pending;
+    }
+
     pub(crate) fn group_line(&mut self, now: Instant, pulling: bool) -> bool {
         if self.pull_world(now).is_none() || self.world.group().is_none() {
             return false;
         }
         if !self.signals.heard.is_empty() || !self.signals.unmatched.is_empty() {
             self.signals.refresh(&roster(&self.world), now);
+        }
+        if self.retreat.called() {
+            return self.signals.retreat_call == RetreatCall::Pending
+                && self.send_signal(Kind::Run, now);
         }
         let band = (self.options.rest_below(), self.options.rest_until());
         let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {

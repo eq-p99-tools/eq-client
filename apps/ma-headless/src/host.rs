@@ -126,6 +126,7 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     return_progress: Option<Progress>,
+    pub(crate) retreat: crate::run::camp::Retreat,
     pub(crate) swings: crate::run::camp::Swings,
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
@@ -186,6 +187,7 @@ impl Host {
             admission: None,
             goal_bound: false,
             return_progress: None,
+            retreat: crate::run::camp::Retreat::default(),
             swings: crate::run::camp::Swings::default(),
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
@@ -394,6 +396,9 @@ impl Host {
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
+        }
+        if self.queue.group_managed {
+            self.retreat.death(&self.world, update);
         }
         self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
@@ -724,14 +729,10 @@ impl Host {
         self.queue.group_managed && !self.done() && !self.camp_due(now)
     }
 
-    pub(crate) fn camp_dead(&self, now: Instant) -> bool {
-        self.in_run(now) && self.world.is_dead()
-    }
-
-    pub(crate) fn camp_attackers(&self, now: Instant) -> impl Iterator<Item = (u16, bool)> + '_ {
+    pub(crate) fn camp_threats(&self, now: Instant) -> impl Iterator<Item = (u16, u16)> + '_ {
         self.controller
             .iter()
-            .flat_map(move |agent| agent.group_attackers(&self.world, self.elapsed(now)))
+            .flat_map(move |agent| agent.group_threats(&self.world, self.elapsed(now)))
     }
 
     pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {

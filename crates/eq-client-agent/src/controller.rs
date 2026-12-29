@@ -284,7 +284,18 @@ impl AgentController {
         world: &'a ClientWorld,
         elapsed: Duration,
     ) -> impl Iterator<Item = (u16, bool)> + 'a {
-        self.evidence.group_attackers(world, elapsed)
+        self.group_threats(world, elapsed)
+            .map(|(id, victim)| (id, world.is_player(victim)))
+    }
+
+    /// One (NPC, current victim) spawn ID pair per live attacker this client
+    /// sees fighting its group. Includes held NPCs, just like the personal attack check.
+    pub fn group_threats<'a>(
+        &'a self,
+        world: &'a ClientWorld,
+        elapsed: Duration,
+    ) -> impl Iterator<Item = (u16, u16)> + 'a {
+        self.evidence.group_threats(world, elapsed)
     }
 
     /// Update before choosing a camp phase. Only walking to a held creature

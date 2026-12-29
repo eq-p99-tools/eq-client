@@ -295,14 +295,13 @@ impl Pull {
             {
                 self.departed[s.host.slot as usize - 1] = true;
                 s.host.leave_plan(now);
+            } else {
+                s.host.check_retreat(plan, now);
             }
         }
-        let puller = sessions
-            .iter()
-            .position(|s| plan.roles[s.host.slot as usize - 1] == Role::Puller);
-        if let Some(orders) = self.retreat.orders(plan, sessions, now) {
-            return Ok(orders);
-        }
+        let puller = sessions.iter().position(|s| {
+            plan.roles[s.host.slot as usize - 1] == Role::Puller && !s.host.retreat.called()
+        });
         let mut directive = None;
         if let Some(i) = puller {
             sessions[i].host.sight.watch();
@@ -332,6 +331,8 @@ impl Pull {
             directive = self.step(plan, &mut sessions[i].host, now, ready);
         } else {
             self.walk = Walk::Waiting;
+            self.active = None;
+            self.tag = None;
         }
         // A cancelled approach can already have a hold if the NPC swung first.
         if matches!(self.walk, Walk::Done(_)) {
