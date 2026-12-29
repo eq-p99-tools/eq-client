@@ -11,7 +11,7 @@ in policy or recording mode refuse public servers.
 > **Core Phase 1 Requirement:** Watch one character play in the **graphical client** alongside **headless party members**, take over immediately with manual input, and explicitly hand control back—with both hosts sharing the same gameplay mechanics, `HeuristicMeleePolicy`, trained IPC policies, rule-based Phase 1 `GoalSource`, and causal `.eqtraj` recording.
 >
 > **Phase 1 Scope:** Solo and group **melee combat** (`Solo`, `MainTank`, `MeleeDps`: engage, position/face/chase, auto-attack, melee abilities, `/consider`, `/assist`, adds/fleeing, sit/stand regen, death/respawn recovery) on **local private EQEmu or any human-approved server** (including the previously protected Project 1999, TAKP, Quarm, and public EQEmu servers, with explicit human approval at all times), plus graphical takeover/handback (`HumanTakeover` DAgger capture), multi-session headless execution, and async batched IPC.
-> **Deferred to Phase 2+:** `Puller` role, looting, trading, spellcasting, and the Tier 2 strategic/social LLM planner.
+> **Deferred to later milestones (proposed after Phase 1; order provisional pending Adam):** `Puller` role, looting, trading, spellcasting, fixed Rust bank/merchant/trade/quest routines, and the Tier 2 strategic/social LLM planner.
 >
 > **Compatibility Policy:** `v0.2.0-rc.2` is cut and contains an early, off-by-default preview of agent control, but **we require no backwards compatibility for that preview surface**—scrap and replace it cleanly rather than keeping deprecation shims.
 
@@ -801,3 +801,17 @@ Phase 1 is complete when **all 7 milestones** pass on a local private EQEmu serv
 7. **Batched IPC, fault-injection & cleanup PR landed:**
    - Exercise batched IPC across 6 concurrent agents under normal load (reporting separate serialization, loopback, inference, and end-to-end latency percentiles) AND under fault injection (>80 ms / >300 ms latency, disconnects/reconnects, stale/duplicate/out-of-order/previous-session/pre-takeover replies).
    - Land the consolidated cleanup PR retiring `apps/ma-agent`, agent-only files in `eq-client-script/src/control/`, `eq-client-render/src/script/control/{agent,battle,observe}.rs` (after moving takeover input detection), `online.rs` agent event-journal hooks, old doc sections, and obsolete MCP CI checks—while keeping `--script-control`, `eqscript`, and ordinary UI/script tests green.
+
+---
+
+## 10. Proposed Later Milestones: Interruptible Routines and Rule-Based Looting
+
+**Status:** Proposal only, not implemented. Milestone timing and order are provisional pending Adam. This section adds no schema or `v1` fixture changes and leaves the Phase 1 melee scope untouched.
+
+### A. Fixed interruptible routines in Rust (proposed Milestone 3)
+
+Multi-step window procedures—bank, merchant purchases and sales, player-to-player trade, and NPC dialogue or multi-slot quest turn-ins—are fixed routines in Rust, not learned actions. Neither the fast tactical model nor the slower planner clicks through windows. The planner chooses the goal, and a fixed Rust routine carries it out. The routine stops immediately when the character is attacked, using the same condition as breaking `Rest` in `GoalSource` (`is_hitting_me`). After the interruption, the fast tactical model keeps the character safe and resumes fighting; the routine does not click through combat. These routines need to be in this spec before `eq-c27g` proceeds.
+
+### B. Rule-based corpse looting (proposed Milestone 2)
+
+Looting is a rule in `GoalSource` beside `Rest`, not a learned action and not a new model head. When the active goal has no live target and a lootable corpse lies in the camp, `GoalSource` starts looting. A fixed routine walks to the corpse, opens it, takes items by rule, and closes it. The routine stops at once when anything hits the character, leaving safety to the fast tactical model. If the model needs to know why the character is walking to a corpse, the observation's existing `goal` field carries that reason; no new action label is required.
