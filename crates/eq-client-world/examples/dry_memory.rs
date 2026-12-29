@@ -1,18 +1,22 @@
 //! Measures the zone-entry copies named in the DRY memory audit (`eq-phx5`,
-//! findings 2, 3 and 4) for a local installation, plus resident memory
-//! before and after each entry and over repeated zone changes.
+//! findings 2, 3 and 4), character/item texture retention and GPU image size
+//! growth over many distinct models, resident memory before and after each
+//! entry, and repeated zone changes.
 //!
 //! Run only when Shiori is free of live testing:
 //!
 //! ```text
 //! cargo run --release -p eq-client-world --example dry_memory -- \
-//!     <installation> [--changes N] <zone>...
+//!     <installation> [--changes N] [--models N] [--items N] <zone>...
 //! ```
 //!
-//! Output is one JSON line per entry and a final `readers` map naming what
-//! reads each retained copy after loading. Bytes are counted from capacities
-//! and Parry's triangle-mesh accounting; resident memory is this process's
-//! working set from `sysinfo`.
+//! `--models` (default 30) enters the zone and meets distinct character models
+//! one after the other, keeping each prepared model as `NearbyEntities` does.
+//! `--items` (default 30) samples installed item models and builds their
+//! textures. Output is one JSON line per entry and a final `readers` map
+//! naming what reads each retained copy after loading. Bytes are counted from
+//! capacities and Parry's triangle-mesh accounting; resident memory is this
+//! process's working set from `sysinfo`.
 
 use bevy::{
     ecs::system::RunSystemOnce,
@@ -20,9 +24,12 @@ use bevy::{
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
 };
-use eq_client_assets::{ZoneAsset, ZonePrimitive, characters::CharacterArchives};
+use eq_client_assets::{
+    ZoneAsset, ZonePrimitive, ZoneTexture, characters::CharacterArchives, items::ItemModels,
+};
 use eq_client_movement::PlayerBody;
 use eq_client_world::{
+    character::{self, PreparedCharacter},
     gpu_assets,
     staged::{Staged, Stages},
     zone::{Entry, Preparing, SceneSource},
@@ -68,13 +75,16 @@ impl Stores {
         ));
     }
 
-    fn memory_bytes(&self) -> Value {
-        let image_count = self.images.iter().count();
-        let image_data: usize = self
-            .images
+    fn image_data_bytes(&self) -> usize {
+        self.images
             .iter()
             .map(|(_, image)| image.data.as_ref().map_or(0, Vec::capacity))
-            .sum();
+            .sum()
+    }
+
+    fn memory_bytes(&self) -> Value {
+        let image_count = self.images.iter().count();
+        let image_data = self.image_data_bytes();
         let mut mesh_count = 0;
         let mut vertices = 0;
         let mut indices = 0;
@@ -113,6 +123,41 @@ fn rss_bytes() -> u64 {
 
 fn mb(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
+}
+
+/// Decoded and source-compressed texture bytes, with a BC mip-chain estimate
+/// (4/3 of the top-level blocks, or of RGBA8 where no blocks exist).
+fn texture_stats(textures: &[ZoneTexture]) -> Value {
+    let decoded: usize = textures
+        .iter()
+        .map(|texture| texture.rgba8.capacity())
+        .sum();
+    let compressed: usize = textures
+        .iter()
+        .filter_map(|texture| texture.compressed.as_ref())
+        .map(|blocks| blocks.blocks.capacity())
+        .sum();
+    let compressed_count = textures
+        .iter()
+        .filter(|texture| texture.compressed.is_some())
+        .count();
+    let bc_mip_estimate: usize = textures
+        .iter()
+        .map(|texture| {
+            let top = texture
+                .compressed
+                .as_ref()
+                .map_or(texture.rgba8.len(), |blocks| blocks.blocks.len());
+            top * 4 / 3
+        })
+        .sum();
+    json!({
+        "textures": textures.len(),
+        "decoded_bytes": decoded,
+        "compressed_textures": compressed_count,
+        "compressed_top_level_bytes": compressed,
+        "bc_mip_estimate_bytes": bc_mip_estimate,
+    })
 }
 
 fn primitives_bytes(primitives: &[ZonePrimitive]) -> usize {
@@ -170,12 +215,183 @@ fn zone_bytes(zone: &ZoneAsset) -> Value {
     })
 }
 
+/// The first `count` distinct race/gender character models.
+fn character_models(count: usize) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for race in 1..=500 {
+        for gender in 0..3 {
+            if let Some(name) = eq_client_core::races::model(race, gender)
+                && !names.contains(&name)
+            {
+                names.push(name);
+                if names.len() >= count {
+                    return names;
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Meets distinct character models one after another in the zone, keeping
+/// each prepared model as `NearbyEntities` does for the zone visit. Reports
+/// retained asset texture bytes, uploaded image bytes and RSS growth.
+fn measure_character_models(
+    source: &SceneSource<'_>,
+    zone: &str,
+    stores: &mut Stores,
+    count: usize,
+) -> Value {
+    if count == 0 {
+        return json!({ "requested": 0 });
+    }
+    let rss_before = mb(rss_bytes());
+    let mut retained: Vec<PreparedCharacter> = Vec::new();
+    let mut rows = Vec::new();
+    let (mut loaded, mut failed) = (0_usize, 0_usize);
+    let mut decoded_total = 0_usize;
+    let mut compressed_total = 0_usize;
+    let mut compressed_count = 0_usize;
+    let mut bc_estimate_total = 0_usize;
+    let mut gpu_total = 0_usize;
+    for model in character_models(count) {
+        let before_images = stores.image_data_bytes();
+        let before_count = stores.images.iter().count();
+        match source.character(zone, model) {
+            Ok(asset) => {
+                let stats = texture_stats(&asset.textures);
+                let decoded = stats["decoded_bytes"].as_u64().unwrap_or(0) as usize;
+                let compressed = stats["compressed_top_level_bytes"].as_u64().unwrap_or(0) as usize;
+                let compressed_here = stats["compressed_textures"].as_u64().unwrap_or(0) as usize;
+                let bc_estimate = stats["bc_mip_estimate_bytes"].as_u64().unwrap_or(0) as usize;
+                let mut staged = stores.stage();
+                let prepared = character::prepare(asset, &mut staged);
+                let prepared_cpu = prepared.as_ref().map_or(0, PreparedCharacter::memory_bytes);
+                stores.install(staged);
+                let gpu_delta = stores.image_data_bytes().saturating_sub(before_images);
+                let gpu_images = stores.images.iter().count().saturating_sub(before_count);
+                decoded_total += decoded;
+                compressed_total += compressed;
+                compressed_count += compressed_here;
+                bc_estimate_total += bc_estimate;
+                gpu_total += gpu_delta;
+                loaded += 1;
+                rows.push(json!({
+                    "model": model,
+                    "textures": stats,
+                    "prepared_cpu_bytes": prepared_cpu,
+                    "gpu_image_count": gpu_images,
+                    "gpu_image_bytes": gpu_delta,
+                    "rss_mb": mb(rss_bytes()),
+                }));
+                if let Some(prepared) = prepared {
+                    retained.push(prepared);
+                } else {
+                    failed += 1;
+                }
+            }
+            Err(error) => {
+                failed += 1;
+                rows.push(json!({ "model": model, "error": error.to_string() }));
+            }
+        }
+    }
+    let retained_cpu: usize = retained.iter().map(PreparedCharacter::memory_bytes).sum();
+    json!({
+        "requested": count,
+        "loaded": loaded,
+        "failed": failed,
+        "retained_models": retained.len(),
+        "retained_cpu_bytes": retained_cpu,
+        "decoded_total_bytes": decoded_total,
+        "compressed_textures": compressed_count,
+        "compressed_top_level_total_bytes": compressed_total,
+        "bc_mip_estimate_total_bytes": bc_estimate_total,
+        "gpu_image_bytes_total": gpu_total,
+        "rss_before_mb": rss_before,
+        "rss_after_mb": mb(rss_bytes()),
+        "rss_growth_mb": mb(rss_bytes()) - rss_before,
+        "models": rows,
+    })
+}
+
+/// Samples installed item models, builds their textures and reports source
+/// blocks, uploaded image bytes and the compressed-size estimate.
+fn measure_item_models(directory: &Path, count: usize) -> Result<Value, Box<dyn Error>> {
+    if count == 0 {
+        return Ok(json!({ "requested": 0 }));
+    }
+    let mut library = ItemModels::open(directory)?;
+    let mut names: Vec<String> = library.names().map(str::to_owned).collect();
+    names.sort_unstable();
+    let step = names.len().div_ceil(count).max(1);
+    let mut stores = Stores::default();
+    let mut handles = Vec::new();
+    let mut rows = Vec::new();
+    let (mut loaded, mut failed) = (0_usize, 0_usize);
+    let (mut decoded_total, mut compressed_total, mut compressed_count) = (0, 0, 0);
+    let (mut bc_estimate_total, mut gpu_total) = (0_usize, 0_usize);
+    for name in names.iter().step_by(step).take(count) {
+        let before_images = stores.image_data_bytes();
+        let before_count = stores.images.iter().count();
+        match library.model(name) {
+            Ok(Some(mut model)) => {
+                let stats = texture_stats(&model.textures);
+                let decoded = stats["decoded_bytes"].as_u64().unwrap_or(0) as usize;
+                let compressed = stats["compressed_top_level_bytes"].as_u64().unwrap_or(0) as usize;
+                let compressed_here = stats["compressed_textures"].as_u64().unwrap_or(0) as usize;
+                let bc_estimate = stats["bc_mip_estimate_bytes"].as_u64().unwrap_or(0) as usize;
+                let built = gpu_assets::BuiltTextures::of(
+                    std::mem::take(&mut model.textures),
+                    "item texture",
+                );
+                let stored = built.store(&mut stores.images);
+                handles.extend(stored);
+                let gpu_delta = stores.image_data_bytes().saturating_sub(before_images);
+                let gpu_images = stores.images.iter().count().saturating_sub(before_count);
+                decoded_total += decoded;
+                compressed_total += compressed;
+                compressed_count += compressed_here;
+                bc_estimate_total += bc_estimate;
+                gpu_total += gpu_delta;
+                loaded += 1;
+                rows.push(json!({
+                    "item": name,
+                    "textures": stats,
+                    "gpu_image_count": gpu_images,
+                    "gpu_image_bytes": gpu_delta,
+                }));
+            }
+            Ok(None) => failed += 1,
+            Err(error) => {
+                failed += 1;
+                rows.push(json!({ "item": name, "error": error.to_string() }));
+            }
+        }
+    }
+    Ok(json!({
+        "requested": count,
+        "library_names": names.len(),
+        "loaded": loaded,
+        "failed": failed,
+        "decoded_total_bytes": decoded_total,
+        "compressed_textures": compressed_count,
+        "compressed_top_level_total_bytes": compressed_total,
+        "bc_mip_estimate_total_bytes": bc_estimate_total,
+        "gpu_image_bytes_total": gpu_total,
+        "kept_handles": handles.len(),
+        "items": rows,
+    }))
+}
+
 /// Runs one entry, returns its counts and leaves the assets installed in
 /// `stores` so repeated changes reveal what those stores keep.
 fn enter_zone(
     directory: &Path,
     zone: &str,
     stores: &mut Stores,
+    models: usize,
+    items: usize,
 ) -> Result<(Value, f64), Box<dyn Error>> {
     let archives = CharacterArchives::default();
     let source = SceneSource {
@@ -209,18 +425,24 @@ fn enter_zone(
         titanium_swimming: true,
         terrain_only: false,
     };
-    let prepared = entry.prepare(preparing, stores.stage());
-    let prepared_sizes = prepared.memory_bytes();
-    let staged = prepared.staged;
-    stores.install(staged);
-    let mut world = World::new();
-    prepared.scene.spawn(&mut world.commands());
-    world.flush();
-    let rss_loaded = mb(rss_bytes());
+    let (prepared_sizes, rss_loaded) = {
+        let prepared = entry.prepare(preparing, stores.stage());
+        let sizes = prepared.memory_bytes();
+        let staged = prepared.staged;
+        stores.install(staged);
+        let mut world = World::new();
+        prepared.scene.spawn(&mut world.commands());
+        world.flush();
+        (sizes, mb(rss_bytes()))
+    };
+    let character_models = measure_character_models(&source, zone, stores, models);
+    let item_models = measure_item_models(directory, items)?;
     Ok((
         json!({
             "zone_asset": asset_sizes,
             "prepared_entry": prepared_sizes,
+            "character_models": character_models,
+            "item_models": item_models,
         }),
         rss_loaded,
     ))
@@ -228,15 +450,18 @@ fn enter_zone(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
-    let usage = "supply an EQ install directory, optional --changes N and zones";
+    let usage = "supply an EQ install directory, optional --changes/--models/--items N and zones";
     let directory = PathBuf::from(args.next().ok_or(usage)?);
     let mut changes = 1_usize;
+    let mut models = 30_usize;
+    let mut items = 30_usize;
     let mut zones = Vec::new();
     while let Some(arg) = args.next() {
-        if arg == "--changes" {
-            changes = args.next().ok_or(usage)?.parse()?;
-        } else {
-            zones.push(arg);
+        match arg.as_str() {
+            "--changes" => changes = args.next().ok_or(usage)?.parse()?,
+            "--models" => models = args.next().ok_or(usage)?.parse()?,
+            "--items" => items = args.next().ok_or(usage)?.parse()?,
+            _ => zones.push(arg),
         }
     }
     if zones.is_empty() {
@@ -260,6 +485,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "scene CPU copies (SceneLights LitMesh/Worked, doors PickMesh/collision)": "lighting colours vertex colours on light changes (crates/eq-client-world/src/lighting.rs); door picking/aim_points (doors.rs)",
                 "regions (OnlineState.regions, PreparedEntry.regions, ZoneLiquids bodies)": "liquid/zone-line/medium queries each movement step; script exit search clones; with Arc (PR #1780) clones share tree and differ only in liquids bytes",
                 "process terrain index cache": "process-wide LazyLock TerrainCache in crates/eq-client-world/src/zone.rs:19-20, survives every zone leave (bound 24 / 256 MiB)",
+                "character asset textures (PreparedCharacter.asset.textures, read after upload)": "graphics pack Apply: CharacterSources::capture retains Arc<CharacterAsset> from AnimatedCharacter/Model/NearbyEntities, read() calls reload_model and BuiltTextures::of(asset.textures.clone()) (crates/eq-client-world/src/character/graphics.rs:37-127,118; crates/eq-client-render/src/options_windows/pack_refresh.rs:53-60,83,136-147); pack-error retry/fallback via has_model_overlay/pack_only/reload_model (crates/eq-client-assets/src/characters/visual.rs:127-150; world/character/graphics.rs:86-91); worn gear outfit_texture retries a pack error with installed material (assets/characters/model.rs:697-712; render/outfit.rs:60-85) and tints reuse material handles (render/outfit.rs:94-118); creation/luclin dress_materials, beard/eye layers, eyes and hair attachments clone/retint decoded pixels (assets/characters/appearance.rs:137,180,249-263,356,467-495; model.rs:352-377); creation preview retains PreparedCharacter (render/creation_preview.rs:92-100)",
+                "item model textures (read after upload)": "item_models::Decoded::of takes ItemModel.textures when building a shape (crates/eq-client-world/src/item_models.rs:111-115); ItemLibrary::reload_graphics on Apply (item_models.rs:198-218; render/options_windows/pack_refresh.rs:134-136); skeletal actor items retain their CharacterAsset textures beside the shape (assets/items/actor.rs:108-116; world/item_models.rs:71-76,380-393)",
             },
             "event": "readers"
         })
@@ -269,7 +496,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for change in 1..=changes {
         for zone in &zones {
             let rss_before = mb(rss_bytes());
-            let (sizes, rss_loaded) = enter_zone(&directory, zone, &mut stores)?;
+            let (sizes, rss_loaded) = enter_zone(&directory, zone, &mut stores, models, items)?;
             let rss_left = mb(rss_bytes());
             let (cached_meshes, cached_bytes) = eq_client_world::zone::retained_terrain_index();
             println!(
