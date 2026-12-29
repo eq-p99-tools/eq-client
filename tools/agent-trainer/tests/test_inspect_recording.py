@@ -331,3 +331,58 @@ def test_solo_inspection_sums_independent_slots_and_ignores_walkout_and_return_m
     assert fsum["retreat_sec"] == pytest.approx(0.0)
     assert fsum["deaths"] == 0
     assert fsum["lost_frames"] == 0
+
+
+def test_inspection_preserves_given_path_in_text_and_json_for_same_basename_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Multiple `run.eqtraj` recordings show the path as given in both text headings and JSON."""
+    heur = TrajectorySource(kind="Heuristic")
+    rel_paths = ["TRG2/out/run.eqtraj", "TRG3/out/run.eqtraj"]
+    for idx, rel in enumerate(rel_paths, start=1):
+        rec_path = tmp_path / rel
+        rec_path.parent.mkdir(parents=True, exist_ok=True)
+        frame = TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=1,
+            session_id=7000 + idx,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=0,
+            episode_reset=True,
+            recurrent_reset=True,
+            fallback_tick=False,
+            source=heur,
+            obs=make_solo_obs(tick_ms=1000),
+            intent=AgentIntent(locomotion=LocomotionIntent(kind="Idle"), combat=CombatIntent()),
+        )
+        n = write_eqtraj(rec_path, _header(), [frame])
+        write_recording_report(
+            rec_path,
+            RecordingReport(
+                frames=n,
+                bytes=rec_path.stat().st_size,
+                lost=0,
+                observation_revision=OBSERVATION_REVISION,
+            ),
+        )
+
+    monkeypatch.chdir(tmp_path)
+
+    main([*rel_paths, "--format", "text"])
+    out_text = capsys.readouterr().out
+    assert "=== TRG2/out/run.eqtraj (" in out_text
+    assert "=== TRG3/out/run.eqtraj (" in out_text
+    assert "=== run.eqtraj (" not in out_text
+
+    main([*rel_paths, "--format", "json"])
+    out_json = json.loads(capsys.readouterr().out)
+    assert isinstance(out_json, list)
+    assert [r["path"] for r in out_json] == rel_paths
+    assert [r["file"] for r in out_json] == ["run.eqtraj", "run.eqtraj"]
+
+    # Legacy dict without `path` still formats using `file`.
+    legacy = {k: v for k, v in out_json[0].items() if k != "path"}
+    assert format_inspection_report(legacy).startswith("=== run.eqtraj (")

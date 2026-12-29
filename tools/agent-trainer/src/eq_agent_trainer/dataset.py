@@ -1585,9 +1585,10 @@ def format_inspection_report(report: dict[str, Any]) -> str:
     clean = "clean" if report["clean"] else f"unclean ({report.get('integrity_reason')})"
     lost = fsum["lost_frames"]
     lost_str = "unknown" if lost is None else str(lost)
+    label = report.get("path") or report["file"]
 
     lines = [
-        f"=== {report['file']} ({kind}, rev={rev}, {clean}) ===",
+        f"=== {label} ({kind}, rev={rev}, {clean}) ===",
         (
             f"  Frames: kept={report['frames_kept']}/{report['frames_total']} "
             f"(excluded={report['frames_excluded']}, lost={lost_str}, "
@@ -1639,27 +1640,29 @@ def format_inspection_report(report: dict[str, Any]) -> str:
 
 def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
     """Run integrity, revision, exclusion, velocity, stuck, and training-value checks."""
+    given_path = str(eqtraj_path)
     path = Path(eqtraj_path)
     res = read_eqtraj_checked(path)
     integrity = check_recording_integrity(path, res)
     exclusions = read_recording_exclusions(path)
-    raw_stuck = check_recording_stuck_safety(res.frames, source=path.name)
+    raw_stuck = check_recording_stuck_safety(res.frames, source=given_path)
 
     applied = apply_recording_exclusions(
-        res.frames, exclusions, source=path.name, require_contiguous_ticks=False
+        res.frames, exclusions, source=given_path, require_contiguous_ticks=False
     )
     kept_frames = [f for seg in applied.segments for f in seg.frames]
     kept_indices = [i for seg in applied.segments for i in seg.frame_indices]
-    vel = check_recording_velocity_sanity(kept_frames, source=path.name)
+    vel = check_recording_velocity_sanity(kept_frames, source=given_path)
     self_vel = check_recording_self_velocity_consistency(
-        kept_frames, source=path.name, frame_indices=kept_indices
+        kept_frames, source=given_path, frame_indices=kept_indices
     )
     kept_stuck = check_recording_stuck_safety(
-        kept_frames, source=path.name, frame_indices=kept_indices
+        kept_frames, source=given_path, frame_indices=kept_indices
     )
     lost_frames = None if integrity.report is None else integrity.report.lost
     training_value = summarize_recording_training_value(applied.segments, lost_frames=lost_frames)
     return {
+        "path": given_path,
         "file": path.name,
         "clean": integrity.clean,
         "integrity_reason": integrity.reason,
