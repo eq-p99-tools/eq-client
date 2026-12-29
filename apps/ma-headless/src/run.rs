@@ -26,6 +26,7 @@ pub(crate) struct Output {
     writer: Option<TrajectoryWriter>,
     missed: u64,
     spoken: bool,
+    healer: Option<u32>,
     time_limit_slots: Vec<u32>,
     #[cfg(test)]
     pub(crate) recorded: Vec<(u32, u64)>,
@@ -53,7 +54,7 @@ impl Output {
 
     pub fn record(&mut self, frame: Option<TrajectoryFrame>) {
         let Some(frame) = frame else { return };
-        if self.timed_out(frame.agent_id) {
+        if self.healer == Some(frame.agent_id) || self.timed_out(frame.agent_id) {
             return;
         }
         #[cfg(test)]
@@ -84,7 +85,12 @@ impl Output {
         let Some(writer) = self.writer else {
             return Ok(());
         };
-        let report = writer.finish_group(&self.time_limit_slots, self.spoken);
+        let timed: Vec<_> = self
+            .time_limit_slots
+            .into_iter()
+            .filter(|slot| Some(*slot) != self.healer)
+            .collect();
+        let report = writer.finish_group(&timed, self.spoken);
         eprintln!(
             "recorded {} frames, lost {} frames and {} terminal observations",
             report.frames, report.lost, self.missed
@@ -134,6 +140,12 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
         None
     };
     let mut output = Output::open(options)?;
+    output.healer = args.camp_plan.as_ref().and_then(|plan| {
+        launches
+            .iter()
+            .map(|launch| launch.slot)
+            .find(|slot| plan.healer(*slot))
+    });
     let mut sessions = Vec::with_capacity(launches.len());
     let mut result = drive(
         &mut sessions,
@@ -245,6 +257,9 @@ fn drive(
             let id = launch.slot;
             match Session::launch(launch, duration, Instant::now()) {
                 Ok(mut session) => {
+                    if let Some(plan) = args.camp_plan.as_ref().filter(|plan| plan.healer(id)) {
+                        session.host.configure_healer(plan.heal_limits());
+                    }
                     session.host.attach(
                         cache.as_ref(),
                         link.as_ref().is_some_and(InferenceLink::ready),

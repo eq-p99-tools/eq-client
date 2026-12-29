@@ -234,6 +234,12 @@ impl AgentController {
         completed
     }
 
+    /// Support characters never open melee. A pending heal also preempts
+    /// sitting or walking until it completes.
+    pub fn set_healer(&mut self, casting: bool) {
+        self.heuristic.healer = Some(casting);
+    }
+
     /// Supply this character's own mana to the built-in rules only.
     pub fn set_mana_percent(&mut self, percent: Option<u8>) {
         self.goals.mana = percent.filter(|_| self.timeline.uses_heuristic());
