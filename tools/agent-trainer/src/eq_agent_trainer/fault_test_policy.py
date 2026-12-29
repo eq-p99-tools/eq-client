@@ -128,13 +128,19 @@ def _clamp(val: float, lo: float, hi: float) -> float:
 
 
 def _relative_turn(dx: float, dy: float, heading_units: float) -> float:
-    """Compute bounded [-0.5, 0.5] turn command toward `(dx, dy)` in EQ 512-unit heading space."""
+    """Compute bounded [-0.5, 0.5] clockwise turn command toward `(dx, dy)` in EQ heading space.
+
+    Matches `crates/eq-client-axes/src/lib.rs` (`+X` west, `+Y` north, heading 0 = `+Y`,
+    128 = `+X`, 512 = full counter-clockwise turn), `crates/eq-client-agent/src/obs.rs`
+    (`relative_bearing`: positive clockwise/right, negative counter-clockwise/left), and
+    `crates/eq-client-agent/src/steering.rs` (`Steering::direct`: positive `turn` decreases
+    heading, turning right).
+    """
     if abs(dx) < 1e-4 and abs(dy) < 1e-4:
         return 0.0
-    # EQ heading: 0 = +Y (North), 128 = +X (East), 512 units = 2*pi
     desired_rad = math.atan2(dx, dy)
-    self_rad = (heading_units / 512.0) * (2.0 * math.pi)
-    diff = math.atan2(math.sin(desired_rad - self_rad), math.cos(desired_rad - self_rad))
+    self_rad = (heading_units / 512.0) * math.tau
+    diff = math.atan2(math.sin(self_rad - desired_rad), math.cos(self_rad - desired_rad))
     return _clamp(diff / math.pi, -0.5, 0.5)
 
 
