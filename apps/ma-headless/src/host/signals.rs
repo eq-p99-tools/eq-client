@@ -114,33 +114,27 @@ struct Signal {
 }
 
 fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Option<Signal> {
-    // A question mark is significant for "oom?" and "lom?". Prefer
-    // the question over a bare low-mana call, even with trailing punctuation.
+    // Only questions can match a question. Never turn "run?" into an order.
     let text = text.trim();
     let bare = text.trim_end_matches(['!', '.', '?', ',']);
-    let line = if text[bare.len()..].contains('?') {
-        PHRASES
-            .iter()
-            .find(|p| {
-                p.channel == channel
-                    && p.words
-                        .strip_suffix('?')
-                        .is_some_and(|w| w.eq_ignore_ascii_case(bare))
-            })
-            .map_or(bare, |p| p.words)
-    } else {
-        bare
-    };
+    let question = text.contains('?');
     for row in PHRASES.iter().filter(|row| row.channel == channel) {
-        let argument = if row.argument {
-            let Some((words, argument)) = line.split_once(' ') else {
+        let argument = if question {
+            if row.kind != Kind::Check
+                || !bare.eq_ignore_ascii_case(row.words.trim_end_matches('?'))
+            {
+                continue;
+            }
+            None
+        } else if row.argument {
+            let Some((words, argument)) = bare.split_once(' ') else {
                 continue;
             };
             if argument.is_empty() || !words.eq_ignore_ascii_case(row.words) {
                 continue;
             }
             Some(argument.trim().chars().take(80).collect())
-        } else if line.eq_ignore_ascii_case(row.words) {
+        } else if bare.eq_ignore_ascii_case(row.words) {
             None
         } else {
             continue;

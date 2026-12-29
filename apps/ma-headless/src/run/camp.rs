@@ -39,13 +39,12 @@ enum Role {
     Healer,
 }
 
-// Only a named guard post or an actual transfer is an escape.
+// Only a guard post or an actual transfer is an escape.
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum Exit {
     Guards {
         point: [f32; 3],
-        names: Vec<String>,
         #[serde(default = "reach")]
         max_distance: f32,
     },
@@ -66,7 +65,6 @@ impl Exit {
             Self::Guards {
                 point,
                 max_distance,
-                ..
             }
             | Self::ZoneLine {
                 point,
@@ -81,12 +79,7 @@ impl Exit {
             && limit.is_finite()
             && limit > 0.
             && match self {
-                Self::Guards { names, .. } => {
-                    !names.is_empty()
-                        && names
-                            .iter()
-                            .all(|n| !n.trim().is_empty() && !n.chars().any(char::is_control))
-                }
+                Self::Guards { .. } => true,
                 Self::ZoneLine { zone, gather, .. } => {
                     !zone.eq_ignore_ascii_case(from)
                         && eq_client_core::zones::number(zone).is_some()
@@ -156,7 +149,7 @@ impl Plan {
             .is_some_and(|exit| !exit.valid(&plan.zone))
         {
             return Err(
-                "expected named guards or a zone line to another zone with a gathering point",
+                "expected a guard post or a zone line to another zone with a gathering point",
             );
         }
         if plan.spawns.is_empty()
@@ -485,10 +478,10 @@ mod tests {
         for (field, invalid) in [
             ("/zone", json!("no_such_zone")),
             ("/escape", json!([1, 2, 3])),
-            ("/escape/names", json!([])),
+            ("/escape", json!({"kind":"guards"})),
             (
                 "/escape",
-                json!({"kind":"guards","point":[1,2,3],"names":["  "]}),
+                json!({"kind":"guards","point":[1,2,3],"names":["a_guard"]}),
             ),
             (
                 "/escape",
@@ -496,7 +489,7 @@ mod tests {
             ),
             (
                 "/escape",
-                json!({"kind":"guards","point":[1,2,3],"names":["guard"],"max_distance":0}),
+                json!({"kind":"guards","point":[1,2,3],"max_distance":0}),
             ),
             ("/anchor/0", json!(1e80)),
             ("/radius", json!(2.99)),

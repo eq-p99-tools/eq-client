@@ -282,9 +282,11 @@ impl Pull {
         }
     }
 
-    // Return true once the whole party has entered the destination and
-    // starts its normal logout. A partial crossing must keep moving.
+    // Keep a survivor in transit in the count, even between admissions.
     fn retreat_orders(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) -> bool {
+        let retreat_underway = sessions
+            .iter()
+            .any(|s| s.host.in_run(now) && s.host.retreat.called());
         for s in &mut *sessions {
             let host = &mut s.host;
             if let Some(zone) = host
@@ -298,17 +300,14 @@ impl Pull {
                 host.leave_plan(now);
                 continue;
             }
-            host.check_retreat(plan, now);
+            host.check_retreat(plan, now, retreat_underway);
         }
-        // Keep the first arrival in the destination zone until the others
-        // actually arrive. The normal camp path sits and confirms logout.
-        if !sessions.is_empty()
-            && sessions.len() == plan.roles.len()
-            && sessions
-                .iter()
-                .all(|s| s.host.retreat.gathered() && s.host.in_run(now))
-        {
-            for session in &mut *sessions {
+        // Death and leaving the plan have their own outcomes. At least one
+        // survivor must have actually crossed before we start camping.
+        let survivor = |s: &Session| s.host.in_run(now) && !s.host.retreat.bound();
+        let mut crossing = sessions.iter().filter(|s| survivor(s)).peekable();
+        if crossing.peek().is_some() && crossing.all(|s| s.host.retreat.gathered()) {
+            for session in sessions.iter_mut().filter(|s| survivor(s)) {
                 session.host.end_group_run(now);
             }
             return true;

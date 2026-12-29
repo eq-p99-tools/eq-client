@@ -305,6 +305,8 @@ fn closing_punctuation_is_optional_but_questions_are_still_questions() {
     let parse_line =
         |words: &str| parse(&members()[0], ChatChannel::Group, words, now).map(|s| s.kind);
     for (words, kind) in [
+        ("RUN", Kind::Run),
+        ("run.", Kind::Run),
         ("RUN!", Kind::Run),
         ("Ready...", Kind::Ready),
         ("oom?!", Kind::Check),
@@ -313,5 +315,14 @@ fn closing_punctuation_is_optional_but_questions_are_still_questions() {
     ] {
         assert_eq!(parse_line(words), Some(kind));
     }
-    assert_eq!(parse_line("run now!"), None);
+    for words in [
+        "run now!",
+        "run?",
+        "RUN?!",
+        "inc?",
+        "inc a guard?",
+        "ready?",
+    ] {
+        assert_eq!(parse_line(words), None, "{words}");
+    }
 }

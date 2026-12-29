@@ -427,6 +427,9 @@ impl Host {
             }
         }
         let collision = if changes.reset == Some(Reset::Died) {
+            if self.queue.group_managed {
+                self.retreat.own_death(&self.world);
+            }
             self.motion.terminal_collision(&self.world)
         } else {
             None

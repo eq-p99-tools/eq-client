@@ -23,11 +23,20 @@ fn losing(dead: usize, living: usize, total: usize, attackers: usize) -> Option<
 pub(crate) struct Retreat {
     phase: Option<Phase>,
     quiet: Option<Instant>,
-    crossing: bool,
+    transfer: Transfer,
     returning: bool,
     arrived: bool,
     fallen: BTreeSet<String>,
     escape: Escape,
+}
+
+#[derive(Default)]
+enum Transfer {
+    #[default]
+    None,
+    Crossing,
+    // A death ends this member's part in the escape, even after re-entry.
+    Bound,
 }
 
 #[derive(Default)]
@@ -71,6 +80,9 @@ impl Retreat {
     pub(crate) fn gathered(&self) -> bool {
         self.across() && self.arrived
     }
+    pub(super) fn bound(&self) -> bool {
+        matches!(self.transfer, Transfer::Bound)
+    }
     pub(super) fn accept_zone(&mut self, plan: &Plan, zone: &str) -> bool {
         let Some(Exit::ZoneLine {
             zone: expected,
@@ -80,7 +92,7 @@ impl Retreat {
         else {
             return false;
         };
-        if !self.crossing || !zone.eq_ignore_ascii_case(expected) {
+        if !matches!(self.transfer, Transfer::Crossing) || !zone.eq_ignore_ascii_case(expected) {
             return false;
         }
         self.quiet = None;
@@ -97,20 +109,25 @@ impl Retreat {
         let Ok(id) = u16::try_from(death.spawn_id) else {
             return;
         };
-        if let Some(me) = world.player().filter(|me| me.spawn_id == id) {
-            // A bind outside the zone is not an escape.
-            self.crossing = false;
-            self.phase = None;
-            self.quiet = None;
-            self.arrived = false;
-            self.escape = Escape::Waiting;
-            self.fallen.insert(me.name.clone());
-        } else if let Some(row) = observed_roster(world)
+        if let Some(row) = observed_roster(world)
             .into_iter()
             .find(|m| m.spawn_id == Some(id))
         {
             self.fallen.insert(row.name);
         }
+    }
+
+    // The world confirms our death once, whether the death packet or the
+    // bind transfer arrives first. A bind is never a successful crossing.
+    pub(crate) fn own_death(&mut self, world: &ClientWorld) {
+        if let Some(me) = world.player() {
+            self.fallen.insert(me.name.clone());
+        }
+        *self = Self {
+            transfer: Transfer::Bound,
+            fallen: std::mem::take(&mut self.fallen),
+            ..Self::default()
+        };
     }
 }
 
@@ -172,14 +189,18 @@ impl Host {
             }
             self.announce_run();
         }
-        self.retreat.crossing = matches!(exit, Some(Exit::ZoneLine { .. }));
+        self.retreat.transfer = if matches!(exit, Some(Exit::ZoneLine { .. })) {
+            Transfer::Crossing
+        } else {
+            Transfer::None
+        };
         self.retreat.returning = exit.is_none();
         let goal = exit.map_or(plan.anchor, |e| e.route().0);
         self.retreat.phase = Some(Phase::Escape(goal));
         eprintln!("slot {} regrouping at {goal:?}", self.slot);
     }
 
-    pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant) {
+    pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant, retreat_underway: bool) {
         let Some(member) = self.camp_member(now) else {
             self.retreat.escape = Escape::Waiting;
             self.retreat.quiet = None;
@@ -193,10 +214,17 @@ impl Host {
         let here = [at.x, at.y, at.z];
         let fighting = member.fighting || self.camp_threats(now).next().is_some();
         if !self.retreat.called() {
+            if self.retreat.bound() && retreat_underway {
+                self.clear_run();
+                return;
+            }
             if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
                 self.retreat.fallen.clear();
+                self.retreat.transfer = Transfer::None;
             }
-            self.start_retreat(plan, now, here);
+            if !self.retreat.bound() || self.heard_run() {
+                self.start_retreat(plan, now, here);
+            }
         }
         match self.retreat.phase {
             Some(Phase::Gather(point)) => {
@@ -206,7 +234,8 @@ impl Host {
             Some(Phase::Escape(goal)) => {
                 let remaining = gap(here, goal);
                 // Reaching the coordinates does not prove we crossed.
-                let arrived = !self.retreat.crossing && arrived_at(here, goal);
+                let arrived =
+                    !matches!(self.retreat.transfer, Transfer::Crossing) && arrived_at(here, goal);
                 if !arrived {
                     let route = self.route_left(goal);
                     let hold = self.retreat.escape.hold(now, remaining, route);

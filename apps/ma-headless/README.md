@@ -219,27 +219,31 @@ Omit the optional escape to fight at camp. Replace old bare coordinates
 with one of these shapes using points measured for your zone.
 
 ~~~json
-{"kind":"guards","point":[8,-25,4],"names":["a_guard"],"max_distance":300}
+{"kind":"guards","point":[8,-25,4]}
 ~~~
 
 ~~~json
 {"kind":"zone-line","point":[12,40,4],"zone":"qeynos","gather":[1,2,4]}
 ~~~
 
-Name guards known to help against these enemies. The plan supplies that
-knowledge. For a zone line, put the first point beyond the boundary and
-the gathering point just inside the named destination. The maximum distance
-defaults to 300 units. Arriving at the source coordinates alone never
-counts as a transfer. Once all slots have crossed and gathered, the group
-sits and camps together. A confirmed logout then logs "retreated".
+Choose a post where the guards attack these enemies. For a zone line, put
+the first point beyond the boundary and the gathering point just inside
+the named destination. Both kinds accept an optional `max_distance` in
+units, which defaults to 300. Arriving at the source coordinates alone
+never counts as a transfer. Once all survivors still in the plan have
+crossed and gathered, they sit and camp together. A confirmed logout
+then logs "retreated". A member who dies and wakes up in the camp zone
+doesn't start the same escape again.
 
 An urgent group "run" can follow another line immediately. Repeating the
 same call waits ten seconds. Calls from current members match whole lines,
-ignoring case and closing punctuation. A question like "oom?" still asks
-for a mana check. Without a reachable escape the call brings members to
+ignoring case and closing punctuation except question marks. "oom?" and
+"mana check?" ask for a mana check. "run?", "inc?" and "ready?" give
+no orders. Without a reachable escape the call brings members to
 the anchor. After reaching guards or failing to make half a unit of progress
 for five seconds, members defend where they stand, including tank Taunt
-and pursuit relative to that spot. Once quiet for five seconds and rested,
+and pursuit relative to that spot. Hurt members sit and rest there once
+the fight ends. Once quiet for five seconds and rested,
 they return to camp and can pull again.
 
 Recording reports now carry observation revision 4. Train revision 3
