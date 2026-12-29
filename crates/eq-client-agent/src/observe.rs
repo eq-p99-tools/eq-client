@@ -1282,6 +1282,7 @@ mod tests {
                 created: scene.now,
                 position: eq_client_core::WorldPosition {
                     x: -distance,
+                    heading: 100.,
                     ..Default::default()
                 },
                 refused: None,
@@ -1335,6 +1336,48 @@ mod tests {
         let gone = chase_at(&mut scene, 179., 6);
         assert!(!gone.target.unwrap().combat.in_melee_range);
         assert!(!gone.goal_has_live_target);
+    }
+
+    #[test]
+    fn a_runner_that_got_away_and_comes_back_into_camp_is_walked_to_again() {
+        let mut scene = at_camp_limit(60, 15);
+        let reply = eq_network_game::combat::Consideration {
+            target_id: 8,
+            faction: 7,
+            color: crate::ConColor::Blue,
+            hit_points: None,
+        };
+        scene.game(WorldEvent::Consideration(reply));
+        scene.evidence.considered(
+            &scene.world,
+            Some((1, 8, scene.world.spawn(8).unwrap().revision)),
+            reply,
+        );
+        fighter_at(&mut scene, 170.);
+        let frame = chase_at(&mut scene, 178., 1);
+        strikes_in_place(&scene, frame);
+        assert!(!chase_at(&mut scene, 188., 2).goal_has_live_target);
+        // It stops inside the circle within ten seconds of the last blow.
+        fighter_at(&mut scene, 60.);
+        let mut position = scene.world.spawn(8).unwrap().state.position;
+        position.x = -30.;
+        scene.game(WorldEvent::Position {
+            spawn_id: 8,
+            position,
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        });
+        let mut tick = scene.tick();
+        tick.elapsed = Duration::from_secs(8);
+        let frame = scene.frame(tick).unwrap();
+        assert!(frame.goal_has_live_target);
+        let mut intent = crate::HeuristicMeleePolicy::default().decide(&decision(frame));
+        scene.goals.chases.constrain(&mut intent.locomotion);
+        assert!(matches!(
+            intent.locomotion,
+            crate::LocomotionIntent::StickTarget { spawn_id: 8, .. }
+        ));
     }
 
     #[test]
