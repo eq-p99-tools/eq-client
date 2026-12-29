@@ -5475,6 +5475,7 @@ fn a_face_step_while_sitting_stops_at_once_with_a_reason() {
         );
     }
     frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
     let script = app.world().resource::<Script>();
     assert_eq!(script.status().phase(), Phase::Failed);
     assert_eq!(

@@ -266,10 +266,10 @@ pub struct Steering {
 /// gate stays open for a standing or ducking player only (eqgame.exe
 /// 0x4a1e42, 0x4a1e50), and the turn keys write no turn rate behind it
 /// (0x4a2019, 0x4a2345): a seated player is turned by no turn key, mouse
-/// turn, mouse turn, follow or script face, camping or not. The camera stays
-/// free, a turn tried ends no camp, no heading is saved or put back, and a
-/// facing written outright by the server still lands.
-/// Read from the Titanium program; taken for every generation.
+/// turn or follow, camping or not. The camera stays free, a turn tried ends
+/// no camp, no heading is saved or put back, and the server's own direction
+/// still lands. Read from the Titanium program; taken for every generation.
+/// A script's facing is ours and follows the same rule.
 #[must_use]
 pub const fn seat_holds_facing(sitting: bool) -> bool {
     sitting

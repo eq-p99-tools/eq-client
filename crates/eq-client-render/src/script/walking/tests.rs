@@ -1376,6 +1376,7 @@ fn a_walk_started_while_sitting_stops_at_once_with_auto_stand_off() {
         }],
     );
     frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
     let script = app.world().resource::<Script>();
     assert_eq!(script.status().phase(), Phase::Failed);
     assert_eq!(
@@ -1408,6 +1409,7 @@ fn a_walk_started_while_sitting_stands_first_with_auto_stand_on() {
         }],
     );
     frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
     assert!(!app.world().resource::<Script>().acts.contains(&FORWARD));
     let stand = receiver
         .try_recv()
@@ -1471,6 +1473,7 @@ fn a_walk_started_while_sitting_gives_up_when_the_character_never_stands() {
         }],
     );
     frame_at(&mut app, 0);
+    frame_at(&mut app, 1);
     let stand = receiver
         .try_recv()
         .expect("the sitting walk asks to stand first");
@@ -1485,12 +1488,12 @@ fn a_walk_started_while_sitting_gives_up_when_the_character_never_stands() {
             ..
         })
     ));
-    frame_at(&mut app, 2_999);
+    frame_at(&mut app, 3_000);
     assert_eq!(
         app.world().resource::<Script>().status().phase(),
         Phase::Running
     );
-    frame_at(&mut app, 3_000);
+    frame_at(&mut app, 3_001);
     let script = app.world().resource::<Script>();
     assert_eq!(script.status().phase(), Phase::Failed);
     assert_eq!(

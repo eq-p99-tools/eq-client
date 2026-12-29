@@ -1220,19 +1220,10 @@ impl ClientWorld {
             WorldEvent::BoatAnswer(answer) => self.boat_answer(answer, news),
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
             WorldEvent::Spawns(spawns) => {
-                // Inferred from Titanium's selected-death stop (0x4a8eb4).
-                // A full corpse can precede Death. Stop before the stale
-                // selection is cleared, while we still know the victim.
                 for spawn in spawns {
-                    if self.attack.on()
-                        && self.target.selected == Some(spawn.spawn_id)
-                        && spawn.kind == crate::SpawnKind::NpcCorpse
-                        && self.spawn(spawn.spawn_id).is_some_and(|old| {
-                            old.state.kind == crate::SpawnKind::Npc
-                                && self.target.revision == Some(old.revision)
-                        })
-                    {
-                        news.attack_ended = true;
+                    // A corpse can come before the news of the death. Inferred.
+                    if self.corpse_of_target(spawn) {
+                        self.target_gone(news);
                     }
                     self.clear_inspected_spawn(spawn.spawn_id);
                 }
@@ -1241,10 +1232,8 @@ impl ClientWorld {
             }
             WorldEvent::Despawn(id) => {
                 if self.target.selected == Some(*id) {
-                    // Titanium's DeleteSpawn handler ends attack and clears
-                    // exactly the target being removed (0x4581b7, read6.699).
-                    self.select_target(None);
-                    news.attack_ended = true;
+                    // Titanium's DeleteSpawn handler (0x4581b7, read6.699).
+                    self.target_gone(news);
                 }
                 self.clear_inspected_spawn(*id);
                 self.zone.vanish(*id);
@@ -1761,6 +1750,25 @@ impl ClientWorld {
             WorldEvent::BookAction(status) => self.book_action_news(status),
         }
         changes
+    }
+
+    /// Whether `next` is the corpse of the living spawn the player selected,
+    /// not of another one that has taken its number.
+    fn corpse_of_target(&self, next: &crate::SpawnState) -> bool {
+        self.target.selected == Some(next.spawn_id)
+            && self.spawn(next.spawn_id).is_some_and(|old| {
+                self.target.revision == Some(old.revision)
+                    && !old.is_corpse()
+                    && next.kind == old.state.kind.corpse()
+            })
+    }
+
+    /// The selected spawn's corpse came, or the spawn left the zone. Like its
+    /// reported death this clears the target and ends auto attack. A target
+    /// cleared by the player leaves it on.
+    fn target_gone(&mut self, news: &mut Changes) {
+        self.select_target(None);
+        news.attack_ended = true;
     }
 
     /// A death: a spawn becomes a corpse, and the player's own death holds

@@ -42,6 +42,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 .player()
                 .and_then(|player| online.world().posture(player.spawn_id));
             let sitting = posture == Some(eq_client_core::PostureState::Sitting);
+            // Another way would not help a trip here, so none is looked for.
             if !script.walk_started {
                 if sitting {
                     let auto_stand = observed
@@ -49,7 +50,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         .as_deref()
                         .is_none_or(|options| options.options.allow_auto_stand);
                     if !auto_stand {
-                        script.walk_failed(
+                        script.stop(
                             &mut *keys,
                             &mut *mouse,
                             "the character is sitting and Allow Auto-Stand is off",
@@ -59,7 +60,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     let changes = online.world().player_posture_changes();
                     if script.walk_stand != Some(changes) {
                         let Some(player) = online.world().player() else {
-                            script.walk_failed(
+                            script.stop(
                                 &mut *keys,
                                 &mut *mouse,
                                 "walk lost the character while sitting",
@@ -79,7 +80,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         );
                         if let Err(reason) = sent {
                             let reason = format!("walk could not stand the character: {reason}");
-                            script.walk_failed(&mut *keys, &mut *mouse, &reason);
+                            script.stop(&mut *keys, &mut *mouse, &reason);
                             return false;
                         }
                         script.walk_stand = Some(changes);
@@ -87,11 +88,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     }
                     let since = *script.walk_stand_since.get_or_insert(now);
                     if now.saturating_sub(since) >= STAND_UP_LIMIT {
-                        script.walk_failed(
-                            &mut *keys,
-                            &mut *mouse,
-                            "the character did not stand up",
-                        );
+                        script.stop(&mut *keys, &mut *mouse, "the character did not stand up");
                         return false;
                     }
                     script.release_step(&mut *keys, &mut *mouse);
@@ -101,7 +98,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 script.walk_stand = None;
                 script.walk_stand_since = None;
             } else if sitting {
-                script.walk_failed(
+                script.stop(
                     &mut *keys,
                     &mut *mouse,
                     "the character sat down during the walk",
