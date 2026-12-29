@@ -24,6 +24,31 @@ struct Party {
     start: Instant,
 }
 
+// The same characters have distinct local spawn identities on each client.
+fn add_party(rig: &mut Rig, slot: u32, walking: bool) {
+    let names = ["Rin", "Tarin", "Tavi"].map(String::from);
+    rig.host.group.as_mut().unwrap().agents = names.to_vec();
+    rig.receive(ClientEvent::World(WorldEvent::Group(
+        eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: names.to_vec(),
+        },
+    )));
+    for (index, (id, name)) in [43, 44, 90].into_iter().zip(names).enumerate() {
+        if index + 1 == slot as usize {
+            continue;
+        }
+        let mut friend = attacker();
+        friend.spawn_id = id;
+        friend.kind = SpawnKind::Player;
+        friend.name = name;
+        if id == 43 && !walking {
+            friend.position.y = -60.;
+        }
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![friend])));
+    }
+}
+
 impl Party {
     fn tagged() -> Self {
         Self::setup(None)
@@ -38,8 +63,8 @@ impl Party {
             rig.host.group = launch.group;
             rig.host.duration = Duration::from_secs(90);
             admit_beside(&mut rig, |me, enemy| {
+                me.name = ["Rin", "Tarin", "Tavi"][launch.slot as usize - 1].into();
                 if launch.slot == 2 {
-                    me.name = "Tarin".into();
                     let mut skills = vec![0; 80];
                     skills[usize::try_from(eq_client_agent::Ability::Taunt.skill()).unwrap()] = 50;
                     me.skills = Some(skills);
@@ -58,20 +83,7 @@ impl Party {
             add.spawn_id = 45;
             add.position.y = -80.;
             rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![add])));
-            if launch.slot != 1 {
-                let mut friend = attacker();
-                friend.spawn_id = 43;
-                friend.kind = SpawnKind::Player;
-                friend.name = "Rin".into();
-                friend.position.y = -60.;
-                rig.receive(ClientEvent::World(WorldEvent::Group(
-                    eq_client_core::group::GroupUpdate::Members {
-                        leader: "Rin".into(),
-                        members: vec!["Rin".into()],
-                    },
-                )));
-                rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![friend])));
-            }
+            add_party(&mut rig, launch.slot, walking);
             rigs.push(rig);
         }
         let mut start = rigs.last().unwrap().now;
@@ -115,13 +127,64 @@ impl Party {
     }
 
     fn event(&mut self, index: usize, second: u64, event: WorldEvent) {
+        if index == 0 {
+            match &event {
+                WorldEvent::MotionAnswer(Admitted {
+                    event: MotionAnswer::Sent { position, .. },
+                    ..
+                }) => {
+                    self.relay(second, || WorldEvent::Position {
+                        spawn_id: 43,
+                        position: *position,
+                        velocity: [0.; 3],
+                        forward: 0.,
+                        turn: 0.,
+                    });
+                }
+                WorldEvent::HealthPercent {
+                    spawn_id: 9,
+                    percent,
+                } => {
+                    self.relay(second, || WorldEvent::HealthPercent {
+                        spawn_id: 43,
+                        percent: *percent,
+                    });
+                }
+                WorldEvent::Death(death) if death.spawn_id == 9 => {
+                    self.relay(second, || WorldEvent::Despawn(43));
+                }
+                _ => {}
+            }
+        }
+        if index == 1
+            && let WorldEvent::Death(death) = &event
+            && death.spawn_id == 9
+        {
+            for other in [0, 2] {
+                let mut death = death.clone();
+                death.spawn_id = 44;
+                death.corpse_id = 44;
+                self.event(other, second, WorldEvent::Death(death));
+            }
+        }
         let now = self.start + Duration::from_secs(second);
         self.slots[index]
             .host
             .receive(ClientEvent::World(event), now, &mut self.output);
     }
 
+    fn relay(&mut self, second: u64, event: impl Fn() -> WorldEvent) {
+        for slot in 1..self.slots.len() {
+            self.event(slot, second, event());
+        }
+    }
+
     fn swing(&mut self, slot: usize, second: u64, source_id: u16, target_id: u16) {
+        if slot == 1 && source_id == 9 {
+            for i in [0, 2] {
+                self.swing(i, second, 44, target_id);
+            }
+        }
         self.event(
             slot,
             second,
@@ -152,22 +215,24 @@ impl Party {
     }
 
     fn arrive(&mut self, second: u64, id: u16) {
-        self.event(
-            0,
-            second,
-            WorldEvent::Position {
-                spawn_id: id,
-                position: WorldPosition {
-                    x: 1.,
-                    y: 2.,
-                    z: 4.,
-                    heading: 0.,
+        for slot in 0..self.slots.len() {
+            self.event(
+                slot,
+                second,
+                WorldEvent::Position {
+                    spawn_id: id,
+                    position: WorldPosition {
+                        x: 1.,
+                        y: 2.,
+                        z: 4.,
+                        heading: 0.,
+                    },
+                    velocity: [0.; 3],
+                    forward: 0.,
+                    turn: 0.,
                 },
-                velocity: [0.; 3],
-                forward: 0.,
-                turn: 0.,
-            },
-        );
+            );
+        }
     }
 }
 
@@ -220,6 +285,9 @@ fn a_missing_tank_skips_the_wait_and_a_dead_puller_ends_the_pull() {
     let mut party = Party::tagged();
     party.incoming(0, 42);
     assert_eq!(party.snapshot(0), [false; 3]);
+    for i in [0, 2] {
+        party.event(i, 1, WorldEvent::Despawn(44));
+    }
     party.slots.remove(1);
     party.arrive(1, 42);
     assert_eq!(party.snapshot(1), [true; 2]);
@@ -239,7 +307,11 @@ fn a_missing_tank_skips_the_wait_and_a_dead_puller_ends_the_pull() {
             corpse_name: None,
         }),
     );
-    assert_eq!(party.snapshot(1), [true; 2]);
+    // Nobody runs out to it. Its next blow then concerns everyone at once.
+    assert_eq!(party.snapshot(1), [false; 2]);
+    party.swing(1, 2, 42, 9);
+    party.swing(2, 2, 42, 44);
+    assert!(party.snapshot(2)[1]);
 }
 
 #[test]
@@ -248,6 +320,7 @@ fn an_attacked_helper_defends_immediately_and_the_tank_can_take_over() {
     party.incoming(0, 42);
     assert_eq!(party.snapshot(0), [false; 3]);
     party.swing(2, 1, 42, 9);
+    party.swing(1, 1, 42, 90);
     assert_eq!(party.snapshot(1), [false, true, true]);
 }
 
@@ -284,8 +357,12 @@ fn low_health_stall_and_loss_of_the_puller_end_the_hold() {
     let mut party = Party::tagged();
     party.incoming(0, 42);
     assert_eq!(party.snapshot(0), [false; 3]);
+    party.relay(1, || WorldEvent::Despawn(43));
     party.slots.remove(0);
-    assert_eq!(party.snapshot(1), [true; 2]);
+    assert_eq!(party.snapshot(1), [false; 2]);
+    party.swing(0, 2, 42, 9);
+    party.swing(1, 2, 42, 44);
+    assert_eq!(party.snapshot(2), [true; 2]);
 }
 
 #[test]
@@ -341,4 +418,126 @@ fn a_puller_already_at_the_anchor_waits_for_a_slower_creature() {
     assert_eq!(party.snapshot(10), [false, true, false]);
     party.swing(1, 11, 9, 42);
     assert_eq!(party.snapshot(11), [true; 3]);
+}
+
+#[test]
+fn only_local_sight_opens_the_hold_without_a_tag_or_chat() {
+    let mut party = Party::tagged();
+    party.pull.tag = None;
+    party.incoming(0, 42);
+    // The helper sees both in camp. Only the tank sees a distant pull.
+    party.event(
+        2,
+        0,
+        WorldEvent::Position {
+            spawn_id: 43,
+            position: WorldPosition {
+                x: 1.,
+                y: 2.,
+                z: 4.,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    let mut near = party.slots[2].host.world.spawn(42).unwrap().state.position;
+    near.y = 2.;
+    party.event(
+        2,
+        0,
+        WorldEvent::Position {
+            spawn_id: 42,
+            position: near,
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    assert_eq!(party.snapshot(0), [true, false, true]);
+}
+
+#[test]
+fn a_tank_swing_only_releases_a_helper_that_saw_it() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.arrive(1, 42);
+    // Only the puller sees this swing.
+    party.swing(0, 1, 44, 42);
+    assert_eq!(party.snapshot(1), [true, true, false]);
+    party.swing(2, 2, 44, 42);
+    assert_eq!(party.snapshot(2), [true; 3]);
+}
+
+#[test]
+fn observers_keep_the_hold_on_an_eight_second_detour_away_from_camp() {
+    let mut party = Party::tagged();
+    // No shared tag or route. Each observer sees only the player and the blows.
+    party.pull.tag = None;
+    for second in 0..=8_u16 {
+        let t = u64::from(second);
+        party.walk_to(t, 1., -60. - f32::from(second));
+        party.incoming(t, 42);
+        assert_eq!(party.snapshot(t), [true, false, false], "detour at {t}");
+    }
+    for (t, y) in [(9, -45.), (10, -22.), (11, 2.)] {
+        party.walk_to(t, 1., y);
+        party.incoming(t, 42);
+        assert_eq!(party.snapshot(t), [true, false, false], "home at {t}");
+    }
+    party.arrive(12, 42);
+    assert_eq!(party.snapshot(12), [true, true, false]);
+}
+
+#[test]
+fn observers_release_after_five_stationary_seconds_even_under_attack() {
+    let mut party = Party::tagged();
+    party.pull.tag = None;
+    for t in 0..=6 {
+        party.incoming(t, 42);
+        assert_eq!(
+            party.snapshot(t),
+            [true, t >= 5, t >= 5],
+            "stationary at {t}"
+        );
+    }
+}
+
+#[test]
+fn a_shot_creature_that_first_strikes_at_camp_still_waits_for_the_tank() {
+    let mut party = Party::tagged();
+    assert_eq!(party.snapshot(0), [false; 3]);
+    // The puller outran it, so nobody has seen a blow on the way.
+    party.walk_to(1, 1., 2.);
+    party.arrive(1, 42);
+    party.incoming(1, 42);
+    assert_eq!(party.snapshot(1), [false, true, false]);
+    party.incoming(4, 42);
+    assert_eq!(party.snapshot(4), [false, true, false]);
+    party.incoming(5, 42);
+    assert_eq!(party.snapshot(5), [true; 3]);
+
+    let mut party = Party::tagged();
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.walk_to(1, 1., 2.);
+    party.arrive(1, 42);
+    party.incoming(1, 42);
+    party.swing(1, 2, 9, 42);
+    assert_eq!(party.snapshot(2), [true; 3]);
+}
+
+#[test]
+fn a_runner_that_turns_on_the_puller_outside_is_no_new_pull() {
+    let mut party = Party::tagged();
+    party.pull.tag = None;
+    // The whole group has fought it at camp before it ran.
+    party.arrive(0, 42);
+    party.swing(1, 0, 9, 42);
+    party.swing(2, 0, 9, 42);
+    party.snapshot(0);
+    party.walk_to(8, 1., -60.);
+    party.incoming(8, 42);
+    assert_eq!(party.snapshot(8), [true; 3]);
 }

@@ -424,6 +424,7 @@ impl Pull {
                     if self.active.is_none() {
                         self.tag = Some(key);
                     }
+                    host.announce_pull(key.0, now);
                     self.walk = Walk::Home {
                         target,
                         initial: distance(plan, p),

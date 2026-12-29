@@ -3,6 +3,7 @@
 mod casting;
 pub(crate) use casting::Gem;
 mod defense;
+mod healing;
 mod mana;
 mod motion;
 mod queue;
@@ -115,8 +116,9 @@ pub(crate) struct Host {
     motion: Motion,
     controller: Option<AgentController>,
     mana: mana::Mana,
-    agents: Vec<String>,
+    pub(crate) agents: Vec<String>,
     signals: signals::Signals,
+    healer: Option<healing::Healer>,
     terminal: Option<AgentStepInput>,
     started: Instant,
     duration: Duration,
@@ -176,6 +178,7 @@ impl Host {
             mana: mana::Mana::default(),
             agents: Vec::new(),
             signals: signals::Signals::default(),
+            healer: None,
             terminal: None,
             started: now,
             duration,
@@ -371,6 +374,13 @@ impl Host {
 
     /// What this character has seen and heard in one admission.
     fn remember(&mut self, update: &WorldUpdate, afresh: bool, now: Instant) {
+        if let Some(healer) = &mut self.healer {
+            if afresh {
+                healer.reset();
+            } else {
+                healer.observe(&self.world, &self.motion.spells, update, now);
+            }
+        }
         if afresh {
             self.swings.clear();
             self.sight = crate::run::camp::Sight::default();
@@ -451,7 +461,8 @@ impl Host {
                                 }
                                 output.record(Some(record));
                             }
-                            Err(_) => output.missing_terminal(),
+                            Err(_) if self.healer.is_none() => output.missing_terminal(),
+                            Err(_) => {}
                         }
                     }
                 }
@@ -926,6 +937,9 @@ impl Host {
             }
         } else {
             self.bind(now, output, None);
+        }
+        if self.healer.is_some() {
+            self.heal(now);
         }
         let halt = self.options.policy.is_some()
             && (self.gap.is_some() || !self.can_decide() || leaving_tag);

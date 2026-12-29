@@ -369,3 +369,22 @@ count.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
+
+### Rule-based camp healer
+
+Assign one `healer` slot running `--policy heuristic`. For example, use
+`"roles": ["main-tank", "puller", "healer", "melee-dps"]`. Optionally set
+`"heal_below": [70, 50, 60, 50]` in that same slot order. These are the
+defaults for those roles. A group member with no plan slot is healed below
+50% health. The threshold is exclusive. The healer checks
+the group window and its own health. Among those below their limits it heals
+the one with the smallest share of their own limit left. It stays out of
+melee and the trajectory file.
+
+Memorize a direct, single-target heal and Cure Blindness. Gem order sets
+preference among affordable, available spells within range. The healer
+stands and stops to cast. It infers blindness from observed detrimental
+spell landings and the spell file's duration. A successful cure clears the
+estimate. Effects already active on entry or removed early may be missed.
+Injuries below the limit take priority over a cure. The healer returns or
+retreats with the camp before resuming casts. A retreat breaks off a cast.

@@ -208,6 +208,13 @@ pub fn other_fight(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {
         .find_map(|id| npc_revision(world, id).map(|revision| (id, revision)))
 }
 
+/// True for a locally visible melee swing, including misses between other actors.
+pub fn observed_melee(world: &ClientWorld, hit: &Damage) -> bool {
+    matches!(classify_strike(hit), Some((_, true)))
+        && visible(world, hit.source_id).is_some()
+        && visible(world, hit.target_id).is_some()
+}
+
 /// Identify the visible NPC in a melee exchange involving this player.
 /// Use the same evidence as a combat event, including a missed swing.
 pub fn melee_opponent(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {
