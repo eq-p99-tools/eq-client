@@ -100,6 +100,8 @@ pub struct AgentController {
     goals: GoalSource,
     rear: crate::steering::RearGuard,
     motion: LocomotionIntent,
+    // The host turns to its shot between two episodes, for a moment only.
+    facing: Option<(f32, Instant)>,
     navigation: Option<NavigationScope>,
     death_pending: bool,
 }
@@ -181,6 +183,7 @@ impl AgentController {
                 goals,
                 rear: crate::steering::RearGuard::default(),
                 motion: LocomotionIntent::Idle,
+                facing: None,
                 navigation: None,
                 death_pending: false,
             }),
@@ -697,7 +700,12 @@ impl AgentController {
     /// Sample on every simulation frame. This enforces movement expiry while IPC is stalled.
     pub fn motion(&mut self, now: Instant) -> &LocomotionIntent {
         if self.timeline.motion(now) == &LocomotionIntent::Idle {
-            self.motion = LocomotionIntent::Idle;
+            self.motion = self
+                .facing
+                .filter(|&(_, until)| now < until)
+                .map_or(LocomotionIntent::Idle, |(heading, _)| {
+                    LocomotionIntent::FaceHeading(heading)
+                });
         }
         self.rear.constrain(&mut self.motion);
         &self.motion
@@ -728,6 +736,7 @@ impl AgentController {
     pub(crate) fn release_steering(&mut self) {
         self.timeline.release_steering();
         self.motion = LocomotionIntent::Idle;
+        self.facing = None;
     }
 
     /// Immediately halt on a connection loss or revoked game admission.
@@ -746,6 +755,7 @@ impl AgentController {
     #[must_use]
     pub fn gap(&mut self) -> Option<TrajectoryFrame> {
         self.navigation = None;
+        self.facing = None;
         self.timeline.gap(&mut Release(&mut self.motion))
     }
 

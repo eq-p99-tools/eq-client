@@ -2,7 +2,10 @@
 //! current observation nominates a target. Never resolve a new actor by ID.
 use super::super::{Orders, Phase};
 use super::{Key, Plan, Pull, Role, distance, local};
-use crate::{host::Host, session::Session};
+use crate::{
+    host::{Host, Shot},
+    session::Session,
+};
 use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility, PullHold};
 use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
@@ -12,6 +15,9 @@ use std::{
 
 const RETRY: Duration = Duration::from_secs(10);
 const FAILED_PULL: Duration = Duration::from_secs(60);
+// A creature that crosses the edge of range must not end an episode on
+// every step.
+const AIM_AGAIN: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(crate) struct Sight {
@@ -167,6 +173,8 @@ pub(super) enum Walk {
         target: Target,
         point: [f32; 3],
         progress: Progress,
+        // The earliest next aim, or none after the session refused a shot.
+        aim: Option<Instant>,
     },
     Tag {
         target: Target,
@@ -297,8 +305,9 @@ impl Pull {
                     target,
                     point,
                     progress: Progress::new(now, gap(me, point), None),
+                    aim: Some(now),
                 };
-                Some(outward(host, target, point, now))
+                Some(outward(host, target, point, now, &mut Some(now)))
             }
             Walk::Out { target, .. } | Walk::Tag { target, .. } => {
                 let target = *target;
@@ -311,7 +320,7 @@ impl Pull {
                     return None;
                 };
                 let contact = swings.incoming.contains(&target.key);
-                let tagged = host.shot_at(target.key)
+                let tagged = host.aiming_at(target.key) == Some(Shot::Sent)
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
                 let add = swings
                     .incoming
@@ -379,6 +388,7 @@ impl Pull {
                 target,
                 point,
                 progress,
+                aim,
             } => {
                 let remaining = gap(me, *point);
                 if contact || remaining <= 6. || gap(me, [mob.x, mob.y, mob.z]) <= 12. {
@@ -391,7 +401,7 @@ impl Pull {
                 }
                 if !host.walk_failed() && !progress.stalled(now, remaining, host.route_left(*point))
                 {
-                    return Some(outward(host, *target, *point, now));
+                    return Some(outward(host, *target, *point, now, aim));
                 }
             }
             Walk::Tag { target, until } if now < *until && !host.walk_failed() => {
@@ -406,12 +416,28 @@ impl Pull {
 
 // Aim shares the outward progress deadline. A blocked ray or lost
 // ammunition resumes the approach without granting a fresh timeout.
-fn outward(host: &Host, target: Target, point: [f32; 3], now: Instant) -> Phase {
-    if host.can_aim(target.key, now) {
-        Phase::Aim(target.key.0, target.key.1)
-    } else {
-        Phase::WalkOut(point)
+// After a refused shot the puller walks up for a melee swing instead.
+fn outward(
+    host: &Host,
+    target: Target,
+    point: [f32; 3],
+    now: Instant,
+    aim: &mut Option<Instant>,
+) -> Phase {
+    let shot = host.aiming_at(target.key);
+    if shot == Some(Shot::Refused) {
+        *aim = None;
     }
+    // The session answers a queued shot even if the way is blocked by now.
+    if shot == Some(Shot::Queued)
+        || aim.is_some_and(|at| now >= at) && host.can_aim(target.key, now)
+    {
+        return Phase::Aim(target.key.0, target.key.1);
+    }
+    if shot.is_some() && aim.is_some() {
+        *aim = Some(now + AIM_AGAIN);
+    }
+    Phase::WalkOut(point)
 }
 
 #[cfg(test)]

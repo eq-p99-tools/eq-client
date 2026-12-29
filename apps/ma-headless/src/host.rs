@@ -23,7 +23,7 @@ use eq_client_agent::{
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
     camp::{CampOutcome, CampTo},
-    combat::CombatCommand,
+    combat::{CombatAnswer, CombatCommand, CombatRequest, CombatRequestStatus},
     outbox::{Refusal, Sender},
     stamp::Stamp,
     world::{ClientWorld, Link, Reset},
@@ -92,6 +92,16 @@ impl CampZones {
     }
 }
 
+/// One ranged tag, from aiming to the session's answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Shot {
+    #[default]
+    Ready,
+    Queued,
+    Sent,
+    Refused,
+}
+
 pub(crate) struct Host {
     pub slot: u32,
     pub group: Option<crate::group::Group>,
@@ -110,7 +120,7 @@ pub(crate) struct Host {
     pub(crate) swings: crate::run::camp::Swings,
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
-    shot_sent: bool,
+    shot: Shot,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -165,7 +175,7 @@ impl Host {
             swings: crate::run::camp::Swings::default(),
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
-            shot_sent: false,
+            shot: Shot::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -348,6 +358,7 @@ impl Host {
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
         }
+        self.shot_answer(update);
         if self.queue.group_managed
             && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
         {
@@ -523,7 +534,7 @@ impl Host {
         };
         if phase.is_some() {
             self.camp_phase = phase;
-            self.shot_sent = false;
+            self.shot = Shot::default();
             output.record(agent.change_camp_phase(goals));
             if self.goal_bound {
                 return;
@@ -689,8 +700,27 @@ impl Host {
             && self.motion.clear_shot(&self.world, key, now)
     }
 
-    pub(crate) fn shot_at(&self, (id, revision): (u16, u64)) -> bool {
-        self.shot_sent && self.camp_phase == Some(Phase::Aim(id, revision))
+    pub(crate) fn aiming_at(&self, (id, revision): (u16, u64)) -> Option<Shot> {
+        (self.camp_phase == Some(Phase::Aim(id, revision))).then_some(self.shot)
+    }
+
+    // The session makes the final range, skill and recovery checks.
+    fn shot_answer(&mut self, update: &WorldUpdate) {
+        if self.shot == Shot::Queued
+            && let WorldUpdate::Game(WorldEvent::CombatAnswer(answer)) = update
+            && Some(answer.session_id) == self.world.session_id()
+            && let CombatAnswer::Request {
+                request: CombatRequest::RangedAttack { .. },
+                status,
+            } = &answer.event
+        {
+            self.shot = if *status == CombatRequestStatus::Sent {
+                Shot::Sent
+            } else {
+                eprintln!("slot {} ranged tag not sent: {status:?}", self.slot);
+                Shot::Refused
+            };
+        }
     }
 
     pub(crate) fn walk_failed(&self) -> bool {
@@ -911,8 +941,8 @@ impl Host {
         // Binding Aim closed just this slot's episode. Selection, consideration
         // and the shot have no v1 policy beat. Return starts a fresh episode.
         if matches!(self.camp_phase, Some(Phase::Aim(..))) && !agent.setup_defending() {
-            if reply.is_none() && !self.shot_sent {
-                self.shot_sent = agent.ranged_tag(frame);
+            if reply.is_none() && self.shot == Shot::Ready && agent.ranged_tag(frame) {
+                self.shot = Shot::Queued;
             }
             return None;
         }

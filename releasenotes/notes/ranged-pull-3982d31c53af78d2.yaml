@@ -1,2 +1,2 @@
 features:
-  - "A camp puller with a throwing weapon or a bow and arrows can now fire once and bring the opponent back to camp. Without usable ammunition the puller still walks up for a melee swing."
+  - "A camp puller with a throwing weapon or a bow and arrows can now turn to an opponent, fire once and bring the opponent back to camp. Without usable ammunition, or if the shot is refused, the puller still walks up for a melee swing."

@@ -3,14 +3,17 @@
 use super::{AgentController, SimulationFrame};
 use crate::{ActionDispatch, CombatRequest, GoalDirective, TargetAction, ranged_loadout};
 use eq_client_core::{
-    ClientCommand,
+    ClientCommand, FULL_TURN,
     combat::{CombatCommand, ranged::RangedAttack},
 };
+use std::time::Duration;
+
+const TURNING: Duration = Duration::from_millis(500);
 
 impl AgentController {
-    /// Select and consider the pinned NPC through normal dispatch. Return
-    /// true only when the outbox accepts the shot. The host must leave the
-    /// aiming phase on that first acceptance, without waiting for damage.
+    /// Turn to, select and consider the pinned NPC, then fire. Return
+    /// true only when the outbox accepts the shot. The host must not ask
+    /// again until the session answers, and never waits for damage.
     pub fn ranged_tag<R: Into<crate::ModelRadius>>(
         &mut self,
         frame: SimulationFrame<'_, R>,
@@ -22,8 +25,9 @@ impl AgentController {
             return false;
         };
         let world = frame.world;
+        let now = frame.observation.now;
         let key = (spawn_id, revision);
-        let Some(loadout) = ranged_loadout(world, key, frame.observation.now) else {
+        let Some(loadout) = ranged_loadout(world, key, now) else {
             return false;
         };
         if !self.armed() || self.setup_defending() {
@@ -38,6 +42,21 @@ impl AgentController {
         if live.self_state.status.stunned || live.self_state.status.unconscious {
             return false;
         }
+        // Turn while selecting and considering. Before the shot the server
+        // must know a heading that points at the opponent.
+        let (me, to) = (
+            world.player().map(|p| p.position),
+            world
+                .spawn(spawn_id)
+                .map(|s| s.carried(world.generation(), now)),
+        );
+        let Some((me, to)) = me.zip(to) else {
+            return false;
+        };
+        let (dx, dy) = (to.x - me.x, to.y - me.y);
+        let turns = dx.atan2(dy) / std::f32::consts::TAU;
+        self.facing = Some(((turns * FULL_TURN).rem_euclid(FULL_TURN), now + TURNING));
+        let faces = crate::relative_bearing(dx, dy, me.heading).abs() < std::f32::consts::FRAC_PI_8;
         let action = if let Some(target) = world
             .target_intent()
             .filter(|t| t.spawn_id == Some(spawn_id))
@@ -51,7 +70,8 @@ impl AgentController {
             if actor.con_known {
                 let shot = CombatCommand::Ranged(RangedAttack { target, loadout });
                 let command = ClientCommand::Combat(frame.commands.stamp.on(shot));
-                if !actor.combat.goal_authorized
+                if !faces
+                    || !actor.combat.goal_authorized
                     || frame.sender.deliver(world, command.clone()).is_err()
                 {
                     return false;
