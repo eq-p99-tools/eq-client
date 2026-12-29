@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import os
 import random
 import struct
@@ -89,6 +90,81 @@ class RecordingIntegrityCheck:
     actual_bytes: int
     parsed_frames: int
     reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingVelocitySanity:
+    """Summary of observed NPC and self velocities across a trajectory recording."""
+
+    frames_checked: int
+    npc_observations: int
+    nonzero_npc_vel_observations: int
+    self_observations: int
+    nonzero_self_vel_observations: int
+    warnings: tuple[str, ...]
+
+
+def _is_nonzero_vel(vel: tuple[float, float, float]) -> bool:
+    """Return True if at least one finite velocity component is non-zero."""
+    return any(math.isfinite(c) and c != 0.0 for c in vel)
+
+
+def check_recording_velocity_sanity(
+    frames: Sequence[TrajectoryFrame],
+    *,
+    source: str = "",
+) -> RecordingVelocitySanity:
+    """Check whether a recording contains only zero velocities for NPCs or self.
+
+    Counts each unique NPC `(spawn_id, revision)` at most once per frame across
+    `obs.nearby` and `obs.target`. Non-finite components (`NaN`/`inf`) do not
+    count as valid non-zero speeds.
+    """
+    npc_obs = 0
+    nonzero_npc = 0
+    self_obs = 0
+    nonzero_self = 0
+
+    for frame in frames:
+        obs = frame.obs
+        self_obs += 1
+        if _is_nonzero_vel(obs.self_state.vel):
+            nonzero_self += 1
+
+        seen_npcs: set[tuple[int, int]] = set()
+        actors = (*obs.nearby, obs.target) if obs.target is not None else obs.nearby
+        for actor in actors:
+            if actor.kind != "Npc":
+                continue
+            akey = (actor.spawn_id, actor.revision)
+            if akey in seen_npcs:
+                continue
+            seen_npcs.add(akey)
+            npc_obs += 1
+            if _is_nonzero_vel(actor.vel):
+                nonzero_npc += 1
+
+    label = f" in {source}" if source else ""
+    warnings: list[str] = []
+    if npc_obs > 0 and nonzero_npc == 0:
+        warnings.append(
+            f"All {npc_obs} NPC observations across {len(frames)} frames{label} "
+            "have zero velocity; NPC speed may not be populated"
+        )
+    if self_obs > 0 and nonzero_self == 0:
+        warnings.append(
+            f"All {self_obs} self observations across {len(frames)} frames{label} "
+            "have zero velocity; self speed may not be populated"
+        )
+
+    return RecordingVelocitySanity(
+        frames_checked=len(frames),
+        npc_observations=npc_obs,
+        nonzero_npc_vel_observations=nonzero_npc,
+        self_observations=self_obs,
+        nonzero_self_vel_observations=nonzero_self,
+        warnings=tuple(warnings),
+    )
 
 
 def recording_report_path(eqtraj_path: Path | str) -> Path:
