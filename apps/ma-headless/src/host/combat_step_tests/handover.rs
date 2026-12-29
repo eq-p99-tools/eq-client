@@ -372,3 +372,123 @@ fn helpers_finish_a_runner_while_the_tank_holds_the_other_attacker() {
     }
     assert_eq!(chased, 10);
 }
+
+// Two creatures stand in the circle, one beside each helper, and every
+// member knows that they are hostile. Nobody has touched them.
+fn standing() -> Party {
+    use eq_client_core::combat::{CombatAnswer, CombatRequest, CombatRequestStatus, Consideration};
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    for (second, id, y) in [(0, 42, 9.), (1, 45, -5.)] {
+        put(&mut party, second, id, y, 0.);
+        for slot in 0..3 {
+            let step = decision(&mut party, slot, second);
+            let revision = party.slots[slot].host.world.spawn(id).unwrap().revision;
+            let mut intent = AgentIntent::default();
+            intent.combat.target = Some(eq_client_agent::TargetAction::Consider {
+                spawn_id: id,
+                revision,
+            });
+            let reply = AgentActionReply {
+                agent_id: step.agent_id,
+                session_id: step.session_id,
+                control_epoch: step.control_epoch,
+                tick_id: step.tick_id,
+                policy_version: 1,
+                intent,
+            };
+            let now = party.start + Duration::from_secs(second);
+            let host = &mut party.slots[slot].host;
+            assert!(host.apply_reply(now, reply, &mut party.output));
+            party.event(
+                slot,
+                second,
+                WorldEvent::CombatAnswer(Admitted {
+                    session_id: 7,
+                    event: CombatAnswer::Request {
+                        request: CombatRequest::Consider { target_id: id },
+                        status: CombatRequestStatus::Sent,
+                    },
+                }),
+            );
+            party.event(
+                slot,
+                second,
+                WorldEvent::Consideration(Consideration {
+                    target_id: id,
+                    faction: 7,
+                    color: eq_client_agent::ConColor::Blue,
+                    hit_points: None,
+                }),
+            );
+        }
+    }
+    party
+}
+
+fn choices(party: &mut Party, second: u64) -> [Vec<u16>; 3] {
+    [0, 1, 2].map(|slot| {
+        let step = decision(party, slot, second);
+        let nearby = step.obs.nearby.iter();
+        let mut open: Vec<_> = nearby
+            .filter(|a| a.combat.goal_authorized)
+            .map(|a| a.spawn_id)
+            .collect();
+        open.sort_unstable();
+        open
+    })
+}
+
+#[test]
+fn only_the_tank_opens_a_fight_with_creatures_standing_in_camp() {
+    let mut party = standing();
+    party.tick(2);
+    assert_eq!(choices(&mut party, 2), [vec![], vec![42, 45], vec![]]);
+    // A creature that hits a helper is fair game for all of them at once.
+    party.incoming(3, 45);
+    party.tick(3);
+    assert_eq!(
+        choices(&mut party, 3),
+        [vec![45], vec![42, 45], vec![45]],
+        "the other one stays the tank's"
+    );
+    // A long fight must not close while a helper keeps hitting.
+    for second in 4..20 {
+        let blow = Damage {
+            source_id: 9,
+            target_id: 45,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(1),
+            push: None,
+        };
+        party.event(2, second, WorldEvent::Damage(blow));
+        party.tick(second);
+        assert_eq!(choices(&mut party, second)[2], [45], "{second}");
+    }
+}
+
+#[test]
+fn the_group_still_fights_when_its_tank_is_dead() {
+    let mut party = standing();
+    party.tick(2);
+    assert_eq!(choices(&mut party, 2)[2], Vec::<u16>::new());
+    party.event(
+        1,
+        3,
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 9,
+            killer_id: 42,
+            corpse_id: 9,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+    party.tick(3);
+    for slot in [0, 2] {
+        let step = decision(&mut party, slot, 3);
+        let nearby = step.obs.nearby.iter();
+        assert_eq!(nearby.filter(|a| a.combat.goal_authorized).count(), 2);
+        assert!(fights(&HeuristicMeleePolicy::default().decide(&step), 42));
+    }
+}

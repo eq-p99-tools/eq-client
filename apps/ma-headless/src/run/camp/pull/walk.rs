@@ -6,7 +6,7 @@ use crate::{
     host::{Host, Shot},
     session::Session,
 };
-use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility, PullHold};
+use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility};
 use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
     collections::BTreeMap,
@@ -240,11 +240,7 @@ impl Pull {
         // A cancelled approach can already have a hold if the NPC swung first.
         if matches!(self.walk, Walk::Done(_)) {
             self.tag = None;
-            if self.active.take().is_some() {
-                for s in &mut *sessions {
-                    s.host.set_hold(PullHold::default());
-                }
-            }
+            self.active = None;
         }
         self.apply(plan, sessions, now);
         if matches!(self.walk, Walk::Home { .. } | Walk::Handover) {

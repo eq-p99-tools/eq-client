@@ -42,7 +42,12 @@ from eq_agent_trainer.constants import (
     MAX_GROUP_MEMBERS,
     MAX_NEARBY_ACTORS,
 )
-from eq_agent_trainer.contract import TrajectoryFrame
+from eq_agent_trainer.contract import (
+    ActorObs,
+    AgentObservation,
+    GroupMemberObs,
+    TrajectoryFrame,
+)
 from eq_agent_trainer.dataset import (
     EpisodeKey,
     EpisodeSegment,
@@ -69,6 +74,7 @@ from eq_agent_trainer.featurizer import (
     ENTITY_DIM,
     GROUP_DIM,
     LOCOMOTION_MODE_DIM,
+    MELEE_STRIKE_ABILITIES,
     POSTURE_DIM,
     SELF_DIM,
     STEER_DIM,
@@ -76,11 +82,13 @@ from eq_agent_trainer.featurizer import (
     TARGET_PTR_CLEAR,
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
+    ActionMasks,
     EventRingAccumulator,
     FeaturizerConfig,
     compute_action_masks,
     encode_frame_to_labels,
     featurize_observation,
+    target_ptr_changes_target,
 )
 from eq_agent_trainer.model import (
     ModelConfig,
@@ -180,6 +188,15 @@ class PreparedEpisode:
     # Per-tick target_ptr identity `(kind, spawn_id, revision)` for tolerant creature matching:
     # kind 0=NoOp, 1=Clear, 2=Assist(member), 3=Entity(actor)
     target_ptr_identity: np.ndarray | None = None  # int64[L, 32, 3]
+    # True on ticks where >= 2 permitted living NPC opponents exist in `ordered_entities`.
+    multi_target_choice: np.ndarray | None = None  # bool[L]
+    # Strictly causal simple-baseline discrete predictions for each tick of this episode.
+    baseline_preds: EpisodeActionPredictions | None = None
+    # Pre-barrier combat masks (`target_changed=False`) and per-pointer barrier flags so
+    # evaluation decodes model combat actions under the model's own chosen target barrier.
+    pre_auto_attack_mask: np.ndarray | None = None  # bool[L, 3]
+    pre_ability_mask: np.ndarray | None = None  # bool[L, 13]
+    ptr_triggers_barrier: np.ndarray | None = None  # bool[L, 32]
 
 
 @dataclass(slots=True)
@@ -207,6 +224,10 @@ class BCChunkBatch:
     sample_weight: Tensor
     is_human: Tensor
     valid_step: Tensor  # bool[B, W] (False on right-padded slots for short episodes)
+    multi_target_choice: Tensor  # bool[B, W] (>= 2 permitted living NPC opponents)
+    pre_auto_attack_mask: Tensor  # bool[B, W, 3] (target_changed=False)
+    pre_ability_mask: Tensor  # bool[B, W, 13] (target_changed=False)
+    ptr_triggers_barrier: Tensor  # bool[B, W, 32] (True if ptr index mutates target)
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,6 +263,8 @@ class BCEvalMetrics:
     rare_recall: dict[str, float] = field(default_factory=dict)
     action_metrics: dict[str, ActionClassMetrics] = field(default_factory=dict)
     action_metrics_tol5: dict[str, ActionClassMetrics] = field(default_factory=dict)
+    baseline_action_metrics: dict[str, ActionClassMetrics] = field(default_factory=dict)
+    baseline_action_metrics_tol5: dict[str, ActionClassMetrics] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -254,7 +277,175 @@ class BCEvalMetrics:
             "rare_recall": dict(self.rare_recall),
             "action_metrics": {k: v.to_dict() for k, v in self.action_metrics.items()},
             "action_metrics_tol5": {k: v.to_dict() for k, v in self.action_metrics_tol5.items()},
+            "baseline_action_metrics": {
+                k: v.to_dict() for k, v in self.baseline_action_metrics.items()
+            },
+            "baseline_action_metrics_tol5": {
+                k: v.to_dict() for k, v in self.baseline_action_metrics_tol5.items()
+            },
         }
+
+
+def is_permitted_opponent(actor: ActorObs) -> bool:
+    """Return True if `actor` is a living, attackable, goal-authorized NPC opponent."""
+    return (
+        actor.kind == "Npc"
+        and actor.attackable
+        and actor.goal_authorized
+        and actor.posture != "Dead"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class BaselineTickPrediction:
+    """Single-tick strictly causal simple-baseline predictions across all 5 discrete heads."""
+
+    locomotion_mode: int
+    target_ptr: int
+    auto_attack: int
+    ability: int
+    posture: int
+
+
+def predict_simple_baseline_tick(
+    obs: AgentObservation,
+    ordered_entities: Sequence[ActorObs],
+    ordered_group: Sequence[GroupMemberObs],
+    pre_barrier_masks: ActionMasks,
+    *,
+    allow_steer: bool = True,
+) -> BaselineTickPrediction:
+    """Compute a strictly causal simple-rule baseline guess from `obs` and pre-barrier masks.
+
+    Never reads recorded intents or future ticks, and applies the same target-mutation barrier
+    as live serving:
+    - Target: keep a living permitted target; otherwise assist on `AssistMember`, select the
+      goal target on `EngageTarget`, or pick the nearest permitted living NPC (attacking me first).
+    - Auto-attack: turn on when a living permitted target is selected and unmasked; turn off when
+      unmasked without a valid permitted target or during `Rest`.
+    - Ability: `Taunt` if unmasked and current target is hitting a group member, else the first
+      unmasked melee strike in canonical `ABILITY_SLOTS` order.
+    - Posture: `Sit` during `Rest` below `target_hp_pct`; `Stand` otherwise when unmasked.
+    - Locomotion: `StickTarget` on a living permitted target, `NavigateToGoal` on travel/follow
+      or outside `HoldCamp.radius`, else `Idle`.
+    """
+    entities_tuple = tuple(ordered_entities)
+    group_tuple = tuple(ordered_group)
+    has_valid_target = obs.target is not None and is_permitted_opponent(obs.target)
+
+    # Head 2: Target Pointer (evaluated first for the target-mutation barrier)
+    ptr = 0
+    if not has_valid_target:
+        goal = obs.goal
+        picked_special = False
+        if (
+            goal.kind == "AssistMember"
+            and goal.member_spawn_id is not None
+            and goal.member_revision is not None
+        ):
+            for i, member in enumerate(group_tuple):
+                slot = TARGET_PTR_ASSIST_OFFSET + i
+                if (
+                    member.spawn_id == goal.member_spawn_id
+                    and member.revision == goal.member_revision
+                    and pre_barrier_masks.target_ptr[slot]
+                ):
+                    ptr = slot
+                    picked_special = True
+                    break
+        elif (
+            goal.kind == "EngageTarget" and goal.spawn_id is not None and goal.revision is not None
+        ):
+            for j, actor in enumerate(entities_tuple):
+                slot = TARGET_PTR_ENTITY_OFFSET + j
+                if (
+                    actor.spawn_id == goal.spawn_id
+                    and actor.revision == goal.revision
+                    and actor.posture != "Dead"
+                    and pre_barrier_masks.target_ptr[slot]
+                ):
+                    ptr = slot
+                    picked_special = True
+                    break
+        if not picked_special:
+            candidates: list[tuple[int, float, int, int, int]] = []
+            for j, actor in enumerate(entities_tuple):
+                slot = TARGET_PTR_ENTITY_OFFSET + j
+                if not pre_barrier_masks.target_ptr[slot] or not is_permitted_opponent(actor):
+                    continue
+                dist = actor.distance if math.isfinite(actor.distance) else float("inf")
+                candidates.append(
+                    (0 if actor.is_hitting_me else 1, dist, actor.spawn_id, actor.revision, slot)
+                )
+            if candidates:
+                candidates.sort()
+                ptr = candidates[0][4]
+
+    target_changed = target_ptr_changes_target(obs, ptr, entities_tuple)
+    post_masks = (
+        compute_action_masks(
+            obs,
+            entities_tuple,
+            group_tuple,
+            target_changed=True,
+            allow_steer=allow_steer,
+        )
+        if target_changed
+        else pre_barrier_masks
+    )
+
+    # Head 3: Auto-Attack
+    if post_masks.auto_attack[1] and has_valid_target:
+        atk = 1
+    elif post_masks.auto_attack[2] and ((not has_valid_target) or obs.goal.kind == "Rest"):
+        atk = 2
+    else:
+        atk = 0
+
+    # Head 4: Melee Ability
+    ab = 0
+    if (
+        post_masks.ability[TAUNT_ABILITY_LABEL]
+        and obs.target is not None
+        and obs.target.hitting_group_member is not None
+    ):
+        ab = TAUNT_ABILITY_LABEL
+    else:
+        for k, name in enumerate(ABILITY_SLOTS):
+            if name in MELEE_STRIKE_ABILITIES and post_masks.ability[1 + k]:
+                ab = 1 + k
+                break
+
+    # Head 5: Posture
+    rest_needs_sit = obs.goal.kind == "Rest" and obs.self_state.hp_pct < obs.goal.target_hp_pct
+    if rest_needs_sit and post_masks.posture[2]:
+        pos = 2
+    elif (not rest_needs_sit) and post_masks.posture[1]:
+        pos = 1
+    else:
+        pos = 0
+
+    # Head 1a: Locomotion Mode
+    if post_masks.locomotion_mode[2] and has_valid_target:
+        mode = 2
+    elif post_masks.locomotion_mode[3] and obs.goal.kind in ("MoveTo", "FollowMember"):
+        mode = 3
+    elif post_masks.locomotion_mode[3] and obs.goal.kind == "HoldCamp":
+        sx, sy, sz = obs.self_state.pos
+        dist_to_camp = math.sqrt(
+            (obs.goal.x - sx) ** 2 + (obs.goal.y - sy) ** 2 + (obs.goal.z - sz) ** 2
+        )
+        mode = 3 if dist_to_camp > obs.goal.radius else 0
+    else:
+        mode = 0
+
+    return BaselineTickPrediction(
+        locomotion_mode=mode,
+        target_ptr=ptr,
+        auto_attack=atk,
+        ability=ab,
+        posture=pos,
+    )
 
 
 def source_loss_weight(
@@ -330,6 +521,11 @@ def prepare_episode(
     sample_weight = np.zeros(n, dtype=np.float32)
     is_human = np.zeros(n, dtype=np.bool_)
     target_ptr_identity = np.zeros((n, TARGET_PTR_DIM, 3), dtype=np.int64)
+    multi_target_choice = np.zeros(n, dtype=np.bool_)
+    baseline_preds = EpisodeActionPredictions.empty(n)
+    pre_auto_attack_mask = np.zeros((n, AUTO_ATTACK_DIM), dtype=np.bool_)
+    pre_ability_mask = np.zeros((n, ABILITY_DIM), dtype=np.bool_)
+    ptr_triggers_barrier = np.zeros((n, TARGET_PTR_DIM), dtype=np.bool_)
 
     ring = EventRingAccumulator(config=featurizer_config)
     for t, frame in enumerate(frames):
@@ -377,6 +573,22 @@ def prepare_episode(
                 int(actor.spawn_id),
                 int(actor.revision),
             )
+        multi_target_choice[t] = (
+            sum(1 for actor in feat.ordered_entities if is_permitted_opponent(actor)) >= 2
+        )
+        base_pred = predict_simple_baseline_tick(
+            frame.obs,
+            feat.ordered_entities,
+            feat.ordered_group,
+            feat.masks,
+            allow_steer=featurizer_config.allow_steer,
+        )
+        baseline_preds.filled[t] = True
+        baseline_preds.mode_pred[t] = base_pred.locomotion_mode
+        baseline_preds.ptr_pred[t] = base_pred.target_ptr
+        baseline_preds.atk_pred[t] = base_pred.auto_attack
+        baseline_preds.ab_pred[t] = base_pred.ability
+        baseline_preds.pos_pred[t] = base_pred.posture
 
         locomotion_mode[t] = labels.locomotion_mode
         steer[t] = labels.steer
@@ -391,6 +603,12 @@ def prepare_episode(
         auto_attack_mask[t] = masks.auto_attack
         ability_mask[t] = masks.ability
         posture_mask[t] = masks.posture
+        pre_auto_attack_mask[t] = feat.masks.auto_attack
+        pre_ability_mask[t] = feat.masks.ability
+        for ptr_idx in range(1, TARGET_PTR_DIM):
+            ptr_triggers_barrier[t, ptr_idx] = target_ptr_changes_target(
+                frame.obs, ptr_idx, feat.ordered_entities
+            )
 
         sample_weight[t] = source_loss_weight(frame, cfg, allow_human=allow_human)
         is_human[t] = frame.source.kind == "HumanTakeover" or (
@@ -425,6 +643,11 @@ def prepare_episode(
         terminated=terminated,
         cut_by_exclusion=cut_by_exclusion,
         target_ptr_identity=target_ptr_identity,
+        multi_target_choice=multi_target_choice,
+        baseline_preds=baseline_preds,
+        pre_auto_attack_mask=pre_auto_attack_mask,
+        pre_ability_mask=pre_ability_mask,
+        ptr_triggers_barrier=ptr_triggers_barrier,
     )
 
 
@@ -505,6 +728,12 @@ def collate_windows(
     sample_weight = np.zeros((bsz, win), dtype=np.float32)
     is_human = np.zeros((bsz, win), dtype=np.bool_)
     valid_step = np.zeros((bsz, win), dtype=np.bool_)
+    multi_target_choice = np.zeros((bsz, win), dtype=np.bool_)
+    pre_atk_mask = np.zeros((bsz, win, AUTO_ATTACK_DIM), dtype=np.bool_)
+    pre_atk_mask[:, :, 0] = True
+    pre_ab_mask = np.zeros((bsz, win, ABILITY_DIM), dtype=np.bool_)
+    pre_ab_mask[:, :, 0] = True
+    ptr_barrier = np.zeros((bsz, win, TARGET_PTR_DIM), dtype=np.bool_)
 
     for b, (ep_idx, sup_start) in enumerate(window_specs):
         ep = episodes[ep_idx]
@@ -544,6 +773,20 @@ def collate_windows(
         sample_weight[b, dst_start:dst_end] = ep.sample_weight[ep_start:ep_end]
         is_human[b, dst_start:dst_end] = ep.is_human[ep_start:ep_end]
         valid_step[b, dst_start:dst_end] = True
+        if ep.multi_target_choice is not None:
+            multi_target_choice[b, dst_start:dst_end] = ep.multi_target_choice[ep_start:ep_end]
+        pre_atk_mask[b, dst_start:dst_end] = (
+            ep.pre_auto_attack_mask[ep_start:ep_end]
+            if ep.pre_auto_attack_mask is not None
+            else ep.auto_attack_mask[ep_start:ep_end]
+        )
+        pre_ab_mask[b, dst_start:dst_end] = (
+            ep.pre_ability_mask[ep_start:ep_end]
+            if ep.pre_ability_mask is not None
+            else ep.ability_mask[ep_start:ep_end]
+        )
+        if ep.ptr_triggers_barrier is not None:
+            ptr_barrier[b, dst_start:dst_end] = ep.ptr_triggers_barrier[ep_start:ep_end]
 
     dev = torch.device(device)
     return BCChunkBatch(
@@ -568,6 +811,10 @@ def collate_windows(
         sample_weight=torch.from_numpy(sample_weight).to(dev),
         is_human=torch.from_numpy(is_human).to(dev),
         valid_step=torch.from_numpy(valid_step).to(dev),
+        multi_target_choice=torch.from_numpy(multi_target_choice).to(dev),
+        pre_auto_attack_mask=torch.from_numpy(pre_atk_mask).to(dev),
+        pre_ability_mask=torch.from_numpy(pre_ab_mask).to(dev),
+        ptr_triggers_barrier=torch.from_numpy(ptr_barrier).to(dev),
     )
 
 
@@ -579,8 +826,13 @@ def _masked_head_ce(
     is_human: Tensor,  # bool[B, T]
     *,
     non_noop_weight: float,
+    pred_mask: Tensor | None = None,
 ) -> tuple[Tensor, int, int, int, int, Tensor, Tensor]:
     """Compute masked weighted CE, dropping & counting mask-forbidden labels per head.
+
+    When `pred_mask` is provided, greedy predictions and accuracy counts are decoded under
+    `pred_mask` (e.g., the model's own target-mutation barrier) while CE loss remains
+    supervised under `mask`.
 
     Returns `(loss_scalar, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds,
     valid_mask)`.
@@ -615,7 +867,8 @@ def _masked_head_ce(
         # Keep gradient graph attached with zero contribution so `.backward()` never fails
         loss = safe_logits.sum() * 0.0
 
-    preds = safe_logits.argmax(dim=-1)
+    eval_logits = safe_logits if pred_mask is None else masked_logits(logits, pred_mask)
+    preds = eval_logits.argmax(dim=-1)
     correct_cnt = int(((preds == safe_labels) & valid).sum().item())
     valid_cnt = int(valid.sum().item())
     return loss, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds, valid
@@ -696,6 +949,16 @@ def compute_bc_chunk_loss(
         is_human,
         non_noop_weight=cfg.non_noop_weight,
     )
+    # Decode combat predictions under the model's own chosen target barrier (leaving AttackOff
+    # unmasked), matching live serving and the causal simple baseline.
+    model_target_changed = (
+        batch.ptr_triggers_barrier[:, burn_in:].gather(-1, ptr_preds.unsqueeze(-1)).squeeze(-1)
+    )
+    own_atk_mask = batch.pre_auto_attack_mask[:, burn_in:].clone()
+    own_atk_mask[:, :, 1] &= ~model_target_changed
+    own_ab_mask = batch.pre_ability_mask[:, burn_in:].clone()
+    own_ab_mask[:, :, 1:] &= ~model_target_changed.unsqueeze(-1)
+
     atk_loss, mh_atk, mt_atk, c_atk, n_atk, atk_preds, atk_valid = _masked_head_ce(
         out.auto_attack_logits,
         atk_labels,
@@ -703,6 +966,7 @@ def compute_bc_chunk_loss(
         base_w,
         is_human,
         non_noop_weight=cfg.non_noop_weight,
+        pred_mask=own_atk_mask,
     )
     ab_loss, mh_ab, mt_ab, c_ab, n_ab, ab_preds, ab_valid = _masked_head_ce(
         out.ability_logits,
@@ -711,6 +975,7 @@ def compute_bc_chunk_loss(
         base_w,
         is_human,
         non_noop_weight=cfg.non_noop_weight,
+        pred_mask=own_ab_mask,
     )
     pos_loss, mh_pos, mt_pos, c_pos, n_pos, pos_preds, pos_valid = _masked_head_ce(
         out.posture_logits,
@@ -810,6 +1075,15 @@ def compute_bc_chunk_loss(
         ptr_preds >= TARGET_PTR_ENTITY_OFFSET,
         exact_match=True,
     )
+    multi_ptr_valid = ptr_valid & batch.multi_target_choice[:, burn_in:]
+    action_counts["target:choice_multi"] = _cls_counts(
+        multi_ptr_valid,
+        ptr_labels,
+        ptr_preds,
+        ptr_labels > 0,
+        ptr_preds > 0,
+        exact_match=True,
+    )
     action_counts["auto_attack:AttackOn"] = _cls_counts(
         atk_valid, atk_labels, atk_preds, atk_labels == 1, atk_preds == 1
     )
@@ -876,6 +1150,8 @@ def compute_bc_chunk_loss(
     }
     if collect_preds:
         stats["_batch_preds"] = {
+            "mode_pred": mode_preds.detach().cpu().numpy(),
+            "mode_valid": mode_valid.detach().cpu().numpy(),
             "ptr_pred": ptr_preds.detach().cpu().numpy(),
             "ptr_valid": ptr_valid.detach().cpu().numpy(),
             "atk_pred": atk_preds.detach().cpu().numpy(),
@@ -956,10 +1232,12 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
 
 @dataclass(slots=True)
 class EpisodeActionPredictions:
-    """Tick-aligned masked predictions for rare single actions inside one contiguous episode."""
+    """Tick-aligned masked predictions across discrete heads inside one contiguous episode."""
 
     length: int
     filled: np.ndarray  # bool[L]
+    mode_pred: np.ndarray  # int64[L]
+    mode_valid: np.ndarray  # bool[L]
     ptr_pred: np.ndarray  # int64[L]
     ptr_valid: np.ndarray  # bool[L]
     atk_pred: np.ndarray  # int64[L]
@@ -974,6 +1252,8 @@ class EpisodeActionPredictions:
         return cls(
             length=length,
             filled=np.zeros(length, dtype=np.bool_),
+            mode_pred=np.zeros(length, dtype=np.int64),
+            mode_valid=np.zeros(length, dtype=np.bool_),
             ptr_pred=np.zeros(length, dtype=np.int64),
             ptr_valid=np.zeros(length, dtype=np.bool_),
             atk_pred=np.zeros(length, dtype=np.int64),
@@ -1001,6 +1281,8 @@ def _record_batch_predictions(
             if dst.filled[t]:
                 continue
             dst.filled[t] = True
+            dst.mode_pred[t] = int(batch_preds["mode_pred"][b_idx, k])
+            dst.mode_valid[t] = bool(batch_preds["mode_valid"][b_idx, k])
             dst.ptr_pred[t] = int(batch_preds["ptr_pred"][b_idx, k])
             dst.ptr_valid[t] = bool(batch_preds["ptr_valid"][b_idx, k])
             dst.atk_pred[t] = int(batch_preds["atk_pred"][b_idx, k])
@@ -1009,6 +1291,202 @@ def _record_batch_predictions(
             dst.ab_valid[t] = bool(batch_preds["ab_valid"][b_idx, k])
             dst.pos_pred[t] = int(batch_preds["pos_pred"][b_idx, k])
             dst.pos_valid[t] = bool(batch_preds["pos_valid"][b_idx, k])
+
+
+def _align_baseline_predictions(
+    episodes: Sequence[PreparedEpisode],
+    model_ep_preds: Sequence[EpisodeActionPredictions],
+) -> list[EpisodeActionPredictions] | None:
+    """Align each episode's causal baseline predictions to the exact valid ticks evaluated."""
+    if not episodes or all(ep.baseline_preds is None for ep in episodes):
+        return None
+    aligned: list[EpisodeActionPredictions] = []
+    for ep, m_pred in zip(episodes, model_ep_preds, strict=True):
+        dst = EpisodeActionPredictions.empty(ep.length)
+        dst.filled[:] = m_pred.filled
+        dst.mode_valid[:] = m_pred.mode_valid
+        dst.ptr_valid[:] = m_pred.ptr_valid
+        dst.atk_valid[:] = m_pred.atk_valid
+        dst.ab_valid[:] = m_pred.ab_valid
+        dst.pos_valid[:] = m_pred.pos_valid
+        if ep.baseline_preds is not None:
+            dst.mode_pred[:] = ep.baseline_preds.mode_pred
+            dst.ptr_pred[:] = ep.baseline_preds.ptr_pred
+            dst.atk_pred[:] = ep.baseline_preds.atk_pred
+            dst.ab_pred[:] = ep.baseline_preds.ab_pred
+            dst.pos_pred[:] = ep.baseline_preds.pos_pred
+        aligned.append(dst)
+    return aligned
+
+
+def compute_exact_action_metrics(
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+) -> dict[str, ActionClassMetrics]:
+    """Compute exact-tick per-action metrics (including `loco:*` and `target:choice_multi`)."""
+    if len(episodes) != len(ep_preds):
+        raise ValueError("episodes and ep_preds must have identical lengths")
+
+    action_keys: list[str] = [
+        *(f"loco:{name}" for name in LOCOMOTION_MODES),
+        "target:switch",
+        "target:clear",
+        "target:assist",
+        "target:entity",
+        "target:choice_multi",
+        "auto_attack:AttackOn",
+        "auto_attack:AttackOff",
+        *(f"ability:{name}" for name in ABILITY_SLOTS),
+        "posture:Stand",
+        "posture:Sit",
+    ]
+    totals: dict[str, dict[str, int]] = {
+        k: {"support": 0, "predicted": 0, "tp": 0, "fp": 0, "valid": 0} for k in action_keys
+    }
+
+    def _add(
+        key: str,
+        valid_m: np.ndarray,
+        labels_arr: np.ndarray,
+        preds_arr: np.ndarray,
+        pos_cond: np.ndarray,
+        pred_cond: np.ndarray,
+        *,
+        exact_match: bool = False,
+    ) -> None:
+        sup = valid_m & pos_cond
+        prd = valid_m & pred_cond
+        tp_m = (sup & prd & (preds_arr == labels_arr)) if exact_match else (sup & prd)
+        fp_m = prd & (~tp_m)
+        dst = totals[key]
+        dst["support"] += int(sup.sum())
+        dst["predicted"] += int(prd.sum())
+        dst["tp"] += int(tp_m.sum())
+        dst["fp"] += int(fp_m.sum())
+        dst["valid"] += int(valid_m.sum())
+
+    for ep, pred in zip(episodes, ep_preds, strict=True):
+        if ep.length == 0:
+            continue
+        for idx, name in enumerate(LOCOMOTION_MODES):
+            _add(
+                f"loco:{name}",
+                pred.mode_valid,
+                ep.locomotion_mode,
+                pred.mode_pred,
+                ep.locomotion_mode == idx,
+                pred.mode_pred == idx,
+            )
+        _add(
+            "target:switch",
+            pred.ptr_valid,
+            ep.target_ptr,
+            pred.ptr_pred,
+            ep.target_ptr > 0,
+            pred.ptr_pred > 0,
+            exact_match=True,
+        )
+        _add(
+            "target:clear",
+            pred.ptr_valid,
+            ep.target_ptr,
+            pred.ptr_pred,
+            ep.target_ptr == TARGET_PTR_CLEAR,
+            pred.ptr_pred == TARGET_PTR_CLEAR,
+        )
+        _add(
+            "target:assist",
+            pred.ptr_valid,
+            ep.target_ptr,
+            pred.ptr_pred,
+            (ep.target_ptr >= TARGET_PTR_ASSIST_OFFSET)
+            & (ep.target_ptr < TARGET_PTR_ENTITY_OFFSET),
+            (pred.ptr_pred >= TARGET_PTR_ASSIST_OFFSET)
+            & (pred.ptr_pred < TARGET_PTR_ENTITY_OFFSET),
+            exact_match=True,
+        )
+        _add(
+            "target:entity",
+            pred.ptr_valid,
+            ep.target_ptr,
+            pred.ptr_pred,
+            ep.target_ptr >= TARGET_PTR_ENTITY_OFFSET,
+            pred.ptr_pred >= TARGET_PTR_ENTITY_OFFSET,
+            exact_match=True,
+        )
+        multi_mask = (
+            ep.multi_target_choice
+            if ep.multi_target_choice is not None
+            else np.zeros(ep.length, dtype=np.bool_)
+        )
+        _add(
+            "target:choice_multi",
+            pred.ptr_valid & multi_mask,
+            ep.target_ptr,
+            pred.ptr_pred,
+            ep.target_ptr > 0,
+            pred.ptr_pred > 0,
+            exact_match=True,
+        )
+        _add(
+            "auto_attack:AttackOn",
+            pred.atk_valid,
+            ep.auto_attack,
+            pred.atk_pred,
+            ep.auto_attack == 1,
+            pred.atk_pred == 1,
+        )
+        _add(
+            "auto_attack:AttackOff",
+            pred.atk_valid,
+            ep.auto_attack,
+            pred.atk_pred,
+            ep.auto_attack == 2,
+            pred.atk_pred == 2,
+        )
+        for idx, name in enumerate(ABILITY_SLOTS, start=1):
+            _add(
+                f"ability:{name}",
+                pred.ab_valid,
+                ep.ability,
+                pred.ab_pred,
+                ep.ability == idx,
+                pred.ab_pred == idx,
+            )
+        _add(
+            "posture:Stand",
+            pred.pos_valid,
+            ep.posture,
+            pred.pos_pred,
+            ep.posture == 1,
+            pred.pos_pred == 1,
+        )
+        _add(
+            "posture:Sit",
+            pred.pos_valid,
+            ep.posture,
+            pred.pos_pred,
+            ep.posture == 2,
+            pred.pos_pred == 2,
+        )
+
+    out: dict[str, ActionClassMetrics] = {}
+    for k, c in totals.items():
+        sup = c["support"]
+        prd = c["predicted"]
+        tp = c["tp"]
+        fp = c["fp"]
+        neg = c["valid"] - sup
+        out[k] = ActionClassMetrics(
+            support=sup,
+            predicted=prd,
+            true_positives=tp,
+            false_positives=fp,
+            recall=(tp / sup if sup > 0 else None),
+            precision=(tp / prd if prd > 0 else None),
+            fp_rate=(fp / neg if neg > 0 else 0.0),
+        )
+    return out
 
 
 def match_events_within_tolerance(
@@ -1078,6 +1556,7 @@ def compute_tolerant_action_metrics(
         "target:clear",
         "target:assist",
         "target:entity",
+        "target:choice_multi",
         "auto_attack:AttackOn",
         "auto_attack:AttackOff",
         *(f"ability:{name}" for name in ABILITY_SLOTS),
@@ -1099,13 +1578,16 @@ def compute_tolerant_action_metrics(
         boundaries.append(ep.length)
 
         for seg_start, seg_end in zip(boundaries, boundaries[1:], strict=False):
-            # Per-identity tick lists for target changes
+            # Per-identity tick lists for target changes (all & multi-candidate subset)
             gt_ptr_by_id: dict[tuple[int, int, int], list[int]] = defaultdict(list)
             pr_ptr_by_id: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+            gt_multi_by_id: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+            pr_multi_by_id: dict[tuple[int, int, int], list[int]] = defaultdict(list)
             gt_simple: dict[str, list[int]] = defaultdict(list)
             pr_simple: dict[str, list[int]] = defaultdict(list)
 
             ptr_v_cnt = 0
+            ptr_multi_v_cnt = 0
             atk_v_cnt = 0
             ab_v_cnt = 0
             pos_v_cnt = 0
@@ -1115,10 +1597,21 @@ def compute_tolerant_action_metrics(
                     ptr_v_cnt += 1
                     g_ptr = int(ep.target_ptr[t])
                     p_ptr = int(pred.ptr_pred[t])
+                    is_multi = ep.multi_target_choice is not None and bool(
+                        ep.multi_target_choice[t]
+                    )
+                    if is_multi:
+                        ptr_multi_v_cnt += 1
                     if g_ptr > 0:
-                        gt_ptr_by_id[_ptr_identity_at(ep, t, g_ptr)].append(t)
+                        g_ident = _ptr_identity_at(ep, t, g_ptr)
+                        gt_ptr_by_id[g_ident].append(t)
+                        if is_multi:
+                            gt_multi_by_id[g_ident].append(t)
                     if p_ptr > 0:
-                        pr_ptr_by_id[_ptr_identity_at(ep, t, p_ptr)].append(t)
+                        p_ident = _ptr_identity_at(ep, t, p_ptr)
+                        pr_ptr_by_id[p_ident].append(t)
+                        if is_multi:
+                            pr_multi_by_id[p_ident].append(t)
 
                 if pred.atk_valid[t]:
                     atk_v_cnt += 1
@@ -1158,6 +1651,7 @@ def compute_tolerant_action_metrics(
             # Accumulate valid step counts per head
             for k in ("target:switch", "target:clear", "target:assist", "target:entity"):
                 totals[k]["valid"] += ptr_v_cnt
+            totals["target:choice_multi"]["valid"] += ptr_multi_v_cnt
             for k in ("auto_attack:AttackOn", "auto_attack:AttackOff"):
                 totals[k]["valid"] += atk_v_cnt
             for name in ABILITY_SLOTS:
@@ -1180,6 +1674,15 @@ def compute_tolerant_action_metrics(
                     totals[sub_key]["support"] += len(g_list)
                     totals[sub_key]["predicted"] += len(p_list)
                     totals[sub_key]["tp"] += tp
+
+            # Multi-candidate (>= 2 permitted opponents) target choices: per-identity 1-to-1 match
+            for ident in set(gt_multi_by_id.keys()) | set(pr_multi_by_id.keys()):
+                g_list = gt_multi_by_id.get(ident, ())
+                p_list = pr_multi_by_id.get(ident, ())
+                tp = match_events_within_tolerance(g_list, p_list, tolerance_ticks=tolerance_ticks)
+                totals["target:choice_multi"]["support"] += len(g_list)
+                totals["target:choice_multi"]["predicted"] += len(p_list)
+                totals["target:choice_multi"]["tp"] += tp
 
             # Non-target rare single actions: 1-to-1 match per action key
             for k in action_keys:
@@ -1506,7 +2009,59 @@ def evaluate_bc(
     metrics.action_metrics_tol5 = compute_tolerant_action_metrics(
         episodes, ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
     )
+    baseline_ep_preds = _align_baseline_predictions(episodes, ep_preds)
+    if baseline_ep_preds is not None:
+        metrics.baseline_action_metrics = compute_exact_action_metrics(episodes, baseline_ep_preds)
+        metrics.baseline_action_metrics_tol5 = compute_tolerant_action_metrics(
+            episodes, baseline_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
+        )
     return metrics
+
+
+def format_action_metrics_comparison(metrics: BCEvalMetrics) -> str:
+    """Format a compact side-by-side summary of model vs. simple causal baseline metrics."""
+    lines: list[str] = []
+    all_keys = list(metrics.action_metrics.keys())
+    for k in metrics.baseline_action_metrics:
+        if k not in all_keys:
+            all_keys.append(k)
+    for k in all_keys:
+        m_ex = metrics.action_metrics.get(k)
+        b_ex = metrics.baseline_action_metrics.get(k)
+        if (m_ex is None or (m_ex.support == 0 and m_ex.predicted == 0)) and (
+            b_ex is None or (b_ex.support == 0 and b_ex.predicted == 0)
+        ):
+            continue
+        m_t5 = metrics.action_metrics_tol5.get(k)
+        b_t5 = metrics.baseline_action_metrics_tol5.get(k)
+        m_str = (
+            f"{m_ex.true_positives}/{m_ex.support} (FP={m_ex.false_positives})"
+            if m_ex is not None
+            else "-"
+        )
+        b_str = (
+            f"{b_ex.true_positives}/{b_ex.support} (FP={b_ex.false_positives})"
+            if b_ex is not None
+            else "-"
+        )
+        if m_t5 is not None or b_t5 is not None:
+            mt5_str = (
+                f"{m_t5.true_positives}/{m_t5.support} (FP={m_t5.false_positives})"
+                if m_t5 is not None
+                else "-"
+            )
+            bt5_str = (
+                f"{b_t5.true_positives}/{b_t5.support} (FP={b_t5.false_positives})"
+                if b_t5 is not None
+                else "-"
+            )
+            lines.append(
+                f"  {k:24s} exact: model={m_str:20s} base={b_str:20s} | "
+                f"tol5: model={mt5_str:20s} base={bt5_str}"
+            )
+        else:
+            lines.append(f"  {k:24s} exact: model={m_str:20s} base={b_str}")
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1676,6 +2231,14 @@ def train_bc(
             final_train_metrics.action_metrics_tol5 = compute_tolerant_action_metrics(
                 train_eps, train_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
             )
+            train_base_preds = _align_baseline_predictions(train_eps, train_ep_preds)
+            if train_base_preds is not None:
+                final_train_metrics.baseline_action_metrics = compute_exact_action_metrics(
+                    train_eps, train_base_preds
+                )
+                final_train_metrics.baseline_action_metrics_tol5 = compute_tolerant_action_metrics(
+                    train_eps, train_base_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
+                )
             if val_windows:
                 val_metrics = evaluate_bc(model, val_eps, val_windows, cfg, device)
                 score = val_metrics.loss
@@ -1810,6 +2373,9 @@ def main(argv: list[str] | None = None) -> None:
         res.best_val_metrics.loss,
         res.best_checkpoint,
     )
+    comparison = format_action_metrics_comparison(res.best_val_metrics)
+    if comparison:
+        LOGGER.info("Best validation model vs. simple baseline:\n%s", comparison)
 
 
 if __name__ == "__main__":

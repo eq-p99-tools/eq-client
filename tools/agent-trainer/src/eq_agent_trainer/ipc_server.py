@@ -22,6 +22,7 @@ import dataclasses
 import logging
 import socket
 import struct
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,9 @@ import torch
 from torch import Tensor
 
 from eq_agent_trainer.constants import (
+    MAX_GROUP_MEMBERS,
     MAX_IPC_FRAME_BYTES,
+    MAX_NEARBY_ACTORS,
     OBS_SCHEMA_VERSION,
     PROTOCOL_VERSION,
 )
@@ -46,7 +49,15 @@ from eq_agent_trainer.contract import (
     pack_length_prefixed,
 )
 from eq_agent_trainer.featurizer import (
+    ABILITY_DIM,
+    AUTO_ATTACK_DIM,
     DEFAULT_FEATURIZER_CONFIG,
+    ENTITY_DIM,
+    GROUP_DIM,
+    LOCOMOTION_MODE_DIM,
+    POSTURE_DIM,
+    SELF_DIM,
+    TARGET_PTR_DIM,
     EventRingAccumulator,
     FeaturizedObservation,
     FeaturizerConfig,
@@ -242,6 +253,7 @@ class PolicyServerEngine:
         self._last_watch_sig: tuple[int, int] | None = self._stat_sig(self._watch_path)
 
         self._agents: dict[tuple[int, int], _AgentRuntimeState] = {}
+        self._warmed_up: bool = False
         self._generator: torch.Generator | None = None
         if seed is not None:
             self._generator = torch.Generator(device=self.device)
@@ -273,6 +285,67 @@ class PolicyServerEngine:
     def active_agent_count(self) -> int:
         """Number of tracked per-agent recurrent states."""
         return len(self._agents)
+
+    @property
+    def is_warmed_up(self) -> bool:
+        """Whether at least one synthetic warm-up forward pass has completed."""
+        return self._warmed_up
+
+    @torch.inference_mode()
+    def warmup(self, *, batch_size: int = 1) -> float:
+        """Run one synthetic inference pass to pay one-time device/kernel initialization up front.
+
+        Leaves per-agent hidden state, RNG generator state, rollout swap counters, and callbacks
+        completely untouched. Returns elapsed warm-up time in milliseconds.
+        """
+        if batch_size <= 0:
+            raise ValueError(f"batch_size must be positive, got {batch_size}")
+        t0 = time.perf_counter()
+        self_t = torch.zeros((batch_size, SELF_DIM), device=self.device, dtype=self.infer_dtype)
+        ent_t = torch.zeros(
+            (batch_size, MAX_NEARBY_ACTORS, ENTITY_DIM),
+            device=self.device,
+            dtype=self.infer_dtype,
+        )
+        ent_m = torch.zeros((batch_size, MAX_NEARBY_ACTORS), device=self.device, dtype=torch.bool)
+        ent_m[:, 0] = True
+        grp_t = torch.zeros(
+            (batch_size, MAX_GROUP_MEMBERS, GROUP_DIM),
+            device=self.device,
+            dtype=self.infer_dtype,
+        )
+        grp_m = torch.zeros((batch_size, MAX_GROUP_MEMBERS), device=self.device, dtype=torch.bool)
+        grp_m[:, 0] = True
+        h_in = self.model.initial_hidden(batch_size, device=self.device, dtype=self.infer_dtype)
+
+        out, _ = self.model.forward_step(self_t, ent_t, ent_m, grp_t, grp_m, h_in)
+        ptr_mask = torch.ones((batch_size, TARGET_PTR_DIM), device=self.device, dtype=torch.bool)
+        loco_mask = torch.ones(
+            (batch_size, LOCOMOTION_MODE_DIM), device=self.device, dtype=torch.bool
+        )
+        atk_mask = torch.ones((batch_size, AUTO_ATTACK_DIM), device=self.device, dtype=torch.bool)
+        ab_mask = torch.ones((batch_size, ABILITY_DIM), device=self.device, dtype=torch.bool)
+        pos_mask = torch.ones((batch_size, POSTURE_DIM), device=self.device, dtype=torch.bool)
+        _sample_categorical(out.target_logits, ptr_mask, deterministic=True, generator=None)
+        _sample_categorical(out.locomotion_logits, loco_mask, deterministic=True, generator=None)
+        _sample_squashed_steer(
+            out.steer_mean, out.steer_log_std, deterministic=True, generator=None
+        )
+        _sample_categorical(out.auto_attack_logits, atk_mask, deterministic=True, generator=None)
+        _sample_categorical(out.ability_logits, ab_mask, deterministic=True, generator=None)
+        _sample_categorical(out.posture_logits, pos_mask, deterministic=True, generator=None)
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self._warmed_up = True
+        LOGGER.info(
+            "PolicyServerEngine warmup complete (device=%s, dtype=%s, batch_size=%d, %.1f ms)",
+            self.device,
+            self.infer_dtype,
+            batch_size,
+            elapsed_ms,
+        )
+        return elapsed_ms
 
     def get_agent_hidden(self, conn_id: int, agent_id: int) -> Tensor | None:
         """Return a clone of an agent's current GRU hidden state (for inspection/tests)."""
@@ -729,6 +802,7 @@ class AsyncIpcServer:
         port: int = 7777,
         allow_non_loopback: bool = False,
         fault_config: FaultInjectionConfig | None = None,
+        warmup_on_start: bool = True,
     ) -> None:
         if not allow_non_loopback and host not in _LOOPBACK_HOSTS:
             raise ValueError(
@@ -739,6 +813,7 @@ class AsyncIpcServer:
         self.host = host
         self.port = port
         self.fault_config = fault_config or FaultInjectionConfig()
+        self.warmup_on_start = warmup_on_start
         self._server: asyncio.AbstractServer | None = None
         self._client_writers: set[asyncio.StreamWriter] = set()
         self._next_conn_id = 1
@@ -751,7 +826,9 @@ class AsyncIpcServer:
         return int(self._server.sockets[0].getsockname()[1])
 
     async def start(self) -> None:
-        """Start listening on `host:port`."""
+        """Warm up the engine (if enabled) and start listening on `host:port`."""
+        if self.warmup_on_start and not self.engine.is_warmed_up:
+            self.engine.warmup()
         self._server = await asyncio.start_server(self._handle_client, self.host, self.port)
         LOGGER.info("IPC server listening on %s:%d", self.host, self.bound_port)
 

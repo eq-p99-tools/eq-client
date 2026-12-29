@@ -1,0 +1,2 @@
+fixes:
+  - "In a group with a camp plan, the puller and damage dealers no longer start their own fights with creatures standing in camp while the tank is alive. They join once a creature fights the group."

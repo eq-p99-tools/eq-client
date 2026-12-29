@@ -48,6 +48,7 @@ from eq_agent_trainer.model import (
 )
 from eq_agent_trainer.train_bc import (
     HEAD_NAMES,
+    TAUNT_ABILITY_LABEL,
     ActionClassMetrics,
     BCEvalMetrics,
     BCTrainConfig,
@@ -57,9 +58,13 @@ from eq_agent_trainer.train_bc import (
     build_window_index,
     collate_windows,
     compute_bc_chunk_loss,
+    compute_exact_action_metrics,
     compute_tolerant_action_metrics,
+    format_action_metrics_comparison,
+    is_permitted_opponent,
     load_episodes_from_paths,
     match_events_within_tolerance,
+    predict_simple_baseline_tick,
     prepare_episode,
     source_loss_weight,
     summarize_dataset_action_counts,
@@ -2043,6 +2048,516 @@ def test_tolerant_action_metrics_1to1_creature_identity_and_boundaries() -> None
     m_c = compute_tolerant_action_metrics([ep0_reset], [p0_reset], tolerance_ticks=5)
     assert m_c["ability:Kick"].true_positives == 0
     assert m_c["ability:Kick"].false_positives == 1
+
+
+def test_simple_baseline_causality_priority_barrier_and_roles() -> None:
+    """Simple baseline is strictly causal, prefers attacking-me nearest mob, and obeys barriers."""
+    from eq_agent_trainer.constants import ABILITY_SLOTS
+    from eq_agent_trainer.contract import GoalDirective
+    from eq_agent_trainer.featurizer import (
+        TARGET_PTR_ASSIST_OFFSET,
+        TARGET_PTR_ENTITY_OFFSET,
+    )
+    from tests.synthetic_fixtures import make_actor, make_group_obs
+
+    # 1. is_permitted_opponent filters kind, attackable, goal_authorized, and posture
+    assert is_permitted_opponent(make_actor(kind="Npc", attackable=True, goal_authorized=True))
+    assert not is_permitted_opponent(
+        make_actor(kind="Player", attackable=True, goal_authorized=True)
+    )
+    assert not is_permitted_opponent(make_actor(kind="Npc", attackable=False, goal_authorized=True))
+    assert not is_permitted_opponent(make_actor(kind="Npc", attackable=True, goal_authorized=False))
+    assert not is_permitted_opponent(
+        make_actor(kind="Npc", attackable=True, goal_authorized=True, posture="Dead")
+    )
+
+    # 2. Target priority: attacking-me permitted NPC beats closer non-attacking permitted NPC,
+    #    and ignores closer non-permitted NPC. Target-mutation barrier blocks AttackOn/Ability.
+    base_obs = make_solo_obs(tick_ms=1000, auto_attack_on=False)
+    close_unauth = make_actor(
+        spawn_id=300, revision=1, distance=3.0, attackable=False, goal_authorized=False
+    )
+    near_idle = make_actor(
+        spawn_id=301, revision=1, distance=8.0, is_hitting_me=False, goal_authorized=True
+    )
+    far_attacker = make_actor(
+        spawn_id=302, revision=1, distance=12.0, is_hitting_me=True, goal_authorized=True
+    )
+    obs_pick_attacker = dataclasses.replace(
+        base_obs,
+        target=None,
+        nearby=(close_unauth, near_idle, far_attacker),
+    )
+    feat_a = featurize_observation(obs_pick_attacker)
+    pred_a = predict_simple_baseline_tick(
+        obs_pick_attacker, feat_a.ordered_entities, feat_a.ordered_group, feat_a.masks
+    )
+    # Ordered by distance: [300 (idx 0), 301 (idx 1), 302 (idx 2)] -> picks attacker 302 (idx 2)
+    assert pred_a.target_ptr == TARGET_PTR_ENTITY_OFFSET + 2
+    assert pred_a.auto_attack == 0  # barrier blocks AttackOn
+    assert pred_a.ability == 0  # barrier blocks abilities
+    assert pred_a.locomotion_mode == 0  # no living target yet
+
+    # When neither permitted NPC is hitting me, pick the closer permitted NPC (301, idx 1)
+    far_idle = dataclasses.replace(far_attacker, is_hitting_me=False)
+    obs_pick_nearest = dataclasses.replace(
+        base_obs,
+        target=None,
+        nearby=(close_unauth, near_idle, far_idle),
+    )
+    feat_n = featurize_observation(obs_pick_nearest)
+    pred_n = predict_simple_baseline_tick(
+        obs_pick_nearest, feat_n.ordered_entities, feat_n.ordered_group, feat_n.masks
+    )
+    assert pred_n.target_ptr == TARGET_PTR_ENTITY_OFFSET + 1
+
+    # Even on a target-switch tick, AttackOff stays unmasked when auto_attack_on without valid tgt
+    obs_atk_off = dataclasses.replace(
+        obs_pick_attacker,
+        self_state=dataclasses.replace(obs_pick_attacker.self_state, auto_attack_on=True),
+    )
+    feat_ao = featurize_observation(obs_atk_off)
+    pred_ao = predict_simple_baseline_tick(
+        obs_atk_off, feat_ao.ordered_entities, feat_ao.ordered_group, feat_ao.masks
+    )
+    assert pred_ao.target_ptr == TARGET_PTR_ENTITY_OFFSET + 2
+    assert pred_ao.auto_attack == 2  # AttackOff allowed despite target_changed=True
+
+    # Target-mutation barrier proof: switching away from a living attackable unauthorized target
+    # in melee range (where Kick & AttackOn are unmasked in pre_barrier_masks) must mask both!
+    unauth_melee_tgt = make_actor(
+        spawn_id=305,
+        revision=1,
+        distance=5.0,
+        attackable=True,
+        goal_authorized=False,
+        in_melee_range=True,
+    )
+    obs_barrier = dataclasses.replace(
+        base_obs,
+        target=unauth_melee_tgt,
+        nearby=(unauth_melee_tgt, far_attacker),
+    )
+    feat_bar = featurize_observation(obs_barrier)
+    assert bool(feat_bar.masks.ability[1 + ABILITY_SLOTS.index("Kick")]) is True
+    assert bool(feat_bar.masks.auto_attack[1]) is True
+    pred_bar = predict_simple_baseline_tick(
+        obs_barrier, feat_bar.ordered_entities, feat_bar.ordered_group, feat_bar.masks
+    )
+    assert pred_bar.target_ptr == TARGET_PTR_ENTITY_OFFSET + 1  # switches to far_attacker (302)
+    assert pred_bar.ability == 0  # blocked ONLY by target_changed=True barrier!
+    assert pred_bar.auto_attack == 0  # blocked ONLY by target_changed=True barrier!
+
+    # 3. Living permitted target: NoChange, StickTarget, AttackOn, Kick (or Taunt if hitting ally)
+    feat_fight = featurize_observation(base_obs)
+    pred_fight = predict_simple_baseline_tick(
+        base_obs, feat_fight.ordered_entities, feat_fight.ordered_group, feat_fight.masks
+    )
+    assert pred_fight.target_ptr == 0
+    assert pred_fight.locomotion_mode == 2  # StickTarget
+    assert pred_fight.auto_attack == 1  # AttackOn
+    assert pred_fight.ability == 1 + ABILITY_SLOTS.index("Kick")
+
+    assert base_obs.target is not None
+    obs_taunt = dataclasses.replace(
+        base_obs,
+        target=dataclasses.replace(base_obs.target, hitting_group_member=105),
+    )
+    feat_t = featurize_observation(obs_taunt)
+    pred_t = predict_simple_baseline_tick(
+        obs_taunt, feat_t.ordered_entities, feat_t.ordered_group, feat_t.masks
+    )
+    assert pred_t.ability == TAUNT_ABILITY_LABEL
+
+    # 4. AssistMember & EngageTarget target selection
+    grp_obs = dataclasses.replace(make_group_obs(tick_ms=2000), target=None)
+    feat_g = featurize_observation(grp_obs)
+    pred_g = predict_simple_baseline_tick(
+        grp_obs, feat_g.ordered_entities, feat_g.ordered_group, feat_g.masks
+    )
+    assist_idx = next(
+        i
+        for i, m in enumerate(feat_g.ordered_group)
+        if m.spawn_id == grp_obs.goal.member_spawn_id and m.revision == grp_obs.goal.member_revision
+    )
+    assert pred_g.target_ptr == TARGET_PTR_ASSIST_OFFSET + assist_idx
+
+    engage_obs = dataclasses.replace(
+        obs_pick_attacker,
+        goal=GoalDirective(kind="EngageTarget", spawn_id=301, revision=1, role="Solo"),
+    )
+    feat_e = featurize_observation(engage_obs)
+    pred_e = predict_simple_baseline_tick(
+        engage_obs, feat_e.ordered_entities, feat_e.ordered_group, feat_e.masks
+    )
+    assert pred_e.target_ptr == TARGET_PTR_ENTITY_OFFSET + 1  # goal subject 301 over attacker 302
+
+    # 5. Rest -> Sit & AttackOff; Sitting on HoldCamp -> Stand; outside HoldCamp radius -> Navigate
+    rest_obs = dataclasses.replace(
+        base_obs,
+        goal=GoalDirective(kind="Rest", target_hp_pct=95),
+        target=None,
+        nearby=(),
+        self_state=dataclasses.replace(
+            base_obs.self_state, hp_pct=50, posture="Standing", auto_attack_on=False
+        ),
+    )
+    feat_r = featurize_observation(rest_obs)
+    pred_r = predict_simple_baseline_tick(
+        rest_obs, feat_r.ordered_entities, feat_r.ordered_group, feat_r.masks
+    )
+    assert pred_r.posture == 2  # Sit
+    assert pred_r.locomotion_mode == 0  # Idle
+
+    sit_combat_obs = dataclasses.replace(
+        base_obs,
+        target=None,
+        nearby=(),
+        self_state=dataclasses.replace(base_obs.self_state, posture="Sitting"),
+    )
+    feat_sc = featurize_observation(sit_combat_obs)
+    pred_sc = predict_simple_baseline_tick(
+        sit_combat_obs, feat_sc.ordered_entities, feat_sc.ordered_group, feat_sc.masks
+    )
+    assert pred_sc.posture == 1  # Stand
+
+    far_camp_obs = dataclasses.replace(
+        base_obs,
+        target=None,
+        nearby=(),
+        self_state=dataclasses.replace(base_obs.self_state, pos=(200.0, 200.0, 0.0)),
+    )
+    feat_fc = featurize_observation(far_camp_obs)
+    pred_fc = predict_simple_baseline_tick(
+        far_camp_obs, feat_fc.ordered_entities, feat_fc.ordered_group, feat_fc.masks
+    )
+    assert pred_fc.locomotion_mode == 3  # NavigateToGoal outside HoldCamp radius
+
+    # 6. Strict causality: altering recorded frame.intent NEVER changes ep.baseline_preds
+    heur = TrajectorySource(kind="Heuristic")
+    raw = _make_sourced_episode(agent_id=1, session_id=88, episode_id=1, sources=[heur] * 4)
+    altered = [
+        dataclasses.replace(
+            f,
+            intent=AgentIntent(
+                locomotion=LocomotionIntent(kind="Idle"),
+                combat=CombatIntent(target=TargetAction(kind="Clear"), auto_attack=False),
+            ),
+        )
+        for f in raw
+    ]
+    cfg = BCTrainConfig(burn_in=0, train_len=4, device="cpu", use_bf16=False)
+    ep_a = prepare_episode((1, 88, 1), raw, cfg)
+    ep_b = prepare_episode((1, 88, 1), altered, cfg)
+    assert ep_a.baseline_preds is not None and ep_b.baseline_preds is not None
+    assert ep_a.baseline_preds.mode_pred.tolist() == ep_b.baseline_preds.mode_pred.tolist()
+    assert ep_a.baseline_preds.ptr_pred.tolist() == ep_b.baseline_preds.ptr_pred.tolist()
+    assert ep_a.baseline_preds.atk_pred.tolist() == ep_b.baseline_preds.atk_pred.tolist()
+    assert ep_a.baseline_preds.ab_pred.tolist() == ep_b.baseline_preds.ab_pred.tolist()
+    assert ep_a.baseline_preds.pos_pred.tolist() == ep_b.baseline_preds.pos_pred.tolist()
+
+
+def test_multi_target_choice_and_baseline_side_by_side_metrics(tmp_path: Path) -> None:
+    """`target:choice_multi` excludes single-opponent ticks; baseline aligns beside model."""
+    import json
+
+    from eq_agent_trainer.featurizer import TARGET_PTR_ENTITY_OFFSET
+    from tests.synthetic_fixtures import make_actor
+
+    heur = TrajectorySource(kind="Heuristic")
+    mob_solo = make_actor(
+        spawn_id=601, revision=1, distance=8.0, is_hitting_me=False, goal_authorized=True
+    )
+    dead_npc = make_actor(
+        spawn_id=602,
+        revision=1,
+        distance=6.0,
+        posture="Dead",
+        attackable=True,
+        goal_authorized=True,
+    )
+    unauth_npc = make_actor(
+        spawn_id=603,
+        revision=1,
+        distance=5.0,
+        attackable=False,
+        goal_authorized=False,
+    )
+    mob_a_near = make_actor(
+        spawn_id=610, revision=2, distance=8.0, is_hitting_me=False, goal_authorized=True
+    )
+    mob_b_attacker_far = make_actor(
+        spawn_id=611, revision=2, distance=12.0, is_hitting_me=True, goal_authorized=True
+    )
+    mob_b_attacker_near = make_actor(
+        spawn_id=611, revision=2, distance=7.0, is_hitting_me=True, goal_authorized=True
+    )
+    mob_a_far = make_actor(
+        spawn_id=610, revision=2, distance=13.0, is_hitting_me=False, goal_authorized=True
+    )
+
+    def _make_choice_episode(ep_id: int) -> list[TrajectoryFrame]:
+        raw = _make_sourced_episode(agent_id=1, session_id=91, episode_id=ep_id, sources=[heur] * 8)
+        out: list[TrajectoryFrame] = []
+        for t, f in enumerate(raw):
+            if t < 4:
+                # Only 1 permitted living NPC (601); 602 is Dead, 603 is unauth -> NOT multi!
+                nearby = (unauth_npc, dead_npc, mob_solo)
+                tgt = None if t == 1 else mob_solo
+                tgt_act = TargetAction(kind="Select", spawn_id=601, revision=1) if t == 1 else None
+            elif t < 6:
+                # 2 permitted living NPCs (610 near idle, 611 far attacker) -> multi_target_choice!
+                nearby = (mob_a_near, mob_b_attacker_far)
+                tgt = None if t == 4 else mob_b_attacker_far
+                tgt_act = TargetAction(kind="Select", spawn_id=611, revision=2) if t == 4 else None
+            else:
+                # Same 2 permitted NPCs with swapped distance order (611 now slot 0, 610 now slot 1)
+                nearby = (mob_b_attacker_near, mob_a_far)
+                tgt = mob_b_attacker_near
+                tgt_act = None
+            obs = dataclasses.replace(
+                f.obs,
+                target=tgt,
+                nearby=nearby,
+                self_state=dataclasses.replace(
+                    f.obs.self_state, auto_attack_on=(tgt is not None), posture="Standing"
+                ),
+            )
+            loco = (
+                LocomotionIntent(
+                    kind="StickTarget",
+                    spawn_id=tgt.spawn_id,
+                    revision=tgt.revision,
+                    desired_range=8.0,
+                )
+                if tgt is not None
+                else LocomotionIntent(kind="Idle")
+            )
+            out.append(
+                dataclasses.replace(
+                    f,
+                    obs=obs,
+                    intent=AgentIntent(locomotion=loco, combat=CombatIntent(target=tgt_act)),
+                    applied_steer=(0.0, 0.0, 0.0),
+                )
+            )
+        return out
+
+    cfg = BCTrainConfig(
+        burn_in=0,
+        train_len=8,
+        window_stride=8,
+        batch_size=2,
+        epochs=1,
+        val_fraction=0.5,
+        device="cpu",
+        use_bf16=False,
+        enable_tensorboard=False,
+        allow_steer=False,
+    )
+    ep1 = prepare_episode((1, 91, 1), _make_choice_episode(1), cfg)
+    assert ep1.multi_target_choice is not None
+    assert ep1.multi_target_choice.tolist() == [False, False, False, False, True, True, True, True]
+
+    # Exact & ±5-tick tolerant checks on EpisodeActionPredictions:
+    # Predict mob_b (611, 2) 2 ticks late (t=6) at its swapped slot 0 -> tol5 hits, exact misses!
+    pred_late_right = EpisodeActionPredictions.empty(ep1.length)
+    pred_late_right.filled[:] = True
+    pred_late_right.mode_valid[:] = True
+    pred_late_right.ptr_valid[:] = True
+    pred_late_right.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 2  # single-candidate switch (601)
+    pred_late_right.ptr_pred[6] = TARGET_PTR_ENTITY_OFFSET + 0  # mob_b (611, 2) after swap!
+
+    exact_m = compute_exact_action_metrics([ep1], [pred_late_right])
+    tol5_m = compute_tolerant_action_metrics([ep1], [pred_late_right], tolerance_ticks=5)
+    # target:switch has support=2 (t=1 single + t=4 multi); choice_multi has support=1 (t=4 only)
+    assert exact_m["target:switch"].support == 2
+    assert exact_m["target:choice_multi"].support == 1
+    assert exact_m["target:choice_multi"].true_positives == 0
+    assert exact_m["target:choice_multi"].false_positives == 1
+    assert tol5_m["target:choice_multi"].support == 1
+    assert tol5_m["target:choice_multi"].true_positives == 1
+    assert tol5_m["target:choice_multi"].false_positives == 0
+
+    # Picking the WRONG creature (mob_a at old slot 1) at t=6 must NOT match in tol5!
+    pred_late_wrong = EpisodeActionPredictions.empty(ep1.length)
+    pred_late_wrong.filled[:] = True
+    pred_late_wrong.ptr_valid[:] = True
+    pred_late_wrong.ptr_pred[6] = TARGET_PTR_ENTITY_OFFSET + 1  # mob_a (610, 2)
+    tol5_wrong = compute_tolerant_action_metrics([ep1], [pred_late_wrong], tolerance_ticks=5)
+    assert tol5_wrong["target:choice_multi"].support == 1
+    assert tol5_wrong["target:choice_multi"].true_positives == 0
+    assert tol5_wrong["target:choice_multi"].false_positives == 1
+
+    # End-to-end train_bc writes baseline_action_metrics (+ tol5) & choice_multi to metrics.json
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    rec_path = tmp_path / "choice_multi.eqtraj"
+    _write_clean_eqtraj(rec_path, header, [*_make_choice_episode(1), *_make_choice_episode(2)])
+    res = train_bc([rec_path], tmp_path / "choice_run", cfg)
+
+    val_m = res.best_val_metrics
+    assert val_m.action_metrics["target:switch"].support == 2
+    assert val_m.action_metrics["target:choice_multi"].support == 1
+    assert val_m.baseline_action_metrics["target:switch"].support == 2
+    assert val_m.baseline_action_metrics["target:switch"].true_positives == 2
+    assert val_m.baseline_action_metrics["target:switch"].false_positives == 0
+    assert val_m.baseline_action_metrics["target:choice_multi"].support == 1
+    assert val_m.baseline_action_metrics["target:choice_multi"].true_positives == 1
+    assert val_m.baseline_action_metrics["target:choice_multi"].false_positives == 0
+    assert val_m.baseline_action_metrics_tol5["target:choice_multi"].true_positives == 1
+
+    # Baseline support matches model support identically on every exact & tol5 key on held-out val
+    for k, m_cls in val_m.action_metrics.items():
+        assert val_m.baseline_action_metrics[k].support == m_cls.support
+    for k, m_cls in val_m.action_metrics_tol5.items():
+        assert val_m.baseline_action_metrics_tol5[k].support == m_cls.support
+
+    saved = json.loads((res.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    for split_key in ("final_train_metrics", "best_val_metrics"):
+        assert "target:choice_multi" in saved[split_key]["action_metrics"]
+        assert "target:choice_multi" in saved[split_key]["action_metrics_tol5"]
+        assert "target:choice_multi" in saved[split_key]["baseline_action_metrics"]
+        assert "target:choice_multi" in saved[split_key]["baseline_action_metrics_tol5"]
+        assert "loco:StickTarget" in saved[split_key]["baseline_action_metrics"]
+        assert not any(
+            k.startswith("loco:") for k in saved[split_key]["baseline_action_metrics_tol5"]
+        )
+
+    table = format_action_metrics_comparison(val_m)
+    assert "target:choice_multi" in table
+    assert "model=" in table
+    assert "base=" in table
+
+
+def test_eval_uses_model_own_target_mutation_barrier() -> None:
+    """Eval decodes combat heads under the model's own target-change barrier, not the label's."""
+    from eq_agent_trainer.constants import ABILITY_SLOTS
+    from eq_agent_trainer.train_bc import evaluate_bc
+    from tests.synthetic_fixtures import make_actor
+
+    kick_idx = 1 + ABILITY_SLOTS.index("Kick")
+    heur = TrajectorySource(kind="Heuristic")
+    mob_a = make_actor(
+        spawn_id=701,
+        revision=1,
+        distance=6.0,
+        attackable=True,
+        goal_authorized=True,
+        in_melee_range=True,
+    )
+    mob_b = make_actor(
+        spawn_id=702,
+        revision=1,
+        distance=10.0,
+        attackable=True,
+        goal_authorized=True,
+        in_melee_range=True,
+    )
+    raw = _make_sourced_episode(agent_id=1, session_id=95, episode_id=1, sources=[heur] * 3)
+    # Tick 0: recorded switches target (mob_a -> mob_b), so recorded AttackOn=NoOp & Kick=NoOp.
+    # Tick 1: recorded keeps target (mob_a), fires AttackOn & Kick (auto_attack_on=False).
+    # Tick 2: recorded keeps target (mob_a) with auto_attack_on=True and fires AttackOff.
+    frames: list[TrajectoryFrame] = []
+    for t, f in enumerate(raw):
+        obs = dataclasses.replace(
+            f.obs,
+            target=mob_a,
+            nearby=(mob_a, mob_b),
+            self_state=dataclasses.replace(
+                f.obs.self_state,
+                auto_attack_on=(t == 2),
+                posture="Standing",
+            ),
+        )
+        if t == 0:
+            combat = CombatIntent(target=TargetAction(kind="Select", spawn_id=702, revision=1))
+        elif t == 1:
+            combat = CombatIntent(auto_attack=True, ability="Kick")
+        else:
+            combat = CombatIntent(auto_attack=False)
+        frames.append(
+            dataclasses.replace(
+                f,
+                obs=obs,
+                intent=dataclasses.replace(f.intent, combat=combat),
+            )
+        )
+
+    cfg = BCTrainConfig(burn_in=0, train_len=3, batch_size=1, device="cpu", use_bf16=False)
+    ep = prepare_episode((1, 95, 1), frames, cfg)
+    windows = [(0, 0)]
+
+    # Case 1: Model NEVER switches target (ptr=NoChange), always wants AttackOn + Kick.
+    # On tick 0 (where recorded switched), the model's own barrier is NOT triggered, so its
+    # AttackOn and Kick logits MUST fire as false positives instead of being hidden by the label!
+    m_no_switch = TacticalPolicyNet()
+    with torch.no_grad():
+        for head in (
+            m_no_switch.locomotion_mode_head,
+            m_no_switch.target_fixed_head,
+            m_no_switch.auto_attack_head,
+            m_no_switch.ability_head,
+            m_no_switch.posture_head,
+        ):
+            head.weight.zero_()
+            head.bias.zero_()
+        m_no_switch.target_query_proj.weight.zero_()
+        m_no_switch.target_query_proj.bias.zero_()
+        m_no_switch.target_fixed_head.bias[0] = 20.0  # NoChange on all 3 ticks
+        m_no_switch.auto_attack_head.bias[1] = 20.0  # AttackOn whenever unmasked
+        m_no_switch.ability_head.bias[kick_idx] = 20.0  # Kick whenever unmasked
+
+    ev_no_switch = evaluate_bc(m_no_switch, [ep], windows, cfg, torch.device("cpu"))
+    # Tick 0 FP + Tick 1 TP -> predicted=2, tp=1, fp=1 on AttackOn!
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].support == 1
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].predicted == 2
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].true_positives == 1
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].false_positives == 1
+    # Tick 0 FP + Tick 1 TP + Tick 2 FP -> predicted=3, tp=1, fp=2 on Kick!
+    assert ev_no_switch.action_metrics["ability:Kick"].support == 1
+    assert ev_no_switch.action_metrics["ability:Kick"].predicted == 3
+    assert ev_no_switch.action_metrics["ability:Kick"].true_positives == 1
+    assert ev_no_switch.action_metrics["ability:Kick"].false_positives == 2
+
+    # Case 2: Model ALWAYS clears target (ptr=Clear -> own target_changed=True on every tick),
+    # while strongly preferring AttackOn (on t=0,1), AttackOff (on t=2), and Kick (all ticks).
+    # Own barrier MUST block AttackOn & Kick on tick 1 (causing misses!), while leaving AttackOff
+    # unmasked on tick 2 (matching live serving)!
+    m_always_switch = TacticalPolicyNet()
+    with torch.no_grad():
+        for head in (
+            m_always_switch.locomotion_mode_head,
+            m_always_switch.target_fixed_head,
+            m_always_switch.auto_attack_head,
+            m_always_switch.ability_head,
+            m_always_switch.posture_head,
+        ):
+            head.weight.zero_()
+            head.bias.zero_()
+        m_always_switch.target_query_proj.weight.zero_()
+        m_always_switch.target_query_proj.bias.zero_()
+        m_always_switch.target_fixed_head.bias[1] = 20.0  # ClearTarget -> target_changed=True
+        m_always_switch.auto_attack_head.bias[1] = 20.0  # AttackOn
+        m_always_switch.auto_attack_head.bias[2] = 15.0  # AttackOff (wins when AttackOn masked)
+        m_always_switch.ability_head.bias[kick_idx] = 20.0  # Kick
+
+    ev_switch = evaluate_bc(m_always_switch, [ep], windows, cfg, torch.device("cpu"))
+    assert ev_switch.action_metrics["auto_attack:AttackOn"].support == 1
+    assert ev_switch.action_metrics["auto_attack:AttackOn"].predicted == 0
+    assert ev_switch.action_metrics["auto_attack:AttackOn"].true_positives == 0
+    assert ev_switch.action_metrics["ability:Kick"].support == 1
+    assert ev_switch.action_metrics["ability:Kick"].predicted == 0
+    assert ev_switch.action_metrics["ability:Kick"].true_positives == 0
+    # AttackOff MUST remain unmasked even when the model switches targets!
+    assert ev_switch.action_metrics["auto_attack:AttackOff"].support == 1
+    assert ev_switch.action_metrics["auto_attack:AttackOff"].predicted == 1
+    assert ev_switch.action_metrics["auto_attack:AttackOff"].true_positives == 1
 
 
 def test_rev3_solo_only_mix_with_rev4_group_and_saved_mask_stuck_roundtrip(

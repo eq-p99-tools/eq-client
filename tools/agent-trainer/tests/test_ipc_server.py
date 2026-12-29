@@ -940,3 +940,84 @@ def test_tcp_reconnect_clears_state_with_and_without_recurrent_reset() -> None:
             await server.stop()
 
     asyncio.run(_run())
+
+
+def test_server_warms_up_before_accepting_connections() -> None:
+    """`AsyncIpcServer.start()` warms the engine before binding so first live tick pays no init."""
+
+    async def _run() -> None:
+        recorded: list[StepInferenceRecord] = []
+        terminals: list[TerminalStepRecord] = []
+        engine = PolicyServerEngine(
+            TacticalPolicyNet(),
+            device="cpu",
+            deterministic=True,
+            policy_version=3,
+            step_callback=recorded.extend,
+            terminal_callback=terminals.extend,
+        )
+        assert engine.is_warmed_up is False
+
+        server = AsyncIpcServer(engine, host="127.0.0.1", port=0)
+        assert server.warmup_on_start is True
+
+        # Spy on model.forward_step to observe whether one-time cold init runs BEFORE the
+        # listening socket is bound and whether the first real client tick sees a warm engine.
+        cold_init_done = False
+        calls: list[dict[str, bool]] = []
+        orig_forward_step = engine.model.forward_step
+
+        def _spied_forward_step(*args: object, **kwargs: object) -> object:
+            nonlocal cold_init_done
+            paid_cold_init = not cold_init_done
+            cold_init_done = True
+            calls.append(
+                {
+                    "paid_cold_init": paid_cold_init,
+                    "socket_bound": server._server is not None,
+                }
+            )
+            return orig_forward_step(*args, **kwargs)
+
+        engine.model.forward_step = _spied_forward_step  # type: ignore[method-assign]
+
+        await server.start()
+        try:
+            # Warmup ran exactly once BEFORE asyncio.start_server bound the socket,
+            # leaving agent states, swap counters, and callbacks completely untouched.
+            assert engine.is_warmed_up is True
+            assert len(calls) == 1
+            assert calls[0]["paid_cold_init"] is True
+            assert calls[0]["socket_bound"] is False
+            assert engine.active_agent_count == 0
+            assert engine.ticks_since_swap == 0
+            assert recorded == []
+            assert terminals == []
+
+            # First real client request arrives AFTER warmup and pays zero cold-start init!
+            client = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await client.connect()
+            reply = await client.step(_make_batch(tick_id=1, agent_ids=(0,)))
+            assert reply is not None
+            assert len(calls) == 2
+            assert calls[1]["paid_cold_init"] is False
+            assert calls[1]["socket_bound"] is True
+            await client.close()
+        finally:
+            await server.stop()
+
+        # Warmup must not perturb seeded stochastic sampling compared to an un-warmed engine.
+        torch.manual_seed(77)
+        base_model = TacticalPolicyNet()
+        eng_warm = PolicyServerEngine(
+            base_model, device="cpu", deterministic=False, policy_version=1, seed=1234
+        )
+        eng_cold = PolicyServerEngine(
+            base_model, device="cpu", deterministic=False, policy_version=1, seed=1234
+        )
+        elapsed_ms = eng_warm.warmup(batch_size=2)
+        assert elapsed_ms >= 0.0
+        batch = _make_batch(tick_id=1, agent_ids=(0, 1))
+        assert eng_warm.step_batch(1, batch) == eng_cold.step_batch(1, batch)
+
+    asyncio.run(_run())
