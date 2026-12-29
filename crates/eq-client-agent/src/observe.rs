@@ -783,6 +783,51 @@ mod tests {
         scene
     }
 
+    #[test]
+    fn a_forward_only_report_reaches_the_model_and_the_chase_rule() {
+        for (heading, x, y) in [
+            (384., -1., 0.),
+            (0., 0., 1.),
+            (128., 1., 0.),
+            (256., 0., -1.),
+        ] {
+            let mut scene = moving_runner();
+            let mut position = scene.world.spawn(8).unwrap().state.position;
+            position.x = x * 40.;
+            position.y = y * 40.;
+            position.heading = heading;
+            let report = |forward| WorldEvent::Position {
+                spawn_id: 8,
+                position,
+                velocity: [0.; 3],
+                forward,
+                turn: 0.,
+            };
+            scene.game(report(0.5));
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(5);
+            let frame = scene.frame(tick).unwrap();
+            let actor = &frame.nearby[0];
+            assert_eq!(actor.pos, [position.x, position.y, position.z]);
+            for (actual, expected) in actor.vel.into_iter().zip([8. * x, 8. * y, 0.]) {
+                assert!((actual - expected).abs() < 0.001, "{:?}", actor.vel);
+            }
+            assert!(crate::goal::fleeing(actor, frame.self_state.pos));
+            // Flight seen at five seconds extends pursuit beyond the
+            // ordinary ten-second window since our only hit.
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(11);
+            assert!(scene.frame(tick).unwrap().goal_has_live_target);
+            scene.game(report(0.));
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(12);
+            let frame = scene.frame(tick).unwrap();
+            let stopped = &frame.nearby[0];
+            assert!(stopped.vel.into_iter().all(|v| v == 0.));
+            assert!(!crate::goal::fleeing(stopped, frame.self_state.pos));
+        }
+    }
+
     fn chase_at(scene: &mut Scene, distance: f32, seconds: u64) -> AgentObservation {
         let mut position = scene.world.spawn(8).unwrap().state.position;
         position.x = -distance;

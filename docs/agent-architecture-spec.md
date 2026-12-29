@@ -461,7 +461,7 @@ pub enum GoalDirective {
 
 ### D. Observations & Events (obs.rs)
 
-Positions and velocities use server world axes. X increases west, Y north and Z up. Angles and clearance rays count clockwise from forward.
+Positions and velocities use server world axes. NPC positions stay at the last report. Their velocity in units per second comes from the first 50 ms client movement step after that report, including forward input and heading. X increases west, Y north and Z up. Angles and clearance rays count clockwise from forward.
 
 The shared [observation builder](../crates/eq-client-agent/src/observe.rs) reads one immutable `ClientWorld`. The host supplies measured movement, model radii and geometry for the same tick. A target-specific line of sight or path result must identify the selected spawn and its current revision. A missing observation target alone cannot confirm that the session cleared its target.
 

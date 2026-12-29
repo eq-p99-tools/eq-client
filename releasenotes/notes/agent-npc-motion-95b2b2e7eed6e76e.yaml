@@ -1,0 +1,2 @@
+fixes:
+  - Agents now recognize fleeing opponents when the server reports movement through forward speed and heading alone.

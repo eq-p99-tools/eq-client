@@ -379,9 +379,17 @@ impl View<'_> {
         let p = s.position;
         let (dx, dy) = (p.x - self.from.x, p.y - self.from.y);
         let distance = dx.hypot(dy).hypot(p.z - self.from.z);
+        // Pair the reported position with the first client step from that
+        // report. A forward-only NPC has no velocity until that step. Do not
+        // extrapolate its position or replay an unbounded gap on every tick.
+        let vel = if kind == ActorKind::Npc {
+            entities::carried_since(self.world.generation(), s, Duration::from_millis(50)).velocity
+        } else {
+            s.velocity
+        };
         if !valid_position(p)
             || !distance.is_finite()
-            || !s.velocity.into_iter().all(f32::is_finite)
+            || !vel.into_iter().all(f32::is_finite)
             || !s.size.is_finite()
             || s.size < 0.0
         {
@@ -413,7 +421,7 @@ impl View<'_> {
             attackable: false,
             hp_pct: spawn.health,
             pos: [p.x, p.y, p.z],
-            vel: s.velocity,
+            vel,
             heading: p.heading,
             body_radius: radius
                 .filter(|r| r.is_finite() && *r > 0.0)
