@@ -1,2 +1,2 @@
 fixes:
-  - "Camp pullers can fetch a creature that appeared during a fight as soon as the group is ready, even if the previous spawn timer is still running."
+  - "Camp pullers can fetch a creature that appeared during a fight as soon as the group is ready. Remove respawn_secs from older camp plans."

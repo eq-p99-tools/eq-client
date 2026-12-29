@@ -159,11 +159,9 @@ full circle.
 
 Once everyone is holding camp, quiet and at or above their own
 `--rest-below` threshold, the puller picks the nearest visible NPC matching
-a planned name and spawn area outside camp. When the puller sees a planned
-creature die, it estimates when that area will repopulate from `respawn_secs`,
-even if the kill happens at camp. A visible live creature takes precedence
-over this estimate, including one that appeared during combat. Disappearance
-alone starts no clock. Expiry alone never authorizes an unseen target.
+a planned name and spawn area outside camp. A fresh sighting after a fight
+can include a creature that appeared during the fight. A kill never rules
+out a visible replacement or a second creature in the same area.
 
 With an equipped throwing weapon or a bow and arrows,
 the puller approaches until it has a clear shot in range. It turns to the
@@ -224,8 +222,7 @@ Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.
 
 The plan also requires an escape point and at least one spawn with a
-position, positive radius, nonempty list of names and positive whole
-respawn time in seconds.
+position, positive radius and nonempty list of names.
 
 ## Inference and steering
 

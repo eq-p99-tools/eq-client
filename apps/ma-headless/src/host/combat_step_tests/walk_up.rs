@@ -82,7 +82,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({
-            "position":[0,-80,4],"radius":5,"names":["a_bandit"],"respawn_secs":640
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
         }));
     party.plan = serde_json::from_value(plan).unwrap();
     let near = Phase::WalkOut([30., 60., 3.75]);
