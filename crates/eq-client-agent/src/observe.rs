@@ -866,6 +866,22 @@ mod tests {
     }
 
     #[test]
+    fn closing_in_after_the_runner_got_a_head_start_is_progress() {
+        let mut scene = moving_runner();
+        scene.hit(8, 7);
+        // The last swing hides the flight for five seconds. By then the
+        // runner is far ahead, and the pursuer gains on it from there.
+        for (seconds, distance) in [(1, 14.), (3, 25.), (5, 36.), (8, 30.), (11, 24.), (14, 18.)] {
+            let frame = chase_at(&mut scene, distance, seconds);
+            assert!(frame.goal_has_live_target, "{distance} after {seconds} s");
+        }
+        for (seconds, going) in [(23, true), (24, false)] {
+            let frame = chase_at(&mut scene, 18., seconds);
+            assert_eq!(frame.goal_has_live_target, going, "after {seconds} s");
+        }
+    }
+
+    #[test]
     fn assist_chase_uses_the_bound_members_position_and_victim_evidence() {
         let mut scene = Scene::new();
         scene.ready();
@@ -895,7 +911,9 @@ mod tests {
 
     #[test]
     fn a_runner_outside_camp_blocks_rest_until_the_chase_stalls() {
-        for (from, to) in [(7, 8), (8, 7)] {
+        // An attacker counts as fighting for five seconds after its last
+        // swing, so its flight starts later than after a hit of our own.
+        for (from, to, end) in [(7, 8, 10), (8, 7, 15)] {
             let mut scene = Scene::new();
             scene.ready();
             let mut runner = npc(8);
@@ -907,18 +925,18 @@ mod tests {
                 percent: 10,
             });
             scene.hit(from, to);
-            for seconds in [0, 5, 9, 10, 11] {
+            for seconds in [0, 5, 9, 10, 14, 15, 16] {
                 let mut tick = scene.tick();
                 tick.elapsed = Duration::from_secs(seconds);
                 let obs = scene.frame(tick).unwrap();
                 assert_eq!(
                     obs.nearby[0].combat.goal_authorized,
-                    seconds < 10,
+                    seconds < end,
                     "{from} at {seconds}"
                 );
                 assert_eq!(
                     matches!(obs.goal, GoalDirective::Rest { .. }),
-                    seconds >= 10
+                    seconds >= end
                 );
             }
         }

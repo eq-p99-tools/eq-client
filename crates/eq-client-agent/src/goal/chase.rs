@@ -181,6 +181,16 @@ impl Pursuit<'_> {
                 .hypot(p[2] - center[2])
                 <= limit
         };
+        // The last swing hides the flight for its whole window. Measure the
+        // pursuit from where it starts, not from melee range at that swing.
+        if running
+            && !trail.chasing
+            && !trail.abandoned
+            && self.now.saturating_sub(trail.contact) < STALL
+        {
+            trail.best = actor.distance;
+            trail.progress = self.now;
+        }
         if actor.distance + 0.5 < trail.best {
             trail.best = actor.distance;
             trail.progress = self.now;

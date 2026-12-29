@@ -90,6 +90,7 @@ pub struct Driver {
     edges: Edges,
     retry: Option<Retry>,
     failure: Option<GuidanceFailure>,
+    front_until: Option<Duration>,
 }
 
 impl Driver {
@@ -137,6 +138,9 @@ impl Driver {
     }
 }
 
+/// The next leg to the rear would lead through the actor.
+struct CutsAcross;
+
 /// Borrow of one simulation step. A missing result means stop immediately,
 /// including while searching. Never retain the preceding guidance.
 pub struct Step<'a> {
@@ -178,9 +182,15 @@ fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
     collision.ground(point, FLOOR_MARGIN, point_height_allowance())
 }
 
+// After a way behind led through the actor, fight from the near side for a
+// while. Asking again at once would only repeat the same search.
+const REAR_RETRY: Duration = Duration::from_secs(3);
+
 // Limit each leg to an eighth turn around the actor. At the exact
 // front either side is equally short, so consistently take the same one.
-fn around(feet: Vec3, actor: Vec3, rear: Vec3) -> Vec3 {
+// A wall can shorten the rear offset to a point inside the actor's body.
+// Only the last leg may use it. The legs before it keep their distance.
+fn around(feet: Vec3, actor: Vec3, rear: Vec3, clearance: f32) -> Vec3 {
     let radial = (feet - actor).with_y(0.).normalize_or_zero();
     let offset = (rear - actor).with_y(0.);
     let side = Vec3::new(-radial.z, 0., radial.x);
@@ -194,8 +204,24 @@ fn around(feet: Vec3, actor: Vec3, rear: Vec3) -> Vec3 {
     } else {
         side
     };
-    (radial + tangent) * (offset.length() * std::f32::consts::FRAC_1_SQRT_2)
+    (radial + tangent) * (offset.length().max(clearance) * std::f32::consts::FRAC_1_SQRT_2)
 }
+
+// Whether a straight leg passes the actor closer than the clearance on its
+// way to the other side. A long leg may end there without coming near.
+fn cuts_across(feet: Vec3, toward: Vec3, actor: Vec3, clearance: f32) -> bool {
+    let from = (feet - actor).with_y(0.);
+    let to = (toward - actor).with_y(0.);
+    let leg = to - from;
+    if from.dot(to) >= 0. {
+        return false;
+    }
+    let part = (-from.dot(leg) / leg.length_squared()).clamp(0., 1.);
+    (from + leg * part).length() < clearance
+}
+
+// The usual share of the requested range for a place behind the actor.
+const REAR_PART: f32 = 0.8;
 
 // A reachable waypoint on the wrong side of a wall is not a melee position.
 // Shorten the rear offset on the actor's floor before falling back to range.
@@ -207,14 +233,17 @@ fn rear_point(
     height: f32,
 ) -> Option<(Vec3, f32)> {
     let direction = Vec3::new(yaw.sin(), 0., yaw.cos());
-    [0.8, 0.6, 0.4, 0.2, 0.1].into_iter().find_map(|part| {
-        let distance = range * part;
-        let point = actor - direction * distance;
-        let floor = collision.ground(point, 0.5, 0.5)?;
-        let rear = point.with_y(floor);
-        let tolerance = distance * 0.25;
-        visible(collision, actor, rear - direction * tolerance, height).then_some((rear, tolerance))
-    })
+    [REAR_PART, 0.6, 0.4, 0.2, 0.1]
+        .into_iter()
+        .find_map(|part| {
+            let distance = range * part;
+            let point = actor - direction * distance;
+            let floor = collision.ground(point, 0.5, 0.5)?;
+            let rear = point.with_y(floor);
+            let tolerance = distance * 0.25;
+            visible(collision, actor, rear - direction * tolerance, height)
+                .then_some((rear, tolerance))
+        })
 }
 
 impl<'a> Step<'a> {
@@ -310,7 +339,13 @@ impl<'a> Step<'a> {
             offset,
             size,
         );
-        let (goal, range) = if behind && desired_range > 0. {
+        let behind = behind
+            && desired_range > 0.
+            && self
+                .driver
+                .front_until
+                .is_none_or(|until| self.frame.now >= until);
+        let rear = behind.then(|| {
             let yaw = eq_client_core::render_heading(carried.heading);
             rear_point(
                 &ground.collision,
@@ -320,17 +355,27 @@ impl<'a> Step<'a> {
                 self.frame.body.feet_offset,
             )
             .and_then(|(rear, tolerance)| {
-                let point = actor + around(ground.feet, actor, rear);
+                let point = actor + around(ground.feet, actor, rear, desired_range * REAR_PART);
                 let floor = ground.collision.ground(point, 0.5, 0.5)?;
                 let point = point.with_y(floor);
                 visible(&ground.collision, actor, point, self.frame.body.feet_offset)
                     .then_some((point, tolerance))
             })
-            .unwrap_or((actor, desired_range))
-        } else {
-            (actor, desired_range)
-        };
-        self.approach(&ground, goal, range, Some(actor))
+        });
+        if let Some((goal, tolerance)) = rear.flatten() {
+            let clearance = Some(desired_range * 0.5);
+            match self.approach(&ground, goal, tolerance, Some(actor), clearance) {
+                Err(CutsAcross) => {
+                    self.driver.front_until = Some(self.frame.now.saturating_add(REAR_RETRY));
+                    self.driver.route = None;
+                    self.driver.retry = None;
+                    self.driver.edges = Edges::Grounded;
+                }
+                Ok(guidance) => return guidance,
+            }
+        }
+        self.approach(&ground, actor, desired_range, Some(actor), None)
+            .unwrap_or_default()
     }
 
     /// Walk to an EQ point on a verified floor shared by all walker sizes.
@@ -354,7 +399,8 @@ impl<'a> Step<'a> {
             self.driver.failure = Some(GuidanceFailure::UnsupportedHeight);
             return None;
         };
-        self.approach(&ground, point.with_y(floor), stop_radius, None)
+        self.approach(&ground, point.with_y(floor), stop_radius, None, None)
+            .unwrap_or_default()
     }
 
     fn approach(
@@ -363,12 +409,13 @@ impl<'a> Step<'a> {
         goal: Vec3,
         range: f32,
         face: Option<Vec3>,
-    ) -> Option<Guidance> {
+        clearance: Option<f32>,
+    ) -> Result<Option<Guidance>, CutsAcross> {
         let feet = ground.feet;
         let distance = feet.distance(goal);
         if !distance.is_finite() {
             self.driver.clear();
-            return None;
+            return Ok(None);
         }
         let flat = (goal - feet).with_y(0.).length();
         let in_range = if face.is_some() {
@@ -384,11 +431,11 @@ impl<'a> Step<'a> {
             self.driver.retry = None;
             self.driver.route = None;
             self.driver.edges = Edges::Grounded;
-            return Some(Guidance {
+            return Ok(Some(Guidance {
                 heading: face.and_then(|actor| pursuit::direction(feet, actor).0),
                 advance: false,
                 remaining: 0.,
-            });
+            }));
         }
         // Inside the flat radius but on another floor or behind a wall,
         // keep walking. Only the arrival check above can call this close enough.
@@ -413,28 +460,24 @@ impl<'a> Step<'a> {
             } else {
                 (distance * 0.5).clamp(f32::EPSILON, DETOUR_REACH)
             };
-            (self.waypoint(ground, goal, reach)?, 0.)
+            let Some(next) = self.waypoint(ground, goal, reach) else {
+                return Ok(None);
+            };
+            (next, 0.)
         };
-        // A detour waypoint can otherwise cut across the actor even when
-        // the direct rear waypoint lies safely on the near side.
-        if let Some(actor) = face
-            && matches!(
-                self.driver.scope.as_ref().map(|scope| &scope.destination),
-                Some(Destination::Actor(_, _, _, true))
-            )
+        // A detour waypoint can cut across the actor even when the direct
+        // rear waypoint lies safely on the near side.
+        if let (Some(actor), Some(clearance)) = (face, clearance)
+            && cuts_across(feet, toward, actor, clearance)
         {
-            let from = (feet - actor).with_y(0.);
-            let to = (toward - actor).with_y(0.);
-            if from.dot(to) < 0. {
-                return None;
-            }
+            return Err(CutsAcross);
         }
         let (heading, distance) = pursuit::direction(feet, toward);
-        Some(Guidance {
+        Ok(Some(Guidance {
             heading,
             advance: heading.is_some() && pursuit::runs(Some(distance), stop),
             remaining: (distance - stop).max(0.),
-        })
+        }))
     }
 
     fn waypoint(&mut self, ground: &Ground<'_>, goal: Vec3, range: f32) -> Option<Vec3> {
@@ -961,7 +1004,7 @@ mod tests {
             let rear = actor - Vec3::X * 7.2;
             let mut feet = actor + Vec3::new(5.1, 0., side);
             for _ in 0..5 {
-                let next = actor + around(feet, actor, rear);
+                let next = actor + around(feet, actor, rear, 7.2);
                 assert!((feet - actor).dot(next - actor) > 0.);
                 assert!(feet.lerp(next, 0.5).distance(actor) > 4.);
                 feet = next;
@@ -1267,5 +1310,67 @@ mod tests {
             assert!(driver.frame(input).stick(2, revision, 9., false).is_none());
         }
         assert_eq!(jobs.run(), 1, "one search for one detour");
+    }
+
+    /// Walk each rear leg in small steps until the driver has settled.
+    fn walk_behind(mut feet: Vec3, walls: &[(Vec3, Vec3)]) -> (Vec3, f32) {
+        const RANGE: f32 = 10.;
+        let (mut session, revision) = actor();
+        let mut faces = solid_box(Vec3::new(-60., -3., -60.), Vec3::new(90., 0., 60.));
+        for (low, high) in walls {
+            faces.extend(solid_box(*low, *high));
+        }
+        let world = CollisionWorld::new(faces).unwrap();
+        let target = Vec3::X * 20.;
+        let mut driver = Driver::default();
+        let (mut nearest, mut holds) = (f32::MAX, 0);
+        for tick in 0..600 {
+            session.place(world_position(
+                [feet.x, feet.y + BODY.feet_offset, feet.z],
+                0.,
+            ));
+            let mut input = frame(&session, &world);
+            input.now = Duration::from_millis(tick * 50);
+            let leg = driver.frame(input).stick(2, revision, RANGE, true);
+            holds = match leg {
+                Some(leg) if !leg.advance => holds + 1,
+                _ => 0,
+            };
+            // Longer than the pause before the next attempt to get behind.
+            if holds > 80 {
+                assert!(visible(&world, feet, target, BODY.feet_offset));
+                assert!(feet.distance(target) <= RANGE);
+                return (feet - target, nearest);
+            }
+            if let Some(leg) = leg.filter(|leg| leg.advance) {
+                let yaw = eq_client_core::render_heading(leg.heading.unwrap());
+                let next = feet + Vec3::new(yaw.sin(), 0., yaw.cos()) * leg.remaining.min(1.);
+                assert!(visible(&world, feet, next, BODY.feet_offset));
+                feet = next;
+            }
+            nearest = nearest.min(feet.distance(target));
+        }
+        panic!("never settled in melee range, stopped at {feet}");
+    }
+
+    #[test]
+    fn a_long_wall_beside_the_target_does_not_stop_the_way_around_it() {
+        // The end of the wall lies beyond the target, but the leg along the
+        // other side of the wall never comes near it.
+        let wall = (Vec3::new(0., 0., 3.), Vec3::new(60., 12., 3.2));
+        let (place, nearest) = walk_behind(Vec3::new(50., 0., 8.), &[wall]);
+        assert!(place.x < 0. && nearest > 5., "{place} {nearest}");
+    }
+
+    #[test]
+    fn a_target_backed_against_a_wall_is_not_walked_through() {
+        for gap in [1., 2., 4., 7.] {
+            let wall = (
+                Vec3::new(19.8 - gap, 0., -30.),
+                Vec3::new(20. - gap, 12., 30.),
+            );
+            let (_, nearest) = walk_behind(Vec3::new(28., 0., 0.), &[wall]);
+            assert!(nearest > 5., "{gap} behind: came within {nearest}");
+        }
     }
 }
