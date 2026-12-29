@@ -110,6 +110,10 @@ step. It releases steering early if the next planned step would reach the
 deadline. This check neither runs an extra simulation step nor replays a
 combat action. An OS stall can still delay the process beyond its wake time.
 
+The windowless host advances the same movement playback clock as the
+graphical client so that a completed step can hand control back to ground
+movement. Observations still use the position accepted by the session.
+
 ```text
 ma-headless --eq-dir <installation> --policy ipc://127.0.0.1:5000 --disconnect-camp-secs 30
 ```

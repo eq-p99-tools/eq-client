@@ -152,6 +152,10 @@ fn admit_fight(rig: &mut Rig, kind: u8, setup: impl Fn(&mut PlayerState, &mut Sp
 }
 
 fn acknowledge_speed(rig: &mut Rig, granted: bool) {
+    acknowledge_speed_at(rig, granted, 22.);
+}
+
+fn acknowledge_speed_at(rig: &mut Rig, granted: bool, speed: f32) {
     let ClientCommand::Motion(command) = rig.sent.try_recv().unwrap() else {
         panic!("expected speed report")
     };
@@ -166,7 +170,7 @@ fn acknowledge_speed(rig: &mut Rig, granted: bool) {
     rig.receive(ClientEvent::World(motion(MotionAnswer::State {
         swim: None,
         diagonal: eq_client_core::DiagonalRates::default(),
-        units_per_second: Some(22.),
+        units_per_second: Some(speed),
         backward_units_per_second: Some(2.),
         walk_units_per_second: None,
         strafe_units_per_second: Some(3.),
@@ -545,6 +549,67 @@ fn inherited_movement_ends_follow_only_under_policy_control() {
 }
 
 #[test]
+fn ordinary_step_does_not_block_headless_ground_frames() {
+    for (speed, frames) in [(22., [50, 50]), (29.87, [46, 54])] {
+        resume_ground_frames(speed, frames);
+    }
+}
+
+fn resume_ground_frames(speed: f32, frames: [u64; 2]) {
+    let mut rig = Rig::new(
+        16,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed_at(&mut rig, true, speed);
+    let mut previous = rig.host.world.player().unwrap().position.y;
+    let mut distances = Vec::new();
+    for i in 1..=26 {
+        rig.now += Duration::from_millis(frames[(i - 1) % 2]);
+        let now = rig.now;
+        rig.host.motion.test_clock(now);
+        // Send ordinary steps first, then let the dry ground controller
+        // take over. The worker acknowledges every proposal immediately.
+        rig.host.motion.test_controls().test.suppress_ground = i <= 4;
+        rig.host.prepare(Some(&mut cache), now, &mut rig.output);
+        if i % 2 == 1 {
+            walk(&mut rig, false);
+        }
+        rig.host.advance(now);
+        acknowledge_steps(&mut rig, now);
+        let pos = rig.host.world.player().unwrap().position.y;
+        if i == 4 {
+            let controls = rig.host.motion.test_controls();
+            assert!(controls.ground.current.is_none());
+            assert!(
+                controls
+                    .display
+                    .visual
+                    .as_ref()
+                    .is_some_and(|v| !v.finished())
+            );
+        }
+        distances.push(pos - previous);
+        previous = pos;
+    }
+    // A full 250 ms catch-up step can give the same total distance while
+    // leaving four frames stationary. Check individual frames as well.
+    let steady = &distances[6..];
+    assert!(
+        steady.iter().all(|&d| d > 0. && d < speed * 0.06),
+        "{distances:?}"
+    );
+    assert!(
+        (steady.iter().sum::<f32>() - speed).abs() < 0.1,
+        "{distances:?}"
+    );
+    assert!(rig.host.motion.test_controls().ground.current.is_some());
+}
+
+#[test]
 fn moving_ipc_replies_survive_earlier_step_acknowledgements() {
     let mut rig = Rig::new(
         16,
@@ -719,4 +784,126 @@ fn a_punch_on_the_warriors_spot_allows_attack_and_kick_without_a_step() {
             })
     )));
     assert!(!commands.iter().any(|c| matches!(c, ClientCommand::Step(_))));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Interruption {
+    Stun,
+    SpeedReport,
+    RefusedStep,
+}
+
+#[test]
+fn ground_frames_resume_after_stun() {
+    interrupt_then_step(Interruption::Stun);
+}
+
+#[test]
+fn ground_frames_resume_after_speed_report() {
+    interrupt_then_step(Interruption::SpeedReport);
+}
+
+#[test]
+fn ground_frames_resume_after_refused_step() {
+    interrupt_then_step(Interruption::RefusedStep);
+}
+
+/// An interruption asks for the character to be drawn at the accepted place.
+/// Ordinary steps afterwards must still hand over to ground frames.
+fn interrupt_then_step(kind: Interruption) {
+    let mut rig = Rig::new(
+        16,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed_at(&mut rig, true, 22.);
+    let mut previous = rig.host.world.player().unwrap().position.y;
+    let mut distances = Vec::new();
+    for i in 1..=56_u64 {
+        rig.now += Duration::from_millis(50);
+        let now = rig.now;
+        rig.host.motion.test_clock(now);
+        let stunned = kind == Interruption::Stun && (21..25).contains(&i);
+        match (kind, i) {
+            (Interruption::Stun, 21 | 25) => {
+                let state = if stunned {
+                    StunState::Stunned
+                } else {
+                    StunState::Clear
+                };
+                rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+                    session_id: 7,
+                    event: ControlAnswer::Stun { revision: i, state },
+                })));
+            }
+            (Interruption::SpeedReport, 21) => rig.receive(ClientEvent::World(motion(
+                MotionAnswer::SpeedInputsRequired { revision: 2 },
+            ))),
+            _ => {}
+        }
+        rig.host.motion.test_controls().test.suppress_ground = (30..34).contains(&i);
+        rig.host.prepare(Some(&mut cache), now, &mut rig.output);
+        if stunned {
+            let _ = rig.host.decide(now, None, &mut rig.output);
+        } else if i % 2 == 1 {
+            walk(&mut rig, false);
+        }
+        rig.host.advance(now);
+        answer_commands(&mut rig, kind == Interruption::RefusedStep && i == 21);
+        let pos = rig.host.world.player().unwrap().position.y;
+        distances.push(pos - previous);
+        previous = pos;
+    }
+    let steady = &distances[40..];
+    assert!(
+        steady.iter().all(|&d| d > 0. && d < 1.32),
+        "{kind:?}: {distances:?}"
+    );
+    assert!(rig.host.motion.test_controls().ground.current.is_some());
+}
+
+fn answer_commands(rig: &mut Rig, refuse: bool) {
+    while let Ok(command) = rig.sent.try_recv() {
+        match command {
+            ClientCommand::Step(step) => {
+                let (StepCommand::Ground { request, .. } | StepCommand::Move(request)) =
+                    step.command
+                else {
+                    continue;
+                };
+                let position = if refuse {
+                    rig.host.world.player().unwrap().position
+                } else {
+                    request.position
+                };
+                rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+                    created: step.stamp.created,
+                    position,
+                    refused: refuse.then(|| "test".into()),
+                })));
+            }
+            ClientCommand::Motion(command) => {
+                if let MotionCommand::SpeedInputs {
+                    revision,
+                    report_id,
+                    state: SpeedInputState::Ready(inputs),
+                } = command.command
+                {
+                    rig.receive(ClientEvent::World(WorldEvent::SpeedInputsAccepted(
+                        SpeedInputAcceptance {
+                            session_id: 7,
+                            revision,
+                            report_id,
+                            inputs,
+                            granted: true,
+                        },
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
 }

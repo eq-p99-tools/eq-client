@@ -99,6 +99,17 @@ impl Motion {
             floor.mesh.clone(),
             now,
         );
+        // Ground frames wait for the last ordinary step to finish playing.
+        // Advance that clock as the renderer does, but keep the worker's
+        // accepted position as the only input to the next observation.
+        // Consume a pending return to the accepted place too, or a stun,
+        // changed speed or refused step keeps the next ground frame waiting.
+        let mut drawn = floor.drawn;
+        self.controls.restore_observed_preview(world);
+        self.controls.prepare_translation_restore(world);
+        self.controls.apply_translation_restore(&mut drawn);
+        self.controls
+            .advance_display(delta.as_secs_f32(), &mut drawn);
         if let Some(message) = self.driver.warning(now) {
             eprintln!("slot {slot} {message}");
         }
