@@ -282,22 +282,68 @@ impl Pull {
         }
     }
 
+    // Return true once the whole party has entered the destination and
+    // starts its normal logout. A partial crossing must keep moving.
+    fn retreat_orders(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) -> bool {
+        for s in &mut *sessions {
+            let host = &mut s.host;
+            if let Some(zone) = host
+                .pull_world(now)
+                .map(ClientWorld::zone)
+                .filter(|z| !plan.zone.eq_ignore_ascii_case(z))
+                .map(str::to_owned)
+                && !host.retreat.accept_zone(plan, &zone)
+            {
+                self.departed[host.slot as usize - 1] = true;
+                host.leave_plan(now);
+                continue;
+            }
+            host.check_retreat(plan, now);
+        }
+        // Keep the first arrival in the destination zone until the others
+        // actually arrive. The normal camp path sits and confirms logout.
+        if !sessions.is_empty()
+            && sessions.len() == plan.roles.len()
+            && sessions
+                .iter()
+                .all(|s| s.host.retreat.gathered() && s.host.in_run(now))
+        {
+            for session in &mut *sessions {
+                session.host.end_group_run(now);
+            }
+            return true;
+        }
+        let regroup = sessions
+            .iter()
+            .any(|s| s.host.retreat.called() && s.host.in_run(now))
+            && sessions.iter().all(|s| {
+                let host = &s.host;
+                if !host.in_run(now) {
+                    true
+                } else if host.retreat.called() {
+                    host.recovered(now)
+                } else {
+                    host.camp_rested(now)
+                }
+            });
+        if regroup {
+            for s in &mut *sessions {
+                if s.host.in_run(now) && s.host.retreat.called() {
+                    s.host.resume_camp();
+                }
+            }
+        }
+        false
+    }
+
     pub(crate) fn coordinate(
         &mut self,
         plan: &Plan,
         sessions: &mut [Session],
         now: Instant,
     ) -> Result<Orders, String> {
-        for s in &mut *sessions {
-            if s.host
-                .pull_world(now)
-                .is_some_and(|w| !plan.zone.eq_ignore_ascii_case(w.zone()))
-            {
-                self.departed[s.host.slot as usize - 1] = true;
-                s.host.leave_plan(now);
-            } else {
-                s.host.check_retreat(plan, now);
-            }
+        if self.retreat_orders(plan, sessions, now) {
+            return Ok(Orders::default());
         }
         let puller = sessions.iter().position(|s| {
             plan.roles[s.host.slot as usize - 1] == Role::Puller && !s.host.retreat.called()
@@ -314,7 +360,8 @@ impl Pull {
                         if departed[slot] {
                             return plan.roles[slot] == Role::MeleeDps;
                         }
-                        s.host.ready_to_pull(now)
+                        !s.host.retreat.called()
+                            && s.host.ready_to_pull(now)
                             && s.host
                                 .camp_member(now)
                                 .is_some_and(|m| distance(plan, m.position) <= plan.radius)

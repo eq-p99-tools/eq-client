@@ -1,17 +1,31 @@
 //! Each member acts on its own roster, combat evidence and group chat.
-//! The call persists for this run, but movement progress is admission-local.
+//! A stopped flight becomes a local defensive camp. Only a transfer ends the run.
+use super::super::{Exit, Phase, point_arrived, point_height_allowance};
 use super::{Plan, distance, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{WorldEvent, WorldUpdate, world::ClientWorld};
 use std::{collections::BTreeSet, time::Instant};
 
-const LEVEL_GAP: u8 = 10;
-const LOSING: u8 = 50;
+const QUIET: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn losing(dead: usize, living: usize, total: usize, attackers: usize) -> Option<&'static str> {
+    if dead >= 2 {
+        Some("two members dead")
+    } else if living > 0 && total < 30 * living && attackers >= 2 * living {
+        Some("group critically low and outnumbered")
+    } else {
+        None
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Retreat {
-    called: bool,
+    phase: Option<Phase>,
+    quiet: Option<Instant>,
+    crossing: bool,
+    returning: bool,
+    arrived: bool,
     fallen: BTreeSet<String>,
     escape: Escape,
 }
@@ -41,12 +55,37 @@ impl Escape {
 }
 
 impl Retreat {
-    pub(crate) fn called(&self) -> bool {
-        self.called
-    }
-
     fn fell(&self, name: &str) -> bool {
         self.fallen.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    pub(crate) fn called(&self) -> bool {
+        self.phase.is_some()
+    }
+    pub(crate) fn phase(&self) -> Option<Phase> {
+        self.phase
+    }
+    pub(crate) fn across(&self) -> bool {
+        matches!(self.phase, Some(Phase::Gather(_)))
+    }
+    pub(crate) fn gathered(&self) -> bool {
+        self.across() && self.arrived
+    }
+    pub(super) fn accept_zone(&mut self, plan: &Plan, zone: &str) -> bool {
+        let Some(Exit::ZoneLine {
+            zone: expected,
+            gather,
+            ..
+        }) = &plan.escape
+        else {
+            return false;
+        };
+        if !self.crossing || !zone.eq_ignore_ascii_case(expected) {
+            return false;
+        }
+        self.quiet = None;
+        self.phase = Some(Phase::Gather(*gather));
+        true
     }
 
     // Bind the death to a roster name before applying the corpse replacement.
@@ -59,6 +98,12 @@ impl Retreat {
             return;
         };
         if let Some(me) = world.player().filter(|me| me.spawn_id == id) {
+            // A bind outside the zone is not an escape.
+            self.crossing = false;
+            self.phase = None;
+            self.quiet = None;
+            self.arrived = false;
+            self.escape = Escape::Waiting;
             self.fallen.insert(me.name.clone());
         } else if let Some(row) = observed_roster(world)
             .into_iter()
@@ -70,8 +115,7 @@ impl Retreat {
 }
 
 impl Host {
-    // Check each attacker's current victim, never just the lowest health in
-    // the group. Held creatures still count, and each NPC counts only once.
+    // Treat unknown health as full. Each attacker is counted only once.
     fn danger(&self, now: Instant) -> Option<&'static str> {
         let world = self.pull_world(now)?;
         let me = world.player()?;
@@ -79,43 +123,20 @@ impl Host {
         let waiting = self.retreat.fell(&me.name);
         let mut dead = usize::from(waiting);
         let mut living = usize::from(!waiting);
-        let mut highest = if waiting { 0 } else { me.level };
-        let mut weak = BTreeSet::new();
-        if !waiting && world.observed_player_health().is_some_and(|hp| hp < LOSING) {
-            weak.insert(me.spawn_id);
-        }
+        let mut total = if waiting {
+            0
+        } else {
+            usize::from(world.observed_player_health().unwrap_or(100))
+        };
         for row in &roster {
             if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
                 dead += 1;
-                continue;
-            }
-            if let Some(id) = row.spawn_id
-                && let Some(member) = world.spawn(id)
-            {
+            } else if row.spawn_id.and_then(|id| world.spawn(id)).is_some() {
                 living += 1;
-                highest = highest.max(member.state.level);
-                if row.hp_pct.is_some_and(|hp| hp < LOSING) {
-                    weak.insert(id);
-                }
+                total += usize::from(row.hp_pct.unwrap_or(100));
             }
         }
-        if dead >= 2 {
-            return Some("two members dead");
-        }
-        let mut attackers = 0_usize;
-        let mut losing = false;
-        for (id, victim) in self.camp_threats(now) {
-            if highest > 0
-                && world
-                    .spawn(id)
-                    .is_some_and(|enemy| enemy.state.level.saturating_sub(highest) >= LEVEL_GAP)
-            {
-                return Some("attacker far above group level");
-            }
-            attackers += 1;
-            losing |= weak.contains(&victim);
-        }
-        (losing && attackers > living).then_some("outnumbered and losing")
+        losing(dead, living, total, self.camp_threats(now).count())
     }
 
     fn regrouped(&self, plan: &Plan, now: Instant) -> bool {
@@ -138,32 +159,120 @@ impl Host {
             })
     }
 
+    fn start_retreat(&mut self, plan: &Plan, now: Instant, here: [f32; 3]) {
+        let heard = self.heard_run();
+        let exit = plan.escape.as_ref().filter(|exit| {
+            let (point, limit) = exit.route();
+            let direct = gap(here, point);
+            direct <= limit && self.route_left(point).is_none_or(|left| left <= limit)
+        });
+        if !heard {
+            if exit.is_none() || self.danger(now).is_none() {
+                return;
+            }
+            self.announce_run();
+        }
+        self.retreat.crossing = matches!(exit, Some(Exit::ZoneLine { .. }));
+        self.retreat.returning = exit.is_none();
+        let goal = exit.map_or(plan.anchor, |e| e.route().0);
+        self.retreat.phase = Some(Phase::Escape(goal));
+        eprintln!("slot {} regrouping at {goal:?}", self.slot);
+    }
+
     pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant) {
         let Some(member) = self.camp_member(now) else {
             self.retreat.escape = Escape::Waiting;
+            self.retreat.quiet = None;
+            if self.in_run(now) {
+                self.retreat.arrived = false;
+            }
             self.set_hold(PullHold::default());
             return;
         };
         let at = member.position;
-        if !self.retreat.called {
+        let here = [at.x, at.y, at.z];
+        let fighting = member.fighting || self.camp_threats(now).next().is_some();
+        if !self.retreat.called() {
             if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
                 self.retreat.fallen.clear();
             }
-            let reason = if self.heard_run() {
-                "group call"
-            } else if let Some(reason) = self.danger(now) {
-                self.announce_run();
-                reason
-            } else {
-                return;
-            };
-            eprintln!("slot {} retreat to {:?} ({reason})", self.slot, plan.escape);
-            self.retreat.called = true;
+            self.start_retreat(plan, now, here);
         }
-        let [x, y, z] = plan.escape;
-        let gap = (at.x - x).hypot(at.y - y).hypot(at.z - z);
-        let route = self.route_left(plan.escape);
-        let hold = self.retreat.escape.hold(now, gap, route);
-        self.set_hold(hold);
+        match self.retreat.phase {
+            Some(Phase::Gather(point)) => {
+                self.retreat.arrived = arrived_at(here, point);
+                self.set_hold(PullHold::default());
+            }
+            Some(Phase::Escape(goal)) => {
+                let remaining = gap(here, goal);
+                // Reaching the coordinates does not prove we crossed.
+                let arrived = !self.retreat.crossing && arrived_at(here, goal);
+                if !arrived {
+                    let route = self.route_left(goal);
+                    let hold = self.retreat.escape.hold(now, remaining, route);
+                    if !matches!(self.retreat.escape, Escape::Defending) {
+                        self.set_hold(hold);
+                        return;
+                    }
+                }
+                // Fix the defense center once. Knockback and fleeing
+                // opponents must not move it or restart the veto.
+                self.retreat.phase = Some(Phase::Defend(if self.retreat.returning && arrived {
+                    plan.anchor
+                } else {
+                    here
+                }));
+                // Fight our attackers here, but never open another fight at the post.
+                self.set_hold(PullHold::default().follow_tank(true));
+            }
+            Some(Phase::Defend(_)) => {
+                self.set_hold(PullHold::default().follow_tank(true));
+                if fighting {
+                    self.retreat.quiet = None;
+                } else {
+                    self.retreat.quiet.get_or_insert(now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn recovered(&self, now: Instant) -> bool {
+        self.retreat
+            .quiet
+            .is_some_and(|t| now.saturating_duration_since(t) >= QUIET)
+            && self.camp_rested(now)
+    }
+
+    pub(super) fn resume_camp(&mut self) {
+        self.retreat = Retreat::default();
+        self.clear_run();
+        self.set_hold(PullHold::default());
+    }
+}
+
+fn arrived_at(at: [f32; 3], point: [f32; 3]) -> bool {
+    point_arrived(
+        (at[0] - point[0]).hypot(at[1] - point[1]),
+        at[2] - point[2],
+        3.,
+        point_height_allowance(),
+    )
+}
+
+fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn two_deaths_or_under_thirty_percent_and_two_attackers_each() {
+        assert!(losing(2, 1, 100, 0).is_some());
+        assert!(losing(1, 2, 60, 4).is_none());
+        assert!(losing(1, 2, 59, 3).is_none());
+        assert!(losing(1, 2, 59, 4).is_some());
+        assert!(losing(0, 3, 89, 6).is_some());
     }
 }

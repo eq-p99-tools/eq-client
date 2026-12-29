@@ -1,0 +1,2 @@
+fixes:
+  - "Groups retreat to named guards or a zone line, defend themselves if blocked and resume pulling after recovery. Replace old escape coordinates with a guard post or zone line, or omit the escape."

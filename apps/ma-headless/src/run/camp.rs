@@ -19,7 +19,7 @@ pub(crate) struct Plan {
     zone: String,
     anchor: [f32; 3],
     radius: f32,
-    escape: [f32; 3],
+    escape: Option<Exit>,
     roles: Vec<Role>,
     #[serde(default)]
     heal_below: Option<Vec<u8>>,
@@ -37,6 +37,63 @@ enum Role {
     Puller,
     MeleeDps,
     Healer,
+}
+
+// Only a named guard post or an actual transfer is an escape.
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum Exit {
+    Guards {
+        point: [f32; 3],
+        names: Vec<String>,
+        #[serde(default = "reach")]
+        max_distance: f32,
+    },
+    ZoneLine {
+        point: [f32; 3],
+        zone: String,
+        gather: [f32; 3],
+        #[serde(default = "reach")]
+        max_distance: f32,
+    },
+}
+fn reach() -> f32 {
+    300.
+}
+impl Exit {
+    fn route(&self) -> ([f32; 3], f32) {
+        match self {
+            Self::Guards {
+                point,
+                max_distance,
+                ..
+            }
+            | Self::ZoneLine {
+                point,
+                max_distance,
+                ..
+            } => (*point, *max_distance),
+        }
+    }
+    fn valid(&self, from: &str) -> bool {
+        let (point, limit) = self.route();
+        point.into_iter().all(f32::is_finite)
+            && limit.is_finite()
+            && limit > 0.
+            && match self {
+                Self::Guards { names, .. } => {
+                    !names.is_empty()
+                        && names
+                            .iter()
+                            .all(|n| !n.trim().is_empty() && !n.chars().any(char::is_control))
+                }
+                Self::ZoneLine { zone, gather, .. } => {
+                    !zone.eq_ignore_ascii_case(from)
+                        && eq_client_core::zones::number(zone).is_some()
+                        && gather.iter().all(|v| v.is_finite())
+                }
+            }
+    }
 }
 
 fn essential() -> Vec<Role> {
@@ -90,12 +147,17 @@ impl Plan {
             return Err("expected a known zone short name");
         }
         let finite = |p: [f32; 3]| p.into_iter().all(f32::is_finite);
-        if !finite(plan.anchor)
-            || !finite(plan.escape)
-            || !plan.radius.is_finite()
-            || plan.radius < 3.
-        {
+        if !finite(plan.anchor) || !plan.radius.is_finite() || plan.radius < 3. {
             return Err("expected finite camp points and an anchor radius of at least 3");
+        }
+        if plan
+            .escape
+            .as_ref()
+            .is_some_and(|exit| !exit.valid(&plan.zone))
+        {
+            return Err(
+                "expected named guards or a zone line to another zone with a gathering point",
+            );
         }
         if plan.spawns.is_empty()
             || plan.spawns.iter().any(|spawn| {
@@ -164,15 +226,15 @@ impl Plan {
         let mut orders = Orders::default();
         for host in hosts {
             if let Some(member) = host.camp_member(now) {
-                if !self.zone.eq_ignore_ascii_case(member.zone) {
+                if !self.zone.eq_ignore_ascii_case(member.zone) && !host.retreat.across() {
                     let label = host.zone_label().unwrap_or_else(|| "unknown zone".into());
                     return Err(format!(
                         "group outside the camp plan zone (slot {} in {label})",
                         host.slot
                     ));
                 }
-                let (next, progress) = if host.retreat.called() {
-                    (Phase::Escape(self.escape), None)
+                let (next, progress) = if let Some(phase) = host.retreat.phase() {
+                    (phase, None)
                 } else {
                     self.phase(&member, now)
                 };
@@ -255,6 +317,8 @@ pub(crate) struct Member<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Phase {
     Escape([f32; 3]),
+    Defend([f32; 3]),
+    Gather([f32; 3]),
     Hold,
     Return,
     WalkOut([f32; 3]),
@@ -268,12 +332,21 @@ impl Phase {
     // restores this slot's role, filters and recovery thresholds.
     pub fn goal(self, mut launch: GoalSource) -> GoalSource {
         match self {
-            Self::Escape([x, y, z]) => launch.set_goal(GoalDirective::MoveTo {
-                x,
-                y,
-                z,
-                stop_radius: 3.,
-            }),
+            Self::Defend(center) => {
+                let mut goal = launch.base().clone();
+                if let GoalDirective::HoldCamp { x, y, z, .. } = &mut goal {
+                    [*x, *y, *z] = center;
+                }
+                launch.set_goal(goal);
+            }
+            Self::Escape([x, y, z]) | Self::Gather([x, y, z]) => {
+                launch.set_goal(GoalDirective::MoveTo {
+                    x,
+                    y,
+                    z,
+                    stop_radius: 3.,
+                })
+            }
             Self::WalkOut([x, y, z]) => launch.set_goal(GoalDirective::MoveTo {
                 x,
                 y,
@@ -411,7 +484,20 @@ mod tests {
         let valid: Value = serde_json::from_str(example).unwrap();
         for (field, invalid) in [
             ("/zone", json!("no_such_zone")),
-            ("/escape", json!([1, 2])),
+            ("/escape", json!([1, 2, 3])),
+            ("/escape/names", json!([])),
+            (
+                "/escape",
+                json!({"kind":"guards","point":[1,2,3],"names":["  "]}),
+            ),
+            (
+                "/escape",
+                json!({"kind":"zone-line","point":[1,2,3],"zone":"qeytoqrg","gather":[1,2,3]}),
+            ),
+            (
+                "/escape",
+                json!({"kind":"guards","point":[1,2,3],"names":["guard"],"max_distance":0}),
+            ),
             ("/anchor/0", json!(1e80)),
             ("/radius", json!(2.99)),
             ("/radius", json!(1e80)),

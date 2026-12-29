@@ -145,6 +145,7 @@ impl Pull {
             let role = &plan.roles[index];
             let own = *role == Role::Puller;
             if host.retreat.called() {
+                self.observers[index] = Observer::default();
                 continue;
             }
             let Some(world) = host.pull_world(now).filter(|_| !self.departed[index]) else {

@@ -2,7 +2,7 @@
   "zone": "qeytoqrg",
   "anchor": [1, 2, 4],
   "radius": 30,
-  "escape": [8, -25, 4],
+  "escape": {"kind":"guards","point":[8,-25,4],"names":["a_guard"]},
   "roles": ["puller", "main-tank", "melee-dps"],
   "spawns": [
     {"position": [30, 60, 5], "radius": 8, "names": ["a_patrol", "a_guard"], "respawn_secs": 640}

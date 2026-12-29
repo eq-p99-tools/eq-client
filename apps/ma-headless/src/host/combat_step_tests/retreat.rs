@@ -3,6 +3,27 @@ use handover::{decision, put};
 
 const ESCAPE: Phase = Phase::Escape([8., -25., 4.]);
 
+fn losing_fight(party: &mut Party, slot: usize) {
+    for id in [9, 43, 44, 90] {
+        if id != [43, 44, 90][slot] {
+            party.event(
+                slot,
+                1,
+                WorldEvent::HealthPercent {
+                    spawn_id: id,
+                    percent: 25,
+                },
+            );
+        }
+    }
+    for id in 50..56 {
+        let mut npc = attacker();
+        npc.spawn_id = id;
+        party.event(slot, 1, WorldEvent::Spawns(vec![npc]));
+        party.swing(slot, 1, id, 9);
+    }
+}
+
 fn enemy(party: &mut Party, id: u16, level: u8) {
     let mut npc = attacker();
     npc.spawn_id = id;
@@ -21,27 +42,33 @@ fn two_deaths_send_the_survivor_to_safety() {
 }
 
 #[test]
-fn count_distinct_opponents_even_when_held_or_seen_by_multiple_members() {
+fn six_distinct_attackers_need_low_group_health_too() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    health(&mut party, 0, 49);
-    party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
     party.incoming(1, 42);
     party.incoming(1, 45);
-    enemy(&mut party, 46, 1);
+    for id in 46..50 {
+        enemy(&mut party, id, 36);
+    }
     assert_ne!(party.tick(1), ESCAPE);
-    enemy(&mut party, 47, 1);
+    health(&mut party, 0, 29);
+    for id in [44, 90] {
+        party.event(
+            0,
+            1,
+            WorldEvent::HealthPercent {
+                spawn_id: id,
+                percent: 29,
+            },
+        );
+    }
     assert_eq!(party.tick(1), ESCAPE);
-    // The victim records have expired. Pulling must not resume.
-    assert_eq!(party.tick(8), ESCAPE);
 }
 
 #[test]
-fn ten_levels_above_the_strongest_survivor_triggers_escape() {
+fn a_strong_opponent_by_itself_does_not_trigger_escape() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    enemy(&mut party, 46, 10);
+    enemy(&mut party, 46, 36);
     assert_ne!(party.tick(1), ESCAPE);
-    enemy(&mut party, 47, 11);
-    assert_eq!(party.tick(1), ESCAPE);
 }
 
 fn hit(party: &mut Party, slot: usize, now: Instant) {
@@ -62,7 +89,7 @@ fn hit(party: &mut Party, slot: usize, now: Instant) {
 #[test]
 fn only_the_stalled_member_can_fight_and_a_push_does_not_restore_the_veto() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    enemy(&mut party, 46, 36);
+    line(&mut party, 0, "Tarin", "run");
     for slot in [1, 2] {
         line(&mut party, slot, "Rin", "run");
     }
@@ -112,7 +139,7 @@ fn only_the_stalled_member_can_fight_and_a_push_does_not_restore_the_veto() {
 fn all_three_reach_the_escape_point_while_being_hit() {
     let mut cache = camp_floor();
     let mut party = Party::setup(Some(&mut cache));
-    enemy(&mut party, 46, 36);
+    line(&mut party, 0, "Tarin", "run");
     for slot in [1, 2] {
         line(&mut party, slot, "Rin", "run");
     }
@@ -270,15 +297,32 @@ fn two_deaths_some_time_apart_count_until_the_group_is_whole_and_quiet_at_camp()
 }
 
 #[test]
-fn a_member_who_respawned_far_away_does_not_help_against_the_attackers() {
+fn a_member_who_respawned_far_away_does_not_count_as_healthy() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     die(&mut party, 1, 1);
-    assert_ne!(party.tick(1), ESCAPE);
+    party.tick(1);
     respawn(&mut party, 1, 2, -300.);
     party.incoming(2, 42);
     party.incoming(2, 45);
+    party.event(
+        0,
+        2,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 20,
+        },
+    );
+    party.event(
+        0,
+        2,
+        WorldEvent::HealthPercent {
+            spawn_id: 90,
+            percent: 20,
+        },
+    );
     enemy(&mut party, 46, 1);
-    health(&mut party, 0, 49);
+    assert_ne!(party.tick(2), ESCAPE);
+    enemy(&mut party, 47, 1);
     assert_eq!(party.tick(2), ESCAPE);
 }
 
@@ -294,28 +338,22 @@ fn health(party: &mut Party, slot: usize, percent: u8) {
 }
 
 #[test]
-fn a_healthy_group_fights_four_and_leaves_once_someone_under_attack_is_low() {
+fn no_escape_keeps_the_tank_at_camp_with_taunt() {
     let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan.as_object_mut().unwrap().remove("escape");
+    party.plan = serde_json::from_value(plan).unwrap();
+    put(&mut party, 1, 42, 5., 0.);
     party.incoming(1, 42);
-    party.incoming(1, 45);
-    enemy(&mut party, 46, 1);
-    enemy(&mut party, 47, 1);
-    assert_ne!(party.tick(1), ESCAPE);
-    // Low from the last fight, but nobody attacks this one.
-    health(&mut party, 2, 40);
-    party.event(
-        0,
-        1,
-        WorldEvent::HealthPercent {
-            spawn_id: 90,
-            percent: 40,
-        },
+    line(&mut party, 1, "Rin", "RUN!");
+    party.tick(1);
+    let tank = decision(&mut party, 1, 1);
+    assert!(matches!(tank.obs.goal, GoalDirective::HoldCamp { .. }));
+    assert_eq!(
+        HeuristicMeleePolicy::default().decide(&tank).combat.ability,
+        Some(eq_client_agent::Ability::Taunt)
     );
-    assert_ne!(party.tick(1), ESCAPE);
-    health(&mut party, 0, 50);
-    assert_ne!(party.tick(1), ESCAPE);
-    health(&mut party, 0, 49);
-    assert_eq!(party.tick(1), ESCAPE);
 }
 
 fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
@@ -344,7 +382,7 @@ fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
 fn only_the_witness_runs_until_the_group_hears_the_call() {
     use eq_network_game::chat::{ChatCommand, OutboundChat};
     let mut party = Party::setup(Some(&mut camp_floor()));
-    enemy(&mut party, 46, 36);
+    losing_fight(&mut party, 0);
     assert_eq!(party.tick(1), ESCAPE);
     let now = party.start + Duration::from_secs(1);
     assert!(party.slots[0].host.group_line(now, false));
@@ -381,15 +419,11 @@ fn only_the_witness_runs_until_the_group_hears_the_call() {
 #[test]
 fn a_lost_call_leaves_each_member_to_act_on_its_own_evidence() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    enemy(&mut party, 46, 36);
+    losing_fight(&mut party, 0);
     assert_eq!(party.tick(1), ESCAPE);
     for slot in [1, 2] {
         assert_ne!(party.slots[slot].host.camp_phase, Some(ESCAPE));
-        let mut npc = attacker();
-        npc.spawn_id = 46;
-        npc.level = 36;
-        party.event(slot, 2, WorldEvent::Spawns(vec![npc]));
-        party.swing(slot, 2, 46, 9);
+        losing_fight(&mut party, slot);
         party.tick(2);
         assert_eq!(party.slots[slot].host.camp_phase, Some(ESCAPE));
     }
@@ -402,43 +436,37 @@ fn run_requires_a_whole_line_from_a_member_and_interrupts_a_pull() {
     line(&mut party, 0, "Stranger", "run");
     line(&mut party, 0, "Tavi", "run to camp");
     assert_ne!(party.tick(1), ESCAPE);
-    line(&mut party, 0, "Tavi", "RUN");
+    line(&mut party, 0, "Tavi", "RUN!");
     assert_eq!(party.tick(1), ESCAPE);
-    assert_eq!(party.retry(15), ESCAPE);
+    assert!(matches!(party.retry(15), Phase::Defend(_)));
 }
 
 #[test]
-fn a_low_groupmate_must_be_the_current_victim() {
+fn a_distant_post_is_out_of_reach_even_after_two_deaths() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    party.event(
-        0,
-        1,
-        WorldEvent::HealthPercent {
-            spawn_id: 90,
-            percent: 40,
-        },
-    );
-    party.incoming(1, 42);
-    party.incoming(1, 45);
-    enemy(&mut party, 46, 1);
-    enemy(&mut party, 47, 1);
-    assert_ne!(party.tick(1), ESCAPE);
-    party.swing(0, 2, 47, 90);
-    assert_eq!(party.tick(2), ESCAPE);
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["escape"]["point"] = serde_json::json!([0, 400, 4]);
+    party.plan = serde_json::from_value(plan).unwrap();
+    die(&mut party, 1, 1);
+    die(&mut party, 2, 1);
+    assert!(!matches!(party.tick(1), Phase::Escape(_)));
 }
 
 #[test]
-fn recent_chat_delays_the_call_but_not_the_escape() {
+fn a_run_call_can_follow_an_incoming_call_immediately() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let now = party.start;
     let host = &mut party.slots[0].host;
     host.announce_pull(42, now);
     assert!(host.group_line(now, true));
-    enemy(&mut party, 46, 36);
+    losing_fight(&mut party, 0);
     assert_eq!(party.tick(1), ESCAPE);
     let host = &mut party.slots[0].host;
+    assert!(host.group_line(now + Duration::from_secs(1), false));
+    host.announce_run();
     assert!(!host.group_line(now + Duration::from_secs(9), false));
-    assert!(host.group_line(now + Duration::from_secs(10), false));
+    assert!(host.group_line(now + Duration::from_secs(11), false));
     assert!(!host.group_line(now + Duration::from_secs(20), false));
 }
 
@@ -466,8 +494,16 @@ fn a_far_puller_counts_and_a_member_in_another_zone_does_not() {
         forward: 0.,
         turn: 0.,
     });
-    health(&mut party, 1, 49);
-    for id in [46, 47, 48] {
+    health(&mut party, 1, 25);
+    party.event(
+        1,
+        1,
+        WorldEvent::HealthPercent {
+            spawn_id: 90,
+            percent: 25,
+        },
+    );
+    for id in [46, 47, 48, 49] {
         let mut npc = attacker();
         npc.spawn_id = id;
         party.event(1, 1, WorldEvent::Spawns(vec![npc]));
@@ -504,4 +540,169 @@ fn a_death_is_forgotten_even_if_someone_else_is_in_another_zone() {
         die(&mut party, 2, 60);
         assert_eq!(party.tick(60) == ESCAPE, runs, "{away}");
     }
+}
+
+#[test]
+fn at_the_post_the_tank_taunts_and_the_fight_has_a_local_center() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    line(&mut party, 1, "Rin", "Run!");
+    party.tick(1);
+    let now = party.start + Duration::from_secs(2);
+    party.event(
+        1,
+        2,
+        motion(MotionAnswer::Sent {
+            created: now,
+            position: WorldPosition {
+                x: 8.,
+                y: -25.,
+                z: 4.,
+                heading: 0.,
+            },
+            refused: None,
+        }),
+    );
+    party.event(
+        1,
+        2,
+        WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                x: 8.,
+                y: -22.,
+                z: 3.75,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    party.swing(1, 2, 42, 43);
+    party.tick(2);
+    let tank = decision(&mut party, 1, 2);
+    assert!(
+        matches!(tank.obs.goal, GoalDirective::HoldCamp { x, y, .. } if (x - 8.).abs() < 0.1 && (y + 25.).abs() < 0.1)
+    );
+    assert_eq!(
+        HeuristicMeleePolicy::default().decide(&tank).combat.ability,
+        Some(eq_client_agent::Ability::Taunt)
+    );
+}
+
+#[test]
+fn a_quiet_group_rests_then_returns_and_can_pull_again() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    // A small camp makes the post lie outside its return boundary.
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    file["radius"] = 10.into();
+    party.plan = serde_json::from_value(file).unwrap();
+    line(&mut party, 0, "Tarin", "run");
+    assert_eq!(party.tick(1), ESCAPE);
+    party.walk_to(2, 8., -25.);
+    party.event(
+        2,
+        2,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 10,
+        },
+    );
+    assert!(matches!(party.tick(2), Phase::Defend(_)));
+    party.tick(3);
+    assert!(matches!(party.tick(9), Phase::Defend(_)));
+    party.event(
+        2,
+        10,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 100,
+        },
+    );
+    assert_eq!(party.tick(10), Phase::Return);
+    party.walk_to(11, 1., 2.);
+    assert_eq!(party.tick(11), Phase::Hold);
+    assert!(matches!(party.retry(12), Phase::WalkOut(_)));
+}
+
+#[test]
+fn the_first_crossing_waits_for_the_last_before_camping() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["escape"] =
+        serde_json::json!({"kind":"zone-line","point":[8,-25,4],"zone":"qeynos","gather":[1,2,4]});
+    party.plan = serde_json::from_value(plan).unwrap();
+    for slot in 0..3 {
+        line(
+            &mut party,
+            slot,
+            if slot == 0 { "Tarin" } else { "Rin" },
+            "run",
+        );
+    }
+    assert_eq!(party.tick(1), ESCAPE);
+    for slot in 0..3 {
+        let now = party.start + Duration::from_secs(2 + u64::try_from(slot).unwrap());
+        let host = &mut party.slots[slot].host;
+        host.receive(
+            ClientEvent::Progress(ConnectionStage::ConnectingZone),
+            now,
+            &mut party.output,
+        );
+        let mut event = entered(8);
+        if let ClientEvent::World(WorldEvent::Entered {
+            zone,
+            zone_id,
+            player,
+            ..
+        }) = &mut event
+        {
+            *zone = "qeynos".into();
+            *zone_id = 1;
+            player.position = WorldPosition {
+                x: 1.,
+                y: 2.,
+                z: 4.,
+                heading: 0.,
+            };
+        }
+        host.receive(event, now, &mut party.output);
+        host.receive(
+            ClientEvent::Progress(ConnectionStage::Ready),
+            now,
+            &mut party.output,
+        );
+        party
+            .pull
+            .coordinate(&party.plan, &mut party.slots, now)
+            .unwrap();
+        assert!(party.slots[slot].host.retreat.gathered());
+        for s in &party.slots {
+            assert_eq!(s.host.camp_due(now), slot == 2);
+        }
+    }
+}
+
+#[test]
+fn a_failed_crossing_restores_taunt_on_the_spot() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["escape"] =
+        serde_json::json!({"kind":"zone-line","point":[8,-25,4],"zone":"qeynos","gather":[1,2,4]});
+    party.plan = serde_json::from_value(plan).unwrap();
+    line(&mut party, 1, "Rin", "run");
+    party.tick(1);
+    assert_eq!(party.slots[1].host.camp_phase, Some(ESCAPE));
+    put(&mut party, 6, 42, 5., 0.);
+    party.swing(1, 6, 42, 43);
+    party.tick(6);
+    let tank = decision(&mut party, 1, 6);
+    assert_eq!(
+        HeuristicMeleePolicy::default().decide(&tank).combat.ability,
+        Some(eq_client_agent::Ability::Taunt)
+    );
+    assert!(!party.slots[1].host.retreat.across());
 }

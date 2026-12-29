@@ -5,7 +5,7 @@ use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
 use std::{collections::VecDeque, time::Duration};
 
-/// One character says at most one line in this time.
+/// Urgent lines bypass ordinary spacing, but never their own repeat limit.
 const SPACING: Duration = Duration::from_secs(10);
 /// A person who is low says so by then. An agent may have to wait for its
 /// own spacing first.
@@ -114,7 +114,23 @@ struct Signal {
 }
 
 fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Option<Signal> {
-    let line = text.trim();
+    // A question mark is significant for "oom?" and "lom?". Prefer
+    // the question over a bare low-mana call, even with trailing punctuation.
+    let text = text.trim();
+    let bare = text.trim_end_matches(['!', '.', '?', ',']);
+    let line = if text[bare.len()..].contains('?') {
+        PHRASES
+            .iter()
+            .find(|p| {
+                p.channel == channel
+                    && p.words
+                        .strip_suffix('?')
+                        .is_some_and(|w| w.eq_ignore_ascii_case(bare))
+            })
+            .map_or(bare, |p| p.words)
+    } else {
+        bare
+    };
     for row in PHRASES.iter().filter(|row| row.channel == channel) {
         let argument = if row.argument {
             let Some((words, argument)) = line.split_once(' ') else {
@@ -163,6 +179,7 @@ pub(super) struct Signals {
     retreat_call: RetreatCall,
     incoming: Option<(String, Instant)>,
     last_line: Option<Instant>,
+    last_run: Option<Instant>,
     announced: Option<Kind>,
     low: bool,
 }
@@ -295,6 +312,7 @@ impl Signals {
     fn sent(&mut self, kind: Kind, now: Instant) {
         self.last_line = Some(now);
         if kind == Kind::Run {
+            self.last_run = Some(now);
             self.retreat_call = RetreatCall::Sent;
         } else if kind == Kind::Incoming {
             self.incoming = None;
@@ -390,6 +408,10 @@ impl Host {
         self.signals.retreat_call == RetreatCall::Heard
     }
 
+    pub(crate) fn clear_run(&mut self) {
+        self.signals.retreat_call = RetreatCall::Quiet;
+        self.signals.incoming = None;
+    }
     pub(crate) fn announce_run(&mut self) {
         self.signals.retreat_call = RetreatCall::Pending;
     }
@@ -413,11 +435,12 @@ impl Host {
     }
 
     fn send_signal(&mut self, kind: Kind, now: Instant) -> bool {
-        if self
-            .signals
-            .last_line
-            .is_some_and(|at| now.saturating_duration_since(at) < SPACING)
-        {
+        let previous = if kind == Kind::Run {
+            self.signals.last_run
+        } else {
+            self.signals.last_line
+        };
+        if previous.is_some_and(|at| now.saturating_duration_since(at) < SPACING) {
             return false;
         }
         let Some(row) = PHRASES.iter().find(|row| row.kind == kind) else {
