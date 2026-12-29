@@ -1,0 +1,333 @@
+"""Unit tests for recording training-value inspection (`dataset.inspect_recording` & CLI)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from pathlib import Path
+
+import pytest
+
+from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, OBSERVATION_REVISION
+from eq_agent_trainer.contract import (
+    AgentEvent,
+    AgentIntent,
+    CombatIntent,
+    GoalDirective,
+    LocomotionIntent,
+    TargetAction,
+    TrajectoryFileHeader,
+    TrajectoryFrame,
+    TrajectorySource,
+)
+from eq_agent_trainer.dataset import (
+    RecordingReport,
+    format_inspection_report,
+    inspect_recording,
+    main,
+    write_eqtraj,
+    write_recording_report,
+)
+from tests.synthetic_fixtures import make_actor, make_group_obs, make_solo_obs
+
+
+def _header() -> TrajectoryFileHeader:
+    return TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+
+def test_group_inspection_deduplicates_attackers_by_spawn_id_and_counts_all_metrics(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Group inspection deduplicates attackers by `spawn_id`, avoids 3x retreat, and formats CLI."""
+    frames: list[TrajectoryFrame] = []
+    heur = TrajectorySource(kind="Heuristic")
+
+    # Two group slots (MainTank slot 1 and MeleeDps slot 2) interleaved across 20 ticks (2.0 s).
+    # Note slot 1 and slot 2 have different tick_ms launch bases (10_000 vs 50_000) AND
+    # different local actor revisions for the exact same zone spawn_ids!
+    # Ticks 0..9 (1.0 s): ONLY 2 distinct attacking spawn_ids (301, 302) -> must NOT count as 4+
+    #   even though both slots see both mobs (2 * 2 = 4 per-slot sightings).
+    # Ticks 10..14 (0.5 s): 4 distinct attacking spawn_ids (301..304) split across slot 1
+    #   (301, 302, 303) and slot 2 (302, 303, 304) -> union is 4 attackers = 1 fight, 0.5 s!
+    # Ticks 15..19 (0.5 s): both slots retreat (`MoveTo`, stop_radius=3.0, vetoed attacker)
+    #   -> file retreat_sec must be 0.5 s (NOT 1.0 s), while each character reports 0.5 s!
+    for t in range(20):
+        for slot, session_id, role, base_ms, rev_off in (
+            (1, 5001, "MainTank", 10_000, 0),
+            (2, 5002, "MeleeDps", 50_000, 100),
+        ):
+            base_obs = make_group_obs(tick_ms=base_ms + t * 100)
+            if t < 10:
+                atk_ids = (301, 302)
+            elif t < 15:
+                atk_ids = (301, 302, 303) if slot == 1 else (302, 303, 304)
+            else:
+                atk_ids = (301,)
+
+            actors = [
+                make_actor(
+                    spawn_id=sid,
+                    revision=1 + rev_off,
+                    pos=(12.0 + i, 22.0, 0.0),
+                    distance=8.0 + i,
+                    is_hitting_me=(slot == 1 and sid == 301),
+                    hitting_group_member=101 if not (slot == 1 and sid == 301) else None,
+                    goal_authorized=(t < 15),
+                    attackable=True,
+                )
+                for i, sid in enumerate(atk_ids)
+            ]
+            # Add one calm attackable NPC 40 units away (<= 60) on tick 2 for slot 1
+            if slot == 1 and t == 2:
+                actors.append(
+                    make_actor(
+                        spawn_id=399,
+                        revision=1,
+                        pos=(50.0, 20.0, 0.0),
+                        distance=40.0,
+                        is_hitting_me=False,
+                        hitting_group_member=None,
+                        goal_authorized=True,
+                        attackable=True,
+                    )
+                )
+
+            if t < 15:
+                goal = GoalDirective(
+                    kind="HoldCamp",
+                    x=10.0,
+                    y=20.0,
+                    z=0.0,
+                    radius=45.0,
+                    role=role,  # type: ignore[arg-type]
+                )
+            else:
+                goal = GoalDirective(kind="MoveTo", x=200.0, y=200.0, z=0.0, stop_radius=3.0)
+
+            hp_pct = 35 if (slot == 1 and t == 2) else 90
+            cur_target = None if (slot == 1 and t in (2, 11)) else actors[0]
+            events = (AgentEvent(kind="SelfDied"),) if (slot == 2 and t == 19) else ()
+
+            obs = dataclasses.replace(
+                base_obs,
+                goal=goal,
+                self_state=dataclasses.replace(
+                    base_obs.self_state,
+                    pos=(10.0, 20.0, 0.0),
+                    vel=(0.0, 0.0, 0.0),
+                    hp_pct=hp_pct,
+                ),
+                target=cur_target,
+                nearby=tuple(actors),
+                events=events,
+            )
+
+            target_act: TargetAction | None = None
+            ability: str | None = None
+            if slot == 1 and t == 2:
+                # Choice while hit, calm mob 40 units away, 35% HP (<=40%), among >=2 permitted
+                target_act = TargetAction(kind="Select", spawn_id=301, revision=1)
+            elif slot == 1 and t == 11:
+                # Choice while being hit, NO calm mob nearby, at 90% HP, among >=2 permitted
+                target_act = TargetAction(kind="Select", spawn_id=302, revision=1)
+            elif slot == 1 and t == 5:
+                ability = "Taunt"
+            elif slot == 2 and t == 4:
+                target_act = TargetAction(kind="Assist", member_spawn_id=101, member_revision=2)
+
+            frames.append(
+                TrajectoryFrame(
+                    schema_version=OBS_SCHEMA_VERSION,
+                    agent_id=slot,
+                    session_id=session_id,
+                    control_epoch=1,
+                    episode_id=1,
+                    tick_id=t,
+                    episode_reset=(t == 0),
+                    recurrent_reset=(t == 0),
+                    fallback_tick=False,
+                    source=heur,
+                    obs=obs,
+                    intent=AgentIntent(
+                        locomotion=LocomotionIntent(kind="Idle"),
+                        combat=CombatIntent(target=target_act, ability=ability),
+                    ),
+                )
+            )
+
+    rec_path = tmp_path / "group_inspect.eqtraj"
+    n = write_eqtraj(rec_path, _header(), frames)
+    write_recording_report(
+        rec_path,
+        RecordingReport(
+            frames=n,
+            bytes=rec_path.stat().st_size,
+            lost=3,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=True,
+        ),
+    )
+
+    report = inspect_recording(rec_path)
+    tv = report["training_value"]
+    fsum = tv["file"]
+    by_slot = {c["slot"]: c for c in tv["by_character"]}
+
+    assert fsum["is_group"] is True
+    # Only ticks 10..14 have 4 unique spawn_ids (union across slots 1 & 2) -> 1 fight, 0.5 s!
+    assert fsum["fights_with_4plus_attackers"] == 1
+    assert fsum["seconds_with_4plus_attackers"] == pytest.approx(0.5)
+    # Neither slot alone saw 4 attackers (max 3 each) -> proves cross-slot union by spawn_id!
+    assert by_slot[1]["fights_with_4plus_attackers"] == 0
+    assert by_slot[2]["fights_with_4plus_attackers"] == 0
+
+    # Choices while hit (slot 1 ticks 2 and 11)
+    assert fsum["choices_while_being_hit"] == 2
+    assert fsum["choices_while_being_hit_with_calm_nearby"] == 1
+    assert fsum["choices_while_being_hit_low_hp"] == 1
+    assert fsum["choices_while_being_hit_calm_and_low_hp"] == 1
+
+    # Multi-choice, switches, assist, taunt
+    assert fsum["choices_among_several"] == 2
+    assert fsum["target_switches"] == 3  # 2 Select + 1 Assist
+    assert fsum["assists"] == 1
+    assert fsum["taunts"] == 1
+    assert by_slot[1]["taunts"] == 1
+    assert by_slot[2]["assists"] == 1
+
+    # Retreat (0.5 s shared group time, 0.5 s per slot — NOT 1.0 s file total!), deaths, lost
+    assert fsum["retreat_sec"] == pytest.approx(0.5)
+    assert by_slot[1]["retreat_sec"] == pytest.approx(0.5)
+    assert by_slot[2]["retreat_sec"] == pytest.approx(0.5)
+    assert fsum["deaths"] == 1
+    assert by_slot[2]["deaths"] == 1
+    assert fsum["lost_frames"] == 3
+
+    # Text & JSON CLI output both work cleanly
+    txt = format_inspection_report(report)
+    assert "4+ attackers: 1 fight(s), 0.5s" in txt
+    assert "Choices while hit: 2 (calm<=60: 1, hp<=40%: 1, calm&hp<=40%: 1)" in txt
+    assert "Retreat: 0.5s | Deaths: 1 | Lost: 3" in txt
+
+    main([str(rec_path), "--format", "text"])
+    out_text = capsys.readouterr().out
+    assert "group_inspect.eqtraj" in out_text
+    assert "slot 1" in out_text and "slot 2" in out_text
+
+    main([str(rec_path), "--format", "json"])
+    out_json = json.loads(capsys.readouterr().out)
+    assert out_json["training_value"] == tv
+
+
+def test_solo_inspection_sums_independent_slots_and_ignores_walkout_and_return_moveto(
+    tmp_path: Path,
+) -> None:
+    """Solo inspection sums independent characters and never counts WalkOut/Return as retreat."""
+    frames: list[TrajectoryFrame] = []
+    heur = TrajectorySource(kind="Heuristic")
+
+    # Solo slot 1: 4 attackers on ticks 0..3 (0.4 s) -> 1 fight, 0.4 s; WalkOut (stop_radius=5.0) on
+    # ticks 4..6 and Return to camp anchor (10, 20, 0) on ticks 7..9 -> 0.0 s retreat!
+    # Solo slot 2: 4 attackers on ticks 0..2 (0.3 s) -> 1 fight, 0.3 s.
+    # Because this is a solo file, file total sums both independent characters -> 2 fights, 0.7 s.
+    for slot, session_id, n_ge4 in ((1, 6001, 4), (2, 6002, 3)):
+        for t in range(10):
+            base_obs = make_solo_obs(tick_ms=1000 + t * 100)
+            if t < n_ge4:
+                actors = tuple(
+                    make_actor(
+                        spawn_id=500 + slot * 10 + i,
+                        revision=1,
+                        distance=10.0,
+                        is_hitting_me=True,
+                        hitting_group_member=None,
+                        goal_authorized=True,
+                    )
+                    for i in range(4)
+                )
+                goal = GoalDirective(
+                    kind="HoldCamp", x=10.0, y=20.0, z=0.0, radius=40.0, role="Solo"
+                )
+            elif t < 7:
+                actors = ()
+                goal = GoalDirective(kind="MoveTo", x=80.0, y=80.0, z=0.0, stop_radius=5.0)
+            else:
+                # Returning puller: MoveTo camp anchor (10, 20, 0) with a vetoed attacker
+                # (stop_radius=15.0 or 3.0) must NEVER be miscounted as a retreat!
+                actors = (
+                    make_actor(
+                        spawn_id=599,
+                        revision=1,
+                        distance=10.0,
+                        is_hitting_me=True,
+                        hitting_group_member=None,
+                        goal_authorized=False,
+                    ),
+                )
+                goal = GoalDirective(
+                    kind="MoveTo",
+                    x=10.0,
+                    y=20.0,
+                    z=0.0,
+                    stop_radius=15.0 if slot == 1 else 3.0,
+                )
+
+            obs = dataclasses.replace(
+                base_obs,
+                goal=goal,
+                self_state=dataclasses.replace(
+                    base_obs.self_state, pos=(10.0, 20.0, 0.0), vel=(0.0, 0.0, 0.0)
+                ),
+                target=actors[0] if actors else None,
+                nearby=actors,
+                events=(),
+            )
+            # Also split slot 1's 4-attacker fight across episode_id 1 -> 2 at tick 2 (100 ms apart)
+            # to prove goal-switch episode bumps do NOT split one continuous fight into two!
+            ep_id = 2 if (slot == 1 and t >= 2) else 1
+            frames.append(
+                TrajectoryFrame(
+                    schema_version=OBS_SCHEMA_VERSION,
+                    agent_id=slot,
+                    session_id=session_id,
+                    control_epoch=1,
+                    episode_id=ep_id,
+                    tick_id=t,
+                    episode_reset=(t == 0),
+                    recurrent_reset=(t == 0),
+                    fallback_tick=False,
+                    source=heur,
+                    obs=obs,
+                    intent=AgentIntent(
+                        locomotion=LocomotionIntent(kind="Idle"), combat=CombatIntent()
+                    ),
+                )
+            )
+
+    rec_path = tmp_path / "solo_inspect.eqtraj"
+    n = write_eqtraj(rec_path, _header(), frames)
+    write_recording_report(
+        rec_path,
+        RecordingReport(
+            frames=n,
+            bytes=rec_path.stat().st_size,
+            lost=0,
+            observation_revision=OBSERVATION_REVISION,
+        ),
+    )
+
+    tv = inspect_recording(rec_path)["training_value"]
+    fsum = tv["file"]
+    assert fsum["is_group"] is False
+    assert fsum["fights_with_4plus_attackers"] == 2
+    assert fsum["seconds_with_4plus_attackers"] == pytest.approx(0.7)
+    assert fsum["retreat_sec"] == pytest.approx(0.0)
+    assert fsum["deaths"] == 0
+    assert fsum["lost_frames"] == 0
