@@ -205,7 +205,7 @@ fn pen(open: bool) -> Vec<[[f32; 3]; 3]> {
 }
 
 /// Answer the host's consideration and its steps like the server would.
-fn answer(rig: &mut Rig) {
+pub(super) fn answer(rig: &mut Rig) {
     let sent: Vec<_> = rig.sent.try_iter().collect();
     for command in sent {
         match command {

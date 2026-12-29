@@ -207,6 +207,16 @@ impl AgentController {
         self.goals = goals;
     }
 
+    /// Switch between holding camp and walking home within one admission.
+    /// Retire stale steering and replies, keeping pursuits and retry deadlines.
+    #[must_use]
+    pub fn change_camp_phase(&mut self, mut goals: GoalSource) -> Option<TrajectoryFrame> {
+        let completed = self.gap();
+        goals.chases = std::mem::take(&mut self.goals.chases);
+        self.goals = goals;
+        completed
+    }
+
     /// Changing the goal invalidates motion and any preceding policy decision.
     /// The operator must explicitly hand back before the new goal can run.
     pub fn select_goal(&mut self, goal: GoalDirective, frame_ms: u64) {
@@ -229,6 +239,12 @@ impl AgentController {
     #[must_use]
     pub fn under_attack(&self, world: &ClientWorld, elapsed: Duration) -> bool {
         self.evidence.under_attack(world, elapsed)
+    }
+
+    /// A recent swing by an identified NPC against this character or a groupmate.
+    #[must_use]
+    pub fn group_attacked(&self, world: &ClientWorld, elapsed: Duration) -> bool {
+        self.evidence.group_attacked(world, elapsed)
     }
 
     /// A current fight that also interrupts automatic rest, including

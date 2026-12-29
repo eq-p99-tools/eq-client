@@ -1,8 +1,14 @@
 //! One plan per managed group. Only the anchor crosses the v1 policy boundary.
 use crate::host::Host;
-use eq_client_agent::AgentOptions;
+use eq_client_agent::{AgentOptions, GoalDirective, GoalSource};
+use eq_client_core::WorldPosition;
+use eq_client_movement::driver::{point_arrived, point_height_allowance};
 use serde::Deserialize;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+fn arrival_radius(radius: f32) -> f32 {
+    (radius / 3.).max(3.)
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,18 +117,114 @@ impl Plan {
     ) -> Result<Orders, String> {
         let mut orders = Orders::default();
         for host in hosts {
-            if let Some((zone, bound)) = host.camp_member(now) {
-                if !self.zone.eq_ignore_ascii_case(zone) {
+            if let Some(member) = host.camp_member(now) {
+                if !self.zone.eq_ignore_ascii_case(member.zone) {
                     let label = host.zone_label().unwrap_or_else(|| "unknown zone".into());
                     return Err(format!(
                         "group outside the camp plan zone (slot {} in {label})",
                         host.slot
                     ));
                 }
-                orders.hold[host.slot as usize - 1] = !bound;
+                let (next, progress) = self.phase(&member, now);
+                let slot = host.slot as usize - 1;
+                orders.progress[slot] = progress;
+                if member.phase != Some(next) {
+                    orders.changes[slot] = Some(next);
+                }
             }
         }
         Ok(orders)
+    }
+
+    fn phase(&self, member: &Member<'_>, now: Instant) -> (Phase, Option<Progress>) {
+        // Hold can pursue a fleeing attacker after its last swing expires.
+        if member.fighting {
+            return (Phase::Hold, None);
+        }
+        let [x, y, z] = self.anchor;
+        let at = member.position;
+        // Use the same arrival test as the policy. An anchor can name
+        // the floor while the player reports a standing origin.
+        let (_, distance) = eq_client_movement::pursuit::guide(
+            eq_client_core::render_position(at).into(),
+            WorldPosition {
+                x,
+                y,
+                z,
+                heading: 0.,
+            },
+        );
+        let height = at.z - z;
+        let inside = |radius| point_arrived(distance, height, radius, point_height_allowance());
+        if member.phase != Some(Phase::Return) {
+            // Leave a resting member alone until displaced beyond the full circle.
+            return if inside(self.radius) {
+                (Phase::Hold, None)
+            } else {
+                (Phase::Return, None)
+            };
+        }
+        if inside(arrival_radius(self.radius)) {
+            return (Phase::Hold, None);
+        }
+        // Only count quiet time inside the full circle.
+        if !inside(self.radius) {
+            return (Phase::Return, None);
+        }
+        // Track the distance still limiting arrival. A change of floor
+        // can bring us closer even if the horizontal gap stays the same.
+        let gap = distance.max(height.abs() - point_height_allowance());
+        let progress = match member.progress {
+            Some(previous) if gap + 0.5 > previous.best => previous,
+            _ => Progress {
+                best: gap,
+                since: now,
+            },
+        };
+        if now.saturating_duration_since(progress.since) >= Duration::from_secs(5) {
+            return (Phase::Hold, None);
+        }
+        (Phase::Return, Some(progress))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Progress {
+    best: f32,
+    since: Instant,
+}
+
+pub(crate) struct Member<'a> {
+    pub zone: &'a str,
+    pub position: WorldPosition,
+    pub phase: Option<Phase>,
+    pub progress: Option<Progress>,
+    pub fighting: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Hold,
+    Return,
+}
+
+impl Phase {
+    // Start from the launch plan on either transition so that arriving
+    // restores this slot's role, filters and recovery thresholds.
+    pub fn goal(self, mut launch: GoalSource) -> GoalSource {
+        if self == Self::Return
+            && let GoalDirective::HoldCamp {
+                x, y, z, radius, ..
+            } = *launch.base()
+        {
+            launch.set_goal(GoalDirective::MoveTo {
+                x,
+                y,
+                z,
+                stop_radius: arrival_radius(radius),
+            });
+        }
+        launch
     }
 }
 
@@ -130,12 +232,17 @@ impl Plan {
 /// directive. Leaving the phase alone preserves automatic rest and pursuit.
 #[derive(Default)]
 pub(crate) struct Orders {
-    hold: [bool; 6],
+    changes: [Option<Phase>; 6],
+    progress: [Option<Progress>; 6],
 }
 
 impl Orders {
-    pub fn starts_hold(&self, slot: u32) -> bool {
-        self.hold[slot as usize - 1]
+    pub fn progress(&self, slot: u32) -> Option<Progress> {
+        self.progress[slot as usize - 1]
+    }
+
+    pub fn change(&self, slot: u32) -> Option<Phase> {
+        self.changes[slot as usize - 1]
     }
 }
 
@@ -143,6 +250,63 @@ impl Orders {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_return_waits_for_pursuit_then_ends_at_the_walkers_arrival_boundary() {
+        let plan = Plan::parse(include_bytes!("../../examples/camp.json")).unwrap();
+        let now = Instant::now();
+        let phase = |member: &Member<'_>| plan.phase(member, now).0;
+        let mut member = Member {
+            zone: &plan.zone,
+            position: WorldPosition {
+                x: 1.,
+                y: 82.,
+                z: 4.,
+                heading: 0.,
+            },
+            phase: Some(Phase::Hold),
+            progress: None,
+            fighting: true,
+        };
+        assert_eq!(phase(&member), Phase::Hold);
+        member.fighting = false;
+        assert_eq!(phase(&member), Phase::Return);
+        member.phase = Some(Phase::Return);
+        member.fighting = true;
+        assert_eq!(phase(&member), Phase::Hold);
+        member.fighting = false;
+        member.position.y = 32.;
+        assert_eq!(phase(&member), Phase::Return);
+        member.position.y = 12.1;
+        assert_eq!(phase(&member), Phase::Return);
+        member.position.y = 12.;
+        member.position.z = 8.;
+        assert_eq!(phase(&member), Phase::Hold);
+        member.position.z = 50.;
+        assert_eq!(phase(&member), Phase::Return);
+    }
+
+    #[test]
+    fn a_small_camp_still_leaves_three_units_to_stop() {
+        let mut plan = Plan::parse(include_bytes!("../../examples/camp.json")).unwrap();
+        plan.radius = 6.;
+        let mut member = Member {
+            zone: &plan.zone,
+            position: WorldPosition {
+                x: 1.,
+                y: 5.1,
+                z: 4.,
+                heading: 0.,
+            },
+            phase: Some(Phase::Return),
+            progress: None,
+            fighting: false,
+        };
+        let now = Instant::now();
+        assert_eq!(plan.phase(&member, now).0, Phase::Return);
+        member.position.y = 5.;
+        assert_eq!(plan.phase(&member, now).0, Phase::Hold);
+    }
 
     #[test]
     fn camp_plan_rejects_incomplete_or_ambiguous_assignments_before_login() {

@@ -286,6 +286,13 @@ struct Contact {
 const SWING_MEMORY: Duration = Duration::from_secs(5);
 
 impl Contact {
+    fn live_npc(&self, world: &eq_client_core::world::ClientWorld, id: u16) -> bool {
+        world.spawn(id).is_some_and(|spawn| {
+            spawn.revision == self.revision
+                && world.displayed_spawn_kind(&spawn.state) == eq_client_core::SpawnKind::Npc
+        })
+    }
+
     fn current_victim(&self, now: Duration) -> Option<(u16, u64)> {
         self.victim.filter(|_| {
             now.checked_sub(self.at)
@@ -348,12 +355,35 @@ impl LatestVictims {
                     .get(&(me.spawn_id, self.admission))
                     .and_then(|at| now.checked_sub(*at))
                     .is_some_and(|age| age < SWING_MEMORY)
-                    && world.spawn(id).is_some_and(|spawn| {
-                        spawn.revision == contact.revision
-                            && world.displayed_spawn_kind(&spawn.state)
-                                == eq_client_core::SpawnKind::Npc
-                    })
+                    && contact.live_npc(world, id)
             })
+    }
+
+    // Damage without an attacker can interrupt rest, but it cannot turn a
+    // member back from the walk home. Match the victim in the observation.
+    pub(crate) fn group_attacked(
+        &self,
+        world: &eq_client_core::world::ClientWorld,
+        now: Duration,
+    ) -> bool {
+        if !world.in_world() || world.session_id() != Some(self.admission) {
+            return false;
+        }
+        let Some(me) = world.player() else {
+            return false;
+        };
+        let mut roster = None;
+        self.contacts.iter().any(|(&id, contact)| {
+            let Some(victim) = contact.current_victim(now) else {
+                return false;
+            };
+            contact.live_npc(world, id)
+                && (victim == (me.spawn_id, self.admission)
+                    || roster
+                        .get_or_insert_with(|| crate::resources::observed_roster(world))
+                        .iter()
+                        .any(|member| member.spawn_id.zip(member.revision) == Some(victim)))
+        })
     }
 
     /// Record a received melee swing, including a miss. For a confirmed taunt
