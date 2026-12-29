@@ -179,22 +179,26 @@ fn a_successful_handover_does_not_defer_the_patrol() {
     party.swing(1, 7, 9, 42);
     party.tick(7);
     assert_eq!(party.pull.stage(), "done");
-    party.event(
-        0,
-        16,
-        WorldEvent::Position {
-            spawn_id: 42,
-            position: WorldPosition {
-                x: 30.,
-                y: 60.,
-                z: 3.75,
-                heading: 0.,
+    for slot in 0..3 {
+        party.event(
+            slot,
+            16,
+            WorldEvent::Position {
+                spawn_id: 42,
+                position: WorldPosition {
+                    x: 30.,
+                    y: 60.,
+                    z: 3.75,
+                    heading: 0.,
+                },
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
             },
-            velocity: [0.; 3],
-            forward: 0.,
-            turn: 0.,
-        },
-    );
+        );
+    }
+    // The others stop assisting first.
+    party.tick(16);
     assert!(matches!(party.retry(17), Phase::WalkOut(_)));
 }
 

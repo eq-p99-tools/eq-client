@@ -4,6 +4,8 @@ use eq_client_agent::Ability;
 
 fn arrival() -> Party {
     let mut party = Party::setup(Some(&mut camp_floor()));
+    // Everyone sees it far from camp first.
+    party.snapshot(0);
     for i in 0..3 {
         party.event(
             i,

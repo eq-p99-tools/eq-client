@@ -93,6 +93,7 @@ fn admit_beside(rig: &mut Rig, setup: impl Fn(&mut PlayerState, &mut SpawnState)
                 Capability::Moving,
                 Capability::Targeting,
                 Capability::Assisting,
+                Capability::Talking,
             ]);
             player.base_attributes = Some(BaseAttributes {
                 strength: 90,

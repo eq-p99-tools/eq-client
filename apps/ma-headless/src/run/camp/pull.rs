@@ -82,9 +82,16 @@ struct Observer {
     binding: Option<(u64, Key)>,
     movement: Option<(WorldPosition, Instant)>,
     active: Option<Flight>,
-    // A stuck or timed-out pull must not reopen on the next blow.
+    // Creatures seen outside camp a moment ago. A blow in camp then still
+    // belongs to a pull: a puller can outrun a creature it shot.
+    outside: BTreeMap<Key, Instant>,
+    // Neither a stuck or timed-out pull nor a runner the group has already
+    // fought opens a new hold when it strikes the puller.
     released: BTreeMap<Key, Instant>,
 }
+
+const JUST_OUTSIDE: Duration = Duration::from_secs(5);
+const FOUGHT: Duration = Duration::from_secs(30);
 
 struct View<'a> {
     role: &'a Role,
@@ -95,10 +102,8 @@ struct View<'a> {
 }
 
 impl View<'_> {
-    fn member(&self, plan: &Plan, role: Role) -> Option<Key> {
-        let name = self
-            .names
-            .get(plan.roles.iter().position(|r| *r == role)?)?;
+    fn member(&self, plan: &Plan, role: &Role) -> Option<Key> {
+        let name = self.names.get(plan.roles.iter().position(|r| r == role)?)?;
         self.roster.iter().find_map(|row| {
             let key = row.spawn_id.zip(row.revision)?;
             (row.name.eq_ignore_ascii_case(name)
@@ -177,7 +182,7 @@ impl Pull {
             } else {
                 self.observers[index].observe(&view, plan, now, &mut held);
             }
-            let follows = *role != Role::MainTank && view.member(plan, Role::MainTank).is_some();
+            let follows = *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
             host.set_hold(PullHold::new(own && !held.is_empty(), held).follow_tank(follows));
         }
         self.assisting = handover::assisting(plan, sessions, now, self.assisting);
@@ -250,8 +255,8 @@ impl Flight {
     }
 
     fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) -> bool {
-        let puller = view.member(plan, Role::Puller);
-        let tank = view.member(plan, Role::MainTank);
+        let puller = view.member(plan, &Role::Puller);
+        let tank = view.member(plan, &Role::MainTank);
         let is_tank = *view.role == Role::MainTank;
         for (&key, creature) in &mut self.creatures {
             if local(view.world, key.0) != Some(key) {
@@ -291,7 +296,11 @@ impl Flight {
 
 impl Observer {
     fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) {
-        let Some(binding) = view.world.session_id().zip(view.member(plan, Role::Puller)) else {
+        let Some(binding) = view
+            .world
+            .session_id()
+            .zip(view.member(plan, &Role::Puller))
+        else {
             *self = Self::default();
             return;
         };
@@ -310,21 +319,26 @@ impl Observer {
             .roster
             .iter()
             .any(|m| m.spawn_id == Some(puller.0) && m.hp_pct.is_some_and(|hp| hp < 30));
-        self.released.retain(|_, until| now < *until);
-        if gap > plan.radius {
-            for &(key, victim) in &view.swings.seen {
-                if victim != puller || local(view.world, key.0) != Some(key) {
-                    continue;
-                }
-                if let Some(until) = self.released.get_mut(&key) {
-                    *until = now + Duration::from_secs(5);
-                    continue;
-                }
-                let flight = self
-                    .active
-                    .get_or_insert_with(|| Flight::new(admission, now, gap, None));
-                flight.creatures.entry(key).or_default();
+        self.remember(view, plan, puller, now);
+        for &(key, victim) in &view.swings.seen {
+            if victim != puller || local(view.world, key.0) != Some(key) {
+                continue;
             }
+            if let Some(until) = self.released.get_mut(&key) {
+                *until = now + FOUGHT;
+                continue;
+            }
+            let home = gap <= plan.radius;
+            if home && !self.outside.contains_key(&key) {
+                continue;
+            }
+            let flight = self
+                .active
+                .get_or_insert_with(|| Flight::new(admission, now, gap, None));
+            flight.creatures.entry(key).or_insert(Creature {
+                arrived: home.then_some(now),
+                ..Creature::default()
+            });
         }
         let Some(flight) = &mut self.active else {
             return;
@@ -346,12 +360,51 @@ impl Observer {
         let done = expired || !flight.observe(view, plan, now, held);
         for (&key, c) in &flight.creatures {
             if expired || c.released {
-                self.released.insert(key, now + Duration::from_secs(5));
+                self.released.insert(key, now + FOUGHT);
             }
         }
         if done {
             self.movement = None;
             self.active = None;
+        }
+    }
+
+    /// Which creatures were outside camp just now, and which ones another
+    /// member has already fought.
+    fn remember(&mut self, view: &View<'_>, plan: &Plan, puller: Key, now: Instant) {
+        self.outside.retain(|_, until| now < *until);
+        self.released.retain(|_, until| now < *until);
+        for (&id, spawn) in view.world.spawns() {
+            if distance(plan, spawn.state.position) > plan.radius
+                && let Some(key) = local(view.world, id)
+            {
+                self.outside.insert(key, now + JUST_OUTSIDE);
+            }
+        }
+        let member = |key: Key| {
+            key != puller
+                && (view.world.is_player(key.0)
+                    || view
+                        .roster
+                        .iter()
+                        .any(|row| row.spawn_id.zip(row.revision) == Some(key)))
+        };
+        for &(from, to) in &view.swings.seen {
+            let creature = if member(from) {
+                to
+            } else if member(to) {
+                from
+            } else {
+                continue;
+            };
+            if local(view.world, creature.0) == Some(creature)
+                && !self
+                    .active
+                    .as_ref()
+                    .is_some_and(|f| f.creatures.contains_key(&creature))
+            {
+                self.released.insert(creature, now + FOUGHT);
+            }
         }
     }
 }
