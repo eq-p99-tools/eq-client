@@ -195,3 +195,69 @@ fn all_three_reach_the_escape_point_while_being_hit() {
     }
     panic!("members at escape point: {escaped:?}");
 }
+
+fn die(party: &mut Party, slot: usize, second: u64) {
+    party.event(
+        slot,
+        second,
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 9,
+            killer_id: 42,
+            corpse_id: 9,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        }),
+    );
+}
+
+// Back in the camp's zone, alive, at the bind point.
+fn respawn(party: &mut Party, slot: usize, second: u64, y: f32) {
+    let now = party.start + Duration::from_secs(second);
+    let mut event = entered(8);
+    if let ClientEvent::World(WorldEvent::Entered { player, .. }) = &mut event {
+        player.position = WorldPosition {
+            x: 1.,
+            y,
+            z: 4.,
+            heading: 0.,
+        };
+    }
+    for event in [
+        ClientEvent::Progress(ConnectionStage::ConnectingZone),
+        event,
+        ClientEvent::Progress(ConnectionStage::Ready),
+    ] {
+        party.slots[slot]
+            .host
+            .receive(event, now, &mut party.output);
+    }
+    assert!(party.slots[slot].host.pull_world(now).is_some());
+}
+
+#[test]
+fn two_deaths_some_time_apart_count_until_the_group_is_whole_and_quiet_at_camp() {
+    for (y, regrouped) in [(-300., false), (2., true)] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        die(&mut party, 1, 1);
+        assert_ne!(party.tick(1), ESCAPE);
+        respawn(&mut party, 1, 20, y);
+        for second in 20..23 {
+            assert_ne!(party.tick(second), ESCAPE);
+        }
+        die(&mut party, 2, 60);
+        assert_eq!(party.tick(60) == ESCAPE, !regrouped);
+    }
+}
+
+#[test]
+fn a_member_who_respawned_far_away_does_not_help_against_the_attackers() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    die(&mut party, 1, 1);
+    assert_ne!(party.tick(1), ESCAPE);
+    respawn(&mut party, 1, 2, -300.);
+    party.incoming(2, 42);
+    party.incoming(2, 45);
+    enemy(&mut party, 46, 1);
+    assert_eq!(party.tick(2), ESCAPE);
+}

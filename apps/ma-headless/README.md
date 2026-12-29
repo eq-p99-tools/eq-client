@@ -188,6 +188,8 @@ comes first.
 
 Two members dead, more distinct attackers than living members, or an attacker
 at least ten levels above the highest living member trigger a retreat.
+A death counts until everyone in the run is alive and back at camp with nobody
+attacking. Until then a member who respawned does not count as living.
 The group counts recent attacks even during a pull. Every survivor heads
 for the escape point while under attack. After five seconds without gaining
 half a unit along the route (or toward the point without a route), that

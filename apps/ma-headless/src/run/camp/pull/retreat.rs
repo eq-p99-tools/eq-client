@@ -1,14 +1,15 @@
 //! A retreat replaces pulling for the rest of this run. Keep one movement
 //! goal even when a trapped member has to defend itself.
 use super::super::{Orders, Phase};
-use super::{Plan, Session, walk::Progress};
+use super::{Plan, Session, distance, walk::Progress};
 use eq_client_agent::PullHold;
 use std::{collections::BTreeSet, time::Instant};
 
 const LEVEL_GAP: u8 = 10;
 
-fn danger(sessions: &[Session], now: Instant) -> Option<&'static str> {
-    let mut dead = 0;
+// A member who died and came back alone is not at hand yet.
+fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'static str> {
+    let dead = fallen.iter().filter(|&&f| f).count();
     let mut living = 0;
     let mut highest = 0;
     let mut strongest: u8 = 0;
@@ -16,17 +17,16 @@ fn danger(sessions: &[Session], now: Instant) -> Option<&'static str> {
     let mut attackers = BTreeSet::new();
     for session in sessions {
         let host = &session.host;
-        if host.camp_dead(now) {
-            dead += 1;
-        }
         let Some(world) = host.pull_world(now) else {
             continue;
         };
         let Some(player) = world.player() else {
             continue;
         };
-        living += 1;
-        highest = highest.max(player.level);
+        if !fallen[host.slot as usize - 1] {
+            living += 1;
+            highest = highest.max(player.level);
+        }
         for id in host.camp_attackers(now) {
             if let Some(enemy) = world.spawn(id) {
                 attackers.insert(id);
@@ -45,9 +45,24 @@ fn danger(sessions: &[Session], now: Instant) -> Option<&'static str> {
     }
 }
 
+// Everyone still in the run is alive and at camp, with nobody attacking.
+fn regrouped(plan: &Plan, sessions: &[Session], now: Instant) -> bool {
+    sessions.iter().all(|s| {
+        let host = &s.host;
+        !host.in_run(now)
+            || host.camp_member(now).is_some_and(|m| {
+                m.phase == Some(Phase::Hold)
+                    && !m.fighting
+                    && distance(plan, m.position) <= plan.radius
+            }) && host.camp_attackers(now).next().is_none()
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Retreat {
     called: bool,
+    // Deaths count until the group has regrouped. A respawn takes seconds.
+    fallen: [bool; 6],
     members: [Escape; 6],
 }
 
@@ -90,7 +105,13 @@ impl Retreat {
             return None;
         }
         if !self.called {
-            let reason = danger(sessions, now)?;
+            for s in &*sessions {
+                self.fallen[s.host.slot as usize - 1] |= s.host.camp_dead(now);
+            }
+            if regrouped(plan, sessions, now) {
+                self.fallen = [false; 6];
+            }
+            let reason = danger(sessions, self.fallen, now)?;
             eprintln!("camp retreat to {:?} ({reason})", plan.escape);
             self.called = true;
         }
