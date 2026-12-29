@@ -142,9 +142,13 @@ A push starts another return only if it takes the member outside the
 full circle.
 
 Once everyone is holding camp, quiet and at or above their own
-`--rest-below` threshold, the
-puller picks the nearest visible NPC matching a planned name and spawn
-area outside camp. With an equipped throwing weapon or a bow and arrows,
+`--rest-below` threshold, the puller picks the nearest visible NPC matching
+a planned name and spawn area outside camp. When the puller sees a planned
+creature die, it skips the original spawn area for `respawn_secs`, even if
+the kill happens at camp. Disappearance alone starts no clock. When the
+time expires, a matching creature must still be visible to be selected.
+
+With an equipped throwing weapon or a bow and arrows,
 the puller approaches until it has a clear shot in range. It turns to the
 opponent, waits for the selection and checks the camp restrictions before
 firing once. If the session refuses the shot, one line gives the reason
@@ -192,10 +196,7 @@ and revision 4 recordings separately. The v1 wire format is unchanged.
 
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
-respawn time in seconds. When the puller sees a planned creature die,
-its original spawn area is skipped for that interval, even if the kill
-happens at camp. Disappearance alone starts no clock. When the time
-expires, a matching creature must still be visible to be selected.
+respawn time in seconds.
 
 ## Inference and steering
 
