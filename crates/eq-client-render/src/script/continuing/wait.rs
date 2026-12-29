@@ -210,6 +210,14 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 .is_some_and(|at| ((at - heading + 256.0).rem_euclid(512.0) - 256.0).abs() <= FACED)
             {
                 true
+            } else if online
+                .world()
+                .player()
+                .and_then(|player| online.world().posture(player.spawn_id))
+                == Some(eq_client_core::PostureState::Sitting)
+            {
+                script.stop(&mut *keys, &mut *mouse, "face needs a standing character");
+                false
             } else if elapsed >= FACE_LIMIT {
                 script.stop(&mut *keys, &mut *mouse, "face did not reach its heading");
                 false

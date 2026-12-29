@@ -15,7 +15,11 @@ fn death(id: u16) -> WorldEvent {
 #[test]
 fn received_target_death_or_despawn_ends_attack_once_and_clears_only_that_target() {
     for dialect in [GameDialect::Titanium, GameDialect::EqMac, GameDialect::Rof2] {
-        for event in [death(5), WorldEvent::Despawn(5)] {
+        for event in [
+            death(5),
+            corpse_summary(5, SpawnKind::NpcCorpse),
+            WorldEvent::Despawn(5),
+        ] {
             let mut world = admitted();
             world.generation = dialect;
             world.select_target(Some(5));
@@ -32,7 +36,7 @@ fn received_target_death_or_despawn_ends_attack_once_and_clears_only_that_target
 }
 
 #[test]
-fn unrelated_death_despawn_corpse_replacement_and_plain_clear_are_not_target_death() {
+fn unrelated_removals_and_plain_clear_do_not_report_an_attack_end() {
     for event in [death(6), WorldEvent::Despawn(6)] {
         let mut world = admitted();
         world.select_target(Some(5));
@@ -41,14 +45,76 @@ fn unrelated_death_despawn_corpse_replacement_and_plain_clear_are_not_target_dea
     }
     let mut world = admitted();
     world.select_target(Some(5));
-    let mut corpse = spawn(5);
-    corpse.kind = SpawnKind::NpcCorpse;
-    assert!(!game(&mut world, WorldEvent::Spawns(vec![corpse])).attack_ended);
-    assert_eq!(world.target().selected, Some(5));
     world.select_target(None);
     // A plain target change has its own one-second/native exception rule;
     // this fix does not invent the currently unread character/name-list gate.
     assert!(!game(&mut world, death(5)).attack_ended);
+}
+
+fn corpse_summary(id: u16, kind: SpawnKind) -> WorldEvent {
+    let mut corpse = spawn(id);
+    corpse.kind = kind;
+    WorldEvent::Spawns(vec![corpse])
+}
+
+#[test]
+fn a_corpse_that_comes_before_the_death_stops_the_attack_once() {
+    for (living, dead) in [
+        (SpawnKind::Npc, SpawnKind::NpcCorpse),
+        (SpawnKind::Player, SpawnKind::PlayerCorpse),
+    ] {
+        let mut world = admitted();
+        let mut victim = spawn(5);
+        victim.kind = living;
+        game(&mut world, WorldEvent::Spawns(vec![victim]));
+        world.select_target(Some(5));
+        world.attack_sent(true);
+        assert!(game(&mut world, corpse_summary(5, dead)).attack_ended);
+        assert_eq!(world.target().selected, None);
+        assert!(!world.attack().on() && world.attack_off_waits());
+        // The session's own answer and the death change nothing more.
+        game(&mut world, target_changed(1, 1, 2, Some(5), false));
+        assert_eq!(world.target().selected, None);
+        assert!(!world.attack_off_left(), "quiet off");
+        assert!(!game(&mut world, death(5)).attack_ended);
+        assert!(!world.attack().on() && !world.attack_off_waits());
+    }
+}
+
+#[test]
+fn an_explicit_clear_a_different_target_and_a_reused_id_leave_attack_on() {
+    for selected in [None, Some(6), Some(5)] {
+        let mut world = admitted();
+        game(&mut world, WorldEvent::Spawns(vec![spawn(6)]));
+        world.select_target(Some(5));
+        world.attack_sent(true);
+        if selected == Some(5) {
+            // A different living NPC has already taken the number.
+            game(&mut world, WorldEvent::Spawns(vec![spawn(5)]));
+            assert!(world.target_stale());
+        } else {
+            world.select_target(selected);
+        }
+        assert!(!game(&mut world, corpse_summary(5, SpawnKind::NpcCorpse)).attack_ended);
+        assert_eq!(world.target().selected, selected);
+        assert!(world.attack().on());
+        assert!(!world.attack_off_waits());
+    }
+}
+
+#[test]
+fn a_late_death_cannot_end_a_new_attack_after_the_corpse_clear() {
+    let mut world = admitted();
+    world.select_target(Some(5));
+    world.attack_sent(true);
+    game(&mut world, corpse_summary(5, SpawnKind::NpcCorpse));
+    assert!(!world.attack_off_left());
+    game(&mut world, WorldEvent::Spawns(vec![spawn(6)]));
+    world.select_target(Some(6));
+    world.attack_sent(true);
+    assert!(!game(&mut world, death(5)).attack_ended);
+    assert!(world.attack().on());
+    assert_eq!(world.target().selected, Some(6));
 }
 
 #[test]
