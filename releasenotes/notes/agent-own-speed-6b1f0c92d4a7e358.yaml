@@ -1,0 +1,2 @@
+fixes:
+  - "Policies and recordings of characters without a window now see the character's own speed over the whole step since the last decision. It could read zero while the character was running. Recordings are marked with observation revision 3."

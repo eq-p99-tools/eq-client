@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 /// Raise this whenever the meaning of an observed value changes, even
 /// when the trajectory wire format stays the same.
-pub(crate) const OBSERVATION_REVISION: u32 = 2;
+pub(crate) const OBSERVATION_REVISION: u32 = 3;
 
 /// Facts supplied by the host for the current simulation tick.
 pub struct ObservationInput {

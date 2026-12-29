@@ -732,7 +732,8 @@ impl Host {
         {
             return None;
         }
-        let Some(observation) = self.motion.tick(&self.world, now, self.elapsed(now)) else {
+        let elapsed = self.elapsed(now);
+        let Some(observation) = self.motion.tick(&self.world, now, elapsed, reply.is_none()) else {
             self.interrupt(ObservationGap::Navigation, now, output);
             return None;
         };
