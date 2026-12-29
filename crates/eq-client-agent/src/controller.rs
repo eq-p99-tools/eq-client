@@ -544,6 +544,19 @@ impl AgentController {
         &mut self,
         frame: SimulationFrame<'_, R>,
     ) -> Result<Beat, ObservationGap> {
+        self.beat_observing(frame, |_| {})
+    }
+
+    /// Share exactly the policy's observation with a group coordinator.
+    /// This also works when the built-in policy consumes the request here.
+    ///
+    /// # Errors
+    /// Returns the same observation gaps as [`Self::beat`].
+    pub fn beat_observing<R: Into<crate::ModelRadius>>(
+        &mut self,
+        frame: SimulationFrame<'_, R>,
+        observe: impl FnOnce(&crate::AgentObservation),
+    ) -> Result<Beat, ObservationGap> {
         let now = frame.observation.now;
         let world = frame.world;
         let mut obs = self
@@ -585,6 +598,7 @@ impl AgentController {
                 obs.goal = GoalDirective::Idle;
             }
         }
+        observe(&obs);
         self.rear.observe(&obs);
         self.navigation = Some(NavigationScope::from_observation(&obs));
         let mut beat = self.timeline.beat(now, obs);

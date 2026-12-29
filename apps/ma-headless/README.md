@@ -137,8 +137,17 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
-The group coordinator can now hold fire for a tagged pull. The walk-up
-routine that supplies the tag comes separately. Ordinary returns still
+Once everyone is holding camp, quiet and at half health or better, the
+puller picks the nearest visible NPC matching a planned name and spawn
+area outside camp. It walks out and targets that same creature for one
+melee swing. If the creature dies, disappears or someone else engages
+it first, the puller gives up the tag. The first swing, even a miss,
+starts the return immediately. An extra attacker can also bring the
+puller home early. A tag that draws no response for ten seconds ends
+the pull. The group waits ten seconds before trying another pull.
+
+The five-second progress check follows the planned route around obstacles
+and uses direct distance when there is no route. Ordinary returns still
 defend against attackers. With a tag, the puller keeps walking home while
 the others wait for the opponent to reach camp. The tank goes first and
 the others wait for its first swing or four seconds. A member at camp
@@ -149,8 +158,8 @@ and revision 4 recordings separately. The v1 wire format is unchanged.
 
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
-respawn time in seconds. These fields are validated only. The group
-does not yet fetch spawns, time respawns or retreat to the escape point.
+respawn time in seconds. The group does not yet time respawns or retreat
+to the escape point.
 
 ## Inference and steering
 

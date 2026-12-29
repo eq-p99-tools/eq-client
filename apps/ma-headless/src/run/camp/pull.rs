@@ -1,5 +1,6 @@
-//! One explicit tag starts a pull. Observing a fight alone never starts one.
-use super::{Plan, Progress, Role};
+//! Only a planned walk-up can start a pull. Ordinary defense stays independent.
+mod walk;
+use super::{Plan, Role};
 use crate::{run::Output, session::Session};
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
@@ -7,6 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
+pub(crate) use walk::Sight;
 
 type Key = (u16, u64);
 
@@ -40,12 +42,13 @@ pub(crate) struct Pull {
     /// The walk-up routine supplies the tag once, in the puller's local identity.
     pub tag: Option<Key>,
     active: Option<Flight>,
+    walk: walk::Walk,
 }
 
 struct Flight {
     admission: u64,
     tagged: Instant,
-    progress: Progress,
+    progress: walk::Progress,
     creatures: BTreeMap<Key, Creature>,
 }
 
@@ -63,6 +66,8 @@ struct View<'a> {
     role: &'a Role,
     world: &'a ClientWorld,
     swings: &'a Swings,
+    route: Option<f32>,
+    failed: bool,
 }
 
 fn distance(plan: &Plan, p: WorldPosition) -> f32 {
@@ -95,6 +100,8 @@ impl Pull {
                         role: plan.roles.get(index)?,
                         world: host.pull_world(now)?,
                         swings: &host.swings,
+                        route: host.route_left(plan.anchor),
+                        failed: host.walk_failed(),
                     })
                 })
                 .collect();
@@ -103,6 +110,11 @@ impl Pull {
             self.active = next;
             for session in &mut *sessions {
                 let index = session.host.slot as usize - 1;
+                if plan.roles[index] == Role::Puller
+                    && let Some(key) = self.walk.tagging()
+                {
+                    held[index].retain(|&k| k != key);
+                }
                 let returning = !held[index].is_empty() && plan.roles[index] == Role::Puller;
                 let hold = PullHold::new(returning, std::mem::take(&mut held[index]));
                 session.host.set_hold(hold, output);
@@ -132,10 +144,7 @@ impl Pull {
             Flight {
                 admission,
                 tagged: now,
-                progress: Progress {
-                    best: gap,
-                    since: now,
-                },
+                progress: walk::Progress::new(now, gap, puller.route),
                 creatures: BTreeMap::from([(key, Creature::default())]),
             }
         } else {
@@ -147,13 +156,9 @@ impl Pull {
         {
             return None;
         }
-        if gap + 0.5 <= flight.progress.best {
-            flight.progress = Progress {
-                best: gap,
-                since: now,
-            };
-        }
-        if now.duration_since(flight.progress.since) >= Duration::from_secs(5) {
+        if gap > super::arrival_radius(plan.radius)
+            && (puller.failed || flight.progress.stalled(now, gap, puller.route))
+        {
             return None;
         }
         for &key in &puller.swings.incoming {

@@ -185,6 +185,20 @@ fn classify_strike(hit: &Damage) -> Option<(i32, bool)> {
     Some((damage, is_melee))
 }
 
+/// An observed fight involving another character can claim a planned pull
+/// target. Both endpoints must be visible, just as for a combat event.
+pub fn other_fight(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {
+    let (damage, melee) = classify_strike(hit)?;
+    let source = visible(world, hit.source_id)?;
+    let target = visible(world, hit.target_id)?;
+    if world.is_player(source) || world.is_player(target) || (!melee && damage == 0) {
+        return None;
+    }
+    [target, source]
+        .into_iter()
+        .find_map(|id| npc_revision(world, id).map(|revision| (id, revision)))
+}
+
 /// Identify the visible NPC in a melee exchange involving this player.
 /// Use the same evidence as a combat event, including a missed swing.
 pub fn melee_opponent(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {

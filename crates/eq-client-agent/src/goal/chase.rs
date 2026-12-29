@@ -198,6 +198,7 @@ impl Chases {
 }
 
 pub(crate) struct Pursuit<'a> {
+    tag_filter: Option<&'a crate::CampFilter>,
     pub(crate) hold: &'a crate::PullHold,
     walk: Option<Walk>,
     state: &'a mut Chases,
@@ -252,6 +253,7 @@ impl GoalSource {
         (
             self.rest.as_ref().unwrap_or(&self.base),
             Pursuit {
+                tag_filter: self.tag_filter.as_ref(),
                 hold: &self.hold,
                 walk: state.walk.take(),
                 state,
@@ -302,6 +304,9 @@ impl Pursuit<'_> {
     }
 
     pub(crate) fn assess(&mut self, actor: &mut ActorObs, facts: TargetEvidence) {
+        if let Some(filter) = self.tag_filter {
+            actor.combat.goal_authorized &= filter.matches(actor);
+        }
         let key = (actor.spawn_id, actor.revision);
         if !facts.eligible(actor) || actor.hostility == Hostility::Friendly {
             self.state.trails.remove(&key);

@@ -78,6 +78,15 @@ impl Motion {
         !self.controls.moving() && !self.controls.waiting()
     }
 
+    pub(super) fn walk_failed(&self) -> bool {
+        self.driver.blocked() || self.driver.failure().is_some()
+    }
+
+    pub(super) fn point_distance(&self, world: &ClientWorld, destination: [f32; 3]) -> Option<f32> {
+        self.driver
+            .point_distance(world.player()?.position, destination)
+    }
+
     #[cfg(test)]
     pub(super) fn test_driver(&mut self) -> &mut AgentMovement {
         let collision = &self.ground.as_ref().unwrap().collision;

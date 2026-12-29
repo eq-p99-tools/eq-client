@@ -188,9 +188,7 @@ pub(crate) fn prepare_frame(
 ) -> Result<(), String> {
     // Only the walk-up routine can supply a tag. A hit on an ordinary
     // return from combat must still switch the member back to fighting.
-    if let Some(plan) = &args.camp_plan {
-        pull.apply(plan, sessions, now, output);
-    } else {
+    if args.camp_plan.is_none() {
         for session in &mut *sessions {
             session.host.swings.clear();
         }
@@ -198,7 +196,7 @@ pub(crate) fn prepare_frame(
     let orders = args
         .camp_plan
         .as_ref()
-        .map(|plan| plan.coordinate(sessions.iter().map(|s| &s.host), now))
+        .map(|plan| pull.coordinate(plan, sessions, now, output))
         .transpose();
     if orders.is_err() {
         for session in &mut *sessions {

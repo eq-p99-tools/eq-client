@@ -1,0 +1,395 @@
+//! One decision before the group's goals are bound. Only the puller's
+//! current observation nominates a target. Never resolve a new actor by ID.
+use super::super::{Orders, Phase};
+use super::{Key, Plan, Pull, Role, distance, local};
+use crate::{host::Host, run::Output, session::Session};
+use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility, PullHold};
+use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+const RETRY: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+pub(crate) struct Sight {
+    watching: bool,
+    sampled: Option<Instant>,
+    candidates: Vec<Target>,
+    claimed: BTreeMap<Key, Instant>,
+}
+
+impl Sight {
+    pub(crate) fn watch(&mut self) {
+        self.watching = true;
+    }
+
+    pub(crate) fn sample(&mut self, obs: &AgentObservation, now: Instant) {
+        if !self.watching {
+            return;
+        }
+        self.candidates.clear();
+        let GoalDirective::HoldCamp { filter, .. } = &obs.goal else {
+            return;
+        };
+        if obs.goal_has_live_target {
+            return;
+        }
+        self.sampled = Some(now);
+        for actor in obs.nearby.iter().chain(&obs.target) {
+            if actor.kind == ActorKind::Npc
+                && !actor.is_group_member
+                && actor.hostility != Hostility::Friendly
+                && !actor.combat.is_hitting_me
+                && actor.combat.hitting_group_member.is_none()
+                && filter.permits_name(&actor.name)
+                && (!actor.con_known || actor.attackable && filter.matches(actor))
+            {
+                self.candidates.push(Target {
+                    key: (actor.spawn_id, actor.revision),
+                    admission: obs.admission_id,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn contact(&mut self, world: &ClientWorld, hit: &Damage, now: Instant) {
+        if self.watching
+            && let Some(key) = eq_client_agent::other_fight(world, hit)
+        {
+            self.claimed.retain(|_, until| *until > now);
+            self.claimed.insert(key, now + RETRY);
+        }
+    }
+
+    fn claimed(&self, key: Key, now: Instant) -> bool {
+        self.claimed.get(&key).is_some_and(|until| *until > now)
+    }
+
+    fn pick(&self, plan: &Plan, world: &ClientWorld, now: Instant) -> Option<Target> {
+        if now.saturating_duration_since(self.sampled?) > Duration::from_millis(250) {
+            return None;
+        }
+        let me = world.player()?.position;
+        self.candidates
+            .iter()
+            .copied()
+            .filter_map(|target| {
+                let point = target.position(world)?;
+                if self.claimed(target.key, now) || distance(plan, point) <= plan.radius {
+                    return None;
+                }
+                let name =
+                    eq_client_core::entities::display_name(&world.spawn(target.key.0)?.state.name);
+                plan.spawns
+                    .iter()
+                    .any(|spawn| {
+                        gap(point, spawn.position) <= spawn.radius
+                            && spawn.names.iter().any(|n| {
+                                eq_client_core::entities::display_name(n)
+                                    .eq_ignore_ascii_case(&name)
+                            })
+                    })
+                    .then_some((gap(me, [point.x, point.y, point.z]), target))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)))
+            .map(|(_, t)| t)
+    }
+}
+
+fn gap(p: WorldPosition, [x, y, z]: [f32; 3]) -> f32 {
+    (p.x - x).hypot(p.y - y).hypot(p.z - z)
+}
+
+// Keep the two baselines independent. Finding or losing a route is not
+// progress, and a detour can make progress while walking away from camp.
+pub(super) struct Progress {
+    direct: f32,
+    route: Option<f32>,
+    since: Instant,
+}
+
+impl Progress {
+    pub(super) fn new(now: Instant, direct: f32, route: Option<f32>) -> Self {
+        Self {
+            direct,
+            route,
+            since: now,
+        }
+    }
+
+    pub(super) fn stalled(&mut self, now: Instant, direct: f32, route: Option<f32>) -> bool {
+        let (remaining, best) = match route {
+            Some(left) => (left, self.route.get_or_insert(left)),
+            None => (direct, &mut self.direct),
+        };
+        if remaining + 0.5 <= *best {
+            *best = remaining;
+            self.since = now;
+        }
+        now.duration_since(self.since) >= Duration::from_secs(5)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Target {
+    key: Key,
+    admission: u64,
+}
+
+impl Target {
+    fn position(self, world: &ClientWorld) -> Option<WorldPosition> {
+        if world.session_id()? != self.admission || local(world, self.key.0)? != self.key {
+            return None;
+        }
+        let spawn = world.spawn(self.key.0)?;
+        let s = &spawn.state;
+        (!s.invisible && !world.hides_by_body(s) && world.can_see(s)).then_some(s.position)
+    }
+}
+
+#[derive(Default)]
+pub(super) enum Walk {
+    #[default]
+    Waiting,
+    Out {
+        target: Target,
+        point: [f32; 3],
+        progress: Progress,
+    },
+    Tag {
+        target: Target,
+        until: Instant,
+    },
+    Home {
+        target: Target,
+        initial: f32,
+        drawn: bool,
+    },
+    Handover,
+    Done(Instant),
+}
+
+impl Walk {
+    pub(super) fn tagging(&self) -> Option<Key> {
+        match self {
+            Self::Tag { target, .. } => Some(target.key),
+            _ => None,
+        }
+    }
+}
+
+impl Pull {
+    #[cfg(test)]
+    pub(crate) fn stage(&self) -> &'static str {
+        match self.walk {
+            Walk::Waiting => "waiting",
+            Walk::Out { .. } => "out",
+            Walk::Tag { .. } => "tag",
+            Walk::Home { .. } => "home",
+            Walk::Handover => "handover",
+            Walk::Done(_) => "done",
+        }
+    }
+
+    pub(crate) fn coordinate(
+        &mut self,
+        plan: &Plan,
+        sessions: &mut [Session],
+        now: Instant,
+        output: &mut Output,
+    ) -> Result<Orders, String> {
+        let puller = sessions
+            .iter()
+            .position(|s| plan.roles[s.host.slot as usize - 1] == Role::Puller);
+        let mut directive = None;
+        if let Some(i) = puller {
+            sessions[i].host.sight.watch();
+            let host = &sessions[i].host;
+            let ready = || {
+                sessions.len() == plan.roles.len()
+                    && sessions.iter().all(|s| {
+                        s.host.ready_to_pull(now)
+                            && s.host
+                                .camp_member(now)
+                                .is_some_and(|m| distance(plan, m.position) <= plan.radius)
+                    })
+            };
+            directive = self.step(plan, host, now, ready);
+        } else {
+            self.walk = Walk::Waiting;
+        }
+        // A cancelled approach can already have a hold if the NPC swung first.
+        if matches!(self.walk, Walk::Done(_)) {
+            self.tag = None;
+            if self.active.take().is_some() {
+                for s in &mut *sessions {
+                    s.host.set_hold(PullHold::default(), output);
+                }
+            }
+        }
+        self.apply(plan, sessions, now, output);
+        if matches!(self.walk, Walk::Home { .. } | Walk::Handover) {
+            if let Some(flight) = &self.active {
+                if flight.creatures.values().any(|c| c.arrived.is_some()) {
+                    self.walk = Walk::Handover;
+                }
+            } else {
+                self.walk = Walk::Done(now + RETRY);
+                directive = None;
+            }
+        }
+        let mut orders = plan.coordinate(sessions.iter().map(|s| &s.host), now)?;
+        if let (Some(i), Some(phase)) = (puller, directive) {
+            let host = &sessions[i].host;
+            let slot = host.slot as usize - 1;
+            if let Some(member) = host.camp_member(now) {
+                orders.changes[slot] = (member.phase != Some(phase)).then_some(phase);
+                orders.progress[slot] = None;
+            }
+        }
+        Ok(orders)
+    }
+
+    fn step(
+        &mut self,
+        plan: &Plan,
+        host: &Host,
+        now: Instant,
+        ready: impl FnOnce() -> bool,
+    ) -> Option<Phase> {
+        let Some(world) = host.pull_world(now) else {
+            self.walk = Walk::Waiting;
+            return None;
+        };
+        let me = world.player()?.position;
+        let swings = &host.swings;
+        if matches!(self.walk, Walk::Done(until) if now >= until) {
+            self.walk = Walk::Waiting;
+        }
+        match &mut self.walk {
+            Walk::Waiting => {
+                if self.active.is_some() || self.tag.is_some() || !ready() {
+                    return None;
+                }
+                let target = host.sight.pick(plan, world, now)?;
+                let p = target.position(world)?;
+                let point = [p.x, p.y, p.z];
+                self.walk = Walk::Out {
+                    target,
+                    point,
+                    progress: Progress::new(now, gap(me, point), None),
+                };
+                Some(Phase::WalkOut(point))
+            }
+            Walk::Out { target, .. } | Walk::Tag { target, .. } => {
+                let target = *target;
+                let Some(p) = target.position(world).filter(|_| {
+                    !host.sight.claimed(target.key, now)
+                        && world.observed_player_health().is_some_and(|hp| hp >= 30)
+                }) else {
+                    self.walk = Walk::Done(now + RETRY);
+                    return None;
+                };
+                let contact = swings.incoming.contains(&target.key);
+                let swung = self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
+                let add = swings
+                    .incoming
+                    .iter()
+                    .find(|&&key| key != target.key)
+                    .copied();
+                if swung || add.is_some() {
+                    // Even a miss ends the tag. The flight also collects all
+                    // incoming swings from this snapshot before they clear.
+                    let key = if swung || contact { target.key } else { add? };
+                    if self.active.is_none() {
+                        self.tag = Some(key);
+                    }
+                    self.walk = Walk::Home {
+                        target,
+                        initial: distance(plan, p),
+                        drawn: contact || add.is_some() || self.active.is_some(),
+                    };
+                    return Some(Phase::Return);
+                }
+                if contact && self.active.is_none() {
+                    self.tag = Some(target.key);
+                }
+                self.approach(host, me, p, now, contact)
+            }
+            Walk::Home {
+                target,
+                initial,
+                drawn,
+            } => {
+                let flight = self.active.as_ref()?;
+                *drawn |= !swings.incoming.is_empty()
+                    || target
+                        .position(world)
+                        .is_some_and(|p| distance(plan, p) + 0.5 <= *initial);
+                if !*drawn && now.duration_since(flight.tagged) >= RETRY {
+                    self.walk = Walk::Done(now + RETRY);
+                }
+                // The normal return handles inner arrival and blocked arrivals.
+                None
+            }
+            Walk::Handover | Walk::Done(_) => None,
+        }
+    }
+
+    fn approach(
+        &mut self,
+        host: &Host,
+        me: WorldPosition,
+        mob: WorldPosition,
+        now: Instant,
+        contact: bool,
+    ) -> Option<Phase> {
+        match &mut self.walk {
+            Walk::Out {
+                target,
+                point,
+                progress,
+            } => {
+                let remaining = gap(me, *point);
+                if contact || remaining <= 6. || gap(me, [mob.x, mob.y, mob.z]) <= 12. {
+                    let target = *target;
+                    self.walk = Walk::Tag {
+                        target,
+                        until: now + RETRY,
+                    };
+                    return Some(Phase::Tag(target.key.0, target.key.1));
+                }
+                if !host.walk_failed() && !progress.stalled(now, remaining, host.route_left(*point))
+                {
+                    return Some(Phase::WalkOut(*point));
+                }
+            }
+            Walk::Tag { target, until } if now < *until => {
+                return Some(Phase::Tag(target.key.0, target.key.1));
+            }
+            _ => {}
+        }
+        self.walk = Walk::Done(now + RETRY);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_detour_can_keep_moving_away_for_longer_than_the_stall_limit() {
+        let now = Instant::now();
+        let mut progress = Progress::new(now, 40., None);
+        assert!(!progress.stalled(now, 40., Some(100.)));
+        for n in 1..=8_u16 {
+            let at = now + Duration::from_secs(u64::from(n));
+            assert!(!progress.stalled(at, 40. + f32::from(n), Some(100. - f32::from(n))));
+        }
+        // A shortening straight gap cannot disguise a stalled route.
+        assert!(progress.stalled(now + Duration::from_secs(13), 20., Some(92.)));
+    }
+}

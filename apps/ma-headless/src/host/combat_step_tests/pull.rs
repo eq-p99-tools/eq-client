@@ -1,7 +1,9 @@
-//! The walk-up routine supplies just the tag. Drive the coordinator with
-//! received melee events and each client's own spawn identities.
+//! Drive the coordinator with received melee events and local spawn identities.
 use super::*;
 use crate::{run::camp::Pull, session::Session};
+
+#[path = "walk_up.rs"]
+mod walk_up;
 
 struct Party {
     slots: Vec<Session>,
@@ -13,6 +15,10 @@ struct Party {
 
 impl Party {
     fn tagged() -> Self {
+        Self::setup(false)
+    }
+
+    fn setup(walking: bool) -> Self {
         let args = planned();
         let mut rigs = Vec::new();
         for launch in args.clients(group::roster_field).unwrap() {
@@ -23,6 +29,12 @@ impl Party {
                 me.position.x = 1.;
                 me.position.y = if launch.slot == 1 { -78. } else { 2. };
                 enemy.position.y = -78.;
+                if walking {
+                    me.position.y = 2.;
+                    enemy.name = "a_patrol001".into();
+                    enemy.position.x = 30.;
+                    enemy.position.y = 60.;
+                }
             });
             let mut add = attacker();
             add.spawn_id = 45;
@@ -44,11 +56,24 @@ impl Party {
             }
             rigs.push(rig);
         }
-        let start = rigs.last().unwrap().now;
+        let mut start = rigs.last().unwrap().now;
+        if walking {
+            for rig in &mut rigs {
+                rig.now = start;
+                rig.host.start_group_run(start, &mut rig.output);
+                if rig.host.slot == 1 {
+                    rig.host.sight.watch();
+                }
+                sample(args.camp_plan.as_ref().unwrap(), rig, &mut camp_floor(), 0);
+            }
+            start += Duration::from_millis(50);
+        }
         let slots: Vec<_> = rigs
             .into_iter()
             .map(|mut rig| {
-                rig.host.start_group_run(start, &mut rig.output);
+                if !walking {
+                    rig.host.start_group_run(start, &mut rig.output);
+                }
                 Session::offline(rig.host)
             })
             .collect();
@@ -59,7 +84,9 @@ impl Party {
             output: Output::default(),
             start,
         };
-        party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
+        if !walking {
+            party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
+        }
         party
     }
 

@@ -41,6 +41,7 @@ impl PullHold {
 /// A player-selected objective and an optional automatic recovery period.
 #[derive(Debug)]
 pub struct GoalSource {
+    tag_filter: Option<CampFilter>,
     pub(crate) hold: PullHold,
     pub(crate) overflow: usize,
     pub(crate) chases: Chases,
@@ -64,6 +65,7 @@ impl GoalSource {
     /// Start with a resolved directive. Automatic rest defaults to 50% and 90%.
     pub fn new(base: GoalDirective) -> Self {
         Self {
+            tag_filter: None,
             hold: PullHold::default(),
             base,
             rest: None,
@@ -88,10 +90,26 @@ impl GoalSource {
 
     /// A manual change immediately replaces any automatic rest.
     pub fn set_goal(&mut self, goal: GoalDirective) {
+        self.tag_filter = None;
         self.hold = PullHold::default();
         self.chases = Chases::default();
         self.base = goal;
         self.rest = None;
+    }
+
+    /// Pin one pull target without losing the plan's ordinary eligibility
+    /// rules when consideration arrives between a decision and its reply.
+    pub fn tag_from_camp(&mut self, spawn_id: u16, revision: u64) {
+        let GoalDirective::HoldCamp { filter, .. } = &self.base else {
+            return;
+        };
+        let filter = filter.clone();
+        self.set_goal(GoalDirective::EngageTarget {
+            spawn_id,
+            revision,
+            role: crate::CombatRole::Solo,
+        });
+        self.tag_filter = Some(filter);
     }
 
     /// Current directive, including any automatic rest.
@@ -135,7 +153,8 @@ impl GoalSource {
 }
 
 impl CampFilter {
-    pub(crate) fn permits_name(&self, name: &str) -> bool {
+    /// Check the name before walking out to consider a prospective pull.
+    pub fn permits_name(&self, name: &str) -> bool {
         let named = |candidate: &String| candidate.eq_ignore_ascii_case(name);
         !self.excluded_names.iter().any(named)
             && (self.allowed_names.is_empty() || self.allowed_names.iter().any(named))

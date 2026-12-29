@@ -243,6 +243,15 @@ impl AgentMovement {
         self.driver.blocked()
     }
 
+    /// Distance left on the route to the given EQ point, when planned.
+    pub fn point_distance(
+        &self,
+        at: eq_client_core::WorldPosition,
+        destination: [f32; 3],
+    ) -> Option<f32> {
+        self.driver.point_distance(at, destination)
+    }
+
     /// Old samples can outlive the actual walk. Require a recent applied
     /// translation request, including strafing, before reporting a stall.
     #[must_use]
