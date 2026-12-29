@@ -63,6 +63,29 @@ struct Defense {
     goals: GoalSource,
     policy: TrajectorySource,
     group: bool,
+    withdrawal: Option<Withdrawal>,
+}
+
+// Keep one fixed waypoint. Recomputing it each beat would move the
+// destination as fast as the player and prevent a quiet camp.
+struct Withdrawal {
+    admission: u64,
+    opponent: (u16, u64),
+    goal: [f32; 3],
+}
+
+impl Withdrawal {
+    fn pending(&self, world: &ClientWorld) -> bool {
+        let [x, y, _] = self.goal;
+        world.session_id() == Some(self.admission)
+            && !world.is_dead()
+            && world
+                .spawn(self.opponent.0)
+                .is_some_and(|s| s.revision == self.opponent.1 && !s.is_corpse())
+            && world
+                .player()
+                .is_some_and(|p| (p.position.x - x).hypot(p.position.y - y) > 3.)
+    }
 }
 
 /// One session, one producer identity, potentially several zone admissions.
@@ -208,6 +231,57 @@ impl AgentController {
         self.evidence.under_attack(world, elapsed)
     }
 
+    /// A current fight that also interrupts automatic rest, including
+    /// pursuit in the gap after the last swing.
+    #[must_use]
+    pub fn finishing_fight(&self, world: &ClientWorld, elapsed: Duration) -> bool {
+        if let Some(exit) = self
+            .after_defense
+            .as_ref()
+            .and_then(|d| d.withdrawal.as_ref())
+        {
+            return exit.pending(world);
+        }
+        self.goals.chases.opponent(world, elapsed).is_some()
+    }
+
+    /// After the final combat allowance, end pursuits and disengage by the
+    /// ordinary safe walking path. An attack still permits defense. `retreat`
+    /// finds a walkable place away from the opponent. A blocked walk cannot
+    /// by itself authorize sitting.
+    pub fn withdraw(
+        &mut self,
+        world: &ClientWorld,
+        elapsed: Duration,
+        retreat: impl FnOnce(eq_client_core::WorldPosition) -> Option<[f32; 3]>,
+    ) {
+        let Some(defense) = &mut self.after_defense else {
+            return;
+        };
+        if !defense.group || defense.withdrawal.is_some() {
+            return;
+        }
+        let (Some(enemy), Some(player), Some(admission)) = (
+            self.goals.chases.opponent(world, elapsed),
+            world.player(),
+            world.session_id(),
+        ) else {
+            return;
+        };
+        let from = player.position;
+        let at = enemy.state.position;
+        let away = glam::Vec2::new(from.x - at.x, from.y - at.y)
+            .try_normalize()
+            .unwrap_or(glam::Vec2::Y)
+            * 24.;
+        defense.withdrawal = Some(Withdrawal {
+            admission,
+            opponent: (enemy.state.spawn_id, enemy.revision),
+            goal: retreat(at).unwrap_or([from.x + away.x, from.y + away.y, from.z]),
+        });
+        self.release_steering();
+    }
+
     /// Use only the local Idle heuristic while waiting for group formation.
     /// Start between intervals and arm separately. A recording-only session
     /// cannot enter this mode.
@@ -226,14 +300,23 @@ impl AgentController {
             && let Some(policy) = self.timeline.begin_setup_defense()
         {
             let goal = match self.base_goal() {
-                assist @ GoalDirective::AssistMember { .. } if group => assist.clone(),
+                goal @ (GoalDirective::AssistMember { .. } | GoalDirective::HoldCamp { .. })
+                    if group =>
+                {
+                    goal.clone()
+                }
                 _ => GoalDirective::Idle,
             };
-            let goals = std::mem::replace(&mut self.goals, GoalSource::new(goal));
+            let mut defense = GoalSource::new(goal);
+            if group {
+                defense.chases = std::mem::take(&mut self.goals.chases);
+            }
+            let goals = std::mem::replace(&mut self.goals, defense);
             self.after_defense = Some(Defense {
                 goals,
                 policy,
                 group,
+                withdrawal: None,
             });
         }
     }
@@ -443,18 +526,33 @@ impl AgentController {
                 &mut Vec::new(),
             )
             .inspect_err(|_| self.timeline.interrupt(&mut Release(&mut self.motion)))?;
-        // Ordinary Idle can also protect a groupmate. While the roster is
-        // incomplete, keep the victim evidence but narrow permission to self.
-        // A missing attacker has already caused an observation gap.
-        if self
-            .after_defense
-            .as_ref()
-            .is_some_and(|defense| !defense.group)
-        {
+        if let Some(defense) = &self.after_defense {
+            // The base directive supplies the original leash, never a
+            // fresh pull. Setup without a roster permits only self defense.
             obs.goal_has_live_target = false;
             for actor in obs.target.iter_mut().chain(&mut obs.nearby) {
-                actor.combat.goal_authorized &= actor.combat.is_hitting_me;
+                // Withdrawing ends a pursuit, never the defense against an
+                // opponent that follows and keeps hitting.
+                actor.combat.goal_authorized &= actor.combat.is_hitting_me
+                    || defense.group
+                        && (actor.combat.hitting_group_member.is_some()
+                            || defense.withdrawal.is_none() && self.goals.chases.permits(actor));
                 obs.goal_has_live_target |= actor.combat.goal_authorized;
+            }
+            if let Some(exit) = defense
+                .withdrawal
+                .as_ref()
+                .filter(|exit| !obs.goal_has_live_target && exit.pending(world))
+            {
+                let [x, y, z] = exit.goal;
+                obs.goal = GoalDirective::MoveTo {
+                    x,
+                    y,
+                    z,
+                    stop_radius: 2.,
+                };
+            } else if !obs.goal_has_live_target {
+                obs.goal = GoalDirective::Idle;
             }
         }
         self.rear.observe(&obs);

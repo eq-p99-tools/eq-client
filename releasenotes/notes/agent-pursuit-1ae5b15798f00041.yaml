@@ -1,0 +1,2 @@
+fixes:
+  - Agents resume pursuit when the way to an opponent clears, even while an earlier detour is still being planned.

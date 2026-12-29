@@ -64,6 +64,8 @@ impl RearGuard {
 
 /// Only one admission and one owner may continue a planned route.
 pub struct AgentMovement {
+    slot: Option<u32>,
+    searching_since: Option<(Instant, bool)>,
     last_warning: Option<Instant>,
     previous: Option<Instant>,
     driver: Driver,
@@ -90,6 +92,7 @@ fn axis(value: f32) -> f32 {
 // Use the ordinary turn controller only after a non-rear combat pursuit has arrived.
 fn stick_guidance(
     world: &ClientWorld,
+    now: Instant,
     id: u16,
     revision: u64,
     behind: bool,
@@ -105,8 +108,10 @@ fn stick_guidance(
         && target.revision == revision
         && target.state.kind == SpawnKind::Npc
         && let Some(player) = world.player()
-        && target.state.position.x - player.position.x == 0.
-        && target.state.position.y - player.position.y == 0.
+        && {
+            let at = target.carried(world.generation(), now);
+            at.x - player.position.x == 0. && at.y - player.position.y == 0.
+        }
     {
         guide.heading = world
             .rules()
@@ -177,16 +182,38 @@ fn guidance_warning(
 
 impl Default for AgentMovement {
     fn default() -> Self {
-        Self::with_background(Arc::new(routes::Routes))
+        Self::for_slot(0)
     }
 }
 
 impl AgentMovement {
+    /// Identify this character in the shared worker queue diagnostics.
+    #[must_use]
+    pub fn for_slot(slot: u32) -> Self {
+        let mut movement = Self::with_background(Arc::new(routes::Routes::new(slot)));
+        movement.slot = Some(slot);
+        movement
+    }
+
+    fn track_wait(&mut self, now: Instant) {
+        if !self.searching() {
+            self.searching_since = None;
+        } else if let Some(slot) = self.slot {
+            let (since, logged) = self.searching_since.get_or_insert((now, false));
+            if !*logged && now.saturating_duration_since(*since) >= Duration::from_secs(1) {
+                eprintln!("route slot={slot} searching for at least one second");
+                *logged = true;
+            }
+        }
+    }
+
     /// Use the host's route executor instead of the shared headless workers.
     #[must_use]
     pub fn with_background(background: Arc<dyn eq_client_core::movement::Background>) -> Self {
         Self {
             driver: Driver::with_background(background),
+            slot: None,
+            searching_since: None,
             last_warning: None,
             previous: None,
             owner: None,
@@ -220,6 +247,7 @@ impl AgentMovement {
         self.owner = None;
         self.start = None;
         self.previous = None;
+        self.searching_since = None;
     }
 
     fn resolve(
@@ -240,6 +268,7 @@ impl AgentMovement {
             collision: reads.collision?,
             mesh,
             airborne: state.controls.vertical.airborne.as_ref(),
+            instant: now,
             now: now.saturating_duration_since(*self.start.get_or_insert(now)),
         };
         let goal = match *intent {
@@ -269,7 +298,7 @@ impl AgentMovement {
                     self.driver
                         .frame(frame)
                         .stick(spawn_id, revision, desired_range, behind);
-                stick_guidance(world, spawn_id, revision, behind, guide)
+                stick_guidance(world, now, spawn_id, revision, behind, guide)
             }
             LocomotionIntent::NavigateTo {
                 x,
@@ -315,6 +344,7 @@ impl AgentMovement {
             }
             let intent = agent.motion(now);
             let steering = self.resolve(intent, reads, state, mesh, now);
+            self.track_wait(now);
             if let Some(steer) = steering {
                 let owner = self.owner.get_or_insert_with(|| Arc::new(()));
                 reads.keys.script_active = true;
@@ -390,13 +420,13 @@ mod tests {
             world::NoSpells,
         };
 
+        let now = Instant::now();
         let scene = |kind, x, y, select| {
             let mut world = admitted();
             let mut target = npc(42);
             target.kind = kind;
             target.position.x = x;
             target.position.y = y;
-            let now = Instant::now();
             let update = WorldUpdate::Game(WorldEvent::Spawns(vec![target]));
             world.apply(&update, now, &NoSpells);
             let revision = world.spawn(42).unwrap().revision;
@@ -422,7 +452,7 @@ mod tests {
             remaining: 0.,
         };
         let heading = |world: &ClientWorld, rev, behind, guide| {
-            stick_guidance(world, 42, rev, behind, Some(guide))
+            stick_guidance(world, now, 42, rev, behind, Some(guide))
                 .unwrap()
                 .heading
         };
@@ -435,12 +465,12 @@ mod tests {
             let (world, revision) = scene(kind, x, y, select);
             assert_eq!(heading(&world, revision, false, hold), None);
         }
-        let (world, revision) = scene(SpawnKind::Npc, -0., 0., true);
-        let guided = stick_guidance(&world, 42, revision, false, Some(hold)).unwrap();
+        let (mut world, revision) = scene(SpawnKind::Npc, -0., 0., true);
+        let guided = stick_guidance(&world, now, 42, revision, false, Some(hold)).unwrap();
         let steer = Steering::guided(guided, 0.);
         assert_eq!(steer.heading, Some(256.));
         assert!(!steer.direct && !steer.acts().contains(Act::Forward));
-        assert!(stick_guidance(&world, 42, revision, false, None).is_none());
+        assert!(stick_guidance(&world, now, 42, revision, false, None).is_none());
         assert_eq!(heading(&world, revision, true, hold), None);
         assert_eq!(heading(&world, revision + 1, false, hold), None);
         let leg = Guidance {
@@ -453,6 +483,21 @@ mod tests {
             ..hold
         };
         assert_eq!(heading(&world, revision, false, faced), Some(14.));
+        let update = WorldUpdate::Game(WorldEvent::Position {
+            spawn_id: 42,
+            position: world.player().unwrap().position,
+            velocity: [0.; 3],
+            forward: 0.5,
+            turn: 0.,
+        });
+        world.apply(&update, now, &NoSpells);
+        let later = now + Duration::from_secs(1);
+        assert_eq!(
+            stick_guidance(&world, later, 42, revision, false, Some(hold))
+                .unwrap()
+                .heading,
+            None
+        );
     }
 
     #[test]

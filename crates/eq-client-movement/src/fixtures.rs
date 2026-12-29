@@ -65,6 +65,12 @@ pub fn solid_box(low: Vec3, high: Vec3) -> Vec<[[f32; 3]; 3]> {
 }
 
 /// A level chase to render X=20. The short wall requires a detour.
+/// The installed rules for tests in crates without the asset library.
+#[must_use]
+pub fn client() -> InstalledClient {
+    InstalledClient::default()
+}
+
 /// The optional enclosure leaves no reachable neighbor at the start.
 #[must_use]
 pub fn route_scene(enclosed: bool) -> Vec<[[f32; 3]; 3]> {

@@ -3,7 +3,7 @@
 //! normal turn, stride, posture and movement gates.
 use crate::{
     PlayerBody,
-    pursuit::{self, Chase, Edges, Ground, Leg},
+    pursuit::{self, Edges, Ground, Leg},
     walking::{self, Finish, Moves, Plan, Ways},
 };
 use eq_client_assets::{scale::ZoneScale, ui::InstalledClient};
@@ -53,6 +53,8 @@ pub struct Frame<'a> {
     pub airborne: Option<&'a AirborneController>,
     /// Time since the start of the simulation.
     pub now: Duration,
+    /// Simulation instant on the same clock as spawn reports.
+    pub instant: std::time::Instant,
 }
 
 #[derive(PartialEq)]
@@ -73,8 +75,17 @@ struct Scope {
 // on a slope can be slightly above or below the requested floor.
 const DETOUR_REACH: f32 = 1.5;
 
+/// Whether a search for `goal` repeats one for `last`. Its wait and its
+/// allowance grow by the same rule.
+#[must_use]
+pub fn same_place(last: Vec3, goal: Vec3) -> bool {
+    last.distance(goal) <= DETOUR_REACH
+}
+
 struct Retry {
     goal: Vec3,
+    /// How near the goal a way has ended so far.
+    nearest: f32,
     delay: Duration,
     after: Duration,
 }
@@ -85,8 +96,8 @@ pub struct Driver {
     background: Option<Arc<dyn Background>>,
     scope: Option<Scope>,
     mesh: Option<Arc<NavMesh>>,
-    seen: Option<(WorldPosition, Duration)>,
     route: Option<Route>,
+    planned_actor: Option<Vec3>,
     edges: Edges,
     retry: Option<Retry>,
     failure: Option<GuidanceFailure>,
@@ -120,6 +131,22 @@ impl Driver {
         self.retry.is_some() && !self.searching()
     }
 
+    fn track_actor(&mut self, actor: Vec3, desired_range: f32) {
+        // A rear waypoint rotates as we circle. Only movement of the
+        // actual opponent can make the destination stale.
+        if self
+            .planned_actor
+            .is_some_and(|last| last.distance(actor) > desired_range.max(DETOUR_REACH))
+        {
+            self.route = None;
+            self.retry = None;
+            self.edges = Edges::Grounded;
+        }
+        if self.route.is_none() {
+            self.planned_actor = Some(actor);
+        }
+    }
+
     /// Release all pending geometry and carry on idle or loss of authority.
     pub fn clear(&mut self) {
         *self = Self {
@@ -148,6 +175,15 @@ pub struct Step<'a> {
     frame: Frame<'a>,
 }
 
+fn guide_toward(feet: Vec3, toward: Vec3, stop: f32) -> Guidance {
+    let (heading, distance) = pursuit::direction(feet, toward);
+    Guidance {
+        heading,
+        advance: heading.is_some() && pursuit::runs(Some(distance), stop),
+        remaining: (distance - stop).max(0.),
+    }
+}
+
 fn visible(collision: &CollisionWorld, from: Vec3, to: Vec3, height: f32) -> bool {
     let sight = to - from;
     let distance = sight.length();
@@ -174,6 +210,47 @@ pub fn point_height_allowance() -> f32 {
 #[must_use]
 pub fn point_arrived(flat: f32, height_delta: f32, radius: f32, height_allowance: f32) -> bool {
     flat <= radius && height_delta.abs() <= radius + height_allowance
+}
+
+/// Walk away from `threat` over the real ground, straight if possible and
+/// otherwise at the smallest angle that gains the distance. Returns the feet
+/// at the end of the best walk, or None when none leads away.
+#[must_use]
+pub fn retreat(
+    collision: &CollisionWorld,
+    (feet, height): (Vec3, f32),
+    threat: Vec3,
+    distance: f32,
+) -> Option<Vec3> {
+    const STRIDE: f32 = 1.;
+    let away = |at: Vec3| (at - threat).with_y(0.).length();
+    let straight = (feet - threat)
+        .with_y(0.)
+        .try_normalize()
+        .unwrap_or(Vec3::X);
+    let mut best = None;
+    let mut gained = STRIDE;
+    for turn in [0., 45., -45., 90., -90., 135., -135., 180_f32] {
+        let along = glam::Quat::from_rotation_y(turn.to_radians()) * straight * STRIDE;
+        let (mut at, mut walked) = (feet, 0.);
+        while walked < distance {
+            let next = collision.step(at, along, height);
+            // Sliding along a wall is not the way that was asked for.
+            if (next - at).dot(along) < 0.5 * STRIDE * STRIDE {
+                break;
+            }
+            at = next;
+            walked += STRIDE;
+        }
+        let gain = away(at) - away(feet);
+        if gain > gained {
+            (best, gained) = (Some(at), gain);
+        }
+        if gained > distance * 0.7 {
+            break;
+        }
+    }
+    best
 }
 
 // Stop at the first support below the point, even on a bridge. The arrival
@@ -311,17 +388,11 @@ impl<'a> Step<'a> {
             return None;
         };
         let ground = self.start(Destination::Actor(id, revision, desired_range, behind))?;
-        let Chase::Aim(carried) = pursuit::chase(
-            world,
-            Some(id),
-            &mut self.driver.seen,
-            self.frame.now,
-            Duration::MAX,
-        )
-        .ok()?
-        else {
-            return None;
-        };
+        // A lease can begin between reports. Start at the report's own
+        // timestamp even when the destination or route was just reset.
+        let carried = world
+            .spawn(id)?
+            .carried(world.generation(), self.frame.instant);
         let scale = self.frame.client.model_scale();
         let zone = ZoneScale {
             classic_reduced: world.classic_model_scale_flag().is_some_and(|n| n != 0),
@@ -339,6 +410,19 @@ impl<'a> Step<'a> {
             offset,
             size,
         );
+        self.driver.track_actor(actor, desired_range);
+        // Close to melee range on the near side before circling. A long
+        // pursuit must never aim through the target at a rear waypoint.
+        if behind
+            && desired_range > 0.
+            && !ground.reached(actor, desired_range)
+            && self.clear(&ground, actor, desired_range, true)
+        {
+            self.driver.route = None;
+            self.driver.retry = None;
+            self.driver.edges = Edges::Grounded;
+            return Some(guide_toward(ground.feet, actor, desired_range));
+        }
         let behind = behind
             && desired_range > 0.
             && self
@@ -403,6 +487,20 @@ impl<'a> Step<'a> {
             .unwrap_or_default()
     }
 
+    /// Whether a straight walk leads to `goal`, without a search. A walk that
+    /// only comes within `stop` may end at a wall. It is good enough to set
+    /// out, but only a walk to the place itself replaces a way already
+    /// planned, or the two would take turns. On a slope the walk misses the
+    /// place by a little.
+    fn clear(&self, ground: &Ground<'_>, goal: Vec3, stop: f32, chase: bool) -> bool {
+        const PLACE: f32 = 1.;
+        let planned = self.driver.route.is_some() || self.driver.edges != Edges::Grounded;
+        let within = if planned { stop.min(PLACE) } else { stop };
+        (chase || !planned)
+            && ground.feet.distance(goal) <= 200.
+            && ground.direct(goal, within).is_ok()
+    }
+
     fn approach(
         &mut self,
         ground: &Ground<'_>,
@@ -442,12 +540,10 @@ impl<'a> Step<'a> {
         let stop = if flat <= range { 0. } else { range };
         // Long legs belong to the bounded planner. Never run an unbounded
         // drop forecast on a policy-supplied coordinate.
-        let direct = !in_range
-            && self.driver.route.is_none()
-            && self.driver.edges == Edges::Grounded
-            && distance <= 200.
-            && ground.direct(goal, stop).is_ok();
+        let direct = !in_range && self.clear(ground, goal, stop, face.is_some());
         let (toward, stop) = if direct {
+            self.driver.route = None;
+            self.driver.edges = Edges::Grounded;
             self.driver.retry = None;
             (goal, stop)
         } else {
@@ -461,7 +557,15 @@ impl<'a> Step<'a> {
                 (distance * 0.5).clamp(f32::EPSILON, DETOUR_REACH)
             };
             let Some(next) = self.waypoint(ground, goal, reach) else {
-                return Ok(None);
+                // Keep turning to fight within reach during a search and the
+                // wait after a failed one. Never advance on an unverified leg.
+                return Ok(face
+                    .filter(|_| self.driver.background.is_some())
+                    .map(|actor| Guidance {
+                        heading: pursuit::direction(feet, actor).0,
+                        advance: false,
+                        remaining: distance,
+                    }));
             };
             (next, 0.)
         };
@@ -472,19 +576,14 @@ impl<'a> Step<'a> {
         {
             return Err(CutsAcross);
         }
-        let (heading, distance) = pursuit::direction(feet, toward);
-        Ok(Some(Guidance {
-            heading,
-            advance: heading.is_some() && pursuit::runs(Some(distance), stop),
-            remaining: (distance - stop).max(0.),
-        }))
+        Ok(Some(guide_toward(feet, toward, stop)))
     }
 
     fn waypoint(&mut self, ground: &Ground<'_>, goal: Vec3, range: f32) -> Option<Vec3> {
         let edges = self.driver.edges;
         let frame = &self.frame;
         if let Some(retry) = &self.driver.retry {
-            if retry.goal.distance(goal) > DETOUR_REACH {
+            if !same_place(retry.goal, goal) {
                 self.driver.retry = None;
             } else if frame.now < retry.after {
                 return None;
@@ -531,9 +630,15 @@ impl<'a> Step<'a> {
             )
             .0
         });
-        match ground.next(route, goal, edges, frame.now) {
+        let next = ground.next(route, goal, edges, frame.now);
+        let partial = route.partial();
+        match next {
             Ok(Leg::Toward(point)) => {
-                self.driver.retry = None;
+                // A partial way may end where the last one did. Only a way
+                // to the goal ends the growing waits between searches.
+                if !partial {
+                    self.driver.retry = None;
+                }
                 Some(point)
             }
             Ok(Leg::RetryWithDrops) => {
@@ -548,15 +653,18 @@ impl<'a> Step<'a> {
                 self.driver.edges = Edges::Grounded;
                 // Count a grounded search and its drop fallback as one
                 // failure. Small corrections must not restart the search.
-                let delay = self
-                    .driver
-                    .retry
-                    .as_ref()
+                // A way that ends nearer than any before starts the waits anew.
+                let near = ground.feet.distance(goal);
+                let last = self.driver.retry.as_ref();
+                let nearest = last.map_or(near, |last| last.nearest.min(near));
+                let delay = last
+                    .filter(|last| near > last.nearest - DETOUR_REACH)
                     .map_or(Duration::from_millis(500), |last| {
                         (last.delay * 2).min(Duration::from_secs(16))
                     });
                 self.driver.retry = Some(Retry {
                     goal,
+                    nearest,
                     delay,
                     after: frame.now.saturating_add(delay),
                 });
@@ -609,6 +717,7 @@ mod tests {
             mesh: None,
             airborne: None,
             now: Duration::ZERO,
+            instant: std::time::Instant::now(),
         }
     }
 
@@ -654,6 +763,28 @@ mod tests {
     }
 
     #[test]
+    fn stick_catches_up_even_when_first_requested_between_reports() {
+        let (mut session, revision) = actor();
+        let mut position = at(20.);
+        position.heading = 0.;
+        session.news([eq_client_core::WorldEvent::Position {
+            spawn_id: 2,
+            position,
+            velocity: [0.; 3],
+            forward: 0.5,
+            turn: 0.,
+        }]);
+        let collision = floor();
+        let mut input = frame(&session, &collision);
+        input.instant = session.world.spawn(2).unwrap().reported + Duration::from_secs(1);
+        let guide = Driver::default()
+            .frame(input)
+            .stick(2, revision, 5., false)
+            .unwrap();
+        assert!((guide.remaining - 26.4).abs() < 0.5, "{}", guide.remaining);
+    }
+
+    #[test]
     fn a_stick_turns_in_place_at_range_and_rejects_a_replaced_target() {
         let (mut session, revision) = actor();
         let collision = floor();
@@ -691,7 +822,7 @@ mod tests {
                 .stick(2, revision, 5., true)
                 .is_none()
         );
-        assert!(driver.seen.is_none());
+        assert!(driver.scope.is_none());
     }
 
     #[test]
@@ -1014,6 +1145,34 @@ mod tests {
     }
 
     #[test]
+    fn a_retreat_reaches_its_place_on_a_slope_and_turns_aside_at_a_wall() {
+        // A quarter up or down in the direction away from the threat.
+        for rise in [-0.25, 0., 0.25] {
+            let at = |x: f32, z: f32| [x, x * rise, z];
+            let slope = CollisionWorld::new([
+                [at(-60., -60.), at(60., 60.), at(60., -60.)],
+                [at(-60., -60.), at(-60., 60.), at(60., 60.)],
+            ])
+            .unwrap();
+            let end = retreat(&slope, (Vec3::ZERO, BODY.height), Vec3::X * -5., 24.).unwrap();
+            assert!(end.x > 20. && (end.y - end.x * rise).abs() < 0.2, "{end}");
+            let (mut session, _) = actor();
+            session.place(world_position([0., BODY.feet_offset, 0.], 0.));
+            let goal = world_position((end + Vec3::Y * BODY.feet_offset).to_array(), 0.);
+            let mut driver = Driver::default();
+            let leg = driver
+                .frame(frame(&session, &slope))
+                .navigate(goal.x, goal.y, goal.z, 2.);
+            assert!(leg.is_some_and(|leg| leg.advance), "rise {rise}");
+        }
+        let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
+        faces.extend(solid_box(Vec3::new(4., 0., -50.), Vec3::new(5., 12., 50.)));
+        let wall = CollisionWorld::new(faces).unwrap();
+        let end = retreat(&wall, (Vec3::ZERO, BODY.height), Vec3::X * -5., 24.).unwrap();
+        assert!(end.x < 4. && end.z.abs() > 20., "{end}");
+    }
+
+    #[test]
     fn a_rear_approach_cannot_end_across_a_thin_wall() {
         let (mut session, revision) = actor();
         let mut faces = solid_box(Vec3::new(-50., -3., -50.), Vec3::new(50., 0., 50.));
@@ -1100,8 +1259,9 @@ mod tests {
                 input.mesh.clone_from(&mesh);
                 driver.frame(input).stick(2, revision, 3., false)
             };
-            assert!(step(&mut driver, 0).is_none());
-            assert!(step(&mut driver, 350).is_none());
+            for ms in [0, 350] {
+                assert!(step(&mut driver, ms).is_some_and(|g| !g.advance && g.heading.is_some()));
+            }
             assert!(driver.searching() && !driver.blocked());
             assert_eq!(jobs.run(), 1);
             let guide = step(&mut driver, 400).expect("route around the obstacle");
@@ -1109,6 +1269,158 @@ mod tests {
             assert!(!driver.blocked());
             assert!(shaped.body_sphere().is_some() && shaped.body_probe().is_some());
         }
+    }
+
+    #[test]
+    fn a_pending_detour_cannot_hide_a_clear_approach_to_a_moving_actor() {
+        use crate::fixtures::{HeldRoutes, route_scene};
+
+        for behind in [false, true] {
+            let (mut session, revision) = actor();
+            let wall = CollisionWorld::new(route_scene(false)).unwrap();
+            let jobs = Arc::new(HeldRoutes::default());
+            let mut driver = Driver::with_background(jobs.clone());
+            let stick = |driver: &mut Driver, session: &Session| {
+                driver
+                    .frame(frame(session, &wall))
+                    .stick(2, revision, 3., behind)
+            };
+            let pending = stick(&mut driver, &session);
+            assert!(driver.searching());
+            session.news([eq_client_core::WorldEvent::Position {
+                spawn_id: 2,
+                position: at(-20.),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+            let guide = stick(&mut driver, &session).expect("clear near side");
+            assert!(guide.advance && (guide.remaining - 17.).abs() < 0.01);
+            assert!(!driver.searching());
+            assert_eq!(jobs.run(), 1);
+            assert_eq!(stick(&mut driver, &session).unwrap().heading, guide.heading);
+            assert!(pending.is_some_and(|g| !g.advance && g.heading.is_some()));
+        }
+    }
+
+    #[test]
+    fn a_clear_approach_on_uneven_ground_needs_no_search() {
+        use crate::fixtures::HeldRoutes;
+
+        // Cells of five units with a bump of up to a unit at each corner.
+        let height = |x: i16, z: i16| f32::from((x * 7 + z * 13).rem_euclid(5)) * 0.25;
+        let corner = |x: i16, z: i16| [f32::from(x) * 5., height(x, z), f32::from(z) * 5.];
+        let mut faces = Vec::new();
+        for x in -10..10 {
+            for z in -10..10 {
+                let [a, b, c, d] = [
+                    corner(x, z),
+                    corner(x + 1, z),
+                    corner(x, z + 1),
+                    corner(x + 1, z + 1),
+                ];
+                faces.extend([[a, c, d], [a, d, b]]);
+            }
+        }
+        faces.extend(solid_box(Vec3::new(8., -1., -6.), Vec3::new(8.2, 12., 6.)));
+        let ground = CollisionWorld::new(faces).unwrap();
+        let stand = |x: f32, z: f32| {
+            let floor = ground.ground(Vec3::new(x, 5., z), 0., 10.).unwrap();
+            world_position([x, floor + BODY.feet_offset, z], 0.)
+        };
+        let (mut session, revision) = actor();
+        session.place(stand(0.3, 0.2));
+        for behind in [false, true] {
+            let jobs = Arc::new(HeldRoutes::default());
+            let mut driver = Driver::with_background(jobs.clone());
+            for step in 0..24_u8 {
+                let (sin, cos) = (f32::from(step) * 0.26).sin_cos();
+                // Every other place lies behind the wall and leaves a search
+                // pending. It must not hide the clear way to the next one.
+                let blocked = step % 2 == 0;
+                let at = if blocked {
+                    stand(20., 0.)
+                } else {
+                    stand(-20. - 8. * cos.abs(), 20. * sin)
+                };
+                session.news([eq_client_core::WorldEvent::Position {
+                    spawn_id: 2,
+                    position: at,
+                    velocity: [0.; 3],
+                    forward: 0.,
+                    turn: 0.,
+                }]);
+                let guide = driver
+                    .frame(frame(&session, &ground))
+                    .stick(2, revision, 5., behind)
+                    .unwrap();
+                assert_eq!(
+                    (guide.advance, driver.searching()),
+                    (!blocked, blocked),
+                    "{step} {behind}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_displaced_opponent_replaces_a_pending_search_even_if_still_blocked() {
+        use crate::fixtures::{HeldRoutes, route_scene};
+        let (mut session, revision) = actor();
+        let wall = CollisionWorld::new(route_scene(true)).unwrap();
+        let jobs = Arc::new(HeldRoutes::default());
+        let mut driver = Driver::with_background(jobs.clone());
+        for x in [20., 20.25, -20.] {
+            session.news([eq_client_core::WorldEvent::Position {
+                spawn_id: 2,
+                position: at(x),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+            let g = driver
+                .frame(frame(&session, &wall))
+                .stick(2, revision, 3., false)
+                .unwrap();
+            assert!(!g.advance && driver.searching());
+        }
+        assert_eq!(jobs.run(), 2);
+    }
+
+    #[test]
+    fn an_unreachable_opponent_is_faced_with_ever_longer_waits_between_searches() {
+        use crate::fixtures::HeldRoutes;
+
+        let (mut session, revision) = actor();
+        let mut faces = solid_box(Vec3::new(-20., -3., -20.), Vec3::new(40., 0., 20.));
+        for (low, high) in [
+            (Vec3::new(14., 0., -6.), Vec3::new(14.2, 12., 6.)),
+            (Vec3::new(26., 0., -6.), Vec3::new(26.2, 12., 6.)),
+            (Vec3::new(14., 0., 6.), Vec3::new(26.2, 12., 6.2)),
+            (Vec3::new(14., 0., -6.2), Vec3::new(26.2, 12., -6.)),
+        ] {
+            faces.extend(solid_box(low, high));
+        }
+        let walls = CollisionWorld::new(faces).unwrap();
+        let jobs = Arc::new(HeldRoutes::default());
+        let mut driver = Driver::with_background(jobs.clone());
+        let mut feet = Vec3::X * 2.;
+        let mut searches = 0;
+        for tick in 0..600 {
+            session.place(world_position([feet.x, BODY.feet_offset, feet.z], 0.));
+            let mut input = frame(&session, &walls);
+            input.now = Duration::from_millis(tick * 50);
+            let guide = driver.frame(input).stick(2, revision, 5., false).unwrap();
+            let yaw = eq_client_core::render_heading(guide.heading.unwrap());
+            if guide.advance {
+                feet += Vec3::new(yaw.sin(), 0., yaw.cos()) * guide.remaining.min(1.);
+            }
+            searches += jobs.run();
+        }
+        // The partial way ends at the wall. Half a minute allows waits of
+        // 0.5, 1, 2, 4, 8 and 16 seconds, not a search every half second.
+        assert!((2..=9).contains(&searches), "{searches} searches");
+        assert!(feet.distance(Vec3::X * 20.) > 5.);
     }
 
     #[test]
@@ -1127,11 +1439,10 @@ mod tests {
             driver
                 .frame(frame(&session, &scene))
                 .stick(2, revision, 1., false)
-                .is_none()
+                .is_some_and(|g| !g.advance && g.heading.is_some())
         );
         assert!(driver.searching());
-        // Cancel the pending search. The same goal now has a direct leg.
-        driver.clear();
+        // Opening the door supersedes the pending search automatically.
         scene.set_door_obstacles(Vec::new());
         assert!(
             driver
@@ -1162,7 +1473,7 @@ mod tests {
         assert!(driver.route.is_some());
         assert!(found.is_some_and(|heading| heading.abs() > 0.01));
         driver.clear();
-        assert!(driver.route.is_none() && driver.seen.is_none());
+        assert!(driver.route.is_none() && driver.scope.is_none());
     }
 
     #[test]
@@ -1204,7 +1515,8 @@ mod tests {
             let mut input = frame(&session, &collision);
             input.airborne = Some(&airborne);
             input.now = Duration::from_millis(ms);
-            assert!(driver.frame(input).stick(2, revision, 3., false).is_none());
+            let guidance = driver.frame(input).stick(2, revision, 3., false);
+            assert!(guidance.is_none_or(|g| !g.advance && g.heading.is_some()));
             assert_ne!(driver.searching(), driver.blocked());
             jobs.run()
         };
@@ -1307,7 +1619,13 @@ mod tests {
             }]);
             let mut input = frame(&session, &wall);
             input.now = Duration::from_millis(tick as u64 * 50);
-            assert!(driver.frame(input).stick(2, revision, 9., false).is_none());
+            assert!(
+                driver
+                    .frame(input)
+                    .stick(2, revision, 9., false)
+                    .is_some_and(|g| !g.advance && g.heading.is_some())
+            );
+            assert!(driver.searching());
         }
         assert_eq!(jobs.run(), 1, "one search for one detour");
     }

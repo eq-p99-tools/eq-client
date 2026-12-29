@@ -68,6 +68,33 @@ pub(crate) struct Chases {
     admission: Option<u64>,
     trails: BTreeMap<Key, Trail>,
     pub(crate) active: bool,
+    engaged: std::collections::BTreeSet<Key>,
+}
+
+impl Chases {
+    pub(crate) fn permits(&self, actor: &ActorObs) -> bool {
+        self.engaged.contains(&(actor.spawn_id, actor.revision))
+    }
+
+    // Recheck identity between the final decision and the host's camp
+    // barrier. A death or transfer releases the party immediately.
+    pub(crate) fn opponent<'a>(
+        &self,
+        world: &'a eq_client_core::world::ClientWorld,
+        now: Duration,
+    ) -> Option<&'a eq_client_core::world::Spawn> {
+        if !world.in_world() || world.is_dead() || self.admission != world.session_id() {
+            return None;
+        }
+        self.engaged.iter().find_map(|&key| {
+            let trail = self.trails.get(&key)?;
+            let spawn = world.spawn(key.0)?;
+            (spawn.revision == key.1
+                && !spawn.is_corpse()
+                && now.saturating_sub(trail.progress) < STALL)
+                .then_some(spawn)
+        })
+    }
 }
 
 pub(crate) struct Pursuit<'a> {
@@ -95,6 +122,7 @@ impl GoalSource {
             state.admission = Some(victims.admission);
         }
         state.active = false;
+        state.engaged.clear();
         state
             .trails
             .retain(|&(id, revision), _| world.spawn(id).is_some_and(|s| s.revision == revision));
@@ -163,6 +191,9 @@ impl Pursuit<'_> {
             trail.best = actor.distance;
         }
         if actor.combat.is_hitting_me || actor.combat.hitting_group_member.is_some() {
+            // Bridge the last swing to the first pursuit decision. The
+            // regular victim window can expire between two host beats.
+            self.state.engaged.insert(key);
             return;
         }
         // A switch to an outsider also ends pursuit. That victim is
@@ -206,6 +237,7 @@ impl Pursuit<'_> {
             return;
         }
         trail.chasing |= running;
+        self.state.engaged.insert(key);
         self.state.active = true;
         actor.attackable = true;
         actor.combat.goal_authorized = true;

@@ -9,6 +9,10 @@ use crate::{
 use eq_client_core::world::{ClientWorld, Spawn};
 use std::time::{Duration, Instant};
 
+/// Raise this whenever the meaning of an observed value changes, even
+/// when the trajectory wire format stays the same.
+pub(crate) const OBSERVATION_REVISION: u32 = 2;
+
 /// Facts supplied by the host for the current simulation tick.
 pub struct ObservationInput {
     /// Simulation instant used by recovery and duration estimates.
@@ -98,7 +102,7 @@ pub fn observe<R: Into<crate::ModelRadius>>(
             evidence
                 .actors_with_roster(
                     world,
-                    tick.elapsed,
+                    (tick.now, tick.elapsed),
                     (goal, tick.assisted),
                     &resources.group,
                     &radius,
@@ -689,14 +693,20 @@ mod tests {
         };
         let seen = scene
             .evidence
-            .actors(&scene.world, Duration::ZERO, &pin, None, |s| {
+            .actors(&scene.world, (scene.now, Duration::ZERO), &pin, None, |s| {
                 (s.state.spawn_id == 8).then_some(2.0)
             })
             .unwrap();
         assert_eq!(seen.goal_has_live_target, Some(false));
         let missing = scene
             .evidence
-            .actors(&scene.world, Duration::ZERO, &pin, None, |_| None)
+            .actors(
+                &scene.world,
+                (scene.now, Duration::ZERO),
+                &pin,
+                None,
+                |_| None,
+            )
             .unwrap();
         assert_eq!(missing.goal_has_live_target, None);
     }
@@ -781,6 +791,133 @@ mod tests {
         });
         scene.hit(7, 8);
         scene
+    }
+
+    #[test]
+    fn carried_distance_decides_the_last_nearby_slot_and_matches_the_roster() {
+        let mut scene = Scene::new();
+        scene.ready();
+        let mut friend = npc(8);
+        friend.name = "Rin".into();
+        friend.kind = SpawnKind::Player;
+        friend.forward = 0.5;
+        let mut list: Vec<_> = (9..=32).map(npc).collect();
+        list[23].position.x = 15.;
+        list.push(friend);
+        scene.game(WorldEvent::Spawns(list));
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        let mut tick = scene.tick();
+        tick.now += Duration::from_millis(500);
+        let early = scene.frame(tick).unwrap();
+        let member = early.nearby.last().unwrap();
+        assert_eq!(member.spawn_id, 8);
+        assert!(member.pos[1] > 5.);
+        assert_eq!(early.group[0].pos, Some(member.pos));
+        assert_eq!(early.group[0].distance, Some(member.distance));
+        let mut tick = scene.tick();
+        tick.now += Duration::from_secs(2);
+        let later = scene.frame(tick).unwrap();
+        assert_eq!(later.nearby.last().unwrap().spawn_id, 32);
+        assert!(later.nearby.iter().all(|actor| actor.spawn_id != 8));
+    }
+
+    #[test]
+    fn a_walker_moves_between_reports_until_a_stop() {
+        let mut scene = moving_runner();
+        let mut position = scene.world.spawn(8).unwrap().state.position;
+        position.heading = 128.;
+        position.x = -6.;
+        let report = |forward| WorldEvent::Position {
+            spawn_id: 8,
+            position,
+            velocity: [0.; 3],
+            forward,
+            turn: 0.,
+        };
+        scene.game(report(0.5));
+        let start = scene.now;
+        let mut previous = position.x;
+        for seconds in [1_u16, 3, 5] {
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(seconds.into());
+            tick.now = start + tick.elapsed;
+            let frame = scene.frame(tick).unwrap();
+            let actor = &frame.nearby[0];
+            let expected = position.x + 11.636 * f32::from(seconds);
+            assert!(
+                (actor.pos[0] - expected).abs() < 0.5,
+                "{seconds} {:?}",
+                actor.pos
+            );
+            assert!(actor.pos[0] > previous);
+            previous = actor.pos[0];
+            assert!(actor.vel[0] > 11.);
+            assert!(actor.rel_bearing < -1.5 && actor.target_facing_rel.abs() > 3.);
+            assert!(crate::goal::fleeing(actor, frame.self_state.pos));
+            assert_eq!(actor.combat.in_melee_range, seconds == 1);
+            let [x, y, z] = frame.self_state.pos;
+            assert!(
+                (actor.distance - (previous - x).hypot(actor.pos[1] - y).hypot(position.z - z))
+                    .abs()
+                    < 0.001
+            );
+        }
+        scene.now += Duration::from_secs(6);
+        scene.game(report(0.));
+        let mut tick = scene.tick();
+        tick.now += Duration::from_secs(3);
+        tick.elapsed = Duration::from_secs(9);
+        let frame = scene.frame(tick).unwrap();
+        assert_eq!(frame.nearby[0].pos, [position.x, position.y, position.z]);
+        assert_eq!(frame.nearby[0].vel, [0.; 3]);
+    }
+
+    #[test]
+    fn a_forward_only_report_reaches_the_model_and_the_chase_rule() {
+        for (heading, x, y) in [
+            (384., -1., 0.),
+            (0., 0., 1.),
+            (128., 1., 0.),
+            (256., 0., -1.),
+        ] {
+            let mut scene = moving_runner();
+            let mut position = scene.world.spawn(8).unwrap().state.position;
+            position.x = x * 40.;
+            position.y = y * 40.;
+            position.heading = heading;
+            let report = |forward| WorldEvent::Position {
+                spawn_id: 8,
+                position,
+                velocity: [0.; 3],
+                forward,
+                turn: 0.,
+            };
+            scene.game(report(0.5));
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(5);
+            let frame = scene.frame(tick).unwrap();
+            let actor = &frame.nearby[0];
+            assert_eq!(actor.pos, [position.x, position.y, position.z]);
+            for (actual, expected) in actor.vel.into_iter().zip([11.636 * x, 11.636 * y, 0.]) {
+                assert!((actual - expected).abs() < 0.01, "{:?}", actor.vel);
+            }
+            assert!(crate::goal::fleeing(actor, frame.self_state.pos));
+            // Flight seen at five seconds extends pursuit beyond the
+            // ordinary ten-second window since our only hit.
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(11);
+            assert!(scene.frame(tick).unwrap().goal_has_live_target);
+            scene.game(report(0.));
+            let mut tick = scene.tick();
+            tick.elapsed = Duration::from_secs(12);
+            let frame = scene.frame(tick).unwrap();
+            let stopped = &frame.nearby[0];
+            assert!(stopped.vel.into_iter().all(|v| v == 0.));
+            assert!(!crate::goal::fleeing(stopped, frame.self_state.pos));
+        }
     }
 
     fn chase_at(scene: &mut Scene, distance: f32, seconds: u64) -> AgentObservation {

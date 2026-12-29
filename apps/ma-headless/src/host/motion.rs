@@ -29,6 +29,7 @@ pub(super) struct Motion {
     prior: Option<speed::Remembered>,
     zone: Zone,
     ground: Option<Ground>,
+    slot: u32,
     driver: AgentMovement,
     history: PositionHistory,
     frame_velocity: Option<[f32; 3]>,
@@ -38,6 +39,14 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn new(slot: u32) -> Self {
+        Self {
+            slot,
+            driver: AgentMovement::for_slot(slot),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn at_rest(&self) -> bool {
         !self.controls.moving() && !self.controls.waiting()
     }
@@ -72,7 +81,7 @@ impl Motion {
             *self = Self {
                 spells: self.spells.clone(),
                 settings: Settings::default().without_dangerous(),
-                ..Self::default()
+                ..Self::new(self.slot)
             };
         }
         self.placements.observe(world, changes);
@@ -195,6 +204,27 @@ impl Motion {
             },
             nav_target: sight.map(|(key, _)| key),
         })
+    }
+
+    /// A walkable place away from `threat`, as a standing origin.
+    pub(super) fn retreat(
+        &self,
+        world: &ClientWorld,
+        threat: eq_client_core::WorldPosition,
+    ) -> Option<[f32; 3]> {
+        let ground = self.ground.as_ref()?;
+        let stand = Vec3::Y * ground.body.feet_offset;
+        let from = world.player()?.position;
+        let feet = Vec3::from_array(eq_client_core::render_position(from)) - stand;
+        let threat = Vec3::from_array(eq_client_core::render_position(threat));
+        let end = eq_client_movement::driver::retreat(
+            &ground.collision.clone().without_body_model(),
+            (feet, ground.body.height),
+            threat,
+            24.,
+        )?;
+        let at = eq_client_core::world_position((end + stand).to_array(), 0.);
+        Some([at.x, at.y, at.z])
     }
 
     pub(super) fn radius(&self, spawn: &Spawn) -> eq_client_agent::ModelRadius {

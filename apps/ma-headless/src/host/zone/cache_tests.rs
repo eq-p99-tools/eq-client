@@ -98,6 +98,18 @@ pub(in crate::host) fn route_zone(enclosed: bool) -> ZoneCache {
     cached_zone(assets)
 }
 
+pub(in crate::host) fn withdrawal_zone() -> ZoneCache {
+    let area = eq_client_assets::ZoneAsset {
+        collision: eq_client_movement::fixtures::route_scene(false),
+        regions: ZoneRegions::test_region_above(-100.),
+        ..Default::default()
+    };
+    let triangles = collision_triangles(&area);
+    let assets = zone_assets(area);
+    load_mesh(None, "arena", &triangles, &assets).unwrap();
+    cached_zone(assets)
+}
+
 pub(in crate::host) fn ready_zone() -> ZoneCache {
     cached_zone(wet_zone())
 }
