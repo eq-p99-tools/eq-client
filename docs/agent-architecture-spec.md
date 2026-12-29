@@ -1,5 +1,9 @@
 # Agent Control Architecture Spec (Living-Server Hybrid Agents)
 
+**Current server restriction.** Per-run approval for public servers is still
+planned. Until it is implemented, both `ma-headless` and the graphical client
+in policy or recording mode refuse public servers.
+
 [Documentation index](README.md) · [Architecture](../ARCHITECTURE.md) · [Agent training spec](agent-training-spec.md)
 
 > **Target Vision:** A living private EQEmu server populated by many concurrent AI agents that behave like real players—claiming camps, fighting solo and in groups, farming items, zoning, and socializing—driven by a **two-tier hybrid AI stack** (a small, fast locally trained tactical model + a slower strategic/social planner).
@@ -724,6 +728,10 @@ The shared Rust library provides [a nonblocking loopback transport](../crates/eq
 ## 8. `.eqtraj` File Format, Causal Pairing & Recurrent-State Lifecycle (`record.rs`)
 
 ### `.eqtraj` File Layout
+
+The [writer's close report](agent-runtime.md#read-the-recording) is a separate
+JSON file. It does not change the v1 header, frames or fixtures.
+
 Every `.eqtraj` file consists of:
 1. **Fixed 8-byte magic header:** `b"EQTRJ001"`
 2. **Length-prefixed MessagePack `TrajectoryFileHeader`:**

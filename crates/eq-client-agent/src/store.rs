@@ -5,7 +5,7 @@ use crate::{FrameError, TrajectoryFileHeader, TrajectoryFrame};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     thread::{self, JoinHandle},
 };
@@ -52,10 +52,36 @@ pub struct RecordingReport {
     pub error: Option<RecordingError>,
 }
 
+impl RecordingReport {
+    fn publish(&self, path: &Path) -> io::Result<()> {
+        // Do not copy paths or encoder diagnostics into a portable report.
+        let error = self.error.as_ref().map(|error| match error {
+            RecordingError::Compression => "compression",
+            RecordingError::Limit => "limit",
+            RecordingError::Full => "full",
+            RecordingError::Closed => "closed",
+            RecordingError::Worker => "worker",
+            RecordingError::Frame(_) => "frame",
+            RecordingError::Io(_) => "io",
+        });
+        let data = serde_json::json!({
+            "frames": self.frames, "bytes": self.bytes, "lost": self.lost, "error": error
+        });
+        let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(&mut temp, &data)?;
+        temp.as_file().sync_all()?;
+        temp.into_temp_path()
+            .persist_noclobber(path)
+            .map_err(|failure| failure.error)
+    }
+}
+
 /// One writer for a new recording. Call [`Self::finish`] off the simulation
 /// thread to wait for the last writes and observe errors.
 #[must_use]
 pub struct TrajectoryWriter {
+    report_path: PathBuf,
     queue: Option<SyncSender<TrajectoryFrame>>,
     worker: JoinHandle<RecordingReport>,
     submitted: u64,
@@ -68,7 +94,7 @@ impl TrajectoryWriter {
     ///
     /// # Errors
     /// Refuses compression, invalid headers, an insufficient budget and existing
-    /// files. Reports file and thread creation failures to the caller.
+    /// files, including an existing report. Reports file and thread creation failures.
     pub fn create(
         path: impl AsRef<Path>,
         header: TrajectoryFileHeader,
@@ -82,6 +108,14 @@ impl TrajectoryWriter {
         if bytes > max_bytes {
             return Err(RecordingError::Limit);
         }
+        let path = std::path::absolute(path)?;
+        let report_path = path.with_added_extension("report.json");
+        // An orphan report could make an interrupted new run look complete.
+        match report_path.symlink_metadata() {
+            Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists).into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -91,10 +125,13 @@ impl TrajectoryWriter {
         }
         let mut file = options.open(path)?;
         file.write_all(&prefix)?;
-        Self::spawn(move |queue| write_records(file, &header, queue, bytes, max_bytes))
+        Self::spawn(report_path, move |queue| {
+            write_records(file, &header, queue, bytes, max_bytes)
+        })
     }
 
     fn spawn(
+        report_path: PathBuf,
         run: impl FnOnce(Receiver<TrajectoryFrame>) -> RecordingReport + Send + 'static,
     ) -> Result<Self, RecordingError> {
         let (tx, rx) = sync_channel(QUEUE_FRAMES);
@@ -102,6 +139,7 @@ impl TrajectoryWriter {
             .name("trajectory".into())
             .spawn(move || run(rx))?;
         Ok(Self {
+            report_path,
             queue: Some(tx),
             worker,
             submitted: 0,
@@ -137,7 +175,8 @@ impl TrajectoryWriter {
     }
 
     /// Drain accepted frames, synchronize the file and join the worker.
-    /// A worker error takes precedence over a simultaneous full queue.
+    /// Publish the final counts beside the recording as `.report.json`.
+    /// A recording error takes precedence over a failure to publish the report.
     pub fn finish(mut self) -> RecordingReport {
         self.stop();
         let mut report = self.worker.join().unwrap_or_else(|_| RecordingReport {
@@ -147,6 +186,9 @@ impl TrajectoryWriter {
         report.lost = self.submitted - report.frames;
         if self.full && report.error.is_none() {
             report.error = Some(RecordingError::Full);
+        }
+        if let Err(error) = report.publish(&self.report_path) {
+            report.error.get_or_insert(RecordingError::Io(error));
         }
         report
     }
@@ -218,10 +260,19 @@ mod tests {
             fs::create_dir(&dir).unwrap();
             Self(dir.join("capture.eqtraj"))
         }
+
+        fn sidecar(&self) -> PathBuf {
+            self.0.with_file_name("capture.eqtraj.report.json")
+        }
+
+        fn report(&self) -> serde_json::Value {
+            serde_json::from_slice(&fs::read(self.sidecar()).unwrap()).unwrap()
+        }
     }
     impl Drop for Output {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
+            let _ = fs::remove_file(self.sidecar());
             let _ = fs::remove_dir(self.0.parent().unwrap());
         }
     }
@@ -232,6 +283,63 @@ mod tests {
         ))
         .unwrap();
         serde_json::from_value(fixture["frames"][0].take()).unwrap()
+    }
+
+    #[test]
+    fn only_finish_publishes_the_final_counts() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let mut writer = TrajectoryWriter::create(&path.0, header, 100_000).unwrap();
+        writer.submit(frame()).unwrap();
+        writer.stop();
+        assert!(!path.sidecar().exists());
+        assert!(writer.finish().error.is_none());
+        assert_eq!(
+            path.report(),
+            serde_json::json!({
+                "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
+                "lost": 0, "error": null
+            })
+        );
+        assert_eq!(fs::read_dir(path.0.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn an_orphan_report_cannot_certify_a_new_recording() {
+        let path = Output::new();
+        fs::write(path.sidecar(), b"existing").unwrap();
+        let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
+        assert!(matches!(
+            TrajectoryWriter::create(&path.0, header, 100_000),
+            Err(RecordingError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists
+        ));
+        assert!(!path.0.exists());
+        assert_eq!(fs::read(path.sidecar()).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn a_collision_at_finish_preserves_the_other_file_and_reports_failure() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
+        let writer = TrajectoryWriter::create(&path.0, header, 100_000).unwrap();
+        fs::write(path.sidecar(), b"existing").unwrap();
+        assert!(matches!(writer.finish().error, Some(RecordingError::Io(_))));
+        assert_eq!(fs::read(path.sidecar()).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(path.0.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_publish_failure_does_not_hide_the_recording_failure() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let cap = header.encode_prefix().unwrap().len() as u64;
+        let mut writer = TrajectoryWriter::create(&path.0, header, cap).unwrap();
+        writer.submit(frame()).unwrap();
+        fs::write(path.sidecar(), b"existing").unwrap();
+        let report = writer.finish();
+        assert!(matches!(report.error, Some(RecordingError::Limit)));
+        assert_eq!((report.frames, report.bytes, report.lost), (0, cap, 1));
+        assert_eq!(fs::read(path.sidecar()).unwrap(), b"existing");
     }
 
     #[test]
@@ -257,6 +365,12 @@ mod tests {
             assert_eq!((report.frames, report.lost), (2, 1));
             let bytes = fs::read(&path.0).unwrap();
             assert_eq!(report.bytes, bytes.len() as u64);
+            assert_eq!(
+                path.report(),
+                serde_json::json!({
+                    "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
+                })
+            );
             let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
             assert_eq!(recorded, header);
             let (first, rest) = decode_frame::<TrajectoryFrame>(rest).unwrap();
@@ -294,6 +408,12 @@ mod tests {
         let report = writer.finish();
         assert!(matches!(report.error, Some(RecordingError::Limit)));
         assert_eq!((report.frames, report.lost, report.bytes), (1, 1, cap));
+        assert_eq!(
+            path.report(),
+            serde_json::json!({
+                "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
+            })
+        );
         assert!(
             matches!(TrajectoryWriter::create(&path.0,header,cap),Err(RecordingError::Io(e)) if e.kind()==io::ErrorKind::AlreadyExists)
         );
@@ -314,7 +434,32 @@ mod tests {
             Some(RecordingError::Frame(FrameError::Version))
         ));
         assert_eq!((report.frames, report.lost), (0, 1));
+        assert_eq!(path.report()["error"], "frame");
         assert_eq!(fs::read(&path.0).unwrap(), header.encode_prefix().unwrap());
+    }
+
+    #[test]
+    fn a_worker_panic_does_not_claim_any_written_frames() {
+        let path = Output::new();
+        let mut file = File::create(&path.0).unwrap();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
+            file.write_all(&header.encode_prefix().unwrap()).unwrap();
+            let record = header.encode_record(queue.recv().unwrap()).unwrap();
+            file.write_all(&record).unwrap();
+            panic!("synthetic failure after writing a frame");
+        })
+        .unwrap();
+        writer.submit(frame()).unwrap();
+        assert!(matches!(
+            writer.finish().error,
+            Some(RecordingError::Worker)
+        ));
+        assert!(fs::metadata(&path.0).unwrap().len() > 0);
+        assert_eq!(
+            path.report(),
+            serde_json::json!({"frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+        );
     }
 
     #[test]
@@ -322,10 +467,13 @@ mod tests {
         let path = Output::new();
         let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
         let prefix = header.encode_prefix().unwrap();
-        fs::write(&path.0, &prefix).unwrap();
+        // Leave a partial tail that the read-only handle cannot truncate.
+        let mut partial = prefix.clone();
+        partial.extend_from_slice(&header.encode_record(frame()).unwrap()[..5]);
+        fs::write(&path.0, &partial).unwrap();
         let read_only = File::open(&path.0).unwrap();
         let bytes = prefix.len() as u64;
-        let mut writer = TrajectoryWriter::spawn(move |queue| {
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
             write_records(read_only, &header, queue, bytes, 100_000)
         })
         .unwrap();
@@ -333,13 +481,18 @@ mod tests {
         let report = writer.finish();
         assert!(matches!(report.error, Some(RecordingError::Io(_))));
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
-        assert_eq!(fs::read(&path.0).unwrap(), prefix);
+        assert_eq!(
+            path.report(),
+            serde_json::json!({"frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+        );
+        assert_eq!(fs::read(&path.0).unwrap(), partial);
     }
 
     #[test]
     fn a_full_queue_stops_capture_without_waiting_for_the_worker() {
         let (release, wait) = mpsc::channel();
-        let mut writer = TrajectoryWriter::spawn(move |queue| {
+        let path = Output::new();
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
             wait.recv().unwrap();
             RecordingReport {
                 frames: queue.into_iter().count() as u64,
@@ -360,5 +513,7 @@ mod tests {
         let report = writer.finish();
         assert!(matches!(report.error, Some(RecordingError::Full)));
         assert_eq!((report.frames, report.lost), (QUEUE_FRAMES as u64, 2));
+        assert_eq!(path.report()["error"], "full");
+        assert_eq!(path.report()["lost"], 2);
     }
 }
