@@ -16,6 +16,32 @@ use eq_client_movement::{Controls, Placements, melee::InputTrace, speed, stance}
 use glam::Vec3;
 use std::time::{Duration, Instant};
 
+/// The character's speed as a policy sees it: the whole way since the last
+/// decision. A frame's own speed covers half of that, and reads zero when the
+/// session's answer to a step falls into the other half.
+#[derive(Default)]
+pub(super) struct DecisionSpeed {
+    places: PositionHistory,
+    at: Option<Instant>,
+    pub(super) speed: Option<[f32; 3]>,
+}
+
+impl DecisionSpeed {
+    /// After a longer pause, the average since then says nothing about now.
+    const LONGEST: Duration = Duration::from_millis(500);
+
+    pub(super) fn decide(&mut self, world: &ClientWorld, start: Instant, now: Instant) {
+        if self
+            .at
+            .is_some_and(|at| now.saturating_duration_since(at) > Self::LONGEST)
+        {
+            self.places = PositionHistory::default();
+        }
+        self.at = Some(now);
+        self.speed = self.places.sample(world, start, now);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) spells: super::spells::Spells,
@@ -34,6 +60,7 @@ pub(super) struct Motion {
     history: PositionHistory,
     frame_velocity: Option<[f32; 3]>,
     command_velocity: Option<[f32; 3]>,
+    decisions: DecisionSpeed,
     start: Option<Instant>,
     previous: Option<Instant>,
 }
@@ -106,6 +133,7 @@ impl Motion {
             self.history = PositionHistory::default();
             self.frame_velocity = None;
             self.command_velocity = None;
+            self.decisions = DecisionSpeed::default();
             self.driver.clear();
             self.previous = None;
             self.start = Some(now);
@@ -163,11 +191,14 @@ impl Motion {
             })
     }
 
+    /// `decision` starts a new decision. A reply to the last one keeps the
+    /// speed that decision saw.
     pub(super) fn tick(
         &mut self,
         world: &ClientWorld,
         now: Instant,
         elapsed: Duration,
+        decision: bool,
     ) -> Option<ObservationInput> {
         let at = world.player()?.position;
         let origin = Vec3::from_array(eq_client_core::render_position(at));
@@ -185,13 +216,16 @@ impl Motion {
             self.command_velocity?;
             self.ground = self.zone.resample(floor, world, now);
         }
+        if decision {
+            self.decisions.decide(world, self.start?, now);
+        }
         let floor = self.ground.as_ref()?;
         let recent = self.controls.sample.recent.last_second(now);
         let sight = target_sight(world, &floor.collision, now);
         Some(ObservationInput {
             now,
             elapsed,
-            velocity: self.frame_velocity?,
+            velocity: self.decisions.speed.or(self.frame_velocity)?,
             stuck: self.driver.blocked()
                 || (recent.samples > 1 && recent.asked > 0. && recent.moved <= f32::EPSILON),
             in_combat: world.attack_off_waits(),

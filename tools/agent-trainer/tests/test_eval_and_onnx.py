@@ -321,7 +321,7 @@ def test_eval_arena_empty_trials_and_observation_revision_gate(tmp_path: Path) -
     with pytest.raises(ValueError, match=r"for evaluation.*missing report sidecar"):
         evaluate_trial_files("solo_flat_melee", [missing_cand], [ok_base])
 
-    # Incomplete/lossy trial even with revision 2 -> refused
+    # Incomplete/lossy trial even with the current revision -> refused
     with pytest.raises(ValueError, match=r"incomplete trial recording.*lost=1"):
         evaluate_trial_files("solo_flat_melee", [ok_cand], [lossy_base])
 

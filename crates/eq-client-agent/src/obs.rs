@@ -64,7 +64,8 @@ pub struct SelfObs {
     pub class_id: u8,
     /// World position in EQ axis order.
     pub pos: [f32; 3],
-    /// World velocity in the same axes as the position.
+    /// How far the character moved since the previous decision, per second, in
+    /// the same axes as the position. Not the speed of the last frame.
     pub vel: [f32; 3],
     /// Absolute heading in `[0, 512)`, excluded from Tier 1 neural input.
     pub heading: f32,
