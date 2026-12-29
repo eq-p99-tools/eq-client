@@ -296,6 +296,9 @@ impl Pull {
         let puller = sessions
             .iter()
             .position(|s| plan.roles[s.host.slot as usize - 1] == Role::Puller);
+        if let Some(orders) = self.retreat.orders(plan, sessions, now) {
+            return Ok(orders);
+        }
         let mut directive = None;
         if let Some(i) = puller {
             sessions[i].host.sight.watch();

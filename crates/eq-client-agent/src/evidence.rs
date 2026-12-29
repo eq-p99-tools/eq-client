@@ -62,6 +62,17 @@ impl ObservationOwner {
         self.actors.victims.group_attacked(world, elapsed, hold)
     }
 
+    pub(crate) fn group_attackers<'a>(
+        &'a self,
+        world: &'a ClientWorld,
+        elapsed: Duration,
+    ) -> impl Iterator<Item = (u16, bool)> + 'a {
+        self.actors
+            .victims
+            .group_attackers(world, elapsed)
+            .map(|(id, _, personal)| (id, personal))
+    }
+
     pub(crate) fn consider_idle(&self, id: u16) -> bool {
         self.book.consider_idle(id)
     }

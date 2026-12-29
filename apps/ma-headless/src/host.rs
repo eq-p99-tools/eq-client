@@ -682,12 +682,22 @@ impl Host {
     }
 
     pub(crate) fn pull_world(&self, now: Instant) -> Option<&ClientWorld> {
-        (self.queue.group_managed
-            && !self.done()
-            && !self.camp_due(now)
-            && self.world.in_world()
-            && !self.world.is_dead())
-        .then_some(&self.world)
+        (self.in_run(now) && self.world.in_world() && !self.world.is_dead()).then_some(&self.world)
+    }
+
+    /// Still part of the group's run, dead or alive.
+    pub(crate) fn in_run(&self, now: Instant) -> bool {
+        self.queue.group_managed && !self.done() && !self.camp_due(now)
+    }
+
+    pub(crate) fn camp_dead(&self, now: Instant) -> bool {
+        self.in_run(now) && self.world.is_dead()
+    }
+
+    pub(crate) fn camp_attackers(&self, now: Instant) -> impl Iterator<Item = (u16, bool)> + '_ {
+        self.controller
+            .iter()
+            .flat_map(move |agent| agent.group_attackers(&self.world, self.elapsed(now)))
     }
 
     pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {

@@ -207,6 +207,7 @@ pub(crate) struct Member<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Phase {
+    Escape([f32; 3]),
     Hold,
     Return,
     WalkOut([f32; 3]),
@@ -220,6 +221,12 @@ impl Phase {
     // restores this slot's role, filters and recovery thresholds.
     pub fn goal(self, mut launch: GoalSource) -> GoalSource {
         match self {
+            Self::Escape([x, y, z]) => launch.set_goal(GoalDirective::MoveTo {
+                x,
+                y,
+                z,
+                stop_radius: 3.,
+            }),
             Self::WalkOut([x, y, z]) => launch.set_goal(GoalDirective::MoveTo {
                 x,
                 y,

@@ -1,5 +1,6 @@
 //! Only a planned tag can start a pull. Ordinary defense stays independent.
 mod handover;
+mod retreat;
 mod walk;
 use super::{Plan, Role};
 use crate::session::Session;
@@ -49,6 +50,7 @@ pub(crate) struct Pull {
     clocks: walk::Clocks,
     departed: [bool; 6],
     assisting: bool,
+    retreat: retreat::Retreat,
 }
 
 struct Flight {

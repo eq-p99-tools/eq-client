@@ -12,11 +12,12 @@ use std::{collections::BTreeMap, time::Duration};
 mod chase;
 pub(crate) use chase::{Chases, fleeing};
 
-/// One member's local spawn identities for this pull. Only the returning
-/// puller keeps moving when struck by one of these creatures.
+/// Veto targets for one member. A returning puller ignores held attackers.
+/// During a group retreat, every escaping member ignores all attackers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PullHold {
     returning: bool,
+    retreating: bool,
     held: std::collections::BTreeSet<(u16, u64)>,
     follows_tank: bool,
 }
@@ -26,8 +27,17 @@ impl PullHold {
     pub fn new(returning: bool, held: impl IntoIterator<Item = (u16, u64)>) -> Self {
         Self {
             returning,
+            retreating: false,
             held: held.into_iter().collect(),
             follows_tank: false,
+        }
+    }
+
+    /// During escape the veto includes new arrivals and personal attackers.
+    pub fn retreat() -> Self {
+        Self {
+            retreating: true,
+            ..Self::default()
         }
     }
 
@@ -40,11 +50,11 @@ impl PullHold {
     }
 
     pub(crate) fn veto(&self, id: u16, revision: u64, hitting_me: bool) -> bool {
-        (self.returning || !hitting_me) && self.held.contains(&(id, revision))
+        self.retreating || (self.returning || !hitting_me) && self.held.contains(&(id, revision))
     }
 
     pub(crate) fn lists(&self, key: (u16, u64)) -> bool {
-        self.held.contains(&key)
+        self.retreating || self.held.contains(&key)
     }
 
     pub(crate) fn holds(&self, actor: &ActorObs) -> bool {
@@ -429,27 +439,31 @@ impl LatestVictims {
         now: Duration,
         hold: &PullHold,
     ) -> bool {
-        if !world.in_world() || world.session_id() != Some(self.admission) {
-            return false;
-        }
-        let Some(me) = world.player() else {
-            return false;
-        };
+        self.group_attackers(world, now)
+            .any(|(id, revision, personal)| !hold.veto(id, revision, personal))
+    }
+
+    // A held attacker still matters for deciding whether to evacuate.
+    pub(crate) fn group_attackers<'a>(
+        &'a self,
+        world: &'a eq_client_core::world::ClientWorld,
+        now: Duration,
+    ) -> impl Iterator<Item = (u16, u64, bool)> + 'a {
+        let me = world
+            .player()
+            .filter(|_| world.in_world() && world.session_id() == Some(self.admission))
+            .map(|p| (p.spawn_id, self.admission));
         let mut roster = None;
-        self.contacts.iter().any(|(&id, contact)| {
-            let Some(victim) = contact.current_victim(now) else {
-                return false;
-            };
-            !hold.veto(
-                id,
-                contact.revision,
-                victim == (me.spawn_id, self.admission),
-            ) && contact.live_npc(world, id)
-                && (victim == (me.spawn_id, self.admission)
+        self.contacts.iter().filter_map(move |(&id, contact)| {
+            let victim = contact.current_victim(now)?;
+            let personal = victim == me?;
+            (contact.live_npc(world, id)
+                && (personal
                     || roster
                         .get_or_insert_with(|| crate::resources::observed_roster(world))
                         .iter()
-                        .any(|member| member.spawn_id.zip(member.revision) == Some(victim)))
+                        .any(|member| member.spawn_id.zip(member.revision) == Some(victim))))
+            .then_some((id, contact.revision, personal))
         })
     }
 
