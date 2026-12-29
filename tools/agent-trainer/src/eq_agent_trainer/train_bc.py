@@ -17,10 +17,13 @@ Implements `docs/agent-training-spec.md` Sections 4, 5, 7, and 8:
 from __future__ import annotations
 
 import argparse
+import ctypes
+import dataclasses
 import json
 import logging
 import math
 import random
+import sys
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
@@ -33,7 +36,12 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
 
-from eq_agent_trainer.constants import ABILITY_SLOTS, MAX_GROUP_MEMBERS, MAX_NEARBY_ACTORS
+from eq_agent_trainer.constants import (
+    ABILITY_SLOTS,
+    LOCOMOTION_MODES,
+    MAX_GROUP_MEMBERS,
+    MAX_NEARBY_ACTORS,
+)
 from eq_agent_trainer.contract import TrajectoryFrame
 from eq_agent_trainer.dataset import (
     EpisodeKey,
@@ -65,6 +73,7 @@ from eq_agent_trainer.featurizer import (
     SELF_DIM,
     STEER_DIM,
     TARGET_PTR_ASSIST_OFFSET,
+    TARGET_PTR_CLEAR,
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
     EventRingAccumulator,
@@ -124,6 +133,8 @@ class BCTrainConfig:
     enable_tensorboard: bool = True
     # Test/recovery escape hatch only; never allow files without the trainer's revision by default.
     allow_legacy_recordings: bool = False
+    # Disable LocomotionMode::Steer (and continuous steer head) for heuristic-only Stage 1 runs.
+    allow_steer: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -194,9 +205,25 @@ class BCChunkBatch:
     valid_step: Tensor  # bool[B, W] (False on right-padded slots for short episodes)
 
 
+@dataclass(frozen=True, slots=True)
+class ActionClassMetrics:
+    """Per-action support, prediction count, recall, precision, and false-positive rate."""
+
+    support: int = 0
+    predicted: int = 0
+    true_positives: int = 0
+    false_positives: int = 0
+    recall: float | None = None
+    precision: float | None = None
+    fp_rate: float = 0.0
+
+    def to_dict(self) -> dict[str, int | float | None]:
+        return asdict(self)
+
+
 @dataclass(slots=True)
 class BCEvalMetrics:
-    """Loss, per-head accuracy, steer MSE, masked-human counters, and rare-event recall."""
+    """Loss, per-head accuracy, steer MSE, masked-human counters, rare recall, and per-action PR."""
 
     loss: float = 0.0
     supervised_steps: int = 0
@@ -209,6 +236,7 @@ class BCEvalMetrics:
         default_factory=lambda: {h: 0 for h in HEAD_NAMES}
     )
     rare_recall: dict[str, float] = field(default_factory=dict)
+    action_metrics: dict[str, ActionClassMetrics] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -219,6 +247,7 @@ class BCEvalMetrics:
             "masked_human_action_count": dict(self.masked_human_action_count),
             "masked_total_action_count": dict(self.masked_total_action_count),
             "rare_recall": dict(self.rare_recall),
+            "action_metrics": {k: v.to_dict() for k, v in self.action_metrics.items()},
         }
 
 
@@ -308,7 +337,11 @@ def prepare_episode(
         # Recompute combat masks with the recorded target-mutation barrier state.
         masks = (
             compute_action_masks(
-                frame.obs, feat.ordered_entities, feat.ordered_group, target_changed=True
+                frame.obs,
+                feat.ordered_entities,
+                feat.ordered_group,
+                target_changed=True,
+                allow_steer=featurizer_config.allow_steer,
             )
             if labels.target_changed
             else feat.masks
@@ -622,7 +655,7 @@ def compute_bc_chunk_loss(
     ab_labels = batch.ability[:, burn_in:]
     pos_labels = batch.posture[:, burn_in:]
 
-    mode_loss, mh_mode, mt_mode, c_mode, n_mode, _, _ = _masked_head_ce(
+    mode_loss, mh_mode, mt_mode, c_mode, n_mode, mode_preds, mode_valid = _masked_head_ce(
         out.locomotion_logits,
         loco_labels,
         batch.locomotion_mask[:, burn_in:],
@@ -638,7 +671,7 @@ def compute_bc_chunk_loss(
         is_human,
         non_noop_weight=cfg.non_noop_weight,
     )
-    atk_loss, mh_atk, mt_atk, c_atk, n_atk, _, _ = _masked_head_ce(
+    atk_loss, mh_atk, mt_atk, c_atk, n_atk, atk_preds, atk_valid = _masked_head_ce(
         out.auto_attack_logits,
         atk_labels,
         batch.auto_attack_mask[:, burn_in:],
@@ -700,6 +733,75 @@ def compute_bc_chunk_loss(
     sit_pos = pos_valid & (pos_labels == 2)
     switch_pos = ptr_valid & (ptr_labels > 0)
 
+    def _cls_counts(
+        valid_m: Tensor,
+        labels_t: Tensor,
+        preds_t: Tensor,
+        pos_cond: Tensor,
+        pred_cond: Tensor,
+        *,
+        exact_match: bool = False,
+    ) -> dict[str, int]:
+        sup = valid_m & pos_cond
+        prd = valid_m & pred_cond
+        tp_m = (sup & prd & (preds_t == labels_t)) if exact_match else (sup & prd)
+        fp_m = prd & (~tp_m)
+        return {
+            "support": int(sup.sum().item()),
+            "predicted": int(prd.sum().item()),
+            "tp": int(tp_m.sum().item()),
+            "fp": int(fp_m.sum().item()),
+            "valid": int(valid_m.sum().item()),
+        }
+
+    action_counts: dict[str, dict[str, int]] = {}
+    for idx, name in enumerate(LOCOMOTION_MODES):
+        action_counts[f"loco:{name}"] = _cls_counts(
+            mode_valid, loco_labels, mode_preds, loco_labels == idx, mode_preds == idx
+        )
+    action_counts["target:switch"] = _cls_counts(
+        ptr_valid, ptr_labels, ptr_preds, ptr_labels > 0, ptr_preds > 0, exact_match=True
+    )
+    action_counts["target:clear"] = _cls_counts(
+        ptr_valid,
+        ptr_labels,
+        ptr_preds,
+        ptr_labels == TARGET_PTR_CLEAR,
+        ptr_preds == TARGET_PTR_CLEAR,
+    )
+    action_counts["target:assist"] = _cls_counts(
+        ptr_valid,
+        ptr_labels,
+        ptr_preds,
+        (ptr_labels >= TARGET_PTR_ASSIST_OFFSET) & (ptr_labels < TARGET_PTR_ENTITY_OFFSET),
+        (ptr_preds >= TARGET_PTR_ASSIST_OFFSET) & (ptr_preds < TARGET_PTR_ENTITY_OFFSET),
+        exact_match=True,
+    )
+    action_counts["target:entity"] = _cls_counts(
+        ptr_valid,
+        ptr_labels,
+        ptr_preds,
+        ptr_labels >= TARGET_PTR_ENTITY_OFFSET,
+        ptr_preds >= TARGET_PTR_ENTITY_OFFSET,
+        exact_match=True,
+    )
+    action_counts["auto_attack:AttackOn"] = _cls_counts(
+        atk_valid, atk_labels, atk_preds, atk_labels == 1, atk_preds == 1
+    )
+    action_counts["auto_attack:AttackOff"] = _cls_counts(
+        atk_valid, atk_labels, atk_preds, atk_labels == 2, atk_preds == 2
+    )
+    for idx, name in enumerate(ABILITY_SLOTS, start=1):
+        action_counts[f"ability:{name}"] = _cls_counts(
+            ab_valid, ab_labels, ab_preds, ab_labels == idx, ab_preds == idx
+        )
+    action_counts["posture:Stand"] = _cls_counts(
+        pos_valid, pos_labels, pos_preds, pos_labels == 1, pos_preds == 1
+    )
+    action_counts["posture:Sit"] = _cls_counts(
+        pos_valid, pos_labels, pos_preds, pos_labels == 2, pos_preds == 2
+    )
+
     stats: dict[str, Any] = {
         "loss": float(total_loss.detach().item()),
         "supervised_steps": int((base_w > 0.0).sum().item()),
@@ -745,6 +847,7 @@ def compute_bc_chunk_loss(
             "sit": int(sit_pos.sum().item()),
             "target_switch": int(switch_pos.sum().item()),
         },
+        "action_counts": action_counts,
     }
     return total_loss, stats
 
@@ -763,6 +866,7 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
     rare_total = {"taunt": 0, "assist": 0, "sit": 0, "target_switch": 0}
     steer_mse_sum = 0.0
     steer_cnt = 0
+    agg_actions: dict[str, dict[str, int]] = {}
 
     for st in chunk_stats:
         steps = int(st["supervised_steps"])
@@ -778,6 +882,15 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
         for r in rare_hits:
             rare_hits[r] += st["rare_hits"][r]
             rare_total[r] += st["rare_total"][r]
+        for action_name, counts in st.get("action_counts", {}).items():
+            dst = agg_actions.setdefault(
+                action_name, {"support": 0, "predicted": 0, "tp": 0, "fp": 0, "valid": 0}
+            )
+            dst["support"] += int(counts["support"])
+            dst["predicted"] += int(counts["predicted"])
+            dst["tp"] += int(counts["tp"])
+            dst["fp"] += int(counts["fp"])
+            dst["valid"] += int(counts["valid"])
 
     metrics.loss = (
         weighted_loss_sum / metrics.supervised_steps if metrics.supervised_steps > 0 else 0.0
@@ -791,7 +904,108 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
     metrics.rare_recall = {
         r: (rare_hits[r] / rare_total[r] if rare_total[r] > 0 else 0.0) for r in rare_hits
     }
+    metrics.action_metrics = {
+        name: ActionClassMetrics(
+            support=c["support"],
+            predicted=c["predicted"],
+            true_positives=c["tp"],
+            false_positives=c["fp"],
+            recall=(c["tp"] / c["support"] if c["support"] > 0 else None),
+            precision=(c["tp"] / c["predicted"] if c["predicted"] > 0 else None),
+            fp_rate=(c["fp"] / (c["valid"] - c["support"]) if c["valid"] > c["support"] else 0.0),
+        )
+        for name, c in agg_actions.items()
+    }
     return metrics
+
+
+def summarize_dataset_action_counts(
+    episodes: Sequence[PreparedEpisode],
+) -> dict[str, dict[str, int]]:
+    """Return exact ground-truth label frequency counts per discrete head over supervised steps."""
+    loco_counts = {name: 0 for name in LOCOMOTION_MODES}
+    atk_names = ("NoOp", "AttackOn", "AttackOff")
+    atk_counts = dict.fromkeys(atk_names, 0)
+    ab_names = ("NoOp", *ABILITY_SLOTS)
+    ab_counts = dict.fromkeys(ab_names, 0)
+    pos_names = ("NoOp", "Stand", "Sit")
+    pos_counts = dict.fromkeys(pos_names, 0)
+    ptr_counts = {"NoOp": 0, "Clear": 0, "Assist": 0, "Entity": 0}
+
+    for ep in episodes:
+        sup = ep.sample_weight > 0.0
+        if not np.any(sup):
+            continue
+        for k, v in zip(*np.unique(ep.locomotion_mode[sup], return_counts=True), strict=True):
+            loco_counts[LOCOMOTION_MODES[int(k)]] += int(v)
+        for k, v in zip(*np.unique(ep.auto_attack[sup], return_counts=True), strict=True):
+            atk_counts[atk_names[int(k)]] += int(v)
+        for k, v in zip(*np.unique(ep.ability[sup], return_counts=True), strict=True):
+            ab_counts[ab_names[int(k)]] += int(v)
+        for k, v in zip(*np.unique(ep.posture[sup], return_counts=True), strict=True):
+            pos_counts[pos_names[int(k)]] += int(v)
+        for k, v in zip(*np.unique(ep.target_ptr[sup], return_counts=True), strict=True):
+            idx = int(k)
+            cnt = int(v)
+            if idx == 0:
+                ptr_counts["NoOp"] += cnt
+            elif idx == TARGET_PTR_CLEAR:
+                ptr_counts["Clear"] += cnt
+            elif TARGET_PTR_ASSIST_OFFSET <= idx < TARGET_PTR_ENTITY_OFFSET:
+                ptr_counts["Assist"] += cnt
+            else:
+                ptr_counts["Entity"] += cnt
+
+    return {
+        "locomotion_mode": loco_counts,
+        "target_ptr": ptr_counts,
+        "auto_attack": atk_counts,
+        "ability": ab_counts,
+        "posture": pos_counts,
+    }
+
+
+def _process_peak_rss_mb() -> float | None:
+    """Return peak process resident memory in MiB (Windows `GetProcessMemoryInfo` or POSIX)."""
+    if sys.platform == "win32":
+        try:
+
+            class _ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            get_proc = ctypes.windll.kernel32.GetCurrentProcess
+            get_proc.restype = ctypes.c_void_p
+            get_mem = ctypes.windll.psapi.GetProcessMemoryInfo
+            get_mem.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+            get_mem.restype = ctypes.c_int
+            handle = get_proc()
+            ok = get_mem(handle, ctypes.byref(counters), counters.cb)
+            if ok:
+                return round(counters.PeakWorkingSetSize / (1024.0 * 1024.0), 2)
+        except Exception:
+            return None
+        return None
+    try:
+        import resource
+
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+        return round(rss / divisor, 2)
+    except Exception:
+        return None
 
 
 def load_episodes_from_paths(
@@ -997,6 +1211,8 @@ class BCTrainResult:
     val_episodes: int
     final_train_metrics: BCEvalMetrics
     best_val_metrics: BCEvalMetrics
+    peak_rss_mb: float | None = None
+    dataset_action_counts: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def train_bc(
@@ -1036,7 +1252,17 @@ def train_bc(
                 "Requested featurizer_config does not match init_checkpoint featurizer_config"
             )
 
-    resolved_fcfg = featurizer_config or init_fcfg or DEFAULT_FEATURIZER_CONFIG
+    if featurizer_config is not None:
+        resolved_fcfg = featurizer_config
+    elif init_fcfg is not None:
+        resolved_fcfg = init_fcfg
+    else:
+        resolved_fcfg = dataclasses.replace(DEFAULT_FEATURIZER_CONFIG, allow_steer=cfg.allow_steer)
+    if not cfg.allow_steer and resolved_fcfg.allow_steer:
+        raise ValueError(
+            "BCTrainConfig.allow_steer=False conflicts with "
+            "resolved featurizer_config.allow_steer=True"
+        )
     if cfg.policy_version is not None:
         resolved_policy_version = int(cfg.policy_version)
     elif init_checkpoint is not None:
@@ -1047,6 +1273,7 @@ def train_bc(
     prepared = load_episodes_from_paths(dataset_paths, cfg, featurizer_config=resolved_fcfg)
     if not prepared:
         raise ValueError("No episodes loaded from dataset_paths")
+    dataset_action_counts = summarize_dataset_action_counts(prepared)
 
     by_key: dict[EpisodeKey, list[PreparedEpisode]] = defaultdict(list)
     for ep in prepared:
@@ -1164,6 +1391,21 @@ def train_bc(
         if writer is not None:
             writer.close()
 
+    peak_rss_mb = _process_peak_rss_mb()
+    (out_dir / "metrics.json").write_text(
+        json.dumps(
+            {
+                "peak_rss_mb": peak_rss_mb,
+                "dataset_action_counts": dataset_action_counts,
+                "final_train_metrics": final_train_metrics.to_dict(),
+                "best_val_metrics": best_val_metrics.to_dict(),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     return BCTrainResult(
         run_dir=out_dir,
         best_checkpoint=best_checkpoint,
@@ -1171,6 +1413,8 @@ def train_bc(
         val_episodes=len(val_eps),
         final_train_metrics=final_train_metrics,
         best_val_metrics=best_val_metrics,
+        peak_rss_mb=peak_rss_mb,
+        dataset_action_counts=dataset_action_counts,
     )
 
 
@@ -1213,6 +1457,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "observation_revision (for tests only; never enabled by default)."
         ),
     )
+    parser.add_argument(
+        "--disable-steer",
+        action="store_true",
+        help=(
+            "Mask out LocomotionMode::Steer (and continuous steer) during both training and "
+            "serving; use for heuristic-only Stage 1 recordings that contain no Steer actions."
+        ),
+    )
     return parser
 
 
@@ -1233,6 +1485,7 @@ def main(argv: list[str] | None = None) -> None:
         policy_version=args.policy_version,
         enable_tensorboard=not args.no_tensorboard,
         allow_legacy_recordings=args.allow_legacy_recordings,
+        allow_steer=not args.disable_steer,
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(

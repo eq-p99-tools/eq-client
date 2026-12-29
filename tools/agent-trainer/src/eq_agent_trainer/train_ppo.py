@@ -839,6 +839,7 @@ class RolloutCollector:
                     rec.featurized.ordered_entities,
                     rec.featurized.ordered_group,
                     target_changed=True,
+                    allow_steer=bool(rec.featurized.masks.locomotion_mode[1]),
                 )
                 if t_changed
                 else rec.featurized.masks

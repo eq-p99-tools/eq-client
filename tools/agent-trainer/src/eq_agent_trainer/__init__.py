@@ -145,9 +145,11 @@ from eq_agent_trainer.model import (
 )
 from eq_agent_trainer.rewards import RewardBreakdown, RewardEngine
 from eq_agent_trainer.train_bc import (
+    ActionClassMetrics,
     BCEvalMetrics,
     BCTrainConfig,
     BCTrainResult,
+    summarize_dataset_action_counts,
     train_bc,
 )
 from eq_agent_trainer.train_ppo import (
@@ -188,6 +190,7 @@ __all__ = [
     "TURN_RATE_HEADING_UNITS_PER_SEC",
     "AbilityState",
     "ActionBatch",
+    "ActionClassMetrics",
     "ActionLabels",
     "ActionMasks",
     "ActionOutcome",
@@ -293,6 +296,7 @@ __all__ = [
     "run_ppo_server_and_learner",
     "save_policy_weights",
     "split_episodes_by_id",
+    "summarize_dataset_action_counts",
     "target_ptr_changes_target",
     "train_bc",
     "unpack_policy_checkpoint",

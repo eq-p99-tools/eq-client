@@ -144,6 +144,7 @@ class FeaturizerConfig:
     ray_scale: float = 50.0
     cooldown_scale_ms: float = 10000.0
     dmg_log_scale: float = 2.0
+    allow_steer: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -419,6 +420,7 @@ def compute_action_masks(
     ordered_group: tuple[GroupMemberObs, ...],
     *,
     target_changed: bool = False,
+    allow_steer: bool = True,
 ) -> ActionMasks:
     """Compute hard action masks matching Section 3 of `docs/agent-training-spec.md`.
 
@@ -434,7 +436,7 @@ def compute_action_masks(
     # 1a. Locomotion Mode: [Idle, Steer, StickTarget, NavigateToGoal]
     loco_mask = np.zeros(LOCOMOTION_MODE_DIM, dtype=np.bool_)
     loco_mask[0] = True  # Idle always allowed
-    loco_mask[1] = True  # Steer allowed (continuous steer outputs zeroed if Sitting/stunned)
+    loco_mask[1] = bool(allow_steer)  # Steer disabled for heuristic-only Stage 1 policies
     has_living_target = (
         obs.target is not None
         and obs.target.posture != "Dead"
@@ -446,7 +448,7 @@ def compute_action_masks(
     loco_mask[3] = bool(obs.nav_hint.navmesh_ready and has_spatial_dest and can_act and standing)
 
     # 1b. Continuous Steer zeroing gate
-    steer_active = bool(self_s.posture != "Sitting" and can_act)
+    steer_active = bool(allow_steer and self_s.posture != "Sitting" and can_act)
 
     # 2. Target Pointer: [NoChange, ClearTarget, Assist_0..5, Entity_0..23]
     target_mask = np.zeros(TARGET_PTR_DIM, dtype=np.bool_)
@@ -802,7 +804,11 @@ def featurize_observation(
             row[8] = 1.0
 
     masks = compute_action_masks(
-        obs, ordered_entities, ordered_group, target_changed=target_changed
+        obs,
+        ordered_entities,
+        ordered_group,
+        target_changed=target_changed,
+        allow_steer=config.allow_steer,
     )
     return FeaturizedObservation(
         self_vec=self_vec,
