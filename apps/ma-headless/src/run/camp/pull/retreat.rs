@@ -6,6 +6,9 @@ use eq_client_agent::PullHold;
 use std::{collections::BTreeSet, time::Instant};
 
 const LEVEL_GAP: u8 = 10;
+// A healthy group can beat a larger pull. Below this health, a member under
+// attack shows that it is losing.
+const LOSING: u8 = 50;
 
 // A member who died and came back alone is not at hand yet.
 fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'static str> {
@@ -13,6 +16,7 @@ fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'sta
     let mut living = 0;
     let mut highest = 0;
     let mut strongest: u8 = 0;
+    let mut losing = false;
     // Each client has its own revisions, but the same zone spawn IDs.
     let mut attackers = BTreeSet::new();
     for session in sessions {
@@ -23,11 +27,14 @@ fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'sta
         let Some(player) = world.player() else {
             continue;
         };
-        if !fallen[host.slot as usize - 1] {
+        let at_hand = !fallen[host.slot as usize - 1];
+        let weak = at_hand && world.observed_player_health().is_some_and(|hp| hp < LOSING);
+        if at_hand {
             living += 1;
             highest = highest.max(player.level);
         }
-        for id in host.camp_attackers(now) {
+        for (id, personal) in host.camp_attackers(now) {
+            losing |= weak && personal;
             if let Some(enemy) = world.spawn(id) {
                 attackers.insert(id);
                 strongest = strongest.max(enemy.state.level);
@@ -36,8 +43,8 @@ fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'sta
     }
     if dead >= 2 {
         Some("two members dead")
-    } else if attackers.len() > living {
-        Some("outnumbered")
+    } else if losing && attackers.len() > living {
+        Some("outnumbered and losing")
     } else if highest > 0 && strongest.saturating_sub(highest) >= LEVEL_GAP {
         Some("attacker far above group level")
     } else {

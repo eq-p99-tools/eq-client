@@ -689,7 +689,7 @@ impl Host {
         self.in_run(now) && self.world.is_dead()
     }
 
-    pub(crate) fn camp_attackers(&self, now: Instant) -> impl Iterator<Item = u16> + '_ {
+    pub(crate) fn camp_attackers(&self, now: Instant) -> impl Iterator<Item = (u16, bool)> + '_ {
         self.controller
             .iter()
             .flat_map(move |agent| agent.group_attackers(&self.world, self.elapsed(now)))

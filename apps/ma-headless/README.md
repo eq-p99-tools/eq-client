@@ -186,8 +186,10 @@ A helper finishes the opponent it is fighting, even when another one
 hits it, because the tank takes that one back. A fleeing opponent still
 comes first.
 
-Two members dead, more distinct attackers than living members, or an attacker
-at least ten levels above the highest living member trigger a retreat.
+Two members dead, or an attacker at least ten levels above the highest living
+member, trigger a retreat. So do more distinct attackers than living members
+once a living member under attack is below 50% health. A healthy group fights
+a larger pull.
 A death counts until everyone in the run is alive and back at camp with nobody
 attacking. Until then a member who respawned does not count as living.
 The group counts recent attacks even during a pull. Every survivor heads

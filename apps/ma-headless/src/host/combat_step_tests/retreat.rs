@@ -34,6 +34,7 @@ fn two_deaths_send_the_survivor_to_safety() {
 #[test]
 fn count_distinct_opponents_even_when_held_or_seen_by_multiple_members() {
     let mut party = Party::setup(Some(&mut camp_floor()));
+    health(&mut party, 0, 49);
     party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
     party.incoming(1, 42);
     party.incoming(1, 45);
@@ -259,5 +260,34 @@ fn a_member_who_respawned_far_away_does_not_help_against_the_attackers() {
     party.incoming(2, 42);
     party.incoming(2, 45);
     enemy(&mut party, 46, 1);
+    health(&mut party, 0, 49);
     assert_eq!(party.tick(2), ESCAPE);
+}
+
+fn health(party: &mut Party, slot: usize, percent: u8) {
+    party.event(
+        slot,
+        1,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent,
+        },
+    );
+}
+
+#[test]
+fn a_healthy_group_fights_four_and_leaves_once_someone_under_attack_is_low() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.incoming(1, 42);
+    party.incoming(1, 45);
+    enemy(&mut party, 46, 1);
+    enemy(&mut party, 47, 1);
+    assert_ne!(party.tick(1), ESCAPE);
+    // Low from the last fight, but nobody attacks this one.
+    health(&mut party, 2, 40);
+    assert_ne!(party.tick(1), ESCAPE);
+    health(&mut party, 0, 50);
+    assert_ne!(party.tick(1), ESCAPE);
+    health(&mut party, 0, 49);
+    assert_eq!(party.tick(1), ESCAPE);
 }

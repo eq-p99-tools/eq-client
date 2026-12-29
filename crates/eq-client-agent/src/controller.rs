@@ -260,12 +260,13 @@ impl AgentController {
     }
 
     /// Live NPCs attacking this group in the victim window, including those
-    /// held during a pull. These IDs describe danger, never permission to hit.
+    /// held during a pull, and whether each one attacks this character. They
+    /// describe danger, never permission to hit.
     pub fn group_attackers<'a>(
         &'a self,
         world: &'a ClientWorld,
         elapsed: Duration,
-    ) -> impl Iterator<Item = u16> + 'a {
+    ) -> impl Iterator<Item = (u16, bool)> + 'a {
         self.evidence.group_attackers(world, elapsed)
     }
 
