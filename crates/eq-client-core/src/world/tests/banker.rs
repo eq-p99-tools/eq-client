@@ -14,6 +14,19 @@ fn banker(id: u16, name: &str, x: f32) -> SpawnState {
 }
 
 #[test]
+fn a_walking_banker_can_leave_reach_between_reports() {
+    let mut world = admitted();
+    let mut walker = banker(30, "Banker", player(9).position.x + 18.);
+    walker.position.heading = 128.;
+    walker.forward = 0.5;
+    game(&mut world, WorldEvent::Spawns(vec![walker]));
+    let start = world.spawn(30).unwrap().motion_report().at;
+    assert!(world.banker_in_reach().is_some());
+    world.tick(start + std::time::Duration::from_secs(1), &NoSpells);
+    assert!(world.banker_in_reach().is_none());
+}
+
+#[test]
 fn the_nearest_banker_in_reach_serves_a_living_player_in_the_world() {
     let here = player(7).position.x;
     let name = |world: &ClientWorld| world.banker_in_reach().map(|banker| banker.name.clone());

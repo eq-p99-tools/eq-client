@@ -11,12 +11,77 @@ use std::time::Duration;
 /// rather than drawing it: one 50 ms span, the programs' unit of time.
 const CALL: Duration = Duration::from_millis(50);
 
-/// A spawn carried on `elapsed` from the reported motion, as the
-/// generation's program carries it ([`crate::movement::carry`]): from its
-/// reported velocity and forward input, one step each 50 ms span, as a client
-/// drawing it all along would have. A spawn reported standing, with
-/// neither, stays where it was reported. Its kind and race are the current
-/// ones, and the motion never comes from its believed place.
+// Each call changes speed, even for a fraction of a span. Only whole
+// spans can be reused at another time without changing the trajectory.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CarryCache {
+    dialect: GameDialect,
+    race: u32,
+    whole: Carried,
+    sampled: Duration,
+}
+
+impl CarryCache {
+    pub(crate) fn usable(
+        &self,
+        dialect: GameDialect,
+        state: &SpawnState,
+        elapsed: Duration,
+    ) -> bool {
+        self.dialect == dialect
+            && self.race == state.race
+            && self.whole.kind == state.kind
+            && self.whole.since_report <= elapsed
+    }
+
+    pub(crate) fn at(
+        mut self,
+        state: &SpawnState,
+        origin: WorldPosition,
+        elapsed: Duration,
+    ) -> WorldPosition {
+        if self.sampled == elapsed {
+            state.position
+        } else {
+            sample(self.dialect, &mut self.whole, origin, elapsed).position
+        }
+    }
+}
+
+#[allow(clippy::float_cmp)]
+fn standing(velocity: [f32; 3], forward: f32) -> bool {
+    // Exactly zero is what a standing report sends.
+    velocity == [0.0; 3] && forward == 0.0
+}
+
+pub(crate) fn publish(
+    cache: &mut Option<CarryCache>,
+    dialect: GameDialect,
+    state: &mut SpawnState,
+    report: crate::world::MotionReport,
+    elapsed: Duration,
+) {
+    if standing(report.velocity, report.forward) {
+        return;
+    }
+    if let Some(previous) = cache {
+        if !previous.usable(dialect, state, elapsed) {
+            *cache = None;
+        } else if previous.sampled == elapsed {
+            return;
+        }
+    }
+    let c = cache.get_or_insert_with(|| CarryCache {
+        dialect,
+        race: state.race,
+        whole: report.carried_since(dialect, state, Duration::ZERO),
+        sampled: Duration::ZERO,
+    });
+    state.position = sample(dialect, &mut c.whole, report.position, elapsed).position;
+    c.sampled = elapsed;
+}
+
+/// Carry directly from a report, including reports in a boat's local frame.
 pub(crate) fn carry_from(
     dialect: GameDialect,
     spawn: &SpawnState,
@@ -25,14 +90,26 @@ pub(crate) fn carry_from(
 ) -> Carried {
     let mut carried =
         Carried::reported(dialect, spawn.kind, spawn.race, position, velocity, forward);
-    // Exactly zero is what a standing report sends.
-    #[allow(clippy::float_cmp)]
-    let standing = velocity == [0.0; 3] && forward == 0.0;
-    let mut left = if standing { Duration::ZERO } else { elapsed };
-    while !left.is_zero() {
-        let call = left.min(CALL);
-        carry(dialect, &mut carried, call);
-        left -= call;
+    if standing(velocity, forward) {
+        return carried;
+    }
+    sample(dialect, &mut carried, position, elapsed)
+}
+
+fn sample(
+    dialect: GameDialect,
+    whole: &mut Carried,
+    position: WorldPosition,
+    elapsed: Duration,
+) -> Carried {
+    let mut left = elapsed.saturating_sub(whole.since_report);
+    while left >= CALL {
+        carry(dialect, whole, CALL);
+        left -= CALL;
+    }
+    let mut carried = *whole;
+    if !left.is_zero() {
+        carry(dialect, &mut carried, left);
     }
     let moved = carried.position;
     if ![moved.x, moved.y, moved.z]

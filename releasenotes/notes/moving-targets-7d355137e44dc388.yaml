@@ -1,0 +1,2 @@
+fixes:
+  - "Target selection and interaction ranges now follow moving creatures between position updates. Scripts reading `target.distance` will see the distance change as the target moves."

@@ -62,7 +62,7 @@ Each field below reads only what one of the client's windows or typed commands a
 
 Three more read what the player can see happening, though no window prints it as a number:
 
-- `target.distance` is how far the target is from the player, in the units `/loc` uses, to the nearest whole unit: the straight line, height included, from where the player stands to the target's last reported place.
+- `target.distance` is the straight-line distance from the player to where the client places the target at this tick, including height. It changes as a target moves between reports and is rounded to the nearest whole `/loc` unit.
 - `target.moving` is whether the server last reported the target on the move, walking or running as its model shows it. A rooted, mezzed or standing target reports neither, so a loop can tell a root has held without remembering earlier places.
 - `chat.last` is the newest line the chat window's All tab shows, `""` before any. It is kept private as `chat.last_tell` is.
 

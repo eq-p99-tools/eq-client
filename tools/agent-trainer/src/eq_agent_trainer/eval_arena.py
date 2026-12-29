@@ -17,14 +17,18 @@ import argparse
 import json
 import math
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from eq_agent_trainer.contract import TrajectoryFrame
-from eq_agent_trainer.dataset import read_eqtraj_checked
+from eq_agent_trainer.dataset import (
+    check_recording_integrity,
+    read_eqtraj_checked,
+    validate_recording_observation_revision,
+)
 from eq_agent_trainer.rewards import REAR_ARC_RAD_THRESHOLD, _dist_to_goal
 
 
@@ -363,7 +367,7 @@ def compare_candidate_vs_baseline(
     primary_kpi = spec.primary_kpi if spec is not None else "kills_per_hour"
     higher_is_better = spec.higher_is_better if spec is not None else True
 
-    kpi_keys = list(candidate_trials[0].to_dict().keys())
+    kpi_keys = [f.name for f in fields(TrialKpis)]
     cand_summary = {
         k: _summarize_optional([getattr(t, k) for t in candidate_trials], seed=seed)
         for k in kpi_keys
@@ -421,16 +425,43 @@ def compare_candidate_vs_baseline(
     )
 
 
+def _load_trial_kpis(path: Path | str, *, allow_legacy_recordings: bool = False) -> TrialKpis:
+    file_path = Path(path)
+    res = read_eqtraj_checked(file_path)
+    if not allow_legacy_recordings:
+        integrity = check_recording_integrity(file_path, res)
+        validate_recording_observation_revision(
+            integrity, source=file_path.name, purpose="evaluation"
+        )
+        if not integrity.clean:
+            raise ValueError(
+                f"Refusing incomplete trial recording {file_path.name!r} for evaluation: "
+                f"{integrity.reason}"
+            )
+    return compute_trial_kpis(res.frames)
+
+
 def evaluate_trial_files(
     benchmark_name: str,
     candidate_paths: Sequence[Path | str],
     baseline_paths: Sequence[Path | str],
     *,
     output_json: Path | str | None = None,
+    allow_legacy_recordings: bool = False,
 ) -> BenchmarkComparison:
-    """Load `.eqtraj` trial recordings for candidate & baseline and write `eval_report.json`."""
-    cand_kpis = [compute_trial_kpis(read_eqtraj_checked(p).frames) for p in candidate_paths]
-    base_kpis = [compute_trial_kpis(read_eqtraj_checked(p).frames) for p in baseline_paths]
+    """Load `.eqtraj` trial recordings for candidate & baseline and write `eval_report.json`.
+
+    By default, requires every candidate and baseline file to have a clean companion
+    `.report.json` whose `observation_revision` matches `OBSERVATION_REVISION`, so runs
+    recorded under different observation semantics cannot be compared silently.
+    """
+    cand_kpis = [
+        _load_trial_kpis(p, allow_legacy_recordings=allow_legacy_recordings)
+        for p in candidate_paths
+    ]
+    base_kpis = [
+        _load_trial_kpis(p, allow_legacy_recordings=allow_legacy_recordings) for p in baseline_paths
+    ]
     comp = compare_candidate_vs_baseline(benchmark_name, cand_kpis, base_kpis)
     if output_json is not None:
         out = Path(output_json)
@@ -439,7 +470,8 @@ def evaluate_trial_files(
     return comp
 
 
-def main(argv: list[str] | None = None) -> None:
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Create CLI argument parser for `python -m eq_agent_trainer.eval_arena`."""
     parser = argparse.ArgumentParser(
         description="Evaluate >=5-run arena trials and emit JSON KPIs."
     )
@@ -447,9 +479,25 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--candidate", nargs="+", required=True, help="Candidate .eqtraj files.")
     parser.add_argument("--baseline", nargs="+", required=True, help="Baseline .eqtraj files.")
     parser.add_argument("--output", required=True, help="Output eval_report.json path.")
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--allow-legacy-recordings",
+        action="store_true",
+        help=(
+            "Allow trial recordings without a clean report sidecar or with another "
+            "observation_revision (for tests only; never enabled by default)."
+        ),
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_arg_parser().parse_args(argv)
     comp = evaluate_trial_files(
-        args.benchmark, args.candidate, args.baseline, output_json=args.output
+        args.benchmark,
+        args.candidate,
+        args.baseline,
+        output_json=args.output,
+        allow_legacy_recordings=args.allow_legacy_recordings,
     )
     print(json.dumps(comp.to_dict(), indent=2))
 

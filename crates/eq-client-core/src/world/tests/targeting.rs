@@ -49,6 +49,17 @@ fn nearest(world: &ClientWorld, ids: &[u16], query: &str) -> Option<u16> {
 }
 
 #[test]
+fn a_walking_target_yields_the_nearest_match_between_reports() {
+    let mut walker = named(2, "a_rat001", 2., 0.);
+    walker.forward = 0.5;
+    let mut world = zone(Some(325.), vec![walker, named(3, "a_rat002", 7., 0.)]);
+    let start = world.spawn(2).unwrap().motion_report().at;
+    assert_eq!(nearest(&world, &[2, 3], "a rat"), Some(2));
+    world.tick(start + std::time::Duration::from_secs(1), &NoSpells);
+    assert_eq!(nearest(&world, &[2, 3], "a rat"), Some(3));
+}
+
+#[test]
 fn titanium_full_name_in_another_case_precedes_a_nearer_prefix() {
     let world = zone(
         Some(325.0),

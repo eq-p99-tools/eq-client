@@ -184,6 +184,7 @@ impl Zone {
                 spawn.spawn_id,
                 Spawn {
                     motion_report: MotionReport::new(&state, now),
+                    carry_cache: None,
                     state,
                     health: spawn.hp_percent,
                     posture: None,
@@ -332,6 +333,7 @@ impl Zone {
             spawn.state.forward = forward;
             still_if_corpse(&mut spawn.state);
             spawn.motion_report = MotionReport::new(&spawn.state, now);
+            spawn.carry_cache = None;
         }
     }
 
@@ -372,6 +374,7 @@ impl Zone {
                 ..spawn.motion_report.position
             };
             spawn.state.position = spawn.motion_report.position;
+            spawn.carry_cache = None;
         }
     }
 
@@ -388,6 +391,7 @@ impl Zone {
             spawn.state.velocity = [0.0; 3];
             spawn.state.forward = 0.0;
             spawn.motion_report = MotionReport::new(&spawn.state, now);
+            spawn.carry_cache = None;
         }
     }
 
@@ -427,6 +431,7 @@ impl Zone {
             still_if_corpse(&mut spawn.state);
             if converted {
                 spawn.motion_report = MotionReport::new(&spawn.state, now);
+                spawn.carry_cache = None;
             }
             spawn.build_head();
             spawn.revision = *revision;
