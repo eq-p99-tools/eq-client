@@ -46,6 +46,8 @@ pub(crate) struct Pull {
     walk: walk::Walk,
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
+    clocks: walk::Clocks,
+    departed: [bool; 6],
     assisting: bool,
 }
 
@@ -113,6 +115,9 @@ impl Pull {
             .any(|s| *role(s) == Role::MainTank && s.host.pull_world(now).is_some());
         for session in &mut *sessions {
             let role = role(session);
+            if self.departed[session.host.slot as usize - 1] {
+                continue;
+            }
             let mut held = std::mem::take(&mut lists[session.host.slot as usize - 1]);
             if *role == Role::Puller
                 && let Some(key) = self.walk.tagging()

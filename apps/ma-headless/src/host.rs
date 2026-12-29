@@ -348,10 +348,20 @@ impl Host {
         self.apply(&update, now, output);
     }
 
+    fn note_strike(&mut self, update: &WorldUpdate, now: Instant) {
+        if self.queue.group_managed
+            && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
+        {
+            self.swings.record(&self.world, hit);
+            self.sight.contact(&self.world, hit, now);
+        }
+    }
+
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
+        self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
         if changes.entered || changes.reset.is_some() {
             self.swings.clear();
@@ -359,12 +369,7 @@ impl Host {
             self.camp_phase = None;
         }
         self.shot_answer(update);
-        if self.queue.group_managed
-            && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
-        {
-            self.swings.record(&self.world, hit);
-            self.sight.contact(&self.world, hit, now);
-        }
+        self.note_strike(update, now);
         if changes.reset.is_some() {
             self.end_pause(now);
         }
@@ -742,7 +747,7 @@ impl Host {
             && self
                 .world
                 .observed_player_health()
-                .is_some_and(|hp| hp >= 50)
+                .is_some_and(|hp| hp >= self.options.rest_below())
             && !self.world.attack().on()
             && !self.world.attack_off_waits()
             && self.gap.is_none()
@@ -768,6 +773,17 @@ impl Host {
             fighting: agent.group_attacked(&self.world, elapsed)
                 || agent.finishing_fight(&self.world, elapsed),
         })
+    }
+
+    pub(crate) fn leave_plan(&mut self, now: Instant) {
+        let zone = self.zone_label().unwrap_or_else(|| "unknown zone".into());
+        eprintln!(
+            "slot {} in {zone} left the camp zone, logging out separately",
+            self.slot
+        );
+        self.queue.group_managed = false;
+        self.set_hold(eq_client_agent::PullHold::default());
+        self.end_group_run(now);
     }
 
     pub fn end_group_run(&mut self, now: Instant) {

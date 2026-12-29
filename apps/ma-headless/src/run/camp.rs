@@ -111,8 +111,8 @@ impl Plan {
     }
 
     // Read every slot after the event drain and before any decision. A
-    // transfer must never apply the anchor to a different zone. End through
-    // the ordinary group shutdown path, including defense while camping.
+    // transfer must never apply the anchor to a different zone. The pull
+    // coordinator retires transferred slots before this consistency check.
     pub fn coordinate<'a>(
         &self,
         hosts: impl Iterator<Item = &'a Host>,

@@ -7,7 +7,7 @@ use crate::{
     session::Session,
 };
 use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility};
-use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
+use eq_client_core::{WorldEvent, WorldPosition, WorldUpdate, combat::Damage, world::ClientWorld};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -25,6 +25,7 @@ pub(crate) struct Sight {
     sampled: Option<Instant>,
     candidates: Vec<Target>,
     claimed: BTreeMap<Key, Instant>,
+    deaths: Vec<(Target, Instant)>,
 }
 
 impl Sight {
@@ -70,6 +71,18 @@ impl Sight {
         }
     }
 
+    /// Call before the world applies the update, because the corpse then
+    /// replaces the live revision.
+    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
+        if self.watching
+            && let WorldUpdate::Game(WorldEvent::Death(death)) = update
+            && let Ok(id) = u16::try_from(death.spawn_id)
+            && let (Some(key), Some(admission)) = (local(world, id), world.session_id())
+        {
+            self.deaths.push((Target { key, admission }, now));
+        }
+    }
+
     fn claimed(&self, key: Key, now: Instant) -> bool {
         self.claimed.get(&key).is_some_and(|until| *until > now)
     }
@@ -77,6 +90,7 @@ impl Sight {
     fn pick(
         &self,
         plan: &Plan,
+        clocks: &Clocks,
         world: &ClientWorld,
         now: Instant,
         skip: impl Fn(Target) -> bool,
@@ -96,21 +110,74 @@ impl Sight {
                 {
                     return None;
                 }
-                let name =
-                    eq_client_core::entities::display_name(&world.spawn(target.key.0)?.state.name);
-                plan.spawns
-                    .iter()
-                    .any(|spawn| {
-                        gap(point, spawn.position) <= spawn.radius
-                            && spawn.names.iter().any(|n| {
-                                eq_client_core::entities::display_name(n)
-                                    .eq_ignore_ascii_case(&name)
-                            })
-                    })
+                spawn_index(plan, world, target, point)?;
+                // A kill never hides the others already seen in the same area.
+                clocks
+                    .origins
+                    .contains_key(&target)
                     .then_some((gap(me, [point.x, point.y, point.z]), target))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)))
             .map(|(_, t)| t)
+    }
+}
+
+// Overlapping areas belong to the closest matching plan entry.
+fn spawn_index(
+    plan: &Plan,
+    world: &ClientWorld,
+    target: Target,
+    point: WorldPosition,
+) -> Option<usize> {
+    use eq_client_core::entities::display_name;
+    let name = display_name(&world.spawn(target.key.0)?.state.name);
+    plan.spawns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, spawn)| {
+            let d = gap(point, spawn.position);
+            (d <= spawn.radius
+                && spawn
+                    .names
+                    .iter()
+                    .any(|n| display_name(n).eq_ignore_ascii_case(&name)))
+            .then_some((i, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+#[derive(Default)]
+pub(super) struct Clocks {
+    // Remember where each candidate came from, even after it runs to camp.
+    origins: BTreeMap<Target, usize>,
+    dead: BTreeMap<usize, Instant>,
+}
+
+impl Clocks {
+    fn update(&mut self, plan: &Plan, host: &mut Host, now: Instant) {
+        for (target, killed) in host.sight.deaths.drain(..) {
+            if let Some(i) = self.origins.remove(&target) {
+                let delay = Duration::from_secs(plan.spawns[i].respawn_secs.into());
+                self.dead.insert(i, killed + delay);
+            }
+        }
+        self.dead.retain(|_, until| *until > now);
+        let Some(world) = host.pull_world(now) else {
+            return;
+        };
+        self.origins.retain(|t, _| {
+            world.session_id() == Some(t.admission) && local(world, t.key.0) == Some(t.key)
+        });
+        for &target in &host.sight.candidates {
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.origins.entry(target)
+                && let Some(p) = target.position(world)
+                && let Some(i) = spawn_index(plan, world, target, p)
+                && !self.dead.contains_key(&i)
+            {
+                entry.insert(i);
+            }
+        }
     }
 }
 
@@ -217,22 +284,45 @@ impl Pull {
         sessions: &mut [Session],
         now: Instant,
     ) -> Result<Orders, String> {
+        for s in &mut *sessions {
+            if s.host
+                .pull_world(now)
+                .is_some_and(|w| !plan.zone.eq_ignore_ascii_case(w.zone()))
+            {
+                self.departed[s.host.slot as usize - 1] = true;
+                s.host.leave_plan(now);
+            }
+        }
         let puller = sessions
             .iter()
             .position(|s| plan.roles[s.host.slot as usize - 1] == Role::Puller);
         let mut directive = None;
         if let Some(i) = puller {
             sessions[i].host.sight.watch();
+            self.clocks.update(plan, &mut sessions[i].host, now);
             let host = &sessions[i].host;
+            let departed = self.departed;
             let ready = || {
                 sessions.len() == plan.roles.len()
                     && sessions.iter().all(|s| {
+                        let slot = s.host.slot as usize - 1;
+                        if departed[slot] {
+                            return plan.roles[slot] == Role::MeleeDps;
+                        }
                         s.host.ready_to_pull(now)
                             && s.host
                                 .camp_member(now)
                                 .is_some_and(|m| distance(plan, m.position) <= plan.radius)
                     })
             };
+            let tank_gone = plan
+                .roles
+                .iter()
+                .enumerate()
+                .any(|(slot, role)| *role == Role::MainTank && departed[slot]);
+            if tank_gone && matches!(self.walk, Walk::Out { .. } | Walk::Tag { .. }) {
+                self.walk = Walk::Done(now + RETRY);
+            }
             directive = self.step(plan, host, now, ready);
         } else {
             self.walk = Walk::Waiting;
@@ -292,7 +382,7 @@ impl Pull {
                 self.failed.retain(|target, until| {
                     *until > now && world.session_id() == Some(target.admission)
                 });
-                let target = host.sight.pick(plan, world, now, |t| {
+                let target = host.sight.pick(plan, &self.clocks, world, now, |t| {
                     self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
                 })?;
                 let p = target.position(world)?;
