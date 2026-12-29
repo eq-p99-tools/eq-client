@@ -1220,7 +1220,20 @@ impl ClientWorld {
             WorldEvent::BoatAnswer(answer) => self.boat_answer(answer, news),
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
             WorldEvent::Spawns(spawns) => {
+                // Inferred from Titanium's selected-death stop (0x4a8eb4).
+                // A full corpse can precede Death. Stop before the stale
+                // selection is cleared, while we still know the victim.
                 for spawn in spawns {
+                    if self.attack.on()
+                        && self.target.selected == Some(spawn.spawn_id)
+                        && spawn.kind == crate::SpawnKind::NpcCorpse
+                        && self.spawn(spawn.spawn_id).is_some_and(|old| {
+                            old.state.kind == crate::SpawnKind::Npc
+                                && self.target.revision == Some(old.revision)
+                        })
+                    {
+                        news.attack_ended = true;
+                    }
                     self.clear_inspected_spawn(spawn.spawn_id);
                 }
                 self.zone.appear(spawns, &mut self.revision, now);

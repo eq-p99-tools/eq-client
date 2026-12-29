@@ -32,7 +32,7 @@ fn received_target_death_or_despawn_ends_attack_once_and_clears_only_that_target
 }
 
 #[test]
-fn unrelated_death_despawn_corpse_replacement_and_plain_clear_are_not_target_death() {
+fn unrelated_removals_and_plain_clear_do_not_report_an_attack_end() {
     for event in [death(6), WorldEvent::Despawn(6)] {
         let mut world = admitted();
         world.select_target(Some(5));
@@ -49,6 +49,71 @@ fn unrelated_death_despawn_corpse_replacement_and_plain_clear_are_not_target_dea
     // A plain target change has its own one-second/native exception rule;
     // this fix does not invent the currently unread character/name-list gate.
     assert!(!game(&mut world, death(5)).attack_ended);
+}
+
+fn corpse_summary(id: u16) -> WorldEvent {
+    let mut corpse = spawn(id);
+    corpse.kind = SpawnKind::NpcCorpse;
+    WorldEvent::Spawns(vec![corpse])
+}
+
+#[test]
+fn a_selected_npc_replaced_by_its_corpse_stops_attack_before_the_automatic_clear() {
+    let mut world = admitted();
+    world.select_target(Some(5));
+    world.attack_sent(true);
+    assert!(game(&mut world, corpse_summary(5)).attack_ended);
+    assert!(world.target_stale());
+    assert!(!world.attack().on());
+    assert!(world.attack_off_waits());
+
+    // Target input gets a frame between the replacement and the session's
+    // unavailable answer. The outstanding off survives queue pressure.
+    world.select_target(None);
+    game(&mut world, target_changed(1, 1, 2, Some(5), false));
+    assert_eq!(world.target().selected, None);
+    assert!(world.attack_off_waits());
+    assert!(!world.attack_off_left(), "quiet off");
+    game(&mut world, death(5));
+    assert!(!world.attack().on());
+    assert!(!world.attack_off_waits());
+}
+
+#[test]
+fn an_explicit_clear_a_different_target_and_a_reused_id_leave_attack_on() {
+    for selected in [None, Some(6), Some(5)] {
+        let mut world = admitted();
+        game(&mut world, WorldEvent::Spawns(vec![spawn(6)]));
+        world.select_target(Some(5));
+        world.attack_sent(true);
+        if selected == Some(5) {
+            // A different living NPC has already taken the number.
+            game(&mut world, WorldEvent::Spawns(vec![spawn(5)]));
+            assert!(world.target_stale());
+        } else {
+            world.select_target(selected);
+        }
+        assert!(!game(&mut world, corpse_summary(5)).attack_ended);
+        assert_eq!(world.target().selected, selected);
+        assert!(world.attack().on());
+        assert!(!world.attack_off_waits());
+    }
+}
+
+#[test]
+fn a_late_death_cannot_end_a_new_attack_after_the_corpse_clear() {
+    let mut world = admitted();
+    world.select_target(Some(5));
+    world.attack_sent(true);
+    game(&mut world, corpse_summary(5));
+    world.select_target(None);
+    assert!(!world.attack_off_left());
+    game(&mut world, WorldEvent::Spawns(vec![spawn(6)]));
+    world.select_target(Some(6));
+    world.attack_sent(true);
+    assert!(!game(&mut world, death(5)).attack_ended);
+    assert!(world.attack().on());
+    assert_eq!(world.target().selected, Some(6));
 }
 
 #[test]
