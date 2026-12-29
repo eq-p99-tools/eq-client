@@ -145,10 +145,14 @@ from eq_agent_trainer.model import (
 )
 from eq_agent_trainer.rewards import RewardBreakdown, RewardEngine
 from eq_agent_trainer.train_bc import (
+    DEFAULT_EVENT_TOLERANCE_TICKS,
     ActionClassMetrics,
     BCEvalMetrics,
     BCTrainConfig,
     BCTrainResult,
+    EpisodeActionPredictions,
+    compute_tolerant_action_metrics,
+    match_events_within_tolerance,
     summarize_dataset_action_counts,
     train_bc,
 )
@@ -168,6 +172,7 @@ __all__ = [
     "ACTOR_KINDS",
     "COMBAT_ROLES",
     "CON_COLOR_SLOTS",
+    "DEFAULT_EVENT_TOLERANCE_TICKS",
     "ENTITY_DIM",
     "EQTRAJ_MAGIC",
     "FAULT_WINDOWS",
@@ -215,6 +220,7 @@ __all__ = [
     "DeterministicTestPolicy",
     "DisconnectCallback",
     "DispatchPlan",
+    "EpisodeActionPredictions",
     "EpisodeSegment",
     "EqtrajReadResult",
     "EventRingAccumulator",
@@ -271,6 +277,7 @@ __all__ = [
     "compare_candidate_vs_baseline",
     "compute_action_masks",
     "compute_gae_with_fallback_mask",
+    "compute_tolerant_action_metrics",
     "compute_trial_kpis",
     "decode_actions_to_intent",
     "drain_rollout_batch",
@@ -286,6 +293,7 @@ __all__ = [
     "load_policy_weights",
     "load_prior_sessions_from_eqtraj",
     "masked_logits",
+    "match_events_within_tolerance",
     "read_eqtraj",
     "read_eqtraj_checked",
     "read_recording_exclusions",

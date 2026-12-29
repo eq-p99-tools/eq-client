@@ -51,12 +51,15 @@ from eq_agent_trainer.train_bc import (
     ActionClassMetrics,
     BCEvalMetrics,
     BCTrainConfig,
+    EpisodeActionPredictions,
     _aggregate_stats,
     build_arg_parser,
     build_window_index,
     collate_windows,
     compute_bc_chunk_loss,
+    compute_tolerant_action_metrics,
     load_episodes_from_paths,
+    match_events_within_tolerance,
     prepare_episode,
     source_loss_weight,
     summarize_dataset_action_counts,
@@ -1746,6 +1749,7 @@ def test_disable_steer_masks_training_and_checkpoint_serving(tmp_path: Path) -> 
     res = train_bc([rec_path], tmp_path / "run_no_steer", cfg)
     assert res.final_train_metrics.steer_mse == 0.0
     assert res.final_train_metrics.action_metrics["loco:Steer"].predicted == 0
+    assert "ability:Kick" in res.best_val_metrics.action_metrics_tol5
 
     # Checkpoint metadata & featurizer_config.json persist allow_steer=False
     loaded_fcfg = FeaturizerConfig.load_json(res.run_dir / "featurizer_config.json")
@@ -1917,3 +1921,125 @@ def test_per_action_precision_recall_fp_rate_and_metrics_json(tmp_path: Path) ->
     assert saved["dataset_action_counts"]["ability"]["Kick"] == 2
     assert "ability:Kick" in saved["best_val_metrics"]["action_metrics"]
     assert "posture:Sit" in saved["best_val_metrics"]["action_metrics"]
+    assert "ability:Kick" in saved["best_val_metrics"]["action_metrics_tol5"]
+    assert "posture:Sit" in saved["best_val_metrics"]["action_metrics_tol5"]
+    assert not any(k.startswith("loco:") for k in saved["best_val_metrics"]["action_metrics_tol5"])
+
+
+def test_tolerant_action_metrics_1to1_creature_identity_and_boundaries() -> None:
+    """±5-tick metrics enforce 1-to-1 matching, creature identity, and episode/gap boundaries."""
+    import numpy as np
+
+    from eq_agent_trainer.constants import ABILITY_SLOTS
+    from eq_agent_trainer.featurizer import TARGET_PTR_ENTITY_OFFSET
+    from tests.synthetic_fixtures import make_actor
+
+    # 1. Exact 1-to-1 matcher boundary & spam tests
+    assert match_events_within_tolerance([10], [11], tolerance_ticks=5) == 1
+    assert match_events_within_tolerance([10], [5], tolerance_ticks=5) == 1
+    assert match_events_within_tolerance([10], [15], tolerance_ticks=5) == 1
+    assert match_events_within_tolerance([10], [16], tolerance_ticks=5) == 0
+    # 10 consecutive predictions around a single GT tick -> ONLY 1 hit (9 false positives)
+    assert match_events_within_tolerance([10], list(range(6, 16)), tolerance_ticks=5) == 1
+
+    # 2. Target change matches by creature (spawn_id, revision), NOT entity list slot index!
+    heur = TrajectorySource(kind="Heuristic")
+    raw = _make_sourced_episode(agent_id=1, session_id=77, episode_id=1, sources=[heur] * 16)
+    mob_a_near = make_actor(spawn_id=501, revision=2, distance=8.0, pos=(10.0, 28.0, 0.0))
+    mob_b_far = make_actor(spawn_id=502, revision=2, distance=18.0, pos=(10.0, 38.0, 0.0))
+    mob_b_near = make_actor(spawn_id=502, revision=2, distance=7.0, pos=(10.0, 27.0, 0.0))
+    mob_a_far = make_actor(spawn_id=501, revision=2, distance=19.0, pos=(10.0, 39.0, 0.0))
+
+    frames: list[TrajectoryFrame] = []
+    for t, f in enumerate(raw):
+        # At t < 11: mob A (501) is closer -> slot 0 (ptr=8), mob B (502) -> slot 1 (ptr=9).
+        # At t >= 11: mob B (502) is closer -> slot 0 (ptr=8), mob A (501) -> slot 1 (ptr=9).
+        nearby = (mob_a_near, mob_b_far) if t < 11 else (mob_b_near, mob_a_far)
+        tgt_act = TargetAction(kind="Select", spawn_id=501, revision=2) if t == 10 else None
+        combat = CombatIntent(
+            target=tgt_act,
+            auto_attack=True if t == 10 else None,
+            ability="Kick" if t == 4 else None,
+            posture="Sit" if t == 15 else None,
+        )
+        frames.append(
+            dataclasses.replace(
+                f,
+                obs=dataclasses.replace(f.obs, nearby=nearby, target=mob_a_near),
+                intent=dataclasses.replace(f.intent, combat=combat),
+            )
+        )
+
+    cfg = BCTrainConfig(burn_in=0, train_len=16, device="cpu", use_bf16=False)
+    ep0 = prepare_episode((1, 77, 1), frames, cfg)
+    # Second episode (or post-gap segment) with a predicted Sit at tick 0 -> MUST NOT match ep0[15]
+    ep1 = prepare_episode((1, 77, 2), frames[:6], cfg)
+
+    kick_idx = 1 + ABILITY_SLOTS.index("Kick")
+    # Case A: model picks mob A at tick 12 via its NEW slot index 1 (ptr=9),
+    # predicts AttackOn on 10 consecutive ticks 6..15 (10 predictions -> 1 TP, 9 FP),
+    # predicts Kick at tick 9 (5 ticks after tick 4 -> TP=1),
+    # predicts Sit at ep1 tick 0 (across episode boundary from ep0 tick 15 -> TP=0, FP=1).
+    p0 = EpisodeActionPredictions.empty(ep0.length)
+    p0.filled[:] = True
+    p0.ptr_valid[:] = True
+    p0.atk_valid[:] = True
+    p0.ab_valid[:] = True
+    p0.pos_valid[:] = True
+    p0.ptr_pred[12] = TARGET_PTR_ENTITY_OFFSET + 1  # mob A (501, 2) after swap!
+    p0.atk_pred[6:16] = 1  # 10 AttackOn predictions around single GT tick 10
+    p0.ab_pred[9] = kick_idx  # +5 ticks from GT Kick at tick 4
+
+    p1 = EpisodeActionPredictions.empty(ep1.length)
+    p1.filled[:] = True
+    p1.ptr_valid[:] = True
+    p1.atk_valid[:] = True
+    p1.ab_valid[:] = True
+    p1.pos_valid[:] = True
+    p1.pos_pred[0] = 2  # Sit right after boundary; ep0 GT Sit was at tick 15!
+
+    m_a = compute_tolerant_action_metrics([ep0, ep1], [p0, p1], tolerance_ticks=5)
+    assert not any(k.startswith("loco:") for k in m_a)
+    # Same creature A at swapped slot index -> matched!
+    assert m_a["target:entity"].support == 1
+    assert m_a["target:entity"].true_positives == 1
+    assert m_a["target:entity"].false_positives == 0
+    assert m_a["target:switch"].true_positives == 1
+    # 10 consecutive AttackOn predictions -> 1 TP and 9 FP (recall=1.0, precision=0.1)
+    assert m_a["auto_attack:AttackOn"].support == 1
+    assert m_a["auto_attack:AttackOn"].predicted == 10
+    assert m_a["auto_attack:AttackOn"].true_positives == 1
+    assert m_a["auto_attack:AttackOn"].false_positives == 9
+    assert m_a["auto_attack:AttackOn"].precision == pytest.approx(0.1)
+    # Kick 5 ticks later -> matched!
+    assert m_a["ability:Kick"].true_positives == 1
+    # Sit across episode boundary -> NEVER matched!
+    assert m_a["posture:Sit"].support == 1
+    assert m_a["posture:Sit"].predicted == 1
+    assert m_a["posture:Sit"].true_positives == 0
+    assert m_a["posture:Sit"].false_positives == 1
+
+    # Case B: model predicts the SAME list index (slot 0, ptr=8) at tick 12, which is now
+    # DIFFERENT creature B (502, 2) -> MUST NOT match creature A (501, 2)!
+    p0_wrong = EpisodeActionPredictions.empty(ep0.length)
+    p0_wrong.filled[:] = True
+    p0_wrong.ptr_valid[:] = True
+    p0_wrong.ptr_pred[12] = TARGET_PTR_ENTITY_OFFSET + 0  # mob B (502, 2)!
+    m_b = compute_tolerant_action_metrics([ep0], [p0_wrong], tolerance_ticks=5)
+    assert m_b["target:entity"].support == 1
+    assert m_b["target:entity"].predicted == 1
+    assert m_b["target:entity"].true_positives == 0
+    assert m_b["target:entity"].false_positives == 1
+
+    # Case C: internal recurrent_reset at tick 5 blocks matching GT Kick at tick 4 with pred tick 5
+    ep0_reset = dataclasses.replace(
+        ep0,
+        recurrent_reset=np.array([t in (0, 5) for t in range(ep0.length)], dtype=np.bool_),
+    )
+    p0_reset = EpisodeActionPredictions.empty(ep0.length)
+    p0_reset.filled[:] = True
+    p0_reset.ab_valid[:] = True
+    p0_reset.ab_pred[5] = kick_idx
+    m_c = compute_tolerant_action_metrics([ep0_reset], [p0_reset], tolerance_ticks=5)
+    assert m_c["ability:Kick"].true_positives == 0
+    assert m_c["ability:Kick"].false_positives == 1

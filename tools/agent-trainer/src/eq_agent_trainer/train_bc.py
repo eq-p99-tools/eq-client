@@ -95,6 +95,7 @@ from eq_agent_trainer.model import (
 LOGGER = logging.getLogger(__name__)
 HEAD_NAMES: tuple[str, ...] = ("locomotion_mode", "target_ptr", "auto_attack", "ability", "posture")
 TAUNT_ABILITY_LABEL: int = 1 + ABILITY_SLOTS.index("Taunt")
+DEFAULT_EVENT_TOLERANCE_TICKS: int = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +177,9 @@ class PreparedEpisode:
     truncated: bool = False
     terminated: bool = False
     cut_by_exclusion: bool = False
+    # Per-tick target_ptr identity `(kind, spawn_id, revision)` for tolerant creature matching:
+    # kind 0=NoOp, 1=Clear, 2=Assist(member), 3=Entity(actor)
+    target_ptr_identity: np.ndarray | None = None  # int64[L, 32, 3]
 
 
 @dataclass(slots=True)
@@ -237,6 +241,7 @@ class BCEvalMetrics:
     )
     rare_recall: dict[str, float] = field(default_factory=dict)
     action_metrics: dict[str, ActionClassMetrics] = field(default_factory=dict)
+    action_metrics_tol5: dict[str, ActionClassMetrics] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -248,6 +253,7 @@ class BCEvalMetrics:
             "masked_total_action_count": dict(self.masked_total_action_count),
             "rare_recall": dict(self.rare_recall),
             "action_metrics": {k: v.to_dict() for k, v in self.action_metrics.items()},
+            "action_metrics_tol5": {k: v.to_dict() for k, v in self.action_metrics_tol5.items()},
         }
 
 
@@ -323,6 +329,7 @@ def prepare_episode(
 
     sample_weight = np.zeros(n, dtype=np.float32)
     is_human = np.zeros(n, dtype=np.bool_)
+    target_ptr_identity = np.zeros((n, TARGET_PTR_DIM, 3), dtype=np.int64)
 
     ring = EventRingAccumulator(config=featurizer_config)
     for t, frame in enumerate(frames):
@@ -355,6 +362,21 @@ def prepare_episode(
         recurrent_reset[t] = bool(
             (t == 0 and started_after_cut) or frame.recurrent_reset or frame.episode_reset
         )
+
+        target_ptr_identity[t, TARGET_PTR_CLEAR, 0] = 1
+        for i, member in enumerate(feat.ordered_group):
+            if member.spawn_id is not None and member.revision is not None:
+                target_ptr_identity[t, TARGET_PTR_ASSIST_OFFSET + i] = (
+                    2,
+                    int(member.spawn_id),
+                    int(member.revision),
+                )
+        for j, actor in enumerate(feat.ordered_entities):
+            target_ptr_identity[t, TARGET_PTR_ENTITY_OFFSET + j] = (
+                3,
+                int(actor.spawn_id),
+                int(actor.revision),
+            )
 
         locomotion_mode[t] = labels.locomotion_mode
         steer[t] = labels.steer
@@ -402,6 +424,7 @@ def prepare_episode(
         truncated=truncated,
         terminated=terminated,
         cut_by_exclusion=cut_by_exclusion,
+        target_ptr_identity=target_ptr_identity,
     )
 
 
@@ -602,6 +625,8 @@ def compute_bc_chunk_loss(
     model: TacticalPolicyNet,
     batch: BCChunkBatch,
     cfg: BCTrainConfig,
+    *,
+    collect_preds: bool = False,
 ) -> tuple[Tensor, dict[str, Any]]:
     """Run `burn_in` (`no_grad`) + `train_len` (grad) forward pass and compute masked BC loss."""
     bsz = batch.self_vec.shape[0]
@@ -849,6 +874,17 @@ def compute_bc_chunk_loss(
         },
         "action_counts": action_counts,
     }
+    if collect_preds:
+        stats["_batch_preds"] = {
+            "ptr_pred": ptr_preds.detach().cpu().numpy(),
+            "ptr_valid": ptr_valid.detach().cpu().numpy(),
+            "atk_pred": atk_preds.detach().cpu().numpy(),
+            "atk_valid": atk_valid.detach().cpu().numpy(),
+            "ab_pred": ab_preds.detach().cpu().numpy(),
+            "ab_valid": ab_valid.detach().cpu().numpy(),
+            "pos_pred": pos_preds.detach().cpu().numpy(),
+            "pos_valid": pos_valid.detach().cpu().numpy(),
+        }
     return total_loss, stats
 
 
@@ -856,7 +892,6 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
     metrics = BCEvalMetrics()
     if not chunk_stats:
         return metrics
-
     weighted_loss_sum = 0.0
     correct = {h: 0 for h in HEAD_NAMES}
     total = {h: 0 for h in HEAD_NAMES}
@@ -917,6 +952,265 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
         for name, c in agg_actions.items()
     }
     return metrics
+
+
+@dataclass(slots=True)
+class EpisodeActionPredictions:
+    """Tick-aligned masked predictions for rare single actions inside one contiguous episode."""
+
+    length: int
+    filled: np.ndarray  # bool[L]
+    ptr_pred: np.ndarray  # int64[L]
+    ptr_valid: np.ndarray  # bool[L]
+    atk_pred: np.ndarray  # int64[L]
+    atk_valid: np.ndarray  # bool[L]
+    ab_pred: np.ndarray  # int64[L]
+    ab_valid: np.ndarray  # bool[L]
+    pos_pred: np.ndarray  # int64[L]
+    pos_valid: np.ndarray  # bool[L]
+
+    @classmethod
+    def empty(cls, length: int) -> EpisodeActionPredictions:
+        return cls(
+            length=length,
+            filled=np.zeros(length, dtype=np.bool_),
+            ptr_pred=np.zeros(length, dtype=np.int64),
+            ptr_valid=np.zeros(length, dtype=np.bool_),
+            atk_pred=np.zeros(length, dtype=np.int64),
+            atk_valid=np.zeros(length, dtype=np.bool_),
+            ab_pred=np.zeros(length, dtype=np.int64),
+            ab_valid=np.zeros(length, dtype=np.bool_),
+            pos_pred=np.zeros(length, dtype=np.int64),
+            pos_valid=np.zeros(length, dtype=np.bool_),
+        )
+
+
+def _record_batch_predictions(
+    ep_preds: Sequence[EpisodeActionPredictions],
+    episodes: Sequence[PreparedEpisode],
+    batch_specs: Sequence[tuple[int, int]],
+    train_len: int,
+    batch_preds: dict[str, np.ndarray],
+) -> None:
+    """Write per-window suffix predictions into per-episode buffers without double-counting."""
+    for b_idx, (ep_idx, sup_start) in enumerate(batch_specs):
+        ep = episodes[ep_idx]
+        dst = ep_preds[ep_idx]
+        sup_end = min(ep.length, sup_start + train_len)
+        for k, t in enumerate(range(sup_start, sup_end)):
+            if dst.filled[t]:
+                continue
+            dst.filled[t] = True
+            dst.ptr_pred[t] = int(batch_preds["ptr_pred"][b_idx, k])
+            dst.ptr_valid[t] = bool(batch_preds["ptr_valid"][b_idx, k])
+            dst.atk_pred[t] = int(batch_preds["atk_pred"][b_idx, k])
+            dst.atk_valid[t] = bool(batch_preds["atk_valid"][b_idx, k])
+            dst.ab_pred[t] = int(batch_preds["ab_pred"][b_idx, k])
+            dst.ab_valid[t] = bool(batch_preds["ab_valid"][b_idx, k])
+            dst.pos_pred[t] = int(batch_preds["pos_pred"][b_idx, k])
+            dst.pos_valid[t] = bool(batch_preds["pos_valid"][b_idx, k])
+
+
+def match_events_within_tolerance(
+    gt_ticks: Sequence[int],
+    pred_ticks: Sequence[int],
+    *,
+    tolerance_ticks: int = DEFAULT_EVENT_TOLERANCE_TICKS,
+) -> int:
+    """Maximum-cardinality 1-to-1 matching between sorted event ticks within `±tolerance_ticks`.
+
+    Each ground-truth event may match at most one predicted event, and each predicted event
+    may match at most one ground-truth event (greedy earliest-deadline two-pointer matching).
+    """
+    if tolerance_ticks < 0:
+        raise ValueError(f"tolerance_ticks must be non-negative, got {tolerance_ticks}")
+    gt = sorted(gt_ticks)
+    pr = sorted(pred_ticks)
+    i = 0
+    j = 0
+    matched = 0
+    while i < len(gt) and j < len(pr):
+        diff = pr[j] - gt[i]
+        if diff < -tolerance_ticks:
+            j += 1
+        elif diff > tolerance_ticks:
+            i += 1
+        else:
+            matched += 1
+            i += 1
+            j += 1
+    return matched
+
+
+def _ptr_identity_at(ep: PreparedEpisode, t: int, ptr_idx: int) -> tuple[int, int, int]:
+    """Return `(kind, spawn_id, revision)` for `ptr_idx` at tick `t` (fallback to index)."""
+    if ep.target_ptr_identity is not None and 0 <= ptr_idx < ep.target_ptr_identity.shape[1]:
+        row = ep.target_ptr_identity[t, ptr_idx]
+        return (int(row[0]), int(row[1]), int(row[2]))
+    if ptr_idx == 0:
+        return (0, 0, 0)
+    if ptr_idx == TARGET_PTR_CLEAR:
+        return (1, 0, 0)
+    if TARGET_PTR_ASSIST_OFFSET <= ptr_idx < TARGET_PTR_ENTITY_OFFSET:
+        return (2, ptr_idx, 0)
+    return (3, ptr_idx, 0)
+
+
+def compute_tolerant_action_metrics(
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+    *,
+    tolerance_ticks: int = DEFAULT_EVENT_TOLERANCE_TICKS,
+) -> dict[str, ActionClassMetrics]:
+    """Compute ±`tolerance_ticks` 1-to-1 matched metrics for rare single actions.
+
+    Covers target changes (`target:switch`, `target:clear`, `target:assist`, `target:entity`),
+    `auto_attack:AttackOn`/`AttackOff`, all 12 `ability:<name>` slots, and `posture:Stand`/`Sit`.
+    Target changes require matching creature/member identity `(kind, spawn_id, revision)` rather
+    than list slot index. Matching never crosses episode boundaries, exclusion gaps (each
+    `PreparedEpisode` is a single contiguous segment), or internal `recurrent_reset` ticks.
+    """
+    if len(episodes) != len(ep_preds):
+        raise ValueError("episodes and ep_preds must have identical lengths")
+
+    action_keys: list[str] = [
+        "target:switch",
+        "target:clear",
+        "target:assist",
+        "target:entity",
+        "auto_attack:AttackOn",
+        "auto_attack:AttackOff",
+        *(f"ability:{name}" for name in ABILITY_SLOTS),
+        "posture:Stand",
+        "posture:Sit",
+    ]
+    totals: dict[str, dict[str, int]] = {
+        k: {"support": 0, "predicted": 0, "tp": 0, "valid": 0} for k in action_keys
+    }
+
+    for ep, pred in zip(episodes, ep_preds, strict=True):
+        if ep.length == 0:
+            continue
+        # Split at any internal recurrent_reset (t > 0) so matching never crosses a reset.
+        boundaries = [0]
+        for t in range(1, ep.length):
+            if bool(ep.recurrent_reset[t]):
+                boundaries.append(t)
+        boundaries.append(ep.length)
+
+        for seg_start, seg_end in zip(boundaries, boundaries[1:], strict=False):
+            # Per-identity tick lists for target changes
+            gt_ptr_by_id: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+            pr_ptr_by_id: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+            gt_simple: dict[str, list[int]] = defaultdict(list)
+            pr_simple: dict[str, list[int]] = defaultdict(list)
+
+            ptr_v_cnt = 0
+            atk_v_cnt = 0
+            ab_v_cnt = 0
+            pos_v_cnt = 0
+
+            for t in range(seg_start, seg_end):
+                if pred.ptr_valid[t]:
+                    ptr_v_cnt += 1
+                    g_ptr = int(ep.target_ptr[t])
+                    p_ptr = int(pred.ptr_pred[t])
+                    if g_ptr > 0:
+                        gt_ptr_by_id[_ptr_identity_at(ep, t, g_ptr)].append(t)
+                    if p_ptr > 0:
+                        pr_ptr_by_id[_ptr_identity_at(ep, t, p_ptr)].append(t)
+
+                if pred.atk_valid[t]:
+                    atk_v_cnt += 1
+                    g_atk = int(ep.auto_attack[t])
+                    p_atk = int(pred.atk_pred[t])
+                    if g_atk == 1:
+                        gt_simple["auto_attack:AttackOn"].append(t)
+                    elif g_atk == 2:
+                        gt_simple["auto_attack:AttackOff"].append(t)
+                    if p_atk == 1:
+                        pr_simple["auto_attack:AttackOn"].append(t)
+                    elif p_atk == 2:
+                        pr_simple["auto_attack:AttackOff"].append(t)
+
+                if pred.ab_valid[t]:
+                    ab_v_cnt += 1
+                    g_ab = int(ep.ability[t])
+                    p_ab = int(pred.ab_pred[t])
+                    if 1 <= g_ab <= len(ABILITY_SLOTS):
+                        gt_simple[f"ability:{ABILITY_SLOTS[g_ab - 1]}"].append(t)
+                    if 1 <= p_ab <= len(ABILITY_SLOTS):
+                        pr_simple[f"ability:{ABILITY_SLOTS[p_ab - 1]}"].append(t)
+
+                if pred.pos_valid[t]:
+                    pos_v_cnt += 1
+                    g_pos = int(ep.posture[t])
+                    p_pos = int(pred.pos_pred[t])
+                    if g_pos == 1:
+                        gt_simple["posture:Stand"].append(t)
+                    elif g_pos == 2:
+                        gt_simple["posture:Sit"].append(t)
+                    if p_pos == 1:
+                        pr_simple["posture:Stand"].append(t)
+                    elif p_pos == 2:
+                        pr_simple["posture:Sit"].append(t)
+
+            # Accumulate valid step counts per head
+            for k in ("target:switch", "target:clear", "target:assist", "target:entity"):
+                totals[k]["valid"] += ptr_v_cnt
+            for k in ("auto_attack:AttackOn", "auto_attack:AttackOff"):
+                totals[k]["valid"] += atk_v_cnt
+            for name in ABILITY_SLOTS:
+                totals[f"ability:{name}"]["valid"] += ab_v_cnt
+            for k in ("posture:Stand", "posture:Sit"):
+                totals[k]["valid"] += pos_v_cnt
+
+            # Target changes: 1-to-1 match per exact creature/member identity
+            all_ids = set(gt_ptr_by_id.keys()) | set(pr_ptr_by_id.keys())
+            kind_to_key = {1: "target:clear", 2: "target:assist", 3: "target:entity"}
+            for ident in all_ids:
+                g_list = gt_ptr_by_id.get(ident, ())
+                p_list = pr_ptr_by_id.get(ident, ())
+                tp = match_events_within_tolerance(g_list, p_list, tolerance_ticks=tolerance_ticks)
+                totals["target:switch"]["support"] += len(g_list)
+                totals["target:switch"]["predicted"] += len(p_list)
+                totals["target:switch"]["tp"] += tp
+                sub_key = kind_to_key.get(ident[0])
+                if sub_key is not None:
+                    totals[sub_key]["support"] += len(g_list)
+                    totals[sub_key]["predicted"] += len(p_list)
+                    totals[sub_key]["tp"] += tp
+
+            # Non-target rare single actions: 1-to-1 match per action key
+            for k in action_keys:
+                if k.startswith("target:"):
+                    continue
+                g_list = gt_simple.get(k, ())
+                p_list = pr_simple.get(k, ())
+                if not g_list and not p_list:
+                    continue
+                tp = match_events_within_tolerance(g_list, p_list, tolerance_ticks=tolerance_ticks)
+                totals[k]["support"] += len(g_list)
+                totals[k]["predicted"] += len(p_list)
+                totals[k]["tp"] += tp
+
+    out: dict[str, ActionClassMetrics] = {}
+    for k, c in totals.items():
+        sup = c["support"]
+        prd = c["predicted"]
+        tp = c["tp"]
+        fp = prd - tp
+        neg = c["valid"] - sup
+        out[k] = ActionClassMetrics(
+            support=sup,
+            predicted=prd,
+            true_positives=tp,
+            false_positives=fp,
+            recall=(tp / sup if sup > 0 else None),
+            precision=(tp / prd if prd > 0 else None),
+            fp_rate=(fp / neg if neg > 0 else 0.0),
+        )
+    return out
 
 
 def summarize_dataset_action_counts(
@@ -1186,19 +1480,28 @@ def evaluate_bc(
     was_training = model.training
     model.eval()
     chunk_stats: list[dict[str, Any]] = []
+    ep_preds = [EpisodeActionPredictions.empty(ep.length) for ep in episodes]
     for start in range(0, len(windows), cfg.batch_size):
+        batch_specs = windows[start : start + cfg.batch_size]
         batch = collate_windows(
             episodes,
-            windows[start : start + cfg.batch_size],
+            batch_specs,
             burn_in=cfg.burn_in,
             train_len=cfg.train_len,
             device=device,
         )
-        _, st = compute_bc_chunk_loss(model, batch, cfg)
+        _, st = compute_bc_chunk_loss(model, batch, cfg, collect_preds=True)
+        _record_batch_predictions(
+            ep_preds, episodes, batch_specs, cfg.train_len, st.pop("_batch_preds")
+        )
         chunk_stats.append(st)
     if was_training:
         model.train()
-    return _aggregate_stats(chunk_stats)
+    metrics = _aggregate_stats(chunk_stats)
+    metrics.action_metrics_tol5 = compute_tolerant_action_metrics(
+        episodes, ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
+    )
+    return metrics
 
 
 @dataclass(frozen=True, slots=True)
@@ -1343,23 +1646,31 @@ def train_bc(
             shuffled = list(train_windows)
             rng.shuffle(shuffled)
             epoch_stats: list[dict[str, Any]] = []
+            train_ep_preds = [EpisodeActionPredictions.empty(ep.length) for ep in train_eps]
 
             for start in range(0, len(shuffled), cfg.batch_size):
+                batch_specs = shuffled[start : start + cfg.batch_size]
                 batch = collate_windows(
                     train_eps,
-                    shuffled[start : start + cfg.batch_size],
+                    batch_specs,
                     burn_in=cfg.burn_in,
                     train_len=cfg.train_len,
                     device=device,
                 )
                 optimizer.zero_grad(set_to_none=True)
-                loss, st = compute_bc_chunk_loss(model, batch, cfg)
+                loss, st = compute_bc_chunk_loss(model, batch, cfg, collect_preds=True)
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip_norm)
                 optimizer.step()
+                _record_batch_predictions(
+                    train_ep_preds, train_eps, batch_specs, cfg.train_len, st.pop("_batch_preds")
+                )
                 epoch_stats.append(st)
 
             final_train_metrics = _aggregate_stats(epoch_stats)
+            final_train_metrics.action_metrics_tol5 = compute_tolerant_action_metrics(
+                train_eps, train_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
+            )
             if val_windows:
                 val_metrics = evaluate_bc(model, val_eps, val_windows, cfg, device)
                 score = val_metrics.loss
