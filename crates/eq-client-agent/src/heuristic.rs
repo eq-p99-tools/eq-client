@@ -40,6 +40,7 @@ enum Selection {
 /// The policy has no wall clock, connection or access to unobserved world state.
 #[derive(Debug, Default)]
 pub struct HeuristicMeleePolicy {
+    pub(crate) mana_rest: bool,
     scope: Option<Scope>,
     latest: Option<u64>,
     selection: Selection,
@@ -401,6 +402,7 @@ impl HeuristicMeleePolicy {
         if self.scope != Some(scope) || step.episode_reset || step.recurrent_reset {
             *self = Self {
                 scope: Some(scope),
+                mana_rest: self.mana_rest,
                 ..Self::default()
             };
         }
@@ -572,7 +574,7 @@ impl HeuristicMeleePolicy {
             return fight;
         }
         if let Goal::Rest { target_hp_pct } = obs.goal {
-            let rest = me.hp_pct < target_hp_pct
+            let rest = (self.mana_rest || me.hp_pct < target_hp_pct)
                 && !actors(obs).any(|a| {
                     a.combat.is_hitting_me || (a.combat.goal_authorized && threatened_by(a))
                 });
@@ -980,6 +982,18 @@ mod tests {
         let hit = policy.decide(&step);
         assert_eq!(hit.combat.auto_attack, Some(true));
         assert_eq!(hit.combat.ability, Some(Ability::Kick));
+    }
+
+    #[test]
+    fn automatic_mana_rest_sits_even_at_full_health() {
+        let mut step = assist();
+        step.obs.self_state.hp_pct = 100;
+        step.obs.goal = Goal::Rest { target_hp_pct: 90 };
+        let mut policy = HeuristicMeleePolicy {
+            mana_rest: true,
+            ..HeuristicMeleePolicy::default()
+        };
+        assert_eq!(policy.decide(&step).combat.posture, Some(Pose::Sit));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 mod casting;
 pub(crate) use casting::Gem;
 mod defense;
+mod mana;
 mod motion;
 mod queue;
 mod shutdown;
@@ -112,6 +113,7 @@ pub(crate) struct Host {
     queue: Queue,
     motion: Motion,
     controller: Option<AgentController>,
+    mana: mana::Mana,
     terminal: Option<AgentStepInput>,
     started: Instant,
     duration: Duration,
@@ -168,6 +170,7 @@ impl Host {
             queue: Queue::new(commands, wake),
             motion: Motion::new(slot),
             controller: None,
+            mana: mana::Mana::default(),
             terminal: None,
             started: now,
             duration,
@@ -963,6 +966,10 @@ impl Host {
         let commands = self.commands(now)?;
         self.queue.sample(&self.world, &self.motion, now);
         let agent = self.controller.as_mut()?;
+        if reply.is_none() && !agent.setup_defending() {
+            self.mana.sample(self.slot, &self.world, &self.motion.spells);
+            agent.set_mana_percent(self.mana.percent);
+        }
         let frame = SimulationFrame {
             world: &mut self.world,
             sender: &self.queue,

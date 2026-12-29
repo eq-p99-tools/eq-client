@@ -228,6 +228,11 @@ impl AgentController {
         completed
     }
 
+    /// Supply this character's own mana to the built-in rules only.
+    pub fn set_mana_percent(&mut self, percent: Option<u8>) {
+        self.goals.mana = percent.filter(|_| self.timeline.uses_heuristic());
+    }
+
     /// Changing the goal invalidates motion and any preceding policy decision.
     /// The operator must explicitly hand back before the new goal can run.
     pub fn select_goal(&mut self, goal: GoalDirective, frame_ms: u64) {
@@ -635,6 +640,8 @@ impl AgentController {
         } else if self.timeline.uses_heuristic()
             && let Some(step) = beat.request.take()
         {
+            self.heuristic.mana_rest = self.goals.mana.is_some()
+                && self.goals.active() != self.goals.base();
             let reply = self.heuristic.reply(&step);
             let mut sink = self.dispatch.frame(
                 world,

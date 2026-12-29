@@ -71,6 +71,7 @@ pub struct GoalSource {
     pub(crate) chases: Chases,
     base: GoalDirective,
     rest: Option<GoalDirective>,
+    pub(crate) mana: Option<u8>,
     below: u8,
     until: u8,
 }
@@ -93,6 +94,7 @@ impl GoalSource {
             hold: PullHold::default(),
             base,
             rest: None,
+            mana: None,
             overflow: 0,
             chases: Chases::default(),
             below: 50,
@@ -159,10 +161,11 @@ impl GoalSource {
         in_combat: bool,
         under_attack: bool,
     ) -> &GoalDirective {
-        if under_attack || hp_pct >= self.until {
+        let lowest = hp_pct.min(self.mana.unwrap_or(100));
+        if under_attack || lowest >= self.until {
             self.rest = None;
         } else if self.rest.is_none()
-            && hp_pct < self.below
+            && lowest < self.below
             && matches!(
                 self.base,
                 GoalDirective::HoldCamp { .. } | GoalDirective::AssistMember { .. }
@@ -613,6 +616,27 @@ mod tests {
         evidence.interrupt_rest(1, Duration::ZERO);
         assert!(evidence.rest_interrupted(Duration::from_secs(6)));
         assert!(!evidence.rest_interrupted(Duration::from_secs(7)));
+    }
+
+    #[test]
+    fn mana_rest_needs_quiet_and_both_bars_must_recover() {
+        let base = camp(CampFilter::default());
+        let mut source = GoalSource::new(base.clone());
+        let rest = GoalDirective::Rest { target_hp_pct: 90 };
+        assert_eq!(source.update(100, false, &[]), &base);
+        source.mana = Some(49);
+        assert_eq!(source.update(100, true, &[]), &base);
+        assert_eq!(source.update(100, false, &[]), &rest);
+        let mut rat = rat();
+        rat.combat.is_hitting_me = true;
+        assert_eq!(source.update(100, false, &[rat]), &base);
+        assert_eq!(source.update(10, false, &[]), &rest);
+        source.mana = Some(90);
+        assert_eq!(source.update(89, false, &[]), &rest);
+        source.mana = Some(89);
+        assert_eq!(source.update(90, false, &[]), &rest);
+        source.mana = None;
+        assert_eq!(source.update(90, false, &[]), &base);
     }
 
     #[test]
