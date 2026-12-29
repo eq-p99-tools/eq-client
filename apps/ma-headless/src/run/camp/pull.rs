@@ -1,4 +1,4 @@
-//! Only a planned walk-up can start a pull. Ordinary defense stays independent.
+//! Only a planned tag can start a pull. Ordinary defense stays independent.
 mod handover;
 mod walk;
 use super::{Plan, Role};
@@ -40,7 +40,7 @@ impl Swings {
 
 #[derive(Default)]
 pub(crate) struct Pull {
-    /// The walk-up routine supplies the tag once, in the puller's local identity.
+    /// The pull routine supplies the tag once, in the puller's local identity.
     pub tag: Option<Key>,
     active: Option<Flight>,
     walk: walk::Walk,

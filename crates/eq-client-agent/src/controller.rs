@@ -15,6 +15,7 @@ use eq_client_core::{
 };
 use std::time::{Duration, Instant};
 
+mod ranged;
 mod trace;
 
 /// All facts for a single host update. Never reuse across world applications.

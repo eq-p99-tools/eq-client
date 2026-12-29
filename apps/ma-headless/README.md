@@ -139,10 +139,14 @@ full circle.
 
 Once everyone is holding camp, quiet and at half health or better, the
 puller picks the nearest visible NPC matching a planned name and spawn
-area outside camp. It walks out and targets that same creature for one
-melee swing. If the creature dies, disappears or someone else engages
-it first, the puller gives up the tag. The first swing, even a miss,
-starts the return immediately. An extra attacker can also bring the
+area outside camp. With an equipped throwing weapon or a bow and arrows,
+the puller approaches until it has a clear shot in range. It waits for
+the selected target and checks the camp restrictions before firing once.
+Without usable equipment, or inside the 30-unit horizontal minimum, it
+walks up for one melee swing. If the creature dies, disappears or someone
+else engages it first, the puller gives up the tag. The first queued shot
+or melee swing starts the return even if the attack misses.
+An extra attacker can also bring the
 puller home early. A tag that draws no response for ten seconds ends
 the pull. The group waits ten seconds before trying another pull.
 If the outward walk fails or stalls, the tag fails, or nothing follows,
@@ -150,6 +154,10 @@ the puller skips that particular creature for 60 seconds and tries the
 next nearest eligible one. It also skips targets already deferred by
 the pursuit rule. Successful pulls and low-health retreats add no delay
 for that creature. These pull choices never prevent self-defense.
+
+The v1 recording ends the puller's episode before aiming and starts a
+new one on return or when walking resumes. Other members keep recording
+while the puller selects, considers and fires.
 
 The five-second progress check follows the planned route around obstacles
 and uses direct distance when there is no route. Ordinary returns still

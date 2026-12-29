@@ -110,6 +110,7 @@ pub(crate) struct Host {
     pub(crate) swings: crate::run::camp::Swings,
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
+    shot_sent: bool,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -164,6 +165,7 @@ impl Host {
             swings: crate::run::camp::Swings::default(),
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
+            shot_sent: false,
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -521,6 +523,7 @@ impl Host {
         };
         if phase.is_some() {
             self.camp_phase = phase;
+            self.shot_sent = false;
             output.record(agent.change_camp_phase(goals));
             if self.goal_bound {
                 return;
@@ -679,6 +682,15 @@ impl Host {
 
     pub(crate) fn route_left(&self, destination: [f32; 3]) -> Option<f32> {
         self.motion.point_distance(&self.world, destination)
+    }
+
+    pub(crate) fn can_aim(&self, key: (u16, u64), now: Instant) -> bool {
+        eq_client_agent::ranged_loadout(&self.world, key, now).is_some()
+            && self.motion.clear_shot(&self.world, key, now)
+    }
+
+    pub(crate) fn shot_at(&self, (id, revision): (u16, u64)) -> bool {
+        self.shot_sent && self.camp_phase == Some(Phase::Aim(id, revision))
     }
 
     pub(crate) fn walk_failed(&self) -> bool {
@@ -896,6 +908,14 @@ impl Host {
             radius: &|spawn| self.motion.radius(spawn),
             combat_ticks: COMBAT_TICKS,
         };
+        // Binding Aim closed just this slot's episode. Selection, consideration
+        // and the shot have no v1 policy beat. Return starts a fresh episode.
+        if matches!(self.camp_phase, Some(Phase::Aim(..))) && !agent.setup_defending() {
+            if reply.is_none() && !self.shot_sent {
+                self.shot_sent = agent.ranged_tag(frame);
+            }
+            return None;
+        }
         if let Some((reply, used)) = reply {
             match agent.reply(frame, reply) {
                 Ok(accepted) => *used = accepted,

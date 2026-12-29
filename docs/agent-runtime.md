@@ -127,6 +127,11 @@ precedence over an inclusion. Automatic recovery defaults to resting
 below 50% health when safe and resuming at 90%. Set `--rest-below` and
 `--rest-until` to change these thresholds.
 
+With a camp plan, the headless host can tag one planned opponent with
+a throwing weapon or a bow. The host handles aiming and firing between
+episodes for the puller alone. A v1 policy receives no requests during
+that interval because its actions cannot describe a ranged attack.
+
 An actor can still be alive at 0% health. Observations keep that value
 in `hp_pct`. Only a corpse has `Dead` posture among nearby actors and
 targets. An attacker at 0% still interrupts rest and delays camp. A group

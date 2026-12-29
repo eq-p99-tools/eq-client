@@ -298,7 +298,7 @@ impl Pull {
                     point,
                     progress: Progress::new(now, gap(me, point), None),
                 };
-                Some(Phase::WalkOut(point))
+                Some(outward(host, target, point, now))
             }
             Walk::Out { target, .. } | Walk::Tag { target, .. } => {
                 let target = *target;
@@ -311,16 +311,17 @@ impl Pull {
                     return None;
                 };
                 let contact = swings.incoming.contains(&target.key);
-                let swung = self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
+                let tagged = host.shot_at(target.key)
+                    || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
                 let add = swings
                     .incoming
                     .iter()
                     .find(|&&key| key != target.key)
                     .copied();
-                if swung || add.is_some() {
+                if tagged || add.is_some() {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
-                    let key = if swung || contact { target.key } else { add? };
+                    let key = if tagged || contact { target.key } else { add? };
                     if self.active.is_none() {
                         self.tag = Some(key);
                     }
@@ -390,7 +391,7 @@ impl Pull {
                 }
                 if !host.walk_failed() && !progress.stalled(now, remaining, host.route_left(*point))
                 {
-                    return Some(Phase::WalkOut(*point));
+                    return Some(outward(host, *target, *point, now));
                 }
             }
             Walk::Tag { target, until } if now < *until && !host.walk_failed() => {
@@ -400,6 +401,16 @@ impl Pull {
         }
         self.walk = Walk::Done(now + RETRY);
         None
+    }
+}
+
+// Aim shares the outward progress deadline. A blocked ray or lost
+// ammunition resumes the approach without granting a fresh timeout.
+fn outward(host: &Host, target: Target, point: [f32; 3], now: Instant) -> Phase {
+    if host.can_aim(target.key, now) {
+        Phase::Aim(target.key.0, target.key.1)
+    } else {
+        Phase::WalkOut(point)
     }
 }
 

@@ -210,6 +210,7 @@ pub(crate) enum Phase {
     Hold,
     Return,
     WalkOut([f32; 3]),
+    Aim(u16, u64),
     Tag(u16, u64),
     Assist(u16, u64),
 }
@@ -225,7 +226,7 @@ impl Phase {
                 z,
                 stop_radius: 5.,
             }),
-            Self::Tag(id, revision) => launch.tag_from_camp(id, revision),
+            Self::Tag(id, revision) | Self::Aim(id, revision) => launch.tag_from_camp(id, revision),
             Self::Assist(member_spawn_id, member_revision) => {
                 launch.set_goal(GoalDirective::AssistMember {
                     member_spawn_id,

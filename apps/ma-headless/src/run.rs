@@ -186,7 +186,7 @@ pub(crate) fn prepare_frame(
     output: &mut Output,
     now: Instant,
 ) -> Result<(), String> {
-    // Only the walk-up routine can supply a tag. A hit on an ordinary
+    // Only a planned pull can supply a tag. A hit on an ordinary
     // return from combat must still switch the member back to fighting.
     if args.camp_plan.is_none() {
         for session in &mut *sessions {

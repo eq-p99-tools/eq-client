@@ -4,6 +4,8 @@ use crate::{run::camp::Pull, session::Session};
 
 #[path = "handover.rs"]
 mod handover;
+#[path = "ranged.rs"]
+mod ranged;
 #[path = "walk_up.rs"]
 mod walk_up;
 

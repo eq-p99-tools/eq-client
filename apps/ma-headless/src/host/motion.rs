@@ -104,6 +104,14 @@ impl Motion {
         self.controls.test.now = Some(now);
     }
 
+    pub(super) fn clear_shot(&self, world: &ClientWorld, key: (u16, u64), now: Instant) -> bool {
+        self.zone.matches(world)
+            && self.ground.as_ref().is_some_and(|floor| {
+                eq_client_agent::spawn_sight(world, &floor.collision, now, key.0)
+                    == Some((key, true))
+            })
+    }
+
     /// Preserve the installed collision view across the death reset only.
     pub(super) fn terminal_collision(&self, world: &ClientWorld) -> Option<CollisionWorld> {
         if !world.is_dead() || !self.zone.matches(world) {
