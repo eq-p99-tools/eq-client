@@ -193,9 +193,9 @@ impl ActorEvidence {
                 .filter(|_| npc);
             let hitting_me = victim.is_some_and(|(other, _)| other == me.spawn_id);
             let hitting_group = victim.filter(|key| group.contains(key)).map(|key| key.0);
-            let held = hold.veto(id, spawn.revision, hitting_me);
-            let threat = !held && (hitting_me || hitting_group.is_some());
-            out.under_attack |= hitting_me && !held;
+            let vetoed = hold.veto(id, spawn.revision, hitting_me);
+            let threat = !vetoed && (hitting_me || hitting_group.is_some());
+            out.under_attack |= hitting_me;
             out.unlisted_threats += usize::from(threat);
             // The client refuses these as new targets, even with a model.
             // Preserve observed attacks above and an existing server selection.
@@ -223,7 +223,7 @@ impl ActorEvidence {
                     on_actor(&mut actor, facts);
                     // The same projection is used to validate a live reply.
                     // Pursuit can grant permission even outside the camp.
-                    actor.combat.goal_authorized &= !held;
+                    actor.combat.goal_authorized &= !vetoed;
                     authorized |= actor.combat.goal_authorized;
                     if selected == Some(id) {
                         out.target = Some(actor.clone());
@@ -232,7 +232,7 @@ impl ActorEvidence {
                     out.insert(actor, selected, hold);
                 }
                 Err(reason) => {
-                    unknown |= npc && !held && view.omission_matters(spawn, threat);
+                    unknown |= npc && !vetoed && view.omission_matters(spawn, threat);
                     *out.omissions.entry(reason).or_default() += 1;
                     if selected == Some(id) {
                         out.target_gap = Some(reason);

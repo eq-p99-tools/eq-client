@@ -546,7 +546,9 @@ impl HeuristicMeleePolicy {
         }
         if let Goal::Rest { target_hp_pct } = obs.goal {
             let rest = me.hp_pct < target_hp_pct
-                && !actors(obs).any(|a| a.combat.goal_authorized && threatened_by(a));
+                && !actors(obs).any(|a| {
+                    a.combat.is_hitting_me || (a.combat.goal_authorized && threatened_by(a))
+                });
             idle.combat.posture = match (rest, me.posture) {
                 (true, PostureKind::Standing) => Some(Pose::Sit),
                 (false, PostureKind::Standing) | (true, PostureKind::Sitting) => None,

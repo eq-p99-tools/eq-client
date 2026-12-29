@@ -33,6 +33,10 @@ impl PullHold {
         (self.returning || !hitting_me) && self.held.contains(&(id, revision))
     }
 
+    pub(crate) fn lists(&self, key: (u16, u64)) -> bool {
+        self.held.contains(&key)
+    }
+
     pub(crate) fn holds(&self, actor: &ActorObs) -> bool {
         self.veto(actor.spawn_id, actor.revision, actor.combat.is_hitting_me)
     }
@@ -121,8 +125,9 @@ impl GoalSource {
     /// before limiting the observation to its nearby actors. Supply any
     /// independent combat evidence from the host in `in_combat`.
     pub fn update(&mut self, hp_pct: u8, in_combat: bool, actors: &[ActorObs]) -> &GoalDirective {
+        // Even the returning puller must never sit down under blows.
+        let under_attack = actors.iter().any(|a| a.combat.is_hitting_me);
         let mut free = actors.iter().filter(|a| !self.hold.holds(a));
-        let under_attack = free.clone().any(|a| a.combat.is_hitting_me);
         let defending = free.any(|a| a.combat.hitting_group_member.is_some());
         self.update_combat(hp_pct, in_combat || defending, under_attack)
     }

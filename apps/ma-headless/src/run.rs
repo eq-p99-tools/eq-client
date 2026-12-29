@@ -196,7 +196,7 @@ pub(crate) fn prepare_frame(
     let orders = args
         .camp_plan
         .as_ref()
-        .map(|plan| pull.coordinate(plan, sessions, now, output))
+        .map(|plan| pull.coordinate(plan, sessions, now))
         .transpose();
     if orders.is_err() {
         for session in &mut *sessions {

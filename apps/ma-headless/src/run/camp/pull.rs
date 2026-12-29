@@ -1,7 +1,7 @@
 //! Only a planned walk-up can start a pull. Ordinary defense stays independent.
 mod walk;
 use super::{Plan, Role};
-use crate::{run::Output, session::Session};
+use crate::session::Session;
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
@@ -84,13 +84,7 @@ fn local(world: &ClientWorld, id: u16) -> Option<Key> {
 }
 
 impl Pull {
-    pub fn apply(
-        &mut self,
-        plan: &Plan,
-        sessions: &mut [Session],
-        now: Instant,
-        output: &mut Output,
-    ) {
+    pub fn apply(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) {
         if self.active.is_some() || self.tag.is_some() {
             let views: Vec<_> = sessions
                 .iter()
@@ -103,7 +97,8 @@ impl Pull {
                         world: host.pull_world(now)?,
                         swings: &host.swings,
                         route: host.route_left(plan.anchor),
-                        failed: host.walk_failed(),
+                        // A failure at the tag belongs to the way out.
+                        failed: self.tag.is_none() && host.walk_failed(),
                     })
                 })
                 .collect();
@@ -118,8 +113,8 @@ impl Pull {
                     held[index].retain(|&k| k != key);
                 }
                 let returning = !held[index].is_empty() && plan.roles[index] == Role::Puller;
-                let hold = PullHold::new(returning, std::mem::take(&mut held[index]));
-                session.host.set_hold(hold, output);
+                let list = std::mem::take(&mut held[index]);
+                session.host.set_hold(PullHold::new(returning, list));
             }
         }
         for session in sessions {
@@ -158,9 +153,10 @@ impl Pull {
         {
             return None;
         }
-        if gap > super::arrival_radius(plan.radius)
-            && (puller.failed || flight.progress.stalled(now, gap, puller.route))
-        {
+        // At the anchor the puller has arrived and only waits for the creature.
+        if gap <= plan.radius {
+            flight.progress = walk::Progress::new(now, gap, puller.route);
+        } else if puller.failed || flight.progress.stalled(now, gap, puller.route) {
             return None;
         }
         for &key in &puller.swings.incoming {

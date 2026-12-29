@@ -2,7 +2,7 @@
 //! current observation nominates a target. Never resolve a new actor by ID.
 use super::super::{Orders, Phase};
 use super::{Key, Plan, Pull, Role, distance, local};
-use crate::{host::Host, run::Output, session::Session};
+use crate::{host::Host, session::Session};
 use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility, PullHold};
 use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
@@ -208,7 +208,6 @@ impl Pull {
         plan: &Plan,
         sessions: &mut [Session],
         now: Instant,
-        output: &mut Output,
     ) -> Result<Orders, String> {
         let puller = sessions
             .iter()
@@ -235,11 +234,11 @@ impl Pull {
             self.tag = None;
             if self.active.take().is_some() {
                 for s in &mut *sessions {
-                    s.host.set_hold(PullHold::default(), output);
+                    s.host.set_hold(PullHold::default());
                 }
             }
         }
-        self.apply(plan, sessions, now, output);
+        self.apply(plan, sessions, now);
         if matches!(self.walk, Walk::Home { .. } | Walk::Handover) {
             if let Some(flight) = &self.active {
                 if flight.creatures.values().any(|c| c.arrived.is_some()) {

@@ -22,7 +22,7 @@ impl Party {
         let now = self.start + Duration::from_secs(second);
         let orders = self
             .pull
-            .coordinate(&self.plan, &mut self.slots, now, &mut self.output)
+            .coordinate(&self.plan, &mut self.slots, now)
             .unwrap();
         for session in &mut self.slots {
             let host = &mut session.host;
@@ -87,11 +87,18 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     party.plan = serde_json::from_value(plan).unwrap();
     let near = Phase::WalkOut([30., 60., 3.75]);
     assert_eq!(party.tick(0), near);
-    let host = &mut party.slots[0].host;
     let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
-    *host.motion.test_driver() = eq_client_agent::AgentMovement::with_background(jobs.clone());
-    for frame in 1..=20 {
+    *party.slots[0].host.motion.test_driver() =
+        eq_client_agent::AgentMovement::with_background(jobs.clone());
+    let mut arrived = false;
+    for frame in 1..=40 {
         let now = party.start + Duration::from_millis(frame * 50);
+        // The planner leads as near as it can. Stand at the end of that way.
+        if !arrived && party.slots[0].host.route_left([30., 60., 3.75]).is_some() {
+            arrived = true;
+            party.walk_to(0, 30., 38.);
+        }
+        let host = &mut party.slots[0].host;
         host.motion.test_clock(now);
         host.prepare_ordered(
             Some(&mut cache),
@@ -134,8 +141,10 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
             break;
         }
     }
-    assert!(host.motion.test_driver().blocked());
-    assert_eq!(party.tick(1), Phase::Hold);
+    assert!(arrived && party.slots[0].host.motion.test_driver().blocked());
+    assert_eq!(party.tick(1), Phase::Return);
+    party.walk_to(2, 1., 2.);
+    assert_eq!(party.tick(2), Phase::Hold);
     assert_eq!(party.retry(10), Phase::Hold);
     assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 3.75]));
     // End the second walk without moving the clock for the first one.
