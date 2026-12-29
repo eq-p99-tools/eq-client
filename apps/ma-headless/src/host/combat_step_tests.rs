@@ -797,3 +797,125 @@ fn a_punch_on_the_warriors_spot_allows_attack_and_kick_without_a_step() {
     )));
     assert!(!commands.iter().any(|c| matches!(c, ClientCommand::Step(_))));
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Interruption {
+    Stun,
+    SpeedReport,
+    RefusedStep,
+}
+
+#[test]
+fn ground_frames_resume_after_stun() {
+    interrupt_then_step(Interruption::Stun);
+}
+
+#[test]
+fn ground_frames_resume_after_speed_report() {
+    interrupt_then_step(Interruption::SpeedReport);
+}
+
+#[test]
+fn ground_frames_resume_after_refused_step() {
+    interrupt_then_step(Interruption::RefusedStep);
+}
+
+/// An interruption asks for the character to be drawn at the accepted place.
+/// Ordinary steps afterwards must still hand over to ground frames.
+fn interrupt_then_step(kind: Interruption) {
+    let mut rig = Rig::new(
+        16,
+        &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
+    );
+    let mut cache = ready_zone();
+    admitted(&mut rig);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.advance(rig.now);
+    acknowledge_speed_at(&mut rig, true, 22.);
+    let mut previous = rig.host.world.player().unwrap().position.y;
+    let mut distances = Vec::new();
+    for i in 1..=56_u64 {
+        rig.now += Duration::from_millis(50);
+        let now = rig.now;
+        rig.host.motion.test_clock(now);
+        let stunned = kind == Interruption::Stun && (21..25).contains(&i);
+        match (kind, i) {
+            (Interruption::Stun, 21 | 25) => {
+                let state = if stunned {
+                    StunState::Stunned
+                } else {
+                    StunState::Clear
+                };
+                rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+                    session_id: 7,
+                    event: ControlAnswer::Stun { revision: i, state },
+                })));
+            }
+            (Interruption::SpeedReport, 21) => rig.receive(ClientEvent::World(motion(
+                MotionAnswer::SpeedInputsRequired { revision: 2 },
+            ))),
+            _ => {}
+        }
+        rig.host.motion.test_controls().test.suppress_ground = (30..34).contains(&i);
+        rig.host.prepare(Some(&mut cache), now, &mut rig.output);
+        if stunned {
+            let _ = rig.host.decide(now, None, &mut rig.output);
+        } else if i % 2 == 1 {
+            walk(&mut rig, false);
+        }
+        rig.host.advance(now);
+        answer_commands(&mut rig, kind == Interruption::RefusedStep && i == 21);
+        let pos = rig.host.world.player().unwrap().position.y;
+        distances.push(pos - previous);
+        previous = pos;
+    }
+    let steady = &distances[40..];
+    assert!(
+        steady.iter().all(|&d| d > 0. && d < 1.32),
+        "{kind:?}: {distances:?}"
+    );
+    assert!(rig.host.motion.test_controls().ground.current.is_some());
+}
+
+fn answer_commands(rig: &mut Rig, refuse: bool) {
+    while let Ok(command) = rig.sent.try_recv() {
+        match command {
+            ClientCommand::Step(step) => {
+                let (StepCommand::Ground { request, .. } | StepCommand::Move(request)) =
+                    step.command
+                else {
+                    continue;
+                };
+                let position = if refuse {
+                    rig.host.world.player().unwrap().position
+                } else {
+                    request.position
+                };
+                rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+                    created: step.stamp.created,
+                    position,
+                    refused: refuse.then(|| "test".into()),
+                })));
+            }
+            ClientCommand::Motion(command) => {
+                if let MotionCommand::SpeedInputs {
+                    revision,
+                    report_id,
+                    state: SpeedInputState::Ready(inputs),
+                } = command.command
+                {
+                    rig.receive(ClientEvent::World(WorldEvent::SpeedInputsAccepted(
+                        SpeedInputAcceptance {
+                            session_id: 7,
+                            revision,
+                            report_id,
+                            inputs,
+                            granted: true,
+                        },
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+}
