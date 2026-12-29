@@ -5,6 +5,6 @@
   "escape": {"kind":"guards","point":[8,-25,4]},
   "roles": ["puller", "main-tank", "melee-dps"],
   "spawns": [
-    {"position": [30, 60, 5], "radius": 8, "names": ["a_patrol", "a_guard"], "respawn_secs": 640}
+    {"position": [30, 60, 5], "radius": 8, "names": ["a_patrol", "a_guard"]}
   ]
 }

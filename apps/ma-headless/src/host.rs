@@ -400,7 +400,6 @@ impl Host {
         if self.queue.group_managed {
             self.retreat.death(&self.world, update);
         }
-        self.sight.death(&self.world, update, now);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);

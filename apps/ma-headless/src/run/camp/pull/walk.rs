@@ -7,7 +7,7 @@ use crate::{
     session::Session,
 };
 use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility};
-use eq_client_core::{WorldEvent, WorldPosition, WorldUpdate, combat::Damage, world::ClientWorld};
+use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -25,7 +25,6 @@ pub(crate) struct Sight {
     sampled: Option<Instant>,
     candidates: Vec<Target>,
     claimed: BTreeMap<Key, Instant>,
-    deaths: Vec<(Target, Instant)>,
 }
 
 impl Sight {
@@ -41,6 +40,7 @@ impl Sight {
         let GoalDirective::HoldCamp { filter, .. } = &obs.goal else {
             return;
         };
+        // Only current sightings on a quiet decision can start a pull.
         if obs.goal_has_live_target {
             return;
         }
@@ -71,18 +71,6 @@ impl Sight {
         }
     }
 
-    /// Call before the world applies the update, because the corpse then
-    /// replaces the live revision.
-    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
-        if self.watching
-            && let WorldUpdate::Game(WorldEvent::Death(death)) = update
-            && let Ok(id) = u16::try_from(death.spawn_id)
-            && let (Some(key), Some(admission)) = (local(world, id), world.session_id())
-        {
-            self.deaths.push((Target { key, admission }, now));
-        }
-    }
-
     fn claimed(&self, key: Key, now: Instant) -> bool {
         self.claimed.get(&key).is_some_and(|until| *until > now)
     }
@@ -90,7 +78,6 @@ impl Sight {
     fn pick(
         &self,
         plan: &Plan,
-        clocks: &Clocks,
         world: &ClientWorld,
         now: Instant,
         skip: impl Fn(Target) -> bool,
@@ -111,11 +98,7 @@ impl Sight {
                     return None;
                 }
                 spawn_index(plan, world, target, point)?;
-                // A kill never hides the others already seen in the same area.
-                clocks
-                    .origins
-                    .contains_key(&target)
-                    .then_some((gap(me, [point.x, point.y, point.z]), target))
+                Some((gap(me, [point.x, point.y, point.z]), target))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)))
             .map(|(_, t)| t)
@@ -145,40 +128,6 @@ fn spawn_index(
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
-}
-
-#[derive(Default)]
-pub(super) struct Clocks {
-    // Remember where each candidate came from, even after it runs to camp.
-    origins: BTreeMap<Target, usize>,
-    dead: BTreeMap<usize, Instant>,
-}
-
-impl Clocks {
-    fn update(&mut self, plan: &Plan, host: &mut Host, now: Instant) {
-        for (target, killed) in host.sight.deaths.drain(..) {
-            if let Some(i) = self.origins.remove(&target) {
-                let delay = Duration::from_secs(plan.spawns[i].respawn_secs.into());
-                self.dead.insert(i, killed + delay);
-            }
-        }
-        self.dead.retain(|_, until| *until > now);
-        let Some(world) = host.pull_world(now) else {
-            return;
-        };
-        self.origins.retain(|t, _| {
-            world.session_id() == Some(t.admission) && local(world, t.key.0) == Some(t.key)
-        });
-        for &target in &host.sight.candidates {
-            if let std::collections::btree_map::Entry::Vacant(entry) = self.origins.entry(target)
-                && let Some(p) = target.position(world)
-                && let Some(i) = spawn_index(plan, world, target, p)
-                && !self.dead.contains_key(&i)
-            {
-                entry.insert(i);
-            }
-        }
-    }
 }
 
 fn gap(p: WorldPosition, [x, y, z]: [f32; 3]) -> f32 {
@@ -350,7 +299,6 @@ impl Pull {
         let mut directive = None;
         if let Some(i) = puller {
             sessions[i].host.sight.watch();
-            self.clocks.update(plan, &mut sessions[i].host, now);
             let departed = self.departed;
             let ready = matches!(self.walk, Walk::Waiting | Walk::Done(_)) && {
                 sessions.len() == plan.roles.len()
@@ -429,7 +377,7 @@ impl Pull {
                 self.failed.retain(|target, until| {
                     *until > now && world.session_id() == Some(target.admission)
                 });
-                let target = host.sight.pick(plan, &self.clocks, world, now, |t| {
+                let target = host.sight.pick(plan, world, now, |t| {
                     self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
                 })?;
                 let p = target.position(world)?;

@@ -5,6 +5,8 @@ use eq_client_movement::walking::{Steering, Walk, reached};
 /// How long a walk may wait for the zone's floors and mesh, on top of its own
 /// time.
 const HOLD: Duration = Duration::from_mins(5);
+/// How long a walk started while sitting waits for its opening Stand.
+const STAND_UP_LIMIT: Duration = Duration::from_secs(3);
 
 /// Notes that the walk waits for what it is planned on, and whether it has for
 /// too long.
@@ -35,6 +37,74 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
         | Step::WalkObject { duration, .. }
         | Step::WalkPlace { duration, .. } => {
             use eq_client_core::movement::RouteStep;
+            let posture = online
+                .world()
+                .player()
+                .and_then(|player| online.world().posture(player.spawn_id));
+            let sitting = posture == Some(eq_client_core::PostureState::Sitting);
+            // Another way would not help a trip here, so none is looked for.
+            if !script.walk_started {
+                if sitting {
+                    let auto_stand = observed
+                        .8
+                        .as_deref()
+                        .is_none_or(|options| options.options.allow_auto_stand);
+                    if !auto_stand {
+                        script.stop(
+                            &mut *keys,
+                            &mut *mouse,
+                            "the character is sitting and Allow Auto-Stand is off",
+                        );
+                        return false;
+                    }
+                    let changes = online.world().player_posture_changes();
+                    if script.walk_stand != Some(changes) {
+                        let Some(player) = online.world().player() else {
+                            script.stop(
+                                &mut *keys,
+                                &mut *mouse,
+                                "walk lost the character while sitting",
+                            );
+                            return false;
+                        };
+                        let sent = observed.1.for_script(script.chat_admission()).post(
+                            online.world(),
+                            |stamp| {
+                                eq_client_core::ClientCommand::Posture(stamp.on(
+                                    eq_client_core::PostureCommand::Set {
+                                        spawn_id: player.spawn_id,
+                                        posture: eq_client_core::Posture::Standing,
+                                    },
+                                ))
+                            },
+                        );
+                        if let Err(reason) = sent {
+                            let reason = format!("walk could not stand the character: {reason}");
+                            script.stop(&mut *keys, &mut *mouse, &reason);
+                            return false;
+                        }
+                        script.walk_stand = Some(changes);
+                        script.walk_stand_since = Some(now);
+                    }
+                    let since = *script.walk_stand_since.get_or_insert(now);
+                    if now.saturating_sub(since) >= STAND_UP_LIMIT {
+                        script.stop(&mut *keys, &mut *mouse, "the character did not stand up");
+                        return false;
+                    }
+                    script.release_step(&mut *keys, &mut *mouse);
+                    return false;
+                }
+                script.walk_started = true;
+                script.walk_stand = None;
+                script.walk_stand_since = None;
+            } else if sitting {
+                script.stop(
+                    &mut *keys,
+                    &mut *mouse,
+                    "the character sat down during the walk",
+                );
+                return false;
+            }
             // An object walk ends only within its range; a plain walk also
             // ends at the end of a partial route or out of time.
             let object_range = match step {

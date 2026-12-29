@@ -327,12 +327,13 @@ fn a_held_look_takes_guidance_unless_the_script_also_faces() {
 }
 
 #[test]
-fn a_seated_player_is_turned_by_an_outright_facing_alone() {
+fn a_seated_player_is_turned_by_nothing() {
     assert!(super::seat_holds_facing(true));
     assert!(!super::seat_holds_facing(false));
-    // Neither the mouse nor a script's turn keys or guidance turn them.
+    // Neither the mouse nor a script's facing, turn keys or guidance turn them.
     let seated = SteeringFacts {
         seated: true,
+        script_faces: true,
         script_guides: true,
         script_turns: true,
         ..BY_HAND
@@ -346,10 +347,10 @@ fn a_seated_player_is_turned_by_an_outright_facing_alone() {
             mouse: false
         }
     );
-    // A facing written outright still lands.
+    // From standing, the same script facing is taken.
     assert!(
         steering(SteeringFacts {
-            script_faces: true,
+            seated: false,
             ..seated
         })
         .script_facing

@@ -99,7 +99,6 @@ struct Spawn {
     position: [f32; 3],
     radius: f32,
     names: Vec<String>,
-    respawn_secs: u32,
     #[serde(default)]
     hard: bool,
 }
@@ -128,14 +127,18 @@ impl Plan {
             .is_some_and(|role| *role != Role::Puller && self.essential_roles.contains(role))
     }
 
-    pub fn read(path: &str) -> Result<Self, &'static str> {
+    pub fn read(path: &str) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|_| "cannot read camp plan")?;
         Self::parse(&bytes)
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
         let plan: Self =
-            serde_json::from_slice(bytes).map_err(|_| "invalid camp plan JSON or fields")?;
+            serde_json::from_slice(bytes).map_err(|e| format!("invalid camp plan: {e}"))?;
+        Self::validate(plan).map_err(String::from)
+    }
+
+    fn validate(plan: Self) -> Result<Self, &'static str> {
         if eq_client_core::zones::number(&plan.zone).is_none() {
             return Err("expected a known zone short name");
         }
@@ -157,7 +160,6 @@ impl Plan {
                 !finite(spawn.position)
                     || !spawn.radius.is_finite()
                     || spawn.radius <= 0.
-                    || spawn.respawn_secs == 0
                     || spawn.names.is_empty()
                     || spawn
                         .names
@@ -165,9 +167,7 @@ impl Plan {
                         .any(|n| n.trim().is_empty() || n.chars().any(char::is_control))
             })
         {
-            return Err(
-                "expected spawns with finite positions, names, positive radii and respawn times",
-            );
+            return Err("expected spawns with finite positions, names and positive radii");
         }
         let count = |role| plan.roles.iter().filter(|r| **r == role).count();
         if count(Role::Healer) > 1
@@ -494,7 +494,6 @@ mod tests {
             ("/anchor/0", json!(1e80)),
             ("/radius", json!(2.99)),
             ("/radius", json!(1e80)),
-            ("/spawns/0/respawn_secs", json!(0)),
             ("/spawns/0/position/1", json!(-1e80)),
             ("/spawns/0/names", json!([])),
             ("/spawns/0/names/1", json!("  ")),
@@ -510,8 +509,15 @@ mod tests {
             *plan.pointer_mut(field).unwrap() = invalid;
             assert!(Plan::parse(plan.to_string().as_bytes()).is_err(), "{field}");
         }
-        let typo = example.replace("respawn_secs", "respawn_sec");
-        assert!(Plan::parse(typo.as_bytes()).is_err());
+        for field in ["respawn_secs", "respawn_sec"] {
+            let mut old = valid.clone();
+            old["spawns"][0][field] = json!(640);
+            assert!(
+                Plan::parse(old.to_string().as_bytes())
+                    .err()
+                    .is_some_and(|reason| reason.contains(field))
+            );
+        }
         let extra = example.replace("\"radius\": 30", "\"radius\": 30, \"extra\": 1");
         assert!(Plan::parse(extra.as_bytes()).is_err());
     }
