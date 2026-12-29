@@ -64,6 +64,8 @@ impl RearGuard {
 
 /// Only one admission and one owner may continue a planned route.
 pub struct AgentMovement {
+    slot: Option<u32>,
+    searching_since: Option<(Instant, bool)>,
     last_warning: Option<Instant>,
     previous: Option<Instant>,
     driver: Driver,
@@ -177,16 +179,38 @@ fn guidance_warning(
 
 impl Default for AgentMovement {
     fn default() -> Self {
-        Self::with_background(Arc::new(routes::Routes))
+        Self::for_slot(0)
     }
 }
 
 impl AgentMovement {
+    /// Identify this character in the shared worker queue diagnostics.
+    #[must_use]
+    pub fn for_slot(slot: u32) -> Self {
+        let mut movement = Self::with_background(Arc::new(routes::Routes::new(slot)));
+        movement.slot = Some(slot);
+        movement
+    }
+
+    fn track_wait(&mut self, now: Instant) {
+        if !self.searching() {
+            self.searching_since = None;
+        } else if let Some(slot) = self.slot {
+            let (since, logged) = self.searching_since.get_or_insert((now, false));
+            if !*logged && now.saturating_duration_since(*since) >= Duration::from_secs(1) {
+                eprintln!("route slot={slot} searching for at least one second");
+                *logged = true;
+            }
+        }
+    }
+
     /// Use the host's route executor instead of the shared headless workers.
     #[must_use]
     pub fn with_background(background: Arc<dyn eq_client_core::movement::Background>) -> Self {
         Self {
             driver: Driver::with_background(background),
+            slot: None,
+            searching_since: None,
             last_warning: None,
             previous: None,
             owner: None,
@@ -220,6 +244,7 @@ impl AgentMovement {
         self.owner = None;
         self.start = None;
         self.previous = None;
+        self.searching_since = None;
     }
 
     fn resolve(
@@ -315,6 +340,7 @@ impl AgentMovement {
             }
             let intent = agent.motion(now);
             let steering = self.resolve(intent, reads, state, mesh, now);
+            self.track_wait(now);
             if let Some(steer) = steering {
                 let owner = self.owner.get_or_insert_with(|| Arc::new(()));
                 reads.keys.script_active = true;

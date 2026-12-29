@@ -29,6 +29,7 @@ pub(super) struct Motion {
     prior: Option<speed::Remembered>,
     zone: Zone,
     ground: Option<Ground>,
+    slot: u32,
     driver: AgentMovement,
     history: PositionHistory,
     frame_velocity: Option<[f32; 3]>,
@@ -38,6 +39,14 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn new(slot: u32) -> Self {
+        Self {
+            slot,
+            driver: AgentMovement::for_slot(slot),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn at_rest(&self) -> bool {
         !self.controls.moving() && !self.controls.waiting()
     }
@@ -72,7 +81,7 @@ impl Motion {
             *self = Self {
                 spells: self.spells.clone(),
                 settings: Settings::default().without_dangerous(),
-                ..Self::default()
+                ..Self::new(self.slot)
             };
         }
         self.placements.observe(world, changes);

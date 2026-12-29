@@ -87,6 +87,7 @@ pub struct Driver {
     mesh: Option<Arc<NavMesh>>,
     seen: Option<(WorldPosition, Duration)>,
     route: Option<Route>,
+    planned_actor: Option<Vec3>,
     edges: Edges,
     retry: Option<Retry>,
     failure: Option<GuidanceFailure>,
@@ -120,6 +121,22 @@ impl Driver {
         self.retry.is_some() && !self.searching()
     }
 
+    fn track_actor(&mut self, actor: Vec3, desired_range: f32) {
+        // A rear waypoint rotates as we circle. Only movement of the
+        // actual opponent can make the destination stale.
+        if self
+            .planned_actor
+            .is_some_and(|last| last.distance(actor) > desired_range.max(DETOUR_REACH))
+        {
+            self.route = None;
+            self.retry = None;
+            self.edges = Edges::Grounded;
+        }
+        if self.route.is_none() {
+            self.planned_actor = Some(actor);
+        }
+    }
+
     /// Release all pending geometry and carry on idle or loss of authority.
     pub fn clear(&mut self) {
         *self = Self {
@@ -146,6 +163,15 @@ struct CutsAcross;
 pub struct Step<'a> {
     driver: &'a mut Driver,
     frame: Frame<'a>,
+}
+
+fn guide_toward(feet: Vec3, toward: Vec3, stop: f32) -> Guidance {
+    let (heading, distance) = pursuit::direction(feet, toward);
+    Guidance {
+        heading,
+        advance: heading.is_some() && pursuit::runs(Some(distance), stop),
+        remaining: (distance - stop).max(0.),
+    }
 }
 
 fn visible(collision: &CollisionWorld, from: Vec3, to: Vec3, height: f32) -> bool {
@@ -339,6 +365,20 @@ impl<'a> Step<'a> {
             offset,
             size,
         );
+        self.driver.track_actor(actor, desired_range);
+        // Close to melee range on the near side before circling. A long
+        // pursuit must never aim through the target at a rear waypoint.
+        if behind
+            && desired_range > 0.
+            && !ground.reached(actor, desired_range)
+            && ground.feet.distance(actor) <= 200.
+            && ground.direct(actor, 0.).is_ok()
+        {
+            self.driver.route = None;
+            self.driver.retry = None;
+            self.driver.edges = Edges::Grounded;
+            return Some(guide_toward(ground.feet, actor, desired_range));
+        }
         let behind = behind
             && desired_range > 0.
             && self
@@ -443,11 +483,15 @@ impl<'a> Step<'a> {
         // Long legs belong to the bounded planner. Never run an unbounded
         // drop forecast on a policy-supplied coordinate.
         let direct = !in_range
-            && self.driver.route.is_none()
-            && self.driver.edges == Edges::Grounded
+            && (face.is_some()
+                || (self.driver.route.is_none() && self.driver.edges == Edges::Grounded))
             && distance <= 200.
-            && ground.direct(goal, stop).is_ok();
+            && ground
+                .direct(goal, if face.is_some() { 0. } else { stop })
+                .is_ok();
         let (toward, stop) = if direct {
+            self.driver.route = None;
+            self.driver.edges = Edges::Grounded;
             self.driver.retry = None;
             (goal, stop)
         } else {
@@ -461,7 +505,15 @@ impl<'a> Step<'a> {
                 (distance * 0.5).clamp(f32::EPSILON, DETOUR_REACH)
             };
             let Some(next) = self.waypoint(ground, goal, reach) else {
-                return Ok(None);
+                // Keep turning to fight within reach while the worker
+                // searches. Never advance on an unverified leg.
+                return Ok(face
+                    .filter(|_| self.driver.background.is_some() && self.driver.searching())
+                    .map(|actor| Guidance {
+                        heading: pursuit::direction(feet, actor).0,
+                        advance: false,
+                        remaining: distance,
+                    }));
             };
             (next, 0.)
         };
@@ -472,12 +524,7 @@ impl<'a> Step<'a> {
         {
             return Err(CutsAcross);
         }
-        let (heading, distance) = pursuit::direction(feet, toward);
-        Ok(Some(Guidance {
-            heading,
-            advance: heading.is_some() && pursuit::runs(Some(distance), stop),
-            remaining: (distance - stop).max(0.),
-        }))
+        Ok(Some(guide_toward(feet, toward, stop)))
     }
 
     fn waypoint(&mut self, ground: &Ground<'_>, goal: Vec3, range: f32) -> Option<Vec3> {
@@ -1100,8 +1147,9 @@ mod tests {
                 input.mesh.clone_from(&mesh);
                 driver.frame(input).stick(2, revision, 3., false)
             };
-            assert!(step(&mut driver, 0).is_none());
-            assert!(step(&mut driver, 350).is_none());
+            for ms in [0, 350] {
+                assert!(step(&mut driver, ms).is_some_and(|g| !g.advance && g.heading.is_some()));
+            }
             assert!(driver.searching() && !driver.blocked());
             assert_eq!(jobs.run(), 1);
             let guide = step(&mut driver, 400).expect("route around the obstacle");
@@ -1109,6 +1157,62 @@ mod tests {
             assert!(!driver.blocked());
             assert!(shaped.body_sphere().is_some() && shaped.body_probe().is_some());
         }
+    }
+
+    #[test]
+    fn a_pending_detour_cannot_hide_a_clear_approach_to_a_moving_actor() {
+        use crate::fixtures::{HeldRoutes, route_scene};
+
+        for behind in [false, true] {
+            let (mut session, revision) = actor();
+            let wall = CollisionWorld::new(route_scene(false)).unwrap();
+            let jobs = Arc::new(HeldRoutes::default());
+            let mut driver = Driver::with_background(jobs.clone());
+            let stick = |driver: &mut Driver, session: &Session| {
+                driver
+                    .frame(frame(session, &wall))
+                    .stick(2, revision, 3., behind)
+            };
+            let pending = stick(&mut driver, &session);
+            assert!(driver.searching());
+            session.news([eq_client_core::WorldEvent::Position {
+                spawn_id: 2,
+                position: at(-20.),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+            let guide = stick(&mut driver, &session).expect("clear near side");
+            assert!(guide.advance && (guide.remaining - 17.).abs() < 0.01);
+            assert!(!driver.searching());
+            assert_eq!(jobs.run(), 1);
+            assert_eq!(stick(&mut driver, &session).unwrap().heading, guide.heading);
+            assert!(pending.is_some_and(|g| !g.advance && g.heading.is_some()));
+        }
+    }
+
+    #[test]
+    fn a_displaced_opponent_replaces_a_pending_search_even_if_still_blocked() {
+        use crate::fixtures::{HeldRoutes, route_scene};
+        let (mut session, revision) = actor();
+        let wall = CollisionWorld::new(route_scene(true)).unwrap();
+        let jobs = Arc::new(HeldRoutes::default());
+        let mut driver = Driver::with_background(jobs.clone());
+        for x in [20., 20.25, -20.] {
+            session.news([eq_client_core::WorldEvent::Position {
+                spawn_id: 2,
+                position: at(x),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+            let g = driver
+                .frame(frame(&session, &wall))
+                .stick(2, revision, 3., false)
+                .unwrap();
+            assert!(!g.advance && driver.searching());
+        }
+        assert_eq!(jobs.run(), 2);
     }
 
     #[test]
@@ -1127,11 +1231,10 @@ mod tests {
             driver
                 .frame(frame(&session, &scene))
                 .stick(2, revision, 1., false)
-                .is_none()
+                .is_some_and(|g| !g.advance && g.heading.is_some())
         );
         assert!(driver.searching());
-        // Cancel the pending search. The same goal now has a direct leg.
-        driver.clear();
+        // Opening the door supersedes the pending search automatically.
         scene.set_door_obstacles(Vec::new());
         assert!(
             driver
@@ -1204,7 +1307,8 @@ mod tests {
             let mut input = frame(&session, &collision);
             input.airborne = Some(&airborne);
             input.now = Duration::from_millis(ms);
-            assert!(driver.frame(input).stick(2, revision, 3., false).is_none());
+            let guidance = driver.frame(input).stick(2, revision, 3., false);
+            assert!(guidance.is_none_or(|g| !g.advance && g.heading.is_some()));
             assert_ne!(driver.searching(), driver.blocked());
             jobs.run()
         };
@@ -1307,7 +1411,13 @@ mod tests {
             }]);
             let mut input = frame(&session, &wall);
             input.now = Duration::from_millis(tick as u64 * 50);
-            assert!(driver.frame(input).stick(2, revision, 9., false).is_none());
+            assert!(
+                driver
+                    .frame(input)
+                    .stick(2, revision, 9., false)
+                    .is_some_and(|g| !g.advance && g.heading.is_some())
+            );
+            assert!(driver.searching());
         }
         assert_eq!(jobs.run(), 1, "one search for one detour");
     }

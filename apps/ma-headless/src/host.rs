@@ -140,7 +140,7 @@ impl Host {
             options,
             world: ClientWorld::default(),
             queue: Queue::new(commands, wake),
-            motion: Motion::default(),
+            motion: Motion::new(slot),
             controller: None,
             terminal: None,
             started: now,

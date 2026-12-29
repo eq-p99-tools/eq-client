@@ -77,7 +77,7 @@ pub use navigator::{
 pub use pace::{ANIMATION_UNITS_PER_SECOND, record_speed, runs};
 pub use pad::{PadArrival, PadLink};
 pub use path::{PathProgress, PathSearch};
-pub use route::{Background, Route, RouteStep, SearchTiming};
+pub use route::{Background, Route, RouteStep, SearchJob, SearchTiming};
 pub use surface::{HopLook, SurfaceClock, SurfaceDecline, SurfacePlan, SurfaceStroke};
 pub use swimming::{LiquidContact, ShorelineStep, SwimDepth};
 pub use terrain_cache::TerrainCache;
