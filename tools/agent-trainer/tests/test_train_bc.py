@@ -2815,3 +2815,190 @@ def test_rev3_solo_only_mix_with_rev4_group_and_saved_mask_stuck_roundtrip(
     FeaturizerConfig(mask_stuck=False).save_json(sib_dir / "featurizer_config.json")
     eng_sib = load_engine_from_checkpoint(sib_ckpt, device="cpu", deterministic=True)
     assert eng_sib.featurizer_config.mask_stuck is False
+
+
+def test_group_split_stretch_and_file_modes_keep_groupmates_together(tmp_path: Path) -> None:
+    """`stretch` and `file` group split modes keep all party members of a held-out unit together."""
+    from eq_agent_trainer.constants import SOLO_COMPAT_OBSERVATION_REVISION
+    from eq_agent_trainer.train_bc import split_prepared_episodes
+    from tests.synthetic_fixtures import make_group_obs
+
+    # Config & CLI validation
+    with pytest.raises(ValueError, match="group_split_mode"):
+        BCTrainConfig(group_split_mode="invalid")
+    with pytest.raises(ValueError, match="group_stretch_sec"):
+        BCTrainConfig(group_stretch_sec=0.0)
+    parsed_s = build_arg_parser().parse_args(
+        [
+            "--dataset",
+            "a.eqtraj",
+            "--run-dir",
+            "out",
+            "--group-split",
+            "stretch",
+            "--group-stretch-sec",
+            "180",
+        ]
+    )
+    assert parsed_s.group_split == "stretch"
+    assert parsed_s.group_stretch_sec == pytest.approx(180.0)
+    parsed_f = build_arg_parser().parse_args(
+        ["--dataset", "a.eqtraj", "--run-dir", "out", "--group-split", "file"]
+    )
+    assert parsed_f.group_split == "file"
+
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    def _make_group_file(path: Path, session_base: int) -> None:
+        frames: list[TrajectoryFrame] = []
+        for slot in (1, 2):
+            base = _make_sourced_episode(
+                agent_id=slot, session_id=session_base + slot, episode_id=1, sources=[heur] * 20
+            )
+            for t, f in enumerate(base):
+                # Slot 2 logged in 700 ms later, and `tick_ms` counts from its own launch.
+                raw_g = make_group_obs(tick_ms=1000 + t * 100 - (slot - 1) * 700)
+                g_obs = dataclasses.replace(
+                    raw_g,
+                    self_state=dataclasses.replace(
+                        raw_g.self_state,
+                        pos=(10.0 + t * 0.5, 20.0, 0.0),
+                        vel=(5.0, 0.0, 0.0),
+                        stuck=False,
+                    ),
+                )
+                frames.append(dataclasses.replace(f, obs=g_obs))
+        # The host writes one frame per slot and decision, so the slots alternate.
+        frames.sort(key=lambda f: (f.tick_id, f.agent_id))
+        _write_clean_eqtraj(path, header, frames)
+
+    grp_a = tmp_path / "grp_a.eqtraj"
+    grp_b = tmp_path / "grp_b.eqtraj"
+    _make_group_file(grp_a, session_base=900)
+    _make_group_file(grp_b, session_base=910)
+
+    # Also include a rev-3 solo file with 2 episodes to verify solo still splits by episode
+    solo_path = tmp_path / "solo.eqtraj"
+    solo_frames = [
+        *_make_sourced_episode(agent_id=5, session_id=950, episode_id=1, sources=[heur] * 6),
+        *_make_sourced_episode(agent_id=5, session_id=950, episode_id=2, sources=[heur] * 6),
+    ]
+    n_solo = write_eqtraj(solo_path, header, solo_frames)
+    write_recording_report(
+        solo_path,
+        RecordingReport(
+            frames=n_solo,
+            bytes=solo_path.stat().st_size,
+            lost=0,
+            observation_revision=SOLO_COMPAT_OBSERVATION_REVISION,
+        ),
+    )
+
+    # 1. Mode "stretch" (0.5 s = 5 ticks per stretch -> 4 stretches per group file = 8 group units)
+    cfg_stretch = BCTrainConfig(
+        burn_in=1,
+        train_len=4,
+        val_fraction=0.25,
+        seed=42,
+        device="cpu",
+        use_bf16=False,
+        group_split_mode="stretch",
+        group_stretch_sec=0.5,
+    )
+    eps_s = load_episodes_from_paths([solo_path, grp_a, grp_b], cfg_stretch)
+    train_s, val_s = split_prepared_episodes(
+        eps_s, val_fraction=0.25, seed=42, group_split_mode="stretch"
+    )
+    train_g_units = {ep.split_unit for ep in train_s if ep.is_group}
+    val_g_units = {ep.split_unit for ep in val_s if ep.is_group}
+    assert len(val_g_units) == 2
+    assert len(train_g_units) == 6
+    assert train_g_units.isdisjoint(val_g_units)
+
+    # Every held-out group stretch contains BOTH slot 1 and slot 2 together
+    for unit in val_g_units:
+        slots_in_unit = {ep.key[0] for ep in val_s if ep.split_unit == unit}
+        assert slots_in_unit == {1, 2}
+
+    # Both slots are cut at the same decisions, although their own clocks differ by 700 ms
+    for unit in train_g_units | val_g_units:
+        lengths = {ep.key[0]: ep.length for ep in (*train_s, *val_s) if ep.split_unit == unit}
+        assert lengths == {1: 5, 2: 5}
+
+    # Stretch cuts mark earlier slices truncated (never terminated) and reset recurrent state after
+    group_eps_s = [ep for ep in eps_s if ep.is_group]
+    assert any(ep.truncated and not ep.terminated for ep in group_eps_s)
+    assert all(bool(ep.recurrent_reset[0]) for ep in group_eps_s if ep.segment_index > 0)
+
+    # Solo episodes still split cleanly between train and val
+    assert len([ep for ep in train_s if not ep.is_group]) == 1
+    assert len([ep for ep in val_s if not ep.is_group]) == 1
+
+    # 2. Mode "file" holds out one complete group file (both slots) with zero same-file overlap
+    cfg_file = BCTrainConfig(
+        burn_in=1,
+        train_len=4,
+        val_fraction=0.5,
+        seed=42,
+        device="cpu",
+        use_bf16=False,
+        group_split_mode="file",
+    )
+    eps_f = load_episodes_from_paths([solo_path, grp_a, grp_b], cfg_file)
+    train_f, val_f = split_prepared_episodes(
+        eps_f, val_fraction=0.5, seed=42, group_split_mode="file"
+    )
+    train_f_units = {ep.split_unit for ep in train_f if ep.is_group}
+    val_f_units = {ep.split_unit for ep in val_f if ep.is_group}
+    assert len(train_f_units) == 1
+    assert len(val_f_units) == 1
+    assert train_f_units.isdisjoint(val_f_units)
+    assert {ep.key[0] for ep in train_f if ep.is_group} == {1, 2}
+    assert {ep.key[0] for ep in val_f if ep.is_group} == {1, 2}
+
+
+def test_time_stretch_cuts_all_slots_at_the_same_place_of_the_file() -> None:
+    """Slots log in one after another, so equal `tick_ms` values are different moments."""
+    from eq_agent_trainer.dataset import EpisodeSegment, split_segments_by_time_stretch
+
+    heur = TrajectorySource(kind="Heuristic")
+    started = {1: 0, 2: 20_000, 3: 45_000}  # Launch time of each slot
+    begin = 60_000  # The common start of the run
+    frames: list[TrajectoryFrame] = []
+    for t in range(60):
+        for slot, launch in started.items():
+            if slot == 3 and 20 <= t < 35:
+                continue  # Dead, so this slot records nothing for a while
+            f = _make_sourced_episode(
+                agent_id=slot, session_id=slot, episode_id=1 + (t >= 35), sources=[heur]
+            )[0]
+            obs = dataclasses.replace(f.obs, tick_ms=begin + t * 100 - launch)
+            frames.append(dataclasses.replace(f, tick_id=t, obs=obs))
+    by_key: dict[tuple[int, int, int], list[int]] = {}
+    for idx, f in enumerate(frames):
+        by_key.setdefault((f.agent_id, f.session_id, f.episode_id), []).append(idx)
+    segments = [
+        EpisodeSegment(
+            key=key,
+            segment_index=0,
+            frames=tuple(frames[i] for i in idxs),
+            frame_indices=tuple(idxs),
+            truncated=False,
+            terminated=True,
+            cut_by_exclusion=False,
+            started_after_cut=False,
+        )
+        for key, idxs in by_key.items()
+    ]
+    cut = split_segments_by_time_stretch(segments, stretch_ms=1000)
+    assert sum(len(seg.frames) for seg, _ in cut) == len(frames)
+    for seg, bucket in cut:
+        assert {f.tick_id // 10 for f in seg.frames} == {bucket}
+    assert {b for seg, b in cut if seg.key[0] == 3} == {0, 1, 3, 4, 5}

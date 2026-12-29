@@ -691,6 +691,87 @@ def apply_recording_exclusions(
     )
 
 
+def _shared_file_clock_ms(segments: Sequence[EpisodeSegment]) -> dict[int, int]:
+    """Map every frame index of one file to a clock that all its slots share.
+
+    `obs.tick_ms` counts from each slot's own launch, and the host logs its slots in one after
+    another, so equal `tick_ms` values of two slots can lie far apart. All slots write to one
+    file in decision order, which makes the file position the common order. Each slot joins the
+    clock where its first frame stands, and the clock never runs backward along the file.
+    """
+    ordered = sorted(
+        (f_idx, seg.key[0], frame.obs.tick_ms)
+        for seg in segments
+        for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+    )
+    clock = 0
+    offsets: dict[int, int] = {}
+    shared: dict[int, int] = {}
+    for f_idx, agent_id, tick_ms in ordered:
+        offset = offsets.setdefault(agent_id, clock - tick_ms)
+        clock = max(clock, tick_ms + offset)
+        shared[f_idx] = clock
+    return shared
+
+
+def split_segments_by_time_stretch(
+    segments: Sequence[EpisodeSegment],
+    *,
+    stretch_ms: int,
+) -> list[tuple[EpisodeSegment, int]]:
+    """Slice one file's episode segments where its shared clock crosses a stretch boundary.
+
+    All party members of the recording are cut at the same places in the file, so everything
+    recorded during bucket `b` receives the same bucket id for train/val splitting. Any segment
+    cut at a stretch boundary ends with `truncated=True, terminated=False` and the following
+    slice sets `started_after_cut=True` so recurrent state resets cleanly.
+    """
+    if isinstance(stretch_ms, bool) or stretch_ms <= 0:
+        raise ValueError(f"stretch_ms must be a positive integer, got {stretch_ms!r}")
+    non_empty = [seg for seg in segments if seg.frames]
+    shared_ms = _shared_file_clock_ms(non_empty)
+
+    out: list[tuple[EpisodeSegment, int]] = []
+    next_seg_idx_by_key: dict[EpisodeKey, int] = {}
+    for seg in non_empty:
+        runs: list[tuple[int, list[TrajectoryFrame], list[int]]] = []
+        for frame, f_idx in zip(seg.frames, seg.frame_indices, strict=True):
+            bucket = shared_ms[f_idx] // stretch_ms
+            if not runs or runs[-1][0] != bucket:
+                runs.append((bucket, [frame], [f_idx]))
+            else:
+                runs[-1][1].append(frame)
+                runs[-1][2].append(f_idx)
+
+        base_idx = next_seg_idx_by_key.get(seg.key, 0)
+        for run_i, (bucket, run_frames, run_indices) in enumerate(runs):
+            cut_at_end = (run_i + 1 < len(runs)) or seg.cut_by_exclusion
+            started_after_cut = (run_i > 0) or seg.started_after_cut
+            if cut_at_end:
+                truncated = True
+                terminated = False
+            else:
+                truncated = seg.truncated
+                terminated = seg.terminated
+            out.append(
+                (
+                    EpisodeSegment(
+                        key=seg.key,
+                        segment_index=base_idx + run_i,
+                        frames=tuple(run_frames),
+                        frame_indices=tuple(run_indices),
+                        truncated=truncated,
+                        terminated=terminated,
+                        cut_by_exclusion=cut_at_end,
+                        started_after_cut=started_after_cut,
+                    ),
+                    bucket,
+                )
+            )
+        next_seg_idx_by_key[seg.key] = base_idx + len(runs)
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class SlotStuckStats:
     """Per-slot (`agent_id`) stuck and standing-still-with-target summary."""

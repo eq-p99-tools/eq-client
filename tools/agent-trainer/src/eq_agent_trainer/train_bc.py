@@ -61,7 +61,9 @@ from eq_agent_trainer.dataset import (
     read_eqtraj_checked,
     read_eqtraj_header,
     read_recording_exclusions,
+    recording_has_group,
     split_episodes_by_id,
+    split_segments_by_time_stretch,
     validate_episode_continuity,
     validate_frame_privacy,
     validate_recording_observation_revision,
@@ -104,6 +106,7 @@ LOGGER = logging.getLogger(__name__)
 HEAD_NAMES: tuple[str, ...] = ("locomotion_mode", "target_ptr", "auto_attack", "ability", "posture")
 TAUNT_ABILITY_LABEL: int = 1 + ABILITY_SLOTS.index("Taunt")
 DEFAULT_EVENT_TOLERANCE_TICKS: int = 5
+GROUP_SPLIT_MODES: tuple[str, ...] = ("episode", "stretch", "file")
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +147,23 @@ class BCTrainConfig:
     allow_legacy_recordings: bool = False
     # Disable LocomotionMode::Steer (and continuous steer head) for heuristic-only Stage 1 runs.
     allow_steer: bool = True
+    # How group recordings are split between train and val:
+    # - "episode": independent per-(agent_id, session_id, episode_id) split (legacy default).
+    # - "stretch": synchronized `group_stretch_sec` time stretches across all group members.
+    # - "file": hold out whole group recording files together.
+    group_split_mode: str = "episode"
+    group_stretch_sec: float = 120.0
+
+    def __post_init__(self) -> None:
+        if self.group_split_mode not in GROUP_SPLIT_MODES:
+            raise ValueError(
+                f"group_split_mode must be one of {GROUP_SPLIT_MODES}, "
+                f"got {self.group_split_mode!r}"
+            )
+        if not math.isfinite(self.group_stretch_sec) or self.group_stretch_sec <= 0.0:
+            raise ValueError(
+                f"group_stretch_sec must be finite and > 0, got {self.group_stretch_sec!r}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -197,6 +217,8 @@ class PreparedEpisode:
     pre_auto_attack_mask: np.ndarray | None = None  # bool[L, 3]
     pre_ability_mask: np.ndarray | None = None  # bool[L, 13]
     ptr_triggers_barrier: np.ndarray | None = None  # bool[L, 32]
+    is_group: bool = False
+    split_unit: tuple[Any, ...] | None = None
 
 
 @dataclass(slots=True)
@@ -491,6 +513,8 @@ def prepare_episode(
     terminated: bool = False,
     cut_by_exclusion: bool = False,
     started_after_cut: bool = False,
+    is_group: bool = False,
+    split_unit: tuple[Any, ...] | None = None,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
@@ -651,6 +675,8 @@ def prepare_episode(
         pre_auto_attack_mask=pre_auto_attack_mask,
         pre_ability_mask=pre_ability_mask,
         ptr_triggers_barrier=ptr_triggers_barrier,
+        is_group=is_group,
+        split_unit=split_unit,
     )
 
 
@@ -1836,11 +1862,11 @@ def load_episodes_from_paths(
         else:
             raise FileNotFoundError(f"Trajectory path does not exist: {path}")
 
-    all_segments: list[EpisodeSegment] = []
+    all_entries: list[tuple[EpisodeSegment, bool, tuple[Any, ...]]] = []
     seen_episode_keys: set[EpisodeKey] = set()
     disallowed_human_sessions: set[SessionKey] = set()
 
-    for file_path in resolved:
+    for file_idx, file_path in enumerate(resolved):
         # Reject debug_text_included headers before decompressing or loading frames.
         with file_path.open("rb") as stream:
             header = read_eqtraj_header(stream)
@@ -1950,12 +1976,27 @@ def load_episodes_from_paths(
                     "(check for merged files with a colliding session_id)"
                 )
             file_keys.add(seg.key)
-            all_segments.append(seg)
         seen_episode_keys.update(file_keys)
 
-    all_segments.sort(key=lambda seg: (seg.key, seg.segment_index))
+        file_is_group = recording_has_group(res.frames)
+        if file_is_group and cfg.group_split_mode == "stretch":
+            stretch_ms = max(1, int(round(cfg.group_stretch_sec * 1000.0)))
+            for sub_seg, bucket in split_segments_by_time_stretch(
+                applied.segments, stretch_ms=stretch_ms
+            ):
+                all_entries.append((sub_seg, True, ("group_stretch", file_idx, bucket)))
+        elif file_is_group and cfg.group_split_mode == "file":
+            for seg in applied.segments:
+                all_entries.append((seg, True, ("group_file", file_idx)))
+        else:
+            for seg in applied.segments:
+                all_entries.append(
+                    (seg, file_is_group, ("episode", seg.key[0], seg.key[1], seg.key[2]))
+                )
+
+    all_entries.sort(key=lambda item: (item[0].key, item[0].segment_index))
     prepared: list[PreparedEpisode] = []
-    for seg in all_segments:
+    for seg, is_group, split_unit in all_entries:
         skey = (seg.key[0], seg.key[1])
         allow_human = skey not in disallowed_human_sessions
         # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
@@ -1974,9 +2015,77 @@ def load_episodes_from_paths(
                 terminated=seg.terminated,
                 cut_by_exclusion=seg.cut_by_exclusion,
                 started_after_cut=seg.started_after_cut,
+                is_group=is_group,
+                split_unit=split_unit,
             )
         )
     return prepared
+
+
+def split_prepared_episodes(
+    episodes: Sequence[PreparedEpisode],
+    *,
+    val_fraction: float,
+    seed: int,
+    group_split_mode: str = "episode",
+) -> tuple[list[PreparedEpisode], list[PreparedEpisode]]:
+    """Split prepared episodes into `(train_eps, val_eps)` respecting `group_split_mode`.
+
+    - `"episode"`: splits every `EpisodeKey` independently (identical to `split_episodes_by_id`).
+    - `"stretch"` / `"file"`: splits solo episodes by `EpisodeKey` and group episodes by their
+      shared `split_unit` (either synchronized `(file_idx, stretch_bucket)` across all party
+      members or whole `(file_idx,)`), keeping all groupmates of a held-out unit together.
+    """
+    if group_split_mode not in GROUP_SPLIT_MODES:
+        raise ValueError(
+            f"group_split_mode must be one of {GROUP_SPLIT_MODES}, got {group_split_mode!r}"
+        )
+    if group_split_mode == "episode":
+        by_key: dict[EpisodeKey, list[PreparedEpisode]] = defaultdict(list)
+        for ep in episodes:
+            by_key[ep.key].append(ep)
+        train_keys, val_keys = split_episodes_by_id(
+            {k: [] for k in by_key}, val_fraction=val_fraction, seed=seed
+        )
+        return (
+            [ep for k in train_keys for ep in by_key[k]],
+            [ep for k in val_keys for ep in by_key[k]],
+        )
+
+    def _split_unit_map(
+        unit_map: dict[tuple[Any, ...], list[PreparedEpisode]],
+    ) -> tuple[list[PreparedEpisode], list[PreparedEpisode]]:
+        keys = sorted(unit_map.keys())
+        if not keys or val_fraction == 0.0 or len(keys) == 1:
+            return ([ep for k in keys for ep in unit_map[k]], [])
+        rng = random.Random(seed)
+        shuffled = list(keys)
+        rng.shuffle(shuffled)
+        n_val = max(1, min(len(shuffled) - 1, round(len(shuffled) * val_fraction)))
+        v_keys = sorted(shuffled[:n_val])
+        t_keys = sorted(shuffled[n_val:])
+        return (
+            [ep for k in t_keys for ep in unit_map[k]],
+            [ep for k in v_keys for ep in unit_map[k]],
+        )
+
+    solo_units: dict[tuple[Any, ...], list[PreparedEpisode]] = defaultdict(list)
+    group_units: dict[tuple[Any, ...], list[PreparedEpisode]] = defaultdict(list)
+    for ep in episodes:
+        unit = ep.split_unit if ep.split_unit is not None else ("episode", *ep.key)
+        if ep.is_group:
+            group_units[unit].append(ep)
+        else:
+            solo_units[unit].append(ep)
+
+    s_train, s_val = _split_unit_map(solo_units)
+    g_train, g_val = _split_unit_map(group_units)
+    if group_units and not g_val and val_fraction > 0.0:
+        LOGGER.warning(
+            "Group split %r found a single unit, so no group data is held out for validation",
+            group_split_mode,
+        )
+    return ([*s_train, *g_train], [*s_val, *g_val])
 
 
 @torch.no_grad()
@@ -2141,15 +2250,12 @@ def train_bc(
         raise ValueError("No episodes loaded from dataset_paths")
     dataset_action_counts = summarize_dataset_action_counts(prepared)
 
-    by_key: dict[EpisodeKey, list[PreparedEpisode]] = defaultdict(list)
-    for ep in prepared:
-        by_key[ep.key].append(ep)
-    ep_map = {k: [] for k in by_key}
-    train_keys, val_keys = split_episodes_by_id(
-        ep_map, val_fraction=cfg.val_fraction, seed=cfg.seed
+    train_eps, val_eps = split_prepared_episodes(
+        prepared,
+        val_fraction=cfg.val_fraction,
+        seed=cfg.seed,
+        group_split_mode=cfg.group_split_mode,
     )
-    train_eps = [ep for k in train_keys for ep in by_key[k]]
-    val_eps = [ep for k in val_keys for ep in by_key[k]]
 
     train_windows = build_window_index(
         train_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.window_stride
@@ -2347,6 +2453,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "serving; use for heuristic-only Stage 1 recordings that contain no Steer actions."
         ),
     )
+    parser.add_argument(
+        "--group-split",
+        choices=list(GROUP_SPLIT_MODES),
+        default="episode",
+        help=(
+            "How group recordings are split between train and val: 'episode' (per episode_id), "
+            "'stretch' (synchronized time stretches for all members together), or 'file' "
+            "(whole group files together)."
+        ),
+    )
+    parser.add_argument(
+        "--group-stretch-sec",
+        type=float,
+        default=120.0,
+        help="Synchronized stretch length in seconds when --group-split stretch is used.",
+    )
     return parser
 
 
@@ -2368,6 +2490,8 @@ def main(argv: list[str] | None = None) -> None:
         enable_tensorboard=not args.no_tensorboard,
         allow_legacy_recordings=args.allow_legacy_recordings,
         allow_steer=not args.disable_steer,
+        group_split_mode=args.group_split,
+        group_stretch_sec=args.group_stretch_sec,
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(
