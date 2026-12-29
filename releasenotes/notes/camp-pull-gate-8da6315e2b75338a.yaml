@@ -1,2 +1,2 @@
 features:
-  - "Camp groups wait for each member to finish fighting, return and recover before pulling. The puller skips recently killed spawns until their planned respawn time. A member who enters another zone logs out separately."
+  - "Camp groups wait for each member to finish fighting, return and recover before pulling. A member who enters another zone logs out separately."
