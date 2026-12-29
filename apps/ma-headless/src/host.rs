@@ -9,7 +9,13 @@ mod spells;
 #[path = "tests.rs"]
 mod tests;
 pub(crate) mod zone;
-use crate::{Outcome, observe, run::Output};
+use crate::{
+    Outcome, observe,
+    run::{
+        Output,
+        camp::{Member, Phase},
+    },
+};
 use eq_client_agent::{
     AgentActionReply, AgentController, AgentStepInput, CommandContext, LocalAgentOptions,
     ObservationGap, PolicyChoice, RejectionReason, SimulationFrame, UpdateFrame,
@@ -465,12 +471,24 @@ impl Host {
         summary
     }
 
-    fn bind(&mut self, now: Instant, output: &mut Output) {
+    fn bind(&mut self, now: Instant, output: &mut Output, phase: Option<Phase>) {
         let elapsed = self.elapsed(now).as_millis();
         let Some(agent) = &mut self.controller else {
             return;
         };
-        let goals = match self.options.refresh(&self.world, agent.base_goal()) {
+        // Fixed launch goals normally refresh only on admission. The
+        // coordinator also changes them within the same admission.
+        let refreshed = if let Some(phase) = phase {
+            let Some(player) = self.world.player() else {
+                return;
+            };
+            self.options
+                .goal_source(player.spawn_id, &[])
+                .map(|launch| Some(phase.goal(launch)))
+        } else {
+            self.options.refresh(&self.world, agent.base_goal())
+        };
+        let goals = match refreshed {
             Ok(Some(goals)) => goals,
             Ok(None) => return,
             Err(_) => {
@@ -483,10 +501,12 @@ impl Host {
             }
         };
         if self.goal_bound {
+            // A late reply from the previous phase must not revive its
+            // steering. Keep the input owner and pending command receipts.
             output.record(agent.gap());
         }
         agent.admission_goal(goals);
-        if self.options.policy.is_some() {
+        if self.options.policy.is_some() && (!self.goal_bound || phase.is_none()) {
             agent.arm(u64::try_from(elapsed).unwrap_or(u64::MAX));
         }
         self.goal_bound = true;
@@ -617,13 +637,25 @@ impl Host {
         )
     }
 
-    pub fn camp_member(&self, now: Instant) -> Option<(&str, bool)> {
+    pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {
         (self.queue.group_managed
             && !self.done()
             && !self.camp_due(now)
             && self.world.in_world()
             && !self.world.is_dead())
-        .then(|| (self.world.zone(), self.goal_bound))
+        .then_some(())?;
+        let agent = self.controller.as_ref()?;
+        let elapsed = self.elapsed(now);
+        Some(Member {
+            zone: self.world.zone(),
+            position: self.world.player()?.position,
+            phase: self.goal_bound.then(|| match agent.base_goal() {
+                eq_client_agent::GoalDirective::MoveTo { .. } => Phase::Return,
+                _ => Phase::Hold,
+            }),
+            fighting: agent.under_attack(&self.world, elapsed)
+                || agent.finishing_fight(&self.world, elapsed),
+        })
     }
 
     pub fn end_group_run(&mut self, now: Instant) {
@@ -721,8 +753,12 @@ impl Host {
                 self.attack_tick(now, true);
                 return;
             }
-        } else if orders.is_none_or(|orders| orders.starts_hold(self.slot)) {
-            self.bind(now, output);
+        } else if let Some(orders) = orders {
+            if let Some(phase) = orders.change(self.slot) {
+                self.bind(now, output, Some(phase));
+            }
+        } else {
+            self.bind(now, output, None);
         }
         let halt = self.options.policy.is_some() && (self.gap.is_some() || !self.can_decide());
         self.attack_tick(now, halt);

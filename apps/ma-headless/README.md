@@ -123,6 +123,11 @@ at camp. The group uses the usual defense and logout sequence if a live
 member enters a different zone, and the run reports an error. Pick a
 clear staging spot. Members can still pursue attackers outside the circle.
 
+Once a fight ends, each member outside the circle walks back to the anchor
+before resting. Members can defend themselves and the group on the way.
+Inside the circle each resumes its assigned role and uses the configured
+health thresholds for rest. Healthy Warriors can stay standing.
+
 The plan also requires an escape point and at least one spawn with a
 position, positive radius, nonempty list of names and positive whole
 respawn time in seconds. These fields are validated only. The group

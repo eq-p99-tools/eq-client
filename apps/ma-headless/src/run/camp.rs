@@ -1,6 +1,8 @@
 //! One plan per managed group. Only the anchor crosses the v1 policy boundary.
 use crate::host::Host;
-use eq_client_agent::AgentOptions;
+use eq_client_agent::{AgentOptions, GoalDirective, GoalSource};
+use eq_client_core::WorldPosition;
+use eq_client_movement::driver::{point_arrived, point_height_allowance};
 use serde::Deserialize;
 use std::time::Instant;
 
@@ -111,18 +113,78 @@ impl Plan {
     ) -> Result<Orders, String> {
         let mut orders = Orders::default();
         for host in hosts {
-            if let Some((zone, bound)) = host.camp_member(now) {
-                if !self.zone.eq_ignore_ascii_case(zone) {
+            if let Some(member) = host.camp_member(now) {
+                if !self.zone.eq_ignore_ascii_case(member.zone) {
                     let label = host.zone_label().unwrap_or_else(|| "unknown zone".into());
                     return Err(format!(
                         "group outside the camp plan zone (slot {} in {label})",
                         host.slot
                     ));
                 }
-                orders.hold[host.slot as usize - 1] = !bound;
+                let next = self.phase(&member);
+                if member.phase != Some(next) {
+                    orders.changes[host.slot as usize - 1] = Some(next);
+                }
             }
         }
         Ok(orders)
+    }
+
+    fn phase(&self, member: &Member<'_>) -> Phase {
+        let [x, y, z] = self.anchor;
+        let at = member.position;
+        // Use the same arrival test as the policy. An anchor can name
+        // the floor while the player reports a standing origin.
+        let (_, distance) = eq_client_movement::pursuit::guide(
+            eq_client_core::render_position(at).into(),
+            WorldPosition {
+                x,
+                y,
+                z,
+                heading: 0.,
+            },
+        );
+        let home = point_arrived(distance, at.z - z, self.radius, point_height_allowance());
+        // Preserve a live pursuit. During a return MoveTo already permits
+        // defense, so a new swing need not restart the trip or enable rest.
+        if home || member.fighting && member.phase != Some(Phase::Return) {
+            Phase::Hold
+        } else {
+            Phase::Return
+        }
+    }
+}
+
+pub(crate) struct Member<'a> {
+    pub zone: &'a str,
+    pub position: WorldPosition,
+    pub phase: Option<Phase>,
+    pub fighting: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Hold,
+    Return,
+}
+
+impl Phase {
+    // Start from the launch plan on either transition so that arriving
+    // restores this slot's role, filters and recovery thresholds.
+    pub fn goal(self, mut launch: GoalSource) -> GoalSource {
+        if self == Self::Return
+            && let GoalDirective::HoldCamp {
+                x, y, z, radius, ..
+            } = *launch.base()
+        {
+            launch.set_goal(GoalDirective::MoveTo {
+                x,
+                y,
+                z,
+                stop_radius: radius,
+            });
+        }
+        launch
     }
 }
 
@@ -130,12 +192,12 @@ impl Plan {
 /// directive. Leaving the phase alone preserves automatic rest and pursuit.
 #[derive(Default)]
 pub(crate) struct Orders {
-    hold: [bool; 6],
+    changes: [Option<Phase>; 6],
 }
 
 impl Orders {
-    pub fn starts_hold(&self, slot: u32) -> bool {
-        self.hold[slot as usize - 1]
+    pub fn change(&self, slot: u32) -> Option<Phase> {
+        self.changes[slot as usize - 1]
     }
 }
 
@@ -143,6 +205,36 @@ impl Orders {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_return_waits_for_pursuit_then_ends_at_the_walkers_arrival_boundary() {
+        let plan = Plan::parse(include_bytes!("../../examples/camp.json")).unwrap();
+        let mut member = Member {
+            zone: &plan.zone,
+            position: WorldPosition {
+                x: 1.,
+                y: 82.,
+                z: 4.,
+                heading: 0.,
+            },
+            phase: Some(Phase::Hold),
+            fighting: true,
+        };
+        assert_eq!(plan.phase(&member), Phase::Hold);
+        member.fighting = false;
+        assert_eq!(plan.phase(&member), Phase::Return);
+        member.phase = Some(Phase::Return);
+        member.fighting = true;
+        assert_eq!(plan.phase(&member), Phase::Return);
+        member.fighting = false;
+        member.position.y = 32.1;
+        assert_eq!(plan.phase(&member), Phase::Return);
+        member.position.y = 32.;
+        member.position.z = 8.;
+        assert_eq!(plan.phase(&member), Phase::Hold);
+        member.position.z = 50.;
+        assert_eq!(plan.phase(&member), Phase::Return);
+    }
 
     #[test]
     fn camp_plan_rejects_incomplete_or_ambiguous_assignments_before_login() {

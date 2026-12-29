@@ -1,6 +1,6 @@
 use super::*;
-use crate::run::camp::Plan;
-use eq_client_agent::{CombatRole, GoalDirective};
+use crate::run::camp::{Phase, Plan};
+use eq_client_agent::{CombatRole, GoalDirective, HeuristicMeleePolicy, PostureChoice};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/camp.json");
 
@@ -53,6 +53,10 @@ fn camp_plan_requires_one_managed_group_and_owns_its_goals() {
 }
 
 fn party() -> (Plan, Vec<Rig>) {
+    party_at(0., 0.)
+}
+
+fn party_at(x: f32, y: f32) -> (Plan, Vec<Rig>) {
     let args = planned();
     let rigs = args
         .clients(group::roster_field)
@@ -61,7 +65,12 @@ fn party() -> (Plan, Vec<Rig>) {
         .map(|launch| {
             let mut rig = Rig::for_slot(launch.slot, launch.options, 32);
             rig.host.group = launch.group;
-            admit_fight(&mut rig, 4, |_, _| {});
+            admit_fight(&mut rig, 4, |me, enemy| {
+                me.position.x = x;
+                me.position.y = y;
+                enemy.position.x = x;
+                enemy.position.y += y;
+            });
             rig
         })
         .collect();
@@ -74,14 +83,14 @@ fn camp_plan_binds_each_role_once_after_setup_without_takeover() {
     let now = rigs.last().unwrap().now;
     let setup = plan.coordinate(rigs.iter().map(|r| &r.host), now).unwrap();
     for rig in &mut rigs {
-        assert!(!setup.starts_hold(rig.host.slot));
+        assert_eq!(setup.change(rig.host.slot), None);
         rig.host.start_group_run(now, &mut rig.output);
     }
     let orders = plan
         .coordinate(rigs.iter().rev().map(|r| &r.host), now)
         .unwrap();
     for rig in &mut rigs {
-        assert!(orders.starts_hold(rig.host.slot));
+        assert_eq!(orders.change(rig.host.slot), Some(Phase::Hold));
         rig.host
             .prepare_ordered(None, now, &mut rig.output, false, Some(&orders));
         let agent = rig.host.controller.as_ref().unwrap();
@@ -107,7 +116,7 @@ fn camp_plan_binds_each_role_once_after_setup_without_takeover() {
         );
     }
     let next = plan.coordinate(rigs.iter().map(|r| &r.host), now).unwrap();
-    assert!((1..=3).all(|slot| !next.starts_hold(slot)));
+    assert!((1..=3).all(|slot| next.change(slot).is_none()));
 }
 
 #[test]
@@ -211,5 +220,89 @@ fn camp_plan_preserves_pursuit_beyond_the_first_contact_window() {
     for second in [6, 11] {
         let actor = sample(&plan, rig, &mut cache, second).obs.target.unwrap();
         assert!(!actor.combat.is_hitting_me && actor.combat.goal_authorized);
+    }
+}
+
+#[test]
+fn camp_plan_walks_everyone_back_eighty_units_before_the_injured_sit() {
+    let (plan, mut rigs) = party_at(1., -78.);
+    let floor =
+        eq_client_movement::fixtures::solid_box([-60., -3., -110.].into(), [60., 0., 60.].into());
+    let mut cache = zone::cache::tests::meshed_zone(floor);
+    let start = rigs.last().unwrap().now;
+    for rig in &mut rigs {
+        rig.now = start;
+        rig.host.start_group_run(start, &mut rig.output);
+        let fight = sample(&plan, rig, &mut cache, 0);
+        assert!(matches!(fight.obs.goal, GoalDirective::HoldCamp { .. }));
+        assert!(fight.obs.target.unwrap().combat.is_hitting_me);
+        rig.now += Duration::from_millis(50);
+        rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+        if rig.host.slot != 2 {
+            rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+                spawn_id: 9,
+                percent: 40,
+            }));
+        }
+    }
+    let mut policies: [HeuristicMeleePolicy; 3] = Default::default();
+    let mut home = [false; 3];
+    for frame in 2..400 {
+        let now = start + Duration::from_millis(frame * 50);
+        let orders = plan.coordinate(rigs.iter().map(|r| &r.host), now).unwrap();
+        for (index, rig) in rigs.iter_mut().enumerate() {
+            if home[index] {
+                continue;
+            }
+            rig.now = now;
+            rig.host.motion.test_clock(now);
+            rig.host
+                .prepare_ordered(Some(&mut cache), now, &mut rig.output, false, Some(&orders));
+            if frame % 2 == 1 {
+                let step = rig.host.decide(now, None, &mut rig.output).unwrap();
+                let intent = policies[index].decide(&step);
+                let [x, y, _] = step.obs.self_state.pos;
+                if (x - 1.).hypot(y - 2.) <= 30. {
+                    assert_home(rig, &step, &intent);
+                    home[index] = true;
+                    continue;
+                }
+                assert!(matches!(step.obs.goal, GoalDirective::MoveTo { .. }));
+                assert!(matches!(
+                    intent.locomotion,
+                    LocomotionIntent::NavigateTo { .. }
+                ));
+                assert_ne!(intent.combat.posture, Some(PostureChoice::Sit));
+                let reply = AgentActionReply {
+                    agent_id: step.agent_id,
+                    session_id: step.session_id,
+                    control_epoch: step.control_epoch,
+                    tick_id: step.tick_id,
+                    policy_version: 1,
+                    intent,
+                };
+                assert!(rig.host.apply_reply(now, reply, &mut rig.output));
+            }
+            rig.host.advance(now);
+            acknowledge_steps(rig, now);
+        }
+        if home.iter().all(|&arrived| arrived) {
+            return;
+        }
+    }
+    panic!("members home within 20 seconds: {home:?}");
+}
+
+fn assert_home(rig: &Rig, step: &AgentStepInput, intent: &AgentIntent) {
+    let agent = rig.host.controller.as_ref().unwrap();
+    assert!(agent.armed());
+    let launch = rig.host.options.goal_source(9, &[]).unwrap();
+    assert_eq!(agent.base_goal(), launch.base());
+    if rig.host.slot == 2 {
+        assert_eq!(&step.obs.goal, launch.base());
+        assert_ne!(intent.combat.posture, Some(PostureChoice::Sit));
+    } else {
+        assert_eq!(step.obs.goal, GoalDirective::Rest { target_hp_pct: 85 });
+        assert_eq!(intent.combat.posture, Some(PostureChoice::Sit));
     }
 }
