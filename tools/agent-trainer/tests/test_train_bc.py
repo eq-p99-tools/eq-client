@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from eq_agent_trainer.constants import OBS_SCHEMA_VERSION
+from eq_agent_trainer.constants import MIN_TRAINING_OBSERVATION_REVISION, OBS_SCHEMA_VERSION
 from eq_agent_trainer.contract import (
     AgentEvent,
     AgentIntent,
@@ -38,6 +38,7 @@ from eq_agent_trainer.model import (
 from eq_agent_trainer.train_bc import (
     BCEvalMetrics,
     BCTrainConfig,
+    build_arg_parser,
     build_window_index,
     collate_windows,
     compute_bc_chunk_loss,
@@ -690,24 +691,31 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     assert [ep.key for ep in eps] == recovered_keys
     assert any("bytes mismatch" in r.message and "truncated" in r.message for r in caplog.records)
 
-    # 5. Missing sidecar (e.g., crash before finish()) + mid-frame truncation
+    # 5. Missing sidecar (e.g., crash before finish()) + mid-frame truncation:
+    # Refused by default (cannot establish observation_revision >= 2); recoverable only with
+    # explicit `allow_legacy_recordings=True`.
     missing_path = tmp_path / "missing_sidecar.eqtraj"
     write_eqtraj(missing_path, header, all_frames)
     raw = missing_path.read_bytes()
     missing_path.write_bytes(raw[:-7])  # cut off tail of final frame
+    with pytest.raises(ValueError, match="missing report sidecar"):
+        load_episodes_from_paths([missing_path], cfg)
+    legacy_cfg = dataclasses.replace(cfg, allow_legacy_recordings=True)
     with caplog.at_level(logging.WARNING):
         caplog.clear()
-        eps = load_episodes_from_paths([missing_path], cfg)
+        eps = load_episodes_from_paths([missing_path], legacy_cfg)
     assert [ep.key for ep in eps] == recovered_keys
     assert any("missing report sidecar" in r.message for r in caplog.records)
 
-    # 6. Corrupt JSON sidecar -> treated as incomplete (drops last episode per session + warns)
+    # 6. Corrupt JSON sidecar -> refused by default; recoverable with explicit opt-in
     corrupt_path = tmp_path / "corrupt_sidecar.eqtraj"
     write_eqtraj(corrupt_path, header, all_frames)
     recording_report_path(corrupt_path).write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid report sidecar"):
+        load_episodes_from_paths([corrupt_path], cfg)
     with caplog.at_level(logging.WARNING):
         caplog.clear()
-        eps = load_episodes_from_paths([corrupt_path], cfg)
+        eps = load_episodes_from_paths([corrupt_path], legacy_cfg)
     assert [ep.key for ep in eps] == recovered_keys
     assert any("invalid report sidecar" in r.message for r in caplog.records)
 
@@ -926,3 +934,110 @@ def test_load_episodes_from_paths_warns_on_all_zero_velocities(
         "self observations" in r.message and "all_zero_self.eqtraj" in r.message
         for r in caplog.records
     )
+
+
+def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Default training loader refuses missing/unmarked/pre-rev-2 recordings with exact reasons."""
+    assert MIN_TRAINING_OBSERVATION_REVISION == 2
+    cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
+    assert cfg.allow_legacy_recordings is False
+    legacy_cfg = dataclasses.replace(cfg, allow_legacy_recordings=True)
+
+    heur_src = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    frames = _make_sourced_episode(agent_id=0, session_id=700, episode_id=1, sources=[heur_src] * 4)
+
+    # 1. Lower revision (observation_revision=1) -> refused by default, allowed with opt-in
+    rev1_path = tmp_path / "rev1.eqtraj"
+    n1 = write_eqtraj(rev1_path, header, frames)
+    write_recording_report(
+        rev1_path,
+        RecordingReport(
+            frames=n1,
+            bytes=rev1_path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=1,
+        ),
+    )
+    with pytest.raises(ValueError, match=r"observation_revision=1 is below minimum 2"):
+        load_episodes_from_paths([rev1_path], cfg)
+    assert [ep.key for ep in load_episodes_from_paths([rev1_path], legacy_cfg)] == [(0, 700, 1)]
+
+    # 2. Report missing observation_revision field -> refused by default, allowed with opt-in
+    unmarked_path = tmp_path / "unmarked.eqtraj"
+    n2 = write_eqtraj(unmarked_path, header, frames)
+    write_recording_report(
+        unmarked_path,
+        RecordingReport(
+            frames=n2,
+            bytes=unmarked_path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=None,
+        ),
+    )
+    assert "observation_revision" not in recording_report_path(unmarked_path).read_text(
+        encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"missing required 'observation_revision'"):
+        load_episodes_from_paths([unmarked_path], cfg)
+    assert [ep.key for ep in load_episodes_from_paths([unmarked_path], legacy_cfg)] == [(0, 700, 1)]
+
+    # 3. Missing report file altogether -> refused by default, allowed with opt-in
+    no_rep_path = tmp_path / "no_report.eqtraj"
+    write_eqtraj(no_rep_path, header, frames)
+    with pytest.raises(ValueError, match=r"missing report sidecar"):
+        load_episodes_from_paths([no_rep_path], cfg)
+    # With opt-in, missing report still drops final episode per session and logs warning
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        assert load_episodes_from_paths([no_rep_path], legacy_cfg) == []
+    assert any("missing report sidecar" in r.message for r in caplog.records)
+
+    # 4. Invalid observation_revision type (bool/string) -> refused as invalid report sidecar
+    bad_rev_path = tmp_path / "bad_rev.eqtraj"
+    n4 = write_eqtraj(bad_rev_path, header, frames)
+    recording_report_path(bad_rev_path).write_text(
+        f'{{"frames": {n4}, "bytes": {bad_rev_path.stat().st_size}, "lost": 0, '
+        '"error": null, "observation_revision": true}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"invalid report sidecar.*observation_revision"):
+        load_episodes_from_paths([bad_rev_path], cfg)
+
+    # 5. Revision 2 and newer (e.g. 3) -> accepted by default with zero warnings
+    for rev in (2, 3):
+        ok_path = tmp_path / f"rev{rev}.eqtraj"
+        n_ok = write_eqtraj(ok_path, header, frames)
+        write_recording_report(
+            ok_path,
+            RecordingReport(
+                frames=n_ok,
+                bytes=ok_path.stat().st_size,
+                lost=0,
+                error=None,
+                observation_revision=rev,
+            ),
+        )
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            eps_ok = load_episodes_from_paths([ok_path], cfg)
+        assert [ep.key for ep in eps_ok] == [(0, 700, 1)]
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    # 6. CLI flag defaults to False and is opt-in only
+    cli_default = build_arg_parser().parse_args(["--dataset", "a.eqtraj", "--run-dir", "out"])
+    assert cli_default.allow_legacy_recordings is False
+    cli_opt_in = build_arg_parser().parse_args(
+        ["--dataset", "a.eqtraj", "--run-dir", "out", "--allow-legacy-recordings"]
+    )
+    assert cli_opt_in.allow_legacy_recordings is True
