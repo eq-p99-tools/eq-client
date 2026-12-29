@@ -8,6 +8,41 @@ use std::{collections::BTreeMap, time::Duration};
 
 type Key = (u16, u64);
 const STALL: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_secs(60);
+
+#[derive(Debug)]
+struct Walk {
+    key: Key,
+    span: Duration,
+    route: Option<f32>,
+}
+
+#[derive(Debug, Default)]
+struct Approach {
+    direct: Option<f32>,
+    routed: Option<f32>,
+    stalled: Duration,
+    retry_at: Option<Duration>,
+}
+
+impl Approach {
+    // Track the two distances separately. A new path may lead away from
+    // the target, and repeatedly losing it must not buy another ten seconds.
+    fn advance(&mut self, walk: &Walk, gap: f32) -> Option<f32> {
+        let (best, distance) = match walk.route {
+            Some(left) => (&mut self.routed, left),
+            None => (&mut self.direct, gap),
+        };
+        let best = best.get_or_insert(distance);
+        if distance + 0.5 <= *best {
+            *best = distance;
+            self.stalled = Duration::ZERO;
+        } else {
+            self.stalled = self.stalled.saturating_add(walk.span);
+        }
+        (self.stalled >= STALL).then_some(*best)
+    }
+}
 
 // Use the NPC's velocity, not the rate at which the gap changes. A faster
 // pursuer still wants to finish an opponent it is catching up with.
@@ -66,12 +101,29 @@ struct Trail {
 #[derive(Debug, Default)]
 pub(crate) struct Chases {
     admission: Option<u64>,
+    walk: Option<Walk>,
+    approaches: BTreeMap<Key, Approach>,
     trails: BTreeMap<Key, Trail>,
     pub(crate) active: bool,
     engaged: std::collections::BTreeSet<Key>,
 }
 
 impl Chases {
+    // Only movement frames contribute time. Live receipt checks and
+    // automatic rest can project the same observation more than once.
+    pub(crate) fn walk(&mut self, key: Key, span: Duration, route: Option<f32>) {
+        let previous = self
+            .walk
+            .as_ref()
+            .filter(|w| w.key == key)
+            .map_or(Duration::ZERO, |w| w.span);
+        self.walk = Some(Walk {
+            key,
+            span: previous.saturating_add(span),
+            route,
+        });
+    }
+
     pub(crate) fn permits(&self, actor: &ActorObs) -> bool {
         self.engaged.contains(&(actor.spawn_id, actor.revision))
     }
@@ -98,6 +150,7 @@ impl Chases {
 }
 
 pub(crate) struct Pursuit<'a> {
+    walk: Option<Walk>,
     state: &'a mut Chases,
     unsafe_to_chase: bool,
     anchor: Option<([f32; 3], f32)>,
@@ -118,9 +171,15 @@ impl GoalSource {
     ) -> (&'a GoalDirective, Pursuit<'a>) {
         let state = &mut self.chases;
         if state.admission != Some(victims.admission) {
-            state.trails.clear();
+            *state = Chases::default();
             state.admission = Some(victims.admission);
         }
+        state.approaches.retain(|&(id, revision), approach| {
+            approach.retry_at.is_none_or(|at| now < at)
+                && world
+                    .spawn(id)
+                    .is_some_and(|s| s.revision == revision && !s.is_corpse())
+        });
         state.active = false;
         state.engaged.clear();
         state
@@ -144,6 +203,7 @@ impl GoalSource {
         (
             self.rest.as_ref().unwrap_or(&self.base),
             Pursuit {
+                walk: state.walk.take(),
                 state,
                 unsafe_to_chase: me.hp_pct < 20 || victims.under_attack(world, now),
                 anchor,
@@ -157,21 +217,52 @@ impl GoalSource {
 }
 
 impl Pursuit<'_> {
+    fn excluded(&mut self, key: Key, actor: &ActorObs) -> bool {
+        let approaches = &mut self.state.approaches;
+        if approaches.get(&key).is_some_and(|a| a.retry_at.is_some()) {
+            return true;
+        }
+        if actor.combat.goal_authorized
+            && self.me.posture == PostureKind::Standing
+            && !self.me.status.stunned
+            && !self.me.status.unconscious
+            && let Some(walk) = self.walk.as_ref().filter(|w| w.key == key)
+        {
+            let approach = approaches.entry(key).or_default();
+            if let Some(best) = approach.advance(walk, actor.distance) {
+                approach.retry_at = Some(self.now.saturating_add(RETRY));
+                eprintln!(
+                    "unreachable spawn={} revision={} best={best:.2} position={:?} target={:?}",
+                    key.0, key.1, self.me.pos, actor.pos
+                );
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn assess(&mut self, actor: &mut ActorObs, facts: TargetEvidence) {
-        let Some((center, radius)) = self.anchor else {
-            return;
-        };
         let key = (actor.spawn_id, actor.revision);
         if !facts.eligible(actor) || actor.hostility == Hostility::Friendly {
             self.state.trails.remove(&key);
             return;
         }
+        let contact = self.victims.contact(key, self.me.spawn_id, self.group);
+        if contact.is_some() {
+            self.state.approaches.remove(&key);
+        } else if self.excluded(key, actor) {
+            actor.combat.goal_authorized = false;
+            return;
+        }
+        let Some((center, radius)) = self.anchor else {
+            return;
+        };
         let running = fleeing(actor, self.me.pos);
         // A wounded passer-by must not gain priority just by crossing camp.
         if running {
             actor.combat.goal_authorized = false;
         }
-        let Some(hit) = self.victims.contact(key, self.me.spawn_id, self.group) else {
+        let Some(hit) = contact else {
             return;
         };
         if !self.state.trails.contains_key(&key) && self.now.saturating_sub(hit) >= STALL {
@@ -241,5 +332,37 @@ impl Pursuit<'_> {
         self.state.active = true;
         actor.attackable = true;
         actor.combat.goal_authorized = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steady_progress_counts_along_the_detour_even_while_the_direct_gap_grows() {
+        let mut attempt = Approach::default();
+        let mut walk = Walk {
+            key: (8, 1),
+            span: Duration::from_secs(1),
+            route: None,
+        };
+        for step in 0..30_u16 {
+            assert!(
+                attempt
+                    .advance(&walk, 30. - f32::from(step) * 0.5)
+                    .is_none()
+            );
+        }
+        for step in 0..30_u16 {
+            walk.route = Some(80. - f32::from(step) * 0.25);
+            assert!(attempt.advance(&walk, 16. + f32::from(step)).is_none());
+        }
+        // Switching between a blocked direct way and the same path cannot
+        // reset the clock. A quarter unit of jitter buys no extra time.
+        for step in 1..=9 {
+            walk.route = (step % 2 == 0).then_some(73.);
+            assert_eq!(attempt.advance(&walk, 15.5).is_some(), step == 9);
+        }
     }
 }

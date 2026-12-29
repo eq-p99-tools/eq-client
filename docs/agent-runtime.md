@@ -78,6 +78,12 @@ Use at least 3 EQ units for the `move-to` stop radius, the `hold-camp`
 radius and the `follow` distance. A running character coasts after
 releasing movement and can overshoot a smaller circle.
 
+Before first contact, ten seconds of trying to reach a selected opponent
+without gaining half a unit removes its goal authorization for 60 seconds.
+Progress uses the remaining route on detours and direct distance otherwise.
+An apparent arrival without a hit still counts. Idle time and pending route
+searches do not count. A swing at any party member cancels the exclusion.
+
 Named goals wait for a unique, living member in the current zone. A new
 spawn replaces the old binding only after a fresh roster check. Check the
 roster if the panel stays on **Waiting for group**. If the panel says

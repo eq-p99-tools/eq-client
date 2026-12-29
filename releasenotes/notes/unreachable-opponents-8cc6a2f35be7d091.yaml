@@ -1,0 +1,2 @@
+fixes:
+  - "Agents temporarily skip unreachable opponents and can defend the group immediately if one attacks."
