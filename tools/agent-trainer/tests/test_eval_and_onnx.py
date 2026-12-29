@@ -295,13 +295,27 @@ def test_eval_arena_empty_trials_and_observation_revision_gate(tmp_path: Path) -
 
     ok_cand = _write_trial("ok_cand.eqtraj", kills=10)
     ok_base = _write_trial("ok_base.eqtraj", kills=4)
+    rev4_cand = _write_trial("rev4_cand.eqtraj", kills=10, revision=4)
+    rev4_base = _write_trial("rev4_base.eqtraj", kills=4, revision=4)
     rev1_base = _write_trial("rev1_base.eqtraj", kills=4, revision=1)
     rev3_cand = _write_trial("rev3_cand.eqtraj", kills=10, revision=OBSERVATION_REVISION + 1)
     unmarked_base = _write_trial("unmarked_base.eqtraj", kills=4, revision=None)
     missing_cand = _write_trial("missing_cand.eqtraj", kills=10, write_report=False)
     lossy_base = _write_trial("lossy_base.eqtraj", kills=4, lost=1)
 
-    # Pre-rev-2 baseline vs rev-2 candidate -> refused
+    # Homogeneous revision 4 and homogeneous revision 5 comparisons are both accepted
+    assert evaluate_trial_files("solo_flat_melee", [ok_cand], [ok_base]).benchmark == (
+        "solo_flat_melee"
+    )
+    assert evaluate_trial_files("solo_flat_melee", [rev4_cand], [rev4_base]).benchmark == (
+        "solo_flat_melee"
+    )
+
+    # Mixing revision 4 and revision 5 inside one evaluation comparison is refused by default
+    with pytest.raises(ValueError, match=r"mixed observation_revision.*\[4, 5\]"):
+        evaluate_trial_files("solo_flat_melee", [ok_cand], [rev4_base])
+
+    # Pre-rev-2 baseline vs current candidate -> refused
     with pytest.raises(ValueError, match=r"for evaluation.*observation_revision=1"):
         evaluate_trial_files("solo_flat_melee", [ok_cand], [rev1_base])
 

@@ -425,9 +425,12 @@ def compare_candidate_vs_baseline(
     )
 
 
-def _load_trial_kpis(path: Path | str, *, allow_legacy_recordings: bool = False) -> TrialKpis:
+def _load_trial_kpis(
+    path: Path | str, *, allow_legacy_recordings: bool = False
+) -> tuple[TrialKpis, int | None]:
     file_path = Path(path)
     res = read_eqtraj_checked(file_path)
+    revision: int | None = None
     if not allow_legacy_recordings:
         integrity = check_recording_integrity(file_path, res)
         validate_recording_observation_revision(
@@ -438,7 +441,8 @@ def _load_trial_kpis(path: Path | str, *, allow_legacy_recordings: bool = False)
                 f"Refusing incomplete trial recording {file_path.name!r} for evaluation: "
                 f"{integrity.reason}"
             )
-    return compute_trial_kpis(res.frames)
+        revision = None if integrity.report is None else integrity.report.observation_revision
+    return compute_trial_kpis(res.frames), revision
 
 
 def evaluate_trial_files(
@@ -452,16 +456,28 @@ def evaluate_trial_files(
     """Load `.eqtraj` trial recordings for candidate & baseline and write `eval_report.json`.
 
     By default, requires every candidate and baseline file to have a clean companion
-    `.report.json` whose `observation_revision` matches `OBSERVATION_REVISION`, so runs
-    recorded under different observation semantics cannot be compared silently.
+    `.report.json` with an accepted `observation_revision` (4 or 5) AND requires all files
+    in one comparison to share the same `observation_revision`, so runs recorded under
+    different observation semantics cannot be compared silently.
     """
-    cand_kpis = [
+    cand_loaded = [
         _load_trial_kpis(p, allow_legacy_recordings=allow_legacy_recordings)
         for p in candidate_paths
     ]
-    base_kpis = [
+    base_loaded = [
         _load_trial_kpis(p, allow_legacy_recordings=allow_legacy_recordings) for p in baseline_paths
     ]
+    if not allow_legacy_recordings:
+        seen_revisions = {rev for _, rev in cand_loaded + base_loaded if rev is not None}
+        if len(seen_revisions) > 1:
+            raise ValueError(
+                "Refusing mixed observation_revision values "
+                f"{sorted(seen_revisions)} in a single evaluation comparison; candidate and "
+                "baseline trials must share one observation_revision "
+                "(pass --allow-legacy-recordings to override)"
+            )
+    cand_kpis = [kpi for kpi, _ in cand_loaded]
+    base_kpis = [kpi for kpi, _ in base_loaded]
     comp = compare_candidate_vs_baseline(benchmark_name, cand_kpis, base_kpis)
     if output_json is not None:
         out = Path(output_json)

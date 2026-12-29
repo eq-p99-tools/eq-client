@@ -5,12 +5,17 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import math
 import time
 from pathlib import Path
 
 import pytest
 
-from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, PROTOCOL_VERSION
+from eq_agent_trainer.constants import (
+    OBS_SCHEMA_VERSION,
+    PROTOCOL_VERSION,
+    TURN_RATE_HEADING_UNITS_PER_SEC,
+)
 from eq_agent_trainer.contract import (
     AbilityState,
     AgentEvent,
@@ -31,12 +36,13 @@ from eq_agent_trainer.fault_test_policy import (
     FaultScheduleController,
     FaultTestPolicyServer,
     SplitTimingTracker,
+    _relative_turn,
     build_arg_parser,
     load_prior_sessions_from_eqtraj,
     main,
 )
 from eq_agent_trainer.ipc_server import AsyncIpcClient
-from tests.synthetic_fixtures import make_group_obs, make_solo_obs
+from tests.synthetic_fixtures import make_actor, make_group_obs, make_solo_obs
 
 
 def _make_six_agent_batch(
@@ -174,6 +180,83 @@ def test_deterministic_test_policy_decisions_valid_and_self_died_omitted() -> No
     )
     assert rep_dead is None
     assert moving_dead is False
+
+
+def _client_relative_bearing(dx: float, dy: float, heading: float) -> float:
+    """Mirror `crates/eq-client-agent/src/obs.rs::relative_bearing` (positive right/CW)."""
+    if dx == 0.0 and dy == 0.0:
+        return 0.0
+    return ((heading / 512.0 * math.tau - math.atan2(dx, dy) + math.pi) % math.tau) - math.pi
+
+
+def _apply_direct_turn(heading: float, turn: float, dt: float = 0.1) -> float:
+    """Mirror `crates/eq-client-agent/src/steering.rs::Steering::direct`."""
+    return (heading - turn * TURN_RATE_HEADING_UNITS_PER_SEC * dt) % 512.0
+
+
+def test_relative_turn_and_policy_steer_toward_targets_on_left_and_right() -> None:
+    """Targets on either side produce turns that decrease `abs(relative_bearing)` under EQ axes."""
+    # Facing North (+Y, heading=0): +X is West (left -> negative turn), -X is East (right -> +turn)
+    assert _relative_turn(25.0, 0.0, 0.0) == pytest.approx(-0.5)
+    assert _relative_turn(-25.0, 0.0, 0.0) == pytest.approx(0.5)
+
+    for heading in (0.0, 128.0, 256.0, 384.0, 505.0, 7.0):
+        self_rad = (heading / 512.0) * math.tau
+        for bearing in (-1.33, -0.4, 0.4, 1.33):
+            desired_rad = self_rad - bearing
+            dx = 25.0 * math.sin(desired_rad)
+            dy = 25.0 * math.cos(desired_rad)
+            assert _client_relative_bearing(dx, dy, heading) == pytest.approx(bearing, abs=1e-6)
+
+            turn = _relative_turn(dx, dy, heading)
+            if bearing < 0.0:
+                assert turn < 0.0
+            else:
+                assert turn > 0.0
+
+            next_heading = _apply_direct_turn(heading, turn, dt=0.1)
+            next_bearing = _client_relative_bearing(dx, dy, next_heading)
+            assert abs(next_bearing) < abs(bearing)
+
+    policy = DeterministicTestPolicy()
+    base_obs = make_solo_obs(tick_ms=1000, heading=0.0, auto_attack_on=True)
+    self_x, self_y, self_z = base_obs.self_state.pos
+    for tick_id, bearing in ((10, -1.33), (11, 1.33)):
+        dx = 25.0 * math.sin(-bearing)
+        dy = 25.0 * math.cos(-bearing)
+        target = make_actor(
+            spawn_id=201,
+            revision=3,
+            pos=(self_x + dx, self_y + dy, self_z),
+            in_melee_range=False,
+            distance=25.0,
+            rel_bearing=bearing,
+        )
+        obs = dataclasses.replace(base_obs, target=target, nearby=(target,))
+        step = AgentStepInput(
+            agent_id=0,
+            session_id=10,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=tick_id,
+            episode_reset=False,
+            recurrent_reset=False,
+            prev_tick_fallback=False,
+            obs=obs,
+        )
+        rep, moving = policy.decide_step(step)
+        assert rep is not None
+        assert moving is True
+        assert rep.intent.locomotion.kind == "Steer"
+        assert rep.intent.locomotion.turn is not None
+        turn = rep.intent.locomotion.turn
+        if bearing < 0.0:
+            assert turn < 0.0
+        else:
+            assert turn > 0.0
+        next_heading = _apply_direct_turn(0.0, turn, dt=0.1)
+        next_bearing = _client_relative_bearing(dx, dy, next_heading)
+        assert abs(next_bearing) < abs(bearing)
 
 
 def test_load_prior_sessions_from_eqtraj_extracts_real_sessions(tmp_path: Path) -> None:
