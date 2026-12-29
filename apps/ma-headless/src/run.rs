@@ -24,6 +24,9 @@ pub(crate) struct Output {
     pub(crate) camps: crate::host::CampZones,
     writer: Option<TrajectoryWriter>,
     missed: u64,
+    time_limit_slots: Vec<u32>,
+    #[cfg(test)]
+    pub(crate) recorded: Vec<(u32, u64)>,
 }
 
 impl Output {
@@ -47,11 +50,26 @@ impl Output {
     }
 
     pub fn record(&mut self, frame: Option<TrajectoryFrame>) {
-        if let (Some(writer), Some(frame)) = (&mut self.writer, frame) {
+        let Some(frame) = frame else { return };
+        if self.timed_out(frame.agent_id) {
+            return;
+        }
+        #[cfg(test)]
+        self.recorded.push((frame.agent_id, frame.tick_id));
+        if let Some(writer) = &mut self.writer {
             // The writer accounts for every refused submission and stops
             // on a gap. Report the final count after all simulations stop.
             let _ = writer.submit(frame);
         }
+    }
+
+    pub fn timed_out(&self, slot: u32) -> bool {
+        self.time_limit_slots.contains(&slot)
+    }
+
+    pub fn time_limit(&mut self, slot: u32, last: Option<TrajectoryFrame>) {
+        self.record(last);
+        self.time_limit_slots.push(slot);
     }
 
     pub fn missing_terminal(&mut self) {
@@ -64,7 +82,7 @@ impl Output {
         let Some(writer) = self.writer else {
             return Ok(());
         };
-        let report = writer.finish();
+        let report = writer.finish_with_time_limits(&self.time_limit_slots);
         eprintln!(
             "recorded {} frames, lost {} frames and {} terminal observations",
             report.frames, report.lost, self.missed
@@ -129,9 +147,12 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
     for session in sessions {
         let id = session.host.slot;
         eprintln!("{}", session.host.pause_summary());
-        if let Err(reason) = session.finish() {
-            eprintln!("slot {id} ended ({reason})");
-            result = result.and(Err("one or more sessions failed"));
+        match session.finish() {
+            Ok(()) => eprintln!("slot {id} ended (logout confirmed)"),
+            Err(reason) => {
+                eprintln!("slot {id} ended ({reason})");
+                result = result.and(Err("one or more sessions failed"));
+            }
         }
     }
     if let (Some(mut service), Some(file)) = (link, timing_file) {
@@ -212,6 +233,16 @@ fn drive(
             setup.report(sessions.iter().map(|s| &s.host), |slot, reason| {
                 eprintln!("slot {slot} missing at group setup ({reason})");
             });
+        }
+        // Stop the shared queue only once the last slot is finished
+        // recording. Joining the writer still happens off the decision loop.
+        if pending.len() == 0
+            && sessions
+                .iter()
+                .all(|s| s.host.done() || output.timed_out(s.host.slot))
+            && let Some(writer) = &mut output.writer
+        {
+            writer.stop();
         }
         if pending.len() == 0 && sessions.iter().all(|s| s.host.done()) {
             return result;
