@@ -114,6 +114,44 @@ combat action. An OS stall can still delay the process beyond its wake time.
 ma-headless --eq-dir <installation> --policy ipc://127.0.0.1:5000 --disconnect-camp-secs 30
 ```
 
+### Measure loopback latency
+
+Add `--ipc-timings client.csv` to an IPC run to reserve a new file. By
+default there is no timing log. The host keeps up to 131,072 events and
+2,097,152 individual answers in memory and writes them at shutdown. A
+crash can leave an empty file. Overflow or a write failure fails the run.
+The CSV excludes names and chat even with debug text enabled.
+
+| event | start_ns | split_ns | end_ns |
+| --- | --- | --- | --- |
+| send | encode begins | encode ends | final byte written to socket |
+| receive | read returns final byte | decode begins | decode ends |
+
+Each row begins with `connection,batch_tick_id,event`. Connections count
+from 1 per run. Times are monotonic nanoseconds from a common client
+origin. Partial writes include waits between polls. Replies read together
+share the read timestamp. Two columns follow the three timestamps.
+
+- `session_id` comes from the lowest numbered slot in the **request**,
+  even if a reply omits that slot or returns an old session. A receive
+  without a matching send on this connection leaves the field empty.
+- `answers` lists each decoded answer in wire order, for example
+  `1=dropped|1=used|2=dropped`. Only a decision accepted by the slot's
+  controller counts as `used`. Individual commands may still be refused.
+  Filtered, late and rejected answers count as `dropped`. Sends and
+  empty reply batches leave this field empty.
+
+Use a fresh file per process. Match client and server rows by
+`session_id` and `batch_tick_id`. This pair stays unique across warm-up
+and relaunch even when the two logs number connections differently.
+For clean samples, require one send and one receive. Count missing,
+duplicate and dropped replies separately.
+End-to-end time is receive end minus send start. Subtract the matching
+server duration from receive start minus send end to estimate transport
+plus polling and scheduling delay. Use durations because the clock
+origins can differ.
+Compute percentiles only after matching.
+
 ## Recording and shutdown
 
 `--record-trajectories <new-file>` requires `--eq-dir`. Recording by itself

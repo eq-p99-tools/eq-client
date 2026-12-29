@@ -660,11 +660,22 @@ impl Host {
         }
     }
 
+    pub fn apply_reply(
+        &mut self,
+        now: Instant,
+        reply: AgentActionReply,
+        output: &mut Output,
+    ) -> bool {
+        let mut used = false;
+        self.decide(now, Some((reply, &mut used)), output);
+        used
+    }
+
     /// Both synchronous and asynchronous decisions use a new local sample.
     pub fn decide(
         &mut self,
         now: Instant,
-        reply: Option<AgentActionReply>,
+        reply: Option<(AgentActionReply, &mut bool)>,
         output: &mut Output,
     ) -> Option<AgentStepInput> {
         // The old episode closes on its next batch even if the character
@@ -699,9 +710,11 @@ impl Host {
             radius: &|spawn| self.motion.radius(spawn),
             combat_ticks: COMBAT_TICKS,
         };
-        if let Some(reply) = reply {
-            if agent.reply(frame, reply) == Err(RejectionReason::ControlRevoked) {
-                output.record(agent.gap());
+        if let Some((reply, used)) = reply {
+            match agent.reply(frame, reply) {
+                Ok(accepted) => *used = accepted,
+                Err(RejectionReason::ControlRevoked) => output.record(agent.gap()),
+                Err(_) => {}
             }
             return None;
         }

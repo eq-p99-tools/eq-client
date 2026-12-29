@@ -106,6 +106,13 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
         }
         _ => None,
     };
+    let timing_file = if let (Some(service), Some(path)) = (&mut link, &args.ipc_timings) {
+        let file = std::fs::File::create_new(path).map_err(|_| "cannot create IPC timing log")?;
+        service.enable_timings();
+        Some(file)
+    } else {
+        None
+    };
     let mut output = Output::open(options)?;
     let mut sessions = Vec::with_capacity(launches.len());
     let mut result = drive(
@@ -126,6 +133,13 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Outcome {
             eprintln!("slot {id} ended ({reason})");
             result = result.and(Err("one or more sessions failed"));
         }
+    }
+    if let (Some(mut service), Some(file)) = (link, timing_file) {
+        result = result.and(
+            service
+                .write_timings(std::io::BufWriter::new(file))
+                .map_err(|_| "IPC timing log incomplete"),
+        );
     }
     result.and(output.finish())
 }
@@ -287,13 +301,14 @@ fn poll(link: &mut InferenceLink, sessions: &mut [Session], output: &mut Output)
                 }
             }
             Some(PolicyEvent::Replies(batch)) => {
-                for reply in batch.actions {
-                    if let Some(slot) = sessions.iter_mut().find(|s| s.host.slot == reply.agent_id)
-                    {
-                        slot.drain(Instant::now(), output);
-                        let _ = slot.host.decide(Instant::now(), Some(reply), output);
-                    }
-                }
+                link.dispatch_replies(batch, |reply| {
+                    let Some(slot) = sessions.iter_mut().find(|s| s.host.slot == reply.agent_id)
+                    else {
+                        return false;
+                    };
+                    slot.drain(Instant::now(), output);
+                    slot.host.apply_reply(Instant::now(), reply, output)
+                });
             }
         }
     }

@@ -23,7 +23,7 @@ fn navigate(rig: &mut Rig) {
             ..AgentIntent::default()
         },
     };
-    rig.host.decide(rig.now, Some(reply), &mut rig.output);
+    assert!(rig.host.apply_reply(rig.now, reply, &mut rig.output));
     assert_eq!(
         rig.host.controller.as_mut().unwrap().motion(rig.now),
         &locomotion
