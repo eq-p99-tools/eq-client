@@ -505,9 +505,9 @@ mod tests {
         let mut member = npc(8);
         member.kind = SpawnKind::Player;
         member.name = "Rin".into();
-        let mut attacker = npc(44);
-        attacker.position.x = 80.;
-        scene.game(WorldEvent::Spawns(vec![member, attacker]));
+        let mut far = npc(44);
+        far.position.x = 80.;
+        scene.game(WorldEvent::Spawns(vec![member, far]));
         scene.game(WorldEvent::Group(GroupUpdate::Members {
             leader: "Rin".into(),
             members: vec!["Rin".into()],
@@ -543,6 +543,39 @@ mod tests {
             posture(defense, scene.now),
             Some(crate::PostureChoice::Stand)
         );
+    }
+
+    #[test]
+    fn a_hurt_puller_never_sits_down_under_a_held_creatures_blows() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::Spawns(vec![npc(44)]));
+        let key = (44, scene.world.spawn(44).unwrap().revision);
+        scene.goals.hold = crate::PullHold::new(true, [key]);
+        scene.hit(44, 7);
+        let frame = scene.frame(scene.tick()).unwrap();
+        let mob = frame.nearby.iter().find(|a| a.spawn_id == 44).unwrap();
+        assert!(mob.combat.is_hitting_me && !mob.combat.goal_authorized);
+        let goal = format!("{:?}", frame.goal);
+        assert_eq!(posture(frame, scene.now), None, "{goal}");
+        assert!(goal.starts_with("HoldCamp"), "{goal}");
+    }
+
+    #[test]
+    fn an_attacker_that_may_not_be_fought_still_prevents_sitting() {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene
+            .goals
+            .set_goal(GoalDirective::Rest { target_hp_pct: 95 });
+        let mut merchant = npc(45);
+        merchant.class = Some(41);
+        scene.game(WorldEvent::Spawns(vec![merchant]));
+        scene.hit(45, 7);
+        let frame = scene.frame(scene.tick()).unwrap();
+        let mob = frame.nearby.iter().find(|a| a.spawn_id == 45).unwrap();
+        assert!(mob.combat.is_hitting_me && !mob.combat.goal_authorized);
+        assert_eq!(posture(frame, scene.now), None);
     }
 
     #[test]

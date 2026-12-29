@@ -552,6 +552,38 @@ fn model_cannot_send_a_helper_behind_an_attacker() {
 }
 
 #[test]
+fn a_new_hold_stops_only_walking_to_that_creature_and_keeps_the_episode() {
+    let (mut host, mut agent) = Host::new(Some(model()));
+    agent.arm(0);
+    let step = agent.beat(host.frame(10)).unwrap().request.unwrap();
+    assert!(agent.reply(host.frame(15), action(&step)).unwrap());
+    let revision = host.world.spawn(42).unwrap().revision;
+    let hold = || crate::PullHold::new(true, [(42, revision)]);
+    agent.set_pull_hold(hold());
+    let now = host.context.stamp.created + Duration::from_millis(16);
+    assert!(matches!(agent.motion(now), LocomotionIntent::Steer { .. }));
+    let next = agent.beat(host.frame(100)).unwrap();
+    assert!(next.completed.is_some());
+    let next = next.request.unwrap();
+    assert_eq!(next.episode_id, step.episode_id);
+    // A reply decided before the hold cannot walk to the creature either.
+    agent.set_pull_hold(crate::PullHold::default());
+    let mut chase = action(&next);
+    chase.intent.locomotion = LocomotionIntent::StickTarget {
+        spawn_id: 42,
+        revision,
+        desired_range: 9.,
+        behind: false,
+    };
+    agent.motion = chase.intent.locomotion.clone();
+    agent.set_pull_hold(hold());
+    assert_eq!(agent.motion(now), &LocomotionIntent::Idle);
+    let _ = agent.reply(host.frame(105), chase);
+    let now = host.context.stamp.created + Duration::from_millis(106);
+    assert_eq!(agent.motion(now), &LocomotionIntent::Idle);
+}
+
+#[test]
 fn a_policy_attack_stop_reaches_the_recording_and_next_observation_once() {
     use crate::{ActionHead, ActionOutcomeStage as Stage, ConfirmationKind};
     let (mut host, mut agent) = Host::new(Some(model()));

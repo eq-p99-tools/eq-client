@@ -663,9 +663,9 @@ impl Host {
         .then_some(&self.world)
     }
 
-    pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold, output: &mut Output) {
+    pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {
         if let Some(agent) = &mut self.controller {
-            output.record(agent.set_pull_hold(hold));
+            agent.set_pull_hold(hold);
         }
     }
 

@@ -1,6 +1,6 @@
 //! One explicit tag starts a pull. Observing a fight alone never starts one.
 use super::{Plan, Progress, Role};
-use crate::{run::Output, session::Session};
+use crate::session::Session;
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
@@ -77,13 +77,7 @@ fn local(world: &ClientWorld, id: u16) -> Option<Key> {
 }
 
 impl Pull {
-    pub fn apply(
-        &mut self,
-        plan: &Plan,
-        sessions: &mut [Session],
-        now: Instant,
-        output: &mut Output,
-    ) {
+    pub fn apply(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) {
         if self.active.is_some() || self.tag.is_some() {
             let views: Vec<_> = sessions
                 .iter()
@@ -104,8 +98,8 @@ impl Pull {
             for session in &mut *sessions {
                 let index = session.host.slot as usize - 1;
                 let returning = !held[index].is_empty() && plan.roles[index] == Role::Puller;
-                let hold = PullHold::new(returning, std::mem::take(&mut held[index]));
-                session.host.set_hold(hold, output);
+                let list = std::mem::take(&mut held[index]);
+                session.host.set_hold(PullHold::new(returning, list));
             }
         }
         for session in sessions {
@@ -147,7 +141,8 @@ impl Pull {
         {
             return None;
         }
-        if gap + 0.5 <= flight.progress.best {
+        // At the anchor the puller has arrived and only waits for the creature.
+        if gap <= plan.radius || gap + 0.5 <= flight.progress.best {
             flight.progress = Progress {
                 best: gap,
                 since: now,

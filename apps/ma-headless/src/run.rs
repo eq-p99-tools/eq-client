@@ -189,7 +189,7 @@ pub(crate) fn prepare_frame(
     // Only the walk-up routine can supply a tag. A hit on an ordinary
     // return from combat must still switch the member back to fighting.
     if let Some(plan) = &args.camp_plan {
-        pull.apply(plan, sessions, now, output);
+        pull.apply(plan, sessions, now);
     } else {
         for session in &mut *sessions {
             session.host.swings.clear();

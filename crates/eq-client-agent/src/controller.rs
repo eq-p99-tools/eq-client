@@ -249,16 +249,22 @@ impl AgentController {
             .group_attacked(world, elapsed, &self.goals.hold)
     }
 
-    /// Update before choosing a camp phase. A new hold also revokes steering
-    /// and outstanding decisions that could still take us to the puller.
-    #[must_use]
-    pub fn set_pull_hold(&mut self, hold: crate::PullHold) -> Option<TrajectoryFrame> {
+    /// Update before choosing a camp phase. Only walking to a held creature
+    /// stops. The walk home and the recorded sequence carry on, and a pending
+    /// reply is checked against the new hold when it arrives.
+    pub fn set_pull_hold(&mut self, hold: crate::PullHold) {
         if self.goals.hold == hold {
-            return None;
+            return;
         }
         self.goals.chases.stop_held(&hold);
         self.goals.hold = hold;
-        self.gap()
+        if let LocomotionIntent::StickTarget {
+            spawn_id, revision, ..
+        } = self.motion
+            && self.goals.hold.lists((spawn_id, revision))
+        {
+            self.release_steering();
+        }
     }
 
     /// A current fight that also interrupts automatic rest, including

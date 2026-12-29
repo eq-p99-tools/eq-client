@@ -21,8 +21,8 @@ impl Party {
             rig.host.duration = Duration::from_secs(90);
             admit_beside(&mut rig, |me, enemy| {
                 me.position.x = 1.;
-                me.position.y = if launch.slot == 1 { -78. } else { 2. };
-                enemy.position.y = -78.;
+                me.position.y = if launch.slot == 1 { -60. } else { 2. };
+                enemy.position.y = -60.;
             });
             let mut add = attacker();
             add.spawn_id = 45;
@@ -33,7 +33,7 @@ impl Party {
                 friend.spawn_id = 43;
                 friend.kind = SpawnKind::Player;
                 friend.name = "Rin".into();
-                friend.position.y = -78.;
+                friend.position.y = -60.;
                 rig.receive(ClientEvent::World(WorldEvent::Group(
                     eq_client_core::group::GroupUpdate::Members {
                         leader: "Rin".into(),
@@ -93,8 +93,7 @@ impl Party {
 
     fn snapshot(&mut self, second: u64) -> Vec<bool> {
         let now = self.start + Duration::from_secs(second);
-        self.pull
-            .apply(&self.plan, &mut self.slots, now, &mut self.output);
+        self.pull.apply(&self.plan, &mut self.slots, now);
         self.slots
             .iter()
             .filter_map(|s| s.host.camp_member(now).map(|m| m.fighting))
@@ -152,7 +151,7 @@ fn hold_precedes_the_phase_decision_and_a_missed_tank_swing_releases_only_that_e
             event: MotionAnswer::Sent {
                 created: party.start + Duration::from_secs(5),
                 position: WorldPosition {
-                    y: -65.,
+                    y: -50.,
                     x: 1.,
                     z: 4.,
                     heading: 0.,
@@ -249,7 +248,7 @@ fn even_a_moving_puller_loses_the_hold_at_sixty_seconds() {
             motion(MotionAnswer::Sent {
                 created: party.start + Duration::from_secs(second),
                 position: WorldPosition {
-                    y: -78. + f32::from(step),
+                    y: -60. + f32::from(step),
                     x: 1.,
                     z: 4.,
                     heading: 0.,
@@ -260,4 +259,35 @@ fn even_a_moving_puller_loses_the_hold_at_sixty_seconds() {
         party.incoming(second, 42);
         assert_eq!(party.snapshot(second), [second == 60; 3]);
     }
+}
+
+#[test]
+fn a_puller_already_at_the_anchor_waits_for_a_slower_creature() {
+    let mut party = Party::tagged();
+    party.incoming(0, 42);
+    assert_eq!(party.snapshot(0), [false; 3]);
+    party.incoming(2, 42);
+    party.event(
+        0,
+        3,
+        motion(MotionAnswer::Sent {
+            created: party.start + Duration::from_secs(3),
+            position: WorldPosition {
+                y: 2.,
+                x: 1.,
+                z: 4.,
+                heading: 0.,
+            },
+            refused: None,
+        }),
+    );
+    // Standing at the anchor is no stall: the handover still comes.
+    for second in 3..=9 {
+        assert_eq!(party.snapshot(second), [false; 3], "{second}");
+    }
+    party.arrive(10, 42);
+    party.incoming(10, 42);
+    assert_eq!(party.snapshot(10), [false, true, false]);
+    party.swing(1, 11, 9, 42);
+    assert_eq!(party.snapshot(11), [true; 3]);
 }
