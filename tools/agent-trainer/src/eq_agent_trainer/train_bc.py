@@ -117,7 +117,7 @@ class BCTrainConfig:
 
     policy_version: int | None = None
     enable_tensorboard: bool = True
-    # Test/recovery escape hatch only; never allow unmarked or pre-rev-2 files by default.
+    # Test/recovery escape hatch only; never allow files without the trainer's revision by default.
     allow_legacy_recordings: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -1110,8 +1110,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--allow-legacy-recordings",
         action="store_true",
         help=(
-            "Allow recordings without a valid report sidecar or with observation_revision < 2 "
-            "(for tests only; never enabled by default)."
+            "Allow recordings without a valid report sidecar or with another "
+            "observation_revision (for tests only; never enabled by default)."
         ),
     )
     return parser

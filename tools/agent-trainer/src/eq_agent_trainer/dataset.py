@@ -21,7 +21,7 @@ import zstandard as zstd
 from eq_agent_trainer.constants import (
     EQTRAJ_MAGIC,
     MAX_IPC_FRAME_BYTES,
-    MIN_TRAINING_OBSERVATION_REVISION,
+    OBSERVATION_REVISION,
 )
 from eq_agent_trainer.contract import (
     TrajectoryFileHeader,
@@ -49,7 +49,8 @@ class RecordingReport:
     bytes: int
     lost: int
     error: str | None = None
-    observation_revision: int | None = MIN_TRAINING_OBSERVATION_REVISION
+    # None means unmarked; a writer has to state the revision itself.
+    observation_revision: int | None = None
 
     def to_dict(self) -> dict[str, int | str | None]:
         out: dict[str, int | str | None] = {
@@ -101,32 +102,32 @@ class RecordingReport:
 def validate_recording_observation_revision(
     integrity: RecordingIntegrityCheck,
     *,
-    min_revision: int = MIN_TRAINING_OBSERVATION_REVISION,
     source: str = "",
 ) -> None:
-    """Refuse recordings that cannot prove `observation_revision >= min_revision`.
+    """Refuse recordings that cannot prove `observation_revision == OBSERVATION_REVISION`.
 
-    Raises `ValueError` with a specific reason when the companion `.report.json`
-    is missing/unreadable, omits `observation_revision`, or carries a revision
-    lower than `min_revision`.
+    A different number, higher or lower, means that observed values had another
+    meaning. Raises `ValueError` with a specific reason when the companion
+    `.report.json` is missing/unreadable, omits `observation_revision`, or carries
+    another revision.
     """
     label = f" {source!r}" if source else ""
     if integrity.report is None:
         detail = integrity.reason or "missing report sidecar"
         raise ValueError(
             f"Refusing recording{label} for training: {detail} "
-            f"(cannot verify observation_revision >= {min_revision})"
+            f"(cannot verify observation_revision {OBSERVATION_REVISION})"
         )
     rev = integrity.report.observation_revision
     if rev is None:
         raise ValueError(
             f"Refusing recording{label} for training: report sidecar is missing required "
-            f"'observation_revision' field (requires >= {min_revision})"
+            f"'observation_revision' field (requires {OBSERVATION_REVISION})"
         )
-    if rev < min_revision:
+    if rev != OBSERVATION_REVISION:
         raise ValueError(
             f"Refusing recording{label} for training: observation_revision={rev} "
-            f"is below minimum {min_revision}"
+            f"but this trainer understands only {OBSERVATION_REVISION}"
         )
 
 

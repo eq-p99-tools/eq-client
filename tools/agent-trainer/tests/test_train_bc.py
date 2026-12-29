@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from pathlib import Path
 
 import pytest
 import torch
 
-from eq_agent_trainer.constants import MIN_TRAINING_OBSERVATION_REVISION, OBS_SCHEMA_VERSION
+from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, OBSERVATION_REVISION
 from eq_agent_trainer.contract import (
     AgentEvent,
     AgentIntent,
@@ -49,6 +50,8 @@ from eq_agent_trainer.train_bc import (
 )
 from tests.synthetic_fixtures import make_solo_obs
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def _write_clean_eqtraj(
     path: Path,
@@ -59,7 +62,9 @@ def _write_clean_eqtraj(
     n = write_eqtraj(path, header, frames)
     write_recording_report(
         path,
-        RecordingReport(frames=n, bytes=path.stat().st_size, lost=0, error=None),
+        RecordingReport(
+            frames=n, bytes=path.stat().st_size, lost=0, error=None, observation_revision=2
+        ),
     )
 
 
@@ -653,7 +658,13 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     n_loss = write_eqtraj(loss_path, header, all_frames)
     write_recording_report(
         loss_path,
-        RecordingReport(frames=n_loss, bytes=loss_path.stat().st_size, lost=2, error="full"),
+        RecordingReport(
+            frames=n_loss,
+            bytes=loss_path.stat().st_size,
+            lost=2,
+            error="full",
+            observation_revision=2,
+        ),
     )
     with caplog.at_level(logging.WARNING):
         caplog.clear()
@@ -666,7 +677,9 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     write_eqtraj(worker_path, header, all_frames)
     write_recording_report(
         worker_path,
-        RecordingReport(frames=0, bytes=0, lost=len(all_frames), error="worker"),
+        RecordingReport(
+            frames=0, bytes=0, lost=len(all_frames), error="worker", observation_revision=2
+        ),
     )
     with caplog.at_level(logging.WARNING):
         caplog.clear()
@@ -683,7 +696,9 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
         fh.write(b"\x00\x00\x00\xc8" + b"\xab" * 12)
     write_recording_report(
         trailing_path,
-        RecordingReport(frames=n_trail, bytes=complete_size, lost=1, error="io"),
+        RecordingReport(
+            frames=n_trail, bytes=complete_size, lost=1, error="io", observation_revision=2
+        ),
     )
     with caplog.at_level(logging.WARNING):
         caplog.clear()
@@ -692,7 +707,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     assert any("bytes mismatch" in r.message and "truncated" in r.message for r in caplog.records)
 
     # 5. Missing sidecar (e.g., crash before finish()) + mid-frame truncation:
-    # Refused by default (cannot establish observation_revision >= 2); recoverable only with
+    # Refused by default (cannot establish observation_revision 2); recoverable only with
     # explicit `allow_legacy_recordings=True`.
     missing_path = tmp_path / "missing_sidecar.eqtraj"
     write_eqtraj(missing_path, header, all_frames)
@@ -724,7 +739,13 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     n_bf = write_eqtraj(bad_frames_path, header, all_frames)
     write_recording_report(
         bad_frames_path,
-        RecordingReport(frames=n_bf - 1, bytes=bad_frames_path.stat().st_size, lost=0, error=None),
+        RecordingReport(
+            frames=n_bf - 1,
+            bytes=bad_frames_path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=2,
+        ),
     )
     with caplog.at_level(logging.WARNING):
         caplog.clear()
@@ -737,7 +758,13 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     n_bb = write_eqtraj(bad_bytes_path, header, all_frames)
     write_recording_report(
         bad_bytes_path,
-        RecordingReport(frames=n_bb, bytes=bad_bytes_path.stat().st_size - 1, lost=0, error=None),
+        RecordingReport(
+            frames=n_bb,
+            bytes=bad_bytes_path.stat().st_size - 1,
+            lost=0,
+            error=None,
+            observation_revision=2,
+        ),
     )
     with caplog.at_level(logging.WARNING):
         caplog.clear()
@@ -940,7 +967,9 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Default training loader refuses missing/unmarked/pre-rev-2 recordings with exact reasons."""
-    assert MIN_TRAINING_OBSERVATION_REVISION == 2
+    source = REPO_ROOT / "crates" / "eq-client-agent" / "src" / "observe.rs"
+    mirrored = re.search(r"const OBSERVATION_REVISION: u32 = (\d+);", source.read_text("utf-8"))
+    assert mirrored and int(mirrored[1]) == OBSERVATION_REVISION, "raise the trainer's revision too"
     cfg = BCTrainConfig(burn_in=2, train_len=4, device="cpu", use_bf16=False)
     assert cfg.allow_legacy_recordings is False
     legacy_cfg = dataclasses.replace(cfg, allow_legacy_recordings=True)
@@ -968,7 +997,9 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
             observation_revision=1,
         ),
     )
-    with pytest.raises(ValueError, match=r"observation_revision=1 is below minimum 2"):
+    with pytest.raises(
+        ValueError, match=r"observation_revision=1 but this trainer understands only 2"
+    ):
         load_episodes_from_paths([rev1_path], cfg)
     assert [ep.key for ep in load_episodes_from_paths([rev1_path], legacy_cfg)] == [(0, 700, 1)]
 
@@ -1014,27 +1045,27 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
     with pytest.raises(ValueError, match=r"invalid report sidecar.*observation_revision"):
         load_episodes_from_paths([bad_rev_path], cfg)
 
-    # 5. Revision 2 and newer (e.g. 3) -> accepted by default with zero warnings
-    for rev in (2, 3):
-        ok_path = tmp_path / f"rev{rev}.eqtraj"
-        n_ok = write_eqtraj(ok_path, header, frames)
+    # 5. The trainer's own revision -> accepted with zero warnings; a newer one -> refused
+    newer = OBSERVATION_REVISION + 1
+    for rev in (OBSERVATION_REVISION, newer):
+        path = tmp_path / f"rev{rev}.eqtraj"
+        n = write_eqtraj(path, header, frames)
+        size = path.stat().st_size
         write_recording_report(
-            ok_path,
-            RecordingReport(
-                frames=n_ok,
-                bytes=ok_path.stat().st_size,
-                lost=0,
-                error=None,
-                observation_revision=rev,
-            ),
+            path, RecordingReport(frames=n, bytes=size, lost=0, observation_revision=rev)
         )
-        with caplog.at_level(logging.WARNING):
-            caplog.clear()
-            eps_ok = load_episodes_from_paths([ok_path], cfg)
-        assert [ep.key for ep in eps_ok] == [(0, 700, 1)]
-        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    with caplog.at_level(logging.WARNING):
+        caplog.clear()
+        eps_ok = load_episodes_from_paths([tmp_path / f"rev{OBSERVATION_REVISION}.eqtraj"], cfg)
+    assert [ep.key for ep in eps_ok] == [(0, 700, 1)]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    with pytest.raises(ValueError, match=rf"observation_revision={newer} but this trainer"):
+        load_episodes_from_paths([tmp_path / f"rev{newer}.eqtraj"], cfg)
 
-    # 6. CLI flag defaults to False and is opt-in only
+    # 6. A report whose writer states no revision stays unmarked
+    assert "observation_revision" not in RecordingReport(frames=1, bytes=1, lost=0).to_dict()
+
+    # 7. CLI flag defaults to False and is opt-in only
     cli_default = build_arg_parser().parse_args(["--dataset", "a.eqtraj", "--run-dir", "out"])
     assert cli_default.allow_legacy_recordings is False
     cli_opt_in = build_arg_parser().parse_args(
