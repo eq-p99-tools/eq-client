@@ -161,17 +161,11 @@ fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
     plan["roles"][2] = "healer".into();
     party.plan = serde_json::from_value(plan).unwrap();
     let mut caster = attacker();
-    caster.spawn_id = 44;
+    caster.spawn_id = 90;
+    caster.class = Some(2);
     caster.kind = SpawnKind::Player;
     caster.name = "Tavi".into();
-    party.event(
-        0,
-        0,
-        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
-            leader: "Tester".into(),
-            members: vec!["Tavi".into()],
-        }),
-    );
+    party.event(0, 0, WorldEvent::Despawn(90));
     party.event(0, 0, WorldEvent::Spawns(vec![caster]));
     let line = |party: &mut Party, second, text: &str| {
         let update = WorldUpdate::Chat(ChatLine {
