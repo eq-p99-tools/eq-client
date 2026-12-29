@@ -781,6 +781,124 @@ mod tests {
         }
     }
 
+    fn before_contact() -> Scene {
+        let mut scene = Scene::new();
+        scene.ready();
+        scene.game(WorldEvent::HealthPercent {
+            spawn_id: 7,
+            percent: 100,
+        });
+        let mut friend = npc(22);
+        friend.kind = SpawnKind::Player;
+        friend.name = "Rin".into();
+        scene.game(WorldEvent::Spawns(vec![npc(8), npc(9), friend]));
+        scene.game(WorldEvent::Group(GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: vec!["Rin".into()],
+        }));
+        for id in [8, 9] {
+            let reply = eq_network_game::combat::Consideration {
+                target_id: id,
+                faction: 7,
+                color: crate::ConColor::Blue,
+                hit_points: None,
+            };
+            scene.game(WorldEvent::Consideration(reply));
+            scene.evidence.considered(
+                &scene.world,
+                Some((1, id, scene.world.spawn(id).unwrap().revision)),
+                reply,
+            );
+        }
+        scene.game(WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(8),
+                    available: true,
+                },
+            },
+        }));
+        let first = scene.frame(scene.tick()).unwrap().target.unwrap();
+        assert!(first.combat.goal_authorized && first.combat.in_melee_range);
+        scene
+    }
+
+    fn attempt(scene: &mut Scene, seconds: u64, active_ms: u64) -> AgentObservation {
+        if active_ms > 0 {
+            let key = (8, scene.world.spawn(8).unwrap().revision);
+            scene
+                .goals
+                .chases
+                .walk(key, Duration::from_millis(active_ms), None);
+        }
+        let mut tick = scene.tick();
+        tick.elapsed = Duration::from_secs(seconds);
+        scene.frame(tick).unwrap()
+    }
+
+    fn authorized(scene: &mut Scene, seconds: u64, active_ms: u64) -> bool {
+        let obs = attempt(scene, seconds, active_ms);
+        obs.target.unwrap().combat.goal_authorized
+    }
+
+    #[test]
+    fn a_wall_inside_melee_range_costs_ten_walking_seconds_then_allows_a_retry() {
+        let mut scene = before_contact();
+        assert!(authorized(&mut scene, 10, 9999));
+        assert!(authorized(&mut scene, 40, 0));
+        let obs = attempt(&mut scene, 41, 1);
+        assert!(!obs.target.as_ref().unwrap().combat.goal_authorized);
+        assert!(
+            !obs.nearby
+                .iter()
+                .find(|a| a.spawn_id == 8)
+                .unwrap()
+                .combat
+                .goal_authorized
+        );
+        let next = crate::HeuristicMeleePolicy::default().decide(&crate::AgentStepInput {
+            agent_id: 1,
+            session_id: 1,
+            control_epoch: 1,
+            episode_id: 1,
+            tick_id: 1,
+            episode_reset: true,
+            recurrent_reset: true,
+            prev_tick_fallback: false,
+            obs,
+        });
+        assert!(matches!(
+            next.combat.target,
+            Some(crate::TargetAction::Select { spawn_id: 9, .. })
+        ));
+        assert!(!authorized(&mut scene, 100, 0));
+        assert!(authorized(&mut scene, 101, 0));
+    }
+
+    #[test]
+    fn a_swing_at_a_group_member_cancels_exclusion_and_a_hit_prevents_it() {
+        let mut scene = before_contact();
+        assert!(!authorized(&mut scene, 10, 10000));
+        let revision = |id| scene.world.spawn(id).unwrap().revision;
+        scene.evidence.victims.record(
+            1,
+            (8, revision(8)),
+            Some((22, revision(22))),
+            Duration::from_secs(11),
+        );
+        let actor = attempt(&mut scene, 11, 0).target.unwrap();
+        assert_eq!(actor.combat.hitting_group_member, Some(22));
+        assert!(actor.combat.goal_authorized);
+        assert!(authorized(&mut scene, 17, 0));
+
+        let mut scene = before_contact();
+        scene.hit(7, 8);
+        assert!(authorized(&mut scene, 11, 10000));
+    }
+
     fn moving_runner() -> Scene {
         let mut scene = Scene::new();
         scene.ready();
