@@ -97,6 +97,8 @@ struct Trail {
     best: f32,
     progress: Duration,
     chasing: bool,
+    // Struck from the spot beyond the walking limit. That is no chase yet.
+    finishing: bool,
     abandoned: bool,
 }
 
@@ -107,6 +109,7 @@ impl Trail {
             best: distance,
             progress: hit,
             chasing: false,
+            finishing: false,
             abandoned: false,
         }
     }
@@ -123,8 +126,11 @@ impl Trail {
     fn stalled(&mut self, now: Duration, distance: f32, running: bool) -> bool {
         // Measure progress from the first visible flight. The victim window
         // can hide the first few seconds after a swing.
-        let starting =
-            running && !self.chasing && !self.abandoned && now.saturating_sub(self.contact) < STALL;
+        let starting = running
+            && !self.chasing
+            && !self.finishing
+            && !self.abandoned
+            && now.saturating_sub(self.contact) < STALL;
         if starting || distance + 0.5 < self.best {
             self.best = distance;
             self.progress = now;
@@ -141,9 +147,24 @@ pub(crate) struct Chases {
     trails: BTreeMap<Key, Trail>,
     pub(crate) active: bool,
     engaged: std::collections::BTreeSet<Key>,
+    // Headings to runners that may be struck beyond the walking limit, but
+    // not followed. Each observation decides anew.
+    in_reach: BTreeMap<Key, f32>,
 }
 
 impl Chases {
+    // The usual stick range is shorter than melee reach. Following it here
+    // would let even a slow runner lead the fighter indefinitely.
+    pub(crate) fn constrain(&self, motion: &mut crate::LocomotionIntent) {
+        if let crate::LocomotionIntent::StickTarget {
+            spawn_id, revision, ..
+        } = *motion
+            && let Some(&heading) = self.in_reach.get(&(spawn_id, revision))
+        {
+            *motion = crate::LocomotionIntent::FaceHeading(heading);
+        }
+    }
+
     pub(crate) fn deferred(&self, key: Key, now: Duration) -> bool {
         self.approaches
             .get(&key)
@@ -240,6 +261,7 @@ impl GoalSource {
         });
         state.active = false;
         state.engaged.clear();
+        state.in_reach.clear();
         state
             .trails
             .retain(|&(id, revision), _| world.spawn(id).is_some_and(|s| s.revision == revision));
@@ -276,6 +298,12 @@ impl GoalSource {
             },
         )
     }
+}
+
+fn heading_to(me: &crate::SelfObs, actor: &ActorObs) -> f32 {
+    let turn = eq_client_core::FULL_TURN;
+    let bearing = actor.rel_bearing * turn / std::f32::consts::TAU;
+    (me.heading - bearing).rem_euclid(turn)
 }
 
 impl Pursuit<'_> {
@@ -364,6 +392,7 @@ impl Pursuit<'_> {
         };
         trail.refresh(hit, actor.distance);
         if actor.combat.is_hitting_me || actor.combat.hitting_group_member.is_some() {
+            trail.finishing = false;
             // Bridge the last swing to the first pursuit decision. The
             // regular victim window can expire between two host beats.
             if !held {
@@ -401,7 +430,8 @@ impl Pursuit<'_> {
             actor.combat.goal_authorized = false;
             return;
         }
-        if stalled || dangerous || !within(actor.pos) || !within(self.me.pos) {
+        let outside = !within(actor.pos) || !within(self.me.pos);
+        if stalled || dangerous || (outside && !(running && actor.combat.in_melee_range)) {
             trail.abandoned = true;
         }
         if trail.abandoned {
@@ -410,7 +440,13 @@ impl Pursuit<'_> {
             }
             return;
         }
-        trail.chasing |= running;
+        // Finishing a runner beyond the start limit must not grant the
+        // extra 30 units reserved for a chase that started inside it.
+        trail.chasing |= running && !outside;
+        trail.finishing = outside;
+        if outside {
+            self.state.in_reach.insert(key, heading_to(self.me, actor));
+        }
         if !held {
             self.state.engaged.insert(key);
             self.state.active = true;

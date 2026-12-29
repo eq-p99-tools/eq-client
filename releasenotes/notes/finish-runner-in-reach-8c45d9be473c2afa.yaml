@@ -1,0 +1,2 @@
+fixes:
+  - "A camp fighter can turn and finish a fleeing opponent still in melee reach beyond the chase limit without following it farther. The usual health limits still apply."
