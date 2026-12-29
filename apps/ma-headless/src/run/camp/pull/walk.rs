@@ -41,10 +41,9 @@ impl Sight {
         let GoalDirective::HoldCamp { filter, .. } = &obs.goal else {
             return;
         };
-        if obs.goal_has_live_target {
-            return;
-        }
-        self.sampled = Some(now);
+        // Learn where creatures appeared during combat too. Only a fresh
+        // observation without a live opponent can start the next pull.
+        self.sampled = (!obs.goal_has_live_target).then_some(now);
         for actor in obs.nearby.iter().chain(&obs.target) {
             if actor.kind == ActorKind::Npc
                 && !actor.is_group_member
@@ -111,7 +110,7 @@ impl Sight {
                     return None;
                 }
                 spawn_index(plan, world, target, point)?;
-                // A kill never hides the others already seen in the same area.
+                // Only a live revision seen in a planned area is eligible.
                 clocks
                     .origins
                     .contains_key(&target)
@@ -173,8 +172,10 @@ impl Clocks {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.origins.entry(target)
                 && let Some(p) = target.position(world)
                 && let Some(i) = spawn_index(plan, world, target, p)
-                && !self.dead.contains_key(&i)
             {
+                // An area timer estimates absence. A visible live revision
+                // disproves it, even when another spawn died here recently.
+                self.dead.remove(&i);
                 entry.insert(i);
             }
         }

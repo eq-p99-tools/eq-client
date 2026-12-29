@@ -160,10 +160,10 @@ full circle.
 Once everyone is holding camp, quiet and at or above their own
 `--rest-below` threshold, the puller picks the nearest visible NPC matching
 a planned name and spawn area outside camp. When the puller sees a planned
-creature die, it skips the original spawn area for `respawn_secs`, even if
-the kill happens at camp. Other creatures already seen in that area stay
-eligible. Disappearance alone starts no clock. When the time expires, a
-matching creature must still be visible to be selected.
+creature die, it estimates when that area will repopulate from `respawn_secs`,
+even if the kill happens at camp. A visible live creature takes precedence
+over this estimate, including one that appeared during combat. Disappearance
+alone starts no clock. Expiry alone never authorizes an unseen target.
 
 With an equipped throwing weapon or a bow and arrows,
 the puller approaches until it has a clear shot in range. It turns to the

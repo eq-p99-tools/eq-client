@@ -75,7 +75,7 @@ fn departing_damage_dealer_does_not_block_pulls_but_departing_tank_does() {
 }
 
 #[test]
-fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
+fn a_replacement_seen_during_a_fight_is_pulled_before_the_area_clock_expires() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
@@ -103,6 +103,8 @@ fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
         }),
     );
     assert_eq!(party.tick(2), Phase::Hold);
+    // Another attacker is still fighting us when a new patrol appears.
+    party.swing(0, 3, 45, 9);
     let mut replacement = attacker();
     replacement.spawn_id = 49;
     replacement.name = "a_patrol002".into();
@@ -118,11 +120,14 @@ fn a_kill_at_camp_times_only_the_original_spawn_until_its_due_time() {
         .unwrap();
     patrol.spawn_id = 49;
     patrol.revision = party.slots[0].host.world.spawn(49).unwrap().revision;
-    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
-    party.event(0, 13, WorldEvent::Despawn(45));
-    assert_eq!(party.tick(13), Phase::Hold);
-    assert_eq!(party.retry(31), Phase::Hold);
-    assert_eq!(party.retry(32), near);
+    obs.goal_has_live_target = true;
+    assert_eq!(party.retry(3), Phase::Hold);
+    party.event(0, 4, WorldEvent::Despawn(45));
+    party.sighting.as_mut().unwrap().goal_has_live_target = false;
+    // No stale sample may start a pull. The fresh one wins at the first
+    // retry, although the original patrol's clock runs until second 32.
+    assert_eq!(party.tick(12), Phase::Hold);
+    assert_eq!(party.retry(13), near);
 }
 
 #[test]
