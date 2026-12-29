@@ -642,3 +642,35 @@ fn a_trip_at_another_line_to_the_same_zone_needs_its_own_answer() {
         Phase::Running
     );
 }
+
+#[test]
+fn sitting_down_ends_a_trip_instead_of_looking_for_another_way() {
+    let mut app = journey("travel_to(\"butcher\", 600000)\nwait(5000)\n", [8.0, 12.0]);
+    let (sender, commands) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    until(&mut app, |app| {
+        crossing(app).is_some() && app.world().resource::<Script>().guidance.is_some()
+    });
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Posture {
+            spawn_id: 7,
+            posture: eq_client_core::PostureState::Sitting,
+        }],
+    );
+    run_frame(&mut app);
+    let status = app
+        .world()
+        .get_resource::<Script>()
+        .map_or_else(|| app.world().resource::<RunStatus>(), Script::status);
+    assert_eq!(
+        status.events().back().unwrap().message,
+        "the character sat down during the walk"
+    );
+    assert_eq!(status.phase(), Phase::Failed);
+    assert!(
+        !commands
+            .try_iter()
+            .any(|command| matches!(command, eq_client_core::ClientCommand::Posture(_)))
+    );
+}

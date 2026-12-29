@@ -1,0 +1,2 @@
+fixes:
+  - "Auto-attack now stops when the targeted creature turns into a corpse before the death report arrives."

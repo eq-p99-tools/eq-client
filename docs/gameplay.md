@@ -26,6 +26,9 @@ unconscious.
 Optional melee positioning keeps tracking a living target at 0% health.
 It stops when the server reports the target's death.
 
+Auto-attack also stops if the selected NPC is replaced by its corpse before
+the death report arrives. Clearing a target yourself leaves auto-attack on.
+
 Script reports distinguish `hp_control_basis`, computed from the host's current
 facts, from `hp_accepted_basis`, echoed by the session's posture owner. A fresh
 HP receipt clears the accepted basis even when the numbers repeat. The
