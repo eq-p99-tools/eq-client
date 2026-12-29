@@ -2077,6 +2077,11 @@ def split_prepared_episodes(
 
     s_train, s_val = _split_unit_map(solo_units)
     g_train, g_val = _split_unit_map(group_units)
+    if group_units and not g_val and val_fraction > 0.0:
+        LOGGER.warning(
+            "Group split %r found a single unit, so no group data is held out for validation",
+            group_split_mode,
+        )
     return ([*s_train, *g_train], [*s_val, *g_val])
 
 

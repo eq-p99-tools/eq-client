@@ -2838,7 +2838,8 @@ def test_group_split_stretch_and_file_modes_keep_groupmates_together(tmp_path: P
                 agent_id=slot, session_id=session_base + slot, episode_id=1, sources=[heur] * 20
             )
             for t, f in enumerate(base):
-                raw_g = make_group_obs(tick_ms=1000 + t * 100)
+                # Slot 2 logged in 700 ms later, and `tick_ms` counts from its own launch.
+                raw_g = make_group_obs(tick_ms=1000 + t * 100 - (slot - 1) * 700)
                 g_obs = dataclasses.replace(
                     raw_g,
                     self_state=dataclasses.replace(
@@ -2849,6 +2850,8 @@ def test_group_split_stretch_and_file_modes_keep_groupmates_together(tmp_path: P
                     ),
                 )
                 frames.append(dataclasses.replace(f, obs=g_obs))
+        # The host writes one frame per slot and decision, so the slots alternate.
+        frames.sort(key=lambda f: (f.tick_id, f.agent_id))
         _write_clean_eqtraj(path, header, frames)
 
     grp_a = tmp_path / "grp_a.eqtraj"
@@ -2899,6 +2902,11 @@ def test_group_split_stretch_and_file_modes_keep_groupmates_together(tmp_path: P
         slots_in_unit = {ep.key[0] for ep in val_s if ep.split_unit == unit}
         assert slots_in_unit == {1, 2}
 
+    # Both slots are cut at the same decisions, although their own clocks differ by 700 ms
+    for unit in train_g_units | val_g_units:
+        lengths = {ep.key[0]: ep.length for ep in (*train_s, *val_s) if ep.split_unit == unit}
+        assert lengths == {1: 5, 2: 5}
+
     # Stretch cuts mark earlier slices truncated (never terminated) and reset recurrent state after
     group_eps_s = [ep for ep in eps_s if ep.is_group]
     assert any(ep.truncated and not ep.terminated for ep in group_eps_s)
@@ -2929,3 +2937,43 @@ def test_group_split_stretch_and_file_modes_keep_groupmates_together(tmp_path: P
     assert train_f_units.isdisjoint(val_f_units)
     assert {ep.key[0] for ep in train_f if ep.is_group} == {1, 2}
     assert {ep.key[0] for ep in val_f if ep.is_group} == {1, 2}
+
+
+def test_time_stretch_cuts_all_slots_at_the_same_place_of_the_file() -> None:
+    """Slots log in one after another, so equal `tick_ms` values are different moments."""
+    from eq_agent_trainer.dataset import EpisodeSegment, split_segments_by_time_stretch
+
+    heur = TrajectorySource(kind="Heuristic")
+    started = {1: 0, 2: 20_000, 3: 45_000}  # Launch time of each slot
+    begin = 60_000  # The common start of the run
+    frames: list[TrajectoryFrame] = []
+    for t in range(60):
+        for slot, launch in started.items():
+            if slot == 3 and 20 <= t < 35:
+                continue  # Dead, so this slot records nothing for a while
+            f = _make_sourced_episode(
+                agent_id=slot, session_id=slot, episode_id=1 + (t >= 35), sources=[heur]
+            )[0]
+            obs = dataclasses.replace(f.obs, tick_ms=begin + t * 100 - launch)
+            frames.append(dataclasses.replace(f, tick_id=t, obs=obs))
+    by_key: dict[tuple[int, int, int], list[int]] = {}
+    for idx, f in enumerate(frames):
+        by_key.setdefault((f.agent_id, f.session_id, f.episode_id), []).append(idx)
+    segments = [
+        EpisodeSegment(
+            key=key,
+            segment_index=0,
+            frames=tuple(frames[i] for i in idxs),
+            frame_indices=tuple(idxs),
+            truncated=False,
+            terminated=True,
+            cut_by_exclusion=False,
+            started_after_cut=False,
+        )
+        for key, idxs in by_key.items()
+    ]
+    cut = split_segments_by_time_stretch(segments, stretch_ms=1000)
+    assert sum(len(seg.frames) for seg, _ in cut) == len(frames)
+    for seg, bucket in cut:
+        assert {f.tick_id // 10 for f in seg.frames} == {bucket}
+    assert {b for seg, b in cut if seg.key[0] == 3} == {0, 1, 3, 4, 5}

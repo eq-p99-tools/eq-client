@@ -691,32 +691,52 @@ def apply_recording_exclusions(
     )
 
 
+def _shared_file_clock_ms(segments: Sequence[EpisodeSegment]) -> dict[int, int]:
+    """Map every frame index of one file to a clock that all its slots share.
+
+    `obs.tick_ms` counts from each slot's own launch, and the host logs its slots in one after
+    another, so equal `tick_ms` values of two slots can lie far apart. All slots write to one
+    file in decision order, which makes the file position the common order. Each slot joins the
+    clock where its first frame stands, and the clock never runs backward along the file.
+    """
+    ordered = sorted(
+        (f_idx, seg.key[0], frame.obs.tick_ms)
+        for seg in segments
+        for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+    )
+    clock = 0
+    offsets: dict[int, int] = {}
+    shared: dict[int, int] = {}
+    for f_idx, agent_id, tick_ms in ordered:
+        offset = offsets.setdefault(agent_id, clock - tick_ms)
+        clock = max(clock, tick_ms + offset)
+        shared[f_idx] = clock
+    return shared
+
+
 def split_segments_by_time_stretch(
     segments: Sequence[EpisodeSegment],
     *,
     stretch_ms: int,
 ) -> list[tuple[EpisodeSegment, int]]:
-    """Slice one file's episode segments on synchronized `tick_ms` boundaries.
+    """Slice one file's episode segments where its shared clock crosses a stretch boundary.
 
-    Every party member in the same recording shares the same `min_tick_ms` origin and
-    `stretch_ms` bucket width, so all members during bucket `b` receive the same bucket id
-    for train/val splitting. Any segment cut at a stretch boundary ends with
-    `truncated=True, terminated=False` and the following slice sets `started_after_cut=True`
-    so recurrent state resets cleanly.
+    All party members of the recording are cut at the same places in the file, so everything
+    recorded during bucket `b` receives the same bucket id for train/val splitting. Any segment
+    cut at a stretch boundary ends with `truncated=True, terminated=False` and the following
+    slice sets `started_after_cut=True` so recurrent state resets cleanly.
     """
     if isinstance(stretch_ms, bool) or stretch_ms <= 0:
         raise ValueError(f"stretch_ms must be a positive integer, got {stretch_ms!r}")
     non_empty = [seg for seg in segments if seg.frames]
-    if not non_empty:
-        return []
-    min_tick_ms = min(f.obs.tick_ms for seg in non_empty for f in seg.frames)
+    shared_ms = _shared_file_clock_ms(non_empty)
 
     out: list[tuple[EpisodeSegment, int]] = []
     next_seg_idx_by_key: dict[EpisodeKey, int] = {}
     for seg in non_empty:
         runs: list[tuple[int, list[TrajectoryFrame], list[int]]] = []
         for frame, f_idx in zip(seg.frames, seg.frame_indices, strict=True):
-            bucket = max(0, (frame.obs.tick_ms - min_tick_ms) // stretch_ms)
+            bucket = shared_ms[f_idx] // stretch_ms
             if not runs or runs[-1][0] != bucket:
                 runs.append((bucket, [frame], [f_idx]))
             else:
