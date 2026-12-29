@@ -719,6 +719,7 @@ impl AgentController {
                 });
         }
         self.rear.constrain(&mut self.motion);
+        self.goals.chases.constrain(&mut self.motion);
         &self.motion
     }
 

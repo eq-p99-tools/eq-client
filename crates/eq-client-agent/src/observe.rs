@@ -1246,6 +1246,117 @@ mod tests {
         scene.frame(tick).unwrap()
     }
 
+    // Use a straight line from the anchor. The fighter and its opponent
+    // have separate distances from camp, as in the recorded encounters.
+    fn at_camp_limit(own_hp: u8, enemy_hp: u8) -> Scene {
+        let mut scene = moving_runner();
+        scene.goals.set_goal(GoalDirective::HoldCamp {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            radius: 50.,
+            role: CombatRole::Solo,
+            filter: CampFilter::default(),
+        });
+        for (spawn_id, percent) in [(7, own_hp), (8, enemy_hp)] {
+            scene.game(WorldEvent::HealthPercent { spawn_id, percent });
+        }
+        scene.game(WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(8),
+                    available: true,
+                },
+            },
+        }));
+        scene
+    }
+
+    fn fighter_at(scene: &mut Scene, distance: f32) {
+        scene.game(WorldEvent::MotionAnswer(Admitted {
+            session_id: 1,
+            event: eq_client_core::movement::MotionAnswer::Sent {
+                created: scene.now,
+                position: eq_client_core::WorldPosition {
+                    x: -distance,
+                    ..Default::default()
+                },
+                refused: None,
+            },
+        }));
+    }
+
+    fn strikes_in_place(scene: &Scene, frame: AgentObservation) {
+        let runner = frame.target.as_ref().unwrap();
+        assert!(runner.combat.in_melee_range && runner.combat.goal_authorized);
+        assert!(frame.goal_has_live_target);
+        assert!(matches!(frame.goal, GoalDirective::HoldCamp { .. }));
+        let mut intent = crate::HeuristicMeleePolicy::default().decide(&decision(frame));
+        assert_eq!(intent.combat.auto_attack, Some(true));
+        scene.goals.chases.constrain(&mut intent.locomotion);
+        let crate::LocomotionIntent::FaceHeading(heading) = intent.locomotion else {
+            panic!("must face the runner without closing the gap");
+        };
+        assert!((heading - 384.).abs() < 0.001);
+    }
+
+    #[test]
+    fn finish_in_reach_beyond_the_start_and_breakoff_limits() {
+        // TRF2 slot 3, ticks 1750, 2824 and 3177. The first distance
+        // was rounded to 200 in the report. Put it just beyond the edge.
+        for (own, hp, distance, gap, pursuing) in [
+            (47, 6, 200.1, 9.1, true),
+            (58, 18, 173., 7.8, false),
+            (58, 21, 189., 10., false),
+        ] {
+            let mut scene = at_camp_limit(own, hp);
+            if pursuing {
+                fighter_at(&mut scene, 160.);
+                assert!(chase_at(&mut scene, 169., 1).goal_has_live_target);
+            }
+            fighter_at(&mut scene, distance - gap);
+            let frame = chase_at(&mut scene, distance, 2);
+            strikes_in_place(&scene, frame);
+            assert!(!chase_at(&mut scene, distance + 10., 3).goal_has_live_target);
+        }
+    }
+
+    #[test]
+    fn a_slow_runner_cannot_draw_the_fighter_into_the_extra_thirty_units() {
+        let mut scene = at_camp_limit(60, 15);
+        fighter_at(&mut scene, 165.);
+        for second in 1..=5_u16 {
+            let frame = chase_at(&mut scene, 171. + f32::from(second), second.into());
+            strikes_in_place(&scene, frame);
+        }
+        let gone = chase_at(&mut scene, 179., 6);
+        assert!(!gone.target.unwrap().combat.in_melee_range);
+        assert!(!gone.goal_has_live_target);
+    }
+
+    #[test]
+    fn finishing_outside_camp_still_requires_contact_and_safe_health() {
+        for (health, contact, allowed) in [
+            (19, true, false),
+            (20, true, true),
+            (39, true, true),
+            (60, false, false),
+        ] {
+            let mut scene = at_camp_limit(health, 15);
+            if !contact {
+                scene.evidence = ActorEvidence::new(1);
+            }
+            fighter_at(&mut scene, 180.);
+            scene.game(WorldEvent::Spawns(vec![npc(9)]));
+            scene.hit(9, 7);
+            let frame = chase_at(&mut scene, 188., 2);
+            assert_eq!(frame.target.unwrap().combat.goal_authorized, allowed);
+        }
+    }
+
     #[test]
     fn the_chase_band_neither_starts_nor_breaks_a_chase() {
         // Camp radius is ten. A fresh opponent at +135 is too far away.
