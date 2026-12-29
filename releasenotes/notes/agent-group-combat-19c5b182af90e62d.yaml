@@ -1,0 +1,3 @@
+fixes:
+  - "Agents keep fighting in crowds where nearby corpses used to hide attackers. Melee helpers stop circling enemies that turn on them."
+  - "The built-in fighter can finish a fleeing enemy before resting and breaks off if the chase becomes unsafe."

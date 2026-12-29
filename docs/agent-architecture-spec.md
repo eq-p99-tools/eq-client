@@ -108,7 +108,7 @@ Plan this ~2,842-line refactor across **several focused PRs** rather than one mo
   - **Required unit test:** Write a populated `TrajectoryFrame` containing player names, inviter name, incoming `AgentEvent::Chat`, and outgoing `SocialAction::Chat` to a `.eqtraj` buffer with default settings, and assert that **none** of those strings appear anywhere in the serialized bytes.
 
 ### D. Phase 1 Rule-Based Goal Source (`GoalSource` in `crates/eq-client-agent`)
-The [shared goal rules](../crates/eq-client-agent/src/goal.rs) take an already resolved directive and evidence for one admission. Project each NPC's latest victim before updating the goal, including attackers outside the nearest-actor limit. Use the active directive to check candidates and assess targets before removing names for a recording. The library makes no requests and adds no controls to either host on its own.
+The [shared goal rules](../crates/eq-client-agent/src/goal.rs) take an already resolved directive and evidence for one admission. Project each NPC's latest victim before updating the goal, including attackers outside the nearby list. Use the active directive to check candidates and assess targets before removing names for a recording. The library makes no requests and adds no controls to either host on its own.
 
 Because the Tier 2 LLM planner is deferred to Phase 2+, **Phase 1 needs a lightweight, deterministic rule-based `GoalSource` in Rust** shared by both graphical `eq-client` and `ma-headless`:
 - **CLI initialization (both hosts):** Accepts an initial goal on launch, e.g.:
@@ -120,6 +120,10 @@ Because the Tier 2 LLM planner is deferred to Phase 2+, **Phase 1 needs a lightw
 - **Automatic `HoldCamp` <-> `Rest` hysteresis:** Configurable thresholds (`--rest-below 50 --rest-until 90`, defaults `50%` / `90%`):
   - Transitions from `HoldCamp` (or `AssistMember` when out of combat) to `Rest { target_hp_pct: rest_until }` when `hp_pct < rest_below` **and** no actor has `is_hitting_me` **and** no groupmate is actively being hit by an engaged camp mob (`!in_combat`).
   - Transitions back to the base goal immediately once `hp_pct >= rest_until` **or** immediately if any actor hits `self` (`is_hitting_me == true`).
+- **Finishing a fight.** On `HoldCamp` or `AssistMember`, a recent melee attack on the character or a groupmate, or melee damage dealt by the character, can keep a fight active past the five-second victim window. Rust keeps both `attackable` and `goal_authorized` for the same living NPC while the pursuit is safe. Friendly NPCs, merchants and player pets remain protected. An active pursuit prevents rest.
+- **Fleeing opponents.** The [pursuit rule](../crates/eq-client-agent/src/goal/chase.rs) checks for at most 25% health, outward horizontal velocity and no current victim. Damage dealers switch directly to the runner and resume assisting after it dies. The tank prioritizes other opponents. A wounded stranger moving away is insufficient evidence of a fight.
+- **Chase limits.** Measure from camp center, adding the camp radius, or from the bound assist member. Start within 120 units beyond that reference and break off beyond 150. Stop below 20% own health, under attack from another opponent, or after ten seconds without a hit or measurable progress. Measure progress from the distance at which the flight is first seen. A new engagement needs fresh combat evidence.
+- **Melee positioning.** A rear request from either policy yields to a target hitting the character. Wait three more seconds after that victim evidence clears before circling back. The movement driver approaches the rear in short arcs at melee distance.
 - **Graphical `eq-client` goal control:** An opt-in Phase 1 **Agent HUD bar/panel** (visible when launched with `--policy`) lets the player inspect the active `GoalDirective`, switch goals at any time (**Hold Camp Here**, **Assist Current Target**, **Follow Current Target**, **Engage Current Target**, **Rest**, **Idle**), and toggle **Arm / Handback**.
 
 ### E. Graphical Client Agent Execution, Immediate Takeover & Explicit Handback (Phase 1)
@@ -461,7 +465,7 @@ Positions and velocities use server world axes. X increases west, Y north and Z 
 
 The shared [observation builder](../crates/eq-client-agent/src/observe.rs) reads one immutable `ClientWorld`. The host supplies measured movement, model radii and geometry for the same tick. A target-specific line of sight or path result must identify the selected spawn and its current revision. A missing observation target alone cannot confirm that the session cleared its target.
 
-- Create [actor evidence](../crates/eq-client-agent/src/actors.rs) for each admission. Correlate consideration replies to the original spawn revision. Count attackers and potential targets across all visible actors before limiting the nearby list to 24. A selected distant actor has a separate slot.
+- Create [actor evidence](../crates/eq-client-agent/src/actors.rs) for each admission. Correlate consideration replies to the original spawn revision. Count attackers and potential targets across all visible actors. Fill the 24 nearby slots with attackers of self or group first, then the selected target, then other actors, with player corpses last. Break ties by 3D distance and spawn ID. Publish the retained actors in distance and ID order. The selected target also has a separate slot. Above 24 complete attackers, keep the nearest 24 and continue deciding. The headless host logs the overflow. Missing required evidence can still interrupt a decision.
 - [Resources](../crates/eq-client-agent/src/resources.rs) use the host's simulation clock. A member whose name matches multiple player spawns keeps a roster row without a binding. Entry health alone cannot establish current health.
 - Feed the [event ring](../crates/eq-client-agent/src/events.rs) each update and its changes in receive order. Each connection owns a ring. It applies the client's language rules to incoming say, tell and group text. The first 256 events fit. Overflow invalidates the entire interval and reports the number missed.
 - Withhold decisions on `ObservationGap`. A successful snapshot consumes its events and settled outcomes once. A death snapshot ends a recording interval and permits no gameplay action.
@@ -782,6 +786,7 @@ After applying a death update, close the open interval and take the terminal obs
 | Initial world admission | `+1` | `true` | `true` | `+1` | Starts clean episode |
 | `SelfDied` -> `SelfRespawned` | `+1` on respawn | `true` on respawn | `true` on respawn | **`+1` on respawn** | Death tick is true RL terminal (`V_next = 0`); respawn bumps `control_epoch` to drop any pre-death reply |
 | `ZoneChanged` | `+1` | `true` | `true` | `+1` | RL truncation (bootstrap `V`); clears hidden state |
+| Bound goal member lost or replaced, or observation gap | `+1` | `true` | `true` | `+1` | RL truncation across missing decisions |
 | EQ or IPC disconnect -> reconnect | `+1` | `true` | `true` | `+1` | RL truncation; drops stale replies; never replays actions |
 | Manual **Takeover** (`HumanTakeover`) | Unchanged | `false` | `false` | `+1` | Keeps combat context for DAgger; drops late IPC replies |
 | Explicit **Handback** | Unchanged | `false` | `true` | `+1` | Resumes from fresh observation with clean GRU hidden state |

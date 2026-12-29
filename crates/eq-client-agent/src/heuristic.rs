@@ -47,6 +47,7 @@ pub struct HeuristicMeleePolicy {
     assisted: Option<(Key, u64)>,
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
+    rear: crate::steering::RearGuard,
     consider: AutoConsider,
 }
 
@@ -121,6 +122,19 @@ fn current_role(obs: &Obs) -> Option<Role> {
 }
 
 fn opponent(obs: &Obs, role: Role) -> Option<&ActorObs> {
+    let runner = |actor: &ActorObs| crate::goal::fleeing(actor, obs.self_state.pos);
+    if role != Role::MainTank
+        && let Some(actor) = actors(obs)
+            .filter(|a| eligible(obs, a) && runner(a))
+            .min_by(|a, b| {
+                (Some(key(a)) != obs.target.as_ref().map(key))
+                    .cmp(&(Some(key(b)) != obs.target.as_ref().map(key)))
+                    .then_with(|| a.distance.total_cmp(&b.distance))
+                    .then_with(|| key(a).cmp(&key(b)))
+            })
+    {
+        return Some(actor);
+    }
     // A solo camper already fighting a valid opponent need not restart the
     // attack each time one NPC's five-second victim record expires.
     if role == Role::Solo
@@ -136,6 +150,7 @@ fn opponent(obs: &Obs, role: Role) -> Option<&ActorObs> {
     // within its priority class, using distance then identity to break ties.
     let priority = |actor: &ActorObs| {
         (
+            role == Role::MainTank && runner(actor),
             role == Role::MainTank && actor.combat.hitting_group_member.is_none(),
             role != Role::MeleeDps && !threatened_by(actor),
             selected != Some(key(actor)),
@@ -390,6 +405,7 @@ impl HeuristicMeleePolicy {
             };
         }
         self.latest = Some(step.tick_id);
+        self.rear.observe(obs);
         self.settle(obs);
         if self.confirmed.is_some_and(|a| {
             obs.target.as_ref().map(key) != Some(a.target)
@@ -465,6 +481,16 @@ impl HeuristicMeleePolicy {
         }
     }
 
+    fn remember_opponent(&mut self, obs: &Obs, actor: &ActorObs) {
+        if matches!(obs.goal, Goal::AssistMember { .. }) {
+            // After a direct switch the old assist receipt is no longer useful.
+            if crate::goal::fleeing(actor, obs.self_state.pos) {
+                self.assisted = None;
+            }
+            self.last_opponent = Some(key(actor));
+        }
+    }
+
     fn plan(&mut self, obs: &Obs) -> AgentIntent {
         let me = &obs.self_state;
         let mut idle = AgentIntent::default();
@@ -492,9 +518,7 @@ impl HeuristicMeleePolicy {
             self.last_opponent = None;
         }
         if let Some(actor) = chosen {
-            if matches!(obs.goal, Goal::AssistMember { .. }) {
-                self.last_opponent = Some(key(actor));
-            }
+            self.remember_opponent(obs, actor);
             if me.posture != PostureKind::Standing {
                 idle.combat.posture = Some(Pose::Stand);
                 return idle;
@@ -510,7 +534,7 @@ impl HeuristicMeleePolicy {
                 locomotion: stick(
                     key(actor),
                     actor.combat.melee_reach * 0.75,
-                    role == Role::MeleeDps,
+                    role == Role::MeleeDps && self.rear.allows(actor.spawn_id, actor.revision),
                 ),
                 ..AgentIntent::default()
             };
@@ -1311,11 +1335,135 @@ mod tests {
                     intent.locomotion,
                     Motion::StickTarget {
                         spawn_id: 91,
-                        behind: true,
+                        behind: false,
                         ..
                     }
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn crossing_the_path_or_retreating_yourself_does_not_make_a_runner() {
+        let step = input();
+        let mut actor = step.obs.target.unwrap();
+        actor.combat.hitting_group_member = None;
+        actor.hp_pct = Some(25);
+        actor.pos = [0., 4., 0.];
+        for (velocity, expected) in [
+            ([0., 0., 0.], false),
+            ([2., 0., 0.], false),
+            ([0., -2., 0.], false),
+            ([0., 2., 0.], true),
+        ] {
+            actor.vel = velocity;
+            assert_eq!(crate::goal::fleeing(&actor, [0.; 3]), expected);
+        }
+        actor.hp_pct = Some(26);
+        assert!(!crate::goal::fleeing(&actor, [0.; 3]));
+        actor.hp_pct = None;
+        assert!(!crate::goal::fleeing(&actor, [0.; 3]));
+    }
+
+    #[test]
+    fn a_damage_dealer_switches_to_a_runner_while_the_tank_keeps_the_fight() {
+        for role in [Role::MainTank, Role::MeleeDps] {
+            let mut step = input();
+            step.obs.goal = Goal::AssistMember {
+                member_spawn_id: 8,
+                member_revision: 3,
+                role,
+            };
+            let mut runner = step.obs.target.clone().unwrap();
+            runner.spawn_id = 92;
+            runner.hp_pct = Some(25);
+            runner.combat.hitting_group_member = None;
+            runner.combat.is_hitting_me = false;
+            runner.pos = step.obs.self_state.pos;
+            runner.pos[0] += 12.;
+            runner.vel = [2., 0., 0.];
+            step.obs.nearby.push(runner);
+            let intent = HeuristicMeleePolicy::default().decide(&step);
+            assert_eq!(
+                intent.combat.target,
+                (role == Role::MeleeDps).then_some(Target::Select {
+                    spawn_id: 92,
+                    revision: 12
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn the_damage_dealer_assists_again_as_soon_as_the_runner_dies() {
+        let mut step = assist();
+        let mut policy = HeuristicMeleePolicy::default();
+        let origin = step.tick_id;
+        assert!(matches!(
+            policy.decide(&step).combat.target,
+            Some(Target::Assist { .. })
+        ));
+        step.obs.target = input().obs.target;
+        evidence(
+            &mut step,
+            origin,
+            Stage::Confirmed(ConfirmationKind::TargetChanged),
+        );
+        let runner = step.obs.target.as_mut().unwrap();
+        runner.hp_pct = Some(10);
+        runner.combat.hitting_group_member = None;
+        runner.vel = [0., 1., 0.];
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::StickTarget { .. }
+        ));
+        advance(&mut step);
+        step.obs.target = None;
+        assert!(matches!(
+            policy.decide(&step).combat.target,
+            Some(Target::Assist {
+                member_spawn_id: 8,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_model_rear_request_respects_the_live_victim_and_its_revision() {
+        let mut step = input();
+        let mut guard = crate::steering::RearGuard::default();
+        step.obs.target.as_mut().unwrap().combat.is_hitting_me = true;
+        guard.observe(&step.obs);
+        step.obs.target.as_mut().unwrap().combat.is_hitting_me = false;
+        for (ms, revision, allowed) in [
+            (501, 12, false),
+            (501, 13, true),
+            (3499, 12, false),
+            (3500, 12, true),
+        ] {
+            step.obs.tick_ms = ms;
+            guard.observe(&step.obs);
+            let mut motion = stick((91, revision), 9., true);
+            guard.constrain(&mut motion);
+            assert_eq!(motion, stick((91, revision), 9., allowed));
+        }
+    }
+
+    #[test]
+    fn a_turning_attacker_keeps_the_helper_in_front_until_three_quiet_seconds() {
+        let mut step = input();
+        let mut policy = HeuristicMeleePolicy::default();
+        for i in 0..=230 {
+            let actor = step.obs.target.as_mut().unwrap();
+            actor.combat.hitting_group_member = None;
+            actor.combat.is_hitting_me = i < 200;
+            actor.heading = if i % 15 < 7 { 98. } else { 354. };
+            let intent = policy.decide(&step);
+            let Motion::StickTarget { behind, .. } = intent.locomotion else {
+                panic!("{intent:?}")
+            };
+            assert_eq!(behind, i >= 229, "tick {i}");
+            advance(&mut step);
         }
     }
 

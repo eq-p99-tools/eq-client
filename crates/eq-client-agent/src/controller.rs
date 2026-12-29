@@ -74,6 +74,7 @@ pub struct AgentController {
     heuristic: HeuristicMeleePolicy,
     after_defense: Option<Defense>,
     goals: GoalSource,
+    rear: crate::steering::RearGuard,
     motion: LocomotionIntent,
     navigation: Option<NavigationScope>,
     death_pending: bool,
@@ -154,11 +155,17 @@ impl AgentController {
                 heuristic: HeuristicMeleePolicy::default(),
                 after_defense: None,
                 goals,
+                rear: crate::steering::RearGuard::default(),
                 motion: LocomotionIntent::Idle,
                 navigation: None,
                 death_pending: false,
             }),
         )
+    }
+
+    /// Complete attackers beyond the nearby capacity on the last observation.
+    pub fn threat_overflow(&self) -> usize {
+        self.goals.overflow
     }
 
     /// Currently active objective, including any automatic recovery.
@@ -450,6 +457,7 @@ impl AgentController {
                 obs.goal_has_live_target |= actor.combat.goal_authorized;
             }
         }
+        self.rear.observe(&obs);
         self.navigation = Some(NavigationScope::from_observation(&obs));
         let mut beat = self.timeline.beat(now, obs);
         if world.is_dead() || !world.in_world() {
@@ -503,6 +511,7 @@ impl AgentController {
                 self.timeline.interrupt(&mut Release(&mut self.motion));
                 RejectionReason::ControlRevoked
             })?;
+        self.rear.observe(&live);
         self.navigation = Some(NavigationScope::from_observation(&live));
         let mut sink = self.dispatch.frame(
             frame.world,
@@ -535,6 +544,7 @@ impl AgentController {
         if self.timeline.motion(now) == &LocomotionIntent::Idle {
             self.motion = LocomotionIntent::Idle;
         }
+        self.rear.constrain(&mut self.motion);
         &self.motion
     }
 
