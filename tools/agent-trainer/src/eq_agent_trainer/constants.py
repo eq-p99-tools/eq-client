@@ -5,8 +5,9 @@ from __future__ import annotations
 PROTOCOL_VERSION: int = 1
 OBS_SCHEMA_VERSION: int = 1
 # The one meaning of observed values this trainer understands. Mirrors
-# crates/eq-client-agent/src/observe.rs::OBSERVATION_REVISION (2 = carried NPC motion + speed).
-OBSERVATION_REVISION: int = 2
+# crates/eq-client-agent/src/observe.rs::OBSERVATION_REVISION (2 = carried NPC motion + speed,
+# 3 = the character's own speed over the whole step since the previous decision).
+OBSERVATION_REVISION: int = 3
 EQTRAJ_MAGIC: bytes = b"EQTRJ001"
 
 MAX_NEARBY_ACTORS: int = 24

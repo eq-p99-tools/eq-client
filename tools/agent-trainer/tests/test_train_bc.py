@@ -37,8 +37,10 @@ from eq_agent_trainer.model import (
     unpack_policy_checkpoint_metadata,
 )
 from eq_agent_trainer.train_bc import (
+    HEAD_NAMES,
     BCEvalMetrics,
     BCTrainConfig,
+    _aggregate_stats,
     build_arg_parser,
     build_window_index,
     collate_windows,
@@ -63,7 +65,11 @@ def _write_clean_eqtraj(
     write_recording_report(
         path,
         RecordingReport(
-            frames=n, bytes=path.stat().st_size, lost=0, error=None, observation_revision=2
+            frames=n,
+            bytes=path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
 
@@ -663,7 +669,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
             bytes=loss_path.stat().st_size,
             lost=2,
             error="full",
-            observation_revision=2,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -678,7 +684,11 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     write_recording_report(
         worker_path,
         RecordingReport(
-            frames=0, bytes=0, lost=len(all_frames), error="worker", observation_revision=2
+            frames=0,
+            bytes=0,
+            lost=len(all_frames),
+            error="worker",
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -697,7 +707,11 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     write_recording_report(
         trailing_path,
         RecordingReport(
-            frames=n_trail, bytes=complete_size, lost=1, error="io", observation_revision=2
+            frames=n_trail,
+            bytes=complete_size,
+            lost=1,
+            error="io",
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -707,7 +721,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
     assert any("bytes mismatch" in r.message and "truncated" in r.message for r in caplog.records)
 
     # 5. Missing sidecar (e.g., crash before finish()) + mid-frame truncation:
-    # Refused by default (cannot establish observation_revision 2); recoverable only with
+    # Refused by default (cannot establish the observation revision); recoverable only with
     # explicit `allow_legacy_recordings=True`.
     missing_path = tmp_path / "missing_sidecar.eqtraj"
     write_eqtraj(missing_path, header, all_frames)
@@ -744,7 +758,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
             bytes=bad_frames_path.stat().st_size,
             lost=0,
             error=None,
-            observation_revision=2,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -763,7 +777,7 @@ def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_mis
             bytes=bad_bytes_path.stat().st_size - 1,
             lost=0,
             error=None,
-            observation_revision=2,
+            observation_revision=OBSERVATION_REVISION,
         ),
     )
     with caplog.at_level(logging.WARNING):
@@ -998,7 +1012,8 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
         ),
     )
     with pytest.raises(
-        ValueError, match=r"observation_revision=1 but this trainer understands only 2"
+        ValueError,
+        match=rf"observation_revision=1 but this trainer understands only {OBSERVATION_REVISION}",
     ):
         load_episodes_from_paths([rev1_path], cfg)
     assert [ep.key for ep in load_episodes_from_paths([rev1_path], legacy_cfg)] == [(0, 700, 1)]
@@ -1072,3 +1087,33 @@ def test_observation_revision_gate_refuses_legacy_and_allows_explicit_opt_in(
         ["--dataset", "a.eqtraj", "--run-dir", "out", "--allow-legacy-recordings"]
     )
     assert cli_opt_in.allow_legacy_recordings is True
+
+
+def test_aggregate_stats_weights_loss_by_supervised_steps() -> None:
+    """Epoch loss is weighted by `supervised_steps` so small/zero tail batches don't skew it."""
+
+    def _chunk(loss: float, steps: int) -> dict[str, object]:
+        zeros_head = dict.fromkeys(HEAD_NAMES, 0)
+        zeros_rare = {"taunt": 0, "assist": 0, "sit": 0, "target_switch": 0}
+        return {
+            "loss": loss,
+            "supervised_steps": steps,
+            "steer_mse_sum": 0.0,
+            "steer_cnt": 0,
+            "correct": dict(zeros_head),
+            "total": dict(zeros_head),
+            "masked_human": dict(zeros_head),
+            "masked_total": dict(zeros_head),
+            "rare_hits": dict(zeros_rare),
+            "rare_total": dict(zeros_rare),
+        }
+
+    # 100-step batch (loss=1.0), 10-step tail batch (loss=5.0), and 0-step warmup batch (loss=99.0)
+    agg = _aggregate_stats([_chunk(1.0, 100), _chunk(5.0, 10), _chunk(99.0, 0)])
+    assert agg.supervised_steps == 110
+    assert agg.loss == pytest.approx((1.0 * 100 + 5.0 * 10) / 110)
+
+    # All-zero supervised steps -> loss cleanly 0.0 without ZeroDivisionError
+    zero_agg = _aggregate_stats([_chunk(4.2, 0), _chunk(1.5, 0)])
+    assert zero_agg.supervised_steps == 0
+    assert zero_agg.loss == 0.0

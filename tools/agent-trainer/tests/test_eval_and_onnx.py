@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from eq_agent_trainer.constants import OBS_SCHEMA_VERSION
+from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, OBSERVATION_REVISION
 from eq_agent_trainer.contract import (
     ActionOutcome,
     ActionOutcomeStage,
@@ -23,10 +23,11 @@ from eq_agent_trainer.contract import (
     TrajectoryFrame,
     TrajectorySource,
 )
-from eq_agent_trainer.dataset import write_eqtraj
+from eq_agent_trainer.dataset import RecordingReport, write_eqtraj, write_recording_report
 from eq_agent_trainer.eval_arena import (
     BENCHMARKS_BY_NAME,
     PHASE1_BENCHMARKS,
+    build_arg_parser,
     compare_candidate_vs_baseline,
     compute_trial_kpis,
     evaluate_trial_files,
@@ -120,8 +121,28 @@ def test_eval_arena_covers_all_5_benchmarks_and_enforces_5_trial_bootstrap_ci(
     for i in range(5):
         cp = tmp_path / f"cand_{i}.eqtraj"
         bp = tmp_path / f"base_{i}.eqtraj"
-        write_eqtraj(cp, header, _make_trial_frames(kills=10 + (i % 2)))
-        write_eqtraj(bp, header, _make_trial_frames(kills=4 + (i % 2)))
+        nc = write_eqtraj(cp, header, _make_trial_frames(kills=10 + (i % 2)))
+        write_recording_report(
+            cp,
+            RecordingReport(
+                frames=nc,
+                bytes=cp.stat().st_size,
+                lost=0,
+                error=None,
+                observation_revision=OBSERVATION_REVISION,
+            ),
+        )
+        nb = write_eqtraj(bp, header, _make_trial_frames(kills=4 + (i % 2)))
+        write_recording_report(
+            bp,
+            RecordingReport(
+                frames=nb,
+                bytes=bp.stat().st_size,
+                lost=0,
+                error=None,
+                observation_revision=OBSERVATION_REVISION,
+            ),
+        )
         cand_files.append(cp)
         base_files.append(bp)
 
@@ -225,3 +246,119 @@ def test_eval_arena_unseen_leader_assist_latency_from_first_and_empty_ttk() -> N
     comp = compare_candidate_vs_baseline("nav_follow_and_moveto", [kpis] * 5, [kpis] * 5)
     assert comp.candidate["mean_ttk_sec"] is None
     assert comp.to_dict()["candidate"]["mean_ttk_sec"] is None
+
+
+def test_eval_arena_empty_trials_and_observation_revision_gate(tmp_path: Path) -> None:
+    """Empty trials do not crash, and `evaluate_trial_files` refuses incompatible revisions."""
+    # 1. Empty candidate or baseline list returns insufficient-trials result without IndexError
+    sample = compute_trial_kpis(_make_trial_frames(kills=5))
+    empty_cand = compare_candidate_vs_baseline("solo_flat_melee", [], [sample] * 5)
+    assert empty_cand.candidate_significantly_better is False
+    assert "got 0 vs 5" in empty_cand.reason
+    assert empty_cand.candidate["kills_per_hour"] is None
+
+    empty_both = compare_candidate_vs_baseline("solo_flat_melee", [], [])
+    assert empty_both.candidate_significantly_better is False
+    assert "got 0 vs 0" in empty_both.reason
+
+    # 2. File-based evaluation revision & sidecar checks
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    def _write_trial(
+        name: str,
+        *,
+        kills: int,
+        revision: int | None = OBSERVATION_REVISION,
+        write_report: bool = True,
+        lost: int = 0,
+    ) -> Path:
+        p = tmp_path / name
+        n = write_eqtraj(p, header, _make_trial_frames(kills=kills))
+        if write_report:
+            write_recording_report(
+                p,
+                RecordingReport(
+                    frames=n,
+                    bytes=p.stat().st_size,
+                    lost=lost,
+                    error="full" if lost > 0 else None,
+                    observation_revision=revision,
+                ),
+            )
+        return p
+
+    ok_cand = _write_trial("ok_cand.eqtraj", kills=10)
+    ok_base = _write_trial("ok_base.eqtraj", kills=4)
+    rev1_base = _write_trial("rev1_base.eqtraj", kills=4, revision=1)
+    rev3_cand = _write_trial("rev3_cand.eqtraj", kills=10, revision=OBSERVATION_REVISION + 1)
+    unmarked_base = _write_trial("unmarked_base.eqtraj", kills=4, revision=None)
+    missing_cand = _write_trial("missing_cand.eqtraj", kills=10, write_report=False)
+    lossy_base = _write_trial("lossy_base.eqtraj", kills=4, lost=1)
+
+    # Pre-rev-2 baseline vs rev-2 candidate -> refused
+    with pytest.raises(ValueError, match=r"for evaluation.*observation_revision=1"):
+        evaluate_trial_files("solo_flat_melee", [ok_cand], [rev1_base])
+
+    # Newer revision candidate -> refused
+    with pytest.raises(
+        ValueError, match=rf"for evaluation.*observation_revision={OBSERVATION_REVISION + 1}"
+    ):
+        evaluate_trial_files("solo_flat_melee", [rev3_cand], [ok_base])
+
+    # Report missing observation_revision -> refused
+    with pytest.raises(
+        ValueError, match=r"for evaluation.*missing required 'observation_revision'"
+    ):
+        evaluate_trial_files("solo_flat_melee", [ok_cand], [unmarked_base])
+
+    # Missing report sidecar -> refused
+    with pytest.raises(ValueError, match=r"for evaluation.*missing report sidecar"):
+        evaluate_trial_files("solo_flat_melee", [missing_cand], [ok_base])
+
+    # Incomplete/lossy trial even with the current revision -> refused
+    with pytest.raises(ValueError, match=r"incomplete trial recording.*lost=1"):
+        evaluate_trial_files("solo_flat_melee", [ok_cand], [lossy_base])
+
+    # Explicit opt-in switch allows legacy/test pairs
+    allowed = evaluate_trial_files(
+        "solo_flat_melee",
+        [missing_cand],
+        [rev1_base],
+        allow_legacy_recordings=True,
+    )
+    assert allowed.candidate_significantly_better is False  # < 5 trials
+
+    # CLI defaults to strict (False); --allow-legacy-recordings sets True
+    cli_default = build_arg_parser().parse_args(
+        [
+            "--benchmark",
+            "solo_flat_melee",
+            "--candidate",
+            "c.eqtraj",
+            "--baseline",
+            "b.eqtraj",
+            "--output",
+            "out.json",
+        ]
+    )
+    assert cli_default.allow_legacy_recordings is False
+    cli_opt_in = build_arg_parser().parse_args(
+        [
+            "--benchmark",
+            "solo_flat_melee",
+            "--candidate",
+            "c.eqtraj",
+            "--baseline",
+            "b.eqtraj",
+            "--output",
+            "out.json",
+            "--allow-legacy-recordings",
+        ]
+    )
+    assert cli_opt_in.allow_legacy_recordings is True

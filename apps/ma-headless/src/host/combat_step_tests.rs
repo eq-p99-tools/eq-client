@@ -20,6 +20,8 @@ mod camp_plan;
 mod defense;
 #[path = "combat_step_tests/routes.rs"]
 mod routes;
+#[path = "combat_step_tests/speed.rs"]
+mod speed;
 
 fn attacker() -> SpawnState {
     SpawnState {
@@ -690,7 +692,7 @@ fn moving_ipc_replies_survive_earlier_step_acknowledgements() {
 }
 
 #[test]
-fn poll_time_step_preserves_prepared_request_velocity() {
+fn a_step_answered_while_polling_counts_from_the_last_decision() {
     let mut rig = Rig::new(
         16,
         &[
@@ -713,6 +715,7 @@ fn poll_time_step_preserves_prepared_request_velocity() {
     rig.host.motion.test_clock(first);
     rig.host.prepare(Some(&mut cache), first, &mut rig.output);
     walk(&mut rig, true);
+    let before = rig.host.world.player().unwrap().position.y;
     rig.host.advance(first);
     assert!(acknowledge_steps(&mut rig, first));
 
@@ -727,8 +730,7 @@ fn poll_time_step_preserves_prepared_request_velocity() {
     rig.now += Duration::from_millis(50);
     rig.host.motion.test_clock(rig.now);
     rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
-    let prepared = rig.host.motion.velocity()[1];
-    assert!(prepared.abs() < f32::EPSILON);
+    assert!(rig.host.motion.velocity()[1].abs() < f32::EPSILON);
     rig.now += Duration::from_millis(3);
     assert!(acknowledge_steps(&mut rig, walking));
     let row = rig
@@ -737,11 +739,11 @@ fn poll_time_step_preserves_prepared_request_velocity() {
         .expect("next IPC request");
     // Stationary-only actions must still see that the character moved.
     assert!(rig.host.motion.velocity()[1] > 0.);
-    let observed = row.obs.self_state.vel[1];
-    assert!(
-        (observed - prepared).abs() < f32::EPSILON,
-        "prepared {prepared}, request reported {observed}"
-    );
+    // The policy sees neither the empty frame nor a whole step in 3 ms.
+    let me = &row.obs.self_state;
+    let moved = (me.pos[1] - before) / 0.103;
+    assert!(moved > 0.);
+    assert!((me.vel[1] - moved).abs() < 0.01, "{moved} {:?}", me.vel);
 }
 
 #[test]

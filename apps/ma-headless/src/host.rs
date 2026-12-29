@@ -111,6 +111,7 @@ pub(crate) struct Host {
     finish_until: Option<Instant>,
     camp_deadline: Option<Instant>,
     reply_deadline: Option<Instant>,
+    camp_again: Option<Instant>,
     camps: u32,
     phase: CampPhase,
     outcome: Option<Outcome>,
@@ -158,6 +159,7 @@ impl Host {
             finish_until: None,
             camp_deadline: None,
             reply_deadline: None,
+            camp_again: None,
             camps: 0,
             phase: CampPhase::Running,
             outcome: None,
@@ -542,6 +544,9 @@ impl Host {
             }
             return Ok(());
         }
+        if self.camp_again.is_some_and(|at| now < at) {
+            return Ok(());
+        }
         let stamp = self.queue.peek(&self.world).ok_or("camp unavailable")?;
         let spawn_id = self.world.player().ok_or("camp unavailable")?.spawn_id;
         let pair = [
@@ -759,7 +764,8 @@ impl Host {
         {
             return None;
         }
-        let Some(observation) = self.motion.tick(&self.world, now, self.elapsed(now)) else {
+        let elapsed = self.elapsed(now);
+        let Some(observation) = self.motion.tick(&self.world, now, elapsed, reply.is_none()) else {
             self.interrupt(ObservationGap::Navigation, now, output);
             return None;
         };

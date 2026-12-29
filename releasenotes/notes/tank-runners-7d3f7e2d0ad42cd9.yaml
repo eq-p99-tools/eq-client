@@ -1,0 +1,2 @@
+fixes:
+  - "The built-in main tank now finishes a fleeing opponent before starting a new fight. It still turns to defend the group when attacked."

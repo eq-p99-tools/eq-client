@@ -734,8 +734,7 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
     if not chunk_stats:
         return metrics
 
-    loss_sum = 0.0
-    total_batches = 0
+    weighted_loss_sum = 0.0
     correct = {h: 0 for h in HEAD_NAMES}
     total = {h: 0 for h in HEAD_NAMES}
     masked_human = {h: 0 for h in HEAD_NAMES}
@@ -746,9 +745,9 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
     steer_cnt = 0
 
     for st in chunk_stats:
-        loss_sum += st["loss"]
-        total_batches += 1
-        metrics.supervised_steps += st["supervised_steps"]
+        steps = int(st["supervised_steps"])
+        weighted_loss_sum += float(st["loss"]) * steps
+        metrics.supervised_steps += steps
         steer_mse_sum += st["steer_mse_sum"]
         steer_cnt += st["steer_cnt"]
         for h in HEAD_NAMES:
@@ -760,7 +759,9 @@ def _aggregate_stats(chunk_stats: Sequence[dict[str, Any]]) -> BCEvalMetrics:
             rare_hits[r] += st["rare_hits"][r]
             rare_total[r] += st["rare_total"][r]
 
-    metrics.loss = loss_sum / max(1, total_batches)
+    metrics.loss = (
+        weighted_loss_sum / metrics.supervised_steps if metrics.supervised_steps > 0 else 0.0
+    )
     metrics.steer_mse = steer_mse_sum / steer_cnt if steer_cnt > 0 else 0.0
     metrics.head_accuracy = {
         h: (correct[h] / total[h] if total[h] > 0 else 0.0) for h in HEAD_NAMES
