@@ -4000,6 +4000,8 @@ dependencies = [
  "eq-network-game",
  "glam",
  "nix",
+ "serde",
+ "serde_json",
  "zeroize",
 ]
 

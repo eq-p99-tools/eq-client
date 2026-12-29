@@ -1,0 +1,2 @@
+features:
+  - "In local group runs, you can give everyone a shared camp and assign roles by slot with `ma-headless --group --camp-plan FILE`. Plans are optional."

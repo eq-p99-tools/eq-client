@@ -1,5 +1,6 @@
 //! Validate the complete roster before launching any session worker.
 use crate::group::Group;
+use crate::run::camp::Plan;
 use clap::Parser;
 use eq_client_agent::{AgentOptions, LocalAgentOptions, PolicyChoice};
 use eq_network::client::{Client, ClientConfig, ClientIdentity, ServerProtocol};
@@ -22,6 +23,9 @@ pub(crate) struct Args {
     /// Form one group of 2 to 6 sessions with slot 1 as leader.
     #[arg(long, conflicts_with = "group_leader", requires_all = ["policy", "eq_dir"])]
     pub group: bool,
+    /// Give the managed group a shared anchor and per-slot roles from JSON.
+    #[arg(long, value_name = "FILE", requires = "group", conflicts_with_all = ["group_leader", "goal", "session_goal"], value_parser = Plan::read)]
+    pub camp_plan: Option<Plan>,
     /// Have 1 to 5 sessions accept invitations only from this external leader.
     #[arg(long, value_name = "NAME", requires_all = ["policy", "eq_dir"])]
     group_leader: Option<String>,
@@ -100,9 +104,13 @@ impl Args {
         if self.eq_dir.is_none() && (self.agent.requested() || !goals.is_empty()) {
             return Err("policy and recording require --eq-dir for zone geometry");
         }
-        let mut slots: Vec<_> = (1..=self.sessions)
-            .map(|slot| goals.remove(&slot).unwrap_or_else(|| self.agent.clone()))
-            .collect();
+        let mut slots = if let Some(plan) = &self.camp_plan {
+            plan.slots(self.sessions, &self.agent)?
+        } else {
+            (1..=self.sessions)
+                .map(|slot| goals.remove(&slot).unwrap_or_else(|| self.agent.clone()))
+                .collect()
+        };
         AgentOptions::scope_camp_filters(&mut slots);
         let field = |key: &str| {
             read(key)

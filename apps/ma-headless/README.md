@@ -98,6 +98,36 @@ to an IPC model during setup. When every roster is confirmed, the
 configured goals take over with a fresh observation. Recordings label
 local defense as heuristic play even for an IPC launch.
 
+### Hold a shared camp from a plan
+
+Use `--camp-plan FILE` with `--group` on local EQEmu. Copy the
+[example JSON](examples/camp.json) and replace the made-up coordinates
+and spawn names before running it.
+
+```console
+ma-headless --eq-dir <installation> --sessions 3 --group --policy heuristic --camp-plan camp.json
+```
+
+Use a zone short name and finite world coordinates in `[x, y, z]` order.
+The anchor radius must be at least 3 units. List one role per slot in
+order, with one `main-tank`, one `puller` and one to four `melee-dps`.
+Slot 1 still forms the group. The plan supplies all goals, so omit
+`--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
+thresholds still apply.
+
+Bind every character in the camp's zone before starting. A character
+that respawns in another zone ends the run for the whole group.
+
+After setup, everyone holds the anchor. The puller acts as melee damage
+at camp. The group uses the usual defense and logout sequence if a live
+member enters a different zone, and the run reports an error. Pick a
+clear staging spot. Members can still pursue attackers outside the circle.
+
+The plan also requires an escape point and at least one spawn with a
+position, positive radius, nonempty list of names and positive whole
+respawn time in seconds. These fields are validated only. The group
+does not yet fetch spawns, time respawns or retreat to the escape point.
+
 ## Inference and steering
 
 To use a local inference service, select a loopback IPC endpoint instead
