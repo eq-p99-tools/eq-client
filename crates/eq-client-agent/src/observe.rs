@@ -825,6 +825,42 @@ mod tests {
     }
 
     #[test]
+    fn ticking_the_world_preserves_the_full_walker_observation() {
+        let walking = || {
+            let mut scene = moving_runner();
+            let mut position = scene.world.spawn(8).unwrap().state.position;
+            position.heading = 128.;
+            scene.game(WorldEvent::Position {
+                spawn_id: 8,
+                position,
+                velocity: [0.; 3],
+                forward: 0.5,
+                turn: 0.,
+            });
+            scene
+        };
+        let mut direct = walking();
+        let mut cached = walking();
+        let mut last = cached.world.spawn(8).unwrap().state.position.x;
+        for ms in [3, 49, 50, 51, 78, 151, 377, 1_201, 5_023] {
+            let elapsed = Duration::from_millis(ms);
+            cached.world.tick_spawns(cached.now + elapsed);
+            let sample = |scene: &mut Scene| {
+                let mut tick = scene.tick();
+                tick.now += elapsed;
+                tick.elapsed = elapsed;
+                scene.frame(tick).unwrap()
+            };
+            let expected = sample(&mut direct);
+            let position = cached.world.spawn(8).unwrap().state.position;
+            assert!(position.x > last, "lost the remainder at {ms} ms");
+            last = position.x;
+            assert_eq!([position.x, position.y, position.z], expected.nearby[0].pos);
+            assert_eq!(sample(&mut cached), expected, "{ms} ms");
+        }
+    }
+
+    #[test]
     fn a_walker_moves_between_reports_until_a_stop() {
         let mut scene = moving_runner();
         let mut position = scene.world.spawn(8).unwrap().state.position;

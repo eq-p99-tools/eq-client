@@ -373,6 +373,16 @@ fn assist_reply_expires_before_receive_can_submit_a_followup_selection() {
 }
 
 #[test]
+fn a_headless_frame_moves_a_walker_before_the_next_decision() {
+    let mut rig = Rig::new(16, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    admit_fight(&mut rig, 0, |_, enemy| enemy.forward = 0.5);
+    let before = rig.host.world.spawn(42).unwrap().state.position;
+    rig.host
+        .prepare(None, rig.now + Duration::from_millis(51), &mut rig.output);
+    assert!(rig.host.world.spawn(42).unwrap().state.position.y > before.y);
+}
+
+#[test]
 fn one_policy_beat_can_attack_and_move_only_with_a_current_speed_grant() {
     for granted in [true, false] {
         let mut rig = Rig::new(
