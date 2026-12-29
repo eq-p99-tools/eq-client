@@ -346,3 +346,18 @@ standard error. Recording alone grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.
+
+### Mana before a pull
+
+A camp plan can set `"essential_roles": ["healer"]` (the default), and
+`"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
+The puller checks only before leaving. It pauses for "low mana, hold pulls"
+(also "lom" and "oom") from an essential member until "ready" or 90 seconds
+of silence. Casters repeat every 30 seconds while low between pulls. Hard
+pulls require a fresh answer to "mana check" within five seconds from each
+essential agent. A person can stay silent unless already low. A missing
+essential member blocks the pull. The shared sender spaces lines by ten
+seconds. Only whole group lines from current in-zone players count.
+
+The v1 frame format stays unchanged. Revision 5 reports include
+`group_lines_spoken` for rule-driven group lines submitted during the run.

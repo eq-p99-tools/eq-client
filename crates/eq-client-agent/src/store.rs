@@ -53,7 +53,7 @@ pub struct RecordingReport {
 }
 
 impl RecordingReport {
-    fn publish(&self, path: &Path, time_limit_slots: &[u32]) -> io::Result<()> {
+    fn publish(&self, path: &Path, time_limit_slots: &[u32], spoken: bool) -> io::Result<()> {
         // Do not copy paths or encoder diagnostics into a portable report.
         let error = self.error.as_ref().map(|error| match error {
             RecordingError::Compression => "compression",
@@ -66,6 +66,7 @@ impl RecordingReport {
         });
         let mut data = serde_json::json!({
             "observation_revision": crate::observe::OBSERVATION_REVISION,
+            "group_lines_spoken": spoken,
             "frames": self.frames, "bytes": self.bytes, "lost": self.lost, "error": error
         });
         if !time_limit_slots.is_empty() {
@@ -187,7 +188,12 @@ impl TrajectoryWriter {
 
     /// Finish a shared recording and identify the slots truncated by their
     /// run clock. This is sidecar metadata, independent of the v1 frames.
-    pub fn finish_with_time_limits(mut self, slots: &[u32]) -> RecordingReport {
+    pub fn finish_with_time_limits(self, slots: &[u32]) -> RecordingReport {
+        self.finish_group(slots, false)
+    }
+
+    /// Report whether a managed group sent rule-driven lines, without saving chat.
+    pub fn finish_group(mut self, slots: &[u32], spoken: bool) -> RecordingReport {
         self.stop();
         let mut report = self.worker.join().unwrap_or_else(|_| RecordingReport {
             error: Some(RecordingError::Worker),
@@ -197,7 +203,7 @@ impl TrajectoryWriter {
         if self.full && report.error.is_none() {
             report.error = Some(RecordingError::Full);
         }
-        if let Err(error) = report.publish(&self.report_path, slots) {
+        if let Err(error) = report.publish(&self.report_path, slots, spoken) {
             report.error.get_or_insert(RecordingError::Io(error));
         }
         report
@@ -307,7 +313,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 4, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
+                "observation_revision": 5, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
                 "lost": 0, "error": null
             })
         );
@@ -391,7 +397,7 @@ mod tests {
             assert_eq!(
                 path.report(),
                 serde_json::json!({
-                    "observation_revision": 4, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
+                    "observation_revision": 5, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
                 })
             );
             let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
@@ -434,7 +440,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 4, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
+                "observation_revision": 5, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
             })
         );
         assert!(
@@ -481,7 +487,7 @@ mod tests {
         assert!(fs::metadata(&path.0).unwrap().len() > 0);
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 4, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+            serde_json::json!({"observation_revision": 5, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
         );
     }
 
@@ -506,7 +512,7 @@ mod tests {
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 4, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+            serde_json::json!({"observation_revision": 5, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
         );
         assert_eq!(fs::read(&path.0).unwrap(), partial);
     }

@@ -1,0 +1,115 @@
+use super::*;
+
+fn members() -> [Member; 2] {
+    ["Cleric", "Wizard"].map(|name| Member {
+        place: u8::from(name == "Wizard"),
+        name: name.to_owned(),
+        binding: if name == "Wizard" { (8, 3) } else { (9, 1) },
+    })
+}
+
+const TEAM: &[(&str, bool)] = &[("Cleric", true)];
+
+#[test]
+fn accepts_only_the_whole_displayed_group_line_from_a_current_player() {
+    let now = Instant::now();
+    let roster = members();
+    let mut s = Signals::default();
+    for channel in [ChatChannel::Say, ChatChannel::Tell] {
+        s.listen(&roster, channel, "Cleric", "oom", now);
+    }
+    for name in ["an_orc", "Stranger"] {
+        s.listen(
+            &roster,
+            ChatChannel::Group,
+            name,
+            "low mana, hold pulls",
+            now,
+        );
+    }
+    for _ in 0..10 {
+        s.listen(&roster, ChatChannel::Group, "Cleric", "almost oom", now);
+    }
+    assert_eq!(s.unmatched.len(), 8);
+    assert!(s.heard.is_empty());
+    s.listen(&roster, ChatChannel::Group, "Wizard", "LoM", now);
+    assert!(s.permits(now, false, TEAM, &roster));
+    s.listen(
+        &roster,
+        ChatChannel::Group,
+        "cleric",
+        "  LOW MANA, hold pulls ",
+        now,
+    );
+    assert!(!s.permits(now, false, TEAM, &roster));
+}
+
+#[test]
+fn repeat_refreshes_the_lease_but_death_departure_and_replacement_clear_it() {
+    let mut s = Signals::default();
+    let now = Instant::now();
+    let mut roster = members();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    for t in [0, 30] {
+        s.listen(&roster, ChatChannel::Group, "Cleric", "oom", at(t));
+    }
+    assert!(!s.permits(at(119), false, TEAM, &roster));
+    assert!(s.permits(at(120), false, TEAM, &roster));
+    s.listen(&roster, ChatChannel::Group, "Cleric", "oom", at(121));
+    assert!(!s.permits(at(122), false, TEAM, &roster[1..]));
+    assert!(s.heard.is_empty());
+    assert!(s.permits(at(123), false, TEAM, &roster));
+    s.listen(&roster, ChatChannel::Group, "Cleric", "oom", at(124));
+    roster[0].binding.1 += 1;
+    assert!(s.permits(at(125), false, TEAM, &roster));
+}
+
+#[test]
+fn hard_pulls_need_fresh_agent_replies_and_allow_silent_people_after_five_seconds() {
+    let mut s = Signals::default();
+    let now = Instant::now();
+    let roster = members();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    s.listen(&roster, ChatChannel::Group, "Cleric", "ready", now);
+    assert!(!s.permits(at(1), true, TEAM, &roster));
+    assert_eq!(s.outgoing(at(1), None, (50, 90), false), Some(Kind::Check));
+    s.sent(Kind::Check, at(1));
+    assert!(!s.permits(at(6), true, TEAM, &roster));
+    let human = &[("Cleric", false)];
+    s.sent(Kind::Check, at(11));
+    assert!(!s.permits(at(15), true, human, &roster));
+    assert!(s.permits(at(16), true, human, &roster));
+    s.listen(&roster, ChatChannel::Group, "Cleric", "lom", at(17));
+    s.sent(Kind::Check, at(21));
+    s.listen(&roster, ChatChannel::Group, "Cleric", "ready", at(22));
+    assert!(s.permits(at(22), true, TEAM, &roster));
+}
+
+#[test]
+fn one_sender_spaces_checks_answers_and_repeats_and_waits_for_the_pull() {
+    let mut s = Signals::default();
+    let now = Instant::now();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    let band = (30, 80);
+    assert_eq!(s.outgoing(now, Some(29), band, true), None);
+    assert_eq!(s.outgoing(now, Some(29), band, false), Some(Kind::Low));
+    s.sent(Kind::Low, now);
+    assert_eq!(s.outgoing(at(29), Some(60), band, false), None);
+    assert_eq!(s.outgoing(at(30), Some(60), band, false), Some(Kind::Low));
+    s.sent(Kind::Low, at(30));
+    assert_eq!(s.outgoing(at(39), Some(80), band, false), None);
+    assert_eq!(s.outgoing(at(40), Some(80), band, false), Some(Kind::Ready));
+    s.sent(Kind::Ready, at(40));
+    s.listen(
+        &members(),
+        ChatChannel::Group,
+        "Cleric",
+        "mana check",
+        at(49),
+    );
+    assert_eq!(s.outgoing(at(49), Some(100), band, false), None);
+    assert_eq!(
+        s.outgoing(at(50), Some(100), band, false),
+        Some(Kind::Ready)
+    );
+}

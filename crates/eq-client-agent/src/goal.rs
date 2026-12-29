@@ -72,6 +72,7 @@ pub struct GoalSource {
     base: GoalDirective,
     rest: Option<GoalDirective>,
     pub(crate) mana: Option<u8>,
+    pub(crate) health_rest: bool,
     below: u8,
     until: u8,
 }
@@ -95,6 +96,7 @@ impl GoalSource {
             base,
             rest: None,
             mana: None,
+            health_rest: false,
             overflow: 0,
             chases: Chases::default(),
             below: 50,
@@ -161,6 +163,9 @@ impl GoalSource {
         in_combat: bool,
         under_attack: bool,
     ) -> &GoalDirective {
+        self.health_rest = !under_attack
+            && hp_pct < self.until
+            && (self.health_rest || (!in_combat && hp_pct < self.below));
         let lowest = hp_pct.min(self.mana.unwrap_or(100));
         if under_attack || lowest >= self.until {
             self.rest = None;

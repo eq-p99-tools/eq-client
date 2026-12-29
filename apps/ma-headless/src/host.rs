@@ -7,6 +7,7 @@ mod mana;
 mod motion;
 mod queue;
 mod shutdown;
+mod signals;
 mod spells;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -114,6 +115,8 @@ pub(crate) struct Host {
     motion: Motion,
     controller: Option<AgentController>,
     mana: mana::Mana,
+    agents: Vec<String>,
+    signals: signals::Signals,
     terminal: Option<AgentStepInput>,
     started: Instant,
     duration: Duration,
@@ -171,6 +174,8 @@ impl Host {
             motion: Motion::new(slot),
             controller: None,
             mana: mana::Mana::default(),
+            agents: Vec::new(),
+            signals: signals::Signals::default(),
             terminal: None,
             started: now,
             duration,
@@ -375,6 +380,11 @@ impl Host {
             self.swings.clear();
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
+        }
+        if changes.entered || changes.reset.is_some() {
+            self.signals = signals::Signals::default();
+        } else if self.queue.group_managed {
+            self.signals.receive(&self.world, update, now);
         }
         self.shot_answer(update);
         self.note_strike(update, now);
@@ -673,7 +683,9 @@ impl Host {
 
     pub fn start_group_run(&mut self, now: Instant, output: &mut Output) {
         self.end_defense(now, output);
-        self.group = None;
+        if let Some(group) = self.group.take() {
+            self.agents = group.agents;
+        }
         self.queue.group_managed = true;
         self.until = Some(now + self.duration);
     }
@@ -772,8 +784,9 @@ impl Host {
             && self.controller.as_ref().is_some_and(|agent| {
                 agent.armed()
                     && !agent.under_attack(&self.world, self.elapsed(now))
+                    && !agent.resting_for_health()
                     && matches!(
-                        agent.goal(),
+                        agent.base_goal(),
                         eq_client_agent::GoalDirective::HoldCamp { .. }
                     )
             })
@@ -967,7 +980,8 @@ impl Host {
         self.queue.sample(&self.world, &self.motion, now);
         let agent = self.controller.as_mut()?;
         if reply.is_none() && !agent.setup_defending() {
-            self.mana.sample(self.slot, &self.world, &self.motion.spells);
+            self.mana
+                .sample(self.slot, &self.world, &self.motion.spells);
             agent.set_mana_percent(self.mana.percent);
         }
         let frame = SimulationFrame {

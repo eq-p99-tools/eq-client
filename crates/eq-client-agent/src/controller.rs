@@ -200,6 +200,12 @@ impl AgentController {
         self.goals.active()
     }
 
+    /// Whether health alone is keeping this character at rest. Other slots
+    /// must never learn the private mana band from the combined directive.
+    pub fn resting_for_health(&self) -> bool {
+        self.goals.health_rest
+    }
+
     /// Underlying directive, unaffected by temporary recovery.
     pub fn base_goal(&self) -> &GoalDirective {
         self.goals.base()
@@ -640,8 +646,8 @@ impl AgentController {
         } else if self.timeline.uses_heuristic()
             && let Some(step) = beat.request.take()
         {
-            self.heuristic.mana_rest = self.goals.mana.is_some()
-                && self.goals.active() != self.goals.base();
+            self.heuristic.mana_rest =
+                self.goals.mana.is_some() && self.goals.active() != self.goals.base();
             let reply = self.heuristic.reply(&step);
             let mut sink = self.dispatch.frame(
                 world,

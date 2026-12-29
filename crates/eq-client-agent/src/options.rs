@@ -338,6 +338,11 @@ impl LocalAgentOptions {
         self.below
     }
 
+    /// Upper end of this character's automatic recovery band.
+    pub fn rest_until(&self) -> u8 {
+        self.until
+    }
+
     /// A HUD choice replaces the launch objective. Its spawn pin belongs to
     /// this admission only, even if a new zone uses the same spawn numbers.
     pub fn select(&mut self, goal: GoalDirective) {

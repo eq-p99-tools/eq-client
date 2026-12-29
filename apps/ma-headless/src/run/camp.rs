@@ -22,6 +22,10 @@ pub(crate) struct Plan {
     escape: [f32; 3],
     roles: Vec<Role>,
     spawns: Vec<Spawn>,
+    #[serde(default = "essential")]
+    essential_roles: Vec<Role>,
+    #[serde(default)]
+    pub(crate) essential_players: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -30,6 +34,11 @@ enum Role {
     MainTank,
     Puller,
     MeleeDps,
+    Healer,
+}
+
+fn essential() -> Vec<Role> {
+    vec![Role::Healer]
 }
 
 #[derive(Clone, Deserialize)]
@@ -39,9 +48,17 @@ struct Spawn {
     radius: f32,
     names: Vec<String>,
     respawn_secs: u32,
+    #[serde(default)]
+    hard: bool,
 }
 
 impl Plan {
+    pub(crate) fn essential(&self, index: usize) -> bool {
+        self.roles
+            .get(index)
+            .is_some_and(|role| *role != Role::Puller && self.essential_roles.contains(role))
+    }
+
     pub fn read(path: &str) -> Result<Self, &'static str> {
         let bytes = std::fs::read(path).map_err(|_| "cannot read camp plan")?;
         Self::parse(&bytes)
@@ -101,7 +118,7 @@ impl Plan {
             .map(|role| {
                 let job = match role {
                     Role::MainTank => "main-tank",
-                    Role::Puller | Role::MeleeDps => "melee-dps",
+                    Role::Puller | Role::MeleeDps | Role::Healer => "melee-dps",
                 };
                 options
                     .clone()
