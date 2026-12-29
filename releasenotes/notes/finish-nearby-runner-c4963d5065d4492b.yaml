@@ -1,0 +1,2 @@
+fixes:
+  - "An agent with enough health can now finish a nearby fleeing opponent when another enemy attacks. It used to abandon the chase immediately."
