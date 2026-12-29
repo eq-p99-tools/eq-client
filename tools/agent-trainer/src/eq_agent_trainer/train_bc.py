@@ -192,6 +192,11 @@ class PreparedEpisode:
     multi_target_choice: np.ndarray | None = None  # bool[L]
     # Strictly causal simple-baseline discrete predictions for each tick of this episode.
     baseline_preds: EpisodeActionPredictions | None = None
+    # Pre-barrier combat masks (`target_changed=False`) and per-pointer barrier flags so
+    # evaluation decodes model combat actions under the model's own chosen target barrier.
+    pre_auto_attack_mask: np.ndarray | None = None  # bool[L, 3]
+    pre_ability_mask: np.ndarray | None = None  # bool[L, 13]
+    ptr_triggers_barrier: np.ndarray | None = None  # bool[L, 32]
 
 
 @dataclass(slots=True)
@@ -220,6 +225,9 @@ class BCChunkBatch:
     is_human: Tensor
     valid_step: Tensor  # bool[B, W] (False on right-padded slots for short episodes)
     multi_target_choice: Tensor  # bool[B, W] (>= 2 permitted living NPC opponents)
+    pre_auto_attack_mask: Tensor  # bool[B, W, 3] (target_changed=False)
+    pre_ability_mask: Tensor  # bool[B, W, 13] (target_changed=False)
+    ptr_triggers_barrier: Tensor  # bool[B, W, 32] (True if ptr index mutates target)
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,6 +523,9 @@ def prepare_episode(
     target_ptr_identity = np.zeros((n, TARGET_PTR_DIM, 3), dtype=np.int64)
     multi_target_choice = np.zeros(n, dtype=np.bool_)
     baseline_preds = EpisodeActionPredictions.empty(n)
+    pre_auto_attack_mask = np.zeros((n, AUTO_ATTACK_DIM), dtype=np.bool_)
+    pre_ability_mask = np.zeros((n, ABILITY_DIM), dtype=np.bool_)
+    ptr_triggers_barrier = np.zeros((n, TARGET_PTR_DIM), dtype=np.bool_)
 
     ring = EventRingAccumulator(config=featurizer_config)
     for t, frame in enumerate(frames):
@@ -592,6 +603,12 @@ def prepare_episode(
         auto_attack_mask[t] = masks.auto_attack
         ability_mask[t] = masks.ability
         posture_mask[t] = masks.posture
+        pre_auto_attack_mask[t] = feat.masks.auto_attack
+        pre_ability_mask[t] = feat.masks.ability
+        for ptr_idx in range(1, TARGET_PTR_DIM):
+            ptr_triggers_barrier[t, ptr_idx] = target_ptr_changes_target(
+                frame.obs, ptr_idx, feat.ordered_entities
+            )
 
         sample_weight[t] = source_loss_weight(frame, cfg, allow_human=allow_human)
         is_human[t] = frame.source.kind == "HumanTakeover" or (
@@ -628,6 +645,9 @@ def prepare_episode(
         target_ptr_identity=target_ptr_identity,
         multi_target_choice=multi_target_choice,
         baseline_preds=baseline_preds,
+        pre_auto_attack_mask=pre_auto_attack_mask,
+        pre_ability_mask=pre_ability_mask,
+        ptr_triggers_barrier=ptr_triggers_barrier,
     )
 
 
@@ -709,6 +729,11 @@ def collate_windows(
     is_human = np.zeros((bsz, win), dtype=np.bool_)
     valid_step = np.zeros((bsz, win), dtype=np.bool_)
     multi_target_choice = np.zeros((bsz, win), dtype=np.bool_)
+    pre_atk_mask = np.zeros((bsz, win, AUTO_ATTACK_DIM), dtype=np.bool_)
+    pre_atk_mask[:, :, 0] = True
+    pre_ab_mask = np.zeros((bsz, win, ABILITY_DIM), dtype=np.bool_)
+    pre_ab_mask[:, :, 0] = True
+    ptr_barrier = np.zeros((bsz, win, TARGET_PTR_DIM), dtype=np.bool_)
 
     for b, (ep_idx, sup_start) in enumerate(window_specs):
         ep = episodes[ep_idx]
@@ -750,6 +775,18 @@ def collate_windows(
         valid_step[b, dst_start:dst_end] = True
         if ep.multi_target_choice is not None:
             multi_target_choice[b, dst_start:dst_end] = ep.multi_target_choice[ep_start:ep_end]
+        pre_atk_mask[b, dst_start:dst_end] = (
+            ep.pre_auto_attack_mask[ep_start:ep_end]
+            if ep.pre_auto_attack_mask is not None
+            else ep.auto_attack_mask[ep_start:ep_end]
+        )
+        pre_ab_mask[b, dst_start:dst_end] = (
+            ep.pre_ability_mask[ep_start:ep_end]
+            if ep.pre_ability_mask is not None
+            else ep.ability_mask[ep_start:ep_end]
+        )
+        if ep.ptr_triggers_barrier is not None:
+            ptr_barrier[b, dst_start:dst_end] = ep.ptr_triggers_barrier[ep_start:ep_end]
 
     dev = torch.device(device)
     return BCChunkBatch(
@@ -775,6 +812,9 @@ def collate_windows(
         is_human=torch.from_numpy(is_human).to(dev),
         valid_step=torch.from_numpy(valid_step).to(dev),
         multi_target_choice=torch.from_numpy(multi_target_choice).to(dev),
+        pre_auto_attack_mask=torch.from_numpy(pre_atk_mask).to(dev),
+        pre_ability_mask=torch.from_numpy(pre_ab_mask).to(dev),
+        ptr_triggers_barrier=torch.from_numpy(ptr_barrier).to(dev),
     )
 
 
@@ -786,8 +826,13 @@ def _masked_head_ce(
     is_human: Tensor,  # bool[B, T]
     *,
     non_noop_weight: float,
+    pred_mask: Tensor | None = None,
 ) -> tuple[Tensor, int, int, int, int, Tensor, Tensor]:
     """Compute masked weighted CE, dropping & counting mask-forbidden labels per head.
+
+    When `pred_mask` is provided, greedy predictions and accuracy counts are decoded under
+    `pred_mask` (e.g., the model's own target-mutation barrier) while CE loss remains
+    supervised under `mask`.
 
     Returns `(loss_scalar, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds,
     valid_mask)`.
@@ -822,7 +867,8 @@ def _masked_head_ce(
         # Keep gradient graph attached with zero contribution so `.backward()` never fails
         loss = safe_logits.sum() * 0.0
 
-    preds = safe_logits.argmax(dim=-1)
+    eval_logits = safe_logits if pred_mask is None else masked_logits(logits, pred_mask)
+    preds = eval_logits.argmax(dim=-1)
     correct_cnt = int(((preds == safe_labels) & valid).sum().item())
     valid_cnt = int(valid.sum().item())
     return loss, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds, valid
@@ -903,6 +949,16 @@ def compute_bc_chunk_loss(
         is_human,
         non_noop_weight=cfg.non_noop_weight,
     )
+    # Decode combat predictions under the model's own chosen target barrier (leaving AttackOff
+    # unmasked), matching live serving and the causal simple baseline.
+    model_target_changed = (
+        batch.ptr_triggers_barrier[:, burn_in:].gather(-1, ptr_preds.unsqueeze(-1)).squeeze(-1)
+    )
+    own_atk_mask = batch.pre_auto_attack_mask[:, burn_in:].clone()
+    own_atk_mask[:, :, 1] &= ~model_target_changed
+    own_ab_mask = batch.pre_ability_mask[:, burn_in:].clone()
+    own_ab_mask[:, :, 1:] &= ~model_target_changed.unsqueeze(-1)
+
     atk_loss, mh_atk, mt_atk, c_atk, n_atk, atk_preds, atk_valid = _masked_head_ce(
         out.auto_attack_logits,
         atk_labels,
@@ -910,6 +966,7 @@ def compute_bc_chunk_loss(
         base_w,
         is_human,
         non_noop_weight=cfg.non_noop_weight,
+        pred_mask=own_atk_mask,
     )
     ab_loss, mh_ab, mt_ab, c_ab, n_ab, ab_preds, ab_valid = _masked_head_ce(
         out.ability_logits,
@@ -918,6 +975,7 @@ def compute_bc_chunk_loss(
         base_w,
         is_human,
         non_noop_weight=cfg.non_noop_weight,
+        pred_mask=own_ab_mask,
     )
     pos_loss, mh_pos, mt_pos, c_pos, n_pos, pos_preds, pos_valid = _masked_head_ce(
         out.posture_logits,

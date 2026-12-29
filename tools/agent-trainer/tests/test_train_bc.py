@@ -2433,3 +2433,128 @@ def test_multi_target_choice_and_baseline_side_by_side_metrics(tmp_path: Path) -
     assert "target:choice_multi" in table
     assert "model=" in table
     assert "base=" in table
+
+
+def test_eval_uses_model_own_target_mutation_barrier() -> None:
+    """Eval decodes combat heads under the model's own target-change barrier, not the label's."""
+    from eq_agent_trainer.constants import ABILITY_SLOTS
+    from eq_agent_trainer.train_bc import evaluate_bc
+    from tests.synthetic_fixtures import make_actor
+
+    kick_idx = 1 + ABILITY_SLOTS.index("Kick")
+    heur = TrajectorySource(kind="Heuristic")
+    mob_a = make_actor(
+        spawn_id=701,
+        revision=1,
+        distance=6.0,
+        attackable=True,
+        goal_authorized=True,
+        in_melee_range=True,
+    )
+    mob_b = make_actor(
+        spawn_id=702,
+        revision=1,
+        distance=10.0,
+        attackable=True,
+        goal_authorized=True,
+        in_melee_range=True,
+    )
+    raw = _make_sourced_episode(agent_id=1, session_id=95, episode_id=1, sources=[heur] * 3)
+    # Tick 0: recorded switches target (mob_a -> mob_b), so recorded AttackOn=NoOp & Kick=NoOp.
+    # Tick 1: recorded keeps target (mob_a), fires AttackOn & Kick (auto_attack_on=False).
+    # Tick 2: recorded keeps target (mob_a) with auto_attack_on=True and fires AttackOff.
+    frames: list[TrajectoryFrame] = []
+    for t, f in enumerate(raw):
+        obs = dataclasses.replace(
+            f.obs,
+            target=mob_a,
+            nearby=(mob_a, mob_b),
+            self_state=dataclasses.replace(
+                f.obs.self_state,
+                auto_attack_on=(t == 2),
+                posture="Standing",
+            ),
+        )
+        if t == 0:
+            combat = CombatIntent(target=TargetAction(kind="Select", spawn_id=702, revision=1))
+        elif t == 1:
+            combat = CombatIntent(auto_attack=True, ability="Kick")
+        else:
+            combat = CombatIntent(auto_attack=False)
+        frames.append(
+            dataclasses.replace(
+                f,
+                obs=obs,
+                intent=dataclasses.replace(f.intent, combat=combat),
+            )
+        )
+
+    cfg = BCTrainConfig(burn_in=0, train_len=3, batch_size=1, device="cpu", use_bf16=False)
+    ep = prepare_episode((1, 95, 1), frames, cfg)
+    windows = [(0, 0)]
+
+    # Case 1: Model NEVER switches target (ptr=NoChange), always wants AttackOn + Kick.
+    # On tick 0 (where recorded switched), the model's own barrier is NOT triggered, so its
+    # AttackOn and Kick logits MUST fire as false positives instead of being hidden by the label!
+    m_no_switch = TacticalPolicyNet()
+    with torch.no_grad():
+        for head in (
+            m_no_switch.locomotion_mode_head,
+            m_no_switch.target_fixed_head,
+            m_no_switch.auto_attack_head,
+            m_no_switch.ability_head,
+            m_no_switch.posture_head,
+        ):
+            head.weight.zero_()
+            head.bias.zero_()
+        m_no_switch.target_query_proj.weight.zero_()
+        m_no_switch.target_query_proj.bias.zero_()
+        m_no_switch.target_fixed_head.bias[0] = 20.0  # NoChange on all 3 ticks
+        m_no_switch.auto_attack_head.bias[1] = 20.0  # AttackOn whenever unmasked
+        m_no_switch.ability_head.bias[kick_idx] = 20.0  # Kick whenever unmasked
+
+    ev_no_switch = evaluate_bc(m_no_switch, [ep], windows, cfg, torch.device("cpu"))
+    # Tick 0 FP + Tick 1 TP -> predicted=2, tp=1, fp=1 on AttackOn!
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].support == 1
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].predicted == 2
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].true_positives == 1
+    assert ev_no_switch.action_metrics["auto_attack:AttackOn"].false_positives == 1
+    # Tick 0 FP + Tick 1 TP + Tick 2 FP -> predicted=3, tp=1, fp=2 on Kick!
+    assert ev_no_switch.action_metrics["ability:Kick"].support == 1
+    assert ev_no_switch.action_metrics["ability:Kick"].predicted == 3
+    assert ev_no_switch.action_metrics["ability:Kick"].true_positives == 1
+    assert ev_no_switch.action_metrics["ability:Kick"].false_positives == 2
+
+    # Case 2: Model ALWAYS clears target (ptr=Clear -> own target_changed=True on every tick),
+    # while strongly preferring AttackOn (on t=0,1), AttackOff (on t=2), and Kick (all ticks).
+    # Own barrier MUST block AttackOn & Kick on tick 1 (causing misses!), while leaving AttackOff
+    # unmasked on tick 2 (matching live serving)!
+    m_always_switch = TacticalPolicyNet()
+    with torch.no_grad():
+        for head in (
+            m_always_switch.locomotion_mode_head,
+            m_always_switch.target_fixed_head,
+            m_always_switch.auto_attack_head,
+            m_always_switch.ability_head,
+            m_always_switch.posture_head,
+        ):
+            head.weight.zero_()
+            head.bias.zero_()
+        m_always_switch.target_query_proj.weight.zero_()
+        m_always_switch.target_query_proj.bias.zero_()
+        m_always_switch.target_fixed_head.bias[1] = 20.0  # ClearTarget -> target_changed=True
+        m_always_switch.auto_attack_head.bias[1] = 20.0  # AttackOn
+        m_always_switch.auto_attack_head.bias[2] = 15.0  # AttackOff (wins when AttackOn masked)
+        m_always_switch.ability_head.bias[kick_idx] = 20.0  # Kick
+
+    ev_switch = evaluate_bc(m_always_switch, [ep], windows, cfg, torch.device("cpu"))
+    assert ev_switch.action_metrics["auto_attack:AttackOn"].support == 1
+    assert ev_switch.action_metrics["auto_attack:AttackOn"].predicted == 0
+    assert ev_switch.action_metrics["auto_attack:AttackOn"].true_positives == 0
+    assert ev_switch.action_metrics["ability:Kick"].support == 1
+    assert ev_switch.action_metrics["ability:Kick"].predicted == 0
+    assert ev_switch.action_metrics["ability:Kick"].true_positives == 0
+    # AttackOff MUST remain unmasked even when the model switches targets!
+    assert ev_switch.action_metrics["auto_attack:AttackOff"].support == 1
+    assert ev_switch.action_metrics["auto_attack:AttackOff"].predicted == 1
+    assert ev_switch.action_metrics["auto_attack:AttackOff"].true_positives == 1
