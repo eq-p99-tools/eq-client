@@ -84,7 +84,7 @@ impl CommandContext {
                 {
                     return Err(Why::NotStanding);
                 }
-                opponent(world, key, false)?;
+                opponent(world, key, None)?;
                 ClientCommand::Combat(stamp.on(CombatCommand::AutoAttack { enabled: true }))
             }
             CombatRequest::Posture(choice) => {
@@ -164,7 +164,11 @@ impl CommandContext {
         }
         let target = world.target_intent();
         if ability.at_target() {
-            opponent(world, key.ok_or(Why::StaleRevision)?, true)?;
+            opponent(
+                world,
+                key.ok_or(Why::StaleRevision)?,
+                Some(self.stamp.created),
+            )?;
         } else if ability == Ability::BindWound {
             let selected = target.ok_or(Why::TargetPendingConfirmation)?.spawn_id;
             if selected != key.map(|k| k.0) {
@@ -274,12 +278,14 @@ fn combat_npc(world: &ClientWorld, key: Key) -> Result<&Spawn, Why> {
     Ok(spawn)
 }
 
-fn opponent(world: &ClientWorld, key: Key, melee: bool) -> Result<(), Why> {
-    let s = &combat_npc(world, key)?.state;
+fn opponent(world: &ClientWorld, key: Key, melee: Option<std::time::Instant>) -> Result<(), Why> {
+    let spawn = combat_npc(world, key)?;
     if world.target_intent().and_then(|t| t.spawn_id) != Some(key.0) {
         return Err(Why::StaleRevision);
     }
-    if melee {
+    if let Some(now) = melee {
+        let s = &spawn.state;
+        let at = spawn.carried(world.generation(), now);
         let own = world.player().ok_or(Why::ControlRevoked)?;
         let size = if own.size == 0.0 {
             abilities::player_size(own.race)
@@ -295,8 +301,8 @@ fn opponent(world: &ClientWorld, key: Key, melee: bool) -> Result<(), Why> {
         let to = Body {
             race: s.race,
             size: s.size,
-            x: s.position.x,
-            y: s.position.y,
+            x: at.x,
+            y: at.y,
         };
         if !abilities::in_melee_range(from, to) {
             return Err(Why::OutOfMeleeRange);
@@ -498,6 +504,21 @@ pub(crate) mod tests {
         assert!(!w.attack().on());
         ctx.submit(&mut w, attack(), |_, _| Ok(15)).unwrap();
         assert!(w.attack().on());
+        let position = w.spawn(spawn_id).unwrap().state.position;
+        game(
+            &mut w,
+            WorldEvent::Position {
+                spawn_id,
+                position,
+                velocity: [0.; 3],
+                forward: 0.5,
+                turn: 0.,
+            },
+        );
+        let mut later = ctx;
+        later.stamp.created =
+            w.spawn(spawn_id).unwrap().reported + std::time::Duration::from_secs(5);
+        assert_eq!(later.command(&w, skill()), Err(Why::OutOfMeleeRange));
         game(&mut w, WorldEvent::Spawns(vec![npc(spawn_id)]));
         for stale in [attack(), skill(), choose()] {
             assert_eq!(ctx.command(&w, stale), Err(Why::StaleRevision));

@@ -67,11 +67,25 @@ fn passage_bit(id: u8) -> (usize, u64) {
     (usize::from(id / 64), 1u64 << (id % 64))
 }
 
+/// The disposition of a search that used up its allowance.
+pub const OVER_BUDGET: &str = "over budget";
+
+/// Run a search with an optional expansion allowance, returning its work
+/// count and disposition for the executor's diagnostics.
+pub type SearchJob = Box<dyn FnOnce(Option<usize>) -> (usize, &'static str) + Send>;
+
 /// Runs a route's searches away from the caller, so a long search never holds
 /// up whoever steers the walker.
 pub trait Background: Send + Sync {
     /// Runs `job` to completion somewhere other than the calling thread.
     fn spawn(&self, job: Box<dyn FnOnce() + Send>);
+
+    /// Schedule one route. Ordinary walkers have no additional work cap.
+    fn spawn_search(&self, _ends: [[f32; 3]; 2], job: SearchJob) {
+        self.spawn(Box::new(move || {
+            job(None);
+        }));
+    }
 }
 
 /// What a follower should do next.
@@ -225,6 +239,7 @@ impl Running {
     /// Hands `search` and a snapshot of `world` to `background`.
     fn spawn(
         background: &dyn Background,
+        ends: [[f32; 3]; 2],
         mut search: Box<dyn RouteSearch>,
         world: &CollisionWorld,
         feet: (Vec3, f32),
@@ -241,25 +256,40 @@ impl Running {
         let cancel = Arc::new(AtomicBool::new(false));
         let (slot, stop) = (Arc::clone(&result), Arc::clone(&cancel));
         let spawned = Instant::now();
-        background.spawn(Box::new(move || {
-            let began = Instant::now();
-            let progress = loop {
+        background.spawn_search(
+            ends,
+            Box::new(move |limit| {
+                let began = Instant::now();
+                let mut left = limit.unwrap_or(usize::MAX);
+                let (progress, reason) = loop {
+                    if stop.load(Ordering::Relaxed) {
+                        return (search.searched().0, "cancelled: route replaced");
+                    }
+                    if left == 0 {
+                        break (PathProgress::Failed, OVER_BUDGET);
+                    }
+                    let chunk = left.min(BACKGROUND_CHUNK);
+                    left -= chunk;
+                    match search.advance(&world, chunk) {
+                        PathProgress::Searching => (),
+                        done => break (done, "finished"),
+                    }
+                };
+                let mut finished = Finished::new(&*search, progress, &world, feet, partial);
+                finished.timing = Some(SearchTiming {
+                    queued: began.duration_since(spawned),
+                    ran: began.elapsed(),
+                    ..SearchTiming::default()
+                });
+                let steps = finished.searched.0;
+                let mut result = crate::locks::lock(&slot);
                 if stop.load(Ordering::Relaxed) {
-                    return;
+                    return (steps, "dropped: route replaced");
                 }
-                match search.advance(&world, BACKGROUND_CHUNK) {
-                    PathProgress::Searching => (),
-                    done => break done,
-                }
-            };
-            let mut finished = Finished::new(&*search, progress, &world, feet, partial);
-            finished.timing = Some(SearchTiming {
-                queued: began.duration_since(spawned),
-                ran: began.elapsed(),
-                ..SearchTiming::default()
-            });
-            *crate::locks::lock(&slot) = Some(finished);
-        }));
+                *result = Some(finished);
+                (steps, reason)
+            }),
+        );
         timing.handoff = spawned.elapsed();
         Self {
             result,
@@ -367,7 +397,17 @@ impl Search {
                     detour = replaces.is_some(),
                     "Route search started"
                 );
-                navigator.search(*request)
+                let ends = [request.start.to_array(), request.goal.to_array()];
+                let search = navigator.search(*request);
+                if let Some(background) = background {
+                    return Err(Self {
+                        job: Job::Running(Running::spawn(
+                            background, ends, search, world, feet, partial,
+                        )),
+                        replaces,
+                    });
+                }
+                search
             }
             Job::Inline(search) => search,
             Job::Running(running) => {
@@ -380,12 +420,6 @@ impl Search {
                 };
             }
         };
-        if let Some(background) = background {
-            return Err(Self {
-                job: Job::Running(Running::spawn(background, search, world, feet, partial)),
-                replaces,
-            });
-        }
         match search.advance(world, budget) {
             PathProgress::Searching => Err(Self {
                 job: Job::Inline(search),

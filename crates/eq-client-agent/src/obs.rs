@@ -177,9 +177,9 @@ pub struct ActorObs {
     pub attackable: bool,
     /// Health percentage, if known.
     pub hp_pct: Option<u8>,
-    /// Position in EQ world axes.
+    /// Position carried from the last report to this tick in EQ world axes.
     pub pos: [f32; 3],
-    /// Velocity in EQ world axes.
+    /// Reported velocity or settled forward pace in EQ world units per second.
     pub vel: [f32; 3],
     /// Absolute EQ heading.
     pub heading: f32,

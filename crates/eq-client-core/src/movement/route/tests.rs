@@ -449,6 +449,31 @@ fn follow_to_door(
     panic!("route did not finish");
 }
 
+#[test]
+fn a_limited_worker_returns_only_the_reached_prefix() {
+    struct Limited;
+    impl Background for Limited {
+        fn spawn(&self, _: Box<dyn FnOnce() + Send>) {
+            unreachable!()
+        }
+        fn spawn_search(&self, _: [[f32; 3]; 2], job: SearchJob) {
+            let (steps, reason) = job(Some(2));
+            assert_eq!(reason, OVER_BUDGET);
+            assert_eq!(steps, 2);
+        }
+    }
+    let world = open_field();
+    let goal = Vec3::X * 30.;
+    let mut route = Route::new(Vec3::ZERO, goal, 1., 6.).with_background(Arc::new(Limited));
+    assert_eq!(
+        route.next(&world, Vec3::ZERO, goal, 0, Duration::ZERO),
+        RouteStep::Searching
+    );
+    let step = route.next(&world, Vec3::ZERO, goal, 0, Duration::ZERO);
+    assert!(route.partial());
+    assert!(matches!(step, RouteStep::Toward(point) if point.x > 0. && point.x < goal.x));
+}
+
 /// Runs each search on a thread of its own.
 struct Threads;
 
