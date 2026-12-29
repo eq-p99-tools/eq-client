@@ -1,17 +1,21 @@
-//! Only a confirmed interruption can authorize another camp.
+//! A camp that ends before its logout went out may be tried again until the
+//! camp deadline. A logout already sent may not.
 use super::{
     CampStatus, ClientCommand, Host, Instant, Outcome, Posture, PostureCommand, Sender, WorldEvent,
     WorldUpdate,
 };
-use eq_client_core::{CampEnd, PostureState, combat::DamageOutcome};
+use eq_client_core::{CampEnd, PostureState};
+use std::time::Duration;
+
+/// How long to stay up after an interruption. The hit behind it may be read
+/// a moment later, and one without a fight must not repeat every frame.
+const STAY_UP: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CampPhase {
     Running,
     Preparing,
     StandRequested,
-    Stood,
-    AwaitHit,
     Recover,
     StandingUp,
     LoggingOut,
@@ -21,11 +25,7 @@ impl CampPhase {
     pub(super) fn waiting_for_reply(self) -> bool {
         matches!(
             self,
-            Self::Preparing
-                | Self::StandRequested
-                | Self::Stood
-                | Self::AwaitHit
-                | Self::LoggingOut
+            Self::Preparing | Self::StandRequested | Self::LoggingOut
         )
     }
 }
@@ -61,57 +61,36 @@ impl Host {
     }
 
     pub(super) fn camp_update(&mut self, update: &WorldUpdate, now: Instant) -> Outcome {
-        use CampPhase::{AwaitHit, LoggingOut, Preparing, Recover, StandRequested, Stood};
-        const FAILED: &str = "camp refused or interrupted";
-        let WorldUpdate::Game(event) = update else {
+        use CampPhase::{LoggingOut, Preparing, Recover, StandRequested, StandingUp};
+        let WorldUpdate::Game(WorldEvent::Camp(status)) = update else {
             return Ok(());
         };
         if let Some(reason) = self.shutdown_timeout(now) {
             return Err(reason);
         }
-        // eq-network's stand_when_hit emits Standing, Camp::interrupted
-        // emits Other, then zone publishes the damage. Other alone can
-        // also mean a lost admission. Match the ordered events across drains.
-        self.phase = match (self.phase, event) {
-            (AwaitHit, WorldEvent::Damage(hit))
-                if self.world.is_player(hit.target_id)
-                    && matches!(hit.outcome, DamageOutcome::Hit(amount) if amount > 0) =>
-            {
-                Recover
+        // Do not ask what ended the camp or wait for the hit. The stand, the
+        // end of the camp and the damage can arrive in any order.
+        self.phase = match (self.phase, status) {
+            // Our own stand is still on its way.
+            (StandRequested, CampStatus::Abandoned { by }) if *by != CampEnd::Stunned => StandingUp,
+            (Preparing | StandRequested, CampStatus::Abandoned { .. }) => Recover,
+            (phase, CampStatus::LoggingOut) if phase.waiting_for_reply() => LoggingOut,
+            (phase, CampStatus::Rejected(_) | CampStatus::Abandoned { .. }) => {
+                eprintln!(
+                    "slot {} camp {} failed in {phase:?}: {status:?}",
+                    self.slot, self.camps
+                );
+                return Err("camp refused or interrupted");
             }
-            (AwaitHit, _) => return Err(FAILED),
-            (
-                Preparing | Stood | StandRequested,
-                WorldEvent::Posture {
-                    spawn_id,
-                    posture: PostureState::Standing,
-                },
-            ) if self.world.is_player(*spawn_id) => Stood,
-            (
-                StandRequested | Stood,
-                WorldEvent::Camp(CampStatus::Abandoned {
-                    by: CampEnd::Standing,
-                }),
-            ) => CampPhase::StandingUp,
-            (Stood, WorldEvent::Camp(CampStatus::Abandoned { by: CampEnd::Other })) => AwaitHit,
-            (
-                Preparing | Stood | StandRequested,
-                WorldEvent::Camp(CampStatus::Abandoned {
-                    by: CampEnd::Stunned,
-                }),
-            ) => Recover,
-            (_, WorldEvent::Camp(CampStatus::Rejected(_) | CampStatus::Abandoned { .. })) => {
-                return Err(FAILED);
-            }
-            (phase, WorldEvent::Camp(CampStatus::LoggingOut)) if phase.waiting_for_reply() => {
-                LoggingOut
-            }
-            (Stood, _) => Preparing,
             _ => return Ok(()),
         };
-        if matches!(self.phase, Recover | CampPhase::StandingUp) {
+        if matches!(self.phase, Recover | StandingUp) {
             self.reply_deadline = None;
-            eprintln!("slot {} camp {} interrupted", self.slot, self.camps);
+            self.camp_again = Some(now + STAY_UP);
+            eprintln!(
+                "slot {} camp {} interrupted: {status:?}",
+                self.slot, self.camps
+            );
         }
         Ok(())
     }

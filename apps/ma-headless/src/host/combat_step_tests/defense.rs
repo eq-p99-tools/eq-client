@@ -866,23 +866,55 @@ fn a_stun_waits_for_control_and_a_confirmed_stand_before_retry() {
     rig.tick(0);
     assert!(rig.sent.try_recv().is_err());
     posture(&mut rig, PostureState::Standing);
+    rig.now += Duration::from_secs(5);
     seated(&mut rig);
     rig.tick(60);
     assert_eq!(rig.host.outcome(), Err("camp reply timed out"));
 }
 
 #[test]
-fn an_unrelated_abandonment_never_authorizes_another_camp() {
+fn a_camp_ended_in_any_order_of_reports_can_be_repeated() {
     use eq_client_core::CampEnd;
+    type Report = fn(&mut Rig, CampEnd);
+    let up: Report = |rig, _| posture(rig, PostureState::Standing);
+    let hit: Report = |rig, _| punched(rig);
+    let ended: Report = |rig, by| status(rig, CampStatus::Abandoned { by });
+    let orders: [&[Report]; 5] = [
+        &[up, ended, hit],
+        &[ended, up, hit],
+        &[hit, ended, up],
+        &[up, hit, ended],
+        // A hit that is never reported.
+        &[ended, up],
+    ];
     for by in [CampEnd::Other, CampEnd::Moving, CampEnd::Standing] {
-        let mut rig = grouped();
-        seated(&mut rig);
-        status(&mut rig, CampStatus::Abandoned { by });
-        punched(&mut rig);
-        rig.tick(6);
-        assert_eq!(rig.host.outcome(), Err("camp refused or interrupted"));
-        assert!(rig.sent.try_recv().is_err());
+        for (at, order) in orders.into_iter().enumerate() {
+            let mut rig = grouped();
+            seated(&mut rig);
+            rig.now += Duration::from_secs(7);
+            for report in order {
+                report(&mut rig, by);
+            }
+            rig.tick(0);
+            assert!(!rig.host.done(), "{by:?} {at}");
+            assert_eq!(rig.host.defending(), at < 4, "{by:?} {at}");
+            rig.tick(4);
+            assert!(rig.sent.try_recv().is_err(), "{by:?} {at}");
+            rig.tick(5);
+            check_camp(&rig.sent);
+            status(&mut rig, CampStatus::LoggingOut);
+            status(&mut rig, CampStatus::Camped);
+            assert_eq!(rig.host.outcome(), Ok(()));
+        }
     }
+}
+
+#[test]
+fn a_refused_camp_ends_the_run() {
+    let mut rig = grouped();
+    seated(&mut rig);
+    status(&mut rig, CampStatus::Rejected("refused".into()));
+    assert_eq!(rig.host.outcome(), Err("camp refused or interrupted"));
 }
 
 #[test]
