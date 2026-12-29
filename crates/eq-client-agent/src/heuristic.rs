@@ -420,7 +420,7 @@ impl HeuristicMeleePolicy {
             self.confirmed = None;
         }
         if let Some(casting) = self.healer {
-            return self.support(obs, casting);
+            return Self::support(obs, casting);
         }
         let mut intent = self.plan(obs);
         if matches!(self.selection, Selection::Ready) {
@@ -528,7 +528,7 @@ impl HeuristicMeleePolicy {
         })
     }
 
-    fn support(&mut self, obs: &Obs, casting: bool) -> AgentIntent {
+    fn support(obs: &Obs, casting: bool) -> AgentIntent {
         let me = &obs.self_state;
         let mut idle = AgentIntent::default();
         idle.combat.auto_attack = me.auto_attack_on.then_some(false);
@@ -1027,6 +1027,22 @@ mod tests {
         step.obs.self_state.posture = PostureKind::Sitting;
         policy.healer = Some(true);
         assert_eq!(policy.decide(&step).combat.posture, Some(Pose::Stand));
+        // A cast keeps the healer on the spot, and nothing else does.
+        advance(&mut step);
+        step.obs.self_state.posture = PostureKind::Standing;
+        step.obs.goal = Goal::MoveTo {
+            x: 100.,
+            y: 0.,
+            z: step.obs.self_state.pos[2],
+            stop_radius: 3.,
+        };
+        assert_eq!(policy.decide(&step).locomotion, Motion::Idle);
+        advance(&mut step);
+        policy.healer = Some(false);
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::NavigateTo { .. }
+        ));
     }
 
     #[test]

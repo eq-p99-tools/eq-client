@@ -162,6 +162,7 @@ fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
     party.plan = serde_json::from_value(plan).unwrap();
     let mut caster = attacker();
     caster.spawn_id = 44;
+    caster.class = Some(2);
     caster.kind = SpawnKind::Player;
     caster.name = "Tavi".into();
     party.event(

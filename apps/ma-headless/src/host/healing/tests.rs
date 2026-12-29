@@ -9,7 +9,7 @@ fn only_the_victims_limit_counts_and_full_health_only_allows_a_cure() {
         below: 70,
         distance: 5.,
     };
-    assert_eq!(patient.need(false), Some((60, Care::Heal)));
+    assert_eq!(patient.need(false), Some((85, Care::Heal)));
     patient.below = 60;
     assert_eq!(patient.need(false), None);
     patient.hp = Some(100);
@@ -64,7 +64,42 @@ fn a_player_outside_the_plan_is_healed_below_half_health() {
         .into_iter()
         .find(|p| p.key.0 == 42)
         .unwrap();
-    assert_eq!(guest.need(false), Some((49, Care::Heal)));
+    assert_eq!(guest.need(false), Some((98, Care::Heal)));
     guest.hp = Some(50);
     assert_eq!(guest.need(false), None);
+}
+
+#[test]
+fn a_badly_hurt_tank_goes_before_a_member_who_is_a_little_lower() {
+    let need = |hp, below| {
+        Patient {
+            key: (7, 9),
+            hp: Some(hp),
+            below,
+            distance: 5.,
+        }
+        .need(false)
+        .unwrap()
+        .0
+    };
+    assert!(need(45, 70) < need(44, 50));
+    assert!(need(30, 50) < need(45, 70));
+    assert!(need(20, 50) < need(20, 45));
+    assert!(need(99, 100) < 100);
+}
+
+#[test]
+fn the_healer_stays_up_between_casts_but_a_retreat_breaks_one_off() {
+    let mut healer = Healer::default();
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    let hold = Some(Phase::Hold);
+    assert!(!healer.busy(false, hold, now));
+    healer.completed(4, ResultOfCast::Landed, now);
+    // The same member can be healed again after one second.
+    assert_eq!(healer.retry[&4], at(1000));
+    assert!(healer.busy(false, hold, at(1000)));
+    assert!(!healer.busy(false, hold, at(1500)));
+    assert!(healer.busy(true, hold, at(5000)));
+    assert!(!healer.busy(true, Some(Phase::Escape([0.; 3])), now));
 }

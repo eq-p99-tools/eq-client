@@ -26,10 +26,16 @@ struct Patient {
 }
 
 impl Patient {
+    /// Health is compared as a share of each one's own limit. A tank just
+    /// under its high limit can wait, but one at half of it goes before a
+    /// member who is a little lower and just under a low limit.
     fn need(self, blind: bool) -> Option<(u8, Care)> {
         match self.hp {
             Some(0) => None,
-            Some(hp) if hp < self.below && hp < 100 => Some((hp, Care::Heal)),
+            Some(hp) if hp < self.below && hp < 100 => {
+                let share = u16::from(hp) * 100 / u16::from(self.below);
+                Some((u8::try_from(share).unwrap_or(99), Care::Heal))
+            }
             _ if blind => Some((100, Care::Cure)),
             _ => None,
         }
@@ -42,6 +48,7 @@ pub(super) struct Healer {
     blind: BTreeMap<Key, Instant>,
     retry: BTreeMap<u16, Instant>,
     next: Option<Instant>,
+    up: Option<Instant>,
 }
 
 impl Healer {
@@ -49,6 +56,7 @@ impl Healer {
         self.blind.clear();
         self.retry.clear();
         self.next = None;
+        self.up = None;
     }
 
     pub(super) fn observe(
@@ -109,6 +117,14 @@ impl Healer {
         self.retry
             .insert(target, now + Duration::from_secs(seconds));
         self.next = Some(now + Duration::from_millis(500));
+        self.up = Some(now + Duration::from_secs(seconds.min(2)) + Duration::from_millis(500));
+    }
+
+    /// Whether to stay on the spot and on one's feet. Between two casts the
+    /// healer does not sit down for a second. A retreat breaks off a cast.
+    fn busy(&self, casting: bool, phase: Option<Phase>, now: Instant) -> bool {
+        !matches!(phase, Some(Phase::Escape(_)))
+            && (casting || self.up.is_some_and(|until| now < until))
     }
 }
 
@@ -235,8 +251,9 @@ impl Host {
         } else {
             None
         };
-        if let Some(agent) = &mut self.controller {
-            agent.set_healer(gem.is_some() || self.cast.is_some());
+        let casting = gem.is_some() || self.cast.is_some();
+        if let (Some(healer), Some(agent)) = (&self.healer, &mut self.controller) {
+            agent.set_healer(healer.busy(casting, self.camp_phase, now));
         }
         let Some(gem) = gem else { return };
         let Some(player) = self.world.player() else {
