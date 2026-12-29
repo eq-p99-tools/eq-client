@@ -66,6 +66,8 @@ and trajectory recording. It makes no healing decisions and never retries.
 
 The slot logs one result. A refusal names its source (local checks, session
 or server). Only a matching successful spell action counts as landed.
+`NoEffect` means that the cast went through but the target resisted it or
+it did not take hold. The mana may be spent and the target angry.
 A begin starts the server's cast clock. Without a begin the installed cast
 time applies. Allow five extra seconds for the answer. Unknown messages and
 gem refreshes alone leave the cast waiting until timeout.

@@ -49,6 +49,9 @@ pub(super) enum ResultOfCast {
     NoMana,
     OutOfRange,
     NoLineOfSight,
+    /// The cast went through, but did nothing to its target.
+    NoEffect,
+    /// No cast went through.
     Refused(&'static str),
     TimedOut,
 }
@@ -203,16 +206,30 @@ impl Attempt {
         if world.session_id() != Some(self.session)
             || !world.in_world()
             || !world.is_player(self.caster)
-            || self
-                .revision
-                .is_some_and(|r| world.spawn(self.target).is_none_or(|s| s.revision != r))
+            || self.replaced(world)
         {
             return Some(ResultOfCast::Interrupted);
         }
-        self.answer(update?, now)
+        self.answer(world, update?, now)
     }
 
-    fn answer(&mut self, update: &WorldUpdate, now: Instant) -> Option<ResultOfCast> {
+    // A spell can kill its target, and the death arrives before the action
+    // that says it landed. So a fallen or missing target ends nothing by
+    // itself. Another spawn under the same ID does.
+    fn replaced(&self, world: &ClientWorld) -> bool {
+        self.revision.is_some_and(|revision| {
+            world.spawn(self.target).is_some_and(|spawn| {
+                spawn.revision != revision && spawn.state.kind != spawn.state.kind.corpse()
+            })
+        })
+    }
+
+    fn answer(
+        &mut self,
+        world: &ClientWorld,
+        update: &WorldUpdate,
+        now: Instant,
+    ) -> Option<ResultOfCast> {
         use ResultOfCast::{Interrupted, Landed, Refused};
         match update {
             WorldUpdate::Game(WorldEvent::CastAnswer(answer))
@@ -256,7 +273,8 @@ impl Attempt {
             WorldUpdate::Game(WorldEvent::SpellEffect(effect))
                 if self.matches(effect.caster_id, effect.spell_id)
                     && effect.target_id == self.target
-                    && effect.effect_flag & 4 != 0 =>
+                    && world.rules().and_then(|r| r.spell_landing_flag.value)
+                        == Some(effect.effect_flag) =>
             {
                 return Some(Landed);
             }
@@ -274,15 +292,22 @@ impl Attempt {
 // EQEmu zone/string_ids.h, caster-facing lines only. Nearby casters have
 // separate IDs. Unrecognized text is never positive evidence of a result.
 fn message(id: u32) -> Option<ResultOfCast> {
-    use ResultOfCast::{Fizzled, Interrupted, NoLineOfSight, NoMana, OutOfRange, Refused};
+    use ResultOfCast::{
+        Fizzled, Interrupted, NoEffect, NoLineOfSight, NoMana, OutOfRange, Refused,
+    };
     Some(match id {
         100 => OutOfRange,
         108 => NoLineOfSight,
-        173 => Fizzled,
+        // A Bard misses a note instead.
+        173 | 180 => Fizzled,
         199 => NoMana,
+        // Did not take hold, looks unaffected, would not have taken hold,
+        // resisted.
+        263 | 268 | 271 | 425 => NoEffect,
         439 => Interrupted,
-        207 | 214 | 234 | 236 | 237 | 240 | 243 | 251 | 263 | 268 | 271 | 425 | 4045 | 9190
-        | 9191 | 12_441 | 12_442 => Refused("server"),
+        207 | 214 | 234 | 236 | 237 | 240 | 243 | 251 | 4045 | 9190 | 9191 | 12_441 | 12_442 => {
+            Refused("server")
+        }
         _ => return None,
     })
 }

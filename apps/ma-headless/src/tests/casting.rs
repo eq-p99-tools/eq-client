@@ -23,7 +23,11 @@ fn fixed_cast_excludes_recording_and_policy_before_login() {
 }
 
 fn queued() -> (Rig, u64) {
-    let launch = args(&["--eq-dir", ".", "--cast-gem", "2@self"])
+    queued_at("2@self", 9)
+}
+
+fn queued_at(press: &str, target: u16) -> (Rig, u64) {
+    let launch = args(&["--eq-dir", ".", "--cast-gem", press])
         .clients(field)
         .unwrap()
         .remove(0);
@@ -42,6 +46,9 @@ fn queued() -> (Rig, u64) {
     capabilities.push(Capability::Casting);
     player.memorized_spells[1] = Some(73);
     rig.receive(event);
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![attack::spawn(
+        42,
+    )])));
     rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
     rig.tick(0);
     let ClientCommand::Casting(cmd) = rig.sent.try_recv().unwrap() else {
@@ -52,11 +59,12 @@ fn queued() -> (Rig, u64) {
         gem: 1,
         request_id,
         spell_id: 73,
-        target_id: 9,
+        target_id,
     } = cmd.command
     else {
-        panic!("wrong gem or target")
+        panic!("wrong gem")
     };
+    assert_eq!(target_id, target);
     assert!(rig.host.world.casting().holds_actions());
     rig.tick(0);
     assert!(rig.sent.try_recv().is_err());
@@ -130,7 +138,12 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
         (199, ResultOfCast::NoMana),
         (100, ResultOfCast::OutOfRange),
         (108, ResultOfCast::NoLineOfSight),
-        (263, ResultOfCast::Refused("server")),
+        (180, ResultOfCast::Fizzled),
+        (214, ResultOfCast::Refused("server")),
+        (263, ResultOfCast::NoEffect),
+        (268, ResultOfCast::NoEffect),
+        (271, ResultOfCast::NoEffect),
+        (425, ResultOfCast::NoEffect),
     ] {
         let mut rig = sent();
         let line = |string_id| WorldUpdate::ServerMessage {
@@ -168,6 +181,44 @@ fn a_begin_is_not_a_landing_and_only_our_interrupt_counts() {
     assert_eq!(rig.host.cast_update(Some(&effect(9, 9, 73, 4)), now), None);
 }
 
+// The server applies the damage, and with it the death, before it sends the
+// action that says the spell landed.
+#[test]
+fn a_spell_that_kills_its_target_lands() {
+    for corpse in [true, false] {
+        let (mut rig, _) = queued_at("2@42", 42);
+        rig.receive(ClientEvent::World(pending()));
+        rig.receive(ClientEvent::World(WorldEvent::Death(
+            eq_client_core::Death {
+                spawn_id: 42,
+                killer_id: 9,
+                corpse_id: 42,
+                bind_zone_id: 0,
+                killing_blow: None,
+                corpse_name: None,
+            },
+        )));
+        if !corpse {
+            rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+        }
+        rig.tick(1);
+        assert_eq!(
+            rig.host.cast_update(Some(&effect(9, 42, 73, 4)), rig.now),
+            Some(ResultOfCast::Landed)
+        );
+    }
+}
+
+#[test]
+fn another_spawn_under_the_targets_id_ends_the_attempt() {
+    let (mut rig, _) = queued_at("2@42", 42);
+    rig.receive(ClientEvent::World(pending()));
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![attack::spawn(
+        42,
+    )])));
+    assert!(rig.host.cast.is_none());
+}
+
 #[test]
 fn a_real_host_tick_retires_the_attempt_on_silence_or_transfer() {
     let mut silent = sent();
@@ -203,8 +254,10 @@ fn missing_reply_expires_once_even_if_a_begin_repeats() {
             }
         }
         assert_eq!(
-            rig.host
-                .cast_update(None, deadline - Duration::from_millis(1)),
+            rig.host.cast_update(
+                None,
+                deadline.checked_sub(Duration::from_millis(1)).unwrap()
+            ),
             None
         );
         assert_eq!(
