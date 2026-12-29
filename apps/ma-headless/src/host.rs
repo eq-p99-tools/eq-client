@@ -967,7 +967,8 @@ impl Host {
         self.queue.sample(&self.world, &self.motion, now);
         let agent = self.controller.as_mut()?;
         if reply.is_none() && !agent.setup_defending() {
-            self.mana.sample(self.slot, &self.world, &self.motion.spells);
+            self.mana
+                .sample(self.slot, &self.world, &self.motion.spells, now);
             agent.set_mana_percent(self.mana.percent);
         }
         let frame = SimulationFrame {

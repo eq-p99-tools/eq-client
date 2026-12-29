@@ -640,8 +640,8 @@ impl AgentController {
         } else if self.timeline.uses_heuristic()
             && let Some(step) = beat.request.take()
         {
-            self.heuristic.mana_rest = self.goals.mana.is_some()
-                && self.goals.active() != self.goals.base();
+            self.heuristic.mana_rest =
+                self.goals.mana.is_some() && self.goals.active() != self.goals.base();
             let reply = self.heuristic.reply(&step);
             let mut sink = self.dispatch.frame(
                 world,

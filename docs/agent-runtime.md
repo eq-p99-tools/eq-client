@@ -125,7 +125,10 @@ For camp goals, use
 `--camp-exclude-name` to restrict target choice. An exclusion takes
 precedence over an inclusion. Automatic recovery defaults to resting
 below 50% health when safe and resuming at 90%. Set `--rest-below` and
-`--rest-until` to change these thresholds.
+`--rest-until` to change these thresholds. In `ma-headless` the built-in
+rules apply the same thresholds to the mana of a class that has it, and
+resume once both are back. Mana that hasn't changed for 30 seconds counts
+as full.
 
 With a camp plan, the headless host can tag one planned opponent with
 a throwing weapon or a bow. The host handles aiming and firing between
