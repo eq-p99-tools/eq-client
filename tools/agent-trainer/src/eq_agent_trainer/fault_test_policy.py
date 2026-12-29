@@ -33,6 +33,7 @@ import json
 import logging
 import math
 import os
+import select
 import socket
 import struct
 import time
@@ -40,7 +41,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import msgpack
 
@@ -349,6 +350,7 @@ class SplitTimingTracker:
         self.batches_by_size: dict[int, int] = defaultdict(int)
         self.clean_batches: int = 0
         self.faulted_batches: int = 0
+        self.queued_behind_delay_batches: int = 0
         self.dropped_or_withheld_batches: int = 0
 
     def record_batch_size(self, batch_size: int) -> None:
@@ -362,10 +364,13 @@ class SplitTimingTracker:
         policy_ms: float,
         encode_ms: float,
         socket_write_ms: float,
+        server_total_ms: float | None = None,
     ) -> None:
         m = self._by_size[int(batch_size)]
         ser_ms = decode_ms + encode_ms
-        total_ms = ser_ms + policy_ms + socket_write_ms
+        total_ms = (
+            server_total_ms if server_total_ms is not None else ser_ms + policy_ms + socket_write_ms
+        )
         m.decode_ms.append(decode_ms)
         m.policy_ms.append(policy_ms)
         m.encode_ms.append(encode_ms)
@@ -391,6 +396,7 @@ class SplitTimingTracker:
             "batches_by_size": {str(k): v for k, v in sorted(self.batches_by_size.items())},
             "clean_batches": self.clean_batches,
             "faulted_batches": self.faulted_batches,
+            "queued_behind_delay_batches": self.queued_behind_delay_batches,
             "dropped_or_withheld_batches": self.dropped_or_withheld_batches,
             "timings_ms_by_batch_size": timings,
         }
@@ -405,6 +411,7 @@ class DispatchPlan:
     close_connection: bool = False
     is_faulted: bool = False
     dropped_or_withheld: bool = False
+    fault_window: str | None = None
 
 
 class FaultScheduleController:
@@ -419,6 +426,11 @@ class FaultScheduleController:
         fault_log_path: Path | str | None = None,
     ) -> None:
         self.config = config or FaultScheduleConfig()
+        if self.config.await_session_relaunch and prior_sessions_by_agent:
+            raise ValueError(
+                "await_session_relaunch cannot be combined with prior_sessions_by_agent "
+                "(--prior-eqtraj); choose one source of prior session IDs"
+            )
         self._clock = clock
         self._fault_log_path = Path(fault_log_path) if fault_log_path is not None else None
         self._start_time: float | None = None
@@ -606,6 +618,7 @@ class FaultScheduleController:
                     replies_to_send=(),
                     is_faulted=True,
                     dropped_or_withheld=True,
+                    fault_window="withhold_2200ms",
                 )
             self._withhold_until = None
 
@@ -630,6 +643,7 @@ class FaultScheduleController:
                 return DispatchPlan(
                     replies_to_send=(normal_reply, held_reply),
                     is_faulted=True,
+                    fault_window="reorder_n_after_n1",
                 )
 
         # 3. Check whether a scheduled fault slot is due on an eligible full batch
@@ -710,6 +724,7 @@ class FaultScheduleController:
                 replies_to_send=(normal_reply,),
                 delay_ms=self.config.delay_short_ms,
                 is_faulted=True,
+                fault_window=win_name,
             )
 
         if win_name == "delay_350ms_moving":
@@ -726,6 +741,7 @@ class FaultScheduleController:
                 replies_to_send=(normal_reply,),
                 delay_ms=self.config.delay_moving_ms,
                 is_faulted=True,
+                fault_window=win_name,
             )
 
         if win_name == "drop_reply":
@@ -742,6 +758,7 @@ class FaultScheduleController:
                 replies_to_send=(),
                 is_faulted=True,
                 dropped_or_withheld=True,
+                fault_window=win_name,
             )
 
         if win_name == "duplicate_reply":
@@ -758,6 +775,7 @@ class FaultScheduleController:
             return DispatchPlan(
                 replies_to_send=(normal_reply, normal_reply),
                 is_faulted=True,
+                fault_window=win_name,
             )
 
         if win_name == "stale_tick":
@@ -791,7 +809,11 @@ class FaultScheduleController:
                     "current_batch_tick_id": int(normal_reply.batch_tick_id),
                 },
             )
-            return DispatchPlan(replies_to_send=(stale_batch,), is_faulted=True)
+            return DispatchPlan(
+                replies_to_send=(stale_batch,),
+                is_faulted=True,
+                fault_window=win_name,
+            )
 
         if win_name == "reorder_n_after_n1":
             # Hold real reply N; do NOT send now. On next batch N+1, send N+1 first then held N.
@@ -801,7 +823,11 @@ class FaultScheduleController:
                 slot_off,
                 float(normal_reply.batch_tick_id),
             )
-            return DispatchPlan(replies_to_send=(), is_faulted=True)
+            return DispatchPlan(
+                replies_to_send=(),
+                is_faulted=True,
+                fault_window=win_name,
+            )
 
         if win_name == "previous_session":
             prior_map: dict[int, int] = {}
@@ -839,7 +865,11 @@ class FaultScheduleController:
                 tick_batch=tick_batch,
                 detail={"injected_prior_sessions": {str(k): v for k, v in prior_map.items()}},
             )
-            return DispatchPlan(replies_to_send=(prev_batch,), is_faulted=True)
+            return DispatchPlan(
+                replies_to_send=(prev_batch,),
+                is_faulted=True,
+                fault_window=win_name,
+            )
 
         if win_name == "stale_epoch":
             stale_epochs: dict[int, tuple[int, str]] = {}
@@ -881,7 +911,11 @@ class FaultScheduleController:
                     }
                 },
             )
-            return DispatchPlan(replies_to_send=(stale_batch,), is_faulted=True)
+            return DispatchPlan(
+                replies_to_send=(stale_batch,),
+                is_faulted=True,
+                fault_window=win_name,
+            )
 
         if win_name == "close_connection":
             self._require_new_conn_after_id = conn_id
@@ -899,6 +933,7 @@ class FaultScheduleController:
                 close_connection=True,
                 is_faulted=True,
                 dropped_or_withheld=True,
+                fault_window=win_name,
             )
 
         if win_name == "withhold_2200ms":
@@ -917,6 +952,7 @@ class FaultScheduleController:
                 replies_to_send=(),
                 is_faulted=True,
                 dropped_or_withheld=True,
+                fault_window=win_name,
             )
 
         return None
@@ -947,6 +983,21 @@ async def _read_frame_async(reader: asyncio.StreamReader) -> bytes | None:
         ) from exc
 
 
+def _has_queued_bytes(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bool:
+    """Return True if unread bytes are already buffered in `reader` or readable on the socket."""
+    buf = getattr(reader, "_buffer", None)
+    if buf:
+        return True
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return False
+    try:
+        readable, _, _ = select.select([sock], [], [], 0.0)
+        return bool(readable)
+    except (OSError, ValueError):
+        return False
+
+
 class FaultTestPolicyServer:
     """Strictly loopback-only async TCP scheduled fault-injection test server."""
 
@@ -959,6 +1010,7 @@ class FaultTestPolicyServer:
         policy: DeterministicTestPolicy | None = None,
         prior_sessions_by_agent: dict[int, Sequence[int]] | None = None,
         fault_log_path: Path | str | None = None,
+        timing_log_path: Path | str | None = None,
         summary_json_path: Path | str | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -978,8 +1030,11 @@ class FaultTestPolicyServer:
         )
         self.timings = SplitTimingTracker()
         self._sleep_fn = sleep_fn
+        self._timing_log_path = Path(timing_log_path) if timing_log_path is not None else None
+        self._timing_log_fh: IO[str] | None = None
         self._summary_json_path = Path(summary_json_path) if summary_json_path is not None else None
         self._server: asyncio.AbstractServer | None = None
+        self._bound_port: int | None = None
         self._client_writers: set[asyncio.StreamWriter] = set()
         self._next_conn_id = 1
         self.connections_accepted = 0
@@ -987,14 +1042,30 @@ class FaultTestPolicyServer:
 
     @property
     def bound_port(self) -> int:
-        if self._server is None or not self._server.sockets:
+        if self._bound_port is None:
             raise RuntimeError("FaultTestPolicyServer is not started")
-        return int(self._server.sockets[0].getsockname()[1])
+        return self._bound_port
+
+    def _write_timing_record(self, entry: dict[str, Any]) -> None:
+        if self._timing_log_path is None:
+            return
+        if self._timing_log_fh is None:
+            self._timing_log_path.parent.mkdir(parents=True, exist_ok=True)
+            self._timing_log_fh = self._timing_log_path.open("a", encoding="utf-8", buffering=1)
+        self._timing_log_fh.write(json.dumps(entry, sort_keys=True) + "\n")
+
+    def _close_timing_log(self) -> None:
+        if self._timing_log_fh is not None:
+            with contextlib.suppress(OSError):
+                self._timing_log_fh.close()
+            self._timing_log_fh = None
 
     async def start(self) -> None:
         self._started_unix_ms = int(time.time() * 1000)
         self._server = await asyncio.start_server(self._handle_client, self.host, self.port)
-        LOGGER.info("FaultTestPolicyServer listening on %s:%d", self.host, self.bound_port)
+        assert self._server.sockets
+        self._bound_port = int(self._server.sockets[0].getsockname()[1])
+        LOGGER.info("FaultTestPolicyServer listening on %s:%d", self.host, self._bound_port)
 
     async def serve_forever(self) -> None:
         if self._server is None:
@@ -1004,6 +1075,8 @@ class FaultTestPolicyServer:
             async with self._server:
                 await self._server.serve_forever()
         finally:
+            self._server = None
+            self._close_timing_log()
             self.write_summary()
 
     async def stop(self) -> None:
@@ -1013,13 +1086,14 @@ class FaultTestPolicyServer:
                 writer.close()
             await self._server.wait_closed()
             self._server = None
+        self._close_timing_log()
         self.write_summary()
 
     def build_summary(self) -> dict[str, Any]:
         return {
             "tool": "eq_agent_trainer.fault_test_policy",
             "host": self.host,
-            "port": self.bound_port if self._server is not None else self.port,
+            "port": self._bound_port if self._bound_port is not None else self.port,
             "clock_source": "time.perf_counter_ns + time.monotonic",
             "started_unix_ms": self._started_unix_ms,
             "schedule_armed": self.controller.is_armed,
@@ -1059,19 +1133,35 @@ class FaultTestPolicyServer:
         self.connections_accepted += 1
         self._client_writers.add(writer)
         self.controller.on_new_connection(conn_id)
+        draining_after_delay: str | None = None
 
         try:
             while True:
+                queued_behind: str | None = None
+                if draining_after_delay is not None:
+                    # Yield once so completed IOCP/selector reads from the delay land in reader.
+                    await asyncio.sleep(0)
+                    if _has_queued_bytes(reader, writer):
+                        queued_behind = draining_after_delay
+                    else:
+                        draining_after_delay = None
+
                 payload = await _read_frame_async(reader)
                 if payload is None:
                     break
 
+                recv_unix_ms = int(time.time() * 1000)
                 t0 = time.perf_counter_ns()
                 tick_batch = TickBatch.from_wire(decode_msgpack(payload))
                 t1 = time.perf_counter_ns()
 
                 batch_size = len(tick_batch.steps)
                 self.timings.record_batch_size(batch_size)
+                lowest_session_id = (
+                    int(min(tick_batch.steps, key=lambda s: int(s.agent_id)).session_id)
+                    if tick_batch.steps
+                    else None
+                )
 
                 encourage = self.controller.should_encourage_movement()
                 normal_reply, any_moving = self.policy.decide_batch(
@@ -1085,12 +1175,17 @@ class FaultTestPolicyServer:
 
                 if plan.is_faulted:
                     self.timings.faulted_batches += 1
+                elif queued_behind is not None:
+                    self.timings.queued_behind_delay_batches += 1
                 if plan.dropped_or_withheld:
                     self.timings.dropped_or_withheld_batches += 1
 
                 if plan.delay_ms > 0.0:
                     await self._sleep_fn(plan.delay_ms / 1000.0)
+                    draining_after_delay = plan.fault_window or "delay"
 
+                encode_ms: float | None = None
+                socket_write_ms: float | None = None
                 if plan.replies_to_send:
                     t3 = time.perf_counter_ns()
                     frames = [
@@ -1100,16 +1195,48 @@ class FaultTestPolicyServer:
                     for frame in frames:
                         writer.write(frame)
                     await writer.drain()
-                    t5 = time.perf_counter_ns()
+                    t_done = time.perf_counter_ns()
+                    encode_ms = (t4 - t3) / 1e6
+                    socket_write_ms = (t_done - t4) / 1e6
+                else:
+                    t_done = time.perf_counter_ns()
 
-                    if not plan.is_faulted:
-                        self.timings.record_clean_timing(
-                            batch_size,
-                            decode_ms=(t1 - t0) / 1e6,
-                            policy_ms=(t2 - t1) / 1e6,
-                            encode_ms=(t4 - t3) / 1e6,
-                            socket_write_ms=(t5 - t4) / 1e6,
-                        )
+                decode_ms = (t1 - t0) / 1e6
+                policy_ms = (t2 - t1) / 1e6
+                server_total_ms = (t_done - t0) / 1e6
+                is_clean = not plan.is_faulted and queued_behind is None
+
+                if is_clean and encode_ms is not None and socket_write_ms is not None:
+                    self.timings.record_clean_timing(
+                        batch_size,
+                        decode_ms=decode_ms,
+                        policy_ms=policy_ms,
+                        encode_ms=encode_ms,
+                        socket_write_ms=socket_write_ms,
+                        server_total_ms=server_total_ms,
+                    )
+
+                self._write_timing_record(
+                    {
+                        "conn_id": conn_id,
+                        "batch_tick_id": int(tick_batch.batch_tick_id),
+                        "session_id": lowest_session_id,
+                        "batch_size": batch_size,
+                        "fault_window": plan.fault_window,
+                        "queued_behind_delay": queued_behind,
+                        "clean": is_clean,
+                        "answered": bool(plan.replies_to_send),
+                        "recv_unix_ms": recv_unix_ms,
+                        "recv_mono_ms": round(t0 / 1e6, 3),
+                        "decode_ms": round(decode_ms, 6),
+                        "policy_ms": round(policy_ms, 6),
+                        "encode_ms": round(encode_ms, 6) if encode_ms is not None else None,
+                        "socket_write_ms": (
+                            round(socket_write_ms, 6) if socket_write_ms is not None else None
+                        ),
+                        "server_total_ms": round(server_total_ms, 6),
+                    }
+                )
 
                 if plan.close_connection:
                     break
@@ -1181,6 +1308,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Path to structured JSONL fault log (tick, epoch, session, fault kind, outcome).",
     )
     parser.add_argument(
+        "--timing-log",
+        default=None,
+        help=(
+            "Optional JSONL per-request timing log (one line per batch, including faulted and "
+            "unanswered batches; conn_id, batch_tick_id, lowest-slot session_id, durations)."
+        ),
+    )
+    parser.add_argument(
         "--summary-json",
         default=None,
         help="Path to write split p50/p95/p99 timing & fault summary JSON on shutdown.",
@@ -1193,7 +1328,10 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.await_session_relaunch and args.prior_eqtraj:
+        parser.error("--await-session-relaunch cannot be combined with --prior-eqtraj")
     offsets = tuple(float(tok.strip()) for tok in args.inject_offsets.split(",") if tok.strip())
     cfg = FaultScheduleConfig(
         baseline_sec=args.baseline_sec,
@@ -1211,6 +1349,7 @@ def main(argv: list[str] | None = None) -> None:
         schedule_config=cfg,
         prior_sessions_by_agent=prior_sessions,
         fault_log_path=args.fault_log,
+        timing_log_path=args.timing_log,
         summary_json_path=args.summary_json,
     )
     with contextlib.suppress(KeyboardInterrupt):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ from eq_agent_trainer.fault_test_policy import (
     SplitTimingTracker,
     build_arg_parser,
     load_prior_sessions_from_eqtraj,
+    main,
 )
 from eq_agent_trainer.ipc_server import AsyncIpcClient
 from tests.synthetic_fixtures import make_group_obs, make_solo_obs
@@ -589,3 +591,274 @@ def test_await_session_relaunch_arms_clock_only_after_all_ids_differ(tmp_path: P
     asyncio.run(_run())
     parsed = build_arg_parser().parse_args(["--await-session-relaunch"])
     assert parsed.await_session_relaunch is True
+
+
+def test_serve_forever_cancellation_writes_summary_json(tmp_path: Path) -> None:
+    """Cancelling `serve_forever()` (Ctrl+C path) writes `summary.json` without `RuntimeError`."""
+
+    async def _run() -> None:
+        summary_path = tmp_path / "shutdown_summary.json"
+        server = FaultTestPolicyServer(
+            host="127.0.0.1",
+            port=0,
+            summary_json_path=summary_path,
+        )
+        await server.start()
+        actual_port = server.bound_port
+        assert actual_port > 0
+
+        serve_task = asyncio.create_task(server.serve_forever())
+        await asyncio.sleep(0)
+
+        cli = AsyncIpcClient("127.0.0.1", actual_port)
+        await cli.connect()
+        rep = await cli.step(_make_six_agent_batch(1, session_base=2000))
+        assert rep is not None and rep.batch_tick_id == 1
+        await cli.close()
+
+        serve_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await serve_task
+
+        assert summary_path.is_file()
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        assert summary["port"] == actual_port
+        assert summary["clean_batches"] == 1
+        assert summary["batches_by_size"]["6"] == 1
+
+    asyncio.run(_run())
+
+
+def test_per_request_timing_log_covers_clean_faulted_unanswered_and_total_includes_scheduling(
+    tmp_path: Path,
+) -> None:
+    """`--timing-log` records every batch (lowest-slot session_id) with total incl. scheduling."""
+
+    async def _run() -> None:
+        now = [0.0]
+        timing_log = tmp_path / "timings.jsonl"
+        summary_path = tmp_path / "summary.json"
+        cfg = FaultScheduleConfig(
+            baseline_sec=10.0,
+            window_sec=60.0,
+            inject_offsets_sec=(10.0,),
+            min_batch_size=6,
+        )
+
+        async def _noop_sleep(_sec: float) -> None:
+            return None
+
+        server = FaultTestPolicyServer(
+            host="127.0.0.1",
+            port=0,
+            schedule_config=cfg,
+            timing_log_path=timing_log,
+            summary_json_path=summary_path,
+            clock=lambda: now[0],
+            sleep_fn=_noop_sleep,
+        )
+
+        # Wrap plan_dispatch with a tiny 2 ms spin so we prove server_total_ms includes scheduling!
+        orig_plan = server.controller.plan_dispatch
+
+        def _timed_plan(*args: object, **kwargs: object) -> object:
+            target_ns = time.perf_counter_ns() + 2_000_000
+            while time.perf_counter_ns() < target_ns:
+                pass
+            return orig_plan(*args, **kwargs)  # type: ignore[arg-type]
+
+        server.controller.plan_dispatch = _timed_plan  # type: ignore[method-assign]
+
+        await server.start()
+        try:
+            cli = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli.connect()
+
+            # 1. Clean batch with reversed slot order (5..0) -> lowest slot is agent 0 (sid=3000)
+            now[0] = 0.0
+            clean_batch = _make_six_agent_batch(1, session_base=3000)
+            clean_shuffled = dataclasses.replace(
+                clean_batch, steps=tuple(reversed(clean_batch.steps))
+            )
+            rep1 = await cli.step(clean_shuffled)
+            assert rep1 is not None and rep1.batch_tick_id == 1
+
+            # 2. Faulted answered batch: Window 1 delay_100ms at t=20s
+            now[0] = 20.0
+            rep2 = await cli.step(_make_six_agent_batch(2, session_base=3000))
+            assert rep2 is not None and rep2.batch_tick_id == 2
+
+            # 3. Unanswered faulted batch: Window 3 drop_reply at t=140s (10 + 2*60 + 10)
+            now[0] = 140.0
+            await cli.send_tick_batch(_make_six_agent_batch(3, session_base=3000))
+            # Send batch 4 cleanly to synchronize before closing
+            now[0] = 141.0
+            rep4 = await cli.step(_make_six_agent_batch(4, session_base=3000))
+            assert rep4 is not None and rep4.batch_tick_id == 4
+            await cli.close()
+        finally:
+            await server.stop()
+
+        rows = [json.loads(ln) for ln in timing_log.read_text(encoding="utf-8").splitlines()]
+        assert len(rows) == 4
+
+        required_fields = {
+            "conn_id",
+            "batch_tick_id",
+            "session_id",
+            "batch_size",
+            "fault_window",
+            "queued_behind_delay",
+            "clean",
+            "answered",
+            "recv_unix_ms",
+            "recv_mono_ms",
+            "decode_ms",
+            "policy_ms",
+            "encode_ms",
+            "socket_write_ms",
+            "server_total_ms",
+        }
+        for row in rows:
+            assert required_fields <= set(row)
+            assert row["conn_id"] == 1
+            assert row["session_id"] == 3000  # lowest agent_id (0), NOT reversed index 0 (agent 5)
+            assert row["batch_size"] == 6
+
+        # Row 0 (clean): server_total_ms includes the 2 ms scheduling step!
+        r0 = rows[0]
+        assert r0["fault_window"] is None and r0["clean"] is True and r0["answered"] is True
+        parts0 = r0["decode_ms"] + r0["policy_ms"] + r0["encode_ms"] + r0["socket_write_ms"]
+        assert r0["server_total_ms"] >= parts0 + 1.5
+
+        # Summary clean server_total_ms ALSO includes the 2 ms scheduling step!
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        t6 = summary["timings_ms_by_batch_size"]["6"]
+        assert t6["server_total_ms"]["p50"] >= (
+            t6["decode_ms"]["p50"]
+            + t6["policy_ms"]["p50"]
+            + t6["encode_ms"]["p50"]
+            + t6["socket_write_ms"]["p50"]
+            + 1.5
+        )
+
+        # Row 1 (delay_100ms): faulted & answered
+        assert rows[1]["fault_window"] == "delay_100ms"
+        assert rows[1]["clean"] is False and rows[1]["answered"] is True
+
+        # Row 2 (drop_reply): faulted & unanswered
+        assert rows[2]["fault_window"] == "drop_reply"
+        assert rows[2]["clean"] is False and rows[2]["answered"] is False
+        assert rows[2]["encode_ms"] is None and rows[2]["socket_write_ms"] is None
+        assert rows[2]["server_total_ms"] >= 1.5
+
+        # Row 3 (clean after drop)
+        assert rows[3]["fault_window"] is None and rows[3]["clean"] is True
+
+    asyncio.run(_run())
+
+
+def test_queued_batches_behind_delay_are_marked_and_excluded_from_clean(tmp_path: Path) -> None:
+    """Batches queued behind a 350 ms delay are marked and excluded from clean timings."""
+
+    async def _run() -> None:
+        now = [0.0]
+        timing_log = tmp_path / "queued_timings.jsonl"
+        summary_path = tmp_path / "queued_summary.json"
+        delay_entered = asyncio.Event()
+        release_delay = asyncio.Event()
+
+        async def _gated_sleep(_sec: float) -> None:
+            delay_entered.set()
+            await release_delay.wait()
+
+        cfg = FaultScheduleConfig(
+            baseline_sec=10.0,
+            window_sec=60.0,
+            inject_offsets_sec=(10.0,),
+            min_batch_size=6,
+        )
+        server = FaultTestPolicyServer(
+            host="127.0.0.1",
+            port=0,
+            schedule_config=cfg,
+            timing_log_path=timing_log,
+            summary_json_path=summary_path,
+            clock=lambda: now[0],
+            sleep_fn=_gated_sleep,
+        )
+        await server.start()
+        try:
+            cli = AsyncIpcClient("127.0.0.1", server.bound_port)
+            await cli.connect()
+
+            # 1. Clean baseline batch (tick 1)
+            now[0] = 0.0
+            assert (await cli.step(_make_six_agent_batch(1, session_base=4000))) is not None
+
+            # 2. Trigger Window 2 delay_350ms_moving at t=80s (10 + 60 + 10)
+            now[0] = 80.0
+            await cli.send_tick_batch(_make_six_agent_batch(2, session_base=4000, moving=True))
+            await asyncio.wait_for(delay_entered.wait(), timeout=2.0)
+
+            # While server is sleeping for 350 ms, pipeline 3 more batches (ticks 3, 4, 5)!
+            for q_tick in (3, 4, 5):
+                now[0] = 80.0 + (q_tick - 2) * 0.1
+                await cli.send_tick_batch(
+                    _make_six_agent_batch(q_tick, session_base=4000, moving=True)
+                )
+            # Let loopback TCP deliver all 3 queued frames into the server's receive buffer
+            await asyncio.sleep(0.05)
+
+            # Release the 350 ms delay and collect replies 2, 3, 4, 5
+            release_delay.set()
+            for expected_tick in (2, 3, 4, 5):
+                rep = await cli.recv_action_batch()
+                assert rep is not None and rep.batch_tick_id == expected_tick
+
+            # After queue drains, next batch (tick 6) is genuinely clean again!
+            await asyncio.sleep(0.02)
+            now[0] = 81.0
+            rep6 = await cli.step(_make_six_agent_batch(6, session_base=4000, moving=True))
+            assert rep6 is not None and rep6.batch_tick_id == 6
+            await cli.close()
+        finally:
+            await server.stop()
+
+        rows = [json.loads(ln) for ln in timing_log.read_text(encoding="utf-8").splitlines()]
+        assert [r["batch_tick_id"] for r in rows] == [1, 2, 3, 4, 5, 6]
+        # Tick 1: clean
+        assert rows[0]["clean"] is True and rows[0]["queued_behind_delay"] is None
+        # Tick 2: delayed fault
+        assert rows[1]["fault_window"] == "delay_350ms_moving"
+        assert rows[1]["clean"] is False and rows[1]["queued_behind_delay"] is None
+        # Ticks 3, 4, 5: marked queued_behind_delay and NOT clean!
+        for q_row in rows[2:5]:
+            assert q_row["fault_window"] is None
+            assert q_row["queued_behind_delay"] == "delay_350ms_moving"
+            assert q_row["clean"] is False
+        # Tick 6: clean again after backlog drained
+        assert rows[5]["clean"] is True and rows[5]["queued_behind_delay"] is None
+
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        assert summary["clean_batches"] == 2
+        assert summary["faulted_batches"] == 1
+        assert summary["queued_behind_delay_batches"] == 3
+        assert summary["timings_ms_by_batch_size"]["6"]["count"] == 2
+
+    asyncio.run(_run())
+
+
+def test_refuses_prior_eqtraj_combined_with_await_session_relaunch() -> None:
+    """`--prior-eqtraj` and `--await-session-relaunch` are refused in both API and CLI."""
+    with pytest.raises(ValueError, match="cannot be combined"):
+        FaultTestPolicyServer(
+            host="127.0.0.1",
+            port=0,
+            schedule_config=FaultScheduleConfig(await_session_relaunch=True),
+            prior_sessions_by_agent={0: [1234]},
+        )
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--await-session-relaunch", "--prior-eqtraj", "part_a.eqtraj"])
+    assert exc_info.value.code != 0
