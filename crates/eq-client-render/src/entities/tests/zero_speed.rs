@@ -324,7 +324,8 @@ fn flight_appearance_stops_a_zero_speed_fall_without_replaying_the_position() {
             .world()
             .spawn(5)
             .unwrap()
-            .reported;
+            .motion_report()
+            .at;
         let appearance = |app: &mut App, mode| {
             testing::news(
                 &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -346,7 +347,8 @@ fn flight_appearance_stops_a_zero_speed_fall_without_replaying_the_position() {
                 .world()
                 .spawn(5)
                 .unwrap()
-                .reported,
+                .motion_report()
+                .at,
             reported
         );
         appearance(&mut app, FlyMode::Off);

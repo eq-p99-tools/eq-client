@@ -18,17 +18,27 @@ const CALL: Duration = Duration::from_millis(50);
 /// neither, stays where it was reported.
 #[must_use]
 pub fn carried_since(dialect: GameDialect, spawn: &SpawnState, elapsed: Duration) -> Carried {
-    let mut carried = Carried::reported(
+    carry_from(
         dialect,
-        spawn.kind,
-        spawn.race,
-        spawn.position,
-        spawn.velocity,
-        spawn.forward,
-    );
+        spawn,
+        (spawn.position, spawn.velocity, spawn.forward),
+        elapsed,
+    )
+}
+
+/// A live spawn supplies its saved motion independently of its current
+/// appearance and kind. Packet fixtures supply the motion on the packet.
+pub(crate) fn carry_from(
+    dialect: GameDialect,
+    spawn: &SpawnState,
+    (position, velocity, forward): (WorldPosition, [f32; 3], f32),
+    elapsed: Duration,
+) -> Carried {
+    let mut carried =
+        Carried::reported(dialect, spawn.kind, spawn.race, position, velocity, forward);
     // Exactly zero is what a standing report sends.
     #[allow(clippy::float_cmp)]
-    let standing = spawn.velocity == [0.0; 3] && spawn.forward == 0.0;
+    let standing = velocity == [0.0; 3] && forward == 0.0;
     let mut left = if standing { Duration::ZERO } else { elapsed };
     while !left.is_zero() {
         let call = left.min(CALL);
@@ -40,7 +50,7 @@ pub fn carried_since(dialect: GameDialect, spawn: &SpawnState, elapsed: Duration
         .iter()
         .all(|value| value.is_finite())
     {
-        carried.position = spawn.position;
+        carried.position = position;
     }
     carried
 }

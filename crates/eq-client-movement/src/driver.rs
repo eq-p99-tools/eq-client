@@ -381,8 +381,8 @@ impl<'a> Step<'a> {
                 && desired_range >= 0.
                 && id != 0
                 && !world.is_player(id)
-                && matches!(actor.kind, SpawnKind::Player | SpawnKind::Npc)
-                && world.can_see(actor)
+                && matches!(actor.state.kind, SpawnKind::Player | SpawnKind::Npc)
+                && world.can_see(&actor.state)
         }) else {
             self.driver.clear();
             return None;
@@ -390,9 +390,8 @@ impl<'a> Step<'a> {
         let ground = self.start(Destination::Actor(id, revision, desired_range, behind))?;
         // A lease can begin between reports. Start at the report's own
         // timestamp even when the destination or route was just reset.
-        let carried = world
-            .spawn(id)?
-            .carried(world.generation(), self.frame.instant);
+        let carried = target.carried(world.generation(), self.frame.instant);
+        let target = &target.state;
         let scale = self.frame.client.model_scale();
         let zone = ZoneScale {
             classic_reduced: world.classic_model_scale_flag().is_some_and(|n| n != 0),
@@ -776,7 +775,7 @@ mod tests {
         }]);
         let collision = floor();
         let mut input = frame(&session, &collision);
-        input.instant = session.world.spawn(2).unwrap().reported + Duration::from_secs(1);
+        input.instant = session.world.spawn(2).unwrap().motion_report().at + Duration::from_secs(1);
         let guide = Driver::default()
             .frame(input)
             .stick(2, revision, 5., false)

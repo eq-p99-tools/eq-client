@@ -359,7 +359,7 @@ pub fn their_speed(
     generation: eq_client_core::GameDialect,
 ) -> f32 {
     const OVER: std::time::Duration = std::time::Duration::from_millis(250);
-    let at = |elapsed| eq_client_core::entities::carried(generation, &spawn.state, elapsed);
+    let at = |elapsed| spawn.carried_since(generation, elapsed).position;
     let (a, b) = (at(std::time::Duration::ZERO), at(OVER));
     Vec2::new(b.x - a.x, b.y - a.y).length() / OVER.as_secs_f32()
 }

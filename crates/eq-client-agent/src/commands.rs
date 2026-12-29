@@ -517,7 +517,7 @@ pub(crate) mod tests {
         );
         let mut later = ctx;
         later.stamp.created =
-            w.spawn(spawn_id).unwrap().reported + std::time::Duration::from_secs(5);
+            w.spawn(spawn_id).unwrap().motion_report().at + std::time::Duration::from_secs(5);
         assert_eq!(later.command(&w, skill()), Err(Why::OutOfMeleeRange));
         game(&mut w, WorldEvent::Spawns(vec![npc(spawn_id)]));
         for stale in [attack(), skill(), choose()] {

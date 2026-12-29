@@ -2,7 +2,7 @@
 //! them, its doors and ground objects, and the corpse or merchant the player
 //! is dealing with. All of it is the zone's, so leaving the zone forgets it
 //! in one step.
-use super::{Ignored, Notice, Spawn, spell_impact::ImpactRange, trade::Trade};
+use super::{Ignored, MotionReport, Notice, Spawn, spell_impact::ImpactRange, trade::Trade};
 use crate::{
     PostureState, SpawnKind, SpawnState, WorldPosition,
     combat::ConColor,
@@ -178,19 +178,17 @@ impl Zone {
             }
             self.clear_spawn(spawn.spawn_id);
             *revision = revision.wrapping_add(1);
+            let mut state = spawn.clone();
+            still_if_corpse(&mut state);
             self.spawns.insert(
                 spawn.spawn_id,
                 Spawn {
-                    state: {
-                        let mut state = spawn.clone();
-                        still_if_corpse(&mut state);
-                        state
-                    },
+                    motion_report: MotionReport::new(&state, now),
+                    state,
                     health: spawn.hp_percent,
                     posture: None,
                     revision: *revision,
                     incarnation: *revision,
-                    reported: now,
                     helm: spawn.appearance.show_helm,
                 },
             );
@@ -333,7 +331,7 @@ impl Zone {
             spawn.state.velocity = velocity;
             spawn.state.forward = forward;
             still_if_corpse(&mut spawn.state);
-            spawn.reported = now;
+            spawn.motion_report = MotionReport::new(&spawn.state, now);
         }
     }
 
@@ -367,8 +365,13 @@ impl Zone {
     /// A corpse lies somewhere new, facing as it did.
     pub(super) fn corpse_moved(&mut self, id: u16, [x, y, z]: [f32; 3]) {
         if let Some(spawn) = self.spawns.get_mut(&id) {
-            let position = &mut spawn.state.position;
-            (position.x, position.y, position.z) = (x, y, z);
+            spawn.motion_report.position = WorldPosition {
+                x,
+                y,
+                z,
+                ..spawn.motion_report.position
+            };
+            spawn.state.position = spawn.motion_report.position;
         }
     }
 
@@ -376,11 +379,15 @@ impl Zone {
     /// side of the death event, which owns the change to corpse kind.
     pub(super) fn corpse_placed(&mut self, id: u16, [x, y, z]: [f32; 3], now: Instant) {
         if let Some(spawn) = self.spawns.get_mut(&id) {
-            let position = &mut spawn.state.position;
-            (position.x, position.y, position.z) = (x, y, z);
+            spawn.state.position = WorldPosition {
+                x,
+                y,
+                z,
+                ..spawn.motion_report.position
+            };
             spawn.state.velocity = [0.0; 3];
             spawn.state.forward = 0.0;
-            spawn.reported = now;
+            spawn.motion_report = MotionReport::new(&spawn.state, now);
         }
     }
 
@@ -404,13 +411,13 @@ impl Zone {
             spawn.health = Some(0);
             self.health_reports.remove(&id);
             let kind = spawn.state.kind.corpse();
-            if kind != spawn.state.kind {
+            let converted = kind != spawn.state.kind;
+            if converted {
                 self.deaths.insert(id, now);
                 if let Some(name) = name {
                     spawn.state.name = name.into();
                 }
                 spawn.state.position = spawn.carried(dialect, now);
-                spawn.reported = now;
                 if crate::generations::dialect(dialect).corpse_conversion_clears_flight {
                     spawn.state.appearance.fly_mode = crate::outfit::FlyMode::Off;
                 }
@@ -418,6 +425,9 @@ impl Zone {
             spawn.state.kind = kind;
             spawn.state.pet_owner = None;
             still_if_corpse(&mut spawn.state);
+            if converted {
+                spawn.motion_report = MotionReport::new(&spawn.state, now);
+            }
             spawn.build_head();
             spawn.revision = *revision;
         }

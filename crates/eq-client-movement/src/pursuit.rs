@@ -36,24 +36,25 @@ pub fn chase(
 ) -> Result<Chase, &'static str> {
     let id = awaited.ok_or("chase needs a target")?;
     let spawn = match world.spawn(id) {
-        Some(spawn) if spawn.state.kind != SpawnKind::NpcCorpse => &spawn.state,
+        Some(spawn) if spawn.state.kind != SpawnKind::NpcCorpse => spawn,
         _ => return Ok(Chase::Caught),
     };
     if elapsed >= limit {
         return Ok(Chase::OutOfTime);
     }
+    let origin = spawn.reported_position();
     let since = match *seen {
-        Some((position, at)) if position == spawn.position => at,
+        Some((position, at)) if position == origin => at,
         _ => {
-            *seen = Some((spawn.position, elapsed));
+            *seen = Some((origin, elapsed));
             elapsed
         }
     };
-    Ok(Chase::Aim(eq_client_core::entities::carried(
-        world.generation(),
-        spawn,
-        elapsed.saturating_sub(since),
-    )))
+    Ok(Chase::Aim(
+        spawn
+            .carried_since(world.generation(), elapsed.saturating_sub(since))
+            .position,
+    ))
 }
 
 /// Never pursue a replacement under the original spawn number.
@@ -64,13 +65,13 @@ pub fn pinned(
     world: &ClientWorld,
     id: u16,
     identity: Option<(u64, u64)>,
-) -> Result<&eq_client_core::SpawnState, &'static str> {
+) -> Result<&eq_client_core::world::Spawn, &'static str> {
     let spawn = world.spawn(id).ok_or("chase lost its original target")?;
     if identity.is_none() || identity != world.session_id().map(|session| (session, spawn.revision))
     {
         return Err("chase target or admission was replaced");
     }
-    Ok(&spawn.state)
+    Ok(spawn)
 }
 
 /// The EQ heading and flat distance from a render origin to an EQ point.

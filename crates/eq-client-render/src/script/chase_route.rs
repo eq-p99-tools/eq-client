@@ -25,7 +25,8 @@ pub(super) fn aim(
 ) -> Result<Option<eq_client_core::WorldPosition>, String> {
     let world = online.world();
     let id = script.awaited.ok_or("chase needs its original target")?;
-    let target = pinned(world, id, script.chase_actor)?;
+    let actor = pinned(world, id, script.chase_actor)?;
+    let target = &actor.state;
     let ground = Ground::new(world, client, body, collision, airborne, script.allow_drops)
         .ok_or("chase needs a current player")?;
     let collision = &ground.collision;
@@ -49,7 +50,7 @@ pub(super) fn aim(
         script
             .progress
             .event("Chase finding a safe route around a drop".to_owned());
-        debug!(id, ?feet, ?goal, ?carried, raw_target = ?target.position,
+        debug!(id, ?feet, ?goal, ?carried, raw_target = ?actor.reported_position(),
             target_model = ?(target.race, target.gender, target.size),
             allow_damaging_drops = script.allow_drops,
             "Script chase direct path needs a safe route");

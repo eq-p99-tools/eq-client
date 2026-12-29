@@ -98,6 +98,22 @@ submission sends `CreateCharacter` through `Outbox`. Refusals retain the draft,
 new lists invalidate it, and success selects the confirmed character without
 entering. Creation claims `keys::Typing` before chat, Escape and gameplay input.
 
+## Spawn positions
+
+A network `SpawnState` describes a report. Inside the world,
+`Spawn.state.position` is the client's believed place. It is currently
+set on updates only. Use `Spawn::carried` for the place at a particular
+tick. The carry always starts from the private motion report, including
+its time, velocity and forward input. A first death freezes the carried
+place. A server placement replaces it.
+
+Use `reported_position()` only for a comparison or diagnostic that needs
+the report itself. The renderer also needs `motion_report()` for late
+catch-up and for converting a rider into the boat's frame. The
+[reader list](crates/eq-client-assets/tests/motion_reports.rs) records the
+other exceptions. Carrying from the current place would count the same
+movement twice.
+
 ## Ordered work and asynchronous outcomes
 
 The renderer keeps its resource registration and frame graph in `systems`,

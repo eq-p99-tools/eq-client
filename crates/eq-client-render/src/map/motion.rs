@@ -139,19 +139,21 @@ fn travel(world: &ClientWorld, id: u16, dialect: GameDialect, now: Instant) -> O
         return None;
     }
     let spawn = world.spawn(id)?;
-    let state = &spawn.state;
-    if state.kind != SpawnKind::Npc
-        || now.saturating_duration_since(spawn.reported) > REPORT_FRESHNESS
-        || !state
+    let report = spawn.motion_report();
+    if spawn.state.kind != SpawnKind::Npc
+        || now.saturating_duration_since(report.at) > REPORT_FRESHNESS
+        || !report
             .velocity
             .into_iter()
-            .chain([state.forward, state.position.heading])
+            .chain([report.forward, report.position.heading])
             .all(f32::is_finite)
     {
         return None;
     }
-    let next = eq_client_core::entities::carried(dialect, state, Duration::from_millis(50));
-    unit(map_point(next) - map_point(state.position))
+    let next = spawn
+        .carried_since(dialect, Duration::from_millis(50))
+        .position;
+    unit(map_point(next) - map_point(report.position))
 }
 
 fn unit(delta: Vec2) -> Option<Vec2> {
