@@ -2,17 +2,19 @@ use super::*;
 
 #[test]
 fn navigation_identity_tracks_planes_and_liquid_assignments() {
-    let mut regions = ZoneRegions {
-        nodes: vec![Node {
-            normal: [0.0, 1.0, 0.0],
-            distance: 0.0,
-            region: Some(0),
-            front: None,
-            back: None,
-        }],
-        liquids: BTreeMap::from([(0, Liquid::Water)]),
-        ..Default::default()
-    };
+    let mut regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![Node {
+                normal: [0.0, 1.0, 0.0],
+                distance: 0.0,
+                region: Some(0),
+                front: None,
+                back: None,
+            }],
+            ..ZoneTree::default()
+        },
+        BTreeMap::from([(0, Liquid::Water)]),
+    );
     let first = regions.liquid_fingerprint();
     assert_eq!(regions.clone().liquid_fingerprint(), first);
     regions.nodes[0].distance = 1.0;
@@ -107,10 +109,15 @@ fn the_space_inside_a_solid_is_dry_for_a_body_and_still_no_region() {
         front: Some(1),
         back,
     };
-    let quay = |back| ZoneRegions {
-        nodes: vec![plane(back), leaf(0)],
-        kinds: BTreeMap::from([(0, RegionKind::WATER)]),
-        ..ZoneRegions::default()
+    let quay = |back| {
+        ZoneRegions::from_tree(
+            ZoneTree {
+                nodes: vec![plane(back), leaf(0)],
+                kinds: BTreeMap::from([(0, RegionKind::WATER)]),
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        )
     };
     let (water, solid) = ([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
     let regions = quay(None);
@@ -142,28 +149,31 @@ fn exit_floor_clipping_finds_a_narrow_source_region_not_its_arrival_coordinates(
         position: [9000.0, 8000.0, 7000.0],
         heading: 0.0,
     };
-    let regions = ZoneRegions {
-        nodes: vec![
-            Node {
-                normal: [1.0, 0.0, 0.0],
-                distance: -10.0,
-                region: None,
-                front: Some(1),
-                back: Some(3),
-            },
-            Node {
-                normal: [-1.0, 0.0, 0.0],
-                distance: 10.01,
-                region: None,
-                front: Some(2),
-                back: Some(3),
-            },
-            leaf(0),
-            leaf(1),
-        ],
-        routes: BTreeMap::from([(0, arrival)]),
-        ..ZoneRegions::default()
-    };
+    let regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                Node {
+                    normal: [1.0, 0.0, 0.0],
+                    distance: -10.0,
+                    region: None,
+                    front: Some(1),
+                    back: Some(3),
+                },
+                Node {
+                    normal: [-1.0, 0.0, 0.0],
+                    distance: 10.01,
+                    region: None,
+                    front: Some(2),
+                    back: Some(3),
+                },
+                leaf(0),
+                leaf(1),
+            ],
+            routes: BTreeMap::from([(0, arrival)]),
+            ..ZoneTree::default()
+        },
+        BTreeMap::new(),
+    );
     // No vertex lies in the narrow x10..10.01 region.
     let floors = [[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0], [20.0, 0.0, 0.0]]];
     let points = regions.zone_line_floor_points(&floors, 3.75, |line| line == arrival, &|| false);
@@ -182,21 +192,24 @@ fn exit_floor_clipping_finds_a_narrow_source_region_not_its_arrival_coordinates(
 
 #[test]
 fn exit_floor_clipping_uses_actor_origin_height_and_rejects_walls() {
-    let regions = ZoneRegions {
-        nodes: vec![
-            Node {
-                normal: [0.0, 1.0, 0.0],
-                distance: -3.0,
-                region: None,
-                front: Some(1),
-                back: Some(2),
-            },
-            leaf(0),
-            leaf(1),
-        ],
-        routes: BTreeMap::from([(0, ZoneLine::Reference(7))]),
-        ..ZoneRegions::default()
-    };
+    let regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                Node {
+                    normal: [0.0, 1.0, 0.0],
+                    distance: -3.0,
+                    region: None,
+                    front: Some(1),
+                    back: Some(2),
+                },
+                leaf(0),
+                leaf(1),
+            ],
+            routes: BTreeMap::from([(0, ZoneLine::Reference(7))]),
+            ..ZoneTree::default()
+        },
+        BTreeMap::new(),
+    );
     let floors = [[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0], [20.0, 0.0, 0.0]]];
     assert_eq!(
         regions.zone_line_floor_points(&floors, 2.0, |_| true, &|| false),
@@ -222,25 +235,27 @@ fn exit_floor_clipping_uses_actor_origin_height_and_rejects_walls() {
 }
 
 fn tree() -> ZoneRegions {
-    ZoneRegions {
-        nodes: vec![
-            Node {
-                normal: [1.0, 0.0, 0.0],
-                distance: -10.0,
-                region: None,
-                front: Some(1),
-                back: Some(2),
-            },
-            leaf(0),
-            leaf(1),
-        ],
-        routes: BTreeMap::from([(0, ZoneLine::Reference(7))]),
-        liquids: BTreeMap::new(),
-        media: BTreeMap::new(),
-        kinds: BTreeMap::new(),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-    }
+    ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                Node {
+                    normal: [1.0, 0.0, 0.0],
+                    distance: -10.0,
+                    region: None,
+                    front: Some(1),
+                    back: Some(2),
+                },
+                leaf(0),
+                leaf(1),
+            ],
+            routes: BTreeMap::from([(0, ZoneLine::Reference(7))]),
+            media: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+        },
+        BTreeMap::new(),
+    )
 }
 
 #[test]
@@ -254,32 +269,34 @@ fn movement_region_boundary_uses_the_endpoint_and_allows_zones_without_a_tree() 
 
 #[test]
 fn segment_detects_a_thin_boundary_that_both_endpoints_miss() {
-    let regions = ZoneRegions {
-        nodes: vec![
-            Node {
-                normal: [1.0, 0.0, 0.0],
-                distance: -10.0,
-                region: None,
-                front: Some(1),
-                back: Some(2),
-            },
-            Node {
-                normal: [1.0, 0.0, 0.0],
-                distance: -10.125,
-                region: None,
-                front: Some(2),
-                back: Some(3),
-            },
-            leaf(1),
-            leaf(0),
-        ],
-        routes: BTreeMap::from([(0, ZoneLine::Reference(7))]),
-        liquids: BTreeMap::new(),
-        media: BTreeMap::new(),
-        kinds: BTreeMap::new(),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-    };
+    let regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                Node {
+                    normal: [1.0, 0.0, 0.0],
+                    distance: -10.0,
+                    region: None,
+                    front: Some(1),
+                    back: Some(2),
+                },
+                Node {
+                    normal: [1.0, 0.0, 0.0],
+                    distance: -10.125,
+                    region: None,
+                    front: Some(2),
+                    back: Some(3),
+                },
+                leaf(1),
+                leaf(0),
+            ],
+            routes: BTreeMap::from([(0, ZoneLine::Reference(7))]),
+            media: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+        },
+        BTreeMap::new(),
+    );
     let start = [9.0, 0.0, 0.0];
     let end = [11.0, 0.0, 0.0];
     assert!(regions.zone_line_at(start).is_none());
@@ -340,21 +357,23 @@ fn layers() -> ZoneRegions {
         front: Some(front),
         back: Some(back),
     };
-    ZoneRegions {
-        nodes: vec![
-            flat(0.0, 1, 2),
-            leaf(0),
-            flat(0.125, 3, 4),
-            leaf(1),
-            leaf(2),
-        ],
-        routes: BTreeMap::new(),
-        liquids: BTreeMap::from([(1, Liquid::Lava), (2, Liquid::Water)]),
-        media: BTreeMap::from([(1, Medium::Lava), (2, Medium::Water)]),
-        kinds: BTreeMap::new(),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-    }
+    ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                flat(0.0, 1, 2),
+                leaf(0),
+                flat(0.125, 3, 4),
+                leaf(1),
+                leaf(2),
+            ],
+            routes: BTreeMap::new(),
+            media: BTreeMap::from([(1, Medium::Lava), (2, Medium::Water)]),
+            kinds: BTreeMap::new(),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+        },
+        BTreeMap::from([(1, Liquid::Lava), (2, Liquid::Water)]),
+    )
 }
 
 #[test]
@@ -566,21 +585,23 @@ fn every_water_kind_keeps_forbidden_and_unknown_surface_exit_spans() {
         RegionKind::WATER_2,
         RegionKind::WATER_3,
     ] {
-        let mut regions = ZoneRegions {
-            nodes: vec![
-                split(0.0, 2, 1),
-                leaf(0),
-                split(-0.0625, 4, 3),
-                leaf(1),
-                leaf(2),
-            ],
-            routes: BTreeMap::new(),
-            liquids: BTreeMap::new(),
-            media: BTreeMap::from([(0, kind.medium()), (1, Medium::Lava)]),
-            kinds: BTreeMap::from([(0, kind), (1, RegionKind::LAVA)]),
-            boundaries_inclusive: false,
-            dead_lines: Vec::new(),
-        }
+        let mut regions = ZoneRegions::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    split(0.0, 2, 1),
+                    leaf(0),
+                    split(-0.0625, 4, 3),
+                    leaf(1),
+                    leaf(2),
+                ],
+                routes: BTreeMap::new(),
+                media: BTreeMap::from([(0, kind.medium()), (1, Medium::Lava)]),
+                kinds: BTreeMap::from([(0, kind), (1, RegionKind::LAVA)]),
+                boundaries_inclusive: false,
+                dead_lines: Vec::new(),
+            },
+            BTreeMap::new(),
+        )
         .with_titanium_liquids();
         let (wet, air) = ([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         assert!(!regions.water_surface_exit(wet, air), "lava: {kind:?}");
@@ -646,21 +667,23 @@ fn first_liquid_gap_follows_the_segment_and_ignores_wet_seams() {
         front: Some(front),
         back: Some(back),
     };
-    let mut regions = ZoneRegions {
-        nodes: vec![
-            split(0.0, 2, 1),
-            leaf(0),
-            split(-0.0625, 4, 3),
-            leaf(1),
-            leaf(2),
-        ],
-        routes: BTreeMap::new(),
-        liquids: BTreeMap::from([(0, Liquid::Water), (2, Liquid::Water)]),
-        media: BTreeMap::new(),
-        kinds: BTreeMap::new(),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-    };
+    let mut regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                split(0.0, 2, 1),
+                leaf(0),
+                split(-0.0625, 4, 3),
+                leaf(1),
+                leaf(2),
+            ],
+            routes: BTreeMap::new(),
+            media: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+        },
+        BTreeMap::from([(0, Liquid::Water), (2, Liquid::Water)]),
+    );
     let (a, b) = ([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
     assert_eq!(
         regions.first_outside(a, b, Liquid::Water),
@@ -677,25 +700,27 @@ fn first_liquid_gap_follows_the_segment_and_ignores_wet_seams() {
 
 #[test]
 fn a_water_surface_exit_requires_resolved_air_and_no_other_medium() {
-    let mut regions = ZoneRegions {
-        nodes: vec![
-            Node {
-                normal: [0.02, 1.0, 0.0],
-                distance: 0.0,
-                region: None,
-                front: Some(1),
-                back: Some(2),
-            },
-            leaf(0),
-            leaf(1),
-        ],
-        routes: BTreeMap::new(),
-        liquids: BTreeMap::from([(1, Liquid::Water)]),
-        media: BTreeMap::from([(1, Medium::Water)]),
-        kinds: BTreeMap::new(),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-    };
+    let mut regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                Node {
+                    normal: [0.02, 1.0, 0.0],
+                    distance: 0.0,
+                    region: None,
+                    front: Some(1),
+                    back: Some(2),
+                },
+                leaf(0),
+                leaf(1),
+            ],
+            routes: BTreeMap::new(),
+            media: BTreeMap::from([(1, Medium::Water)]),
+            kinds: BTreeMap::new(),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+        },
+        BTreeMap::from([(1, Liquid::Water)]),
+    );
     let (water, air) = ([-1.0, -0.01, 0.0], [1.0, -0.01, 0.0]);
     assert!(regions.water_surface_exit(water, air));
     assert!(!regions.water_surface_exit(air, water));
@@ -718,21 +743,23 @@ fn a_water_surface_exit_cannot_skip_a_thin_other_medium() {
         front: Some(front),
         back: Some(back),
     };
-    let mut regions = ZoneRegions {
-        nodes: vec![
-            split(0.0, 2, 1),
-            leaf(0),
-            split(-0.0625, 4, 3),
-            leaf(1),
-            leaf(2),
-        ],
-        routes: BTreeMap::new(),
-        liquids: BTreeMap::from([(0, Liquid::Water)]),
-        media: BTreeMap::from([(0, Medium::Water), (1, Medium::OtherSubmerging)]),
-        kinds: BTreeMap::new(),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-    };
+    let mut regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                split(0.0, 2, 1),
+                leaf(0),
+                split(-0.0625, 4, 3),
+                leaf(1),
+                leaf(2),
+            ],
+            routes: BTreeMap::new(),
+            media: BTreeMap::from([(0, Medium::Water), (1, Medium::OtherSubmerging)]),
+            kinds: BTreeMap::new(),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+        },
+        BTreeMap::from([(0, Liquid::Water)]),
+    );
     for medium in [Medium::OtherSubmerging, Medium::Lava] {
         regions.media.insert(1, medium);
         assert!(!regions.water_surface_exit([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
@@ -751,21 +778,23 @@ fn surface_motion_preserves_exact_kind_and_the_entire_bsp_path() {
         back: Some(back),
     };
     for water in [RegionKind::WATER, RegionKind::WATER_2, RegionKind::WATER_3] {
-        let mut regions = ZoneRegions {
-            nodes: vec![
-                split(0., 2, 1),
-                leaf(0),
-                split(-0.0625, 4, 3),
-                leaf(1),
-                leaf(2),
-            ],
-            routes: BTreeMap::new(),
-            liquids: BTreeMap::from([(0, Liquid::Water)]),
-            media: BTreeMap::from([(0, Medium::Water)]),
-            kinds: BTreeMap::from([(0, water)]),
-            boundaries_inclusive: false,
-            dead_lines: Vec::new(),
-        };
+        let mut regions = ZoneRegions::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    split(0., 2, 1),
+                    leaf(0),
+                    split(-0.0625, 4, 3),
+                    leaf(1),
+                    leaf(2),
+                ],
+                routes: BTreeMap::new(),
+                media: BTreeMap::from([(0, Medium::Water)]),
+                kinds: BTreeMap::from([(0, water)]),
+                boundaries_inclusive: false,
+                dead_lines: Vec::new(),
+            },
+            BTreeMap::from([(0, Liquid::Water)]),
+        );
         let (wet, air) = ([-1., 0., 0.], [1., 0., 0.]);
         assert_eq!(regions.surface_motion_region(wet), Some(water));
         assert!(regions.surface_motion_segment(wet, air, water));
@@ -855,22 +884,24 @@ fn water_kind_alone_cannot_establish_the_same_water_region_below() {
         front: Some(front),
         back: Some(back),
     };
-    let regions = ZoneRegions {
-        nodes: vec![
-            split([1., 0., 0.], -0.5, 4, 1),
-            split([0., 1., 0.], 0., 3, 2),
-            leaf(0),
-            leaf(2),
-            split([0., 1., 0.], 100., 3, 5),
-            leaf(1),
-        ],
-        routes: BTreeMap::new(),
-        liquids: BTreeMap::from([(0, Liquid::Water), (1, Liquid::Water)]),
-        kinds: BTreeMap::from([(0, RegionKind::WATER), (1, RegionKind::WATER)]),
-        boundaries_inclusive: false,
-        dead_lines: Vec::new(),
-        media: BTreeMap::from([(0, Medium::Water), (1, Medium::Water)]),
-    };
+    let regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![
+                split([1., 0., 0.], -0.5, 4, 1),
+                split([0., 1., 0.], 0., 3, 2),
+                leaf(0),
+                leaf(2),
+                split([0., 1., 0.], 100., 3, 5),
+                leaf(1),
+            ],
+            routes: BTreeMap::new(),
+            kinds: BTreeMap::from([(0, RegionKind::WATER), (1, RegionKind::WATER)]),
+            boundaries_inclusive: false,
+            dead_lines: Vec::new(),
+            media: BTreeMap::from([(0, Medium::Water), (1, Medium::Water)]),
+        },
+        BTreeMap::from([(0, Liquid::Water), (1, Liquid::Water)]),
+    );
     assert_eq!(
         regions.surface_motion_water_identity([0., -0.1, 0.]),
         Some(0)
@@ -995,6 +1026,31 @@ fn positive_plane_side_enters_boundary_and_invalid_queries_fail_closed() {
     assert_eq!(regions.zone_line_at([11.0, 0.0, 0.0]), None);
     regions.nodes[0].front = Some(99);
     assert_eq!(regions.zone_line_at([11.0, 0.0, 0.0]), None);
+}
+
+#[test]
+fn clones_and_titanium_views_share_one_tree() {
+    let regions = ZoneRegions::from_tree(
+        ZoneTree {
+            nodes: vec![leaf(0)],
+            kinds: BTreeMap::from([(0, RegionKind::LAVA)]),
+            ..ZoneTree::default()
+        },
+        BTreeMap::from([(0, Liquid::Lava)]),
+    );
+    let clone = regions.clone();
+    assert!(Arc::ptr_eq(&regions.tree, &clone.tree));
+    let guarded = regions.clone().with_titanium_liquids();
+    let own = regions.clone().with_titanium_own_liquids();
+    assert!(Arc::ptr_eq(&regions.tree, &guarded.tree));
+    assert!(Arc::ptr_eq(&regions.tree, &own.tree));
+    assert_eq!(regions.liquids, guarded.liquids);
+    assert_ne!(guarded.liquids, own.liquids);
+    // A mutation through DerefMut unshares only the changed value.
+    let mut changed = regions.clone();
+    changed.nodes[0].distance = 9.0;
+    assert!(!Arc::ptr_eq(&regions.tree, &changed.tree));
+    assert_eq!(regions.nodes[0].distance, 0.0);
 }
 
 #[test]

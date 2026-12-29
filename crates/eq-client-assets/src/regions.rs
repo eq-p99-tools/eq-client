@@ -2,7 +2,8 @@
 //! the regions the zone fills with water or lava.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ops::Range,
+    ops::{Deref, DerefMut, Range},
+    sync::Arc,
 };
 
 use glam::Vec3;
@@ -194,24 +195,57 @@ impl RegionKind {
 /// Region prefixes checked by Awater's S3D converter.
 const REGION_KINDS: [&str; 7] = ["WT", "LA", "DRNTP", "DRP_", "SL", "DRN", "VWA"];
 
-/// Spatial lookup for zone-line references in classic WLD assets, and for
-/// the regions filled with water or lava, in the renderer's frame like the
-/// rest of a zone's geometry.
-///
-/// Numbers refer to the server's zone-point table, not destination zone IDs.
-/// Unrecognized or malformed tags intentionally produce no route.
+/// The immutable spatial lookup a [`ZoneRegions`] shares between clones.
+/// Dereferenced by [`ZoneRegions`]; its fields are read only within this module.
+#[doc(hidden)]
 #[derive(Clone, Debug, Default)]
-pub struct ZoneRegions {
+pub struct ZoneTree {
     nodes: Vec<Node>,
     boundaries_inclusive: bool,
     routes: BTreeMap<usize, ZoneLine>,
-    liquids: BTreeMap<usize, Liquid>,
     media: BTreeMap<usize, Medium>,
     kinds: BTreeMap<usize, RegionKind>,
     dead_lines: Vec<String>,
 }
 
+/// Spatial lookup for zone-line references in classic WLD assets, and for
+/// the regions filled with water or lava, in the renderer's frame like the
+/// rest of a zone's geometry.
+///
+/// Clones share the tree with an [`Arc`]; only the liquids table is separate,
+/// so the Titanium views cost one small map each. Mutating the tree through
+/// [`DerefMut`] unshares it.
+///
+/// Numbers refer to the server's zone-point table, not destination zone IDs.
+/// Unrecognized or malformed tags intentionally produce no route.
+#[derive(Clone, Debug, Default)]
+pub struct ZoneRegions {
+    tree: Arc<ZoneTree>,
+    liquids: BTreeMap<usize, Liquid>,
+}
+
+impl Deref for ZoneRegions {
+    type Target = ZoneTree;
+
+    fn deref(&self) -> &ZoneTree {
+        &self.tree
+    }
+}
+
+impl DerefMut for ZoneRegions {
+    fn deref_mut(&mut self) -> &mut ZoneTree {
+        Arc::make_mut(&mut self.tree)
+    }
+}
+
 impl ZoneRegions {
+    fn from_tree(tree: ZoneTree, liquids: BTreeMap<usize, Liquid>) -> Self {
+        Self {
+            tree: Arc::new(tree),
+            liquids,
+        }
+    }
+
     /// Reuses the spatial tree with the Titanium program's liquids: every
     /// kind of 5 or more is liquid its motion step swims (R33, R49-26), so
     /// slime, Velious water and the second and third waters move as water,
@@ -262,28 +296,31 @@ impl ZoneRegions {
             front: None,
             back: None,
         };
-        Self {
-            nodes: vec![
-                Node {
-                    normal: [1., 0., 0.],
-                    distance: -low,
-                    region: None,
-                    front: Some(1),
-                    back: Some(2),
-                },
-                Node {
-                    normal: [1., 0., 0.],
-                    distance: -high,
-                    region: None,
-                    front: Some(2),
-                    back: Some(3),
-                },
-                leaf(1),
-                leaf(0),
-            ],
-            routes: BTreeMap::from([(0, route)]),
-            ..Self::default()
-        }
+        Self::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    Node {
+                        normal: [1., 0., 0.],
+                        distance: -low,
+                        region: None,
+                        front: Some(1),
+                        back: Some(2),
+                    },
+                    Node {
+                        normal: [1., 0., 0.],
+                        distance: -high,
+                        region: None,
+                        front: Some(2),
+                        back: Some(3),
+                    },
+                    leaf(1),
+                    leaf(0),
+                ],
+                routes: BTreeMap::from([(0, route)]),
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        )
     }
 
     /// One region but for the inside of a ledge, which has none: past x 0 and
@@ -310,25 +347,28 @@ impl ZoneRegions {
     #[cfg(feature = "testing")]
     #[must_use]
     pub fn test_region_above(height: f32) -> Self {
-        Self {
-            nodes: vec![
-                Node {
-                    normal: [0., 1., 0.],
-                    distance: -height,
-                    region: None,
-                    front: Some(1),
-                    back: None,
-                },
-                Node {
-                    normal: [0.; 3],
-                    distance: 0.,
-                    region: Some(0),
-                    front: None,
-                    back: None,
-                },
-            ],
-            ..Self::default()
-        }
+        Self::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    Node {
+                        normal: [0., 1., 0.],
+                        distance: -height,
+                        region: None,
+                        front: Some(1),
+                        back: None,
+                    },
+                    Node {
+                        normal: [0.; 3],
+                        distance: 0.,
+                        region: Some(0),
+                        front: None,
+                        back: None,
+                    },
+                ],
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        )
     }
 
     /// Constructs a horizontal liquid surface for other crates' synthetic tests.
@@ -361,25 +401,27 @@ impl ZoneRegions {
             Medium::Lava => BTreeMap::from([(1, Liquid::Lava)]),
             Medium::Air | Medium::OtherSubmerging => BTreeMap::new(),
         };
-        Self {
-            nodes: vec![
-                Node {
-                    normal: [0.0, 1.0, 0.0],
-                    distance: -height,
-                    region: None,
-                    front: Some(1),
-                    back: Some(2),
-                },
-                leaf(0),
-                leaf(1),
-            ],
+        Self::from_tree(
+            ZoneTree {
+                nodes: vec![
+                    Node {
+                        normal: [0.0, 1.0, 0.0],
+                        distance: -height,
+                        region: None,
+                        front: Some(1),
+                        back: Some(2),
+                    },
+                    leaf(0),
+                    leaf(1),
+                ],
+                media: BTreeMap::from([(1, medium)]),
+                kinds: BTreeMap::from([(1, kind)]),
+                routes: BTreeMap::new(),
+                boundaries_inclusive: false,
+                dead_lines: Vec::new(),
+            },
             liquids,
-            media: BTreeMap::from([(1, medium)]),
-            kinds: BTreeMap::from([(1, kind)]),
-            routes: BTreeMap::new(),
-            boundaries_inclusive: false,
-            dead_lines: Vec::new(),
-        }
+        )
     }
 
     /// Constructs a liquid top falling by `slope` per renderer X unit.
@@ -513,15 +555,17 @@ impl ZoneRegions {
                 }
             }
         }
-        Ok(Self {
-            nodes,
-            routes,
+        Ok(Self::from_tree(
+            ZoneTree {
+                nodes,
+                routes,
+                media,
+                kinds,
+                boundaries_inclusive: false,
+                dead_lines,
+            },
             liquids,
-            media,
-            kinds,
-            boundaries_inclusive: false,
-            dead_lines,
-        })
+        ))
     }
 
     /// The tags that mark a zone line but name no zone, so that crossing
@@ -1077,10 +1121,13 @@ impl ZoneRegions {
             return None;
         }
         let (middle, half) = ((low + high) / 2.0, (high - low).abs() / 2.0);
-        let mut pruned = Self {
-            boundaries_inclusive: self.boundaries_inclusive,
-            ..Self::default()
-        };
+        let mut pruned = Self::from_tree(
+            ZoneTree {
+                boundaries_inclusive: self.boundaries_inclusive,
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        );
         self.prune(0, middle, half, 0, &mut pruned, &mut BTreeMap::new())?;
         (!pruned.liquids.is_empty()).then_some(pruned)
     }

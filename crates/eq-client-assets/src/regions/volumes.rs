@@ -1,7 +1,8 @@
 //! Explicit region volumes, as an EQG zone lists them, in the shape of a
 //! classic zone's tree so that every query reads both alike.
-use super::{Liquid, Medium, Node, RegionKind, ZoneLine, ZoneRegions, invalid};
+use super::{Liquid, Medium, Node, RegionKind, ZoneLine, ZoneRegions, ZoneTree, invalid};
 use crate::LoadError;
+use std::collections::BTreeMap;
 
 /// More volumes than this in one zone, or [`CROWD`] with no plane to part
 /// them, are refused: a zone of the original's has a hundred or so.
@@ -52,10 +53,13 @@ impl ZoneRegions {
         if volumes.len() > MOST {
             return Err(invalid("too many explicit regions"));
         }
-        let mut result = Self {
-            boundaries_inclusive: true,
-            ..Self::default()
-        };
+        let mut result = Self::from_tree(
+            ZoneTree {
+                boundaries_inclusive: true,
+                ..ZoneTree::default()
+            },
+            BTreeMap::new(),
+        );
         for (region, volume) in volumes.iter().enumerate() {
             if volume.planes.iter().any(|plane| {
                 !plane.iter().all(|value| value.is_finite())
