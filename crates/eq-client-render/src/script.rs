@@ -213,6 +213,8 @@ pub struct Script {
     /// The zone's teleporter pads and lifts, kept from one walk to the next.
     carried: Option<walking::Carried>,
     walk_waiting: Option<&'static str>,
+    /// Posture change count when a seated walk asked the player to stand.
+    walk_stand: Option<u32>,
     /// Detached camera time does not spend a destination's steering timeout.
     walk_camera_pause: Option<Duration>,
     place: Option<walking::PlaceGoal>,
@@ -412,6 +414,7 @@ impl Script {
             walk_moves: None,
             carried: None,
             walk_waiting: None,
+            walk_stand: None,
             walk_camera_pause: None,
             place: None,
             place_lookup: None,
@@ -1166,6 +1169,7 @@ impl Script {
         self.walk_moves = None;
         self.carried = None;
         self.walk_waiting = None;
+        self.walk_stand = None;
         self.walk_camera_pause = None;
         self.place = None;
         self.place_lookup = None;

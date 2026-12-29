@@ -81,6 +81,7 @@ pub(super) fn finished(mut frame: Frame<'_, '_, '_>, step: &Step, since: Duratio
     script.walk_generation = None;
     script.walk_moves = None;
     script.walk_waiting = None;
+    script.walk_stand = None;
     script.walk_camera_pause = None;
     script.place = None;
     script.place_lookup = None;
