@@ -2790,3 +2790,142 @@ def test_rev3_solo_only_mix_with_rev4_group_and_saved_mask_stuck_roundtrip(
     FeaturizerConfig(mask_stuck=False).save_json(sib_dir / "featurizer_config.json")
     eng_sib = load_engine_from_checkpoint(sib_ckpt, device="cpu", deterministic=True)
     assert eng_sib.featurizer_config.mask_stuck is False
+
+
+def test_group_split_stretch_and_file_modes_keep_groupmates_together(tmp_path: Path) -> None:
+    """`stretch` and `file` group split modes keep all party members of a held-out unit together."""
+    from eq_agent_trainer.constants import SOLO_COMPAT_OBSERVATION_REVISION
+    from eq_agent_trainer.train_bc import split_prepared_episodes
+    from tests.synthetic_fixtures import make_group_obs
+
+    # Config & CLI validation
+    with pytest.raises(ValueError, match="group_split_mode"):
+        BCTrainConfig(group_split_mode="invalid")
+    with pytest.raises(ValueError, match="group_stretch_sec"):
+        BCTrainConfig(group_stretch_sec=0.0)
+    parsed_s = build_arg_parser().parse_args(
+        [
+            "--dataset",
+            "a.eqtraj",
+            "--run-dir",
+            "out",
+            "--group-split",
+            "stretch",
+            "--group-stretch-sec",
+            "180",
+        ]
+    )
+    assert parsed_s.group_split == "stretch"
+    assert parsed_s.group_stretch_sec == pytest.approx(180.0)
+    parsed_f = build_arg_parser().parse_args(
+        ["--dataset", "a.eqtraj", "--run-dir", "out", "--group-split", "file"]
+    )
+    assert parsed_f.group_split == "file"
+
+    heur = TrajectorySource(kind="Heuristic")
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+
+    def _make_group_file(path: Path, session_base: int) -> None:
+        frames: list[TrajectoryFrame] = []
+        for slot in (1, 2):
+            base = _make_sourced_episode(
+                agent_id=slot, session_id=session_base + slot, episode_id=1, sources=[heur] * 20
+            )
+            for t, f in enumerate(base):
+                raw_g = make_group_obs(tick_ms=1000 + t * 100)
+                g_obs = dataclasses.replace(
+                    raw_g,
+                    self_state=dataclasses.replace(
+                        raw_g.self_state,
+                        pos=(10.0 + t * 0.5, 20.0, 0.0),
+                        vel=(5.0, 0.0, 0.0),
+                        stuck=False,
+                    ),
+                )
+                frames.append(dataclasses.replace(f, obs=g_obs))
+        _write_clean_eqtraj(path, header, frames)
+
+    grp_a = tmp_path / "grp_a.eqtraj"
+    grp_b = tmp_path / "grp_b.eqtraj"
+    _make_group_file(grp_a, session_base=900)
+    _make_group_file(grp_b, session_base=910)
+
+    # Also include a rev-3 solo file with 2 episodes to verify solo still splits by episode
+    solo_path = tmp_path / "solo.eqtraj"
+    solo_frames = [
+        *_make_sourced_episode(agent_id=5, session_id=950, episode_id=1, sources=[heur] * 6),
+        *_make_sourced_episode(agent_id=5, session_id=950, episode_id=2, sources=[heur] * 6),
+    ]
+    n_solo = write_eqtraj(solo_path, header, solo_frames)
+    write_recording_report(
+        solo_path,
+        RecordingReport(
+            frames=n_solo,
+            bytes=solo_path.stat().st_size,
+            lost=0,
+            observation_revision=SOLO_COMPAT_OBSERVATION_REVISION,
+        ),
+    )
+
+    # 1. Mode "stretch" (0.5 s = 5 ticks per stretch -> 4 stretches per group file = 8 group units)
+    cfg_stretch = BCTrainConfig(
+        burn_in=1,
+        train_len=4,
+        val_fraction=0.25,
+        seed=42,
+        device="cpu",
+        use_bf16=False,
+        group_split_mode="stretch",
+        group_stretch_sec=0.5,
+    )
+    eps_s = load_episodes_from_paths([solo_path, grp_a, grp_b], cfg_stretch)
+    train_s, val_s = split_prepared_episodes(
+        eps_s, val_fraction=0.25, seed=42, group_split_mode="stretch"
+    )
+    train_g_units = {ep.split_unit for ep in train_s if ep.is_group}
+    val_g_units = {ep.split_unit for ep in val_s if ep.is_group}
+    assert len(val_g_units) == 2
+    assert len(train_g_units) == 6
+    assert train_g_units.isdisjoint(val_g_units)
+
+    # Every held-out group stretch contains BOTH slot 1 and slot 2 together
+    for unit in val_g_units:
+        slots_in_unit = {ep.key[0] for ep in val_s if ep.split_unit == unit}
+        assert slots_in_unit == {1, 2}
+
+    # Stretch cuts mark earlier slices truncated (never terminated) and reset recurrent state after
+    group_eps_s = [ep for ep in eps_s if ep.is_group]
+    assert any(ep.truncated and not ep.terminated for ep in group_eps_s)
+    assert all(bool(ep.recurrent_reset[0]) for ep in group_eps_s if ep.segment_index > 0)
+
+    # Solo episodes still split cleanly between train and val
+    assert len([ep for ep in train_s if not ep.is_group]) == 1
+    assert len([ep for ep in val_s if not ep.is_group]) == 1
+
+    # 2. Mode "file" holds out one complete group file (both slots) with zero same-file overlap
+    cfg_file = BCTrainConfig(
+        burn_in=1,
+        train_len=4,
+        val_fraction=0.5,
+        seed=42,
+        device="cpu",
+        use_bf16=False,
+        group_split_mode="file",
+    )
+    eps_f = load_episodes_from_paths([solo_path, grp_a, grp_b], cfg_file)
+    train_f, val_f = split_prepared_episodes(
+        eps_f, val_fraction=0.5, seed=42, group_split_mode="file"
+    )
+    train_f_units = {ep.split_unit for ep in train_f if ep.is_group}
+    val_f_units = {ep.split_unit for ep in val_f if ep.is_group}
+    assert len(train_f_units) == 1
+    assert len(val_f_units) == 1
+    assert train_f_units.isdisjoint(val_f_units)
+    assert {ep.key[0] for ep in train_f if ep.is_group} == {1, 2}
+    assert {ep.key[0] for ep in val_f if ep.is_group} == {1, 2}

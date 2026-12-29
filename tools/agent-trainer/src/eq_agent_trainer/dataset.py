@@ -691,6 +691,67 @@ def apply_recording_exclusions(
     )
 
 
+def split_segments_by_time_stretch(
+    segments: Sequence[EpisodeSegment],
+    *,
+    stretch_ms: int,
+) -> list[tuple[EpisodeSegment, int]]:
+    """Slice one file's episode segments on synchronized `tick_ms` boundaries.
+
+    Every party member in the same recording shares the same `min_tick_ms` origin and
+    `stretch_ms` bucket width, so all members during bucket `b` receive the same bucket id
+    for train/val splitting. Any segment cut at a stretch boundary ends with
+    `truncated=True, terminated=False` and the following slice sets `started_after_cut=True`
+    so recurrent state resets cleanly.
+    """
+    if isinstance(stretch_ms, bool) or stretch_ms <= 0:
+        raise ValueError(f"stretch_ms must be a positive integer, got {stretch_ms!r}")
+    non_empty = [seg for seg in segments if seg.frames]
+    if not non_empty:
+        return []
+    min_tick_ms = min(f.obs.tick_ms for seg in non_empty for f in seg.frames)
+
+    out: list[tuple[EpisodeSegment, int]] = []
+    next_seg_idx_by_key: dict[EpisodeKey, int] = {}
+    for seg in non_empty:
+        runs: list[tuple[int, list[TrajectoryFrame], list[int]]] = []
+        for frame, f_idx in zip(seg.frames, seg.frame_indices, strict=True):
+            bucket = max(0, (frame.obs.tick_ms - min_tick_ms) // stretch_ms)
+            if not runs or runs[-1][0] != bucket:
+                runs.append((bucket, [frame], [f_idx]))
+            else:
+                runs[-1][1].append(frame)
+                runs[-1][2].append(f_idx)
+
+        base_idx = next_seg_idx_by_key.get(seg.key, 0)
+        for run_i, (bucket, run_frames, run_indices) in enumerate(runs):
+            cut_at_end = (run_i + 1 < len(runs)) or seg.cut_by_exclusion
+            started_after_cut = (run_i > 0) or seg.started_after_cut
+            if cut_at_end:
+                truncated = True
+                terminated = False
+            else:
+                truncated = seg.truncated
+                terminated = seg.terminated
+            out.append(
+                (
+                    EpisodeSegment(
+                        key=seg.key,
+                        segment_index=base_idx + run_i,
+                        frames=tuple(run_frames),
+                        frame_indices=tuple(run_indices),
+                        truncated=truncated,
+                        terminated=terminated,
+                        cut_by_exclusion=cut_at_end,
+                        started_after_cut=started_after_cut,
+                    ),
+                    bucket,
+                )
+            )
+        next_seg_idx_by_key[seg.key] = base_idx + len(runs)
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class SlotStuckStats:
     """Per-slot (`agent_id`) stuck and standing-still-with-target summary."""
