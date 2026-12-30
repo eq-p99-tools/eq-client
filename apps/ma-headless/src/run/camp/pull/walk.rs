@@ -223,6 +223,11 @@ impl Pull {
     }
 
     #[cfg(test)]
+    pub(crate) fn skipped_targets(&self) -> usize {
+        self.tracks[0].failed.len()
+    }
+
+    #[cfg(test)]
     pub(crate) fn stage(&self) -> &'static str {
         match self.tracks[0].walk {
             Walk::Waiting => "waiting",
@@ -349,7 +354,7 @@ impl Track {
                     return None;
                 };
                 let contact = swings.incoming.contains(&target.key);
-                let tagged = host.aiming_at(target.key) == Some(Shot::Sent)
+                let tagged = matches!(host.aiming_at(target.key, now), Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
                 let add = swings
                     .incoming
@@ -421,6 +426,14 @@ impl Track {
                 aim,
             } => {
                 let remaining = gap(me, *point);
+                if matches!(
+                    host.aiming_at(target.key, now),
+                    Some(Shot::Waiting(_) | Shot::Refused)
+                ) || host.recovering_swing(target.key, now)
+                {
+                    // Waiting to fire or confirm is not a stalled walk.
+                    progress.since = now;
+                }
                 if contact || remaining <= 6. || gap(me, [mob.x, mob.y, mob.z]) <= 12. {
                     let target = *target;
                     self.walk = Walk::Tag {
@@ -454,12 +467,12 @@ fn outward(
     now: Instant,
     aim: &mut Option<Instant>,
 ) -> Phase {
-    let shot = host.aiming_at(target.key);
-    if shot == Some(Shot::Refused) {
+    let shot = host.aiming_at(target.key, now);
+    if matches!(shot, Some(Shot::Refused)) {
         *aim = None;
     }
-    // The session answers a queued shot even if the way is blocked by now.
-    if shot == Some(Shot::Queued)
+    // Give a projectile its bounded wait even after losing range.
+    if matches!(shot, Some(Shot::Waiting(_)))
         || aim.is_some_and(|at| now >= at) && host.can_aim(target.key, now)
     {
         return Phase::Aim(target.key.0, target.key.1);

@@ -1,12 +1,15 @@
 //! One opt-in group per launch. The runner owns invitations until every
 //! slot sees the requested roster. Policy replies cannot change that roster.
 pub(crate) mod diagnostics;
+mod people;
+pub(crate) use people::People;
 
 use eq_client_agent::{AgentController, CommandContext, SocialAction};
 use eq_client_core::{Capability, outbox::Sender, world::ClientWorld};
 
 pub(crate) struct Group {
     pub(crate) agents: Vec<String>,
+    pub(crate) people: People,
     me: String,
     leader: String,
     peers: Vec<String>,
@@ -27,6 +30,7 @@ impl Group {
             .collect();
         Self {
             agents: characters.to_vec(),
+            people: People::default(),
             me,
             leader,
             sent: vec![false; peers.len()],
@@ -35,7 +39,7 @@ impl Group {
         }
     }
 
-    fn admitted(&self, world: &ClientWorld) -> bool {
+    pub(crate) fn admitted(&self, world: &ClientWorld) -> bool {
         world.in_world()
             && world.can(Capability::Grouping)
             && world
@@ -51,7 +55,8 @@ impl Group {
                     .leader
                     .as_ref()
                     .is_some_and(|name| name.eq_ignore_ascii_case(&self.leader))
-                    && group.members.len() == self.peers.len()
+                    && (!self.people.is_empty() || group.members.len() == self.peers.len())
+                    && self.people.ready(world, self.me == self.leader)
                     && self.peers.iter().all(|peer| {
                         group
                             .members
@@ -93,12 +98,13 @@ impl Group {
         if !leading
             || world.group().is_some_and(|group| {
                 !world.leads_group()
-                    || group.members.iter().any(|name| {
-                        !self
-                            .peers
-                            .iter()
-                            .any(|peer| name.eq_ignore_ascii_case(peer))
-                    })
+                    || self.people.is_empty()
+                        && group.members.iter().any(|name| {
+                            !self
+                                .peers
+                                .iter()
+                                .any(|peer| name.eq_ignore_ascii_case(peer))
+                        })
             })
         {
             return;

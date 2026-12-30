@@ -7,6 +7,8 @@ mod healing;
 mod mana;
 mod motion;
 mod queue;
+mod ranged;
+pub(crate) use ranged::Shot;
 mod shutdown;
 mod signals;
 mod spells;
@@ -28,7 +30,7 @@ use eq_client_agent::{
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
     camp::{CampOutcome, CampTo},
-    combat::{CombatAnswer, CombatCommand, CombatRequest, CombatRequestStatus},
+    combat::CombatCommand,
     outbox::{Refusal, Sender},
     stamp::Stamp,
     world::{ClientWorld, Link, Reset},
@@ -97,16 +99,6 @@ impl CampZones {
     }
 }
 
-/// One ranged tag, from aiming to the session's answer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Shot {
-    #[default]
-    Ready,
-    Queued,
-    Sent,
-    Refused,
-}
-
 pub(crate) struct Host {
     pub slot: u32,
     pub group: Option<crate::group::Group>,
@@ -117,6 +109,7 @@ pub(crate) struct Host {
     controller: Option<AgentController>,
     mana: mana::Mana,
     pub(crate) agents: Vec<String>,
+    people: crate::group::People,
     signals: signals::Signals,
     healer: Option<healing::Healer>,
     terminal: Option<AgentStepInput>,
@@ -131,6 +124,7 @@ pub(crate) struct Host {
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
     shot: Shot,
+    melee_ready: Option<Instant>,
     cast: Option<casting::Cast>,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
@@ -178,6 +172,7 @@ impl Host {
             controller: None,
             mana: mana::Mana::default(),
             agents: Vec::new(),
+            people: crate::group::People::default(),
             signals: signals::Signals::default(),
             healer: None,
             terminal: None,
@@ -192,6 +187,7 @@ impl Host {
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
             shot: Shot::default(),
+            melee_ready: None,
             cast: None,
             outage,
             finish_until: None,
@@ -385,10 +381,17 @@ impl Host {
         }
         if afresh {
             self.swings.clear();
+            self.melee_ready = None;
+            self.shot = Shot::Ready;
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
             self.signals.reset_admission();
+        } else if self.slot == 1
+            && let Some(group) = &mut self.group
+        {
+            group.people.observe(&self.world, update, true);
         } else if self.queue.group_managed {
+            self.people.observe(&self.world, update, false);
             self.signals.receive(&self.world, update, now, &self.agents);
         }
     }
@@ -407,7 +410,7 @@ impl Host {
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
-        self.shot_answer(update);
+        self.shot_answer(update, now);
         self.note_strike(update, now);
         if changes.reset.is_some() {
             self.end_pause(now);
@@ -419,11 +422,10 @@ impl Host {
         }
         // Entered and Ready can arrive separately. Start the clock once both hold.
         if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
-            let limit = if self.group.is_some() {
-                ENTRY_TIMEOUT
-            } else {
-                self.duration
-            };
+            let limit = self
+                .group
+                .as_ref()
+                .map_or(self.duration, |g| g.people.timeout(ENTRY_TIMEOUT));
             self.until = Some(now + limit);
             if self.outage.is_some() {
                 self.outage = Some(now);
@@ -711,6 +713,10 @@ impl Host {
         self.end_defense(now, output);
         if let Some(group) = self.group.take() {
             self.agents = group.agents;
+            if self.slot == 1 {
+                self.people = group.people;
+                self.people.start(&self.world);
+            }
         }
         self.signals = signals::Signals::default();
         self.signals.observe(&self.world);
@@ -761,29 +767,6 @@ impl Host {
     pub(crate) fn can_aim(&self, key: (u16, u64), now: Instant) -> bool {
         eq_client_agent::ranged_loadout(&self.world, key, now).is_some()
             && self.motion.clear_shot(&self.world, key, now)
-    }
-
-    pub(crate) fn aiming_at(&self, (id, revision): (u16, u64)) -> Option<Shot> {
-        (self.camp_phase == Some(Phase::Aim(id, revision))).then_some(self.shot)
-    }
-
-    // The session makes the final range, skill and recovery checks.
-    fn shot_answer(&mut self, update: &WorldUpdate) {
-        if self.shot == Shot::Queued
-            && let WorldUpdate::Game(WorldEvent::CombatAnswer(answer)) = update
-            && Some(answer.session_id) == self.world.session_id()
-            && let CombatAnswer::Request {
-                request: CombatRequest::RangedAttack { .. },
-                status,
-            } = &answer.event
-        {
-            self.shot = if *status == CombatRequestStatus::Sent {
-                Shot::Sent
-            } else {
-                eprintln!("slot {} ranged tag not sent: {status:?}", self.slot);
-                Shot::Refused
-            };
-        }
     }
 
     pub(crate) fn walk_failed(&self) -> bool {
@@ -863,6 +846,24 @@ impl Host {
         }
     }
 
+    fn invite_people(&mut self, now: Instant) {
+        if self.slot != 1 || self.camp_due(now) || !self.world.in_world() {
+            return;
+        }
+        let Some(commands) = self.commands(now) else {
+            return;
+        };
+        let setup = self.group.is_some();
+        let people = match &mut self.group {
+            Some(group) if group.admitted(&self.world) => &mut group.people,
+            None if self.queue.group_managed => &mut self.people,
+            _ => return,
+        };
+        people.step(&self.world, commands, setup, |command| {
+            self.queue.invite(command)
+        });
+    }
+
     /// Only the runner may change membership before the common start.
     fn form_group(&mut self, now: Instant) {
         let Some(commands) = self.commands(now) else {
@@ -940,6 +941,7 @@ impl Host {
             agent.expire(now, RECEIPT_LIMIT);
         }
         self.start_cast(now);
+        self.invite_people(now);
         if self.camp_due(now) {
             if self.recovering() {
                 return;
@@ -1042,9 +1044,14 @@ impl Host {
         };
         // Binding Aim closed just this slot's episode. Selection, consideration
         // and the shot have no v1 policy beat. Return starts a fresh episode.
-        if matches!(self.camp_phase, Some(Phase::Aim(..))) && !agent.setup_defending() {
-            if reply.is_none() && self.shot == Shot::Ready && agent.ranged_tag(frame) {
-                self.shot = Shot::Queued;
+        if let Some(Phase::Aim(id, _)) = self.camp_phase
+            && !agent.setup_defending()
+        {
+            if reply.is_none()
+                && matches!(self.shot, Shot::Ready)
+                && agent.ranged_tag(frame, self.melee_ready.is_none_or(|until| now >= until))
+            {
+                self.shot = Shot::queued(&self.world, id, now);
             }
             return None;
         }

@@ -100,7 +100,7 @@ from a watched client. Each queued invitation consumes that
 peer's attempt for this login, including after a refusal or timeout. A new
 launch starts a fresh setup. No automatic disband or retry occurs.
 
-Setup allows two minutes after admission. All headless slots must see the
+Without planned people, setup allows two minutes after admission. All headless slots must see the
 configured leader, exact membership and each peer in the zone before the
 common run clock starts. The runner reports failure if it camps during
 setup. Check the slot numbers and reasons on standard error for missing
@@ -130,6 +130,27 @@ order, with one `main-tank`, one `puller` and one to four `melee-dps`.
 Slot 1 still forms the group. The plan supplies all goals, so omit
 `--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
 thresholds still apply.
+
+To invite people, add a `players` array to the private plan. List any
+required names again in `essential_players`. Names are case insensitive
+and must be distinct across agents and people. Six fit in total. Give
+only agents sessions and roles. Keep the file private. Logs identify
+people by plan order (person 1, person 2, and so on). Recordings omit
+names and chat even with `--record-debug-text`.
+
+With people, setup allows five minutes after admission. Each agent must
+see the leader, all other agents and all essential people in its group
+window and in the zone. Slot 1 invites each visible person up to three
+times, 30 seconds apart. Allow 30 seconds to answer the last offer.
+After 90 seconds an unseen optional person can be skipped. An absent
+essential person prevents the start. No other names are invited.
+
+A person leaving during play does not end the run. Only an essential
+absence holds new pulls. Someone who disappears and returns outside
+the group gets one fresh offer once slot 1 has confirmed its own
+leadership and the person's absence from the roster. During setup
+(even after all three offers) or after leaving in sight, a visible
+person can ask slot 1 by tell with the entire message `inv` or `invite`.
 
 Bind every character in the camp's zone before starting. A living member
 in another zone logs out separately. A missing tank prevents new pulls.
@@ -188,13 +209,18 @@ out a visible replacement or a second creature in the same area.
 With an equipped throwing weapon or a bow and arrows,
 the puller approaches until it has a clear shot in range. It turns to the
 opponent, waits for the selection and checks the camp restrictions before
-firing once. If the session refuses the shot, one line gives the reason
-and the puller walks up instead. An opponent that leaves range or sight
+firing once. After its own melee swing it waits one primary weapon
+delay (3.5 seconds unarmed) on its local clock. A send receipt alone
+does not start the return or the "inc" call. The puller waits up to
+two seconds for fewer matching projectiles, a hit or miss against the
+chosen target, or that target running at least two units closer to the
+firing point. One that wanders closer at its walk doesn't count. After silence or a refusal the puller walks up instead. A lost shot
+does not put the creature on the 60-second skip list. An opponent that leaves range or sight
 is aimed at again after three seconds at the earliest.
 Without usable equipment, or inside the 30-unit horizontal minimum, it
 walks up for one melee swing. The walker aims for the floor near the
 creature's feet, keeping the reported position for target selection. If the creature dies, disappears or someone
-else engages it first, the puller gives up the tag. The first shot sent
+else engages it first, the puller gives up the tag. The first confirmed shot
 or melee swing starts the return even if the attack misses.
 An extra attacker can also bring the
 puller home early. A tag that draws no response for ten seconds ends
@@ -275,8 +301,10 @@ from before its death counts too, and so does its own crossing.
 
 For a zone-line plan the host prepares the destination navigation map
 before login, including both scale profiles when they differ. The first
-build can take time. If the zone or map cannot load, the run stops before
-connecting. Guard posts need no extra map.
+build can take time. The disk cache keeps both profiles for the next run
+and discards outdated maps when the zone or build settings change.
+If the zone or map cannot load, the run stops before connecting.
+Guard posts need no extra map.
 
 Urgent group calls ("run", "zoned" and "inc <name>") can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
@@ -426,7 +454,7 @@ slot failed.
 ### Mana before a pull
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and
-`"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
+`"essential_players": ["Name"]` for people listed in `players`. A spawn entry can set `"hard": true`.
 The puller checks only before leaving. It pauses for "low mana", "low mana, hold pulls"
 (also "lom" and "oom") from an essential member until "ready" or 90 seconds
 of silence. Casters repeat every 30 seconds while low between pulls.

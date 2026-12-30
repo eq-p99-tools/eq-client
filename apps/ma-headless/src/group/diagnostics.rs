@@ -60,6 +60,13 @@ fn missing(slot: Option<View<'_>>, slots: &[Option<View<'_>>]) -> Option<&'stati
     if !group.admitted(world) {
         return Some("logged in as a different character");
     }
+    if let Some(index) = group.people.missing(world) {
+        return Some(match index {
+            1 => "essential person 1 missing from group or not uniquely visible",
+            2 => "essential person 2 missing from group or not uniquely visible",
+            _ => "essential person 3 missing from group or not uniquely visible",
+        });
+    }
     let leader = group.me == group.leader;
     if let Some(roster) = world.group() {
         if !roster
@@ -69,12 +76,14 @@ fn missing(slot: Option<View<'_>>, slots: &[Option<View<'_>>]) -> Option<&'stati
         {
             return Some("expected leader not confirmed");
         }
-        if roster.members.iter().any(|name| {
-            !group
-                .peers
-                .iter()
-                .any(|peer| name.eq_ignore_ascii_case(peer))
-        }) {
+        if group.people.is_empty()
+            && roster.members.iter().any(|name| {
+                !group
+                    .peers
+                    .iter()
+                    .any(|peer| name.eq_ignore_ascii_case(peer))
+            })
+        {
             return Some(if world.group_place(4).is_some() {
                 "group full with unexpected members"
             } else {
