@@ -220,7 +220,20 @@ fn a_second_zone_load_reuses_the_graphical_navmesh_cache() {
     let first = zone_assets(floor());
     let second = zone_assets(floor());
     let built = load_mesh(Some(&path), "arena", &triangles, &first);
+    // Escape preparation loads both scales before the server supplies the flag.
+    let reduced = || {
+        let mut assets = zone_assets(floor());
+        Arc::get_mut(&mut assets).unwrap().settings = clearance::settings(
+            assets.client,
+            ZoneScale {
+                classic_reduced: true,
+            },
+        );
+        load_mesh(Some(&path), "arena", &triangles, &assets)
+    };
+    assert_eq!(reduced(), Ok("built and cached"));
     let cached = load_mesh(Some(&path), "arena", &triangles, &second);
+    assert_eq!(reduced(), Ok("cache"));
     let visible = cache::load(
         &path,
         "arena",
