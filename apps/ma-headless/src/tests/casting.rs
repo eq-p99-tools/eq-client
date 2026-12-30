@@ -150,7 +150,7 @@ fn after_heal() -> Rig {
     rig.receive(event);
     rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
     rig.host.start_group_run(rig.now, &mut rig.output);
-    rig.host.configure_healer(vec![60]);
+    rig.host.configure_healer(vec![60], None);
     add_wounded_guest(&mut rig);
     rig.host.bind(rig.now, &mut rig.output, Some(Phase::Hold));
     rig.tick(0);

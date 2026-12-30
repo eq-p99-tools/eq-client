@@ -20,6 +20,7 @@ enum Kind {
     Low,
     Ready,
     Check,
+    ReadyCheck,
     Incoming,
     Run,
     Zoned,
@@ -47,6 +48,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
             Kind::Check
+            | Kind::ReadyCheck
             | Kind::Incoming
             | Kind::Run
             | Kind::Zoned
@@ -60,6 +62,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
 const PHRASES: &[Phrase] = &[
     group("low mana, hold pulls", Kind::Low, 90),
     group("low mana", Kind::Low, 90),
+    group("ready?", Kind::ReadyCheck, 0),
     group("ready", Kind::Ready, 90),
     group("mana check", Kind::Check, SPACING.as_secs()),
     group("oom?", Kind::Check, SPACING.as_secs()),
@@ -116,6 +119,11 @@ fn roster(world: &ClientWorld) -> Vec<Member> {
             })
         })
         .collect()
+}
+
+struct Speech {
+    member: Member,
+    away: Option<bool>,
 }
 
 struct Signal {
@@ -187,6 +195,9 @@ enum CrossingCall {
 #[derive(Default)]
 pub(super) struct Signals {
     heard: Vec<Signal>,
+    speech: Vec<Speech>,
+    ask_tank: Option<(u16, u64)>,
+    asked_tank: Option<((u16, u64), Instant)>,
     // Private, bounded and never serialized. No free-text rules.
     unmatched: VecDeque<(Member, Instant, String)>,
     check: Option<Instant>,
@@ -219,6 +230,7 @@ impl Signals {
     }
 
     fn refresh(&mut self, members: &[Member], now: Instant) {
+        self.speech.retain(|s| members.contains(&s.member));
         self.heard
             .retain(|s| now < s.expires && members.contains(&s.member));
         self.unmatched.retain(|(m, at, _)| {
@@ -274,7 +286,7 @@ impl Signals {
         }
         let WorldUpdate::Chat(line) = update else {
             // An intervening leave or death invalidates even a same-name rejoin.
-            if !self.heard.is_empty() || !self.unmatched.is_empty() {
+            if !self.heard.is_empty() || !self.unmatched.is_empty() || !self.speech.is_empty() {
                 self.refresh(&roster(world), now);
             }
             return;
@@ -334,6 +346,33 @@ impl Signals {
         let Some(member) = matches.next() else { return };
         if matches.next().is_some() {
             return;
+        }
+        // A whole group line can change away status. Other speech counts
+        // for the idle clock only. Keep at most one update per member.
+        let words = line
+            .trim()
+            .trim_end_matches(['!', '.', ','])
+            .to_ascii_lowercase();
+        let status = match words.as_str() {
+            "afk" | "brb" => Some(true),
+            "ready" | "back" => Some(false),
+            "yes" | "yep" | "y" | "rdy"
+                if self
+                    .asked_tank
+                    .is_some_and(|(key, _)| key == member.binding) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
+        self.speech.retain(|s| members.contains(&s.member));
+        if let Some(s) = self.speech.iter_mut().find(|s| s.member == *member) {
+            s.away = status.or(s.away);
+        } else {
+            self.speech.push(Speech {
+                member: member.clone(),
+                away: status,
+            });
         }
         if let Some(signal) = parse(member, channel, line, now) {
             self.accept(signal);
@@ -405,6 +444,9 @@ impl Signals {
         if let Some(role) = self.roles.pending {
             return Some(role);
         }
+        if self.ask_tank.is_some() && !pulling {
+            return Some(Kind::ReadyCheck);
+        }
         if self.asking
             && !pulling
             && self
@@ -432,6 +474,8 @@ impl Signals {
             self.roles.said_tank |= kind == Kind::Tanking;
             self.roles.said_pull |= kind == Kind::Pulling;
             self.roles.pending = None;
+        } else if kind == Kind::ReadyCheck {
+            self.asked_tank = self.ask_tank.take().map(|key| (key, now));
         } else if kind == Kind::Check {
             self.asking = false;
             self.check = Some(now);
@@ -561,6 +605,8 @@ impl Host {
     }
 
     pub(crate) fn group_line(&mut self, now: Instant, pulling: bool) -> bool {
+        // All members have considered this batch before sending a group line.
+        self.signals.speech.clear();
         if self.pull_world(now).is_none() || self.world.group().is_none() {
             return false;
         }
@@ -622,6 +668,26 @@ impl Host {
         }
         self.signals.sent(kind, now);
         true
+    }
+
+    pub(crate) fn person_speech(&mut self, key: (u16, u64)) -> (bool, Option<bool>) {
+        let speech = &mut self.signals.speech;
+        let Some(i) = speech.iter().position(|s| s.member.binding == key) else {
+            return (false, None);
+        };
+        (true, speech.swap_remove(i).away)
+    }
+
+    pub(crate) fn tank_answered(&mut self) {
+        self.signals.asked_tank = None;
+    }
+
+    pub(crate) fn ask_tank(&mut self, tank: Option<(u16, u64)>, now: Instant, spacing: Duration) {
+        self.signals.ask_tank = tank.filter(|key| {
+            self.signals.asked_tank.is_none_or(|(asked, last)| {
+                asked != *key || now.saturating_duration_since(last) >= spacing
+            })
+        });
     }
 
     pub(crate) fn mana_gate(&mut self, plan: &Plan, hard: bool, now: Instant) -> bool {

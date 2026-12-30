@@ -126,7 +126,8 @@ ma-headless --eq-dir <installation> --sessions 3 --group --policy heuristic --ca
 
 Use a zone short name and finite world coordinates in `[x, y, z]` order.
 The anchor radius must be at least 3 units. List one role per slot in
-order, with one `main-tank`, one `puller` and one to four `melee-dps`.
+order, with one `puller` and one to four `melee-dps`. Give one agent
+`main-tank` unless a person will tank.
 Slot 1 still forms the group. The plan supplies all goals, so omit
 `--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
 thresholds still apply.
@@ -137,6 +138,28 @@ and must be distinct across agents and people. Six fit in total. Give
 only agents sessions and roles. Keep the file private. Logs identify
 people by plan order (person 1, person 2, and so on). Recordings omit
 names and chat even with `--record-debug-text`.
+
+For a person to tank, set `tank_player` to a name in both lists and
+leave `main-tank` out of the agent roles. Helpers recognize the tank in
+their own group window and assist on observed blows as for an agent.
+The puller needs to see the tank in camp with known health at or above
+the rest threshold. Losing the tank cancels an approach before the tag.
+If a shot is already in flight, the puller waits out the original two
+seconds for confirmation. A confirmed tag still gets an incoming call
+and a trip home. Nobody replaces the tank.
+
+An essential person can type `afk` or `brb` in group chat to hold new
+pulls. Type `back` or `ready` to resume. Moving, standing up or a swing
+resumes too, once the person has been still for ten seconds since the
+call. Sitting down does not. Leaving the group clears the hold. Going out of sight preserves it.
+These phrases take a whole line. After a camp fight with no
+observed swing from the person tanking, or after three minutes without
+movement, a swing, a posture change or group speech before a pull, the
+puller asks `ready?`. It waits for that person's reply or action and
+can repeat an unanswered question every three minutes. While the question
+is open the tank can also answer with `yes`, `yep`, `y` or `rdy` on a line
+by itself. A fresh quiet fight can prompt a new question immediately
+after an answer. This check is separate from a mana check.
 
 With people, setup allows five minutes after admission. Each agent must
 see the leader, all other agents and all essential people in its group
@@ -156,12 +179,12 @@ Bind every character in the camp's zone before starting. A living member
 in another zone logs out separately. A missing tank prevents new pulls.
 The others can continue without a departed damage dealer.
 
-At the start the tank says "tanking" and the puller says "pulling" in
+At the start an agent tank says "tanking" and the puller says "pulling" in
 group chat. After a death the tank says "tanking" once on returning to
 the group so the others know the tank is back. If the puller dies,
 the next living melee member says "pulling" and takes over.
 The configured puller comes first, followed
-by the tank and melee damage dealers in slot order. A tank who pulls
+by the agent tank and melee damage dealers in slot order. A tank who pulls
 still tanks back at camp. The healer stays on healing duty.
 
 Each member uses its own group window and observed deaths. Losing sight
@@ -183,6 +206,17 @@ outside the circle.
 While the tank lives, the others leave a creature in the circle alone until
 it has exchanged blows with the group, so only the tank and the pull start
 fights. If the tank is dead, they can start one themselves.
+
+When the tank dies, agent Warriors can Taunt attackers off other members
+right away. Help continues after a respawn outside camp until the tank
+returns. If a living tank in camp has not swung for eight seconds
+while the group is under attack there, Warriors give the same help.
+A swing, even a miss, ends that help immediately. Each helper uses its
+own view, assigning one Warrior per attacker in plan order, starting
+with the lowest-health victim. The Warrior must have at least 30%
+health. Warriors already holding attackers keep them and receive no new
+assignment. Usual Taunt range, skill and cooldown checks apply. This works
+with either kind of tank and does not change the pull rules.
 
 Once a fight ends, each member outside the circle walks back to the anchor
 before resting. If an identified NPC attacks a member on the way, the
@@ -242,8 +276,13 @@ the others wait for the opponent to reach camp. The tank goes first.
 Each helper watches the tank through its own roster. It starts assisting
 on a tank swing (including a miss), when it sees the attacker fighting
 the tank or hitting the helper, or after four seconds of seeing the fight
-inside camp. A helper who missed the swing can ask the tank for its target
-through the normal assist command. A helper can defend itself immediately.
+inside camp. In a wide camp, damage messages may be out of range. If the
+tank is in camp and more than 45 units from the helper, a drop in group
+window health starts a four-second wait before asking for the tank's
+target. At closer range, lingering poison alone should not interrupt
+rest. The normal assist request expires after five seconds without
+further evidence.
+A helper can defend itself immediately.
 
 At handover the tank uses Taunt when it is ready and the opponent is
 in melee range and attacking a groupmate. A private target change on the
@@ -481,7 +520,7 @@ Assign one `healer` slot running `--policy heuristic`. For example, use
 `"roles": ["main-tank", "puller", "healer", "melee-dps"]`. Optionally set
 `"heal_below": [70, 50, 60, 50]` in that same slot order. These are the
 defaults for those roles. A group member with no plan slot is healed below
-50% health. The threshold is exclusive. The healer checks
+50% health, or below 70% as the plan's `tank_player`. The threshold is exclusive. The healer checks
 the group window and its own health. Among those below their limits it heals
 the one with the smallest share of their own limit left. It stays out of
 melee and the trajectory file.

@@ -1,7 +1,9 @@
 //! The puller knows its own tag. Others recognize the pull from local combat.
+mod cover;
 mod handover;
 mod retreat;
 mod roles;
+mod tank;
 mod walk;
 use super::{Plan, Role};
 use crate::session::Session;
@@ -61,6 +63,8 @@ pub(crate) struct Pull {
 #[derive(Default)]
 pub(crate) struct Track {
     pub tag: Option<Key>,
+    watch: tank::Watch,
+    cover: cover::Cover,
     active: Option<Flight>,
     walk: walk::Walk,
     assist: Option<handover::Assist>,
@@ -108,14 +112,28 @@ struct View<'a> {
     names: &'a [String],
 }
 
+impl Plan {
+    fn is_tank_player(&self, name: &str) -> bool {
+        self.tank_player
+            .as_ref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    fn tank_name<'a>(&'a self, agents: &'a [String]) -> Option<&'a str> {
+        self.tank_player.as_deref().or_else(|| {
+            let slot = self.roles.iter().position(|role| *role == Role::MainTank)?;
+            agents.get(slot).map(String::as_str)
+        })
+    }
+}
+
 impl View<'_> {
     fn member(&self, plan: &Plan, role: &Role) -> Option<Key> {
-        let slot = if *role == Role::Puller {
-            self.puller?
-        } else {
-            plan.roles.iter().position(|r| r == role)?
+        let name = match role {
+            Role::MainTank => plan.tank_name(self.names)?,
+            Role::Puller => self.names.get(self.puller?)?,
+            _ => return None,
         };
-        let name = self.names.get(slot)?;
         self.roster.iter().find_map(|row| {
             let key = row.spawn_id.zip(row.revision)?;
             (row.name.eq_ignore_ascii_case(name)
@@ -160,10 +178,12 @@ impl Pull {
             let puller = host.pull_slot(plan, now);
             let own = puller == Some(index);
             if host.retreat.called() {
+                track.cover = cover::Cover::default();
                 self.observers[index] = Observer::default();
                 continue;
             }
             let Some(world) = host.pull_world(now) else {
+                track.cover = cover::Cover::default();
                 self.observers[index] = Observer::default();
                 if own {
                     track.active = None;
@@ -180,6 +200,7 @@ impl Pull {
                 roster: eq_client_agent::observed_roster(world),
                 names: &host.agents,
             };
+            track.cover.observe(plan, host, &view, now);
             let mut held = Vec::new();
             if own {
                 self.observers[index] = Observer::default();

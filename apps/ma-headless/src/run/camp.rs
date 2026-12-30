@@ -29,6 +29,8 @@ pub(crate) struct Plan {
     #[serde(default)]
     pub(crate) players: Vec<String>,
     #[serde(default)]
+    pub(super) tank_player: Option<String>,
+    #[serde(default)]
     pub(crate) essential_players: Vec<String>,
 }
 
@@ -122,7 +124,7 @@ impl Plan {
             self.roles
                 .iter()
                 .map(|role| match role {
-                    Role::MainTank => 70,
+                    Role::MainTank => crate::host::TANK_LIMIT,
                     Role::Healer => 60,
                     Role::MeleeDps | Role::Puller => 50,
                 })
@@ -201,8 +203,20 @@ impl Plan {
         {
             return Err("expected at most one healer and one heal percentage per slot");
         }
-        if count(Role::MainTank) != 1 || count(Role::Puller) != 1 || count(Role::MeleeDps) == 0 {
-            return Err("expected one main-tank, one puller and at least one melee-dps");
+        if let Some(name) = &plan.tank_player
+            && ![&plan.players, &plan.essential_players]
+                .iter()
+                .all(|list| list.iter().any(|n| n.eq_ignore_ascii_case(name)))
+        {
+            return Err("tank_player must belong to players and essential_players");
+        }
+        if count(Role::MainTank) + usize::from(plan.tank_player.is_some()) != 1
+            || count(Role::Puller) != 1
+            || count(Role::MeleeDps) == 0
+        {
+            return Err(
+                "expected one main-tank or tank_player, one puller and at least one melee-dps",
+            );
         }
         Ok(plan)
     }
@@ -342,6 +356,7 @@ pub(crate) enum Phase {
     Aim(u16, u64),
     Tag(u16, u64),
     Assist(u16, u64),
+    Cover(u16, u64),
 }
 
 impl Phase {
@@ -371,6 +386,11 @@ impl Phase {
                 stop_radius: 5.,
             }),
             Self::Tag(id, revision) | Self::Aim(id, revision) => launch.tag_from_camp(id, revision),
+            Self::Cover(spawn_id, revision) => launch.set_goal(GoalDirective::EngageTarget {
+                spawn_id,
+                revision,
+                role: eq_client_agent::CombatRole::MainTank,
+            }),
             Self::Assist(member_spawn_id, member_revision) => {
                 launch.set_goal(GoalDirective::AssistMember {
                     member_spawn_id,
@@ -493,6 +513,24 @@ mod tests {
         assert_eq!(plan.phase(&member, now).0, Phase::Return);
         member.position.y = 5.;
         assert_eq!(plan.phase(&member, now).0, Phase::Hold);
+    }
+
+    #[test]
+    fn one_tank_and_an_essential_person_when_named() {
+        let mut plan: Value =
+            serde_json::from_str(include_str!("../../examples/camp.json")).unwrap();
+        let valid = |p: &Value| Plan::parse(p.to_string().as_bytes()).is_ok();
+        plan["tank_player"] = json!("guest");
+        plan["players"] = json!(["Guest"]);
+        plan["essential_players"] = json!(["Guest"]);
+        assert!(!valid(&plan));
+        plan["roles"][1] = json!("melee-dps");
+        assert!(valid(&plan));
+        for field in ["players", "essential_players"] {
+            plan[field] = json!([]);
+            assert!(!valid(&plan));
+            plan[field] = json!(["Guest"]);
+        }
     }
 
     #[test]

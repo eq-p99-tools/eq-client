@@ -15,7 +15,7 @@ fn frame(party: &mut Party, second: u64) {
     .unwrap();
 }
 
-fn lines(party: &Party, slot: usize) -> Vec<String> {
+pub(super) fn lines(party: &Party, slot: usize) -> Vec<String> {
     party.sent[slot]
         .try_iter()
         .filter_map(|command| {
@@ -33,7 +33,7 @@ fn lines(party: &Party, slot: usize) -> Vec<String> {
         .collect()
 }
 
-fn death(id: u32) -> WorldEvent {
+pub(super) fn death(id: u32) -> WorldEvent {
     WorldEvent::Death(eq_client_core::Death {
         spawn_id: id,
         killer_id: 42,

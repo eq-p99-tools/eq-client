@@ -42,19 +42,18 @@ impl Host {
         let Some(world) = self.pull_world(now) else {
             return false;
         };
-        let Some(slot) = plan.roles.iter().position(|r| *r == Role::MainTank) else {
-            return false;
-        };
-        slot == self.slot as usize - 1
-            || self.agents.get(slot).is_some_and(|name| {
-                eq_client_agent::observed_roster(world).iter().any(|m| {
-                    m.name.eq_ignore_ascii_case(name)
-                        && m.hp_pct != Some(0)
-                        && m.spawn_id
-                            .and_then(|id| world.spawn(id))
-                            .is_some_and(|s| !s.is_corpse())
-                })
+        if plan.roles[self.slot as usize - 1] == Role::MainTank {
+            return true;
+        }
+        plan.tank_name(&self.agents).is_some_and(|name| {
+            eq_client_agent::observed_roster(world).iter().any(|m| {
+                m.name.eq_ignore_ascii_case(name)
+                    && m.hp_pct != Some(0)
+                    && m.spawn_id
+                        .and_then(|id| world.spawn(id))
+                        .is_some_and(|s| !s.is_corpse())
             })
+        })
     }
 
     // Never infer from another session being ready that we can see the
@@ -69,7 +68,9 @@ impl Host {
         let present = |name: &str, may_sit: bool| {
             roster.iter().any(|m| {
                 m.name.eq_ignore_ascii_case(name)
-                    && m.hp_pct.is_none_or(|hp| hp > 0 && hp >= self.rest_below())
+                    && m.hp_pct.map_or(!plan.is_tank_player(name), |hp| {
+                        hp > 0 && hp >= self.rest_below()
+                    })
                     && m.spawn_id.is_some_and(|id| {
                         (may_sit
                             || world.posture(id) != Some(eq_client_core::PostureState::Sitting))
