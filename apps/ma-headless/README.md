@@ -255,8 +255,13 @@ the named destination. Both kinds accept an optional `max_distance` in
 units, which defaults to 300. Arriving at the source coordinates alone
 never counts as a transfer. After entering the named destination, each
 survivor says "zoned" once in group chat. For a zone-line plan only,
-"zoned", "across" or "im in" from a current group member tells the others
-to follow even if they missed "run" or are outside the distance limit.
+a current group member can say "zoned", "across" or "im in" to call the
+others across even beyond the distance limit. The listener must have seen
+the speaker in this zone during the run and lost sight of them. A planned
+agent can reach someone who missed "run". Other members count only after
+the listener called or heard "run". Resuming camp clears both calls.
+If time runs out during a transfer, the agent waits for the next ready
+admission within the original shutdown deadline.
 A member who had to stop and fight first waits for five quiet seconds
 and enough rest. A missing spawn alone never signals a crossing.
 

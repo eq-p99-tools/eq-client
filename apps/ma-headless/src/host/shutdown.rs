@@ -15,7 +15,7 @@ const STAY_UP: Duration = Duration::from_secs(5);
 pub(super) enum CampPhase {
     Running,
     // No command from the old admission may be retried before Ready.
-    Binding,
+    Transferring,
     Preparing,
     StandRequested,
     Recover,
@@ -33,13 +33,17 @@ impl CampPhase {
 }
 
 impl Host {
-    pub(super) fn await_bind(&mut self) {
-        if self.queue.group_managed {
+    pub(super) fn await_admission(&mut self, reset: Option<super::Reset>) {
+        use super::Reset;
+        if !matches!(reset, Some(Reset::Died | Reset::Zoning { .. })) {
+            return;
+        }
+        if reset == Some(Reset::Died) && self.queue.group_managed {
             self.retreat.own_death(&self.world);
         }
         // LoggingOut means the SDK already sent the final logout.
         if self.phase != CampPhase::LoggingOut {
-            self.phase = CampPhase::Binding;
+            self.phase = CampPhase::Transferring;
             self.reply_deadline = None;
             self.camp_again = None;
         }
@@ -85,8 +89,8 @@ impl Host {
         // Do not ask what ended the camp or wait for the hit. The stand, the
         // end of the camp and the damage can arrive in any order.
         self.phase = match (self.phase, status) {
-            // The old preparation can be abandoned after the death packet.
-            (CampPhase::Binding, CampStatus::Abandoned { .. }) => return Ok(()),
+            // The old preparation can be abandoned after a transfer begins.
+            (CampPhase::Transferring, CampStatus::Abandoned { .. }) => return Ok(()),
             // Our own stand is still on its way.
             (StandRequested, CampStatus::Abandoned { by }) if *by != CampEnd::Stunned => StandingUp,
             (Preparing | StandRequested, CampStatus::Abandoned { .. }) => Recover,

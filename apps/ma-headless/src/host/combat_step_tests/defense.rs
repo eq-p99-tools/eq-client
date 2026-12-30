@@ -833,6 +833,62 @@ fn a_second_death_during_logout_waits_for_the_new_bind_and_camps_once() {
 }
 
 #[test]
+fn the_clock_can_run_out_between_zones_but_not_extend_the_shutdown_window() {
+    for finish in [true, false] {
+        let mut rig = forming("heuristic");
+        rig.host.start_group_run(rig.now, &mut rig.output);
+        let end = rig.host.until.unwrap();
+        rig.receive(ClientEvent::World(WorldEvent::ZoneTransfer(
+            eq_client_core::ZoneOffer {
+                zone_id: 2,
+                instance_id: 0,
+                position: WorldPosition::default(),
+                reason: 0,
+                to_bind: false,
+                solicited: true,
+            },
+        )));
+        rig.now = end;
+        rig.tick(0);
+        assert!(!rig.host.done());
+        rig.receive(ClientEvent::Progress(ConnectionStage::ConnectingZone));
+        rig.tick(1);
+        assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+        if finish {
+            rig.now += Duration::from_secs(2);
+            rig.receive(entered(8));
+            rig.tick(0);
+            assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+            rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+            rig.tick(0);
+            check_camp_in(&rig.sent, 8);
+            assert_eq!(rig.host.camp_deadline, Some(end + SHUTDOWN_LIMIT));
+        } else {
+            rig.tick(180);
+            assert_eq!(
+                rig.host.outcome(),
+                Err("fight continued until camp deadline")
+            );
+        }
+    }
+}
+
+#[test]
+fn losing_the_connection_without_a_transfer_is_still_an_error() {
+    let mut rig = grouped();
+    rig.host.apply(
+        &WorldUpdate::Connection(Link::LoggingIn),
+        rig.now,
+        &mut rig.output,
+    );
+    rig.tick(0);
+    assert_eq!(
+        rig.host.outcome(),
+        Err("unable to camp outside a live admission")
+    );
+}
+
+#[test]
 fn waiting_for_a_bind_cannot_extend_the_shutdown_clock() {
     let mut rig = grouped();
     bind_after_death(&mut rig, 7);

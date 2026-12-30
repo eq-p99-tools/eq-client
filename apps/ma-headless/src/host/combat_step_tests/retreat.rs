@@ -856,8 +856,7 @@ fn a_helper_that_missed_run_only_follows_a_roster_members_crossing_report() {
         line(&mut party, 2, "Guest", "run");
         party.step(2);
         assert!(!party.slots[2].host.retreat.called());
-        // A person in the group, with neither a visible spawn nor a session.
-        line(&mut party, 2, "Guest", words);
+        line(&mut party, 2, "Rin", words);
         party.step(3);
         assert_eq!(party.slots[2].host.camp_phase, Some(ESCAPE), "{words}");
         assert!(!party.slots[1].host.retreat.called());
@@ -865,8 +864,61 @@ fn a_helper_that_missed_run_only_follows_a_roster_members_crossing_report() {
 }
 
 #[test]
+fn a_persons_crossing_requires_a_run_call_a_sighting_and_a_disappearance() {
+    for words in ["im in", "across", "zoned"] {
+        let mut party = zone_line_party();
+        party.event(
+            2,
+            1,
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: ["Rin", "Tarin", "Tavi", "Guest"].map(String::from).to_vec(),
+            }),
+        );
+        // No sighting. Even a run call does not make that enough.
+        line(&mut party, 2, "Rin", "run");
+        line(&mut party, 2, "Guest", words);
+        assert!(!party.slots[2].host.heard_zoned());
+        let mut guest = attacker();
+        guest.kind = SpawnKind::Player;
+        guest.spawn_id = 96;
+        guest.name = "Guest".into();
+        party.event(2, 1, WorldEvent::Spawns(vec![guest]));
+        line(&mut party, 2, "Guest", words);
+        assert!(!party.slots[2].host.heard_zoned());
+        party.slots[2].host.clear_run();
+        party.event(2, 1, WorldEvent::Despawn(96));
+        line(&mut party, 2, "Guest", words);
+        party.step(2);
+        assert!(!party.slots[2].host.retreat.called());
+        line(&mut party, 2, "Rin", "run");
+        line(&mut party, 2, "Guest", words);
+        assert!(party.slots[2].host.heard_zoned());
+        party.slots[2].host.clear_run();
+        assert!(!party.slots[2].host.heard_zoned());
+    }
+}
+
+#[test]
+fn a_visible_agent_or_a_line_before_the_run_cannot_send_the_group_away() {
+    let mut party = zone_line_party();
+    line(&mut party, 2, "Rin", "im in");
+    party.step(1);
+    assert!(!party.slots[2].host.retreat.called());
+    party.slots[2].host.queue.group_managed = false;
+    party.event(2, 2, WorldEvent::Despawn(43));
+    line(&mut party, 2, "Rin", "zoned");
+    party.slots[2]
+        .host
+        .start_group_run(party.start, &mut party.output);
+    party.step(3);
+    assert!(!party.slots[2].host.retreat.called());
+}
+
+#[test]
 fn a_crossing_report_cannot_start_a_guard_retreat() {
     let mut party = Party::setup(Some(&mut camp_floor()));
+    party.event(0, 2, WorldEvent::Despawn(44));
     line(&mut party, 0, "Tarin", "zoned");
     party.step(1);
     assert!(!party.slots[0].host.retreat.called());
@@ -884,6 +936,7 @@ fn a_stranded_defender_recovers_and_follows_the_others_across() {
     for slot in [1, 2] {
         enter_destination(&mut party, slot, crossing);
     }
+    party.event(0, 2, WorldEvent::Despawn(44));
     line(&mut party, 0, "Tarin", "zoned");
     assert_eq!(party.tick(2), ESCAPE);
     party.swing(0, 6, 42, 9);
@@ -961,6 +1014,7 @@ fn a_member_beyond_the_limit_follows_once_the_others_have_crossed() {
     for slot in [1, 2] {
         enter_destination(&mut party, slot, crossing);
     }
+    party.event(0, 3, WorldEvent::Despawn(44));
     line(&mut party, 0, "Tarin", "across");
     // It still finishes its own fight first.
     party.swing(0, 3, 42, 9);

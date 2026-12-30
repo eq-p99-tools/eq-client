@@ -195,6 +195,8 @@ pub(super) struct Signals {
     asking: bool,
     retreat_call: RetreatCall,
     crossing: CrossingCall,
+    seen: Vec<String>,
+    zone: String,
     incoming: Option<(String, Instant)>,
     last_line: Option<Instant>,
     recent_urgent: Vec<(Instant, String)>,
@@ -219,7 +221,50 @@ impl Signals {
         });
     }
 
-    pub(super) fn receive(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
+    // Keep sightings across a bind in the same zone. Chat and calls
+    // belong only to the admission that received them.
+    pub(super) fn reset_admission(&mut self) {
+        *self = Self {
+            seen: std::mem::take(&mut self.seen),
+            zone: std::mem::take(&mut self.zone),
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn observe(&mut self, world: &ClientWorld) {
+        if !world.in_world() {
+            return;
+        }
+        if self.zone != world.zone() {
+            self.seen.clear();
+            world.zone().clone_into(&mut self.zone);
+        }
+        let Some(group) = world.group() else { return };
+        self.seen
+            .retain(|n| group.members.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        for name in &group.members {
+            if !self.seen.iter().any(|n| n.eq_ignore_ascii_case(name))
+                && world.group_member(name).is_some()
+            {
+                self.seen.push(name.clone());
+            }
+        }
+    }
+
+    pub(super) fn receive(
+        &mut self,
+        world: &ClientWorld,
+        update: &WorldUpdate,
+        now: Instant,
+        agents: &[String],
+    ) {
+        if matches!(
+            update,
+            WorldUpdate::Game(super::WorldEvent::Spawns(_) | super::WorldEvent::Group(_))
+                | WorldUpdate::Connection(_)
+        ) {
+            self.observe(world);
+        }
         let WorldUpdate::Chat(line) = update else {
             // An intervening leave or death invalidates even a same-name rejoin.
             if !self.heard.is_empty() || !self.unmatched.is_empty() {
@@ -244,6 +289,12 @@ impl Signals {
                 // The group window excludes self. An echo must never replace
                 // our own Sent state, even if another member speaks too.
                 if self.crossing != CrossingCall::Sent
+                    && world.in_world()
+                    && self.zone == world.zone()
+                    && self.seen.iter().any(|n| n.eq_ignore_ascii_case(&sender))
+                    && world.group_member(&sender).is_none()
+                    && (self.retreat_call != RetreatCall::Quiet
+                        || agents.iter().any(|n| n.eq_ignore_ascii_case(&sender)))
                     && world.group().is_some_and(|group| {
                         group
                             .members
@@ -473,6 +524,7 @@ impl Host {
 
     pub(crate) fn clear_run(&mut self) {
         self.signals.retreat_call = RetreatCall::Quiet;
+        self.signals.crossing = CrossingCall::Quiet;
         self.signals.incoming = None;
     }
     pub(crate) fn announce_run(&mut self) {
