@@ -1,4 +1,5 @@
 //! The puller knows its own tag. Others recognize the pull from local combat.
+mod cover;
 mod handover;
 mod retreat;
 mod roles;
@@ -63,6 +64,7 @@ pub(crate) struct Pull {
 pub(crate) struct Track {
     pub tag: Option<Key>,
     watch: tank::Watch,
+    cover: cover::Cover,
     active: Option<Flight>,
     walk: walk::Walk,
     assist: Option<handover::Assist>,
@@ -176,10 +178,12 @@ impl Pull {
             let puller = host.pull_slot(plan, now);
             let own = puller == Some(index);
             if host.retreat.called() {
+                track.cover = cover::Cover::default();
                 self.observers[index] = Observer::default();
                 continue;
             }
             let Some(world) = host.pull_world(now) else {
+                track.cover = cover::Cover::default();
                 self.observers[index] = Observer::default();
                 if own {
                     track.active = None;
@@ -196,6 +200,7 @@ impl Pull {
                 roster: eq_client_agent::observed_roster(world),
                 names: &host.agents,
             };
+            track.cover.observe(plan, host, &view, now);
             let mut held = Vec::new();
             if own {
                 self.observers[index] = Observer::default();

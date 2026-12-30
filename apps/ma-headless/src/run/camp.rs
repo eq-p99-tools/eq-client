@@ -356,6 +356,7 @@ pub(crate) enum Phase {
     Aim(u16, u64),
     Tag(u16, u64),
     Assist(u16, u64),
+    Cover(u16, u64),
 }
 
 impl Phase {
@@ -385,6 +386,11 @@ impl Phase {
                 stop_radius: 5.,
             }),
             Self::Tag(id, revision) | Self::Aim(id, revision) => launch.tag_from_camp(id, revision),
+            Self::Cover(spawn_id, revision) => launch.set_goal(GoalDirective::EngageTarget {
+                spawn_id,
+                revision,
+                role: eq_client_agent::CombatRole::MainTank,
+            }),
             Self::Assist(member_spawn_id, member_revision) => {
                 launch.set_goal(GoalDirective::AssistMember {
                     member_spawn_id,

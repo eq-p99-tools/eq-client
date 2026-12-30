@@ -6,6 +6,7 @@ use eq_client_agent::observed_roster;
 use eq_client_core::PostureState;
 use std::time::{Duration, Instant};
 
+pub(super) const FROZEN: Duration = Duration::from_secs(8);
 const IDLE: Duration = Duration::from_secs(180);
 
 #[derive(Default)]

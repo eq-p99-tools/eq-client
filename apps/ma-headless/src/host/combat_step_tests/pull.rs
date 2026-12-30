@@ -2,6 +2,8 @@
 use super::*;
 use crate::{run::camp::Pull, session::Session};
 
+#[path = "cover.rs"]
+mod cover;
 #[path = "gate.rs"]
 mod gate;
 #[path = "handover.rs"]

@@ -201,6 +201,15 @@ While the tank lives, the others leave a creature in the circle alone until
 it has exchanged blows with the group, so only the tank and the pull start
 fights. If the tank is dead, they can start one themselves.
 
+When the tank dies, agent Warriors can Taunt attackers off other members
+right away. If a living tank in camp has not swung for eight seconds
+while the group is under attack there, Warriors give the same help.
+A swing, even a miss, ends that help immediately. Each helper uses its
+own view, assigning one Warrior per attacker in plan order, starting
+with the lowest-health victim. The Warrior must have at least 30%
+health. Usual Taunt range, skill and cooldown checks apply. This works
+with either kind of tank and does not change the pull rules.
+
 Once a fight ends, each member outside the circle walks back to the anchor
 before resting. If an identified NPC attacks a member on the way, the
 group resumes its combat roles and can pursue the attacker if it flees.

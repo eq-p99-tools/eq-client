@@ -1,6 +1,6 @@
 use super::*;
 
-fn party() -> Party {
+pub(super) fn party() -> Party {
     let mut args = planned();
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();

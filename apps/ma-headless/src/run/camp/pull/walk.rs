@@ -280,7 +280,9 @@ impl Pull {
             let host = &session.host;
             let slot = host.slot as usize - 1;
             let track = &mut self.tracks[slot];
-            if let Some(assist) = &track.assist {
+            if let Some((id, revision)) = track.cover.target {
+                directives[slot].get_or_insert(Phase::Cover(id, revision));
+            } else if let Some(assist) = &track.assist {
                 assist.assign(plan, host, now, &mut orders);
             }
             if matches!(track.walk, Walk::Home { .. } | Walk::Handover) {
