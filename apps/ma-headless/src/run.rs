@@ -206,16 +206,16 @@ pub(crate) fn prepare_frame(
             session.host.swings.clear();
         }
     }
-    if args.camp_plan.is_some() {
-        for session in &mut *sessions {
-            output.spoken |= session.host.group_line(now, pull.in_flight());
-        }
-    }
     let orders = args
         .camp_plan
         .as_ref()
         .map(|plan| pull.coordinate(plan, sessions, now))
         .transpose();
+    if let Ok(Some(_)) = &orders {
+        for session in &mut *sessions {
+            output.spoken |= session.host.group_line(now, pull.in_flight());
+        }
+    }
     if orders.is_err() {
         for session in &mut *sessions {
             session.host.end_group_run(now);

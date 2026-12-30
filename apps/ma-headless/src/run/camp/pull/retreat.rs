@@ -1,76 +1,45 @@
-//! A retreat replaces pulling for the rest of this run. Keep one movement
-//! goal even when a trapped member has to defend itself.
-use super::super::{Orders, Phase};
-use super::{Plan, Session, distance, walk::Progress};
-use eq_client_agent::PullHold;
+//! Each member acts on its own roster, combat evidence and group chat.
+//! A stopped flight becomes a local defensive camp. Only a transfer ends the run.
+use super::super::{Exit, Phase, point_arrived, point_height_allowance};
+use super::{Plan, distance, walk::Progress};
+use crate::host::Host;
+use eq_client_agent::{PullHold, observed_roster};
+use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
 use std::{collections::BTreeSet, time::Instant};
 
-const LEVEL_GAP: u8 = 10;
-// A healthy group can beat a larger pull. Below this health, a member under
-// attack shows that it is losing.
-const LOSING: u8 = 50;
+const QUIET: std::time::Duration = std::time::Duration::from_secs(5);
 
-// A member who died and came back alone is not at hand yet.
-fn danger(sessions: &[Session], fallen: [bool; 6], now: Instant) -> Option<&'static str> {
-    let dead = fallen.iter().filter(|&&f| f).count();
-    let mut living = 0;
-    let mut highest = 0;
-    let mut strongest: u8 = 0;
-    let mut losing = false;
-    // Each client has its own revisions, but the same zone spawn IDs.
-    let mut attackers = BTreeSet::new();
-    for session in sessions {
-        let host = &session.host;
-        let Some(world) = host.pull_world(now) else {
-            continue;
-        };
-        let Some(player) = world.player() else {
-            continue;
-        };
-        let at_hand = !fallen[host.slot as usize - 1];
-        let weak = at_hand && world.observed_player_health().is_some_and(|hp| hp < LOSING);
-        if at_hand {
-            living += 1;
-            highest = highest.max(player.level);
-        }
-        for (id, personal) in host.camp_attackers(now) {
-            losing |= weak && personal;
-            if let Some(enemy) = world.spawn(id) {
-                attackers.insert(id);
-                strongest = strongest.max(enemy.state.level);
-            }
-        }
-    }
-    if dead >= 2 {
+fn losing(dead: usize, living: usize, total: usize, attackers: usize) -> Option<&'static str> {
+    if attackers == 0 {
+        // Whatever it cost, the fight is over. There is nothing to run from.
+        None
+    } else if dead >= 2 {
         Some("two members dead")
-    } else if losing && attackers.len() > living {
-        Some("outnumbered and losing")
-    } else if highest > 0 && strongest.saturating_sub(highest) >= LEVEL_GAP {
-        Some("attacker far above group level")
+    } else if living > 0 && total < 30 * living && attackers >= 2 * living {
+        Some("group critically low and outnumbered")
     } else {
         None
     }
 }
 
-// Everyone still in the run is alive and at camp, with nobody attacking.
-fn regrouped(plan: &Plan, sessions: &[Session], now: Instant) -> bool {
-    sessions.iter().all(|s| {
-        let host = &s.host;
-        !host.in_run(now)
-            || host.camp_member(now).is_some_and(|m| {
-                m.phase == Some(Phase::Hold)
-                    && !m.fighting
-                    && distance(plan, m.position) <= plan.radius
-            }) && host.camp_attackers(now).next().is_none()
-    })
+#[derive(Default)]
+pub(crate) struct Retreat {
+    phase: Option<Phase>,
+    quiet: Option<Instant>,
+    transfer: Transfer,
+    returning: bool,
+    arrived: bool,
+    fallen: BTreeSet<String>,
+    escape: Escape,
 }
 
 #[derive(Default)]
-pub(super) struct Retreat {
-    called: bool,
-    // Deaths count until the group has regrouped. A respawn takes seconds.
-    fallen: [bool; 6],
-    members: [Escape; 6],
+enum Transfer {
+    #[default]
+    None,
+    Crossing,
+    // A death ends this member's part in the escape, even after re-entry.
+    Bound,
 }
 
 #[derive(Default)]
@@ -98,48 +67,285 @@ impl Escape {
 }
 
 impl Retreat {
-    pub(super) fn orders(
-        &mut self,
-        plan: &Plan,
-        sessions: &mut [Session],
-        now: Instant,
-    ) -> Option<Orders> {
-        if sessions.iter().any(|s| {
-            s.host
-                .pull_world(now)
-                .is_some_and(|w| !plan.zone.eq_ignore_ascii_case(w.zone()))
-        }) {
-            return None;
+    fn fell(&self, name: &str) -> bool {
+        self.fallen.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    pub(crate) fn called(&self) -> bool {
+        self.phase.is_some()
+    }
+    pub(crate) fn phase(&self) -> Option<Phase> {
+        self.phase
+    }
+    pub(crate) fn across(&self) -> bool {
+        matches!(self.phase, Some(Phase::Gather(_)))
+    }
+    pub(crate) fn gathered(&self) -> bool {
+        self.across() && self.arrived
+    }
+    pub(super) fn bound(&self) -> bool {
+        matches!(self.transfer, Transfer::Bound)
+    }
+    pub(super) fn accept_zone(&mut self, plan: &Plan, zone: &str) -> bool {
+        let Some(Exit::ZoneLine {
+            zone: expected,
+            gather,
+            ..
+        }) = &plan.escape
+        else {
+            return false;
+        };
+        if !matches!(self.transfer, Transfer::Crossing) || !zone.eq_ignore_ascii_case(expected) {
+            return false;
         }
-        if !self.called {
-            for s in &*sessions {
-                self.fallen[s.host.slot as usize - 1] |= s.host.camp_dead(now);
-            }
-            if regrouped(plan, sessions, now) {
-                self.fallen = [false; 6];
-            }
-            let reason = danger(sessions, self.fallen, now)?;
-            eprintln!("camp retreat to {:?} ({reason})", plan.escape);
-            self.called = true;
+        self.quiet = None;
+        self.phase = Some(Phase::Gather(*gather));
+        true
+    }
+
+    // Bind the death to a roster name before applying the corpse replacement.
+    // A missing spawn alone does not mean a member died.
+    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate) {
+        let WorldUpdate::Game(WorldEvent::Death(death)) = update else {
+            return;
+        };
+        let Ok(id) = u16::try_from(death.spawn_id) else {
+            return;
+        };
+        if let Some(row) = observed_roster(world)
+            .into_iter()
+            .find(|m| m.spawn_id == Some(id))
+        {
+            self.fallen.insert(row.name);
         }
-        let mut orders = Orders::default();
-        let phase = Phase::Escape(plan.escape);
-        let [x, y, z] = plan.escape;
-        for s in sessions {
-            let host = &mut s.host;
-            host.swings.clear();
-            let i = host.slot as usize - 1;
-            let Some(member) = host.camp_member(now) else {
-                // A new admission starts fresh. Never veto logout defense.
-                self.members[i] = Escape::Waiting;
-                host.set_hold(PullHold::default());
-                continue;
+    }
+
+    // The world confirms our death once, whether the death packet or the
+    // bind transfer arrives first. A bind is never a successful crossing.
+    pub(crate) fn own_death(&mut self, world: &ClientWorld) {
+        if let Some(me) = world.player() {
+            self.fallen.insert(me.name.clone());
+        }
+        *self = Self {
+            transfer: Transfer::Bound,
+            fallen: std::mem::take(&mut self.fallen),
+            ..Self::default()
+        };
+    }
+}
+
+impl Host {
+    // Treat unknown health as full. Each attacker is counted only once.
+    fn danger(&self, now: Instant) -> Option<&'static str> {
+        let world = self.pull_world(now)?;
+        let me = world.player()?;
+        let roster = observed_roster(world);
+        let waiting = self.retreat.fell(&me.name);
+        let mut dead = usize::from(waiting);
+        let mut living = usize::from(!waiting);
+        let mut total = if waiting {
+            0
+        } else {
+            usize::from(world.observed_player_health().unwrap_or(100))
+        };
+        for row in &roster {
+            if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
+                dead += 1;
+            } else if row.spawn_id.and_then(|id| world.spawn(id)).is_some() {
+                living += 1;
+                total += usize::from(row.hp_pct.unwrap_or(100));
+            }
+        }
+        losing(dead, living, total, self.camp_threats(now).count())
+    }
+
+    fn regrouped(&self, plan: &Plan, now: Instant) -> bool {
+        let Some(world) = self.pull_world(now) else {
+            return false;
+        };
+        self.camp_member(now)
+            .is_some_and(|me| !me.fighting && distance(plan, me.position) <= plan.radius)
+            && self.camp_threats(now).next().is_none()
+            && world.group().is_some()
+            && observed_roster(world).iter().all(|row| {
+                match row.spawn_id.and_then(|id| world.spawn(id)) {
+                    Some(member) => {
+                        row.hp_pct != Some(0)
+                            && distance(plan, member.state.position) <= plan.radius
+                    }
+                    // Someone in another zone is only waited for after a death.
+                    None => !self.retreat.fell(&row.name),
+                }
+            })
+    }
+
+    fn start_retreat(&mut self, plan: &Plan, now: Instant, here: [f32; 3]) {
+        let heard = self.heard_run();
+        let exit = plan.escape.as_ref().filter(|exit| {
+            let (point, limit) = exit.route();
+            let direct = gap(here, point);
+            direct <= limit && self.route_left(point).is_none_or(|left| left <= limit)
+        });
+        if !heard {
+            if exit.is_none() || self.danger(now).is_none() {
+                return;
+            }
+            self.announce_run();
+        }
+        self.retreat.transfer = if matches!(exit, Some(Exit::ZoneLine { .. })) {
+            Transfer::Crossing
+        } else {
+            Transfer::None
+        };
+        self.retreat.returning = exit.is_none();
+        let goal = exit.map_or(plan.anchor, |e| e.route().0);
+        self.retreat.phase = Some(Phase::Escape(goal));
+        eprintln!("slot {} regrouping at {goal:?}", self.slot);
+    }
+
+    pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant, retreat_underway: bool) {
+        let Some(member) = self.camp_member(now) else {
+            self.retreat.escape = Escape::Waiting;
+            self.retreat.quiet = None;
+            if self.in_run(now) {
+                self.retreat.arrived = false;
+            }
+            self.set_hold(PullHold::default());
+            return;
+        };
+        let at = member.position;
+        let here = [at.x, at.y, at.z];
+        let fighting = member.fighting || self.camp_threats(now).next().is_some();
+        if !self.retreat.called() {
+            if self.retreat.bound() && retreat_underway {
+                self.clear_run();
+                return;
+            }
+            if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
+                self.retreat.fallen.clear();
+                self.retreat.transfer = Transfer::None;
+            }
+            if !self.retreat.bound() || self.heard_run() {
+                self.start_retreat(plan, now, here);
+            }
+        }
+        match self.retreat.phase {
+            Some(Phase::Gather(point)) => {
+                self.retreat.arrived = arrived_at(here, point);
+                self.set_hold(PullHold::default());
+            }
+            Some(Phase::Escape(goal)) => {
+                let remaining = gap(here, goal);
+                // Reaching the coordinates does not prove we crossed.
+                let arrived =
+                    !matches!(self.retreat.transfer, Transfer::Crossing) && arrived_at(here, goal);
+                if !arrived {
+                    let route = self.route_left(goal);
+                    let hold = self.retreat.escape.hold(now, remaining, route);
+                    if !matches!(self.retreat.escape, Escape::Defending) {
+                        self.set_hold(hold);
+                        return;
+                    }
+                }
+                // Fix the defense center once. Knockback and fleeing
+                // opponents must not move it or restart the veto.
+                self.retreat.phase = Some(Phase::Defend(if self.retreat.returning && arrived {
+                    plan.anchor
+                } else {
+                    here
+                }));
+                // Fight our attackers here, but never open another fight at the post.
+                self.set_hold(PullHold::default().follow_tank(true));
+            }
+            Some(Phase::Defend(_)) => {
+                self.set_hold(PullHold::default().follow_tank(true));
+                if fighting {
+                    self.retreat.quiet = None;
+                } else {
+                    self.retreat.quiet.get_or_insert(now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn recovered(&self, now: Instant) -> bool {
+        self.retreat
+            .quiet
+            .is_some_and(|t| now.saturating_duration_since(t) >= QUIET)
+            && self.camp_rested(now)
+            && self.everyone_up(now)
+    }
+
+    // Each member sees who is low and who still sits, itself and a person
+    // included. Sitting can mean a rest for mana. Nobody waits for the dead.
+    fn everyone_up(&self, now: Instant) -> bool {
+        self.pull_world(now).is_some_and(|world| {
+            let sits = |id| world.posture(id) == Some(PostureState::Sitting);
+            !world.player().is_some_and(|me| sits(me.spawn_id))
+                && observed_roster(world).iter().all(|row| {
+                    self.retreat.fell(&row.name)
+                        || row.hp_pct == Some(0)
+                        || !row.spawn_id.is_some_and(sits)
+                            && row.hp_pct.is_none_or(|hp| hp >= self.rest_below())
+                })
+        })
+    }
+
+    /// Each member decides alone when to go back to camp. Once someone has
+    /// crossed the line, the others follow instead, however far away.
+    pub(super) fn regroup(&mut self, plan: &Plan, now: Instant, crossed: bool) {
+        let rested = match self.retreat.phase {
+            None => crossed && self.camp_rested(now),
+            Some(Phase::Defend(_)) => self.recovered(now),
+            _ => false,
+        };
+        if !rested || self.retreat.bound() {
+            return;
+        }
+        if crossed && let Some(Exit::ZoneLine { point, .. }) = &plan.escape {
+            self.retreat = Retreat {
+                phase: Some(Phase::Escape(*point)),
+                transfer: Transfer::Crossing,
+                fallen: std::mem::take(&mut self.retreat.fallen),
+                ..Retreat::default()
             };
-            let at = member.position;
-            let gap = (at.x - x).hypot(at.y - y).hypot(at.z - z);
-            orders.changes[i] = (member.phase != Some(phase)).then_some(phase);
-            host.set_hold(self.members[i].hold(now, gap, host.route_left(plan.escape)));
+            self.set_hold(PullHold::retreat());
+        } else {
+            self.resume_camp();
         }
-        Some(orders)
+    }
+
+    fn resume_camp(&mut self) {
+        self.retreat = Retreat::default();
+        self.clear_run();
+        self.set_hold(PullHold::default());
+    }
+}
+
+fn arrived_at(at: [f32; 3], point: [f32; 3]) -> bool {
+    point_arrived(
+        (at[0] - point[0]).hypot(at[1] - point[1]),
+        at[2] - point[2],
+        3.,
+        point_height_allowance(),
+    )
+}
+
+fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn two_deaths_or_under_thirty_percent_and_two_attackers_each() {
+        assert!(losing(2, 1, 100, 1).is_some());
+        assert!(losing(2, 1, 100, 0).is_none());
+        assert!(losing(1, 2, 60, 4).is_none());
+        assert!(losing(1, 2, 59, 3).is_none());
+        assert!(losing(1, 2, 59, 4).is_some());
+        assert!(losing(0, 3, 89, 6).is_some());
     }
 }

@@ -206,22 +206,52 @@ A helper finishes the opponent it is fighting, even when another one
 hits it, because the tank takes that one back. A fleeing opponent still
 comes first.
 
-Two members dead, or an attacker at least ten levels above the highest living
-member, trigger a retreat. So do more distinct attackers than living members
-once a living member under attack is below 50% health. A healthy group fights
-a larger pull.
-A death counts until everyone in the run is alive and back at camp with nobody
-attacking. Until then a member who respawned does not count as living.
-The group counts recent attacks even during a pull. Every survivor heads
-for the escape point while under attack. After five seconds without gaining
-half a unit along the route (or toward the point without a route), that
-member can defend itself. The escape point stays the destination for the
-rest of the run. No new pulls start.
+Each character judges danger from its own roster and attacks. Retreat
+requires a declared escape within range and an attacker. Two deaths
+trigger it. So does
+average health below 30% among the living with at least two distinct
+attackers per living member. Missing health counts as full. A death counts
+until the group regathers safely. A single high-level attacker alone never
+triggers a retreat.
+
+Omit the optional escape to fight at camp. Replace old bare coordinates
+with one of these shapes using points measured for your zone.
+
+~~~json
+{"kind":"guards","point":[8,-25,4]}
+~~~
+
+~~~json
+{"kind":"zone-line","point":[12,40,4],"zone":"qeynos","gather":[1,2,4]}
+~~~
+
+Choose a post where the guards attack these enemies. For a zone line, put
+the first point beyond the boundary and the gathering point just inside
+the named destination. Both kinds accept an optional `max_distance` in
+units, which defaults to 300. Arriving at the source coordinates alone
+never counts as a transfer. Once someone has crossed, the others follow
+however far away they are, after five quiet seconds and enough rest if
+they had to stop and fight. Once all survivors still in the plan have
+crossed and gathered, they sit and camp together. A confirmed logout
+then logs "retreated". A member who dies and wakes up in the camp zone
+doesn't start the same escape again.
+
+An urgent group "run" can follow another line immediately. Repeating the
+same call waits ten seconds. Calls from current members match whole lines,
+ignoring case and closing punctuation except question marks. "oom?" and
+"mana check?" ask for a mana check. "run?", "inc?" and "ready?" give
+no orders. Without a reachable escape the call brings members to
+the anchor. After reaching guards or failing to make half a unit of progress
+for five seconds, members defend where they stand, including tank Taunt
+and pursuit relative to that spot. Hurt members sit and rest there once
+the fight ends. Each member goes back to camp by itself after five quiet
+seconds, once it is rested and nobody it sees in the group, itself
+included, is low or still sitting. Then the group can pull again.
 
 Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.
 
-The plan also requires an escape point and at least one spawn with a
+The plan also requires at least one spawn with a
 position, positive radius and nonempty list of names.
 
 ## Inference and steering

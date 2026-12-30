@@ -276,15 +276,14 @@ impl AgentController {
             .group_attacked(world, elapsed, &self.goals.hold)
     }
 
-    /// Live NPCs attacking this group in the victim window, including those
-    /// held during a pull, and whether each one attacks this character. They
-    /// describe danger, never permission to hit.
-    pub fn group_attackers<'a>(
+    /// One (NPC, current victim) spawn ID pair per live attacker this client
+    /// sees fighting its group. Includes held NPCs, just like the personal attack check.
+    pub fn group_threats<'a>(
         &'a self,
         world: &'a ClientWorld,
         elapsed: Duration,
-    ) -> impl Iterator<Item = (u16, bool)> + 'a {
-        self.evidence.group_attackers(world, elapsed)
+    ) -> impl Iterator<Item = (u16, u16)> + 'a {
+        self.evidence.group_threats(world, elapsed)
     }
 
     /// Update before choosing a camp phase. Only walking to a held creature

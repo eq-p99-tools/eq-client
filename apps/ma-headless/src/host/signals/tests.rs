@@ -298,3 +298,31 @@ fn an_incoming_call_shares_the_chat_budget_and_cannot_outlive_the_pull() {
     );
     assert!(s.incoming.is_none());
 }
+
+#[test]
+fn closing_punctuation_is_optional_but_questions_are_still_questions() {
+    let now = Instant::now();
+    let parse_line =
+        |words: &str| parse(&members()[0], ChatChannel::Group, words, now).map(|s| s.kind);
+    for (words, kind) in [
+        ("RUN", Kind::Run),
+        ("run.", Kind::Run),
+        ("RUN!", Kind::Run),
+        ("Ready...", Kind::Ready),
+        ("oom?!", Kind::Check),
+        ("OOM!", Kind::Low),
+        ("Mana check?", Kind::Check),
+    ] {
+        assert_eq!(parse_line(words), Some(kind));
+    }
+    for words in [
+        "run now!",
+        "run?",
+        "RUN?!",
+        "inc?",
+        "inc a guard?",
+        "ready?",
+    ] {
+        assert_eq!(parse_line(words), None, "{words}");
+    }
+}

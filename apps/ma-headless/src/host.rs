@@ -126,6 +126,7 @@ pub(crate) struct Host {
     admission: Option<u64>,
     goal_bound: bool,
     return_progress: Option<Progress>,
+    pub(crate) retreat: crate::run::camp::Retreat,
     pub(crate) swings: crate::run::camp::Swings,
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
@@ -186,6 +187,7 @@ impl Host {
             admission: None,
             goal_bound: false,
             return_progress: None,
+            retreat: crate::run::camp::Retreat::default(),
             swings: crate::run::camp::Swings::default(),
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
@@ -391,10 +393,17 @@ impl Host {
         }
     }
 
+    fn note_death(&mut self, update: &WorldUpdate) {
+        if self.queue.group_managed {
+            self.retreat.death(&self.world, update);
+        }
+    }
+
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
+        self.note_death(update);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
@@ -421,6 +430,9 @@ impl Host {
             }
         }
         let collision = if changes.reset == Some(Reset::Died) {
+            if self.queue.group_managed {
+                self.retreat.own_death(&self.world);
+            }
             self.motion.terminal_collision(&self.world)
         } else {
             None
@@ -476,6 +488,9 @@ impl Host {
                     if self.group.is_some() {
                         Err("group setup did not finish before camp")
                     } else {
+                        if self.retreat.gathered() {
+                            eprintln!("slot {} retreated", self.slot);
+                        }
                         Ok(())
                     }
                 } else {
@@ -723,14 +738,10 @@ impl Host {
         self.queue.group_managed && !self.done() && !self.camp_due(now)
     }
 
-    pub(crate) fn camp_dead(&self, now: Instant) -> bool {
-        self.in_run(now) && self.world.is_dead()
-    }
-
-    pub(crate) fn camp_attackers(&self, now: Instant) -> impl Iterator<Item = (u16, bool)> + '_ {
+    pub(crate) fn camp_threats(&self, now: Instant) -> impl Iterator<Item = (u16, u16)> + '_ {
         self.controller
             .iter()
-            .flat_map(move |agent| agent.group_attackers(&self.world, self.elapsed(now)))
+            .flat_map(move |agent| agent.group_threats(&self.world, self.elapsed(now)))
     }
 
     pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {
@@ -784,20 +795,32 @@ impl Host {
             .is_some_and(|agent| agent.approach_deferred(key, self.elapsed(now)))
     }
 
-    pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {
-        self.camp_member(now)
-            .is_some_and(|m| !m.fighting && m.phase == Some(Phase::Hold))
+    pub(crate) fn rest_below(&self) -> u8 {
+        self.options.rest_below()
+    }
+
+    pub(crate) fn camp_rested(&self, now: Instant) -> bool {
+        self.camp_member(now).is_some_and(|m| !m.fighting)
             && self
                 .world
                 .observed_player_health()
                 .is_some_and(|hp| hp >= self.options.rest_below())
+            && self
+                .controller
+                .as_ref()
+                .is_some_and(|a| !a.resting_for_health())
             && !self.world.attack().on()
             && !self.world.attack_off_waits()
+    }
+
+    pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {
+        self.camp_rested(now)
+            && self.goal_bound
+            && self.camp_phase == Some(Phase::Hold)
             && self.gap.is_none()
             && self.controller.as_ref().is_some_and(|agent| {
                 agent.armed()
                     && !agent.under_attack(&self.world, self.elapsed(now))
-                    && !agent.resting_for_health()
                     && matches!(
                         agent.base_goal(),
                         eq_client_agent::GoalDirective::HoldCamp { .. }

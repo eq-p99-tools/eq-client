@@ -1,0 +1,2 @@
+fixes:
+  - "Replace old escape coordinates with a guard post or zone line, or omit the escape. Groups defend themselves if blocked, resume pulling after recovery and no longer mistake `run?` for an order."

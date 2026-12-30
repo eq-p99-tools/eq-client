@@ -448,7 +448,7 @@ impl LatestVictims {
         hold: &PullHold,
     ) -> bool {
         self.group_attackers(world, now)
-            .any(|(id, revision, personal)| !hold.veto(id, revision, personal))
+            .any(|(id, revision, victim)| !hold.veto(id, revision, world.is_player(victim)))
     }
 
     // A held attacker still matters for deciding whether to evacuate.
@@ -456,7 +456,7 @@ impl LatestVictims {
         &'a self,
         world: &'a eq_client_core::world::ClientWorld,
         now: Duration,
-    ) -> impl Iterator<Item = (u16, u64, bool)> + 'a {
+    ) -> impl Iterator<Item = (u16, u64, u16)> + 'a {
         let me = world
             .player()
             .filter(|_| world.in_world() && world.session_id() == Some(self.admission))
@@ -471,7 +471,7 @@ impl LatestVictims {
                         .get_or_insert_with(|| crate::resources::observed_roster(world))
                         .iter()
                         .any(|member| member.spawn_id.zip(member.revision) == Some(victim))))
-            .then_some((id, contact.revision, personal))
+            .then_some((id, contact.revision, victim.0))
         })
     }
 

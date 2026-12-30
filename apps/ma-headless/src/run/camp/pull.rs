@@ -6,6 +6,7 @@ use super::{Plan, Role};
 use crate::session::Session;
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
+pub(crate) use retreat::Retreat;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -58,7 +59,6 @@ pub(crate) struct Pull {
     failed: BTreeMap<walk::Target, Instant>,
     departed: [bool; 6],
     assisting: bool,
-    retreat: retreat::Retreat,
 }
 
 struct Flight {
@@ -143,6 +143,10 @@ impl Pull {
             let index = host.slot as usize - 1;
             let role = &plan.roles[index];
             let own = *role == Role::Puller;
+            if host.retreat.called() {
+                self.observers[index] = Observer::default();
+                continue;
+            }
             let Some(world) = host.pull_world(now).filter(|_| !self.departed[index]) else {
                 self.observers[index] = Observer::default();
                 if own {

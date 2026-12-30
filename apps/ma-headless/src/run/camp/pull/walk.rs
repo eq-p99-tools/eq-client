@@ -231,27 +231,57 @@ impl Pull {
         }
     }
 
+    // Keep a survivor in transit in the count, even between admissions.
+    fn retreat_orders(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) -> bool {
+        let retreat_underway = sessions
+            .iter()
+            .any(|s| s.host.in_run(now) && s.host.retreat.called());
+        for s in &mut *sessions {
+            let host = &mut s.host;
+            if let Some(zone) = host
+                .pull_world(now)
+                .map(ClientWorld::zone)
+                .filter(|z| !plan.zone.eq_ignore_ascii_case(z))
+                .map(str::to_owned)
+                && !host.retreat.accept_zone(plan, &zone)
+            {
+                self.departed[host.slot as usize - 1] = true;
+                host.leave_plan(now);
+                continue;
+            }
+            host.check_retreat(plan, now, retreat_underway);
+        }
+        // Death and leaving the plan have their own outcomes. At least one
+        // survivor must have actually crossed before we start camping.
+        let survivor = |s: &Session| s.host.in_run(now) && !s.host.retreat.bound();
+        let mut crossing = sessions.iter().filter(|s| survivor(s)).peekable();
+        if crossing.peek().is_some() && crossing.all(|s| s.host.retreat.gathered()) {
+            for session in sessions.iter_mut().filter(|s| survivor(s)) {
+                session.host.end_group_run(now);
+            }
+            return true;
+        }
+        let crossed = sessions
+            .iter()
+            .any(|s| survivor(s) && s.host.retreat.across());
+        for s in sessions.iter_mut().filter(|s| survivor(s)) {
+            s.host.regroup(plan, now, crossed);
+        }
+        false
+    }
+
     pub(crate) fn coordinate(
         &mut self,
         plan: &Plan,
         sessions: &mut [Session],
         now: Instant,
     ) -> Result<Orders, String> {
-        for s in &mut *sessions {
-            if s.host
-                .pull_world(now)
-                .is_some_and(|w| !plan.zone.eq_ignore_ascii_case(w.zone()))
-            {
-                self.departed[s.host.slot as usize - 1] = true;
-                s.host.leave_plan(now);
-            }
+        if self.retreat_orders(plan, sessions, now) {
+            return Ok(Orders::default());
         }
-        let puller = sessions
-            .iter()
-            .position(|s| plan.roles[s.host.slot as usize - 1] == Role::Puller);
-        if let Some(orders) = self.retreat.orders(plan, sessions, now) {
-            return Ok(orders);
-        }
+        let puller = sessions.iter().position(|s| {
+            plan.roles[s.host.slot as usize - 1] == Role::Puller && !s.host.retreat.called()
+        });
         let mut directive = None;
         if let Some(i) = puller {
             sessions[i].host.sight.watch();
@@ -263,7 +293,8 @@ impl Pull {
                         if departed[slot] {
                             return plan.roles[slot] == Role::MeleeDps;
                         }
-                        s.host.ready_to_pull(now)
+                        !s.host.retreat.called()
+                            && s.host.ready_to_pull(now)
                             && s.host
                                 .camp_member(now)
                                 .is_some_and(|m| distance(plan, m.position) <= plan.radius)
@@ -280,6 +311,8 @@ impl Pull {
             directive = self.step(plan, &mut sessions[i].host, now, ready);
         } else {
             self.walk = Walk::Waiting;
+            self.active = None;
+            self.tag = None;
         }
         // A cancelled approach can already have a hold if the NPC swung first.
         if matches!(self.walk, Walk::Done(_)) {
