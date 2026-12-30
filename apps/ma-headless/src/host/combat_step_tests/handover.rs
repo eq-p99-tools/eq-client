@@ -700,7 +700,13 @@ fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_fou
 fn leaving_the_circle_cancels_a_group_health_watch() {
     let mut party = standing();
     for (second, percent) in [(2, 100), (3, 90), (4, 80), (5, 80), (10, 80)] {
-        put(&mut party, second, 44, if second == 4 { 60. } else { 1. }, 0.);
+        put(
+            &mut party,
+            second,
+            44,
+            if second == 4 { 60. } else { 1. },
+            0.,
+        );
         party.event(
             2,
             second,
