@@ -487,23 +487,24 @@ def test_tank_target_timeline_sync_window_and_tie_preference() -> None:
 
 
 def test_recording_report_optional_tie_fields_and_validation(tmp_path: Path) -> None:
-    """Optional `target_tie_rule_version` and `confirmed_assist_steps` round-trip and validate."""
+    """Optional `target_tie_rule_version` and `assists_requested` round-trip; legacy key ignored."""
     eq_path = tmp_path / "rec.eqtraj"
     eq_path.write_bytes(b"")
 
-    # Legacy JSON without the new fields reads cleanly with None defaults.
+    # Legacy JSON without the new fields (or with obsolete confirmed_assist_steps) reads cleanly.
     legacy = {
         "frames": 10,
         "bytes": 100,
         "lost": 0,
         "error": None,
         "observation_revision": OBSERVATION_REVISION,
+        "confirmed_assist_steps": 7,
     }
     recording_report_path(eq_path).write_text(json.dumps(legacy), encoding="utf-8")
     loaded_legacy = read_recording_report(eq_path)
     assert loaded_legacy is not None
     assert loaded_legacy.target_tie_rule_version is None
-    assert loaded_legacy.confirmed_assist_steps is None
+    assert loaded_legacy.assists_requested is None
 
     # New fields round-trip cleanly.
     rep = RecordingReport(
@@ -513,7 +514,7 @@ def test_recording_report_optional_tie_fields_and_validation(tmp_path: Path) -> 
         error=None,
         observation_revision=OBSERVATION_REVISION,
         target_tie_rule_version=1,
-        confirmed_assist_steps=4,
+        assists_requested=4,
     )
     write_recording_report(eq_path, rep)
     loaded = read_recording_report(eq_path)
@@ -522,8 +523,8 @@ def test_recording_report_optional_tie_fields_and_validation(tmp_path: Path) -> 
     # Invalid values are rejected.
     with pytest.raises(ValueError, match="target_tie_rule_version"):
         RecordingReport(frames=1, bytes=1, lost=0, error=None, target_tie_rule_version=0)
-    with pytest.raises(ValueError, match="confirmed_assist_steps"):
-        RecordingReport(frames=1, bytes=1, lost=0, error=None, confirmed_assist_steps=-1)
+    with pytest.raises(ValueError, match="assists_requested"):
+        RecordingReport(frames=1, bytes=1, lost=0, error=None, assists_requested=-1)
 
 
 def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
@@ -600,7 +601,7 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
             error=None,
             observation_revision=OBSERVATION_REVISION,
             target_tie_rule_version=1,
-            confirmed_assist_steps=1,
+            assists_requested=4,
         ),
     )
 
@@ -628,8 +629,8 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
     cfg_json = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
     met_json = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert cfg_json["dataset_files"][0]["target_tie_rule_version"] == 1
-    assert cfg_json["dataset_files"][0]["confirmed_assist_steps"] == 1
-    assert met_json["target_tie_audit"]["reported_confirmed_assist_steps"] == 1
+    assert cfg_json["dataset_files"][0]["assists_requested"] == 4
+    assert met_json["target_tie_audit"]["reported_assists_requested"] == 4
     assert met_json["target_tie_audit"]["stay_worse_rank_steps"] == 10
     assert met_json["target_tie_audit"]["stay_best_rank_outside_tie_steps"] == 0
     assert met_json["best_val_metrics"]["gameplay_target_metrics"] is not None

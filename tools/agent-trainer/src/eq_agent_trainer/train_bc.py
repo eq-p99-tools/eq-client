@@ -2679,7 +2679,7 @@ def train_bc(
     train_cfg_dict["policy_version"] = resolved_policy_version
     dataset_files_record: list[dict[str, Any]] = []
     tie_rule_versions: set[int] = set()
-    confirmed_assist_values: list[int | None] = []
+    assists_requested_values: list[int | None] = []
     for fp in resolved_paths:
         excl_path = recording_exclude_path(fp)
         has_excl = excl_path.is_file()
@@ -2689,10 +2689,10 @@ def train_bc(
         except Exception:
             report_obj = None
         tie_ver = None if report_obj is None else report_obj.target_tie_rule_version
-        conf_assist = None if report_obj is None else report_obj.confirmed_assist_steps
+        assists_req = None if report_obj is None else report_obj.assists_requested
         if tie_ver is not None:
             tie_rule_versions.add(int(tie_ver))
-        confirmed_assist_values.append(conf_assist)
+        assists_requested_values.append(assists_req)
         dataset_files_record.append(
             {
                 "path": str(fp),
@@ -2701,7 +2701,7 @@ def train_bc(
                 "exclude_file": excl_path.name if has_excl else None,
                 "exclude_sha256": file_sha256(excl_path) if has_excl else None,
                 "target_tie_rule_version": tie_ver,
-                "confirmed_assist_steps": conf_assist,
+                "assists_requested": assists_req,
             }
         )
 
@@ -2720,23 +2720,22 @@ def train_bc(
         for ep in prepared
         if ep.target_equal_flip is not None
     )
-    reported_confirmed_assist_total: int | None = (
-        sum(int(v) for v in confirmed_assist_values if v is not None)
-        if confirmed_assist_values and all(v is not None for v in confirmed_assist_values)
+    reported_assists_requested_total: int | None = (
+        sum(int(v) for v in assists_requested_values if v is not None)
+        if assists_requested_values and all(v is not None for v in assists_requested_values)
         else None
     )
     if stay_worse_total > 0 and tie_rule_versions:
         LOGGER.warning(
-            "Target tie-rule audit: stay_worse_rank_steps=%d on tie-rule recording(s) "
-            "(reported confirmed_assist_steps=%s); inspect for a rank/eligibility mismatch",
+            "Target tie-rule audit: stay_worse_rank_steps=%d on tie-rule recording(s); "
+            "inspect for a rank/eligibility mismatch",
             stay_worse_total,
-            reported_confirmed_assist_total,
         )
     target_tie_audit: dict[str, Any] = {
         "stay_best_rank_outside_tie_steps": stay_best_outside_total,
         "stay_worse_rank_steps": stay_worse_total,
         "suppressed_equal_flips": equal_flip_total,
-        "reported_confirmed_assist_steps": reported_confirmed_assist_total,
+        "reported_assists_requested": reported_assists_requested_total,
         "target_tie_rule_versions": sorted(tie_rule_versions),
     }
 

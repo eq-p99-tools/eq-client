@@ -77,8 +77,8 @@ class RecordingReport:
     group_lines_spoken: bool | None = None
     # Optional target tie-break rule version recorded by the heuristic policy (None on older runs).
     target_tie_rule_version: int | None = None
-    # Optional count of written heuristic steps where a confirmed assist changed the chosen target.
-    confirmed_assist_steps: int | None = None
+    # Optional informational count of recorded steps where an assist was requested (None on older runs).
+    assists_requested: int | None = None
 
     def __post_init__(self) -> None:
         if self.target_tie_rule_version is not None and (
@@ -89,13 +89,13 @@ class RecordingReport:
             raise ValueError(
                 "RecordingReport field 'target_tie_rule_version' must be a positive integer"
             )
-        if self.confirmed_assist_steps is not None and (
-            isinstance(self.confirmed_assist_steps, bool)
-            or not isinstance(self.confirmed_assist_steps, int)
-            or self.confirmed_assist_steps < 0
+        if self.assists_requested is not None and (
+            isinstance(self.assists_requested, bool)
+            or not isinstance(self.assists_requested, int)
+            or self.assists_requested < 0
         ):
             raise ValueError(
-                "RecordingReport field 'confirmed_assist_steps' must be a non-negative integer"
+                "RecordingReport field 'assists_requested' must be a non-negative integer"
             )
 
     def to_dict(self) -> dict[str, int | bool | str | None]:
@@ -111,8 +111,8 @@ class RecordingReport:
             out["group_lines_spoken"] = bool(self.group_lines_spoken)
         if self.target_tie_rule_version is not None:
             out["target_tie_rule_version"] = int(self.target_tie_rule_version)
-        if self.confirmed_assist_steps is not None:
-            out["confirmed_assist_steps"] = int(self.confirmed_assist_steps)
+        if self.assists_requested is not None:
+            out["assists_requested"] = int(self.assists_requested)
         return out
 
     @classmethod
@@ -156,14 +156,14 @@ class RecordingReport:
                     "RecordingReport field 'target_tie_rule_version' must be a positive integer"
                 )
             target_tie_rule_version = tie_val
-        confirmed_assist_steps: int | None = None
-        if "confirmed_assist_steps" in raw and raw["confirmed_assist_steps"] is not None:
-            ca_val = raw["confirmed_assist_steps"]
-            if isinstance(ca_val, bool) or not isinstance(ca_val, int) or ca_val < 0:
+        assists_requested: int | None = None
+        if "assists_requested" in raw and raw["assists_requested"] is not None:
+            ar_val = raw["assists_requested"]
+            if isinstance(ar_val, bool) or not isinstance(ar_val, int) or ar_val < 0:
                 raise ValueError(
-                    "RecordingReport field 'confirmed_assist_steps' must be a non-negative integer"
+                    "RecordingReport field 'assists_requested' must be a non-negative integer"
                 )
-            confirmed_assist_steps = ca_val
+            assists_requested = ar_val
         return cls(
             frames=parsed["frames"],
             bytes=parsed["bytes"],
@@ -172,7 +172,7 @@ class RecordingReport:
             observation_revision=obs_rev,
             group_lines_spoken=group_lines_spoken,
             target_tie_rule_version=target_tie_rule_version,
-            confirmed_assist_steps=confirmed_assist_steps,
+            assists_requested=assists_requested,
         )
 
 
