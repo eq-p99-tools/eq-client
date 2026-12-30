@@ -681,6 +681,57 @@ fn a_file_with_another_header_or_cut_short_is_rebuilt() {
 }
 
 #[test]
+fn two_headroom_profiles_survive_a_restart_but_not_changed_inputs() {
+    let folder = folder("two-rooms");
+    let old = floor(0.0, -20.0, 20.0);
+    let new = floor(1.0, -20.0, 20.0);
+    let normal = settings();
+    let reduced = Settings {
+        room: [4.0, 5.0, 6.0],
+        ..normal
+    };
+    let load = |triangles: &[[[f32; 3]; 3]], profile: &Settings| {
+        let loaded = cache::load_or_build(
+            Some(&folder),
+            "zone",
+            triangles,
+            None,
+            profile,
+            2,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        loaded.cached.unwrap();
+        loaded.source
+    };
+    for profile in [&normal, &reduced] {
+        assert!(matches!(load(&old, profile), Source::Built(_)));
+    }
+    for profile in [&normal, &reduced] {
+        assert!(matches!(load(&old, profile), Source::Cache));
+    }
+    // Same triangle count, different floor. Neither old key is current.
+    assert!(matches!(load(&new, &normal), Source::Built(_)));
+    assert_eq!(files(&folder).len(), 1);
+    for height in [5.0, 6.0, 7.0, 8.0] {
+        let profile = Settings {
+            room: [height; 3],
+            ..normal
+        };
+        assert!(matches!(load(&new, &profile), Source::Built(_)));
+        assert_eq!(files(&folder).len(), 2);
+        assert!(matches!(load(&new, &profile), Source::Cache));
+    }
+    let changed = Settings {
+        cell_size: 0.3,
+        ..normal
+    };
+    assert!(matches!(load(&new, &changed), Source::Built(_)));
+    assert_eq!(files(&folder).len(), 1);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_new_key_removes_the_zone_s_stale_file() {
     let folder = folder("stale");
     let cancel = AtomicBool::new(false);
