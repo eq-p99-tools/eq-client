@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import logging
@@ -42,6 +43,7 @@ SessionKey = tuple[int, int]  # (agent_id, session_id)
 RECORDING_REPORT_SUFFIX = ".report.json"
 RECORDING_EXCLUDE_SUFFIX = ".exclude.json"
 RECORDING_EXCLUDE_VERSION = 1
+SPLIT_MANIFEST_VERSION = 1
 _FRAME_HEADER = struct.Struct(">I")
 _ZSTD_READ_CHUNK_BYTES = 65_536
 _NOMINAL_TICK_SEC = 0.1
@@ -52,6 +54,8 @@ _JUMP_EVENT_KINDS: frozenset[str] = frozenset({"ZoneChanged", "SelfRespawned", "
 _SELF_VEL_JUMP_DIST = 25.0
 # Matches `SWING_MEMORY = Duration::from_secs(5)` in crates/eq-client-agent/src/goal.rs.
 _FIGHT_GAP_MS = 5_000
+# A split stretch may end this long after the last frame, so a rounded end still fits.
+_SPLIT_END_TOLERANCE_MS = 1_000
 _LARGE_FIGHT_MIN_ATTACKERS = 4
 _CALM_NEARBY_RADIUS = 60.0
 _LOW_HP_PCT_THRESHOLD = 40
@@ -719,11 +723,23 @@ def _shared_file_clock_ms(segments: Sequence[EpisodeSegment]) -> dict[int, int]:
     file in decision order, which makes the file position the common order. Each slot joins the
     clock where its first frame stands, and the clock never runs backward along the file.
     """
-    ordered = sorted(
-        (f_idx, seg.key[0], frame.obs.tick_ms)
-        for seg in segments
-        for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+    return _clock_ms(
+        sorted(
+            (f_idx, seg.key[0], frame.obs.tick_ms)
+            for seg in segments
+            for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+        )
     )
+
+
+def _recording_clock_ms(frames: Sequence[TrajectoryFrame]) -> dict[int, int]:
+    """Shared clock of a whole recording. It starts at the first recorded frame, so a time in a
+    split manifest keeps its meaning when exclusions change.
+    """
+    return _clock_ms((i, frame.agent_id, frame.obs.tick_ms) for i, frame in enumerate(frames))
+
+
+def _clock_ms(ordered: Iterable[tuple[int, int, int]]) -> dict[int, int]:
     clock = 0
     offsets: dict[int, int] = {}
     shared: dict[int, int] = {}
@@ -790,6 +806,336 @@ def split_segments_by_time_stretch(
             )
         next_seg_idx_by_key[seg.key] = base_idx + len(runs)
     return out
+
+
+def file_sha256(path: Path | str) -> str:
+    """Return the lowercase hex SHA-256 digest of a file, read in chunks."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class SplitStretch:
+    """One half-open `[start_sec, end_sec)` time stretch on a recording's shared clock."""
+
+    recording: str
+    start_sec: float
+    end_sec: float
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.recording, str) or not self.recording.strip():
+            raise ValueError(
+                f"SplitStretch.recording must be a non-empty string, got {self.recording!r}"
+            )
+        if (
+            isinstance(self.start_sec, bool)
+            or isinstance(self.end_sec, bool)
+            or not math.isfinite(self.start_sec)
+            or not math.isfinite(self.end_sec)
+        ):
+            raise ValueError(
+                "SplitStretch bounds must be finite numbers, "
+                f"got {self.start_sec!r}..{self.end_sec!r}"
+            )
+        if self.start_sec < 0.0 or self.end_sec <= self.start_sec:
+            raise ValueError(
+                "SplitStretch requires 0 <= start_sec < end_sec, "
+                f"got {self.start_sec}..{self.end_sec}"
+            )
+
+    @property
+    def start_ms(self) -> int:
+        return round(self.start_sec * 1000.0)
+
+    @property
+    def end_ms(self) -> int:
+        return round(self.end_sec * 1000.0)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "recording": self.recording,
+            "start_sec": float(self.start_sec),
+            "end_sec": float(self.end_sec),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SplitManifest:
+    """Fixed split file separating epoch-selection (`select`) and held-out (`test`) stretches."""
+
+    select: tuple[SplitStretch, ...]
+    test: tuple[SplitStretch, ...]
+    version: int = SPLIT_MANIFEST_VERSION
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": int(self.version),
+            "select": [s.to_dict() for s in self.select],
+            "test": [s.to_dict() for s in self.test],
+        }
+
+
+def read_split_manifest(path: Path | str) -> SplitManifest:
+    """Read and validate a JSON split manifest with explicit `select` and `test` stretch lists."""
+    p = Path(path)
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Split manifest {p} must be a JSON object")
+    ver = raw.get("version")
+    if isinstance(ver, bool) or ver != SPLIT_MANIFEST_VERSION:
+        raise ValueError(
+            f"Unsupported split manifest version in {p}: "
+            f"expected {SPLIT_MANIFEST_VERSION}, got {ver!r}"
+        )
+    if "select" not in raw or "test" not in raw:
+        raise ValueError(f"Split manifest {p} must contain both 'select' and 'test' lists")
+
+    def _parse_list(name: str) -> tuple[SplitStretch, ...]:
+        items = raw.get(name)
+        if not isinstance(items, list):
+            raise ValueError(f"Split manifest {p} field {name!r} must be a JSON list")
+        parsed: list[SplitStretch] = []
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise ValueError(f"Split manifest {p} {name}[{idx}] must be an object")
+            rec = item.get("recording")
+            start_s = item.get("start_sec")
+            end_s = item.get("end_sec")
+            if not isinstance(start_s, (int, float)) or not isinstance(end_s, (int, float)):
+                raise ValueError(
+                    f"Split manifest {p} {name}[{idx}] requires numeric start_sec and end_sec"
+                )
+            parsed.append(
+                SplitStretch(
+                    recording=str(rec) if isinstance(rec, str) else "",
+                    start_sec=float(start_s),
+                    end_sec=float(end_s),
+                )
+            )
+        return tuple(parsed)
+
+    return SplitManifest(select=_parse_list("select"), test=_parse_list("test"), version=int(ver))
+
+
+def _recording_matches_path(spec: str, candidate: Path) -> bool:
+    norm_spec = spec.strip().replace("\\", "/").strip("/")
+    if not norm_spec:
+        return False
+    norm_cand = str(candidate).replace("\\", "/")
+    norm_resolved = str(candidate.resolve()).replace("\\", "/")
+    if norm_spec in (norm_cand, norm_resolved):
+        return True
+    spec_parts = tuple(p for p in norm_spec.split("/") if p)
+    cand_parts = tuple(p for p in norm_resolved.split("/") if p)
+    if len(spec_parts) == 1:
+        token = spec_parts[0]
+        return token == candidate.name or token in cand_parts
+    return len(cand_parts) >= len(spec_parts) and cand_parts[-len(spec_parts) :] == spec_parts
+
+
+def resolve_split_manifest_recordings(
+    manifest: SplitManifest,
+    resolved_paths: Sequence[Path],
+) -> tuple[dict[int, list[SplitStretch]], dict[int, list[SplitStretch]]]:
+    """Map each manifest stretch to its unique recording index and refuse overlaps."""
+    select_by_file: dict[int, list[SplitStretch]] = defaultdict(list)
+    test_by_file: dict[int, list[SplitStretch]] = defaultdict(list)
+
+    def _assign(
+        stretches: Sequence[SplitStretch],
+        target: dict[int, list[SplitStretch]],
+        list_name: str,
+    ) -> None:
+        for stretch in stretches:
+            matches = [
+                i
+                for i, p in enumerate(resolved_paths)
+                if _recording_matches_path(stretch.recording, p)
+            ]
+            if not matches:
+                raise ValueError(
+                    f"Split manifest {list_name} stretch recording {stretch.recording!r} "
+                    "does not exist in the provided recordings"
+                )
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Split manifest {list_name} stretch recording {stretch.recording!r} "
+                    f"matched {len(matches)} recordings; use a more specific folder/path"
+                )
+            target[matches[0]].append(stretch)
+
+    _assign(manifest.select, select_by_file, "select")
+    _assign(manifest.test, test_by_file, "test")
+
+    def _overlaps(a: SplitStretch, b: SplitStretch) -> bool:
+        return a.start_ms < b.end_ms and b.start_ms < a.end_ms
+
+    all_file_idxs = sorted(set(select_by_file) | set(test_by_file))
+    for fidx in all_file_idxs:
+        sel = select_by_file.get(fidx, [])
+        tst = test_by_file.get(fidx, [])
+        fname = str(resolved_paths[fidx])
+        for a in sel:
+            for b in tst:
+                if _overlaps(a, b):
+                    raise ValueError(
+                        f"Split manifest overlaps between 'select' ({a.start_sec}..{a.end_sec}s) "
+                        f"and 'test' ({b.start_sec}..{b.end_sec}s) on {fname}"
+                    )
+        for label, group in (("select", sel), ("test", tst)):
+            ordered = sorted(group, key=lambda s: (s.start_ms, s.end_ms))
+            for prev, cur in zip(ordered, ordered[1:], strict=False):
+                if _overlaps(prev, cur):
+                    raise ValueError(
+                        f"Split manifest has overlapping stretches in {label!r} "
+                        f"({prev.start_sec}..{prev.end_sec}s and "
+                        f"{cur.start_sec}..{cur.end_sec}s) on {fname}"
+                    )
+
+    return dict(select_by_file), dict(test_by_file)
+
+
+def recording_fight_intervals_ms(frames: Sequence[TrajectoryFrame]) -> list[tuple[int, int]]:
+    """Return sorted `(start_ms, end_ms)` fight intervals on the recording's shared clock.
+
+    Takes every recorded frame, because an exclusion in the middle of a fight doesn't make two
+    independent fights of it.
+
+    Uses the same `_FIGHT_GAP_MS` (5 s) combat-continuity rule and attacking living NPC definition
+    as `summarize_recording_training_value`.
+    """
+    shared_ms = _recording_clock_ms(frames)
+    combat_ms_set = {
+        shared_ms[i]
+        for i, frame in enumerate(frames)
+        if any(
+            actor.is_hitting_me or actor.hitting_group_member is not None
+            for actor in _living_npcs_by_spawn_id(frame).values()
+        )
+    }
+    if not combat_ms_set:
+        return []
+
+    ordered_ms = sorted(combat_ms_set)
+    intervals: list[tuple[int, int]] = []
+    start_ms = prev_ms = ordered_ms[0]
+    for cur_ms in ordered_ms[1:]:
+        if cur_ms - prev_ms > _FIGHT_GAP_MS:
+            intervals.append((start_ms, prev_ms))
+            start_ms = cur_ms
+        prev_ms = cur_ms
+    intervals.append((start_ms, prev_ms))
+    return intervals
+
+
+def partition_segments_by_split_stretches(
+    segments: Sequence[EpisodeSegment],
+    *,
+    frames: Sequence[TrajectoryFrame],
+    select_stretches: Sequence[SplitStretch],
+    test_stretches: Sequence[SplitStretch],
+    source: str,
+) -> tuple[list[EpisodeSegment], list[EpisodeSegment], list[EpisodeSegment]]:
+    """Partition one recording's segments into `(train, select, test)` without cutting fights.
+
+    `frames` are all frames of the recording, before exclusions: stretch times and fights count
+    from them, never from what the exclusions left. Refuses any stretch that contains zero kept
+    frames, ends after the recording, or starts/ends inside an active fight interval. Slices cut
+    at a stretch boundary receive `truncated=True`, `terminated=False`, and
+    `started_after_cut=True` on the following slice so recurrent state resets cleanly and no
+    held-out frame can enter a training window's warm-up prefix.
+    """
+    non_empty = [seg for seg in segments if seg.frames]
+    if not select_stretches and not test_stretches:
+        return (list(non_empty), [], [])
+
+    shared_ms = _recording_clock_ms(frames)
+    kept_clk = [shared_ms[i] for seg in non_empty for i in seg.frame_indices]
+    last_ms = max(shared_ms.values(), default=0)
+    fights_ms = recording_fight_intervals_ms(frames)
+
+    def _validate_stretch(stretch: SplitStretch, role: str) -> None:
+        s_ms, e_ms = stretch.start_ms, stretch.end_ms
+        if not any(s_ms <= clk < e_ms for clk in kept_clk):
+            raise ValueError(
+                f"Split manifest {role!r} stretch {stretch.recording!r} "
+                f"[{stretch.start_sec}..{stretch.end_sec}s) matches zero kept frames in {source}"
+            )
+        if e_ms > last_ms + _SPLIT_END_TOLERANCE_MS:
+            raise ValueError(
+                f"Split manifest {role!r} stretch {stretch.recording!r} "
+                f"[{stretch.start_sec}..{stretch.end_sec}s) ends after the recording, "
+                f"whose last frame is at {last_ms / 1000.0:.1f}s in {source}"
+            )
+        for f_start, f_end in fights_ms:
+            if (f_start < s_ms <= f_end) or (f_start < e_ms <= f_end):
+                raise ValueError(
+                    f"Split manifest {role!r} stretch {stretch.recording!r} "
+                    f"[{stretch.start_sec}..{stretch.end_sec}s) cuts fight "
+                    f"[{f_start / 1000.0:.1f}..{f_end / 1000.0:.1f}s] in two on {source}"
+                )
+
+    for st in select_stretches:
+        _validate_stretch(st, "select")
+    for st in test_stretches:
+        _validate_stretch(st, "test")
+
+    def _role_for_ms(clk_ms: int) -> str:
+        for st in test_stretches:
+            if st.start_ms <= clk_ms < st.end_ms:
+                return "test"
+        for st in select_stretches:
+            if st.start_ms <= clk_ms < st.end_ms:
+                return "select"
+        return "train"
+
+    train_out: list[EpisodeSegment] = []
+    select_out: list[EpisodeSegment] = []
+    test_out: list[EpisodeSegment] = []
+    next_seg_idx_by_key: dict[EpisodeKey, int] = {}
+
+    for seg in non_empty:
+        runs: list[tuple[str, list[TrajectoryFrame], list[int]]] = []
+        for frame, f_idx in zip(seg.frames, seg.frame_indices, strict=True):
+            role = _role_for_ms(shared_ms[f_idx])
+            if not runs or runs[-1][0] != role:
+                runs.append((role, [frame], [f_idx]))
+            else:
+                runs[-1][1].append(frame)
+                runs[-1][2].append(f_idx)
+
+        base_idx = next_seg_idx_by_key.get(seg.key, 0)
+        for run_i, (role, run_frames, run_indices) in enumerate(runs):
+            cut_at_end = (run_i + 1 < len(runs)) or seg.cut_by_exclusion
+            started_after_cut = (run_i > 0) or seg.started_after_cut
+            if cut_at_end:
+                truncated = True
+                terminated = False
+            else:
+                truncated = seg.truncated
+                terminated = seg.terminated
+            out_seg = EpisodeSegment(
+                key=seg.key,
+                segment_index=base_idx + run_i,
+                frames=tuple(run_frames),
+                frame_indices=tuple(run_indices),
+                truncated=truncated,
+                terminated=terminated,
+                cut_by_exclusion=cut_at_end,
+                started_after_cut=started_after_cut,
+            )
+            if role == "train":
+                train_out.append(out_seg)
+            elif role == "select":
+                select_out.append(out_seg)
+            else:
+                test_out.append(out_seg)
+        next_seg_idx_by_key[seg.key] = base_idx + len(runs)
+
+    return train_out, select_out, test_out
 
 
 @dataclass(frozen=True, slots=True)

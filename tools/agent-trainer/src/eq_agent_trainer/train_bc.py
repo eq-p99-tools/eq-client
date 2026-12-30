@@ -52,16 +52,22 @@ from eq_agent_trainer.dataset import (
     EpisodeKey,
     EpisodeSegment,
     SessionKey,
+    SplitManifest,
     apply_recording_exclusions,
     check_recording_integrity,
     check_recording_self_velocity_consistency,
     check_recording_stuck_safety,
     check_recording_velocity_sanity,
     drop_last_episode_per_session,
+    file_sha256,
+    partition_segments_by_split_stretches,
     read_eqtraj_checked,
     read_eqtraj_header,
     read_recording_exclusions,
+    read_split_manifest,
+    recording_exclude_path,
     recording_has_group,
+    resolve_split_manifest_recordings,
     split_episodes_by_id,
     split_segments_by_time_stretch,
     validate_episode_continuity,
@@ -153,6 +159,10 @@ class BCTrainConfig:
     # - "file": hold out whole group recording files together.
     group_split_mode: str = "episode"
     group_stretch_sec: float = 120.0
+    # Optional path to a fixed JSON split manifest (`select` + `test` stretches).
+    split_file: str | None = None
+    # When True, also save `model_epoch_NNN.pt` after each epoch alongside `model_best.pt`.
+    keep_epochs: bool = False
 
     def __post_init__(self) -> None:
         if self.group_split_mode not in GROUP_SPLIT_MODES:
@@ -1837,6 +1847,19 @@ def _process_peak_rss_mb() -> float | None:
         return None
 
 
+def _resolve_dataset_paths(paths: Sequence[Path | str]) -> list[Path]:
+    resolved: list[Path] = []
+    for p in paths:
+        path = Path(p)
+        if path.is_dir():
+            resolved.extend(sorted(path.rglob("*.eqtraj")))
+        elif path.is_file():
+            resolved.append(path)
+        else:
+            raise FileNotFoundError(f"Trajectory path does not exist: {path}")
+    return resolved
+
+
 def load_episodes_from_paths(
     paths: Sequence[Path | str],
     cfg: BCTrainConfig,
@@ -1855,15 +1878,18 @@ def load_episodes_from_paths(
       session that also contains `Heuristic` or `Model` frames (where `Human` ticks
       precede `arm()`). Recording-only `Graphical` `Human` sessions are kept.
     """
-    resolved: list[Path] = []
-    for p in paths:
-        path = Path(p)
-        if path.is_dir():
-            resolved.extend(sorted(path.rglob("*.eqtraj")))
-        elif path.is_file():
-            resolved.append(path)
-        else:
-            raise FileNotFoundError(f"Trajectory path does not exist: {path}")
+    resolved = _resolve_dataset_paths(paths)
+    manifest: SplitManifest | None = None
+    select_by_file: dict[int, list[Any]] = {}
+    test_by_file: dict[int, list[Any]] = {}
+    if cfg.split_file is not None:
+        manifest = read_split_manifest(cfg.split_file)
+        if not manifest.select:
+            raise ValueError(
+                f"Split manifest {cfg.split_file} must define at least one 'select' stretch "
+                "for epoch selection"
+            )
+        select_by_file, test_by_file = resolve_split_manifest_recordings(manifest, resolved)
 
     all_entries: list[tuple[EpisodeSegment, bool, tuple[Any, ...], int | None]] = []
     seen_episode_keys: set[EpisodeKey] = set()
@@ -1989,7 +2015,20 @@ def load_episodes_from_paths(
         file_is_group = recording_has_group(res.frames)
         if file_is_group and file_obs_rev is not None:
             group_file_revisions.add(file_obs_rev)
-        if file_is_group and cfg.group_split_mode == "stretch":
+        if manifest is not None:
+            tr_segs, sel_segs, tst_segs = partition_segments_by_split_stretches(
+                applied.segments,
+                frames=res.frames,
+                select_stretches=select_by_file.get(file_idx, ()),
+                test_stretches=test_by_file.get(file_idx, ()),
+                source=str(file_path),
+            )
+            for role, role_segs in (("train", tr_segs), ("select", sel_segs), ("test", tst_segs)):
+                for seg in role_segs:
+                    all_entries.append(
+                        (seg, file_is_group, ("fixed_split", role, file_idx), file_obs_rev)
+                    )
+        elif file_is_group and cfg.group_split_mode == "stretch":
             stretch_ms = max(1, int(round(cfg.group_stretch_sec * 1000.0)))
             for sub_seg, bucket in split_segments_by_time_stretch(
                 applied.segments, stretch_ms=stretch_ms
@@ -2120,6 +2159,34 @@ def split_prepared_episodes(
     return ([*s_train, *g_train], [*s_val, *g_val])
 
 
+def split_prepared_episodes_by_manifest(
+    episodes: Sequence[PreparedEpisode],
+) -> tuple[list[PreparedEpisode], list[PreparedEpisode], list[PreparedEpisode]]:
+    """Partition manifest-tagged episodes into `(train_eps, select_eps, test_eps)`.
+
+    `test_eps` are strictly excluded from both training and epoch selection (`select_eps`).
+    """
+    train_eps: list[PreparedEpisode] = []
+    select_eps: list[PreparedEpisode] = []
+    test_eps: list[PreparedEpisode] = []
+    for ep in episodes:
+        unit = ep.split_unit
+        if not unit or unit[0] != "fixed_split" or len(unit) < 2:
+            raise ValueError(
+                f"Episode {ep.key} is missing fixed_split metadata (got split_unit={unit!r})"
+            )
+        role = unit[1]
+        if role == "train":
+            train_eps.append(ep)
+        elif role == "select":
+            select_eps.append(ep)
+        elif role == "test":
+            test_eps.append(ep)
+        else:
+            raise ValueError(f"Unknown fixed_split role {role!r} on episode {ep.key}")
+    return train_eps, select_eps, test_eps
+
+
 @torch.no_grad()
 def evaluate_bc(
     model: TacticalPolicyNet,
@@ -2241,6 +2308,8 @@ class BCTrainResult:
     dataset_action_counts: dict[str, dict[str, int]] = field(default_factory=dict)
     observation_revisions: tuple[int, ...] = ()
     observation_revision_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    test_episodes: int = 0
+    best_epoch: int = 0
 
 
 def train_bc(
@@ -2298,18 +2367,23 @@ def train_bc(
     else:
         resolved_policy_version = 1
 
-    prepared = load_episodes_from_paths(dataset_paths, cfg, featurizer_config=resolved_fcfg)
+    resolved_paths = _resolve_dataset_paths(dataset_paths)
+    prepared = load_episodes_from_paths(resolved_paths, cfg, featurizer_config=resolved_fcfg)
     if not prepared:
         raise ValueError("No episodes loaded from dataset_paths")
     dataset_action_counts = summarize_dataset_action_counts(prepared)
     observation_revisions, observation_revision_counts = summarize_observation_revisions(prepared)
 
-    train_eps, val_eps = split_prepared_episodes(
-        prepared,
-        val_fraction=cfg.val_fraction,
-        seed=cfg.seed,
-        group_split_mode=cfg.group_split_mode,
-    )
+    test_eps: list[PreparedEpisode] = []
+    if cfg.split_file is not None:
+        train_eps, val_eps, test_eps = split_prepared_episodes_by_manifest(prepared)
+    else:
+        train_eps, val_eps = split_prepared_episodes(
+            prepared,
+            val_fraction=cfg.val_fraction,
+            seed=cfg.seed,
+            group_split_mode=cfg.group_split_mode,
+        )
 
     train_windows = build_window_index(
         train_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.window_stride
@@ -2319,6 +2393,10 @@ def train_bc(
     )
     if not train_windows:
         raise ValueError("No supervised training windows found (all frames were Model or fallback)")
+    if cfg.split_file is not None and not val_windows:
+        raise ValueError(
+            "Split manifest 'select' stretches produced zero supervised selection windows"
+        )
 
     model = TacticalPolicyNet(model_cfg).to(device)
     if init_sd is not None:
@@ -2338,20 +2416,43 @@ def train_bc(
     resolved_fcfg.save_json(out_dir / "featurizer_config.json")
     train_cfg_dict = cfg.to_dict()
     train_cfg_dict["policy_version"] = resolved_policy_version
-    (out_dir / "config.json").write_text(
-        json.dumps(
+    dataset_files_record: list[dict[str, str | None]] = []
+    for fp in resolved_paths:
+        excl_path = recording_exclude_path(fp)
+        has_excl = excl_path.is_file()
+        dataset_files_record.append(
             {
-                "model": model_cfg.to_dict(),
-                "train": train_cfg_dict,
-                "dataset_manifest": [str(Path(p).name) for p in dataset_paths],
-                "observation_revisions": list(observation_revisions),
-                "observation_revision_counts": observation_revision_counts,
-                "train_episodes": len(train_eps),
-                "val_episodes": len(val_eps),
-            },
-            indent=2,
+                "path": str(fp),
+                "file": fp.name,
+                "sha256": file_sha256(fp),
+                "exclude_file": excl_path.name if has_excl else None,
+                "exclude_sha256": file_sha256(excl_path) if has_excl else None,
+            }
         )
-        + "\n",
+    config_payload: dict[str, Any] = {
+        "model": model_cfg.to_dict(),
+        "train": train_cfg_dict,
+        "dataset_manifest": [str(Path(p).name) for p in dataset_paths],
+        "dataset_files": dataset_files_record,
+        "observation_revisions": list(observation_revisions),
+        "observation_revision_counts": observation_revision_counts,
+        "train_episodes": len(train_eps),
+        "val_episodes": len(val_eps),
+        "test_episodes": len(test_eps),
+    }
+    if cfg.split_file is not None:
+        manifest_path = Path(cfg.split_file)
+        manifest_obj = read_split_manifest(manifest_path)
+        config_payload["split_manifest"] = {
+            "path": str(manifest_path),
+            "sha256": file_sha256(manifest_path),
+            **manifest_obj.to_dict(),
+            "train_frames": sum(ep.length for ep in train_eps),
+            "select_frames": sum(ep.length for ep in val_eps),
+            "test_frames": sum(ep.length for ep in test_eps),
+        }
+    (out_dir / "config.json").write_text(
+        json.dumps(config_payload, indent=2) + "\n",
         encoding="utf-8",
     )
 
@@ -2361,6 +2462,7 @@ def train_bc(
 
     best_checkpoint = out_dir / "model_best.pt"
     best_val_loss = math.inf
+    best_epoch = 0
     best_val_metrics = BCEvalMetrics()
     final_train_metrics = BCEvalMetrics()
     rng = random.Random(cfg.seed)
@@ -2411,8 +2513,17 @@ def train_bc(
                 val_metrics = final_train_metrics
                 score = final_train_metrics.loss
 
+            if cfg.keep_epochs:
+                save_policy_weights(
+                    model,
+                    out_dir / f"model_epoch_{epoch:03d}.pt",
+                    policy_version=resolved_policy_version,
+                    featurizer_config=resolved_fcfg,
+                )
+
             if score <= best_val_loss:
                 best_val_loss = score
+                best_epoch = epoch
                 best_val_metrics = val_metrics
                 save_policy_weights(
                     model,
@@ -2440,6 +2551,7 @@ def train_bc(
         json.dumps(
             {
                 "peak_rss_mb": peak_rss_mb,
+                "best_epoch": best_epoch,
                 "observation_revisions": list(observation_revisions),
                 "observation_revision_counts": observation_revision_counts,
                 "dataset_action_counts": dataset_action_counts,
@@ -2463,6 +2575,8 @@ def train_bc(
         dataset_action_counts=dataset_action_counts,
         observation_revisions=observation_revisions,
         observation_revision_counts=observation_revision_counts,
+        test_episodes=len(test_eps),
+        best_epoch=best_epoch,
     )
 
 
@@ -2529,6 +2643,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=120.0,
         help="Synchronized stretch length in seconds when --group-split stretch is used.",
     )
+    parser.add_argument(
+        "--split-file",
+        default=None,
+        help=(
+            "Optional JSON split manifest with explicit 'select' (epoch selection only) and "
+            "'test' (fully held-out) stretches, each with its own start_sec/end_sec."
+        ),
+    )
+    parser.add_argument(
+        "--keep-epochs",
+        action="store_true",
+        help="Also save `model_epoch_NNN.pt` after each epoch alongside `model_best.pt`.",
+    )
     return parser
 
 
@@ -2552,6 +2679,8 @@ def main(argv: list[str] | None = None) -> None:
         allow_steer=not args.disable_steer,
         group_split_mode=args.group_split,
         group_stretch_sec=args.group_stretch_sec,
+        split_file=args.split_file,
+        keep_epochs=args.keep_epochs,
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(
