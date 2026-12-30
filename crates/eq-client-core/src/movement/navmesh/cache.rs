@@ -302,7 +302,7 @@ fn prune(
         match path.extension().and_then(|s| s.to_str()) {
             Some("bin") => others.push((entry.metadata().and_then(|m| m.modified()).ok(), path)),
             // The old single-writer cache left these after a crash.
-            Some("tmp") => fs::remove_file(path)?,
+            Some("tmp") => remove_stale(&path)?,
             _ => {}
         }
     }
@@ -311,13 +311,31 @@ fn prune(
     for (_, path) in others.into_iter().rev() {
         if !kept && matches(&path) {
             kept = true;
-        } else if let Err(error) = fs::remove_file(path)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            return Err(error);
+        } else {
+            remove_stale(&path)?;
         }
     }
     Ok(())
+}
+
+// Another client can prune the same entry after read_dir yields it.
+fn remove_stale(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[test]
+fn a_second_pruner_can_finish_after_the_first_removed_the_temp_file() {
+    let dir = std::env::temp_dir().join(format!("prune-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("zone-0000000000000001.tmp");
+    fs::write(&path, b"partial").unwrap();
+    remove_stale(&path).unwrap();
+    remove_stale(&path).unwrap();
+    assert!(remove_stale(&dir).is_err());
+    fs::remove_dir(dir).unwrap();
 }
 
 /// The fields of `settings` that change a build.
