@@ -275,8 +275,10 @@ the others wait for the opponent to reach camp. The tank goes first.
 Each helper watches the tank through its own roster. It starts assisting
 on a tank swing (including a miss), when it sees the attacker fighting
 the tank or hitting the helper, or after four seconds of seeing the fight
-inside camp. A helper who missed the swing can ask the tank for its target
-through the normal assist command. A helper can defend itself immediately.
+inside camp. In a wide camp, damage messages may be out of range. If the
+tank loses health in the group window while in camp, a helper who saw no
+blow asks for the tank's target after four seconds. This uses the normal
+assist command and expires after five seconds without further evidence. A helper can defend itself immediately.
 
 At handover the tank uses Taunt when it is ready and the opponent is
 in melee range and attacking a groupmate. A private target change on the

@@ -12,6 +12,12 @@ const SWING_MEMORY: Duration = Duration::from_secs(5);
 pub(super) struct Assist {
     admission: u64,
     tank: Key,
+    health: Option<u8>,
+    loss: Option<Instant>,
+    fight: Option<Fight>,
+}
+
+struct Fight {
     opponent: Key,
     since: Instant,
     last_contact: Option<Instant>,
@@ -33,6 +39,18 @@ pub(super) fn observe(
     let admission = world.session_id()?;
     let tank = view.member(plan, &Role::MainTank)?;
     let previous = previous.filter(|a| a.admission == admission && a.tank == tank);
+    let health = view
+        .roster
+        .iter()
+        .find(|r| r.spawn_id.zip(r.revision) == Some(tank))
+        .and_then(|r| r.hp_pct);
+    let dropped = previous
+        .as_ref()
+        .and_then(|a| a.health)
+        .zip(health)
+        .is_some_and(|(old, new)| new < old);
+    let loss = previous.as_ref().and_then(|a| a.loss);
+    let previous = previous.and_then(|a| a.fight);
     let active = previous.as_ref().is_some_and(|a| a.active);
     let reach = plan.radius + if active { LEEWAY } else { 0. };
     let inside = |id| {
@@ -43,6 +61,33 @@ pub(super) fn observe(
     if !inside(tank.0) {
         return None;
     }
+    // In a wide camp the group window can show damage beyond the
+    // server's blow messages. Time the first drop, never pick an NPC
+    // from health alone, and expire an unanswered request.
+    let loss = loss
+        .filter(|&at| now.saturating_duration_since(at) < ASK_AFTER + SWING_MEMORY)
+        .or_else(|| dropped.then_some(now));
+    let fight = fight(previous, host, view, tank, now, held, inside);
+    Some(Assist {
+        admission,
+        tank,
+        health,
+        loss: loss.filter(|_| fight.is_none()),
+        fight,
+    })
+}
+
+fn fight(
+    previous: Option<Fight>,
+    host: &Host,
+    view: &View<'_>,
+    tank: Key,
+    now: Instant,
+    held: &mut Vec<Key>,
+    inside: impl Fn(u16) -> bool,
+) -> Option<Fight> {
+    let world = view.world;
+    let active = previous.as_ref().is_some_and(|a| a.active);
     // Use the helper's spawn revisions even when two clients happen to
     // assign the same numeric ID. A missed blow counts as a swing too.
     let swings = view.swings.seen.iter().rev().filter_map(|&(from, to)| {
@@ -99,9 +144,7 @@ pub(super) fn observe(
     if !active && !swung && observed.is_some() && defending.is_none() {
         held.push(opponent);
     }
-    Some(Assist {
-        admission,
-        tank,
+    Some(Fight {
         opponent,
         since,
         last_contact,
@@ -115,7 +158,10 @@ impl Assist {
             return;
         };
         let slot = host.slot as usize - 1;
-        if !self.active
+        let ask = self
+            .loss
+            .is_some_and(|at| now.saturating_duration_since(at) >= ASK_AFTER);
+        if !(ask || self.fight.as_ref().is_some_and(|f| f.active))
             || orders.changes[slot].or(m.phase) != Some(Phase::Hold)
             || !matches!(m.phase, Some(Phase::Assist(..)))
                 && distance(plan, m.position) > plan.radius

@@ -1,0 +1,2 @@
+fixes:
+  - "Camp helpers can ask the tank for its target when the group window shows falling health beyond the range of damage messages."
