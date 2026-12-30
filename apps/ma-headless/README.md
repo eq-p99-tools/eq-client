@@ -100,7 +100,7 @@ from a watched client. Each queued invitation consumes that
 peer's attempt for this login, including after a refusal or timeout. A new
 launch starts a fresh setup. No automatic disband or retry occurs.
 
-Setup allows two minutes after admission. All headless slots must see the
+Without planned people, setup allows two minutes after admission. All headless slots must see the
 configured leader, exact membership and each peer in the zone before the
 common run clock starts. The runner reports failure if it camps during
 setup. Check the slot numbers and reasons on standard error for missing
@@ -130,6 +130,25 @@ order, with one `main-tank`, one `puller` and one to four `melee-dps`.
 Slot 1 still forms the group. The plan supplies all goals, so omit
 `--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
 thresholds still apply.
+
+To invite people, add a `players` array to the private plan. List any
+required names again in `essential_players`. Names are case insensitive
+and must be distinct across agents and people. Six fit in total. Give
+only agents sessions and roles. Keep the file private. Logs identify
+people by plan order (person 1, person 2, and so on). Recordings omit
+names and chat even with `--record-debug-text`.
+
+With people, setup allows five minutes after admission. Each agent must
+see the leader, all other agents and all essential people in its group
+window and in the zone. Slot 1 invites each visible person up to three
+times, 30 seconds apart. Allow 30 seconds to answer the last offer.
+After 90 seconds an unseen optional person can be skipped. An absent
+essential person prevents the start. No other names are invited.
+
+A person leaving during play does not end the run. Only an essential
+absence holds new pulls. Someone who disappears and returns outside
+the group gets one fresh offer. Someone who leaves in sight can ask
+slot 1 by tell with the entire message `inv` or `invite`.
 
 Bind every character in the camp's zone before starting. A living member
 in another zone logs out separately. A missing tank prevents new pulls.
@@ -421,7 +440,7 @@ slot failed.
 ### Mana before a pull
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and
-`"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
+`"essential_players": ["Name"]` for people listed in `players`. A spawn entry can set `"hard": true`.
 The puller checks only before leaving. It pauses for "low mana", "low mana, hold pulls"
 (also "lom" and "oom") from an essential member until "ready" or 90 seconds
 of silence. Casters repeat every 30 seconds while low between pulls.

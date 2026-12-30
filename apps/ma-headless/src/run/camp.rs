@@ -27,6 +27,8 @@ pub(crate) struct Plan {
     #[serde(default = "essential")]
     essential_roles: Vec<Role>,
     #[serde(default)]
+    pub(crate) players: Vec<String>,
+    #[serde(default)]
     pub(crate) essential_players: Vec<String>,
 }
 
@@ -140,8 +142,13 @@ impl Plan {
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let plan: Self =
-            serde_json::from_slice(bytes).map_err(|e| format!("invalid camp plan: {e}"))?;
+        let plan: Self = serde_json::from_slice(bytes).map_err(|e| {
+            format!(
+                "invalid camp plan at line {}, column {}",
+                e.line(),
+                e.column()
+            )
+        })?;
         Self::validate(plan).map_err(String::from)
     }
 

@@ -274,6 +274,7 @@ fn an_essential_player_without_a_session_can_hold_and_release_pulls() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["players"] = serde_json::json!(["Lina"]);
     plan["essential_players"] = serde_json::json!(["Lina"]);
     party.plan = serde_json::from_value(plan).unwrap();
     party.event(
@@ -294,6 +295,36 @@ fn an_essential_player_without_a_session_can_hold_and_release_pulls() {
     assert_eq!(party.retry(1), Phase::Hold);
     retreat::line(&mut party, 0, "Lina", "ready");
     assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn only_an_essential_person_keeps_pulls_on_hold_after_leaving() {
+    for essential in [true, false] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        party.plan.players = vec!["Guest".into()];
+        if essential {
+            party.plan.essential_players.clone_from(&party.plan.players);
+        }
+        for members in [
+            vec!["Rin", "Tarin", "Tavi", "Guest"],
+            vec!["Rin", "Tarin", "Tavi"],
+        ] {
+            party.event(
+                0,
+                1,
+                WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                    leader: "Rin".into(),
+                    members: members.into_iter().map(String::from).collect(),
+                }),
+            );
+        }
+        assert_eq!(matches!(party.retry(1), Phase::WalkOut(_)), !essential);
+        assert!(
+            party.slots[0]
+                .host
+                .in_run(party.start + Duration::from_secs(1))
+        );
+    }
 }
 
 #[test]
