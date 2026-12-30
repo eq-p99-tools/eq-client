@@ -13,6 +13,24 @@ cd tools/agent-trainer
 uv sync --locked
 ```
 
+## Recordings with missing frames
+
+Keep each `.eqtraj` with its [writer report](../../docs/agent-runtime.md#read-the-recording).
+The trainer and inspector split every slot at each reported gap, even when ticks
+are consecutive or the episode changes there. For example, `{"after_frames":4,"lost":3}`
+starts a new stretch at zero-based file index 4. The three missing frames occupy no
+file indices. Recurrent state and tank target matching start fresh after each gap.
+
+Gap offsets must increase from zero or higher through at most the frame count.
+Each gap must have a positive loss count. With no writer error, the gap losses
+must add up to the reported total and the byte and frame counts must match exactly.
+After a writer error, the total can include additional losses at the end. The file
+must still contain at least the reported bytes and complete frames. The trainer
+warns, ignores any partial frame, drops the last episode per session and honors
+earlier gaps. These checks also apply in legacy mode.
+Files without gaps retain their previous recovery rules.
+Whole-trial arena comparisons require uninterrupted recordings.
+
 ## Verification
 
 Run the test suite:

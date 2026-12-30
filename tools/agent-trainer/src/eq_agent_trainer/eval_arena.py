@@ -431,8 +431,10 @@ def _load_trial_kpis(
     file_path = Path(path)
     res = read_eqtraj_checked(file_path)
     revision: int | None = None
+    integrity = check_recording_integrity(file_path, res)
+    if integrity.gap_offsets:
+        raise ValueError("Refusing a trial with recording gaps for whole-trial evaluation")
     if not allow_legacy_recordings:
-        integrity = check_recording_integrity(file_path, res)
         validate_recording_observation_revision(
             integrity, source=file_path.name, purpose="evaluation"
         )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import re
 from pathlib import Path
@@ -32,6 +33,7 @@ from eq_agent_trainer.dataset import (
     check_recording_velocity_sanity,
     inspect_recording,
     read_eqtraj_checked,
+    read_eqtraj_header,
     read_recording_exclusions,
     read_recording_report,
     recording_exclude_path,
@@ -40,6 +42,7 @@ from eq_agent_trainer.dataset import (
     write_recording_exclusions,
     write_recording_report,
 )
+from eq_agent_trainer.eval_arena import _load_trial_kpis
 from eq_agent_trainer.featurizer import FeaturizerConfig, featurize_observation
 from eq_agent_trainer.ipc_server import load_engine_from_checkpoint
 from eq_agent_trainer.model import (
@@ -648,6 +651,216 @@ def test_pause_filtering_excludes_pre_arm_and_headless_human_while_keeping_recor
         [0.0, cfg.heuristic_weight, cfg.heuristic_weight, cfg.human_takeover_weight]
     )
     assert ep40.is_human.tolist() == [False, False, False, True]
+
+
+def _gap_recording(
+    path: Path, records: list[TrajectoryFrame], offsets: list[int], **overrides: object
+) -> None:
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=True,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    _write_clean_eqtraj(path, header, records)
+    sidecar = recording_report_path(path)
+    raw = json.loads(sidecar.read_text(encoding="utf-8"))
+    raw["gaps"] = [{"after_frames": offset, "lost": 3} for offset in offsets]
+    raw["lost"] = 3 * len(offsets)
+    raw.update(overrides)
+    sidecar.write_text(json.dumps(raw), encoding="utf-8")
+
+
+def _slot(slot: int, episode: int = 1, length: int = 4) -> list[TrajectoryFrame]:
+    return _make_sourced_episode(
+        agent_id=slot,
+        session_id=11,
+        episode_id=episode,
+        sources=[TrajectorySource(kind="Heuristic")] * length,
+    )
+
+
+def test_gap_exactly_between_earlier_episodes(tmp_path: Path) -> None:
+    path = tmp_path / "between.eqtraj"
+    frames = _slot(1) + _slot(1, 2) + _slot(1, 3)
+    # The recorder may have lost the transition, including the reset itself.
+    frames[4] = dataclasses.replace(frames[4], episode_reset=False, recurrent_reset=False)
+    _gap_recording(path, frames, [4])
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert episodes[0].truncated and not episodes[0].terminated
+    assert episodes[1].recurrent_reset[0]
+    assert [(ep.key[2], ep.length) for ep in episodes] == [(1, 4), (2, 4), (3, 4)]
+    assert [ep.cut_by_gap for ep in episodes] == [True, False, False]
+    assert inspect_recording(path)["clean"]
+
+
+def test_gap_splits_all_slots_before_tick_checks_and_exclusions(tmp_path: Path) -> None:
+    path = tmp_path / "group.eqtraj"
+    a, b = _slot(1), _slot(2)
+    frames = [a[0], b[0], a[1], b[1], a[3], b[2], b[3]]
+    frames[:2] = [
+        dataclasses.replace(f, episode_reset=False, recurrent_reset=False) for f in frames[:2]
+    ]
+    _gap_recording(path, frames, [0, 4, 7])
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert [(ep.key[0], ep.segment_index, ep.length) for ep in episodes] == [
+        (1, 0, 2),
+        (1, 1, 1),
+        (2, 0, 2),
+        (2, 1, 2),
+    ]
+    assert all(ep.recurrent_reset[0] for ep in episodes)
+    assert all(ep.cut_by_gap for ep in episodes)
+    assert episodes[0].split_unit == episodes[1].split_unit
+    report = read_recording_report(path)
+    assert report is not None
+    assert report.to_dict()["gaps"] == [{"after_frames": offset, "lost": 3} for offset in (0, 4, 7)]
+    write_recording_exclusions(
+        path,
+        RecordingExclusions(
+            exclusions=(RecordingExclusion(slot=2, from_frame=1, to_frame=1, reason="test"),)
+        ),
+    )
+    info = inspect_recording(path)
+    assert [seg["frames"] for seg in info["segments"]] == [2, 1, 1, 2]
+    assert info["frames_excluded"] == 1
+    slots = info["self_velocity_consistency"]["slots"]
+    assert [s["transitions_checked"] for s in slots] == [1, 1]
+
+
+def test_gap_splits_fights_and_stuck_runs(tmp_path: Path) -> None:
+    path = tmp_path / "fight.eqtraj"
+    frames = []
+    for frame in _slot(1):
+        obs = frame.obs
+        attackers = tuple(
+            dataclasses.replace(obs.target, spawn_id=i, is_hitting_me=True) for i in range(4, 8)
+        )
+        obs = dataclasses.replace(
+            obs,
+            nearby=attackers,
+            self_state=dataclasses.replace(obs.self_state, stuck=True),
+            goal=dataclasses.replace(obs.goal, role="MainTank"),
+        )
+        frames.append(dataclasses.replace(frame, obs=obs))
+    _gap_recording(path, frames, [2])
+    report = inspect_recording(path)
+    assert report["stuck_before_exclusions"]["slots"][0]["max_stuck_run_sec"] == 0.2
+    value = report["training_value"]
+    assert value["file"]["fights_with_4plus_attackers"] == 2
+    assert value["by_character"][0]["fights_with_4plus_attackers"] == 2
+
+
+def test_gap_blocks_tank_target_matching_within_sync_window(tmp_path: Path) -> None:
+    path = tmp_path / "tank.eqtraj"
+    tank = _slot(1)[0]
+    tank = dataclasses.replace(
+        tank,
+        obs=dataclasses.replace(tank.obs, goal=dataclasses.replace(tank.obs.goal, role="MainTank")),
+    )
+    helper = _slot(2)
+    _gap_recording(path, [tank, helper[0], helper[1]], [2])
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert len(episodes) == 3
+    assert episodes[1].target_tank_entity_slot[0] >= 0
+    assert episodes[2].target_tank_entity_slot[0] == -1
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_evaluation_cannot_score_a_trial_across_gaps(tmp_path: Path, legacy: bool) -> None:
+    path = tmp_path / "arena.eqtraj"
+    _gap_recording(path, _slot(1), [2])
+    with pytest.raises(ValueError, match="gap"):
+        _load_trial_kpis(path, allow_legacy_recordings=legacy)
+
+
+def test_multiple_gap_offsets_count_written_frames_only(tmp_path: Path) -> None:
+    path = tmp_path / "multi.eqtraj"
+    frames = _slot(1, length=7)
+    _gap_recording(path, frames, [2, 5])
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert [ep.length for ep in episodes] == [2, 3, 2]
+    assert [ep.cut_by_gap for ep in episodes] == [True, True, False]
+    assert [ep.segment_index for ep in episodes] == [0, 1, 2]
+    assert all(ep.recurrent_reset[0] for ep in episodes)
+    frames[3] = dataclasses.replace(frames[3], tick_id=8)
+    _gap_recording(path, frames, [2, 5])
+    with pytest.raises(ValueError, match="Non-contiguous"):
+        load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"lost": 2},
+        {"lost": 5},
+        {"error": "io", "lost": 2},
+        {"error": "io", "frames": 13},
+        {"bytes": 1},
+        {"frames": 11},
+        {"gaps": None},
+        {"gaps": []},
+        {"gaps": [1]},
+        {"gaps": [{"lost": 3}]},
+        {"gaps": [{"after_frames": 13, "lost": 3}]},
+        {"gaps": [{"after_frames": -1, "lost": 3}]},
+        {"gaps": [{"after_frames": True, "lost": 3}]},
+        {"gaps": [{"after_frames": 1, "lost": True}], "lost": 1},
+        {"gaps": [{"after_frames": 1, "lost": 0}], "lost": 0},
+        {"gaps": [{"after_frames": 3, "lost": 1}, {"after_frames": 3, "lost": 2}]},
+        {"gaps": [{"after_frames": 5, "lost": 1}, {"after_frames": 4, "lost": 2}]},
+    ],
+)
+def test_invalid_gaps_never_fall_back_to_tail_recovery(
+    tmp_path: Path, legacy: bool, override: dict[str, object]
+) -> None:
+    path = tmp_path / "invalid.eqtraj"
+    _gap_recording(path, _slot(1) + _slot(1, 2) + _slot(1, 3), [2], **override)
+    with pytest.raises(ValueError, match="gap"):
+        load_episodes_from_paths(
+            [path], BCTrainConfig(device="cpu", allow_legacy_recordings=legacy)
+        )
+
+
+@pytest.mark.parametrize("lost, partial", [(3, False), (5, False), (3, True), (5, True)])
+def test_gap_survives_incomplete_tail_recovery(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, lost: int, partial: bool
+) -> None:
+    path = tmp_path / "error.eqtraj"
+    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io", lost=lost)
+    if partial:
+        tail = tmp_path / "tail.eqtraj"
+        _gap_recording(tail, _slot(1, 2, length=1), [])
+        with tail.open("rb") as stream:
+            read_eqtraj_header(stream)
+            frame = stream.read()
+        with path.open("ab") as stream:
+            stream.write(frame[: len(frame) // 2])
+        assert read_eqtraj_checked(path).truncated
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert "Incomplete recording" in caplog.text and "error='io'" in caplog.text
+    assert [(ep.key[2], ep.length) for ep in episodes] == [(1, 2), (1, 2)]
+    assert episodes[1].recurrent_reset[0]
+
+
+def test_gap_recovery_accepts_extra_complete_frames(tmp_path: Path) -> None:
+    path = tmp_path / "extra.eqtraj"
+    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io", frames=7)
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert [(ep.key[2], ep.length) for ep in episodes] == [(1, 2), (1, 2)]
+
+
+def test_gap_recovery_requires_all_reported_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "short.eqtraj"
+    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io", lost=5)
+    # Keep all eight frames decodable so only the byte check can reject this file.
+    report = read_recording_report(path)
+    assert report is not None
+    write_recording_report(path, dataclasses.replace(report, bytes=report.bytes + 1))
+    with pytest.raises(ValueError, match="bytes mismatch"):
+        load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
 
 
 def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_missing(

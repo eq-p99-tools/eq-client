@@ -475,6 +475,28 @@ def test_an_excluded_middle_does_not_make_two_fights(tmp_path: Path) -> None:
         load_episodes_from_paths([rec], BCTrainConfig(device="cpu", split_file=str(manifest)))
 
 
+def test_a_recording_gap_does_not_make_two_fights(tmp_path: Path) -> None:
+    """A held-out stretch can't start at a gap in the middle of a fight."""
+    rec = _write_group_recording(
+        tmp_path / "F1" / "out" / "run.eqtraj",
+        session_base=8000,
+        n_ticks=180,
+        fight_ticks=range(20, 141),
+    )
+    # Both characters write each tick, so 160 records precede second 8.
+    sidecar = rec.with_name(rec.name + ".report.json")
+    report = json.loads(sidecar.read_text(encoding="utf-8"))
+    report.update(lost=2, gaps=[{"after_frames": 160, "lost": 2}])
+    sidecar.write_text(json.dumps(report), encoding="utf-8")
+    manifest = _write_manifest(
+        tmp_path / "split.json",
+        select=[{"recording": "F1", "start_sec": 8.0, "end_sec": 17.0}],
+        test=[],
+    )
+    with pytest.raises(ValueError, match="cuts fight"):
+        load_episodes_from_paths([rec], BCTrainConfig(device="cpu", split_file=str(manifest)))
+
+
 def test_a_stretch_must_end_within_the_recording(tmp_path: Path) -> None:
     rec = _write_group_recording(
         tmp_path / "R1" / "out" / "run.eqtraj", session_base=9000, n_ticks=100
