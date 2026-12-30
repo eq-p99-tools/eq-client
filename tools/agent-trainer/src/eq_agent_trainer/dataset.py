@@ -1109,20 +1109,18 @@ def resolve_split_manifest_recordings(
     return dict(select_by_file), dict(test_by_file)
 
 
-def recording_fight_intervals_ms(
-    frames: Sequence[TrajectoryFrame], *, gap_offsets: tuple[int, ...] = ()
-) -> list[tuple[int, int]]:
+def recording_fight_intervals_ms(frames: Sequence[TrajectoryFrame]) -> list[tuple[int, int]]:
     """Return sorted `(start_ms, end_ms)` fight intervals on the recording's shared clock.
 
-    Takes every recorded frame, because an exclusion in the middle of a fight doesn't make two
-    independent fights of it.
+    Takes every recorded frame, because neither an exclusion nor lost frames in the middle of a
+    fight make two independent fights of it.
 
     Uses the same `_FIGHT_GAP_MS` (5 s) combat-continuity rule and attacking living NPC definition
     as `summarize_recording_training_value`.
     """
     shared_ms = _recording_clock_ms(frames)
     combat_ms_set = {
-        (bisect_right(gap_offsets, i), shared_ms[i])
+        shared_ms[i]
         for i, frame in enumerate(frames)
         if any(
             actor.is_hitting_me or actor.hitting_group_member is not None
@@ -1134,13 +1132,11 @@ def recording_fight_intervals_ms(
 
     ordered_ms = sorted(combat_ms_set)
     intervals: list[tuple[int, int]] = []
-    prev_span, start_ms = ordered_ms[0]
-    prev_ms = start_ms
-    for span, cur_ms in ordered_ms[1:]:
-        if span != prev_span or cur_ms - prev_ms > _FIGHT_GAP_MS:
+    start_ms = prev_ms = ordered_ms[0]
+    for cur_ms in ordered_ms[1:]:
+        if cur_ms - prev_ms > _FIGHT_GAP_MS:
             intervals.append((start_ms, prev_ms))
             start_ms = cur_ms
-        prev_span = span
         prev_ms = cur_ms
     intervals.append((start_ms, prev_ms))
     return intervals
@@ -1153,7 +1149,6 @@ def partition_segments_by_split_stretches(
     select_stretches: Sequence[SplitStretch],
     test_stretches: Sequence[SplitStretch],
     source: str,
-    gap_offsets: tuple[int, ...] = (),
 ) -> tuple[list[EpisodeSegment], list[EpisodeSegment], list[EpisodeSegment]]:
     """Partition one recording's segments into `(train, select, test)` without cutting fights.
 
@@ -1171,7 +1166,7 @@ def partition_segments_by_split_stretches(
     shared_ms = _recording_clock_ms(frames)
     kept_clk = [shared_ms[i] for seg in non_empty for i in seg.frame_indices]
     last_ms = max(shared_ms.values(), default=0)
-    fights_ms = recording_fight_intervals_ms(frames, gap_offsets=gap_offsets)
+    fights_ms = recording_fight_intervals_ms(frames)
 
     def _validate_stretch(stretch: SplitStretch, role: str) -> None:
         s_ms, e_ms = stretch.start_ms, stretch.end_ms

@@ -37,7 +37,6 @@ from eq_agent_trainer.dataset import (
     read_recording_exclusions,
     read_recording_report,
     recording_exclude_path,
-    recording_fight_intervals_ms,
     recording_report_path,
     write_eqtraj,
     write_recording_exclusions,
@@ -751,7 +750,6 @@ def test_gap_splits_fights_and_stuck_runs(tmp_path: Path) -> None:
     value = report["training_value"]
     assert value["file"]["fights_with_4plus_attackers"] == 2
     assert value["by_character"][0]["fights_with_4plus_attackers"] == 2
-    assert recording_fight_intervals_ms(frames, gap_offsets=(2,)) == [(0, 100), (200, 300)]
 
 
 def test_gap_blocks_tank_target_matching_within_sync_window(tmp_path: Path) -> None:

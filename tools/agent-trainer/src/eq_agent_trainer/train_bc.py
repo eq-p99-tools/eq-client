@@ -2286,7 +2286,6 @@ def load_episodes_from_paths(
                 select_stretches=select_by_file.get(file_idx, ()),
                 test_stretches=test_by_file.get(file_idx, ()),
                 source=str(file_path),
-                gap_offsets=gap_offsets,
             )
             for role, role_segs in (("train", tr_segs), ("select", sel_segs), ("test", tst_segs)):
                 for seg in role_segs:
