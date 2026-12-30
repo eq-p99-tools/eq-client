@@ -13,10 +13,11 @@ const TURNING: Duration = Duration::from_millis(500);
 impl AgentController {
     /// Turn to, select and consider the pinned NPC, then fire. Return
     /// true only when the outbox accepts the shot. The host must not ask
-    /// again until the session answers, and never waits for damage.
+    /// again while awaiting evidence. Turn and consider during recovery.
     pub fn ranged_tag<R: Into<crate::ModelRadius>>(
         &mut self,
         frame: SimulationFrame<'_, R>,
+        recovered: bool,
     ) -> bool {
         let GoalDirective::EngageTarget {
             spawn_id, revision, ..
@@ -70,7 +71,8 @@ impl AgentController {
             if actor.con_known {
                 let shot = CombatCommand::Ranged(RangedAttack { target, loadout });
                 let command = ClientCommand::Combat(frame.commands.stamp.on(shot));
-                if !faces
+                if !recovered
+                    || !faces
                     || !actor.combat.goal_authorized
                     || frame.sender.deliver(world, command.clone()).is_err()
                 {

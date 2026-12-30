@@ -224,6 +224,13 @@ impl ClientWorld {
         self.attack.intent = self.attack.intent.saturating_add(1);
     }
 
+    /// Unmodified primary weapon delay, falling back to the bare hand.
+    #[must_use]
+    pub fn primary_swing_delay(&self, bare_hand_tenths: u32) -> Duration {
+        let tenths = weapon_delay(&self.inventory, 13).map_or(bare_hand_tenths, u32::from);
+        Duration::from_millis(u64::from(tenths) * 100)
+    }
+
     /// Moves the hands `seconds` on through swings at no one, and says how
     /// many came due: at most one a hand. A bare hand swings in this many
     /// tenths of a second.
@@ -269,21 +276,20 @@ impl IdleSwings {
 /// the program's strike timer takes it; haste is not applied (recording
 /// checklist 6.356).
 fn swing_delays(inventory: &Inventory, bare_hand_tenths: u32) -> [Option<f32>; 2] {
-    let delay = |slot: i32| {
-        let item = inventory.items().get(&InventorySlot(slot))?;
-        let stat = item
-            .details
-            .stats
-            .iter()
-            .find(|stat| stat.label == "Delay")?;
-        u16::try_from(stat.value)
-            .ok()
-            .filter(|tenths| *tenths > 0)
-            .map(|tenths| f32::from(tenths) / 10.0)
-    };
+    let delay = |slot| weapon_delay(inventory, slot).map(|tenths| f32::from(tenths) / 10.0);
     #[allow(clippy::cast_precision_loss)] // A few hundred at most.
     let bare = bare_hand_tenths as f32 / 10.0;
     [Some(delay(13).unwrap_or(bare)), delay(14)]
+}
+
+fn weapon_delay(inventory: &Inventory, slot: i32) -> Option<u16> {
+    let item = inventory.items().get(&InventorySlot(slot))?;
+    let stat = item
+        .details
+        .stats
+        .iter()
+        .find(|stat| stat.label == "Delay")?;
+    u16::try_from(stat.value).ok().filter(|tenths| *tenths > 0)
 }
 
 #[cfg(test)]

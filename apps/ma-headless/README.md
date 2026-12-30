@@ -186,13 +186,17 @@ out a visible replacement or a second creature in the same area.
 With an equipped throwing weapon or a bow and arrows,
 the puller approaches until it has a clear shot in range. It turns to the
 opponent, waits for the selection and checks the camp restrictions before
-firing once. If the session refuses the shot, one line gives the reason
-and the puller walks up instead. An opponent that leaves range or sight
+firing once. After its own melee swing it waits one primary weapon
+delay (3.5 seconds unarmed) on its local clock. A send receipt alone
+does not start the return or the "inc" call. The puller waits up to
+two seconds for fewer matching projectiles, a hit or miss against the
+chosen target, or that target moving at least two units closer to the
+firing point. After silence or a refusal the puller walks up instead. An opponent that leaves range or sight
 is aimed at again after three seconds at the earliest.
 Without usable equipment, or inside the 30-unit horizontal minimum, it
 walks up for one melee swing. The walker aims for the floor near the
 creature's feet, keeping the reported position for target selection. If the creature dies, disappears or someone
-else engages it first, the puller gives up the tag. The first shot sent
+else engages it first, the puller gives up the tag. The first confirmed shot
 or melee swing starts the return even if the attack misses.
 An extra attacker can also bring the
 puller home early. A tag that draws no response for ten seconds ends
