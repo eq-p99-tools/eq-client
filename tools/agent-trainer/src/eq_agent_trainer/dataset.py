@@ -75,6 +75,28 @@ class RecordingReport:
     observation_revision: int | None = None
     # Revision 5+ sidecar flag: whether any group chat lines were spoken during the recording.
     group_lines_spoken: bool | None = None
+    # Optional target tie-break rule version recorded by the heuristic policy (None on older runs).
+    target_tie_rule_version: int | None = None
+    # Optional count of written heuristic steps where a confirmed assist changed the chosen target.
+    confirmed_assist_steps: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.target_tie_rule_version is not None and (
+            isinstance(self.target_tie_rule_version, bool)
+            or not isinstance(self.target_tie_rule_version, int)
+            or self.target_tie_rule_version <= 0
+        ):
+            raise ValueError(
+                "RecordingReport field 'target_tie_rule_version' must be a positive integer"
+            )
+        if self.confirmed_assist_steps is not None and (
+            isinstance(self.confirmed_assist_steps, bool)
+            or not isinstance(self.confirmed_assist_steps, int)
+            or self.confirmed_assist_steps < 0
+        ):
+            raise ValueError(
+                "RecordingReport field 'confirmed_assist_steps' must be a non-negative integer"
+            )
 
     def to_dict(self) -> dict[str, int | bool | str | None]:
         out: dict[str, int | bool | str | None] = {
@@ -87,6 +109,10 @@ class RecordingReport:
             out["observation_revision"] = int(self.observation_revision)
         if self.group_lines_spoken is not None:
             out["group_lines_spoken"] = bool(self.group_lines_spoken)
+        if self.target_tie_rule_version is not None:
+            out["target_tie_rule_version"] = int(self.target_tie_rule_version)
+        if self.confirmed_assist_steps is not None:
+            out["confirmed_assist_steps"] = int(self.confirmed_assist_steps)
         return out
 
     @classmethod
@@ -122,6 +148,22 @@ class RecordingReport:
             if not isinstance(spoken_val, bool):
                 raise ValueError("RecordingReport field 'group_lines_spoken' must be a boolean")
             group_lines_spoken = spoken_val
+        target_tie_rule_version: int | None = None
+        if "target_tie_rule_version" in raw and raw["target_tie_rule_version"] is not None:
+            tie_val = raw["target_tie_rule_version"]
+            if isinstance(tie_val, bool) or not isinstance(tie_val, int) or tie_val <= 0:
+                raise ValueError(
+                    "RecordingReport field 'target_tie_rule_version' must be a positive integer"
+                )
+            target_tie_rule_version = tie_val
+        confirmed_assist_steps: int | None = None
+        if "confirmed_assist_steps" in raw and raw["confirmed_assist_steps"] is not None:
+            ca_val = raw["confirmed_assist_steps"]
+            if isinstance(ca_val, bool) or not isinstance(ca_val, int) or ca_val < 0:
+                raise ValueError(
+                    "RecordingReport field 'confirmed_assist_steps' must be a non-negative integer"
+                )
+            confirmed_assist_steps = ca_val
         return cls(
             frames=parsed["frames"],
             bytes=parsed["bytes"],
@@ -129,6 +171,8 @@ class RecordingReport:
             error=err,
             observation_revision=obs_rev,
             group_lines_spoken=group_lines_spoken,
+            target_tie_rule_version=target_tie_rule_version,
+            confirmed_assist_steps=confirmed_assist_steps,
         )
 
 
