@@ -208,6 +208,23 @@ pub fn other_fight(world: &ClientWorld, hit: &Damage) -> Option<(u16, u64)> {
         .find_map(|id| npc_revision(world, id).map(|revision| (id, revision)))
 }
 
+/// Prefer the tank's most recently observed melee opponent, then an NPC
+/// attacking the tank. Both iterators use this observer's live bindings.
+/// Supply swings newest first. This is evidence, never attack permission.
+pub fn tank_opponent(
+    tank: u16,
+    mut swings: impl Iterator<Item = (u16, (u16, u64))>,
+    attackers: impl Iterator<Item = ((u16, u64), u16)>,
+) -> Option<(u16, u64)> {
+    swings
+        .find_map(|(from, target)| (from == tank).then_some(target))
+        .or_else(|| {
+            attackers
+                .filter_map(|(actor, victim)| (victim == tank).then_some(actor))
+                .min()
+        })
+}
+
 /// True for a locally visible melee swing, including misses between other actors.
 pub fn observed_melee(world: &ClientWorld, hit: &Damage) -> bool {
     matches!(classify_strike(hit), Some((_, true)))

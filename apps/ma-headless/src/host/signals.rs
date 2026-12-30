@@ -52,6 +52,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
 // The first spelling of each signal is also its outgoing form.
 const PHRASES: &[Phrase] = &[
     group("low mana, hold pulls", Kind::Low, 90),
+    group("low mana", Kind::Low, 90),
     group("ready", Kind::Ready, 90),
     group("mana check", Kind::Check, SPACING.as_secs()),
     group("oom?", Kind::Check, SPACING.as_secs()),

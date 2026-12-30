@@ -1,81 +1,124 @@
-//! The tank's first swing starts the assist. It then follows whatever the
-//! tank selects, so a switch between two attackers doesn't end it.
+//! Each helper binds its own tank and asks through the normal assist goal.
+//! A swing is evidence of a fight, never a command to attack a target.
 use super::super::{Orders, Phase};
-use super::{Key, Plan, Role, distance, local};
-use crate::session::Session;
-use eq_client_core::world::ClientWorld;
-use std::time::Instant;
+use super::{Key, Plan, Role, View, distance, local};
+use crate::host::Host;
+use std::time::{Duration, Instant};
 
-/// A fight at the edge of the circle must not start and end the assist
-/// on every step.
 const LEEWAY: f32 = 10.;
+const ASK_AFTER: Duration = Duration::from_secs(4);
+const SWING_MEMORY: Duration = Duration::from_secs(5);
 
-/// Name the tank and its opponent while both are at the camp. The first
-/// swing, even a miss, must be at the selected opponent.
-fn tank<'a>(
+pub(super) struct Assist {
+    admission: u64,
+    tank: Key,
+    opponent: Key,
+    since: Instant,
+    last_contact: Option<Instant>,
+    active: bool,
+}
+
+pub(super) fn observe(
+    previous: Option<Assist>,
     plan: &Plan,
-    sessions: &'a [Session],
+    host: &Host,
+    view: &View<'_>,
     now: Instant,
-    assisting: bool,
-) -> Option<(&'a str, u16)> {
-    let host = &sessions
-        .iter()
-        .find(|s| plan.roles[s.host.slot as usize - 1] == Role::MainTank)?
-        .host;
-    let world = host.pull_world(now)?;
-    let player = world.player()?;
-    let key = local(world, world.target().selected?)?;
-    let reach = plan.radius + if assisting { LEEWAY } else { 0. };
-    ((assisting || host.swings.outgoing.contains(&key))
-        && distance(plan, player.position) <= reach
-        && distance(plan, world.spawn(key.0)?.state.position) <= reach)
-        .then_some((player.name.as_str(), key.0))
-}
-
-/// Read the tank's swings before they are cleared for the next beat.
-pub(super) fn assisting(plan: &Plan, sessions: &[Session], now: Instant, before: bool) -> bool {
-    tank(plan, sessions, now, before).is_some()
-}
-
-// Use the roster rather than copying the tank's local spawn revision.
-fn member(world: &ClientWorld, name: &str) -> Option<Key> {
-    let mut matches = eq_client_agent::observed_roster(world)
-        .into_iter()
-        .filter(|row| row.name.eq_ignore_ascii_case(name));
-    let row = matches.next()?;
-    if matches.next().is_some() {
+    held: &mut Vec<Key>,
+) -> Option<Assist> {
+    if matches!(view.role, Role::MainTank | Role::Healer) {
         return None;
     }
-    row.spawn_id.zip(row.revision)
+    let world = view.world;
+    let admission = world.session_id()?;
+    let tank = view.member(plan, &Role::MainTank)?;
+    let previous = previous.filter(|a| a.admission == admission && a.tank == tank);
+    let active = previous.as_ref().is_some_and(|a| a.active);
+    let reach = plan.radius + if active { LEEWAY } else { 0. };
+    let inside = |id| {
+        world
+            .spawn(id)
+            .is_some_and(|s| distance(plan, s.state.position) <= reach)
+    };
+    if !inside(tank.0) {
+        return None;
+    }
+    // Use the helper's spawn revisions even when two clients happen to
+    // assign the same numeric ID. A missed blow counts as a swing too.
+    let swings = view.swings.seen.iter().rev().filter_map(|&(from, to)| {
+        (from == tank && local(world, to.0) == Some(to) && inside(to.0)).then_some((from.0, to))
+    });
+    let threats = || {
+        host.camp_threats(now)
+            .filter_map(|(id, victim)| inside(id).then_some((local(world, id)?, victim)))
+    };
+    let observed = eq_client_agent::tank_opponent(tank.0, swings, threats());
+    let recent = previous.as_ref().filter(|a| {
+        a.last_contact
+            .is_some_and(|at| now.saturating_duration_since(at) < SWING_MEMORY)
+            && local(world, a.opponent.0) == Some(a.opponent)
+            && inside(a.opponent.0)
+    });
+    let defending = view
+        .swings
+        .incoming
+        .iter()
+        .copied()
+        .find(|key| inside(key.0) && local(world, key.0) == Some(*key) && !held.contains(key));
+    // Only time a known fight. An idle creature standing at the anchor
+    // must never start a new one. A returning pull may outlast its last hit.
+    let waiting = previous.as_ref().filter(|a| {
+        !a.active && local(world, a.opponent.0) == Some(a.opponent) && inside(a.opponent.0)
+    });
+    let opponent = observed
+        .or(defending)
+        .or_else(|| recent.or(waiting).map(|a| a.opponent))
+        .or_else(|| threats().map(|(key, _)| key).min())
+        .or_else(|| held.iter().copied().find(|key| inside(key.0)))?;
+    let since = previous
+        .as_ref()
+        .filter(|a| a.opponent == opponent)
+        .map_or(now, |a| a.since);
+    let swung = view.swings.seen.contains(&(tank, opponent));
+    let start = observed.is_some()
+        || defending.is_some()
+        || now.saturating_duration_since(since) >= ASK_AFTER;
+    let last_contact = if swung || defending.is_some() || !active && start {
+        Some(now)
+    } else {
+        recent
+            .filter(|a| a.opponent == opponent)
+            .and_then(|a| a.last_contact)
+    };
+    // With only an incoming blow as evidence, ask the tank first through
+    // AssistMember instead of directly selecting its attacker.
+    if !active && !swung && observed.is_some() && defending.is_none() {
+        held.push(opponent);
+    }
+    Some(Assist {
+        admission,
+        tank,
+        opponent,
+        since,
+        last_contact,
+        active: active || start,
+    })
 }
 
-pub(super) fn assign(plan: &Plan, sessions: &[Session], now: Instant, orders: &mut Orders) {
-    let Some((name, opponent)) = tank(plan, sessions, now, true) else {
-        return;
-    };
-    for s in sessions {
-        let host = &s.host;
-        let slot = host.slot as usize - 1;
-        if matches!(plan.roles[slot], Role::MainTank | Role::Healer) {
-            continue;
-        }
+impl Assist {
+    pub(super) fn assign(&self, plan: &Plan, host: &Host, now: Instant, orders: &mut Orders) {
         let Some(m) = host.camp_member(now) else {
-            continue;
+            return;
         };
-        // Never interrupt a trip home. Loss of a binding or a dead
-        // tank leaves the normal camp orders in place for this tick.
-        let assisting = matches!(m.phase, Some(Phase::Assist(..)));
-        if orders.changes[slot].or(m.phase) != Some(Phase::Hold)
-            || !assisting && distance(plan, m.position) > plan.radius
+        let slot = host.slot as usize - 1;
+        if !self.active
+            || orders.changes[slot].or(m.phase) != Some(Phase::Hold)
+            || !matches!(m.phase, Some(Phase::Assist(..)))
+                && distance(plan, m.position) > plan.radius
         {
-            continue;
+            return;
         }
-        if let Some(world) = host.pull_world(now)
-            && local(world, opponent).is_some()
-            && let Some((id, revision)) = member(world, name)
-        {
-            let next = Phase::Assist(id, revision);
-            orders.changes[slot] = (m.phase != Some(next)).then_some(next);
-        }
+        let next = Phase::Assist(self.tank.0, self.tank.1);
+        orders.changes[slot] = (m.phase != Some(next)).then_some(next);
     }
 }

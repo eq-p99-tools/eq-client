@@ -36,6 +36,27 @@ impl Host {
         None
     }
 
+    // Losing the tank on our own screen cancels an approach. A mana
+    // line or a rest that starts after departure does not.
+    pub(super) fn sees_tank(&self, plan: &Plan, now: Instant) -> bool {
+        let Some(world) = self.pull_world(now) else {
+            return false;
+        };
+        let Some(slot) = plan.roles.iter().position(|r| *r == Role::MainTank) else {
+            return false;
+        };
+        slot == self.slot as usize - 1
+            || self.agents.get(slot).is_some_and(|name| {
+                eq_client_agent::observed_roster(world).iter().any(|m| {
+                    m.name.eq_ignore_ascii_case(name)
+                        && m.hp_pct != Some(0)
+                        && m.spawn_id
+                            .and_then(|id| world.spawn(id))
+                            .is_some_and(|s| !s.is_corpse())
+                })
+            })
+    }
+
     // Never infer from another session being ready that we can see the
     // tank or other essential members back at the anchor. An agent stands
     // once it has recovered. A person may sit through a whole camp and

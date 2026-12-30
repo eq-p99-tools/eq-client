@@ -1,7 +1,7 @@
 //! One decision before the group's goals are bound. Only the puller's
 //! current observation nominates a target. Never resolve a new actor by ID.
 use super::super::{Orders, Phase};
-use super::{Key, Plan, Pull, Role, Track, distance, local};
+use super::{Key, Plan, Pull, Track, distance, local};
 use crate::{
     host::{Host, Shot},
     session::Session,
@@ -296,13 +296,8 @@ impl Pull {
             return Ok(Orders::default());
         }
         let mut directives = [None; 6];
-        let tank_gone = plan
-            .roles
-            .iter()
-            .enumerate()
-            .any(|(slot, role)| *role == Role::MainTank && self.departed[slot]);
-        for i in 0..sessions.len() {
-            let host = &sessions[i].host;
+        for session in &mut *sessions {
+            let host = &mut session.host;
             let index = host.slot as usize - 1;
             let track = &mut self.tracks[index];
             if host.retreat.called() || host.pull_slot(plan, now) != Some(index) {
@@ -312,35 +307,17 @@ impl Pull {
                 continue;
             }
             let ready = matches!(track.walk, Walk::Waiting | Walk::Done(_))
-                && host.sees_support(plan, now)
-                && sessions.len() == plan.roles.len()
-                && sessions.iter().all(|s| {
-                    let slot = s.host.slot as usize - 1;
-                    // A confirmed casualty cannot hold the successor at the
-                    // anchor. Keep the usual tank and essential safety gates.
-                    if slot != index
-                        && matches!(plan.roles[slot], Role::Puller | Role::MeleeDps)
-                        && !plan.essential(slot)
-                        && host
-                            .agents
-                            .get(slot)
-                            .is_some_and(|name| host.retreat.fell(name))
-                    {
-                        return true;
-                    }
-                    if self.departed[slot] {
-                        return plan.roles[slot] == Role::MeleeDps;
-                    }
-                    !s.host.retreat.called()
-                        && s.host.ready_to_pull(now)
-                        && s.host
-                            .camp_member(now)
-                            .is_some_and(|m| distance(plan, m.position) <= plan.radius)
-                });
-            if tank_gone && matches!(track.walk, Walk::Out { .. } | Walk::Tag { .. }) {
+                && host.ready_to_pull(now)
+                && host
+                    .camp_member(now)
+                    .is_some_and(|me| distance(plan, me.position) <= plan.radius)
+                && host.camp_threats(now).next().is_none()
+                && host.sees_support(plan, now);
+            if matches!(track.walk, Walk::Out { .. } | Walk::Tag { .. })
+                && !host.sees_tank(plan, now)
+            {
                 track.walk = Walk::Done(now + RETRY);
             }
-            let host = &mut sessions[i].host;
             host.sight.watch();
             directives[index] = track.step(plan, host, now, ready);
             if matches!(track.walk, Walk::Done(_)) {
@@ -350,13 +327,13 @@ impl Pull {
         }
         self.apply(plan, sessions, now);
         let mut orders = plan.coordinate(sessions.iter().map(|s| &s.host), now)?;
-        if self.assisting {
-            super::handover::assign(plan, sessions, now, &mut orders);
-        }
         for session in sessions {
             let host = &session.host;
             let slot = host.slot as usize - 1;
             let track = &mut self.tracks[slot];
+            if let Some(assist) = &track.assist {
+                assist.assign(plan, host, now, &mut orders);
+            }
             if matches!(track.walk, Walk::Home { .. } | Walk::Handover) {
                 if let Some(flight) = &track.active {
                     if flight.creatures.values().any(|c| c.arrived.is_some()) {
