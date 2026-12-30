@@ -370,7 +370,7 @@ fn no_escape_keeps_the_tank_at_camp_with_taunt() {
     );
 }
 
-fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
+pub(super) fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
     use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
     let update = WorldUpdate::Chat(ChatLine {
         channel: ChannelName::Group,

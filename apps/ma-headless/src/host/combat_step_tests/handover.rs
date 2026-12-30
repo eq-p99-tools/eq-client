@@ -24,7 +24,7 @@ fn arrival() -> Party {
             },
         );
     }
-    party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
+    party.pull.tracks[0].tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
     party.incoming(1, 42);
     assert_eq!(party.tick(1), Phase::Hold);
     party

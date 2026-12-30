@@ -67,7 +67,7 @@ impl Escape {
 }
 
 impl Retreat {
-    fn fell(&self, name: &str) -> bool {
+    pub(super) fn fell(&self, name: &str) -> bool {
         self.fallen.iter().any(|n| n.eq_ignore_ascii_case(name))
     }
 

@@ -1,0 +1,72 @@
+//! The plan gives the order. Only this member's own group window, deaths
+//! and authenticated group lines can change its choice.
+use super::{Plan, Role};
+use crate::host::Host;
+use std::time::Instant;
+
+impl Host {
+    pub(super) fn pull_slot(&self, plan: &Plan, now: Instant) -> Option<usize> {
+        let first = plan.roles.iter().position(|role| *role == Role::Puller)?;
+        let world = self.pull_world(now)?;
+        let roster = eq_client_agent::observed_roster(world);
+        let own = self.slot as usize - 1;
+        // Healers have a spell controller and cannot walk out and tag.
+        let others =
+            plan.roles.iter().enumerate().filter_map(|(i, role)| {
+                matches!(role, Role::MainTank | Role::MeleeDps).then_some(i)
+            });
+        for i in std::iter::once(first).chain(others) {
+            if i == own {
+                if !self.retreat.bound() {
+                    return Some(i);
+                }
+                continue;
+            }
+            let name = self.agents.get(i)?;
+            let row = roster.iter().find(|m| m.name.eq_ignore_ascii_case(name));
+            if row.is_some_and(|m| m.hp_pct == Some(0)) {
+                continue;
+            }
+            // Absence is not a death. An earlier member announcing a return
+            // can resolve a disagreement before we see everyone regroup.
+            if !self.retreat.fell(name) || self.heard_pulling(name, now) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    // Never infer from another session being ready that we can see the
+    // tank or other essential members back at the anchor.
+    pub(super) fn sees_support(&self, plan: &Plan, now: Instant) -> bool {
+        let Some(world) = self.pull_world(now) else {
+            return false;
+        };
+        let roster = eq_client_agent::observed_roster(world);
+        let present = |name: &str| {
+            roster.iter().any(|m| {
+                m.name.eq_ignore_ascii_case(name)
+                    && m.hp_pct.is_none_or(|hp| hp > 0 && hp >= self.rest_below())
+                    && m.spawn_id.is_some_and(|id| {
+                        world.posture(id) != Some(eq_client_core::PostureState::Sitting)
+                            && world.spawn(id).is_some_and(|s| {
+                                !s.is_corpse()
+                                    && super::distance(plan, s.state.position) <= plan.radius
+                            })
+                    })
+            })
+        };
+        plan.roles.iter().enumerate().all(|(i, role)| {
+            i == self.slot as usize - 1
+                || (*role != Role::MainTank && !plan.essential(i))
+                || self.agents.get(i).is_some_and(|name| present(name))
+        }) && plan.essential_players.iter().all(|name| present(name))
+    }
+
+    pub(crate) fn plan_line(&mut self, plan: &Plan, now: Instant, walking: bool) -> bool {
+        let slot = self.slot as usize - 1;
+        let pulling = self.pull_slot(plan, now) == Some(slot);
+        self.announce_roles(plan.roles[slot] == Role::MainTank, pulling);
+        self.group_line(now, walking)
+    }
+}

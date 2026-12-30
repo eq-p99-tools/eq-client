@@ -132,8 +132,24 @@ Slot 1 still forms the group. The plan supplies all goals, so omit
 thresholds still apply.
 
 Bind every character in the camp's zone before starting. A living member
-in another zone logs out separately. Losing the tank or puller stops new
-pulls. The others can continue without a departed damage dealer.
+in another zone logs out separately. A missing tank prevents new pulls.
+The others can continue without a departed damage dealer.
+
+At the start the tank says "tanking" and the puller says "pulling" in
+group chat. If the puller dies, the next living melee member says
+"pulling" and takes over. The configured puller comes first, followed
+by the tank and melee damage dealers in slot order. A tank who pulls
+still tanks back at camp. The healer stays on healing duty.
+
+Each member uses its own group window and observed deaths. Losing sight
+of the puller alone does not transfer the job. If two members volunteer,
+the later one steps down when it hears "pulling" from an earlier member.
+A question like "pulling?" does not count. Once the group is back
+together and quiet at camp, the original order applies again.
+
+Before walking out, the puller must see the tank and essential members
+inside the camp circle. It waits while any of them are sitting or
+visibly low on health. Each still checks its own readiness.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. Pick a clear staging spot. Members can still pursue attackers

@@ -217,9 +217,10 @@ pub(crate) fn prepare_frame(
         .as_ref()
         .map(|plan| pull.coordinate(plan, sessions, now))
         .transpose();
-    if let Ok(Some(_)) = &orders {
+    if let (Ok(Some(_)), Some(plan)) = (&orders, &args.camp_plan) {
         for session in &mut *sessions {
-            output.spoken |= session.host.group_line(now, pull.in_flight());
+            let host = &mut session.host;
+            output.spoken |= host.plan_line(plan, now, pull.in_flight(host.slot));
         }
     }
     if orders.is_err() {

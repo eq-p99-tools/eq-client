@@ -10,6 +10,8 @@ mod handover;
 mod ranged;
 #[path = "retreat.rs"]
 mod retreat;
+#[path = "roles.rs"]
+mod roles;
 #[path = "walk_up.rs"]
 mod walk_up;
 
@@ -121,7 +123,8 @@ impl Party {
             start,
         };
         if !walking {
-            party.pull.tag = Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
+            party.pull.tracks[0].tag =
+                Some((42, party.slots[0].host.world.spawn(42).unwrap().revision));
         }
         party
     }
@@ -423,7 +426,7 @@ fn a_puller_already_at_the_anchor_waits_for_a_slower_creature() {
 #[test]
 fn only_local_sight_opens_the_hold_without_a_tag_or_chat() {
     let mut party = Party::tagged();
-    party.pull.tag = None;
+    party.pull.tracks[0].tag = None;
     party.incoming(0, 42);
     // The helper sees both in camp. Only the tank sees a distant pull.
     party.event(
@@ -475,7 +478,7 @@ fn a_tank_swing_only_releases_a_helper_that_saw_it() {
 fn observers_keep_the_hold_on_an_eight_second_detour_away_from_camp() {
     let mut party = Party::tagged();
     // No shared tag or route. Each observer sees only the player and the blows.
-    party.pull.tag = None;
+    party.pull.tracks[0].tag = None;
     for second in 0..=8_u16 {
         let t = u64::from(second);
         party.walk_to(t, 1., -60. - f32::from(second));
@@ -494,7 +497,7 @@ fn observers_keep_the_hold_on_an_eight_second_detour_away_from_camp() {
 #[test]
 fn observers_release_after_five_stationary_seconds_even_under_attack() {
     let mut party = Party::tagged();
-    party.pull.tag = None;
+    party.pull.tracks[0].tag = None;
     for t in 0..=6 {
         party.incoming(t, 42);
         assert_eq!(
@@ -531,7 +534,7 @@ fn a_shot_creature_that_first_strikes_at_camp_still_waits_for_the_tank() {
 #[test]
 fn a_runner_that_turns_on_the_puller_outside_is_no_new_pull() {
     let mut party = Party::tagged();
-    party.pull.tag = None;
+    party.pull.tracks[0].tag = None;
     // The whole group has fought it at camp before it ran.
     party.arrive(0, 42);
     party.swing(1, 0, 9, 42);
