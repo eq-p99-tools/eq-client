@@ -833,6 +833,36 @@ fn a_second_death_during_logout_waits_for_the_new_bind_and_camps_once() {
 }
 
 #[test]
+fn a_camp_refused_in_the_moment_of_death_is_tried_again_after_the_bind() {
+    let mut rig = grouped();
+    rig.tick(0);
+    check_camp(&rig.sent);
+    let limit = rig.host.camp_deadline;
+    // The session refuses a camp that reaches it after the death.
+    bind_after_death(&mut rig, 7);
+    status(&mut rig, CampStatus::Rejected("The player is dead".into()));
+    rig.tick(1);
+    assert!(!rig.host.done());
+    rig.receive(ClientEvent::Progress(ConnectionStage::ConnectingZone));
+    rig.ready(8);
+    rig.tick(0);
+    check_camp_in(&rig.sent, 8);
+    assert_eq!(rig.host.camp_deadline, limit);
+}
+
+#[test]
+fn a_death_after_the_logout_went_out_neither_repeats_nor_fails_it() {
+    let mut rig = grouped();
+    seated(&mut rig);
+    status(&mut rig, CampStatus::LoggingOut);
+    bind_after_death(&mut rig, 7);
+    rig.tick(1);
+    assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+    status(&mut rig, CampStatus::Camped);
+    assert_eq!(rig.host.outcome(), Ok(()));
+}
+
+#[test]
 fn the_clock_can_run_out_between_zones_but_not_extend_the_shutdown_window() {
     for finish in [true, false] {
         let mut rig = forming("heuristic");
