@@ -104,6 +104,21 @@ impl Motion {
         self.controls.test.now = Some(now);
     }
 
+    pub(super) fn spawn_waypoint(
+        &self,
+        world: &ClientWorld,
+        id: u16,
+    ) -> Option<eq_client_core::WorldPosition> {
+        let floor = self.ground.as_ref()?;
+        self.zone.matches(world).then_some(())?;
+        Some(eq_client_movement::driver::spawn_waypoint(
+            world,
+            floor.client,
+            &floor.collision,
+            &world.spawn(id)?.state,
+        ))
+    }
+
     pub(super) fn clear_shot(&self, world: &ClientWorld, key: (u16, u64), now: Instant) -> bool {
         self.zone.matches(world)
             && self.ground.as_ref().is_some_and(|floor| {

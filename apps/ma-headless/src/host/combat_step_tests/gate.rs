@@ -86,7 +86,7 @@ fn a_replacement_seen_during_a_fight_is_pulled_on_a_fresh_quiet_sighting() {
             "position":[0,-80,4],"radius":5,"names":["a_bandit"]
         }));
     party.plan = serde_json::from_value(plan).unwrap();
-    let near = Phase::WalkOut([30., 60., 3.75]);
+    let near = Phase::WalkOut([30., 60., 0.]);
     assert_eq!(party.tick(0), near);
     party.arrive(1, 42);
     party.event(
@@ -139,7 +139,7 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
         "position":[15,-10,4],"radius":90,"names":["a_patrol","a_bandit"]
     }]);
     party.plan = serde_json::from_value(plan).unwrap();
-    assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 3.75]));
+    assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 0.]));
     party.event(
         0,
         1,
@@ -153,7 +153,7 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
         }),
     );
     assert_eq!(party.tick(1), Phase::Hold);
-    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
+    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 0.]));
 }
 
 #[test]

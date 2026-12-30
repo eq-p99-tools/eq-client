@@ -290,6 +290,59 @@ fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
     collision.ground(point, FLOOR_MARGIN, point_height_allowance())
 }
 
+/// The walking destination for a stationary sighting. Keep the reported
+/// height when no floor is close enough, so point navigation can refuse it.
+#[must_use]
+pub fn spawn_waypoint(
+    world: &ClientWorld,
+    client: InstalledClient,
+    collision: &CollisionWorld,
+    target: &eq_client_core::SpawnState,
+) -> WorldPosition {
+    let position = target.position;
+    let goal = actor_goal(world, client, collision, target, position);
+    if collision.ground(goal, FLOOR_MARGIN, FLOOR_MARGIN).is_some() {
+        WorldPosition {
+            z: goal.y,
+            ..position
+        }
+    } else {
+        position
+    }
+}
+
+fn actor_goal(
+    world: &ClientWorld,
+    client: InstalledClient,
+    collision: &CollisionWorld,
+    target: &eq_client_core::SpawnState,
+    position: WorldPosition,
+) -> Vec3 {
+    let scale = client.model_scale();
+    let zone = ZoneScale {
+        classic_reduced: world.classic_model_scale_flag().is_some_and(|n| n != 0),
+    };
+    let size = scale.size(target.race, target.gender, target.size);
+    let offset = eq_client_core::drawn_feet_offset(scale.drawn_scale(
+        target.race,
+        target.gender,
+        target.size,
+        zone,
+    ));
+    let soles = pursuit::spawn_goal(
+        Some(collision),
+        Vec3::from_array(render_position(position)),
+        offset,
+        size,
+    );
+    // Some stationary creatures hang slightly above the surface. Search
+    // only below the inferred soles, never a second standing height down.
+    let reach = (size * 0.5).min(3.);
+    collision
+        .ground(soles, FLOOR_MARGIN, reach)
+        .map_or(soles, |height| soles.with_y(height))
+}
+
 // After a way behind led through the actor, fight from the near side for a
 // while. Asking again at once would only repeat the same search.
 const REAR_RETRY: Duration = Duration::from_secs(3);
@@ -421,23 +474,12 @@ impl<'a> Step<'a> {
         // A lease can begin between reports. Start at the report's own
         // timestamp even when the destination or route was just reset.
         let carried = target.carried(world.generation(), self.frame.instant);
-        let target = &target.state;
-        let scale = self.frame.client.model_scale();
-        let zone = ZoneScale {
-            classic_reduced: world.classic_model_scale_flag().is_some_and(|n| n != 0),
-        };
-        let size = scale.size(target.race, target.gender, target.size);
-        let offset = eq_client_core::drawn_feet_offset(scale.drawn_scale(
-            target.race,
-            target.gender,
-            target.size,
-            zone,
-        ));
-        let actor = pursuit::spawn_goal(
-            Some(&ground.collision),
-            Vec3::from_array(render_position(carried)),
-            offset,
-            size,
+        let actor = actor_goal(
+            world,
+            self.frame.client,
+            &ground.collision,
+            &target.state,
+            carried,
         );
         self.driver.track_actor(actor, desired_range);
         // Close to melee range on the near side before circling. A long
@@ -852,6 +894,46 @@ mod tests {
                 .is_none()
         );
         assert!(driver.scope.is_none());
+    }
+
+    #[test]
+    fn a_hanging_orc_uses_the_top_floor_but_not_the_storey_below_or_open_air() {
+        let (session, _) = actor();
+        let mut orc = session.world.spawn(2).unwrap().state.clone();
+        orc.race = 54;
+        orc.position = WorldPosition {
+            x: 292.1,
+            y: -392.1,
+            z: 6.75,
+            heading: 0.,
+        };
+        let center = Vec3::from_array(render_position(orc.position)).with_y(0.);
+        let platform = |height: f32| {
+            solid_box(
+                center + Vec3::new(-40., height - 1., -40.),
+                center + Vec3::new(40., height, 40.),
+            )
+        };
+        let lower = CollisionWorld::new(platform(-12.)).unwrap();
+        let mut faces = platform(-12.);
+        faces.extend(platform(0.));
+        let both = CollisionWorld::new(faces).unwrap();
+        let point = |floor: &CollisionWorld, actor: &eq_client_core::SpawnState| {
+            spawn_waypoint(&session.world, InstalledClient::Titanium, floor, actor)
+        };
+        let goal = point(&both, &orc);
+        assert_eq!([goal.x, goal.y, goal.z], [292.1, -392.1, 0.]);
+        assert!(
+            point_floor(
+                &lower,
+                Vec3::from_array(render_position(point(&lower, &orc)))
+            )
+            .is_none()
+        );
+        orc.position.z = 21.;
+        assert!(
+            point_floor(&both, Vec3::from_array(render_position(point(&both, &orc)))).is_none()
+        );
     }
 
     #[test]

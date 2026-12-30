@@ -170,7 +170,8 @@ firing once. If the session refuses the shot, one line gives the reason
 and the puller walks up instead. An opponent that leaves range or sight
 is aimed at again after three seconds at the earliest.
 Without usable equipment, or inside the 30-unit horizontal minimum, it
-walks up for one melee swing. If the creature dies, disappears or someone
+walks up for one melee swing. The walker aims for the floor near the
+creature's feet, keeping the reported position for target selection. If the creature dies, disappears or someone
 else engages it first, the puller gives up the tag. The first shot sent
 or melee swing starts the return even if the attack misses.
 An extra attacker can also bring the

@@ -229,7 +229,7 @@ fn camp_plan_preserves_pursuit_beyond_the_first_contact_window() {
 
 fn camp_floor() -> ZoneCache {
     let floor =
-        eq_client_movement::fixtures::solid_box([-110., -3., -60.].into(), [60., 0., 60.].into());
+        eq_client_movement::fixtures::solid_box([-110., -3., -60.].into(), [70., 0., 60.].into());
     zone::cache::tests::meshed_zone(floor)
 }
 
