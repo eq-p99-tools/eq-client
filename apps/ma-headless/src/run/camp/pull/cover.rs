@@ -107,7 +107,7 @@ impl Cover {
         let free = warriors
             .iter()
             .filter(|&&id| !threats.iter().any(|&(_, _, victim)| victim == id));
-        threats.sort_unstable();
+
         let unheld = threats.iter().filter(|t| !warriors.contains(&t.2));
         for (&warrior, &(_, attacker, _)) in free.zip(unheld) {
             if warrior == me.spawn_id {
