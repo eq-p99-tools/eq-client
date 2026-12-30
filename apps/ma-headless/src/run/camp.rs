@@ -30,6 +30,8 @@ pub(crate) struct Plan {
     pub(crate) players: Vec<String>,
     #[serde(default)]
     pub(super) tank_player: Option<String>,
+    pub(crate) healer_player: Option<String>,
+    pub(crate) puller_player: Option<String>,
     #[serde(default)]
     pub(crate) essential_players: Vec<String>,
 }
@@ -115,6 +117,12 @@ impl Plan {
         }
     }
 
+    pub(crate) fn is_healer_player(&self, name: &str) -> bool {
+        self.healer_player
+            .as_ref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }
+
     pub(crate) fn healer(&self, slot: u32) -> bool {
         self.roles.get(slot as usize - 1) == Some(&Role::Healer)
     }
@@ -196,26 +204,32 @@ impl Plan {
             return Err("expected spawns with finite positions, names and positive radii");
         }
         let count = |role| plan.roles.iter().filter(|r| **r == role).count();
-        if count(Role::Healer) > 1
+        if count(Role::Healer) + usize::from(plan.healer_player.is_some()) > 1
             || plan.heal_below.as_ref().is_some_and(|limits| {
                 limits.len() != plan.roles.len() || limits.iter().any(|n| !(1..=100).contains(n))
             })
         {
             return Err("expected at most one healer and one heal percentage per slot");
         }
-        if let Some(name) = &plan.tank_player
-            && ![&plan.players, &plan.essential_players]
+        let people = [&plan.tank_player, &plan.healer_player, &plan.puller_player];
+        for (i, role) in people.iter().enumerate() {
+            let Some(name) = role else { continue };
+            if ![&plan.players, &plan.essential_players]
                 .iter()
                 .all(|list| list.iter().any(|n| n.eq_ignore_ascii_case(name)))
-        {
-            return Err("tank_player must belong to players and essential_players");
+                || people[..i]
+                    .iter()
+                    .any(|n| n.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            {
+                return Err("player roles need distinct names in players and essential_players");
+            }
         }
         if count(Role::MainTank) + usize::from(plan.tank_player.is_some()) != 1
-            || count(Role::Puller) != 1
+            || count(Role::Puller) + usize::from(plan.puller_player.is_some()) != 1
             || count(Role::MeleeDps) == 0
         {
             return Err(
-                "expected one main-tank or tank_player, one puller and at least one melee-dps",
+                "expected one main-tank or tank_player, one puller or puller_player and at least one melee-dps",
             );
         }
         Ok(plan)
@@ -531,6 +545,26 @@ mod tests {
             assert!(!valid(&plan));
             plan[field] = json!(["Guest"]);
         }
+    }
+
+    #[test]
+    fn player_jobs_need_distinct_essential_people_and_no_agent_in_the_same_role() {
+        let mut p: Value = serde_json::from_str(include_str!("../../examples/camp.json")).unwrap();
+        let valid = |v: &Value| Plan::parse(v.to_string().as_bytes()).is_ok();
+        p["players"] = json!(["Guest", "Visitor"]);
+        p["essential_players"] = p["players"].clone();
+        p["healer_player"] = json!("guest");
+        p["puller_player"] = json!("Visitor");
+        assert!(!valid(&p));
+        p["roles"][0] = json!("melee-dps");
+        assert!(valid(&p));
+        p["roles"][0] = json!("healer");
+        assert!(!valid(&p));
+        p["roles"][0] = json!("melee-dps");
+        p["essential_players"] = json!(["Guest"]);
+        assert!(!valid(&p));
+        p["puller_player"] = json!("GUEST");
+        assert!(!valid(&p));
     }
 
     #[test]

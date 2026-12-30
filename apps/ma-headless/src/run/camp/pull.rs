@@ -6,7 +6,7 @@ mod roles;
 mod tank;
 mod walk;
 use super::{Plan, Role};
-use crate::session::Session;
+use crate::{host::Host, session::Session};
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
 pub(crate) use retreat::Retreat;
@@ -15,6 +15,16 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use walk::Sight;
+
+// Rescue limits for a person pulling, measured from the camp anchor.
+const RESCUE_RADIUS: f32 = 150.;
+const RESCUE_BELOW: u8 = 30;
+const RESCUE_REACH: f32 = 5.;
+const RESCUE_WAIT: Duration = Duration::from_secs(10);
+
+fn needs_help(hp: Option<u8>, gap: f32) -> bool {
+    gap <= RESCUE_RADIUS && hp.is_some_and(|v| v > 0 && v < RESCUE_BELOW)
+}
 
 type Key = (u16, u64);
 
@@ -131,7 +141,10 @@ impl View<'_> {
     fn member(&self, plan: &Plan, role: &Role) -> Option<Key> {
         let name = match role {
             Role::MainTank => plan.tank_name(self.names)?,
-            Role::Puller => self.names.get(self.puller?)?,
+            Role::Puller => plan
+                .puller_player
+                .as_ref()
+                .or_else(|| self.names.get(self.puller?))?,
             _ => return None,
         };
         self.roster.iter().find_map(|row| {
@@ -141,6 +154,12 @@ impl View<'_> {
                 && !self.world.spawn(key.0)?.is_corpse())
             .then_some(key)
         })
+    }
+
+    fn in_camp(&self, plan: &Plan, id: u16) -> bool {
+        self.world
+            .spawn(id)
+            .is_some_and(|s| distance(plan, s.state.position) <= plan.radius)
     }
 
     fn other_victim(&self, key: Key, puller: Option<Key>) -> bool {
@@ -202,6 +221,8 @@ impl Pull {
             };
             track.cover.observe(plan, host, &view, now);
             let mut held = Vec::new();
+            let mut watching = false;
+            let mut help_until = None;
             if own {
                 self.observers[index] = Observer::default();
                 let route = host.route_left(plan.anchor);
@@ -223,14 +244,38 @@ impl Pull {
                     held.retain(|&k| k != key);
                 }
             } else {
-                self.observers[index].observe(&view, plan, now, &mut held);
+                let caller = view
+                    .member(plan, &Role::Puller)
+                    .filter(|_| plan.puller_player.is_some());
+                let (incoming, distress) =
+                    caller.map_or((false, false), |key| host.pull_calls(key, now));
+                watching = incoming && !distress;
+                let observer = &mut self.observers[index];
+                observer.observe(&view, plan, now, &mut held, distress);
+                if let Some(key) = caller.filter(|_| distress) {
+                    help_until = observer
+                        .help_deadline(&view, plan, host, key, now)
+                        .map(|until| (key, until));
+                }
             }
+            // A pause before departure cannot prevent defense of camp.
+            // Once combat reaches camp, combat itself keeps the group up.
+            let arrived = (plan.healer_player.is_some() || plan.puller_player.is_some())
+                && host
+                    .camp_threats(now)
+                    .any(|(id, victim)| view.in_camp(plan, id) || view.in_camp(plan, victim));
+            watching |= arrived;
             if !host.retreat.bound() {
                 track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
             }
             let follows = host.retreat.bound()
                 || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
-            host.set_hold(PullHold::new(own && !held.is_empty(), held).follow_tank(follows));
+            host.finish_pull_calls(arrived, help_until);
+            host.set_hold(
+                PullHold::new(own && !held.is_empty(), held)
+                    .follow_tank(follows)
+                    .watch_incoming(watching),
+            );
         }
         for session in sessions {
             session.host.swings.clear();
@@ -342,7 +387,53 @@ impl Flight {
 }
 
 impl Observer {
-    fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) {
+    fn help_deadline(
+        &self,
+        view: &View<'_>,
+        plan: &Plan,
+        host: &Host,
+        puller: Key,
+        now: Instant,
+    ) -> Option<Instant> {
+        if view.in_camp(plan, puller.0) {
+            return Some(now);
+        }
+        let reached = view.roster.iter().any(|row| {
+            row.spawn_id == Some(puller.0) && row.distance.is_some_and(|d| d <= RESCUE_REACH)
+        });
+        if !reached {
+            return None;
+        }
+        // We can reach the puller between swings. Stay close until we
+        // see an attacker that we can fight.
+        let fighting = host.camp_threats(now).any(|(id, victim)| {
+            victim == puller.0
+                && local(view.world, id).is_some_and(|k| self.released.contains_key(&k))
+        });
+        Some(if fighting { now } else { now + RESCUE_WAIT })
+    }
+
+    /// Does a released attacker still fight a member away from camp?
+    fn fight_outside(&self, plan: &Plan, host: &Host, world: &ClientWorld, now: Instant) -> bool {
+        host.camp_threats(now).any(|(id, victim)| {
+            local(world, id).is_some_and(|k| self.released.contains_key(&k))
+                && world
+                    .player()
+                    .filter(|me| me.spawn_id == victim)
+                    .map(|me| me.position)
+                    .or_else(|| world.spawn(victim).map(|s| s.state.position))
+                    .is_some_and(|at| distance(plan, at) > plan.radius)
+        })
+    }
+
+    fn observe(
+        &mut self,
+        view: &View<'_>,
+        plan: &Plan,
+        now: Instant,
+        held: &mut Vec<Key>,
+        distress: bool,
+    ) {
         let Some(binding) = view
             .world
             .session_id()
@@ -362,10 +453,11 @@ impl Observer {
             return;
         };
         let gap = distance(plan, actor.state.position);
-        let hurt = view
+        let health = view
             .roster
             .iter()
-            .any(|m| m.spawn_id == Some(puller.0) && m.hp_pct.is_some_and(|hp| hp < 30));
+            .find(|m| m.spawn_id == Some(puller.0))
+            .and_then(|m| m.hp_pct);
         self.remember(view, plan, puller, now);
         for &(key, victim) in &view.swings.seen {
             if victim != puller || local(view.world, key.0) != Some(key) {
@@ -376,16 +468,21 @@ impl Observer {
                 continue;
             }
             let home = gap <= plan.radius;
-            if home && !self.outside.contains_key(&key) {
+            if home && plan.puller_player.is_none() && !self.outside.contains_key(&key) {
                 continue;
             }
             let flight = self
                 .active
                 .get_or_insert_with(|| Flight::new(admission, now, gap, None));
-            flight.creatures.entry(key).or_insert(Creature {
+            let creature = flight.creatures.entry(key).or_insert(Creature {
                 arrived: home.then_some(now),
                 ..Creature::default()
             });
+            // A person can stop just inside the edge while the attacker
+            // is still outside. This swing proves it reached the camp.
+            if home && plan.puller_player.is_some() {
+                creature.arrived.get_or_insert(now);
+            }
         }
         let Some(flight) = &mut self.active else {
             return;
@@ -401,9 +498,13 @@ impl Observer {
             *previous = at;
             *since = now;
         }
-        let expired = hurt
-            || now.duration_since(flight.tagged) >= Duration::from_secs(60)
-            || now.duration_since(*since) >= Duration::from_secs(5);
+        let expired = if plan.puller_player.is_some() {
+            distress || needs_help(health, gap)
+        } else {
+            health.is_some_and(|hp| hp < 30)
+                || now.duration_since(flight.tagged) >= Duration::from_secs(60)
+                || now.duration_since(*since) >= Duration::from_secs(5)
+        };
         let done = expired || !flight.observe(view, plan, now, held);
         for (&key, c) in &flight.creatures {
             if expired || c.released {

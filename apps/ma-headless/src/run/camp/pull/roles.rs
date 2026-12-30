@@ -60,7 +60,7 @@ impl Host {
     // tank or other essential members back at the anchor. An agent stands
     // once it has recovered. A person may sit through a whole camp and
     // says so when low.
-    pub(super) fn sees_support(&self, plan: &Plan, now: Instant) -> bool {
+    pub(super) fn sees_support(&self, plan: &Plan, now: Instant, approaching: bool) -> bool {
         let Some(world) = self.pull_world(now) else {
             return false;
         };
@@ -68,9 +68,10 @@ impl Host {
         let present = |name: &str, may_sit: bool| {
             roster.iter().any(|m| {
                 m.name.eq_ignore_ascii_case(name)
-                    && m.hp_pct.map_or(!plan.is_tank_player(name), |hp| {
-                        hp > 0 && hp >= self.rest_below()
-                    })
+                    && m.hp_pct.map_or(
+                        !plan.is_tank_player(name) && !plan.is_healer_player(name),
+                        |hp| hp > 0 && hp >= self.rest_below(),
+                    )
                     && m.spawn_id.is_some_and(|id| {
                         (may_sit
                             || world.posture(id) != Some(eq_client_core::PostureState::Sitting))
@@ -81,6 +82,13 @@ impl Host {
                     })
             })
         };
+        // After departure only the named healer and tank can cancel a tag.
+        if approaching {
+            return plan
+                .healer_player
+                .as_ref()
+                .is_none_or(|name| present(name, true));
+        }
         plan.roles.iter().enumerate().all(|(i, role)| {
             i == self.slot as usize - 1
                 || (*role != Role::MainTank && !plan.essential(i))

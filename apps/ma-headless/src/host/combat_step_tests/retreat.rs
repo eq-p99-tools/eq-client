@@ -372,6 +372,10 @@ fn no_escape_keeps_the_tank_at_camp_with_taunt() {
 }
 
 pub(super) fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
+    line_at(party, slot, from, text, 1);
+}
+
+pub(super) fn line_at(party: &mut Party, slot: usize, from: &str, text: &str, second: u64) {
     use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
     let update = WorldUpdate::Chat(ChatLine {
         channel: ChannelName::Group,
@@ -387,7 +391,7 @@ pub(super) fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
         message_type: None,
         tongue: None,
     });
-    let now = party.start + Duration::from_secs(1);
+    let now = party.start + Duration::from_secs(second);
     party.slots[slot]
         .host
         .apply(&update, now, &mut party.output);
