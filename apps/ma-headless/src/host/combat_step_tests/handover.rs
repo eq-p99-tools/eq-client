@@ -746,3 +746,32 @@ fn nearby_poison_ticks_without_blows_do_not_start_an_assist() {
         assert!(helpers(&mut party, second).iter().all(|(asks, ..)| !asks));
     }
 }
+
+#[test]
+fn a_helper_that_comes_closer_keeps_its_request_until_it_can_see_a_blow() {
+    let mut party = wide_camp();
+    for (second, percent) in [(2, 100), (3, 90), (7, 90), (8, 80), (13, 80)] {
+        put(
+            &mut party,
+            second,
+            44,
+            if second < 8 { 56. } else { 40. },
+            0.,
+        );
+        party.event(
+            2,
+            second,
+            WorldEvent::HealthPercent {
+                spawn_id: 44,
+                percent,
+            },
+        );
+        party.tick(second);
+        let asks = matches!(
+            decision(&mut party, 2, second).obs.goal,
+            GoalDirective::AssistMember { .. }
+        );
+        // The drop up close starts no second request.
+        assert_eq!(asks, matches!(second, 7 | 8), "second {second}");
+    }
+}

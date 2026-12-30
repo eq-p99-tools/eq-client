@@ -69,7 +69,8 @@ pub(super) fn observe(
     }
     // In a wide camp the group window can show damage beyond the
     // server's blow messages. Time the first drop, never pick an NPC
-    // from health alone, and expire an unanswered request.
+    // from health alone, and expire an unanswered request. A helper that
+    // runs in on the answer keeps it until the next blow it can see.
     let loss = loss
         .filter(|&at| now.saturating_duration_since(at) < ASK_AFTER + SWING_MEMORY)
         .or_else(|| dropped.then_some(now));
@@ -78,7 +79,7 @@ pub(super) fn observe(
         admission,
         tank,
         health,
-        loss: loss.filter(|_| health.is_some() && fight.is_none()),
+        loss: loss.filter(|_| fight.is_none()),
         fight,
     })
 }
