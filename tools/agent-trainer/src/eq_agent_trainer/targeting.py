@@ -208,8 +208,10 @@ def opponent_priority_rank(
     actor: ActorObs,
     role: str,
     self_pos: tuple[float, float, float],
+    *,
+    solo_committed: bool = False,
 ) -> int:
-    """Return pure tactical urgency rank (`0` = highest), excluding tie-breakers."""
+    """Return pure tactical urgency rank (`0` = highest), matching `heuristic.rs::opponent`."""
     fleeing = is_fleeing_opponent(actor, self_pos)
     threatened = actor.is_hitting_me or actor.hitting_group_member is not None
     if role == "MainTank":
@@ -224,7 +226,49 @@ def opponent_priority_rank(
         return 0
     if role == "MeleeDps":
         return 1
-    return 1 if threatened else 2
+    if solo_committed:
+        return 1
+    return 2 if threatened else 3
+
+
+def tank_choice_from_obs(
+    obs: AgentObservation,
+    ordered_entities: Sequence[ActorObs],
+) -> int | None:
+    """Identify the tank's opponent from `obs` alone, matching `heuristic.rs::tank_choice`.
+
+    Applies only to `AssistMember` with role `MeleeDps` when the assisted member is present:
+    1. Latest melee `CombatHit` where `attacker_id == member_spawn_id` against a living NPC.
+    2. Otherwise, lowest `(spawn_id, revision)` living NPC with `hitting_group_member == tank`.
+    """
+    goal = obs.goal
+    if (
+        goal.kind != "AssistMember"
+        or goal.role != "MeleeDps"
+        or goal.member_spawn_id is None
+        or goal.member_revision is None
+    ):
+        return None
+    tank_key = (goal.member_spawn_id, goal.member_revision)
+    if not _group_member_present(obs, tank_key):
+        return None
+    tank_id = goal.member_spawn_id
+    living_npcs = [a for a in ordered_entities if a.kind == "Npc" and a.posture != "Dead"]
+    for ev in reversed(obs.events):
+        if (
+            ev.kind == "CombatHit"
+            and ev.is_melee
+            and ev.attacker_id == tank_id
+            and ev.defender_id is not None
+        ):
+            for actor in living_npcs:
+                if actor.spawn_id == ev.defender_id:
+                    return int(actor.spawn_id)
+    attackers = [a for a in living_npcs if a.hitting_group_member == tank_id]
+    if attackers:
+        chosen = min(attackers, key=lambda a: (a.spawn_id, a.revision))
+        return int(chosen.spawn_id)
+    return None
 
 
 def hp_within_tie(
@@ -296,10 +340,18 @@ def compute_target_tie_set(
         )
 
     self_pos = obs.self_state.pos
+    solo_fight = (
+        role == "Solo"
+        and obs.goal.kind == "HoldCamp"
+        and obs.self_state.auto_attack_on
+    )
     eligible_ranks: dict[int, int] = {}
     for j, actor in enumerate(ordered_entities):
         if is_eligible_opponent(obs, actor):
-            eligible_ranks[j] = opponent_priority_rank(actor, role, self_pos)
+            committed = solo_fight and cur_slot == j and actor.in_melee_range
+            eligible_ranks[j] = opponent_priority_rank(
+                actor, role, self_pos, solo_committed=committed
+            )
 
     if not eligible_ranks:
         return TargetTieSet(
@@ -316,9 +368,14 @@ def compute_target_tie_set(
     present_keeps = cur_slot is not None and eligible_ranks.get(cur_slot) == best_rank
     cands = [j for j, rank in eligible_ranks.items() if rank == best_rank]
 
-    # Step 1: Tank's creature (if known and among best_rank).
-    if tank_target_spawn_id is not None:
-        tank_cands = [j for j in cands if ordered_entities[j].spawn_id == tank_target_spawn_id]
+    # Step 1: Tank's creature (explicit override or helper-observable `tank_choice_from_obs`).
+    eff_tank_id = (
+        tank_target_spawn_id
+        if tank_target_spawn_id is not None
+        else tank_choice_from_obs(obs, ordered_entities)
+    )
+    if eff_tank_id is not None:
+        tank_cands = [j for j in cands if ordered_entities[j].spawn_id == eff_tank_id]
         if tank_cands:
             cands = tank_cands
 

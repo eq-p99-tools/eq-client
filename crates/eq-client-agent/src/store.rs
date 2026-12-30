@@ -44,6 +44,8 @@ pub enum RecordingError {
 pub struct RecordingReport {
     /// Complete frames written before shutdown.
     pub frames: u64,
+    /// Written steps where a confirmed assist changed the heuristic opponent.
+    pub confirmed_assist_steps: u64,
     /// Bytes in the header and complete frames.
     pub bytes: u64,
     /// Submitted frames without a confirmed complete write, including rejects.
@@ -66,6 +68,8 @@ impl RecordingReport {
         });
         let mut data = serde_json::json!({
             "observation_revision": crate::observe::OBSERVATION_REVISION,
+            "target_tie_rule_version": crate::heuristic::TARGET_TIE_RULE_VERSION,
+            "confirmed_assist_steps": self.confirmed_assist_steps,
             "group_lines_spoken": spoken,
             "frames": self.frames, "bytes": self.bytes, "lost": self.lost, "error": error
         });
@@ -223,6 +227,7 @@ fn write_records(
     };
     let write = || -> Result<(), RecordingError> {
         for frame in queue {
+            let assisted = frame.target_attribution == crate::TargetAttribution::ConfirmedAssist;
             let encoded = header.encode_record(frame)?;
             let size = encoded.len() as u64;
             if size > max_bytes - report.bytes {
@@ -234,6 +239,7 @@ fn write_records(
                 return Err(error.into());
             }
             report.frames += 1;
+            report.confirmed_assist_steps += u64::from(assisted);
             report.bytes += size;
         }
         Ok(())
@@ -313,7 +319,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 5, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
+                "observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
                 "lost": 0, "error": null
             })
         );
@@ -397,7 +403,7 @@ mod tests {
             assert_eq!(
                 path.report(),
                 serde_json::json!({
-                    "observation_revision": 5, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
+                    "observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
                 })
             );
             let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
@@ -432,15 +438,18 @@ mod tests {
         assert!(!path.0.exists());
         header.zstd_compressed = false;
         let mut writer = TrajectoryWriter::create(&path.0, header.clone(), cap).unwrap();
-        writer.submit(frame()).unwrap();
-        writer.submit(frame()).unwrap();
+        // Attribution never changes encoded bytes. Count only the written prefix.
+        let mut sample = frame();
+        sample.target_attribution = crate::TargetAttribution::ConfirmedAssist;
+        writer.submit(sample.clone()).unwrap();
+        writer.submit(sample).unwrap();
         let report = writer.finish();
         assert!(matches!(report.error, Some(RecordingError::Limit)));
         assert_eq!((report.frames, report.lost, report.bytes), (1, 1, cap));
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 5, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
+                "observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 1, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
             })
         );
         assert!(
@@ -487,7 +496,7 @@ mod tests {
         assert!(fs::metadata(&path.0).unwrap().len() > 0);
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 5, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
         );
     }
 
@@ -512,7 +521,7 @@ mod tests {
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 5, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
         );
         assert_eq!(fs::read(&path.0).unwrap(), partial);
     }

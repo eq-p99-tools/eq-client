@@ -13,6 +13,7 @@ import torch
 from eq_agent_trainer.constants import OBS_SCHEMA_VERSION, OBSERVATION_REVISION
 from eq_agent_trainer.contract import (
     ActorObs,
+    AgentEvent,
     AgentIntent,
     AgentObservation,
     CampFilter,
@@ -50,6 +51,7 @@ from eq_agent_trainer.targeting import (
     hp_within_tie,
     lookup_tank_target_spawn_id,
     opponent_priority_rank,
+    tank_choice_from_obs,
 )
 from eq_agent_trainer.train_bc import (
     BCTrainConfig,
@@ -222,8 +224,19 @@ def test_priority_ranks_prevent_lower_rank_joining_tie_set() -> None:
     assert opponent_priority_rank(calm, "MeleeDps", self_pos) == 1
 
     assert opponent_priority_rank(runner, "Solo", self_pos) == 0
-    assert opponent_priority_rank(hitting_me, "Solo", self_pos) == 1
-    assert opponent_priority_rank(calm, "Solo", self_pos) == 2
+    assert opponent_priority_rank(calm, "Solo", self_pos, solo_committed=True) == 1
+    assert opponent_priority_rank(hitting_me, "Solo", self_pos) == 2
+    assert opponent_priority_rank(calm, "Solo", self_pos) == 3
+
+    # Solo HoldCamp with auto_attack_on commits to in-melee current target over a fresh add!
+    obs_solo = _clean_solo_obs(role="Solo", nearby=(hitting_me, calm), target=calm)
+    obs_solo = dataclasses.replace(
+        obs_solo, self_state=dataclasses.replace(obs_solo.self_state, auto_attack_on=True)
+    )
+    tie_solo = compute_target_tie_set(obs_solo, (hitting_me, calm))
+    assert tie_solo.best_rank == 1
+    assert tie_solo.present_target_keeps
+    assert tie_solo.tie_slots == (1,)
 
     # Even though hitting_me is much closer (2.0u), MainTank best_rank is 0 (hitting_grp only).
     obs = _clean_solo_obs(role="MainTank", nearby=(hitting_me, hitting_grp))
@@ -231,6 +244,26 @@ def test_priority_ranks_prevent_lower_rank_joining_tie_set() -> None:
     assert tie.best_rank == 0
     assert tie.anchor_slot == 1
     assert tie.tie_slots == (1,)
+
+
+def test_tank_choice_from_obs_matches_heuristic_rs() -> None:
+    """`tank_choice_from_obs` prefers latest melee swing by tank, else lowest attacker key."""
+    raw_grp = make_group_obs(tick_ms=2000)
+    mob_a = make_actor(spawn_id=501, revision=1, distance=10.0, hitting_group_member=101)
+    mob_b = make_actor(spawn_id=502, revision=1, distance=8.0, hitting_group_member=101)
+
+    # No melee swing from tank -> lowest (spawn_id, revision) hitting tank (501 < 502).
+    obs_no_swing = dataclasses.replace(raw_grp, nearby=(mob_b, mob_a), events=())
+    assert tank_choice_from_obs(obs_no_swing, (mob_b, mob_a)) == 501
+
+    # Melee CombatHit by tank (101) onto 502 takes precedence over attacker 501.
+    swing_ev = AgentEvent(
+        kind="CombatHit", attacker_id=101, defender_id=502, damage=15, is_melee=True
+    )
+    obs_swing = dataclasses.replace(raw_grp, nearby=(mob_b, mob_a), events=(swing_ev,))
+    assert tank_choice_from_obs(obs_swing, (mob_b, mob_a)) == 502
+    tie = compute_target_tie_set(obs_swing, (mob_b, mob_a))
+    assert tie.tie_slots == (0,)  # mob_b at slot 0 selected at Step 1 without cross-client peek!
 
 
 def test_supervision_equal_flip_and_stay_diagnostics() -> None:
@@ -421,6 +454,7 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     )
     cfg = BCTrainConfig(burn_in=0, train_len=2, device="cpu", use_bf16=False)
     # Supply tank's target spawn_id=502 (matching by spawn_id despite different revision).
+    # mob_tank has lower HP (40 < 90) and both are in melee range, so mob_tank is in the tie set.
     ep = prepare_episode((1, 10, 1), [f0, f1], cfg, tank_target_spawn_ids=[502, 502])
     assert ep.target_stay_best_outside_tie is not None
     assert not bool(ep.target_stay_best_outside_tie.any())

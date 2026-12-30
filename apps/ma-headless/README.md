@@ -132,8 +132,26 @@ Slot 1 still forms the group. The plan supplies all goals, so omit
 thresholds still apply.
 
 Bind every character in the camp's zone before starting. A living member
-in another zone logs out separately. Losing the tank or puller stops new
-pulls. The others can continue without a departed damage dealer.
+in another zone logs out separately. A missing tank prevents new pulls.
+The others can continue without a departed damage dealer.
+
+At the start the tank says "tanking" and the puller says "pulling" in
+group chat. If the puller dies, the next living melee member says
+"pulling" and takes over. The configured puller comes first, followed
+by the tank and melee damage dealers in slot order. A tank who pulls
+still tanks back at camp. The healer stays on healing duty.
+
+Each member uses its own group window and observed deaths. Losing sight
+of the puller alone does not transfer the job. If two members volunteer,
+the later one steps down when it hears "pulling" from an earlier member.
+A question like "pulling?" does not count. Once the group is back
+together and quiet at camp, the original order applies again.
+
+Before walking out, the puller must see the tank and essential members
+inside the camp circle. It waits while any of them are visibly low on
+health, or while one of the agents sits. A person may sit through the
+whole camp and says "low mana, hold pulls" to stop a pull. Each still
+checks its own readiness.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. Pick a clear staging spot. Members can still pursue attackers
@@ -157,8 +175,10 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
-Once everyone is holding camp, quiet and at or above their own
-`--rest-below` threshold, the puller picks the nearest visible NPC matching
+The puller checks its own rest, combat and position, and waits if it
+sees a group member under attack. It uses the group window and chat
+to check support. A helper's private goal, connection and rest settings
+cannot block departure. The puller picks the nearest visible NPC matching
 a planned name and spawn area outside camp. A fresh sighting after a fight
 can include a creature that appeared during the fight. A kill never rules
 out a visible replacement or a second creature in the same area.
@@ -170,7 +190,8 @@ firing once. If the session refuses the shot, one line gives the reason
 and the puller walks up instead. An opponent that leaves range or sight
 is aimed at again after three seconds at the earliest.
 Without usable equipment, or inside the 30-unit horizontal minimum, it
-walks up for one melee swing. If the creature dies, disappears or someone
+walks up for one melee swing. The walker aims for the floor near the
+creature's feet, keeping the reported position for target selection. If the creature dies, disappears or someone
 else engages it first, the puller gives up the tag. The first shot sent
 or melee swing starts the return even if the attack misses.
 An extra attacker can also bring the
@@ -189,18 +210,19 @@ while the puller selects, considers and fires.
 The five-second progress check follows the planned route around obstacles
 and uses direct distance when there is no route. Ordinary returns still
 defend against attackers. With a tag, the puller keeps walking home while
-the others wait for the opponent to reach camp. The tank goes first and
-the others wait for its first swing or four seconds. A member at camp
-can defend itself immediately. Each additional attacker has its own wait.
+the others wait for the opponent to reach camp. The tank goes first.
+Each helper watches the tank through its own roster. It starts assisting
+on a tank swing (including a miss), when it sees the attacker fighting
+the tank or hitting the helper, or after four seconds of seeing the fight
+inside camp. A helper who missed the swing can ask the tank for its target
+through the normal assist command. A helper can defend itself immediately.
 
 At handover the tank uses Taunt when it is ready and the opponent is
-in melee range and attacking a groupmate. A hit on the tank alone does
-not release the others. After the tank swings, even if it misses, the
-puller and damage dealers at camp assist the tank. They keep assisting
-when it switches to another opponent in camp. Each member resolves the
-tank through its own group roster. The others return to ordinary camp
-defense if the tank is missing, has no opponent, leaves the circle by
-more than 10 units or cannot swing within four seconds.
+in melee range and attacking a groupmate. A private target change on the
+tank's screen does not change another member's goal. Helpers keep
+assisting through visible switches at camp. They resume ordinary camp
+defense when the tank disappears, the fight ends or the tank or opponent
+moves more than 10 units beyond the circle.
 
 A helper finishes the opponent it is fighting, even when another one
 hits it, because the tank takes that one back. A fleeing opponent still
@@ -234,10 +256,17 @@ however far away they are, after five quiet seconds and enough rest if
 they had to stop and fight. Once all survivors still in the plan have
 crossed and gathered, they sit and camp together. A confirmed logout
 then logs "retreated". A member who dies and wakes up in the camp zone
-doesn't start the same escape again.
+doesn't start the same escape again. Alone at camp it defends itself
+without opening a new fight. Once the survivors cross, it logs out
+separately after any current fight, within the usual shutdown deadline.
 
-An urgent group "run" can follow another line immediately. Repeating the
-same call waits ten seconds. Calls from current members match whole lines,
+For a zone-line plan the host prepares the destination navigation map
+before login, including both scale profiles when they differ. The first
+build can take time. If the zone or map cannot load, the run stops before
+connecting. Guard posts need no extra map.
+
+Urgent group calls ("run" and "inc <name>") can follow another line immediately.
+Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
 "mana check?" ask for a mana check. "run?", "inc?" and "ready?" give
 no orders. Without a reachable escape the call brings members to
@@ -378,7 +407,7 @@ slot failed.
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and
 `"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
-The puller checks only before leaving. It pauses for "low mana, hold pulls"
+The puller checks only before leaving. It pauses for "low mana", "low mana, hold pulls"
 (also "lom" and "oom") from an essential member until "ready" or 90 seconds
 of silence. Casters repeat every 30 seconds while low between pulls.
 
@@ -390,12 +419,17 @@ low. If an agent stays silent, the puller asks again after 30 seconds. A
 Warrior never owes a mana reply. The whole lines "oom?", "lom?", "mana?",
 "are you oom", "are you oom?", "you oom" and "you oom?" also ask for a check.
 
-A missing essential member blocks the pull. One character says at most one
-line in ten seconds. Only whole group lines from current in-zone players
-count.
+A missing essential member blocks the pull. Ordinary lines wait ten seconds
+after the character last spoke. The puller can call "inc <name>" immediately
+after a mana check, once per pull. Only whole group lines from current
+in-zone players count.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
+They also include `target_tie_rule_version` for the recorder's
+[heuristic tie rule](../../docs/agent-runtime.md#target-ties) and
+`confirmed_assist_steps` for the number of recorded decisions where the
+confirmed answer changed the chosen opponent.
 
 ### Rule-based camp healer
 
@@ -409,9 +443,13 @@ the one with the smallest share of their own limit left. It stays out of
 melee and the trajectory file.
 
 Memorize a direct, single-target heal and Cure Blindness. Gem order sets
-preference among affordable, available spells within range. The healer
-stands and stops to cast. It infers blindness from observed detrimental
-spell landings and the spell file's duration. A successful cure clears the
+preference among affordable, available spells within range. A refreshed gem
+can be used again after recovery and its recast delay. The healer stands
+and stops to cast. It infers blindness from observed detrimental
+spell landings and the spell file's duration. When another member is
+blinded, the healer uses the nearby spell landing report and estimates
+duration from the caster's visible level (level one if unknown). A casting
+animation alone does not establish blindness. A successful cure clears the
 estimate. Effects already active on entry or removed early may be missed.
 Injuries below the limit take priority over a cure. The healer returns or
 retreats with the camp before resuming casts. A retreat breaks off a cast.

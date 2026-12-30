@@ -714,12 +714,12 @@ def prepare_episode(
             allow_human and frame.source.kind == "Human"
         )
 
-        tank_sid = None if tank_target_spawn_ids is None else tank_target_spawn_ids[t]
+        # Supervision uses only the helper's own observation (`tank_choice_from_obs`), matching
+        # `heuristic.rs::opponent` with zero cross-client peeking.
         sup = build_target_training_supervision(
             frame.obs,
             feat.ordered_entities,
             labels.target_ptr,
-            tank_target_spawn_id=tank_sid,
         )
         target_positive_mask[t] = sup.positive_mask
         target_loss_suppressed[t] = sup.suppress_target_loss

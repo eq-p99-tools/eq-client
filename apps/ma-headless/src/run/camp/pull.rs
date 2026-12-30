@@ -1,6 +1,7 @@
 //! The puller knows its own tag. Others recognize the pull from local combat.
 mod handover;
 mod retreat;
+mod roles;
 mod walk;
 use super::{Plan, Role};
 use crate::session::Session;
@@ -21,7 +22,8 @@ type Key = (u16, u64);
 pub(crate) struct Swings {
     incoming: BTreeSet<Key>,
     outgoing: BTreeSet<Key>,
-    seen: BTreeSet<(Key, Key)>,
+    // Preserve receipt order so a target switch within one beat is visible.
+    seen: Vec<(Key, Key)>,
 }
 
 impl Swings {
@@ -30,7 +32,7 @@ impl Swings {
             && let (Some(from), Some(to)) = (world.spawn(hit.source_id), world.spawn(hit.target_id))
         {
             self.seen
-                .insert(((hit.source_id, from.revision), (hit.target_id, to.revision)));
+                .push(((hit.source_id, from.revision), (hit.target_id, to.revision)));
         }
         if let Some(key) = eq_client_agent::melee_opponent(world, hit) {
             if world.is_player(hit.source_id) {
@@ -50,15 +52,21 @@ impl Swings {
 
 #[derive(Default)]
 pub(crate) struct Pull {
-    /// The pull routine supplies the tag once, in the puller's local identity.
+    pub(crate) tracks: [Track; 6],
+    observers: [Observer; 6],
+    departed: [bool; 6],
+    survivors_across: bool,
+}
+
+// Two members can briefly volunteer at once. Each keeps its own target,
+// admission, route, hold and failed approaches even when the role changes.
+#[derive(Default)]
+pub(crate) struct Track {
     pub tag: Option<Key>,
     active: Option<Flight>,
-    observers: [Observer; 6],
     walk: walk::Walk,
-    // A failed pull only affects selection. It never suppresses defense.
+    assist: Option<handover::Assist>,
     failed: BTreeMap<walk::Target, Instant>,
-    departed: [bool; 6],
-    assisting: bool,
 }
 
 struct Flight {
@@ -94,6 +102,8 @@ const FOUGHT: Duration = Duration::from_secs(30);
 
 struct View<'a> {
     role: &'a Role,
+    puller: Option<usize>,
+    own: bool,
     world: &'a ClientWorld,
     swings: &'a Swings,
     roster: Vec<eq_client_agent::GroupMemberObs>,
@@ -102,7 +112,12 @@ struct View<'a> {
 
 impl View<'_> {
     fn member(&self, plan: &Plan, role: &Role) -> Option<Key> {
-        let name = self.names.get(plan.roles.iter().position(|r| r == role)?)?;
+        let slot = if *role == Role::Puller {
+            self.puller?
+        } else {
+            plan.roles.iter().position(|r| r == role)?
+        };
+        let name = self.names.get(slot)?;
         self.roster.iter().find_map(|row| {
             let key = row.spawn_id.zip(row.revision)?;
             (row.name.eq_ignore_ascii_case(name)
@@ -137,12 +152,15 @@ fn local(world: &ClientWorld, id: u16) -> Option<Key> {
 
 impl Pull {
     pub fn apply(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) {
-        let tag = self.tag.take();
         for session in &mut *sessions {
             let host = &mut session.host;
             let index = host.slot as usize - 1;
             let role = &plan.roles[index];
-            let own = *role == Role::Puller;
+            let track = &mut self.tracks[index];
+            let tag = track.tag.take();
+            let previous = track.assist.take();
+            let puller = host.pull_slot(plan, now);
+            let own = puller == Some(index);
             if host.retreat.called() {
                 self.observers[index] = Observer::default();
                 continue;
@@ -150,13 +168,15 @@ impl Pull {
             let Some(world) = host.pull_world(now).filter(|_| !self.departed[index]) else {
                 self.observers[index] = Observer::default();
                 if own {
-                    self.active = None;
+                    track.active = None;
                 }
                 host.set_hold(PullHold::default());
                 continue;
             };
             let view = View {
                 role,
+                own,
+                puller,
                 world,
                 swings: &host.swings,
                 roster: eq_client_agent::observed_roster(world),
@@ -164,9 +184,10 @@ impl Pull {
             };
             let mut held = Vec::new();
             if own {
+                self.observers[index] = Observer::default();
                 let route = host.route_left(plan.anchor);
-                self.active = Flight::from_tag(
-                    self.active.take(),
+                track.active = Flight::from_tag(
+                    track.active.take(),
                     tag,
                     &view,
                     plan,
@@ -174,21 +195,24 @@ impl Pull {
                     route,
                     tag.is_none() && host.walk_failed(),
                 );
-                if let Some(flight) = &mut self.active
+                if let Some(flight) = &mut track.active
                     && !flight.observe(&view, plan, now, &mut held)
                 {
-                    self.active = None;
+                    track.active = None;
                 }
-                if let Some(key) = self.walk.tagging() {
+                if let Some(key) = track.walk.tagging() {
                     held.retain(|&k| k != key);
                 }
             } else {
                 self.observers[index].observe(&view, plan, now, &mut held);
             }
-            let follows = *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
+            if !host.retreat.bound() {
+                track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
+            }
+            let follows = host.retreat.bound()
+                || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
             host.set_hold(PullHold::new(own && !held.is_empty(), held).follow_tank(follows));
         }
-        self.assisting = handover::assisting(plan, sessions, now, self.assisting);
         for session in sessions {
             session.host.swings.clear();
         }
@@ -268,7 +292,7 @@ impl Flight {
             if creature.released {
                 continue;
             }
-            creature.defending |= *view.role != Role::Puller && view.swings.incoming.contains(&key);
+            creature.defending |= !view.own && view.swings.incoming.contains(&key);
             if creature.defending
                 || view.other_victim(key, puller)
                 || view
@@ -286,6 +310,7 @@ impl Flight {
             if creature.arrived.is_some_and(|at| {
                 (!is_tank && tank.is_none())
                     || swung
+                    || tank.is_some_and(|id| view.swings.seen.contains(&(key, id)))
                     || now.duration_since(at) >= Duration::from_secs(4)
             }) {
                 creature.released = true;

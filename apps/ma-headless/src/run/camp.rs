@@ -104,6 +104,13 @@ struct Spawn {
 }
 
 impl Plan {
+    pub(super) fn escape_zone(&self) -> Option<&str> {
+        match &self.escape {
+            Some(Exit::ZoneLine { zone, .. }) => Some(zone),
+            _ => None,
+        }
+    }
+
     pub(crate) fn healer(&self, slot: u32) -> bool {
         self.roles.get(slot as usize - 1) == Some(&Role::Healer)
     }

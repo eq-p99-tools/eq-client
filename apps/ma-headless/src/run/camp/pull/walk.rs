@@ -1,7 +1,7 @@
 //! One decision before the group's goals are bound. Only the puller's
 //! current observation nominates a target. Never resolve a new actor by ID.
 use super::super::{Orders, Phase};
-use super::{Key, Plan, Pull, Role, distance, local};
+use super::{Key, Plan, Pull, Track, distance, local};
 use crate::{
     host::{Host, Shot},
     session::Session,
@@ -215,13 +215,16 @@ impl Walk {
 }
 
 impl Pull {
-    pub(crate) fn in_flight(&self) -> bool {
-        !matches!(self.walk, Walk::Waiting | Walk::Done(_))
+    pub(crate) fn in_flight(&self, slot: u32) -> bool {
+        !matches!(
+            self.tracks[slot as usize - 1].walk,
+            Walk::Waiting | Walk::Done(_)
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn stage(&self) -> &'static str {
-        match self.walk {
+        match self.tracks[0].walk {
             Walk::Waiting => "waiting",
             Walk::Out { .. } => "out",
             Walk::Tag { .. } => "tag",
@@ -254,6 +257,19 @@ impl Pull {
         // Death and leaving the plan have their own outcomes. At least one
         // survivor must have actually crossed before we start camping.
         let survivor = |s: &Session| s.host.in_run(now) && !s.host.retreat.bound();
+        // Remember the crossing after the last survivor has logged out.
+        // A dead member can only begin its own logout after re-admission.
+        let mut alive = sessions.iter().filter(|s| survivor(s)).peekable();
+        self.survivors_across |= alive.peek().is_some() && alive.all(|s| s.host.retreat.across());
+        if self.survivors_across {
+            for s in sessions
+                .iter_mut()
+                .filter(|s| s.host.retreat.bound() && s.host.pull_world(now).is_some())
+            {
+                self.departed[s.host.slot as usize - 1] = true;
+                s.host.leave_plan(now);
+            }
+        }
         let mut crossing = sessions.iter().filter(|s| survivor(s)).peekable();
         if crossing.peek().is_some() && crossing.all(|s| s.host.retreat.gathered()) {
             for session in sessions.iter_mut().filter(|s| survivor(s)) {
@@ -279,72 +295,67 @@ impl Pull {
         if self.retreat_orders(plan, sessions, now) {
             return Ok(Orders::default());
         }
-        let puller = sessions.iter().position(|s| {
-            plan.roles[s.host.slot as usize - 1] == Role::Puller && !s.host.retreat.called()
-        });
-        let mut directive = None;
-        if let Some(i) = puller {
-            sessions[i].host.sight.watch();
-            let departed = self.departed;
-            let ready = matches!(self.walk, Walk::Waiting | Walk::Done(_)) && {
-                sessions.len() == plan.roles.len()
-                    && sessions.iter().all(|s| {
-                        let slot = s.host.slot as usize - 1;
-                        if departed[slot] {
-                            return plan.roles[slot] == Role::MeleeDps;
-                        }
-                        !s.host.retreat.called()
-                            && s.host.ready_to_pull(now)
-                            && s.host
-                                .camp_member(now)
-                                .is_some_and(|m| distance(plan, m.position) <= plan.radius)
-                    })
-            };
-            let tank_gone = plan
-                .roles
-                .iter()
-                .enumerate()
-                .any(|(slot, role)| *role == Role::MainTank && departed[slot]);
-            if tank_gone && matches!(self.walk, Walk::Out { .. } | Walk::Tag { .. }) {
-                self.walk = Walk::Done(now + RETRY);
+        let mut directives = [None; 6];
+        for session in &mut *sessions {
+            let host = &mut session.host;
+            let index = host.slot as usize - 1;
+            let track = &mut self.tracks[index];
+            if host.retreat.called() || host.pull_slot(plan, now) != Some(index) {
+                track.walk = Walk::Waiting;
+                track.active = None;
+                track.tag = None;
+                continue;
             }
-            directive = self.step(plan, &mut sessions[i].host, now, ready);
-        } else {
-            self.walk = Walk::Waiting;
-            self.active = None;
-            self.tag = None;
-        }
-        // A cancelled approach can already have a hold if the NPC swung first.
-        if matches!(self.walk, Walk::Done(_)) {
-            self.tag = None;
-            self.active = None;
+            let ready = matches!(track.walk, Walk::Waiting | Walk::Done(_))
+                && host.ready_to_pull(now)
+                && host
+                    .camp_member(now)
+                    .is_some_and(|me| distance(plan, me.position) <= plan.radius)
+                && host.camp_threats(now).next().is_none()
+                && host.sees_support(plan, now);
+            if matches!(track.walk, Walk::Out { .. } | Walk::Tag { .. })
+                && !host.sees_tank(plan, now)
+            {
+                track.walk = Walk::Done(now + RETRY);
+            }
+            host.sight.watch();
+            directives[index] = track.step(plan, host, now, ready);
+            if matches!(track.walk, Walk::Done(_)) {
+                track.tag = None;
+                track.active = None;
+            }
         }
         self.apply(plan, sessions, now);
-        if matches!(self.walk, Walk::Home { .. } | Walk::Handover) {
-            if let Some(flight) = &self.active {
-                if flight.creatures.values().any(|c| c.arrived.is_some()) {
-                    self.walk = Walk::Handover;
-                }
-            } else {
-                self.walk = Walk::Done(now + RETRY);
-                directive = None;
-            }
-        }
         let mut orders = plan.coordinate(sessions.iter().map(|s| &s.host), now)?;
-        if self.assisting {
-            super::handover::assign(plan, sessions, now, &mut orders);
-        }
-        if let (Some(i), Some(phase)) = (puller, directive) {
-            let host = &sessions[i].host;
+        for session in sessions {
+            let host = &session.host;
             let slot = host.slot as usize - 1;
-            if let Some(member) = host.camp_member(now) {
+            let track = &mut self.tracks[slot];
+            if let Some(assist) = &track.assist {
+                assist.assign(plan, host, now, &mut orders);
+            }
+            if matches!(track.walk, Walk::Home { .. } | Walk::Handover) {
+                if let Some(flight) = &track.active {
+                    if flight.creatures.values().any(|c| c.arrived.is_some()) {
+                        track.walk = Walk::Handover;
+                    }
+                } else {
+                    track.walk = Walk::Done(now + RETRY);
+                    continue;
+                }
+            }
+            if let Some(phase) = directives[slot]
+                && let Some(member) = host.camp_member(now)
+            {
                 orders.changes[slot] = (member.phase != Some(phase)).then_some(phase);
                 orders.progress[slot] = None;
             }
         }
         Ok(orders)
     }
+}
 
+impl Track {
     fn step(&mut self, plan: &Plan, host: &mut Host, now: Instant, ready: bool) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
             self.walk = Walk::Waiting;
@@ -371,7 +382,8 @@ impl Pull {
                 if !host.mana_gate(plan, plan.spawns[index].hard, now) {
                     return None;
                 }
-                let point = [p.x, p.y, p.z];
+                let goal = host.spawn_waypoint(target.key.0).unwrap_or(p);
+                let point = [goal.x, goal.y, goal.z];
                 self.walk = Walk::Out {
                     target,
                     point,

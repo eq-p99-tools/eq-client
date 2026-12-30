@@ -274,10 +274,14 @@ fn player(spawn_id: u16) -> PlayerState {
 }
 
 fn check_camp(sent: &Receiver<ClientCommand>) {
+    check_camp_in(sent, 7);
+}
+
+fn check_camp_in(sent: &Receiver<ClientCommand>, admission: u64) {
     let ClientCommand::Posture(sit) = sent.try_recv().unwrap() else {
         panic!("missing sit");
     };
-    assert_eq!(sit.stamp.session_id, 7);
+    assert_eq!(sit.stamp.session_id, admission);
     assert!(matches!(
         sit.command,
         PostureCommand::Set {
@@ -843,6 +847,11 @@ mod camp_zone_tests;
 pub(super) fn healer_with_guest() -> Host {
     let mut rig = Rig::new(8, &[]);
     rig.ready(7);
+    add_wounded_guest(&mut rig);
+    rig.host
+}
+
+fn add_wounded_guest(rig: &mut Rig) {
     rig.host.agents = vec!["Example".into()];
     rig.receive(ClientEvent::World(WorldEvent::Group(
         eq_client_core::group::GroupUpdate::Members {
@@ -858,5 +867,4 @@ pub(super) fn healer_with_guest() -> Host {
         spawn_id: 42,
         percent: 49,
     }));
-    rig.host
 }

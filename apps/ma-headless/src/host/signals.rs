@@ -21,6 +21,8 @@ enum Kind {
     Check,
     Incoming,
     Run,
+    Tanking,
+    Pulling,
 }
 
 struct Phrase {
@@ -42,7 +44,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
-            Kind::Check | Kind::Incoming | Kind::Run => None,
+            Kind::Check | Kind::Incoming | Kind::Run | Kind::Tanking | Kind::Pulling => None,
         },
     }
 }
@@ -50,6 +52,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
 // The first spelling of each signal is also its outgoing form.
 const PHRASES: &[Phrase] = &[
     group("low mana, hold pulls", Kind::Low, 90),
+    group("low mana", Kind::Low, 90),
     group("ready", Kind::Ready, 90),
     group("mana check", Kind::Check, SPACING.as_secs()),
     group("oom?", Kind::Check, SPACING.as_secs()),
@@ -64,6 +67,8 @@ const PHRASES: &[Phrase] = &[
         ..group("inc", Kind::Incoming, 60)
     },
     group("inc", Kind::Incoming, 60),
+    group("pulling", Kind::Pulling, 90),
+    group("tanking", Kind::Tanking, 90),
     group("run", Kind::Run, SPACING.as_secs()),
     group("lom", Kind::Low, 90),
     group("oom", Kind::Low, 90),
@@ -173,9 +178,17 @@ pub(super) struct Signals {
     retreat_call: RetreatCall,
     incoming: Option<(String, Instant)>,
     last_line: Option<Instant>,
-    last_run: Option<Instant>,
+    recent_urgent: Vec<(Instant, String)>,
     announced: Option<Kind>,
     low: bool,
+    roles: Announcements,
+}
+
+#[derive(Default)]
+struct Announcements {
+    said_tank: bool,
+    said_pull: bool,
+    pending: Option<Kind>,
 }
 
 impl Signals {
@@ -275,11 +288,11 @@ impl Signals {
         {
             self.incoming = None;
         }
-        if age < SPACING {
-            return None;
-        }
         if self.incoming.is_some() {
             return Some(Kind::Incoming);
+        }
+        if age < SPACING {
+            return None;
         }
         if self
             .heard
@@ -287,6 +300,9 @@ impl Signals {
             .any(|s| s.kind == Kind::Check && now < s.expires)
         {
             return percent.map(|_| if self.low { Kind::Low } else { Kind::Ready });
+        }
+        if let Some(role) = self.roles.pending {
+            return Some(role);
         }
         if self.asking
             && !pulling
@@ -306,10 +322,13 @@ impl Signals {
     fn sent(&mut self, kind: Kind, now: Instant) {
         self.last_line = Some(now);
         if kind == Kind::Run {
-            self.last_run = Some(now);
             self.retreat_call = RetreatCall::Sent;
         } else if kind == Kind::Incoming {
             self.incoming = None;
+        } else if matches!(kind, Kind::Tanking | Kind::Pulling) {
+            self.roles.said_tank |= kind == Kind::Tanking;
+            self.roles.said_pull |= kind == Kind::Pulling;
+            self.roles.pending = None;
         } else if kind == Kind::Check {
             self.asking = false;
             self.check = Some(now);
@@ -386,15 +405,12 @@ impl Signals {
 }
 
 impl Host {
-    /// Only the transition home queues the call. The normal chat budget still applies.
+    /// Only the transition home queues the call. Discard it if the pull ends first.
     pub(crate) fn announce_pull(&mut self, id: u16, now: Instant) {
         if let Some(spawn) = self.world.spawn(id) {
             let name = eq_client_core::entities::display_name(&spawn.state.name);
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-            self.signals.incoming = Some((
-                name.chars().take(80).collect(),
-                now + Duration::from_secs(10),
-            ));
+            self.signals.incoming = Some((name.chars().take(80).collect(), now + SPACING));
         }
     }
 
@@ -408,6 +424,28 @@ impl Host {
     }
     pub(crate) fn announce_run(&mut self) {
         self.signals.retreat_call = RetreatCall::Pending;
+    }
+
+    pub(crate) fn heard_pulling(&self, name: &str, now: Instant) -> bool {
+        self.signals.heard.iter().any(|s| {
+            s.kind == Kind::Pulling && now < s.expires && s.member.name.eq_ignore_ascii_case(name)
+        })
+    }
+
+    pub(crate) fn announce_roles(&mut self, tank: bool, pull: bool) {
+        let signals = &mut self.signals;
+        if !pull {
+            signals.roles.said_pull = false;
+            signals.asking = false;
+            signals.incoming = None;
+        }
+        signals.roles.pending = if pull && !signals.roles.said_pull {
+            Some(Kind::Pulling)
+        } else if tank && !signals.roles.said_tank {
+            Some(Kind::Tanking)
+        } else {
+            None
+        };
     }
 
     pub(crate) fn group_line(&mut self, now: Instant, pulling: bool) -> bool {
@@ -429,29 +467,30 @@ impl Host {
     }
 
     fn send_signal(&mut self, kind: Kind, now: Instant) -> bool {
-        let previous = if kind == Kind::Run {
-            self.signals.last_run
-        } else {
-            self.signals.last_line
-        };
-        if previous.is_some_and(|at| now.saturating_duration_since(at) < SPACING) {
-            return false;
-        }
         let Some(row) = PHRASES.iter().find(|row| row.kind == kind) else {
             return false;
         };
+        let text = match &self.signals.incoming {
+            Some((name, _)) if row.argument && !name.is_empty() => format!("{} {name}", row.words),
+            _ => row.words.to_owned(),
+        };
+        // Compare the whole line, even across an intervening call about another creature.
+        let urgent = matches!(kind, Kind::Run | Kind::Incoming);
+        if urgent {
+            let recent = &mut self.signals.recent_urgent;
+            recent.retain(|(at, _)| now.saturating_duration_since(*at) < SPACING);
+            if recent.iter().any(|(_, line)| *line == text) {
+                return false;
+            }
+        }
         let Some(commands) = self.commands(now) else {
             return false;
         };
+        let remember = urgent.then(|| text.clone());
         let action = SocialAction::Chat {
             channel: row.channel,
             target: None,
-            text: match &self.signals.incoming {
-                Some((name, _)) if row.argument && !name.is_empty() => {
-                    format!("{} {name}", row.words)
-                }
-                _ => row.words.to_owned(),
-            },
+            text,
         };
         let Ok(command) = commands.command(&self.world, CombatRequest::Social(action)) else {
             return false;
@@ -462,6 +501,9 @@ impl Host {
         }
         if let Some(agent) = self.controller.as_mut() {
             agent.external_sent(&self.world, &command);
+        }
+        if let Some(line) = remember {
+            self.signals.recent_urgent.push((now, line));
         }
         self.signals.sent(kind, now);
         true
@@ -477,7 +519,9 @@ impl Host {
             .agents
             .iter()
             .enumerate()
-            .filter(|(index, _)| plan.essential(*index))
+            // A promoted tank checks its own rest directly. The roster
+            // excludes the player, so it cannot answer itself.
+            .filter(|(index, _)| *index != self.slot as usize - 1 && plan.essential(*index))
             .map(|(_, name)| (name.as_str(), true))
             .chain(
                 plan.essential_players

@@ -1,20 +1,36 @@
 use super::*;
 
 #[test]
-fn fighting_or_still_returning_blocks_a_new_pull() {
+fn only_visible_fighting_and_position_block_the_pull() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    party.swing(2, 0, 45, 9);
+    party.swing(0, 0, 45, 90);
     party.tick(0);
     assert_eq!(party.pull.stage(), "waiting");
 
     let mut party = Party::setup(Some(&mut camp_floor()));
-    party.slots[2].host.camp_phase = Some(Phase::Return);
+    // The tank appears outside, even though its own session is at camp.
+    let position = |y| WorldEvent::Position {
+        spawn_id: 44,
+        position: WorldPosition {
+            x: 1.,
+            y,
+            z: 4.,
+            heading: 0.,
+        },
+        velocity: [0.; 3],
+        forward: 0.,
+        turn: 0.,
+    };
+    party.event(0, 0, position(50.));
     assert_eq!(party.tick(0), Phase::Hold);
+    party.event(0, 1, position(2.));
+    party.slots[2].host.camp_phase = Some(Phase::Return);
+    party.swing(2, 1, 45, 9);
     assert!(matches!(party.retry(1), Phase::WalkOut(_)));
 }
 
 #[test]
-fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
+fn gate_checks_the_support_health_visible_to_the_puller() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let settings = args(&[
         "--sessions",
@@ -29,7 +45,7 @@ fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
         "--rest-below",
         "70",
     ]);
-    party.slots[2].host.options = settings
+    party.slots[0].host.options = settings
         .clients(group::roster_field)
         .unwrap()
         .pop()
@@ -37,10 +53,10 @@ fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
         .options;
     for percent in [69, 70] {
         party.event(
-            2,
+            0,
             0,
             WorldEvent::HealthPercent {
-                spawn_id: 9,
+                spawn_id: 44,
                 percent,
             },
         );
@@ -52,6 +68,7 @@ fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
 fn departing_damage_dealer_does_not_block_pulls_but_departing_tank_does() {
     for slot in [1, 2] {
         let mut party = Party::setup(Some(&mut camp_floor()));
+        party.event(0, 0, WorldEvent::Despawn([43, 44, 90][slot]));
         let host = &mut party.slots[slot].host;
         host.receive(
             ClientEvent::Progress(ConnectionStage::ConnectingZone),
@@ -86,7 +103,7 @@ fn a_replacement_seen_during_a_fight_is_pulled_on_a_fresh_quiet_sighting() {
             "position":[0,-80,4],"radius":5,"names":["a_bandit"]
         }));
     party.plan = serde_json::from_value(plan).unwrap();
-    let near = Phase::WalkOut([30., 60., 3.75]);
+    let near = Phase::WalkOut([30., 60., 0.]);
     assert_eq!(party.tick(0), near);
     party.arrive(1, 42);
     party.event(
@@ -139,7 +156,7 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
         "position":[15,-10,4],"radius":90,"names":["a_patrol","a_bandit"]
     }]);
     party.plan = serde_json::from_value(plan).unwrap();
-    assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 3.75]));
+    assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 0.]));
     party.event(
         0,
         1,
@@ -153,16 +170,15 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
         }),
     );
     assert_eq!(party.tick(1), Phase::Hold);
-    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
+    assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 0.]));
 }
 
-#[test]
-fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
-    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+fn with_healer(hard: bool) -> Party {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
     plan["roles"][2] = "healer".into();
+    plan["spawns"][0]["hard"] = hard.into();
     party.plan = serde_json::from_value(plan).unwrap();
     let mut caster = attacker();
     caster.spawn_id = 90;
@@ -171,28 +187,120 @@ fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
     caster.name = "Tavi".into();
     party.event(0, 0, WorldEvent::Despawn(90));
     party.event(0, 0, WorldEvent::Spawns(vec![caster]));
-    let line = |party: &mut Party, second, text: &str| {
-        let update = WorldUpdate::Chat(ChatLine {
-            channel: ChannelName::Group,
-            sender: Some("Tavi".into()),
-            target: None,
-            message: Message {
-                message: None,
-                message_hex: None,
-                text: text.into(),
-                item_links: vec![],
-            },
-            source: Source::Server,
-            message_type: None,
-            tongue: None,
-        });
-        let now = party.start + Duration::from_secs(second);
-        party.slots[0].host.apply(&update, now, &mut party.output);
-    };
+    party
+}
+
+fn line(party: &mut Party, second: u64, text: &str) {
+    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+    let update = WorldUpdate::Chat(ChatLine {
+        channel: ChannelName::Group,
+        sender: Some("Tavi".into()),
+        target: None,
+        message: Message {
+            message: None,
+            message_hex: None,
+            text: text.into(),
+            item_links: vec![],
+        },
+        source: Source::Server,
+        message_type: None,
+        tongue: None,
+    });
+    let now = party.start + Duration::from_secs(second);
+    party.slots[0].host.apply(&update, now, &mut party.output);
+}
+
+#[test]
+fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
+    let mut party = with_healer(false);
     line(&mut party, 0, "low mana, hold pulls");
     assert_eq!(party.tick(0), Phase::Hold);
     line(&mut party, 1, "ready");
     assert!(matches!(party.retry(1), Phase::WalkOut(_)));
     line(&mut party, 2, "oom");
     assert!(matches!(party.tick(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn a_quick_hard_pull_announces_the_tag_right_after_the_mana_check() {
+    use eq_network_game::chat::{ChatCommand, OutboundChat};
+    let mut party = with_healer(true);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert!(party.slots[0].host.group_line(party.start, false));
+    line(&mut party, 1, "ready");
+    assert!(matches!(party.retry(1), Phase::WalkOut(_)));
+    party.walk_to(2, 27., 55.);
+    assert!(matches!(party.tick(2), Phase::Tag(42, _)));
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let now = party.start + Duration::from_secs(3);
+    let host = &mut party.slots[0].host;
+    assert!(host.group_line(now, true));
+    assert!(!host.group_line(now + Duration::from_secs(1), true));
+    let lines: Vec<_> = party.sent[0]
+        .try_iter()
+        .filter_map(|command| {
+            if let ClientCommand::Chat(stamped) = command
+                && let ChatCommand::InAdmission {
+                    message: OutboundChat::Group(text),
+                    ..
+                } = stamped.command
+            {
+                return Some(text);
+            }
+            None
+        })
+        .collect();
+    assert_eq!(lines, ["mana check", "inc a patrol"]);
+}
+
+#[test]
+fn only_the_same_incoming_line_waits_ten_seconds() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let host = &mut party.slots[0].host;
+    let at = |second| party.start + Duration::from_secs(second);
+    host.announce_pull(42, at(0));
+    assert!(host.group_line(at(0), true));
+    host.announce_pull(45, at(1));
+    assert!(host.group_line(at(1), true));
+    host.announce_pull(42, at(2));
+    assert!(!host.group_line(at(9), true));
+    assert!(host.group_line(at(10), true));
+    assert!(!host.group_line(at(11), true));
+}
+
+#[test]
+fn an_essential_player_without_a_session_can_hold_and_release_pulls() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["essential_players"] = serde_json::json!(["Lina"]);
+    party.plan = serde_json::from_value(plan).unwrap();
+    party.event(
+        0,
+        1,
+        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: ["Rin", "Tarin", "Tavi", "Lina"].map(String::from).to_vec(),
+        }),
+    );
+    let mut healer = attacker();
+    healer.name = "Lina".into();
+    healer.spawn_id = 91;
+    healer.class = Some(2);
+    healer.kind = SpawnKind::Player;
+    party.event(0, 1, WorldEvent::Spawns(vec![healer]));
+    retreat::line(&mut party, 0, "Lina", "low mana");
+    assert_eq!(party.retry(1), Phase::Hold);
+    retreat::line(&mut party, 0, "Lina", "ready");
+    assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn an_approach_stops_when_the_puller_loses_the_tank() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    assert!(matches!(party.tick(0), Phase::WalkOut(_)));
+    party.event(0, 1, WorldEvent::Despawn(44));
+    assert_eq!(party.tick(1), Phase::Hold);
+    assert!(!party.pull.in_flight(1));
 }

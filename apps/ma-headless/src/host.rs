@@ -750,6 +750,10 @@ impl Host {
         }
     }
 
+    pub(crate) fn spawn_waypoint(&self, id: u16) -> Option<eq_client_core::WorldPosition> {
+        self.motion.spawn_waypoint(&self.world, id)
+    }
+
     pub(crate) fn route_left(&self, destination: [f32; 3]) -> Option<f32> {
         self.motion.point_distance(&self.world, destination)
     }
@@ -845,7 +849,7 @@ impl Host {
     pub(crate) fn leave_plan(&mut self, now: Instant) {
         let zone = self.zone_label().unwrap_or_else(|| "unknown zone".into());
         eprintln!(
-            "slot {} in {zone} left the camp zone, logging out separately",
+            "slot {} in {zone} left the plan, logging out separately",
             self.slot
         );
         self.queue.group_managed = false;
@@ -899,7 +903,7 @@ impl Host {
         if self.done() {
             return;
         }
-        self.world.tick_spawns(now);
+        self.world.tick(now, &self.motion.spells);
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {

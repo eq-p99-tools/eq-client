@@ -189,6 +189,7 @@ from eq_agent_trainer.targeting import (
     opponent_priority_rank,
     resolve_tank_entity_slot,
     role_to_code,
+    tank_choice_from_obs,
 )
 from eq_agent_trainer.train_bc import (
     DEFAULT_EVENT_TOLERANCE_TICKS,
@@ -409,6 +410,7 @@ __all__ = [
     "split_segments_by_time_stretch",
     "summarize_dataset_action_counts",
     "summarize_recording_training_value",
+    "tank_choice_from_obs",
     "target_ptr_changes_target",
     "train_bc",
     "unpack_policy_checkpoint",
