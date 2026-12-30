@@ -11,6 +11,7 @@ import math
 import os
 import random
 import struct
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
@@ -63,6 +64,18 @@ _LOW_HP_PCT_THRESHOLD = 40
 _RETREAT_STOP_RADIUS = 3.0
 
 
+class InvalidRecordingGaps(ValueError):
+    """The recording cannot safely be split, even in legacy mode."""
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingGap:
+    """Consecutive losses after a count of complete records across all slots."""
+
+    after_frames: int
+    lost: int
+
+
 @dataclass(frozen=True, slots=True)
 class RecordingReport:
     """Atomic writer close-out sidecar (`<recording>.report.json`) for a `.eqtraj` file."""
@@ -79,8 +92,22 @@ class RecordingReport:
     target_tie_rule_version: int | None = None
     # Optional count of recorded steps requesting an assist (informational; None on older runs).
     assists_requested: int | None = None
+    gaps: tuple[RecordingGap, ...] | None = None
 
     def __post_init__(self) -> None:
+        if self.gaps is not None:
+            previous = -1
+            for gap in self.gaps:
+                if (
+                    type(gap.after_frames) is not int
+                    or not previous < gap.after_frames <= self.frames
+                ):
+                    raise InvalidRecordingGaps("gap offsets must increase within [0, frames]")
+                if type(gap.lost) is not int or gap.lost <= 0:
+                    raise InvalidRecordingGaps("gap lost must be a positive integer")
+                previous = gap.after_frames
+            if sum(gap.lost for gap in self.gaps) != self.lost:
+                raise InvalidRecordingGaps("gap losses must sum to report lost")
         if self.target_tie_rule_version is not None and (
             isinstance(self.target_tie_rule_version, bool)
             or not isinstance(self.target_tie_rule_version, int)
@@ -98,8 +125,8 @@ class RecordingReport:
                 "RecordingReport field 'assists_requested' must be a non-negative integer"
             )
 
-    def to_dict(self) -> dict[str, int | bool | str | None]:
-        out: dict[str, int | bool | str | None] = {
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
             "frames": int(self.frames),
             "bytes": int(self.bytes),
             "lost": int(self.lost),
@@ -113,6 +140,8 @@ class RecordingReport:
             out["target_tie_rule_version"] = int(self.target_tie_rule_version)
         if self.assists_requested is not None:
             out["assists_requested"] = int(self.assists_requested)
+        if self.gaps is not None:
+            out["gaps"] = [asdict(gap) for gap in self.gaps]
         return out
 
     @classmethod
@@ -164,6 +193,12 @@ class RecordingReport:
                     "RecordingReport field 'assists_requested' must be a non-negative integer"
                 )
             assists_requested = ar_val
+        gaps = None
+        if "gaps" in raw:
+            entries = raw["gaps"]
+            if not isinstance(entries, list) or not all(isinstance(g, dict) for g in entries):
+                raise InvalidRecordingGaps("gaps must be an array of objects")
+            gaps = tuple(RecordingGap(g.get("after_frames"), g.get("lost")) for g in entries)
         return cls(
             frames=parsed["frames"],
             bytes=parsed["bytes"],
@@ -173,6 +208,7 @@ class RecordingReport:
             group_lines_spoken=group_lines_spoken,
             target_tie_rule_version=target_tie_rule_version,
             assists_requested=assists_requested,
+            gaps=gaps,
         )
 
 
@@ -262,6 +298,13 @@ class RecordingIntegrityCheck:
     actual_bytes: int
     parsed_frames: int
     reason: str | None = None
+
+    @property
+    def gap_offsets(self) -> tuple[int, ...]:
+        """Global boundaries in written frame order, including leading and trailing gaps."""
+        if self.report is None or not self.report.gaps:
+            return ()
+        return tuple(g.after_frames for g in self.report.gaps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,7 +408,12 @@ def read_recording_report(eqtraj_path: Path | str) -> RecordingReport | None:
     if not report_path.is_file():
         return None
     raw = json.loads(report_path.read_text(encoding="utf-8"))
-    return RecordingReport.from_dict(raw)
+    try:
+        return RecordingReport.from_dict(raw)
+    except ValueError as exc:
+        if isinstance(raw, dict) and "gaps" in raw:
+            raise InvalidRecordingGaps(f"Invalid gap report: {exc}") from exc
+        raise
 
 
 _EXCLUSION_ALLOWED_KEYS: frozenset[str] = frozenset(
@@ -564,6 +612,7 @@ class EpisodeSegment:
     terminated: bool
     cut_by_exclusion: bool
     started_after_cut: bool = False
+    cut_by_gap: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,6 +727,7 @@ def apply_recording_exclusions(
     source: str = "",
     require_contiguous_ticks: bool = True,
     dropped_episodes: set[EpisodeKey] | None = None,
+    gap_offsets: tuple[int, ...] = (),
 ) -> ExclusionApplyResult:
     """Apply exclusion rules to one file's frames and split episodes without joining across gaps.
 
@@ -694,23 +744,34 @@ def apply_recording_exclusions(
         )
 
     dropped_set = dropped_episodes or set()
-    grouped: dict[EpisodeKey, list[tuple[int, TrajectoryFrame]]] = defaultdict(list)
+    # Assign spans before grouping by episode or sorting by tick. A gap affects even
+    # slots with contiguous ticks or a change of episode at the boundary.
+    grouped: dict[tuple[EpisodeKey, int], list[tuple[int, TrajectoryFrame]]] = defaultdict(list)
+    first: dict[tuple[int, int], int] = {}
+    last: dict[tuple[int, int], int] = {}
     for file_idx, frame in enumerate(frames):
         key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
         if key in dropped_set:
             continue
-        grouped[key].append((file_idx, frame))
+        span = bisect_right(gap_offsets, file_idx)
+        grouped[key, span].append((file_idx, frame))
+        if gap_offsets:
+            first.setdefault((frame.agent_id, span), file_idx)
+            last[frame.agent_id, span] = file_idx
 
     segments: list[EpisodeSegment] = []
     kept_total = 0
 
-    for key in sorted(grouped.keys()):
-        ep_items = grouped[key]
+    next_index: dict[EpisodeKey, int] = defaultdict(int)
+    for key, span in sorted(grouped):
+        ep_items = grouped[key, span]
+        slot_span = (key[0], span)
+        follows_gap = span > 0 and ep_items[0][0] == first[slot_span]
+        precedes_gap = span < len(gap_offsets) and ep_items[-1][0] == last[slot_span]
         ep_items.sort(key=lambda item: item[1].tick_id)
-        # Reject duplicate tick_ids across the episode before cutting.
+        # Reject duplicate tick_ids within this uninterrupted part before exclusions.
         validate_episode_continuity(key, [f for _, f in ep_items], allow_gaps=True)
 
-        seg_idx = 0
         pos = 0
         n_ep = len(ep_items)
         while pos < n_ep:
@@ -728,8 +789,8 @@ def apply_recording_exclusions(
 
             validate_episode_continuity(key, run_frames, allow_gaps=not require_contiguous_ticks)
             cut_at_end = pos < n_ep
-            if cut_at_end:
-                # Cut off by exclusion: always truncated, never finished/terminated.
+            cut_by_gap = precedes_gap and not cut_at_end
+            if cut_at_end or cut_by_gap:
                 truncated = True
                 terminated = False
             else:
@@ -739,17 +800,18 @@ def apply_recording_exclusions(
             segments.append(
                 EpisodeSegment(
                     key=key,
-                    segment_index=seg_idx,
+                    segment_index=next_index[key],
                     frames=tuple(run_frames),
                     frame_indices=tuple(run_indices),
                     truncated=truncated,
                     terminated=terminated,
                     cut_by_exclusion=cut_at_end,
-                    started_after_cut=(start_pos > 0),
+                    started_after_cut=(start_pos > 0 or follows_gap),
+                    cut_by_gap=cut_by_gap,
                 )
             )
             kept_total += len(run_frames)
-            seg_idx += 1
+            next_index[key] += 1
 
     return ExclusionApplyResult(
         segments=tuple(segments),
@@ -844,6 +906,7 @@ def split_segments_by_time_stretch(
                         terminated=terminated,
                         cut_by_exclusion=cut_at_end,
                         started_after_cut=started_after_cut,
+                        cut_by_gap=seg.cut_by_gap and run_i + 1 == len(runs),
                     ),
                     bucket,
                 )
@@ -1042,7 +1105,9 @@ def resolve_split_manifest_recordings(
     return dict(select_by_file), dict(test_by_file)
 
 
-def recording_fight_intervals_ms(frames: Sequence[TrajectoryFrame]) -> list[tuple[int, int]]:
+def recording_fight_intervals_ms(
+    frames: Sequence[TrajectoryFrame], *, gap_offsets: tuple[int, ...] = ()
+) -> list[tuple[int, int]]:
     """Return sorted `(start_ms, end_ms)` fight intervals on the recording's shared clock.
 
     Takes every recorded frame, because an exclusion in the middle of a fight doesn't make two
@@ -1053,7 +1118,7 @@ def recording_fight_intervals_ms(frames: Sequence[TrajectoryFrame]) -> list[tupl
     """
     shared_ms = _recording_clock_ms(frames)
     combat_ms_set = {
-        shared_ms[i]
+        (bisect_right(gap_offsets, i), shared_ms[i])
         for i, frame in enumerate(frames)
         if any(
             actor.is_hitting_me or actor.hitting_group_member is not None
@@ -1065,11 +1130,13 @@ def recording_fight_intervals_ms(frames: Sequence[TrajectoryFrame]) -> list[tupl
 
     ordered_ms = sorted(combat_ms_set)
     intervals: list[tuple[int, int]] = []
-    start_ms = prev_ms = ordered_ms[0]
-    for cur_ms in ordered_ms[1:]:
-        if cur_ms - prev_ms > _FIGHT_GAP_MS:
+    prev_span, start_ms = ordered_ms[0]
+    prev_ms = start_ms
+    for span, cur_ms in ordered_ms[1:]:
+        if span != prev_span or cur_ms - prev_ms > _FIGHT_GAP_MS:
             intervals.append((start_ms, prev_ms))
             start_ms = cur_ms
+        prev_span = span
         prev_ms = cur_ms
     intervals.append((start_ms, prev_ms))
     return intervals
@@ -1082,6 +1149,7 @@ def partition_segments_by_split_stretches(
     select_stretches: Sequence[SplitStretch],
     test_stretches: Sequence[SplitStretch],
     source: str,
+    gap_offsets: tuple[int, ...] = (),
 ) -> tuple[list[EpisodeSegment], list[EpisodeSegment], list[EpisodeSegment]]:
     """Partition one recording's segments into `(train, select, test)` without cutting fights.
 
@@ -1099,7 +1167,7 @@ def partition_segments_by_split_stretches(
     shared_ms = _recording_clock_ms(frames)
     kept_clk = [shared_ms[i] for seg in non_empty for i in seg.frame_indices]
     last_ms = max(shared_ms.values(), default=0)
-    fights_ms = recording_fight_intervals_ms(frames)
+    fights_ms = recording_fight_intervals_ms(frames, gap_offsets=gap_offsets)
 
     def _validate_stretch(stretch: SplitStretch, role: str) -> None:
         s_ms, e_ms = stretch.start_ms, stretch.end_ms
@@ -1170,6 +1238,7 @@ def partition_segments_by_split_stretches(
                 terminated=terminated,
                 cut_by_exclusion=cut_at_end,
                 started_after_cut=started_after_cut,
+                cut_by_gap=seg.cut_by_gap and run_i + 1 == len(runs),
             )
             if role == "train":
                 train_out.append(out_seg)
@@ -1247,11 +1316,33 @@ def _is_standing_still(prev: TrajectoryFrame | None, curr: TrajectoryFrame) -> b
     return True
 
 
+def _diagnostic_groups(
+    frames: Sequence[TrajectoryFrame],
+    frame_indices: Sequence[int] | None,
+    gap_offsets: tuple[int, ...],
+) -> dict[int, dict[tuple[int, int, int], list[tuple[int, TrajectoryFrame]]]]:
+    """Compare ticks only within a slot, session, episode and uninterrupted span."""
+    if frame_indices is not None and len(frame_indices) != len(frames):
+        raise ValueError(
+            f"frame_indices length ({len(frame_indices)}) must match frames length ({len(frames)})"
+        )
+    indices = frame_indices if frame_indices is not None else range(len(frames))
+
+    by_slot_ep: dict[int, dict[tuple[int, int, int], list[tuple[int, TrajectoryFrame]]]] = (
+        defaultdict(lambda: defaultdict(list))
+    )
+    for file_idx, frame in zip(indices, frames, strict=True):
+        key = (frame.session_id, frame.episode_id, bisect_right(gap_offsets, file_idx))
+        by_slot_ep[frame.agent_id][key].append((int(file_idx), frame))
+    return by_slot_ep
+
+
 def check_recording_stuck_safety(
     frames: Sequence[TrajectoryFrame],
     *,
     source: str = "",
     frame_indices: Sequence[int] | None = None,
+    gap_offsets: tuple[int, ...] = (),
     stuck_warn_sec: float = 5.0,
     still_out_of_melee_warn_sec: float = 10.0,
     still_with_target_warn_sec: float = 60.0,
@@ -1263,18 +1354,7 @@ def check_recording_stuck_safety(
     (`still_with_target_out_of_melee_sec`), and checks both velocity and position delta so
     moving ticks with zeroed velocity do not count as standing still.
     """
-    if frame_indices is not None and len(frame_indices) != len(frames):
-        raise ValueError(
-            f"frame_indices length ({len(frame_indices)}) must match frames length ({len(frames)})"
-        )
-    indices = frame_indices if frame_indices is not None else range(len(frames))
-
-    by_slot_ep: dict[int, dict[EpisodeKey, list[tuple[int, TrajectoryFrame]]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    for file_idx, frame in zip(indices, frames, strict=True):
-        key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
-        by_slot_ep[frame.agent_id][key].append((int(file_idx), frame))
+    by_slot_ep = _diagnostic_groups(frames, frame_indices, gap_offsets)
 
     label = f" in {source}" if source else ""
     slot_reports: list[SlotStuckStats] = []
@@ -1483,6 +1563,7 @@ def check_recording_self_velocity_consistency(
     *,
     source: str = "",
     frame_indices: Sequence[int] | None = None,
+    gap_offsets: tuple[int, ...] = (),
     abs_tol: float = 2.0,
     rel_tol: float = 0.25,
     min_mismatch_ticks: int = 5,
@@ -1495,18 +1576,7 @@ def check_recording_self_velocity_consistency(
     when at least `min_mismatch_ticks` transitions disagree, naming the slot, mismatch count,
     and first offending frame/tick.
     """
-    if frame_indices is not None and len(frame_indices) != len(frames):
-        raise ValueError(
-            f"frame_indices length ({len(frame_indices)}) must match frames length ({len(frames)})"
-        )
-    indices = frame_indices if frame_indices is not None else range(len(frames))
-
-    by_slot_ep: dict[int, dict[EpisodeKey, list[tuple[int, TrajectoryFrame]]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    for file_idx, frame in zip(indices, frames, strict=True):
-        key: EpisodeKey = (frame.agent_id, frame.session_id, frame.episode_id)
-        by_slot_ep[frame.agent_id][key].append((int(file_idx), frame))
+    by_slot_ep = _diagnostic_groups(frames, frame_indices, gap_offsets)
 
     label = f" in {source}" if source else ""
     slot_reports: list[SlotSelfVelocityStats] = []
@@ -1715,6 +1785,7 @@ def summarize_recording_training_value(
     segments: Sequence[EpisodeSegment],
     *,
     lost_frames: int | None = None,
+    gap_offsets: tuple[int, ...] = (),
 ) -> RecordingTrainingValue:
     """Summarize whether a recording holds high-value combat, target-choice, and retreat data.
 
@@ -1780,15 +1851,18 @@ def summarize_recording_training_value(
             for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
         )
         prev_frame: TrajectoryFrame | None = None
+        prev_span = 0
         for f_idx, frame in char_items:
             total_frames += 1
             obs = frame.obs
             if obs.goal.role is not None:
                 roles_seen.add(obs.goal.role)
 
-            dt = _tick_duration_sec(prev_frame, frame)
+            span = bisect_right(gap_offsets, f_idx)
+            dt = _tick_duration_sec(prev_frame if span == prev_span else None, frame)
             if in_fight and (
-                (last_admission is not None and obs.admission_id != last_admission)
+                span != prev_span
+                or (last_admission is not None and obs.admission_id != last_admission)
                 or (last_zone is not None and obs.zone != last_zone)
                 or (last_combat_ms is not None and obs.tick_ms < last_combat_ms)
             ):
@@ -1798,6 +1872,7 @@ def summarize_recording_training_value(
                 fight_peak = 0
                 last_combat_ms = None
 
+            prev_span = span
             living = _living_npcs_by_spawn_id(frame)
             atk_ids = {
                 sid
@@ -1898,15 +1973,15 @@ def summarize_recording_training_value(
 
     if is_group and non_empty:
         shared_ms = _shared_file_clock_ms(non_empty)
-        bucket_attackers: dict[int, set[int]] = defaultdict(set)
-        bucket_retreat: dict[int, bool] = defaultdict(bool)
+        bucket_attackers: dict[tuple[int, int], set[int]] = defaultdict(set)
+        bucket_retreat: set[tuple[int, int]] = set()
         for f_idx, clk_ms in shared_ms.items():
-            bucket = round(clk_ms / 100.0)
+            bucket_key = (bisect_right(gap_offsets, f_idx), round(clk_ms / 100.0))
             atk = attackers_by_fidx.get(f_idx)
             if atk:
-                bucket_attackers[bucket].update(atk)
+                bucket_attackers[bucket_key].update(atk)
             if retreat_by_fidx.get(f_idx, False):
-                bucket_retreat[bucket] = True
+                bucket_retreat.add(bucket_key)
 
         file_fights_4plus = 0
         file_sec_4plus = 0.0
@@ -1915,12 +1990,15 @@ def summarize_recording_training_value(
         last_combat_bucket: int | None = None
         gap_buckets = _FIGHT_GAP_MS // 100
 
-        for bucket in sorted(bucket_attackers.keys()):
-            n_atk = len(bucket_attackers[bucket])
+        prev_span = 0
+        for (span, bucket), attackers in sorted(bucket_attackers.items()):
+            n_atk = len(attackers)
             if n_atk <= 0:
                 continue
-            if not in_fight or (
-                last_combat_bucket is not None and (bucket - last_combat_bucket) > gap_buckets
+            if (
+                not in_fight
+                or span != prev_span
+                or (last_combat_bucket is not None and (bucket - last_combat_bucket) > gap_buckets)
             ):
                 if in_fight and fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
                     file_fights_4plus += 1
@@ -1931,10 +2009,11 @@ def summarize_recording_training_value(
             if n_atk >= _LARGE_FIGHT_MIN_ATTACKERS:
                 file_sec_4plus += 0.1
             last_combat_bucket = bucket
+            prev_span = span
         if in_fight and fight_peak >= _LARGE_FIGHT_MIN_ATTACKERS:
             file_fights_4plus += 1
 
-        file_retreat_sec = round(sum(1 for v in bucket_retreat.values() if v) * 0.1, 1)
+        file_retreat_sec = round(len(bucket_retreat) * 0.1, 1)
         file_sec_4plus = round(file_sec_4plus, 1)
     else:
         file_fights_4plus = sum(c.fights_with_4plus_attackers for c in char_reports)
@@ -2035,22 +2114,29 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
     res = read_eqtraj_checked(path)
     integrity = check_recording_integrity(path, res)
     exclusions = read_recording_exclusions(path)
-    raw_stuck = check_recording_stuck_safety(res.frames, source=given_path)
+    gap_offsets = integrity.gap_offsets
+    raw_stuck = check_recording_stuck_safety(res.frames, source=given_path, gap_offsets=gap_offsets)
 
     applied = apply_recording_exclusions(
-        res.frames, exclusions, source=given_path, require_contiguous_ticks=False
+        res.frames,
+        exclusions,
+        source=given_path,
+        require_contiguous_ticks=False,
+        gap_offsets=gap_offsets,
     )
     kept_frames = [f for seg in applied.segments for f in seg.frames]
     kept_indices = [i for seg in applied.segments for i in seg.frame_indices]
     vel = check_recording_velocity_sanity(kept_frames, source=given_path)
     self_vel = check_recording_self_velocity_consistency(
-        kept_frames, source=given_path, frame_indices=kept_indices
+        kept_frames, source=given_path, frame_indices=kept_indices, gap_offsets=gap_offsets
     )
     kept_stuck = check_recording_stuck_safety(
-        kept_frames, source=given_path, frame_indices=kept_indices
+        kept_frames, source=given_path, frame_indices=kept_indices, gap_offsets=gap_offsets
     )
     lost_frames = None if integrity.report is None else integrity.report.lost
-    training_value = summarize_recording_training_value(applied.segments, lost_frames=lost_frames)
+    training_value = summarize_recording_training_value(
+        applied.segments, lost_frames=lost_frames, gap_offsets=gap_offsets
+    )
     return {
         "path": given_path,
         "file": path.name,
@@ -2076,6 +2162,7 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
                 "truncated": seg.truncated,
                 "terminated": seg.terminated,
                 "cut_by_exclusion": seg.cut_by_exclusion,
+                "cut_by_gap": seg.cut_by_gap,
             }
             for seg in applied.segments
         ],
@@ -2092,11 +2179,11 @@ def check_recording_integrity(
 ) -> RecordingIntegrityCheck:
     """Verify a `.eqtraj` file against its `.report.json` sidecar without discarding it.
 
-    A clean close requires the sidecar to exist and parse cleanly, `lost == 0`,
+    A clean close requires the sidecar to exist and explain all losses,
     `error is None`, no stream truncation, `report.bytes == file_size`, and
-    `report.frames == len(read_result.frames)`. Any mismatch, loss, error, or
-    missing/unreadable sidecar marks `clean=False` with a diagnostic `reason` so
-    training loaders can drop only the last episode per session and warn.
+    `report.frames == len(read_result.frames)`. Reject unverified gaps even in
+    legacy mode. For an incomplete close with trustworthy boundaries or an
+    older report without gaps, return a reason for dropping the final episodes.
     """
     path = Path(eqtraj_path)
     actual_bytes = path.stat().st_size
@@ -2104,6 +2191,8 @@ def check_recording_integrity(
 
     try:
         report = read_recording_report(path)
+    except InvalidRecordingGaps:
+        raise
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         return RecordingIntegrityCheck(
             clean=False,
@@ -2125,14 +2214,16 @@ def check_recording_integrity(
     reasons: list[str] = []
     if read_result.truncated:
         reasons.append(f"truncated stream ({read_result.truncation_reason or 'unexpected EOF'})")
-    if report.lost > 0:
+    if report.lost > 0 and not report.gaps:
         reasons.append(f"lost={report.lost}")
-    if report.error is not None:
-        reasons.append(f"error={report.error!r}")
     if report.bytes != actual_bytes:
         reasons.append(f"bytes mismatch (report={report.bytes}, file={actual_bytes})")
     if report.frames != parsed_frames:
         reasons.append(f"frames mismatch (report={report.frames}, parsed={parsed_frames})")
+    if report.gaps and reasons:
+        raise InvalidRecordingGaps("Cannot verify gap offsets: " + "; ".join(reasons))
+    if report.error is not None:
+        reasons.append(f"error={report.error!r}")
 
     if reasons:
         return RecordingIntegrityCheck(
@@ -2156,8 +2247,7 @@ def drop_last_episode_per_session(
 ) -> tuple[list[TrajectoryFrame], list[EpisodeKey]]:
     """Drop the highest `episode_id` for each `(agent_id, session_id)` present in `frames`.
 
-    Because the Rust writer stops at the first loss, every episode preceding the
-    final episode of each session is complete and kept.
+    Earlier episodes still need to be split at any reported gaps.
     """
     max_ep_by_session: dict[SessionKey, int] = {}
     for frame in frames:

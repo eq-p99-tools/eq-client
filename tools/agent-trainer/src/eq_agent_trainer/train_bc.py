@@ -236,6 +236,7 @@ class PreparedEpisode:
     truncated: bool = False
     terminated: bool = False
     cut_by_exclusion: bool = False
+    cut_by_gap: bool = False
     # Per-tick target_ptr identity `(kind, spawn_id, revision)` for tolerant creature matching:
     # kind 0=NoOp, 1=Clear, 2=Assist(member), 3=Entity(actor)
     target_ptr_identity: np.ndarray | None = None  # int64[L, 32, 3]
@@ -557,6 +558,7 @@ def prepare_episode(
     truncated: bool = False,
     terminated: bool = False,
     cut_by_exclusion: bool = False,
+    cut_by_gap: bool = False,
     started_after_cut: bool = False,
     is_group: bool = False,
     split_unit: tuple[Any, ...] | None = None,
@@ -799,6 +801,7 @@ def prepare_episode(
         truncated=truncated,
         terminated=terminated,
         cut_by_exclusion=cut_by_exclusion,
+        cut_by_gap=cut_by_gap,
         target_ptr_identity=target_ptr_identity,
         multi_target_choice=multi_target_choice,
         baseline_preds=baseline_preds,
@@ -2091,6 +2094,23 @@ def _resolve_dataset_paths(paths: Sequence[Path | str]) -> list[Path]:
     return resolved
 
 
+def _tank_targets_by_frame(
+    frames: Sequence[TrajectoryFrame], gap_offsets: tuple[int, ...]
+) -> list[int | None]:
+    """Only pair helpers and tanks within the same uninterrupted part of the file."""
+    clock = _recording_clock_ms(frames)
+    targets: list[int | None] = []
+    start = 0
+    for end in (*gap_offsets, len(frames)):
+        local_clock = {i - start: clock[i] for i in range(start, end)}
+        times, spawns = build_tank_target_timeline(frames[start:end], local_clock)
+        targets.extend(
+            lookup_tank_target_spawn_id(times, spawns, ms) for ms in local_clock.values()
+        )
+        start = end
+    return targets
+
+
 def load_episodes_from_paths(
     paths: Sequence[Path | str],
     cfg: BCTrainConfig,
@@ -2101,10 +2121,9 @@ def load_episodes_from_paths(
 
     Enforces:
     - Privacy checks on headers (`debug_text_included=False`) and every parsed frame.
-    - Sidecar report verification (`<file>.report.json`): on missing/invalid sidecar,
-      loss/error, stream truncation, or `bytes`/`frames` mismatch, keeps all complete
-      earlier episodes and drops only the last episode of each session in that file
-      with a warning.
+    - Verified report gaps cut every slot. Reject inconsistent gap data. For older
+      files with unexplained loss or an incomplete close, drop the last episode
+      of each session and warn.
     - Pause filtering: `Human` frames are excluded on `Headless` hosts and in any
       session that also contains `Heuristic` or `Model` frames (where `Human` ticks
       precede `arm()`). Recording-only `Graphical` `Human` sessions are kept.
@@ -2148,6 +2167,7 @@ def load_episodes_from_paths(
                 disallowed_human_sessions.add(skey)
 
         integrity = check_recording_integrity(file_path, res)
+        gap_offsets = integrity.gap_offsets
         file_obs_rev = None if integrity.report is None else integrity.report.observation_revision
         if not cfg.allow_legacy_recordings:
             validate_recording_observation_revision(
@@ -2179,6 +2199,7 @@ def load_episodes_from_paths(
             source=file_path.name,
             require_contiguous_ticks=True,
             dropped_episodes=dropped_set,
+            gap_offsets=gap_offsets,
         )
         if exclusions is not None and applied.excluded_frame_count > 0:
             LOGGER.info(
@@ -2211,13 +2232,13 @@ def load_episodes_from_paths(
             LOGGER.warning("%s", warning_msg)
 
         self_vel_report = check_recording_self_velocity_consistency(
-            kept_frames, source=file_path.name, frame_indices=kept_indices
+            kept_frames, source=file_path.name, frame_indices=kept_indices, gap_offsets=gap_offsets
         )
         for warning_msg in self_vel_report.warnings:
             LOGGER.warning("%s", warning_msg)
 
         stuck_report = check_recording_stuck_safety(
-            kept_frames, source=file_path.name, frame_indices=kept_indices
+            kept_frames, source=file_path.name, frame_indices=kept_indices, gap_offsets=gap_offsets
         )
         for slot_stat in stuck_report.slots:
             LOGGER.info(
@@ -2248,25 +2269,15 @@ def load_episodes_from_paths(
         file_is_group = recording_has_group(res.frames)
         if file_is_group and file_obs_rev is not None:
             group_file_revisions.add(file_obs_rev)
-        shared_ms_for_tank: dict[int, int] | None = None
-        tank_times: list[int] = []
-        tank_targets: list[int | None] = []
-        if file_is_group:
-            shared_ms_for_tank = _recording_clock_ms(res.frames)
-            tank_times, tank_targets = build_tank_target_timeline(res.frames, shared_ms_for_tank)
+        tank_targets = _tank_targets_by_frame(res.frames, gap_offsets) if file_is_group else []
 
         def _seg_tank_targets(
             seg: EpisodeSegment,
-            shared_ms: dict[int, int] | None = shared_ms_for_tank,
-            t_times: list[int] = tank_times,
             t_targets: list[int | None] = tank_targets,
         ) -> tuple[int | None, ...] | None:
-            if shared_ms is None or not t_times:
+            if not t_targets:
                 return None
-            return tuple(
-                lookup_tank_target_spawn_id(t_times, t_targets, shared_ms[f_idx])
-                for f_idx in seg.frame_indices
-            )
+            return tuple(t_targets[i] for i in seg.frame_indices)
 
         if manifest is not None:
             tr_segs, sel_segs, tst_segs = partition_segments_by_split_stretches(
@@ -2275,6 +2286,7 @@ def load_episodes_from_paths(
                 select_stretches=select_by_file.get(file_idx, ()),
                 test_stretches=test_by_file.get(file_idx, ()),
                 source=str(file_path),
+                gap_offsets=gap_offsets,
             )
             for role, role_segs in (("train", tr_segs), ("select", sel_segs), ("test", tst_segs)):
                 for seg in role_segs:
@@ -2352,6 +2364,7 @@ def load_episodes_from_paths(
                 truncated=seg.truncated,
                 terminated=seg.terminated,
                 cut_by_exclusion=seg.cut_by_exclusion,
+                cut_by_gap=seg.cut_by_gap,
                 started_after_cut=seg.started_after_cut,
                 is_group=is_group,
                 split_unit=split_unit,
