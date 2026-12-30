@@ -221,7 +221,8 @@ impl Host {
     }
 
     pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant) {
-        let crossing = matches!(plan.escape, Some(Exit::ZoneLine { .. })) && self.heard_zoned();
+        let line = matches!(plan.escape, Some(Exit::ZoneLine { .. }));
+        let crossing = line && self.heard_zoned();
         if let Some(world) = self.pull_world(now) {
             if !plan.zone.eq_ignore_ascii_case(world.zone()) {
                 let zone = world.zone().to_owned();
@@ -229,7 +230,7 @@ impl Host {
                     self.leave_plan(now);
                     return;
                 }
-            } else if crossing && self.retreat.bound() {
+            } else if (crossing || line && self.said_zoned()) && self.retreat.bound() {
                 self.leave_plan(now);
                 return;
             }

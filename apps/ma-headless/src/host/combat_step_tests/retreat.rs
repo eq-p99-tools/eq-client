@@ -273,7 +273,8 @@ fn respawn(party: &mut Party, slot: usize, second: u64, y: f32) {
     member.name = name.into();
     member.position.y = y;
     party.event(0, second, WorldEvent::Spawns(vec![member]));
-    let mut event = entered(8);
+    let earlier = party.slots[slot].host.world.session_id().unwrap();
+    let mut event = entered(earlier + 1);
     if let ClientEvent::World(WorldEvent::Entered { player, .. }) = &mut event {
         player.name = name.into();
         player.position = WorldPosition {
@@ -1313,4 +1314,82 @@ fn a_failed_crossing_restores_taunt_on_the_spot() {
         Some(eq_client_agent::Ability::Taunt)
     );
     assert!(!party.slots[1].host.retreat.across());
+}
+
+#[test]
+fn a_crossing_known_before_a_death_ends_the_plan_after_the_bind() {
+    // Heard on the way, heard while dead, or this member's own crossing.
+    for known in ["alive", "dead", "own"] {
+        let mut party = zone_line_party();
+        line(&mut party, 0, "Tarin", "run");
+        line(&mut party, 1, "Rin", "run");
+        assert_eq!(party.tick(1), ESCAPE);
+        let now = party.start + Duration::from_secs(2);
+        enter_destination(&mut party, 0, now);
+        roster(&mut party, 0, 2);
+        party.event(1, 2, WorldEvent::Despawn(43));
+        party.step(2);
+        assert!(party.slots[0].host.group_line(now, false));
+        let slot = usize::from(known != "own");
+        if known == "alive" {
+            line(&mut party, 1, "Rin", "zoned");
+        }
+        party.event(
+            slot,
+            3,
+            WorldEvent::ZoningAnswer(Admitted {
+                session_id: if slot == 0 { 8 } else { 7 },
+                event: eq_client_core::ZoningAnswer::DeathBind,
+            }),
+        );
+        if known == "dead" {
+            line(&mut party, 1, "Rin", "zoned");
+        }
+        party.step(3);
+        respawn(&mut party, slot, 4, 2.);
+        party.step(5);
+        let now = party.start + Duration::from_secs(5);
+        let host = &mut party.slots[slot].host;
+        assert!(host.retreat.bound() && !host.in_run(now), "{known}");
+        assert!(host.camp_due(now), "{known}");
+    }
+}
+
+#[test]
+fn only_the_dead_are_not_waited_for_at_the_gathering_point() {
+    // A planned member missing from the group window is still waited for.
+    for dead in [true, false] {
+        let mut party = zone_line_party();
+        line(&mut party, 0, "Tarin", "run");
+        if dead {
+            die(&mut party, 2, 1);
+        }
+        assert_eq!(party.tick(1), ESCAPE);
+        let now = party.start + Duration::from_secs(2);
+        enter_destination(&mut party, 0, now);
+        party.event(
+            0,
+            2,
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: vec!["Rin".into(), "Tarin".into()],
+            }),
+        );
+        let mut friend = attacker();
+        friend.kind = SpawnKind::Player;
+        friend.spawn_id = 44;
+        friend.name = "Tarin".into();
+        friend.position = WorldPosition {
+            x: 1.,
+            y: 2.,
+            z: 4.,
+            heading: 0.,
+        };
+        party.event(0, 2, WorldEvent::Spawns(vec![friend]));
+        party.step(2);
+        assert!(party.slots[0].host.group_line(now, false));
+        party.step(3);
+        let now = party.start + Duration::from_secs(3);
+        assert_eq!(party.slots[0].host.camp_due(now), dead);
+    }
 }

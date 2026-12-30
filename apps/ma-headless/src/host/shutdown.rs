@@ -89,8 +89,11 @@ impl Host {
         // Do not ask what ended the camp or wait for the hit. The stand, the
         // end of the camp and the damage can arrive in any order.
         self.phase = match (self.phase, status) {
-            // The old preparation can be abandoned after a transfer begins.
-            (CampPhase::Transferring, CampStatus::Abandoned { .. }) => return Ok(()),
+            // The old camp can be abandoned after a transfer begins. One that
+            // reached the session after the death is refused there.
+            (CampPhase::Transferring, CampStatus::Abandoned { .. } | CampStatus::Rejected(_)) => {
+                return Ok(());
+            }
             // Our own stand is still on its way.
             (StandRequested, CampStatus::Abandoned { by }) if *by != CampEnd::Stunned => StandingUp,
             (Preparing | StandRequested, CampStatus::Abandoned { .. }) => Recover,

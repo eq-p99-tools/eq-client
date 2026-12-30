@@ -226,12 +226,14 @@ impl Signals {
         });
     }
 
-    // Keep sightings across a bind in the same zone. Chat and calls
-    // belong only to the admission that received them.
+    // Keep sightings across a bind in the same zone, and a known crossing:
+    // a member who dies after it still has nobody to wait for at camp.
+    // Other chat and calls belong only to the admission that received them.
     pub(super) fn reset_admission(&mut self) {
         *self = Self {
             seen: std::mem::take(&mut self.seen),
             zone: std::mem::take(&mut self.zone),
+            crossing: std::mem::take(&mut self.crossing),
             ..Self::default()
         };
     }
@@ -294,7 +296,7 @@ impl Signals {
                 // The group window excludes self. An echo must never replace
                 // our own Sent state, even if another member speaks too.
                 if self.crossing != CrossingCall::Sent
-                    && world.in_world()
+                    && (world.in_world() || world.is_dead())
                     && self.zone == world.zone()
                     && self.seen.iter().any(|n| n.eq_ignore_ascii_case(&sender))
                     && world.group_member(&sender).is_none()
