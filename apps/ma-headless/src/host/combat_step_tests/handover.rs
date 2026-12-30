@@ -553,3 +553,100 @@ fn a_late_helper_times_the_fight_from_its_own_first_sighting() {
         GoalDirective::HoldCamp { .. }
     ));
 }
+
+// The tank is stunned or left behind after its first swing. The second
+// helper keeps hitting, and the first only sees the creature.
+fn alone(party: &mut Party, second: u64) -> [(bool, u64, AgentIntent); 2] {
+    party.event(
+        2,
+        second,
+        WorldEvent::Damage(Damage {
+            source_id: 9,
+            target_id: 42,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(1),
+            push: None,
+        }),
+    );
+    party.tick(second);
+    helpers(party, second)
+}
+
+#[test]
+fn a_helper_finishes_its_fight_when_the_tank_stops_swinging() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    for second in 3..20 {
+        let [_, (assists, _, intent)] = alone(&mut party, second);
+        assert!(assists && fights(&intent, 42), "{second} {intent:?}");
+    }
+    // Once nobody fights any more, the assist ends although the creature
+    // still stands in the circle.
+    party.tick(40);
+    assert!(helpers(&mut party, 40).iter().all(|(assists, ..)| !assists));
+}
+
+#[test]
+fn helpers_finish_a_lone_runner_that_the_tank_cannot_reach() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    for i in 0..3 {
+        party.event(
+            i,
+            3,
+            WorldEvent::HealthPercent {
+                spawn_id: 42,
+                percent: 15,
+            },
+        );
+    }
+    for second in 3..14_u16 {
+        put(
+            &mut party,
+            second.into(),
+            42,
+            2. + f32::from(second) * 2.5,
+            2.5,
+        );
+        for (assists, _, intent) in alone(&mut party, second.into()) {
+            assert!(assists && fights(&intent, 42), "{second} {intent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_blow_on_the_tank_hands_over_a_pulled_creature_before_its_first_swing() {
+    let mut party = arrival();
+    on_tank(&mut party, 2, 42);
+    party.tick(2);
+    party.tick(3);
+    for (assists, _, intent) in helpers(&mut party, 3) {
+        assert!(assists && fights(&intent, 42), "{intent:?}");
+    }
+}
+
+#[test]
+fn a_healer_never_takes_up_the_tanks_opponent() {
+    let mut party = arrival();
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"][2] = "healer".into();
+    party.plan = serde_json::from_value(plan).unwrap();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    let [(puller, ..), (healer, ..)] = helpers(&mut party, 2);
+    assert!(puller && !healer);
+}
+
+#[test]
+fn helpers_stay_at_camp_when_the_tank_fights_outside() {
+    let mut party = standing();
+    // The creature stands in the circle, the tank swings from outside.
+    put(&mut party, 2, 44, 46., 0.);
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    assert!(helpers(&mut party, 2).iter().all(|(assists, ..)| !assists));
+}

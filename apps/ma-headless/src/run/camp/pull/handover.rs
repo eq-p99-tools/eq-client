@@ -53,9 +53,13 @@ pub(super) fn observe(
             .filter_map(|(id, victim)| inside(id).then_some((local(world, id)?, victim)))
     };
     let observed = eq_client_agent::tank_opponent(tank.0, swings, threats());
+    // A stunned tank or one that falls behind a runner stops swinging. The
+    // helper then finishes the fight it is in.
+    let fighting = active && host.camp_member(now).is_some_and(|m| m.fighting);
     let recent = previous.as_ref().filter(|a| {
-        a.last_contact
-            .is_some_and(|at| now.saturating_duration_since(at) < SWING_MEMORY)
+        (fighting
+            || a.last_contact
+                .is_some_and(|at| now.saturating_duration_since(at) < SWING_MEMORY))
             && local(world, a.opponent.0) == Some(a.opponent)
             && inside(a.opponent.0)
     });
