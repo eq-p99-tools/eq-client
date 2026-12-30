@@ -414,3 +414,80 @@ def test_fixed_split_refuses_stretch_cutting_fight_and_accepts_quiet_gap_borders
     prepared = load_episodes_from_paths([rec], BCTrainConfig(device="cpu", split_file=str(m_clean)))
     train_eps, select_eps, test_eps = split_prepared_episodes_by_manifest(prepared)
     assert len(train_eps) > 0 and len(select_eps) > 0 and len(test_eps) > 0
+
+
+def _exclude_ticks(rec: Path, first: int, last: int) -> None:
+    write_recording_exclusions(
+        rec,
+        RecordingExclusions(
+            exclusions=tuple(
+                RecordingExclusion(
+                    slot=slot, from_tick=first, to_tick=last, episode_id=1, reason="test"
+                )
+                for slot in (1, 2)
+            )
+        ),
+    )
+
+
+def test_exclusions_never_move_a_fixed_stretch(tmp_path: Path) -> None:
+    """The same manifest holds out the same frames after the recording's start is excluded."""
+    rec = _write_group_recording(
+        tmp_path / "R1" / "out" / "run.eqtraj",
+        session_base=7000,
+        n_ticks=180,
+        hp_by_tick={t: 17 for t in range(60, 120)},
+    )
+    manifest = _write_manifest(
+        tmp_path / "split.json",
+        select=[{"recording": "R1", "start_sec": 13.0, "end_sec": 16.0}],
+        test=[{"recording": "R1", "start_sec": 6.0, "end_sec": 12.0}],
+    )
+    cfg = BCTrainConfig(device="cpu", split_file=str(manifest))
+    for exclude in (False, True):
+        if exclude:
+            _exclude_ticks(rec, 0, 29)
+        _, select_eps, test_eps = split_prepared_episodes_by_manifest(
+            load_episodes_from_paths([rec], cfg)
+        )
+        # Both characters, the same six seconds, and nothing else.
+        assert sorted((ep.key[0], ep.length) for ep in test_eps) == [(1, 60), (2, 60)]
+        for ep in test_eps:
+            hp = torch.from_numpy(ep.self_vec[:, 0])
+            assert torch.all(torch.isclose(hp, torch.tensor(0.17), atol=1e-3))
+        assert sorted((ep.key[0], ep.length) for ep in select_eps) == [(1, 30), (2, 30)]
+
+
+def test_an_excluded_middle_does_not_make_two_fights(tmp_path: Path) -> None:
+    rec = _write_group_recording(
+        tmp_path / "F1" / "out" / "run.eqtraj",
+        session_base=8000,
+        n_ticks=180,
+        fight_ticks=range(20, 141),
+    )
+    _exclude_ticks(rec, 50, 119)
+    manifest = _write_manifest(
+        tmp_path / "split.json",
+        select=[{"recording": "F1", "start_sec": 8.0, "end_sec": 17.0}],
+        test=[],
+    )
+    with pytest.raises(ValueError, match="cuts fight"):
+        load_episodes_from_paths([rec], BCTrainConfig(device="cpu", split_file=str(manifest)))
+
+
+def test_a_stretch_must_end_within_the_recording(tmp_path: Path) -> None:
+    rec = _write_group_recording(
+        tmp_path / "R1" / "out" / "run.eqtraj", session_base=9000, n_ticks=100
+    )
+    for end_sec, fits in ((10.0, True), (100.0, False)):
+        manifest = _write_manifest(
+            tmp_path / "split.json",
+            select=[{"recording": "R1", "start_sec": 5.0, "end_sec": end_sec}],
+            test=[],
+        )
+        cfg = BCTrainConfig(device="cpu", split_file=str(manifest))
+        if fits:
+            assert load_episodes_from_paths([rec], cfg)
+        else:
+            with pytest.raises(ValueError, match="ends after the recording"):
+                load_episodes_from_paths([rec], cfg)

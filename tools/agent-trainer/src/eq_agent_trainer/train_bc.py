@@ -2018,6 +2018,7 @@ def load_episodes_from_paths(
         if manifest is not None:
             tr_segs, sel_segs, tst_segs = partition_segments_by_split_stretches(
                 applied.segments,
+                frames=res.frames,
                 select_stretches=select_by_file.get(file_idx, ()),
                 test_stretches=test_by_file.get(file_idx, ()),
                 source=str(file_path),

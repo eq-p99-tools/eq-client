@@ -54,6 +54,8 @@ _JUMP_EVENT_KINDS: frozenset[str] = frozenset({"ZoneChanged", "SelfRespawned", "
 _SELF_VEL_JUMP_DIST = 25.0
 # Matches `SWING_MEMORY = Duration::from_secs(5)` in crates/eq-client-agent/src/goal.rs.
 _FIGHT_GAP_MS = 5_000
+# A split stretch may end this long after the last frame, so a rounded end still fits.
+_SPLIT_END_TOLERANCE_MS = 1_000
 _LARGE_FIGHT_MIN_ATTACKERS = 4
 _CALM_NEARBY_RADIUS = 60.0
 _LOW_HP_PCT_THRESHOLD = 40
@@ -721,11 +723,23 @@ def _shared_file_clock_ms(segments: Sequence[EpisodeSegment]) -> dict[int, int]:
     file in decision order, which makes the file position the common order. Each slot joins the
     clock where its first frame stands, and the clock never runs backward along the file.
     """
-    ordered = sorted(
-        (f_idx, seg.key[0], frame.obs.tick_ms)
-        for seg in segments
-        for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+    return _clock_ms(
+        sorted(
+            (f_idx, seg.key[0], frame.obs.tick_ms)
+            for seg in segments
+            for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+        )
     )
+
+
+def _recording_clock_ms(frames: Sequence[TrajectoryFrame]) -> dict[int, int]:
+    """Shared clock of a whole recording. It starts at the first recorded frame, so a time in a
+    split manifest keeps its meaning when exclusions change.
+    """
+    return _clock_ms((i, frame.agent_id, frame.obs.tick_ms) for i, frame in enumerate(frames))
+
+
+def _clock_ms(ordered: Iterable[tuple[int, int, int]]) -> dict[int, int]:
     clock = 0
     offsets: dict[int, int] = {}
     shared: dict[int, int] = {}
@@ -984,25 +998,24 @@ def resolve_split_manifest_recordings(
     return dict(select_by_file), dict(test_by_file)
 
 
-def recording_fight_intervals_ms(segments: Sequence[EpisodeSegment]) -> list[tuple[int, int]]:
+def recording_fight_intervals_ms(frames: Sequence[TrajectoryFrame]) -> list[tuple[int, int]]:
     """Return sorted `(start_ms, end_ms)` fight intervals on the recording's shared clock.
+
+    Takes every recorded frame, because an exclusion in the middle of a fight doesn't make two
+    independent fights of it.
 
     Uses the same `_FIGHT_GAP_MS` (5 s) combat-continuity rule and attacking living NPC definition
     as `summarize_recording_training_value`.
     """
-    non_empty = [seg for seg in segments if seg.frames]
-    if not non_empty:
-        return []
-    shared_ms = _shared_file_clock_ms(non_empty)
-    combat_ms_set: set[int] = set()
-    for seg in non_empty:
-        for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True):
-            living = _living_npcs_by_spawn_id(frame)
-            if any(
-                actor.is_hitting_me or actor.hitting_group_member is not None
-                for actor in living.values()
-            ):
-                combat_ms_set.add(shared_ms[f_idx])
+    shared_ms = _recording_clock_ms(frames)
+    combat_ms_set = {
+        shared_ms[i]
+        for i, frame in enumerate(frames)
+        if any(
+            actor.is_hitting_me or actor.hitting_group_member is not None
+            for actor in _living_npcs_by_spawn_id(frame).values()
+        )
+    }
     if not combat_ms_set:
         return []
 
@@ -1021,31 +1034,41 @@ def recording_fight_intervals_ms(segments: Sequence[EpisodeSegment]) -> list[tup
 def partition_segments_by_split_stretches(
     segments: Sequence[EpisodeSegment],
     *,
+    frames: Sequence[TrajectoryFrame],
     select_stretches: Sequence[SplitStretch],
     test_stretches: Sequence[SplitStretch],
     source: str,
 ) -> tuple[list[EpisodeSegment], list[EpisodeSegment], list[EpisodeSegment]]:
     """Partition one recording's segments into `(train, select, test)` without cutting fights.
 
-    Refuses any stretch that contains zero kept frames, overlaps another stretch, or starts/ends
-    inside an active fight interval. Slices cut at a stretch boundary receive `truncated=True`,
-    `terminated=False`, and `started_after_cut=True` on the following slice so recurrent state
-    resets cleanly and no held-out frame can enter a training window's warm-up prefix.
+    `frames` are all frames of the recording, before exclusions: stretch times and fights count
+    from them, never from what the exclusions left. Refuses any stretch that contains zero kept
+    frames, ends after the recording, or starts/ends inside an active fight interval. Slices cut
+    at a stretch boundary receive `truncated=True`, `terminated=False`, and
+    `started_after_cut=True` on the following slice so recurrent state resets cleanly and no
+    held-out frame can enter a training window's warm-up prefix.
     """
     non_empty = [seg for seg in segments if seg.frames]
     if not select_stretches and not test_stretches:
         return (list(non_empty), [], [])
 
-    shared_ms = _shared_file_clock_ms(non_empty)
-    all_clk = list(shared_ms.values())
-    fights_ms = recording_fight_intervals_ms(non_empty)
+    shared_ms = _recording_clock_ms(frames)
+    kept_clk = [shared_ms[i] for seg in non_empty for i in seg.frame_indices]
+    last_ms = max(shared_ms.values(), default=0)
+    fights_ms = recording_fight_intervals_ms(frames)
 
     def _validate_stretch(stretch: SplitStretch, role: str) -> None:
         s_ms, e_ms = stretch.start_ms, stretch.end_ms
-        if not any(s_ms <= clk < e_ms for clk in all_clk):
+        if not any(s_ms <= clk < e_ms for clk in kept_clk):
             raise ValueError(
                 f"Split manifest {role!r} stretch {stretch.recording!r} "
                 f"[{stretch.start_sec}..{stretch.end_sec}s) matches zero kept frames in {source}"
+            )
+        if e_ms > last_ms + _SPLIT_END_TOLERANCE_MS:
+            raise ValueError(
+                f"Split manifest {role!r} stretch {stretch.recording!r} "
+                f"[{stretch.start_sec}..{stretch.end_sec}s) ends after the recording, "
+                f"whose last frame is at {last_ms / 1000.0:.1f}s in {source}"
             )
         for f_start, f_end in fights_ms:
             if (f_start < s_ms <= f_end) or (f_start < e_ms <= f_end):
