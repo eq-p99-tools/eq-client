@@ -52,10 +52,7 @@ impl Cover {
         if threats.is_empty() {
             return;
         }
-        if let Some(tank) = view.member(plan, &Role::MainTank) {
-            if !inside(tank.0) {
-                return;
-            }
+        if let Some(tank) = view.member(plan, &Role::MainTank).filter(|t| inside(t.0)) {
             let Some(session) = world.session_id() else {
                 return;
             };
@@ -81,10 +78,7 @@ impl Cover {
             }
         }
 
-        // A Warrior already holding the attacker cannot taunt it off itself.
-        // Keep the emergency defense health floor and let the normal policy
-        // check reach, skill and cooldown before it tries Taunt.
-        let mut warriors = plan
+        let warriors = plan
             .roles
             .iter()
             .enumerate()
@@ -107,11 +101,16 @@ impl Cover {
                 .then_some(id)
             })
             .collect::<Vec<_>>();
+        // Reserve every Warrior already holding one or more attackers
+        // before assigning the others in victim health order.
         threats.sort_unstable();
-        for (_, attacker, victim) in threats {
-            if let Some(i) = warriors.iter().position(|&id| id != victim)
-                && warriors.remove(i) == me.spawn_id
-            {
+        let free = warriors
+            .iter()
+            .filter(|&&id| !threats.iter().any(|&(_, _, victim)| victim == id));
+        threats.sort_unstable();
+        let unheld = threats.iter().filter(|t| !warriors.contains(&t.2));
+        for (&warrior, &(_, attacker, _)) in free.zip(unheld) {
+            if warrior == me.spawn_id {
                 // Class is visible to everyone. Only this Warrior knows
                 // whether it can actually Taunt. Keep assisting if it cannot.
                 let taunt = eq_client_agent::Ability::Taunt;
