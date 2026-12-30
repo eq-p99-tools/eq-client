@@ -22,7 +22,8 @@ type Key = (u16, u64);
 pub(crate) struct Swings {
     incoming: BTreeSet<Key>,
     outgoing: BTreeSet<Key>,
-    seen: BTreeSet<(Key, Key)>,
+    // Preserve receipt order so a target switch within one beat is visible.
+    seen: Vec<(Key, Key)>,
 }
 
 impl Swings {
@@ -31,7 +32,7 @@ impl Swings {
             && let (Some(from), Some(to)) = (world.spawn(hit.source_id), world.spawn(hit.target_id))
         {
             self.seen
-                .insert(((hit.source_id, from.revision), (hit.target_id, to.revision)));
+                .push(((hit.source_id, from.revision), (hit.target_id, to.revision)));
         }
         if let Some(key) = eq_client_agent::melee_opponent(world, hit) {
             if world.is_player(hit.source_id) {
@@ -55,7 +56,6 @@ pub(crate) struct Pull {
     observers: [Observer; 6],
     departed: [bool; 6],
     survivors_across: bool,
-    assisting: bool,
 }
 
 // Two members can briefly volunteer at once. Each keeps its own target,
@@ -65,6 +65,7 @@ pub(crate) struct Track {
     pub tag: Option<Key>,
     active: Option<Flight>,
     walk: walk::Walk,
+    assist: Option<handover::Assist>,
     failed: BTreeMap<walk::Target, Instant>,
 }
 
@@ -157,6 +158,7 @@ impl Pull {
             let role = &plan.roles[index];
             let track = &mut self.tracks[index];
             let tag = track.tag.take();
+            let previous = track.assist.take();
             let puller = host.pull_slot(plan, now);
             let own = puller == Some(index);
             if host.retreat.called() {
@@ -204,11 +206,13 @@ impl Pull {
             } else {
                 self.observers[index].observe(&view, plan, now, &mut held);
             }
+            if !host.retreat.bound() {
+                track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
+            }
             let follows = host.retreat.bound()
                 || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
             host.set_hold(PullHold::new(own && !held.is_empty(), held).follow_tank(follows));
         }
-        self.assisting = handover::assisting(plan, sessions, now, self.assisting);
         for session in sessions {
             session.host.swings.clear();
         }
@@ -306,6 +310,7 @@ impl Flight {
             if creature.arrived.is_some_and(|at| {
                 (!is_tank && tank.is_none())
                     || swung
+                    || tank.is_some_and(|id| view.swings.seen.contains(&(key, id)))
                     || now.duration_since(at) >= Duration::from_secs(4)
             }) {
                 creature.released = true;

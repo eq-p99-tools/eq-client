@@ -108,12 +108,12 @@ fn tank_taunts_and_the_others_wait_for_its_swing_even_when_it_misses() {
             Some(true)
         );
     }
-    party.event(1, 4, WorldEvent::Despawn(42));
+    party.event(0, 4, WorldEvent::Despawn(42));
     assert_eq!(party.tick(4), Phase::Hold);
 }
 
 #[test]
-fn a_lost_roster_binding_or_a_different_tank_target_ends_the_assist() {
+fn only_local_evidence_ends_each_helpers_assist() {
     let mut party = arrival();
     party.swing(1, 2, 9, 42);
     assert!(matches!(party.tick(2), Phase::Assist(44, _)));
@@ -145,21 +145,55 @@ fn a_lost_roster_binding_or_a_different_tank_target_ends_the_assist() {
     party.tick(4);
     assert!(matches!(
         decision(&mut party, 2, 4).obs.goal,
+        GoalDirective::AssistMember { .. }
+    ));
+    party.event(2, 5, WorldEvent::Despawn(42));
+    party.tick(5);
+    assert!(matches!(
+        decision(&mut party, 2, 5).obs.goal,
         GoalDirective::HoldCamp { .. }
     ));
 }
 
 #[test]
-fn a_tank_that_cannot_swing_releases_at_four_seconds_without_an_assist() {
+fn a_helper_that_missed_the_swing_asks_after_seeing_the_tank_under_attack() {
+    let mut party = standing();
+    // Only one helper sees the tank swing. The other sees an attacker.
+    party.swing(0, 2, 44, 42);
+    party.swing(2, 2, 42, 44);
+    assert!(matches!(party.tick(2), Phase::Assist(44, _)));
+    let late = decision(&mut party, 2, 2);
+    assert!(matches!(
+        late.obs.goal,
+        GoalDirective::AssistMember {
+            member_spawn_id: 44,
+            ..
+        }
+    ));
+    let intent = HeuristicMeleePolicy::default().decide(&late);
+    assert!(
+        matches!(
+            intent.combat.target,
+            Some(eq_client_agent::TargetAction::Assist {
+                member_spawn_id: 44,
+                ..
+            })
+        ),
+        "{intent:?}"
+    );
+}
+
+#[test]
+fn a_helper_asks_after_four_seconds_without_a_tank_swing() {
     let mut party = arrival();
     party.incoming(4, 42);
     party.tick(4);
     wait_for_tank(decision(&mut party, 0, 4));
     wait_for_tank(decision(&mut party, 2, 4));
-    assert_eq!(party.tick(5), Phase::Hold);
+    assert!(matches!(party.tick(5), Phase::Assist(44, _)));
     for i in [0, 2] {
         let step = decision(&mut party, i, 5);
-        assert!(matches!(step.obs.goal, GoalDirective::HoldCamp { .. }));
+        assert!(matches!(step.obs.goal, GoalDirective::AssistMember { .. }));
         assert!(step.obs.target.unwrap().combat.goal_authorized);
     }
 }
@@ -481,4 +515,138 @@ fn the_group_still_fights_when_its_tank_is_dead() {
         assert_eq!(nearby.filter(|a| a.combat.goal_authorized).count(), 2);
         assert!(fights(&HeuristicMeleePolicy::default().decide(&step), 42));
     }
+}
+
+#[test]
+fn a_helper_hit_before_the_first_swing_can_defend_immediately() {
+    let mut party = arrival();
+    party.swing(2, 2, 42, 9);
+    assert_eq!(party.tick(2), Phase::Hold);
+    let helper = decision(&mut party, 2, 2);
+    assert!(matches!(
+        helper.obs.goal,
+        GoalDirective::AssistMember {
+            member_spawn_id: 44,
+            ..
+        }
+    ));
+    assert!(helper.obs.target.as_ref().unwrap().combat.goal_authorized);
+}
+
+#[test]
+fn a_late_helper_times_the_fight_from_its_own_first_sighting() {
+    let mut party = standing();
+    party.swing(2, 3, 42, 43);
+    party.tick(3);
+    party.tick(6);
+    assert!(matches!(
+        decision(&mut party, 2, 6).obs.goal,
+        GoalDirective::HoldCamp { .. }
+    ));
+    party.tick(7);
+    assert!(matches!(
+        decision(&mut party, 2, 7).obs.goal,
+        GoalDirective::AssistMember { .. }
+    ));
+    assert!(matches!(
+        decision(&mut party, 0, 7).obs.goal,
+        GoalDirective::HoldCamp { .. }
+    ));
+}
+
+// The tank is stunned or left behind after its first swing. The second
+// helper keeps hitting, and the first only sees the creature.
+fn alone(party: &mut Party, second: u64) -> [(bool, u64, AgentIntent); 2] {
+    party.event(
+        2,
+        second,
+        WorldEvent::Damage(Damage {
+            source_id: 9,
+            target_id: 42,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(1),
+            push: None,
+        }),
+    );
+    party.tick(second);
+    helpers(party, second)
+}
+
+#[test]
+fn a_helper_finishes_its_fight_when_the_tank_stops_swinging() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    for second in 3..20 {
+        let [_, (assists, _, intent)] = alone(&mut party, second);
+        assert!(assists && fights(&intent, 42), "{second} {intent:?}");
+    }
+    // Once nobody fights any more, the assist ends although the creature
+    // still stands in the circle.
+    party.tick(40);
+    assert!(helpers(&mut party, 40).iter().all(|(assists, ..)| !assists));
+}
+
+#[test]
+fn helpers_finish_a_lone_runner_that_the_tank_cannot_reach() {
+    let mut party = arrival();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    for i in 0..3 {
+        party.event(
+            i,
+            3,
+            WorldEvent::HealthPercent {
+                spawn_id: 42,
+                percent: 15,
+            },
+        );
+    }
+    for second in 3..14_u16 {
+        put(
+            &mut party,
+            second.into(),
+            42,
+            2. + f32::from(second) * 2.5,
+            2.5,
+        );
+        for (assists, _, intent) in alone(&mut party, second.into()) {
+            assert!(assists && fights(&intent, 42), "{second} {intent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_blow_on_the_tank_hands_over_a_pulled_creature_before_its_first_swing() {
+    let mut party = arrival();
+    on_tank(&mut party, 2, 42);
+    party.tick(2);
+    party.tick(3);
+    for (assists, _, intent) in helpers(&mut party, 3) {
+        assert!(assists && fights(&intent, 42), "{intent:?}");
+    }
+}
+
+#[test]
+fn a_healer_never_takes_up_the_tanks_opponent() {
+    let mut party = arrival();
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"][2] = "healer".into();
+    party.plan = serde_json::from_value(plan).unwrap();
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    let [(puller, ..), (healer, ..)] = helpers(&mut party, 2);
+    assert!(puller && !healer);
+}
+
+#[test]
+fn helpers_stay_at_camp_when_the_tank_fights_outside() {
+    let mut party = standing();
+    // The creature stands in the circle, the tank swings from outside.
+    put(&mut party, 2, 44, 46., 0.);
+    party.swing(1, 2, 9, 42);
+    party.tick(2);
+    assert!(helpers(&mut party, 2).iter().all(|(assists, ..)| !assists));
 }

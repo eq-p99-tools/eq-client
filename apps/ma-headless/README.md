@@ -175,8 +175,10 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
-Once everyone is holding camp, quiet and at or above their own
-`--rest-below` threshold, the puller picks the nearest visible NPC matching
+The puller checks its own rest, combat and position, and waits if it
+sees a group member under attack. It uses the group window and chat
+to check support. A helper's private goal, connection and rest settings
+cannot block departure. The puller picks the nearest visible NPC matching
 a planned name and spawn area outside camp. A fresh sighting after a fight
 can include a creature that appeared during the fight. A kill never rules
 out a visible replacement or a second creature in the same area.
@@ -208,18 +210,19 @@ while the puller selects, considers and fires.
 The five-second progress check follows the planned route around obstacles
 and uses direct distance when there is no route. Ordinary returns still
 defend against attackers. With a tag, the puller keeps walking home while
-the others wait for the opponent to reach camp. The tank goes first and
-the others wait for its first swing or four seconds. A member at camp
-can defend itself immediately. Each additional attacker has its own wait.
+the others wait for the opponent to reach camp. The tank goes first.
+Each helper watches the tank through its own roster. It starts assisting
+on a tank swing (including a miss), when it sees the attacker fighting
+the tank or hitting the helper, or after four seconds of seeing the fight
+inside camp. A helper who missed the swing can ask the tank for its target
+through the normal assist command. A helper can defend itself immediately.
 
 At handover the tank uses Taunt when it is ready and the opponent is
-in melee range and attacking a groupmate. A hit on the tank alone does
-not release the others. After the tank swings, even if it misses, the
-puller and damage dealers at camp assist the tank. They keep assisting
-when it switches to another opponent in camp. Each member resolves the
-tank through its own group roster. The others return to ordinary camp
-defense if the tank is missing, has no opponent, leaves the circle by
-more than 10 units or cannot swing within four seconds.
+in melee range and attacking a groupmate. A private target change on the
+tank's screen does not change another member's goal. Helpers keep
+assisting through visible switches at camp. They resume ordinary camp
+defense when the tank disappears, the fight ends or the tank or opponent
+moves more than 10 units beyond the circle.
 
 A helper finishes the opponent it is fighting, even when another one
 hits it, because the tank takes that one back. A fleeing opponent still
@@ -404,7 +407,7 @@ slot failed.
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and
 `"essential_players": ["Name"]` for people. A spawn entry can set `"hard": true`.
-The puller checks only before leaving. It pauses for "low mana, hold pulls"
+The puller checks only before leaving. It pauses for "low mana", "low mana, hold pulls"
 (also "lom" and "oom") from an essential member until "ready" or 90 seconds
 of silence. Casters repeat every 30 seconds while low between pulls.
 

@@ -1,20 +1,36 @@
 use super::*;
 
 #[test]
-fn fighting_or_still_returning_blocks_a_new_pull() {
+fn only_visible_fighting_and_position_block_the_pull() {
     let mut party = Party::setup(Some(&mut camp_floor()));
-    party.swing(2, 0, 45, 9);
+    party.swing(0, 0, 45, 90);
     party.tick(0);
     assert_eq!(party.pull.stage(), "waiting");
 
     let mut party = Party::setup(Some(&mut camp_floor()));
-    party.slots[2].host.camp_phase = Some(Phase::Return);
+    // The tank appears outside, even though its own session is at camp.
+    let position = |y| WorldEvent::Position {
+        spawn_id: 44,
+        position: WorldPosition {
+            x: 1.,
+            y,
+            z: 4.,
+            heading: 0.,
+        },
+        velocity: [0.; 3],
+        forward: 0.,
+        turn: 0.,
+    };
+    party.event(0, 0, position(50.));
     assert_eq!(party.tick(0), Phase::Hold);
+    party.event(0, 1, position(2.));
+    party.slots[2].host.camp_phase = Some(Phase::Return);
+    party.swing(2, 1, 45, 9);
     assert!(matches!(party.retry(1), Phase::WalkOut(_)));
 }
 
 #[test]
-fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
+fn gate_checks_the_support_health_visible_to_the_puller() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let settings = args(&[
         "--sessions",
@@ -29,7 +45,7 @@ fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
         "--rest-below",
         "70",
     ]);
-    party.slots[2].host.options = settings
+    party.slots[0].host.options = settings
         .clients(group::roster_field)
         .unwrap()
         .pop()
@@ -37,10 +53,10 @@ fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
         .options;
     for percent in [69, 70] {
         party.event(
-            2,
+            0,
             0,
             WorldEvent::HealthPercent {
-                spawn_id: 9,
+                spawn_id: 44,
                 percent,
             },
         );
@@ -52,6 +68,7 @@ fn gate_checks_each_slots_threshold_before_the_first_rest_decision() {
 fn departing_damage_dealer_does_not_block_pulls_but_departing_tank_does() {
     for slot in [1, 2] {
         let mut party = Party::setup(Some(&mut camp_floor()));
+        party.event(0, 0, WorldEvent::Despawn([43, 44, 90][slot]));
         let host = &mut party.slots[slot].host;
         host.receive(
             ClientEvent::Progress(ConnectionStage::ConnectingZone),
@@ -250,4 +267,40 @@ fn only_the_same_incoming_line_waits_ten_seconds() {
     assert!(!host.group_line(at(9), true));
     assert!(host.group_line(at(10), true));
     assert!(!host.group_line(at(11), true));
+}
+
+#[test]
+fn an_essential_player_without_a_session_can_hold_and_release_pulls() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["essential_players"] = serde_json::json!(["Lina"]);
+    party.plan = serde_json::from_value(plan).unwrap();
+    party.event(
+        0,
+        1,
+        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: ["Rin", "Tarin", "Tavi", "Lina"].map(String::from).to_vec(),
+        }),
+    );
+    let mut healer = attacker();
+    healer.name = "Lina".into();
+    healer.spawn_id = 91;
+    healer.class = Some(2);
+    healer.kind = SpawnKind::Player;
+    party.event(0, 1, WorldEvent::Spawns(vec![healer]));
+    retreat::line(&mut party, 0, "Lina", "low mana");
+    assert_eq!(party.retry(1), Phase::Hold);
+    retreat::line(&mut party, 0, "Lina", "ready");
+    assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn an_approach_stops_when_the_puller_loses_the_tank() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    assert!(matches!(party.tick(0), Phase::WalkOut(_)));
+    party.event(0, 1, WorldEvent::Despawn(44));
+    assert_eq!(party.tick(1), Phase::Hold);
+    assert!(!party.pull.in_flight(1));
 }

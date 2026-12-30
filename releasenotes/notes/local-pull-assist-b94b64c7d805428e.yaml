@@ -1,0 +1,2 @@
+features:
+  - 'Headless pullers and helpers use their own view of the group and its chat. A player can say "low mana" to pause pulls, and a helper who missed the first swing can still assist the tank.'

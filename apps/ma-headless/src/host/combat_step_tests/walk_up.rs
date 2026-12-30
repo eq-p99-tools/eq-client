@@ -344,19 +344,19 @@ fn one_missed_swing_turns_home_even_with_an_add_and_another_hit_halfway_back() {
 fn the_puller_waits_for_the_group_and_a_fresh_sighting() {
     let mut party = Party::setup(Some(&mut camp_floor()));
     party.event(
-        1,
+        0,
         0,
         WorldEvent::HealthPercent {
-            spawn_id: 9,
+            spawn_id: 44,
             percent: 49,
         },
     );
     assert_eq!(party.tick(0), Phase::Hold);
     party.event(
-        1,
+        0,
         1,
         WorldEvent::HealthPercent {
-            spawn_id: 9,
+            spawn_id: 44,
             percent: 95,
         },
     );
