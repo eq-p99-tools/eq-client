@@ -136,8 +136,10 @@ in another zone logs out separately. A missing tank prevents new pulls.
 The others can continue without a departed damage dealer.
 
 At the start the tank says "tanking" and the puller says "pulling" in
-group chat. If the puller dies, the next living melee member says
-"pulling" and takes over. The configured puller comes first, followed
+group chat. After a death the tank says "tanking" once on returning to
+the group so the others know the tank is back. If the puller dies,
+the next living melee member says "pulling" and takes over.
+The configured puller comes first, followed
 by the tank and melee damage dealers in slot order. A tank who pulls
 still tanks back at camp. The healer stays on healing duty.
 
@@ -251,21 +253,26 @@ Choose a post where the guards attack these enemies. For a zone line, put
 the first point beyond the boundary and the gathering point just inside
 the named destination. Both kinds accept an optional `max_distance` in
 units, which defaults to 300. Arriving at the source coordinates alone
-never counts as a transfer. Once someone has crossed, the others follow
-however far away they are, after five quiet seconds and enough rest if
-they had to stop and fight. Once all survivors still in the plan have
-crossed and gathered, they sit and camp together. A confirmed logout
-then logs "retreated". A member who dies and wakes up in the camp zone
-doesn't start the same escape again. Alone at camp it defends itself
-without opening a new fight. Once the survivors cross, it logs out
-separately after any current fight, within the usual shutdown deadline.
+never counts as a transfer. After entering the named destination, each
+survivor says "zoned" once in group chat. For a zone-line plan only,
+"zoned", "across" or "im in" from a current group member tells the others
+to follow even if they missed "run" or are outside the distance limit.
+A member who had to stop and fight first waits for five quiet seconds
+and enough rest. A missing spawn alone never signals a crossing.
+
+At the gathering point, each survivor checks its own group window and
+visible companions. It waits up to 15 seconds for missing roster entries,
+late arrivals or silent members, then camps. A confirmed logout logs
+"retreated". A member who dies and wakes in the camp zone ignores the old
+"run" and defends itself without starting another fight. On hearing a
+crossing report it logs out separately after any current fight.
 
 For a zone-line plan the host prepares the destination navigation map
 before login, including both scale profiles when they differ. The first
 build can take time. If the zone or map cannot load, the run stops before
 connecting. Guard posts need no extra map.
 
-Urgent group calls ("run" and "inc <name>") can follow another line immediately.
+Urgent group calls ("run", "zoned" and "inc <name>") can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
 "mana check?" ask for a mana check. "run?", "inc?" and "ready?" give
@@ -391,7 +398,10 @@ A hit while the party prepares to camp brings the helpers back to their
 feet. The host waits for confirmation that the camp was interrupted and
 the character is standing before resuming defense. It tries again when
 the group is quiet. A partial submission, an ambiguous abandonment or
-a refusal fails the slot. A logout already sent is never repeated.
+a refusal fails the slot. A confirmed death before logout cancels the
+old preparation. The host waits for a live admission at bind and tries
+again within the original deadline, even after a second death. A logout
+already sent is never repeated.
 
 Each slot has three minutes from time up to fight, withdraw and start
 to camp, however often it is interrupted. Each camp allows up to 60
@@ -428,8 +438,8 @@ The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
 They also include `target_tie_rule_version` for the recorder's
 [heuristic tie rule](../../docs/agent-runtime.md#target-ties) and
-`confirmed_assist_steps` for the number of recorded decisions where the
-confirmed answer changed the chosen opponent.
+`assists_requested` for the number of assist requests in complete recorded
+frames, whether or not they received an answer.
 
 ### Rule-based camp healer
 

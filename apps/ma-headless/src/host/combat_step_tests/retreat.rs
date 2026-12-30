@@ -702,11 +702,14 @@ fn enter_destination(party: &mut Party, slot: usize, now: Instant) {
         zone,
         zone_id,
         player,
+        capabilities,
         ..
     }) = &mut event
     {
+        capabilities.push(Capability::Talking);
         *zone = "qeynos".into();
         *zone_id = 1;
+        player.name = ["Rin", "Tarin", "Tavi"][slot].into();
         player.position = WorldPosition {
             x: 1.,
             y: 2.,
@@ -722,8 +725,28 @@ fn enter_destination(party: &mut Party, slot: usize, now: Instant) {
     );
 }
 
+fn roster(party: &mut Party, slot: usize, second: u64) {
+    party.event(
+        slot,
+        second,
+        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: ["Rin", "Tarin", "Tavi"].map(String::from).to_vec(),
+        }),
+    );
+}
+
+fn wait_for_gather(party: &mut Party, now: Instant) {
+    let end = now + Duration::from_secs(15);
+    party
+        .pull
+        .coordinate(&party.plan, &mut party.slots, end)
+        .unwrap();
+}
+
 #[test]
-fn the_first_crossing_waits_for_the_last_before_camping() {
+fn only_a_local_roster_and_visible_arrivals_can_shorten_the_wait() {
+    use eq_network_game::chat::{ChatCommand, OutboundChat};
     let mut party = zone_line_party();
     for slot in 0..3 {
         line(
@@ -734,18 +757,119 @@ fn the_first_crossing_waits_for_the_last_before_camping() {
         );
     }
     assert_eq!(party.tick(1), ESCAPE);
+    let at = |s| Duration::from_secs(s);
     for slot in 0..3 {
-        let now = party.start + Duration::from_secs(2 + u64::try_from(slot).unwrap());
+        let now = party.start + at(2);
         enter_destination(&mut party, slot, now);
-        party
-            .pull
-            .coordinate(&party.plan, &mut party.slots, now)
-            .unwrap();
-        assert!(party.slots[slot].host.retreat.gathered());
-        for s in &party.slots {
-            assert_eq!(s.host.camp_due(now), slot == 2);
-        }
     }
+    // The other sessions have arrived, but this player has no roster yet.
+    party.step(2);
+    assert!(
+        party
+            .slots
+            .iter()
+            .all(|s| s.host.retreat.gathered() && !s.host.camp_due(party.start + at(2)))
+    );
+    roster(&mut party, 0, 4);
+    let now = party.start + at(4);
+    assert!(party.slots[0].host.group_line(now, false));
+    assert!(!party.slots[0].host.group_line(now, false));
+    assert!(party.sent[0].try_iter().any(|c| matches!(c, ClientCommand::Chat(stamped)
+        if matches!(&stamped.command,ChatCommand::InAdmission { message: OutboundChat::Group(text), .. } if text == "zoned"))));
+    party.step(4);
+    assert!(!party.slots[0].host.camp_due(now));
+    for (id, name) in [(44, "Tarin"), (90, "Tavi")] {
+        let mut friend = attacker();
+        friend.kind = SpawnKind::Player;
+        friend.spawn_id = id;
+        friend.name = name.into();
+        friend.position = WorldPosition {
+            x: 1.,
+            y: 2.,
+            z: 4.,
+            heading: 0.,
+        };
+        party.event(0, 5, WorldEvent::Spawns(vec![friend]));
+    }
+    party.step(5);
+    assert!(party.slots[0].host.camp_due(party.start + at(5)));
+    party.step(16);
+    assert!(!party.slots[1].host.camp_due(party.start + at(16)));
+    party.step(17);
+    assert!(
+        party
+            .slots
+            .iter()
+            .all(|s| s.host.camp_due(party.start + at(17)))
+    );
+}
+
+#[test]
+fn a_living_member_left_behind_cannot_extend_the_gathering_deadline() {
+    let mut party = zone_line_party();
+    line(&mut party, 0, "Tarin", "run");
+    party.step(1);
+    let arrival = party.start + Duration::from_secs(2);
+    enter_destination(&mut party, 0, arrival);
+    roster(&mut party, 0, 2);
+    party.step(2);
+    assert!(party.slots[0].host.group_line(arrival, false));
+    // The group still lists the others. Neither has crossed or died.
+    roster(&mut party, 0, 16);
+    party.step(16);
+    assert!(
+        !party.slots[0]
+            .host
+            .camp_due(arrival + Duration::from_secs(14))
+    );
+    party.step(17);
+    let now = arrival + Duration::from_secs(15);
+    assert!(
+        party.slots[1..]
+            .iter()
+            .all(|s| s.host.pull_world(now).is_some())
+    );
+    party.slots[0].host.prepare(None, now, &mut party.output);
+    assert!(party.sent[0].try_iter().any(|command| matches!(command,
+        ClientCommand::Leave(leave) if leave.stamp.session_id == 8)));
+}
+
+#[test]
+fn a_helper_that_missed_run_only_follows_a_roster_members_crossing_report() {
+    for words in ["zoned", "ACROSS!", "im in."] {
+        let mut party = zone_line_party();
+        line(&mut party, 0, "Tarin", "run");
+        party.step(1);
+        let now = party.start + Duration::from_secs(2);
+        enter_destination(&mut party, 0, now);
+        party.event(2, 2, WorldEvent::Despawn(43));
+        party.event(
+            2,
+            2,
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: ["Rin", "Tarin", "Tavi", "Guest"].map(String::from).to_vec(),
+            }),
+        );
+        line(&mut party, 2, "Stranger", "zoned");
+        line(&mut party, 2, "Guest", "zoned?");
+        line(&mut party, 2, "Guest", "run");
+        party.step(2);
+        assert!(!party.slots[2].host.retreat.called());
+        // A person in the group, with neither a visible spawn nor a session.
+        line(&mut party, 2, "Guest", words);
+        party.step(3);
+        assert_eq!(party.slots[2].host.camp_phase, Some(ESCAPE), "{words}");
+        assert!(!party.slots[1].host.retreat.called());
+    }
+}
+
+#[test]
+fn a_crossing_report_cannot_start_a_guard_retreat() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    line(&mut party, 0, "Tarin", "zoned");
+    party.step(1);
+    assert!(!party.slots[0].host.retreat.called());
 }
 
 #[test]
@@ -760,6 +884,7 @@ fn a_stranded_defender_recovers_and_follows_the_others_across() {
     for slot in [1, 2] {
         enter_destination(&mut party, slot, crossing);
     }
+    line(&mut party, 0, "Tarin", "zoned");
     assert_eq!(party.tick(2), ESCAPE);
     party.swing(0, 6, 42, 9);
     assert!(matches!(party.tick(6), Phase::Defend(_)));
@@ -792,6 +917,8 @@ fn a_stranded_defender_recovers_and_follows_the_others_across() {
         .pull
         .coordinate(&party.plan, &mut party.slots, now)
         .unwrap();
+    wait_for_gather(&mut party, now);
+    let now = now + Duration::from_secs(15);
     assert!(
         party
             .slots
@@ -834,6 +961,7 @@ fn a_member_beyond_the_limit_follows_once_the_others_have_crossed() {
     for slot in [1, 2] {
         enter_destination(&mut party, slot, crossing);
     }
+    line(&mut party, 0, "Tarin", "across");
     // It still finishes its own fight first.
     party.swing(0, 3, 42, 9);
     assert_eq!(party.tick(3), Phase::Defend(anchor));
@@ -846,7 +974,13 @@ fn a_member_beyond_the_limit_follows_once_the_others_have_crossed() {
         .pull
         .coordinate(&party.plan, &mut party.slots, now)
         .unwrap();
-    assert!(party.slots.iter().all(|s| s.host.camp_due(now)));
+    wait_for_gather(&mut party, now);
+    assert!(
+        party
+            .slots
+            .iter()
+            .all(|s| s.host.camp_due(now + Duration::from_secs(15)))
+    );
 }
 
 #[test]
@@ -871,6 +1005,8 @@ fn a_departed_member_does_not_delay_the_other_two() {
         .pull
         .coordinate(&party.plan, &mut party.slots, later)
         .unwrap();
+    wait_for_gather(&mut party, later);
+    let later = later + Duration::from_secs(15);
     for s in &party.slots[..2] {
         assert!(s.host.retreat.gathered() && s.host.camp_due(later));
     }
@@ -895,6 +1031,8 @@ fn the_survivor_crosses_sits_and_camps_after_two_deaths() {
     assert!(!party.slots[1].host.retreat.gathered());
     assert!(!party.slots[2].host.camp_due(now));
 
+    wait_for_gather(&mut party, now);
+    let now = now + Duration::from_secs(15);
     let survivor = &mut party.slots[0].host;
     assert!(survivor.camp_due(now));
     survivor.prepare(None, now, &mut party.output);
@@ -945,7 +1083,10 @@ fn a_camp_zone_bind_does_not_restart_the_escape() {
         .pull
         .coordinate(&party.plan, &mut party.slots, now)
         .unwrap();
-    assert!(party.slots[0].host.camp_due(now));
+    assert!(!party.slots[0].host.camp_due(now));
+    roster(&mut party, 2, 4);
+    line(&mut party, 2, "Rin", "zoned");
+    party.step(4);
     let helper = &mut party.slots[2].host;
     assert!(!helper.in_run(now));
     assert!(!helper.retreat.gathered());
@@ -1082,6 +1223,8 @@ fn a_late_bind_under_attack_defends_before_one_separate_camp() {
         .unwrap();
     assert!(!party.slots[2].host.camp_due(crossed));
     respawn(&mut party, 2, 3, 2.);
+    roster(&mut party, 2, 3);
+    line(&mut party, 2, "Rin", "zoned");
     let now = party.start + Duration::from_secs(3);
     party.event(2, 3, WorldEvent::Spawns(vec![attacker()]));
     hit(&mut party, 2, now);

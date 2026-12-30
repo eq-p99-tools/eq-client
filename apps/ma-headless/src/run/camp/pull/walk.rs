@@ -234,70 +234,16 @@ impl Pull {
         }
     }
 
-    // Keep a survivor in transit in the count, even between admissions.
-    fn retreat_orders(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) -> bool {
-        let retreat_underway = sessions
-            .iter()
-            .any(|s| s.host.in_run(now) && s.host.retreat.called());
-        for s in &mut *sessions {
-            let host = &mut s.host;
-            if let Some(zone) = host
-                .pull_world(now)
-                .map(ClientWorld::zone)
-                .filter(|z| !plan.zone.eq_ignore_ascii_case(z))
-                .map(str::to_owned)
-                && !host.retreat.accept_zone(plan, &zone)
-            {
-                self.departed[host.slot as usize - 1] = true;
-                host.leave_plan(now);
-                continue;
-            }
-            host.check_retreat(plan, now, retreat_underway);
-        }
-        // Death and leaving the plan have their own outcomes. At least one
-        // survivor must have actually crossed before we start camping.
-        let survivor = |s: &Session| s.host.in_run(now) && !s.host.retreat.bound();
-        // Remember the crossing after the last survivor has logged out.
-        // A dead member can only begin its own logout after re-admission.
-        let mut alive = sessions.iter().filter(|s| survivor(s)).peekable();
-        self.survivors_across |= alive.peek().is_some() && alive.all(|s| s.host.retreat.across());
-        if self.survivors_across {
-            for s in sessions
-                .iter_mut()
-                .filter(|s| s.host.retreat.bound() && s.host.pull_world(now).is_some())
-            {
-                self.departed[s.host.slot as usize - 1] = true;
-                s.host.leave_plan(now);
-            }
-        }
-        let mut crossing = sessions.iter().filter(|s| survivor(s)).peekable();
-        if crossing.peek().is_some() && crossing.all(|s| s.host.retreat.gathered()) {
-            for session in sessions.iter_mut().filter(|s| survivor(s)) {
-                session.host.end_group_run(now);
-            }
-            return true;
-        }
-        let crossed = sessions
-            .iter()
-            .any(|s| survivor(s) && s.host.retreat.across());
-        for s in sessions.iter_mut().filter(|s| survivor(s)) {
-            s.host.regroup(plan, now, crossed);
-        }
-        false
-    }
-
     pub(crate) fn coordinate(
         &mut self,
         plan: &Plan,
         sessions: &mut [Session],
         now: Instant,
     ) -> Result<Orders, String> {
-        if self.retreat_orders(plan, sessions, now) {
-            return Ok(Orders::default());
-        }
         let mut directives = [None; 6];
         for session in &mut *sessions {
             let host = &mut session.host;
+            host.check_retreat(plan, now);
             let index = host.slot as usize - 1;
             let track = &mut self.tracks[index];
             if host.retreat.called() || host.pull_slot(plan, now) != Some(index) {

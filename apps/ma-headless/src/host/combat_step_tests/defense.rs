@@ -761,6 +761,92 @@ fn repeated_attacks_cannot_extend_the_recovery_window() {
     assert!(rig.sent.try_recv().is_err());
 }
 
+fn bind_after_death(rig: &mut Rig, admission: u64) {
+    rig.receive(ClientEvent::World(WorldEvent::ZoningAnswer(Admitted {
+        session_id: admission,
+        event: eq_client_core::ZoningAnswer::DeathBind,
+    })));
+    assert!(rig.host.world.is_dead());
+}
+
+#[test]
+fn a_second_death_during_logout_waits_for_the_new_bind_and_camps_once() {
+    for interrupted_first in [true, false] {
+        let mut rig = forming("heuristic");
+        rig.host.start_group_run(rig.now, &mut rig.output);
+        punched(&mut rig);
+        rig.receive(ClientEvent::World(WorldEvent::Death(
+            eq_client_core::Death {
+                spawn_id: 9,
+                killer_id: 42,
+                corpse_id: 9,
+                bind_zone_id: 0,
+                killing_blow: None,
+                corpse_name: None,
+            },
+        )));
+        assert!(rig.host.world.is_dead());
+        rig.receive(ClientEvent::Progress(ConnectionStage::ConnectingZone));
+        rig.ready(8);
+        rig.host.leave_plan(rig.now);
+        rig.tick(0);
+        check_camp_in(&rig.sent, 8);
+        let limit = rig.host.camp_deadline.unwrap();
+        status(&mut rig, CampStatus::Preparing);
+        // The live interruption arrived before death. Exercise either order.
+        let abandon = |rig: &mut Rig| {
+            status(
+                rig,
+                CampStatus::Abandoned {
+                    by: eq_client_core::CampEnd::Other,
+                },
+            );
+        };
+        if interrupted_first {
+            abandon(&mut rig);
+        }
+        bind_after_death(&mut rig, 8);
+        rig.now += Duration::from_secs(1);
+        rig.tick(0);
+        assert!(!rig.host.done());
+        if !interrupted_first {
+            abandon(&mut rig);
+        }
+        rig.receive(ClientEvent::Progress(ConnectionStage::ConnectingZone));
+        rig.tick(0);
+        rig.receive(entered(9));
+        rig.tick(0);
+        assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+        rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+        rig.tick(0);
+        check_camp_in(&rig.sent, 9);
+        assert_eq!(rig.host.camp_deadline, Some(limit));
+        for event in [
+            CampStatus::Preparing,
+            CampStatus::LoggingOut,
+            CampStatus::Camped,
+        ] {
+            status(&mut rig, event);
+        }
+        assert_eq!(rig.host.outcome(), Ok(()));
+    }
+}
+
+#[test]
+fn waiting_for_a_bind_cannot_extend_the_shutdown_clock() {
+    let mut rig = grouped();
+    bind_after_death(&mut rig, 7);
+    rig.tick(1);
+    assert!(!rig.host.done());
+    rig.now = rig.host.until.unwrap() + Duration::from_secs(180);
+    rig.tick(0);
+    assert_eq!(
+        rig.host.outcome(),
+        Err("fight continued until camp deadline")
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
 #[test]
 fn logout_already_sent_cannot_repeat() {
     let mut rig = grouped();

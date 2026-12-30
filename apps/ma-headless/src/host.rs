@@ -430,9 +430,7 @@ impl Host {
             }
         }
         let collision = if changes.reset == Some(Reset::Died) {
-            if self.queue.group_managed {
-                self.retreat.own_death(&self.world);
-            }
+            self.await_bind();
             self.motion.terminal_collision(&self.world)
         } else {
             None
@@ -916,11 +914,24 @@ impl Host {
         if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
             return self.fail("world entry timed out");
         }
+        // Charge waiting for a bind to the original shutdown window,
+        // even if the run clock first expires between admissions.
+        if self.camp_due(now) && self.camp_deadline.is_none() {
+            let end = self.until.unwrap_or(now).min(now);
+            self.finish_until = Some(end + PURSUIT_LIMIT);
+            self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
+            if let Some(reason) = self.shutdown_timeout(now) {
+                return self.fail(reason);
+            }
+        }
         if !self.world.in_world() {
-            if self.camp_due(now) {
+            if self.camp_due(now) && self.phase != CampPhase::Binding {
                 self.fail("unable to camp outside a live admission");
             }
             return;
+        }
+        if self.phase == CampPhase::Binding {
+            self.phase = CampPhase::Running;
         }
         self.queue.sample(&self.world, &self.motion, now);
         if let Some(agent) = &mut self.controller {
@@ -928,14 +939,6 @@ impl Host {
         }
         self.start_cast(now);
         if self.camp_due(now) {
-            if self.camp_deadline.is_none() {
-                let end = self.until.unwrap_or(now).min(now);
-                self.finish_until = Some(end + PURSUIT_LIMIT);
-                self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
-                if let Some(reason) = self.shutdown_timeout(now) {
-                    return self.fail(reason);
-                }
-            }
             if self.recovering() {
                 return;
             }

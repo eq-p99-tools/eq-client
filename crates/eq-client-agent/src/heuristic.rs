@@ -49,7 +49,6 @@ pub struct HeuristicMeleePolicy {
     assisted: Option<(Key, u64)>,
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
-    pub(crate) used_confirmed_assist: bool,
     rear: crate::steering::RearGuard,
     consider: AutoConsider,
 }
@@ -443,7 +442,6 @@ impl HeuristicMeleePolicy {
     /// changed the selected actor, posture or recovery timer.
     #[must_use]
     pub fn decide(&mut self, step: &AgentStepInput) -> AgentIntent {
-        self.used_confirmed_assist = false;
         let obs = &step.obs;
         let scope = Scope {
             agent: step.agent_id,
@@ -644,10 +642,6 @@ impl HeuristicMeleePolicy {
                 idle.combat.target = Some(self.pick(obs, actor));
                 return idle;
             }
-            // Count only decisions the receipt changed, excluding a runner
-            // or a current target that would stay by rank alone.
-            self.used_confirmed_assist = self.confirmed.is_some_and(|a| a.target == key(actor))
-                && opponent(obs, role, None).map(key) != Some(key(actor));
             let mut fight = AgentIntent {
                 locomotion: stick(
                     key(actor),
@@ -1714,7 +1708,6 @@ mod tests {
                 policy.confirmed.map(|a| a.target),
                 (change == 3).then_some((92, 12))
             );
-            assert!(!policy.used_confirmed_assist);
         }
     }
 
@@ -1790,10 +1783,6 @@ mod tests {
             Motion::StickTarget { spawn_id: 91, .. }
         ));
 
-        assert!(
-            !policy.used_confirmed_assist,
-            "the best rank alone keeps 91"
-        );
         advance(&mut step);
         step.obs
             .nearby
@@ -1805,7 +1794,6 @@ mod tests {
             policy.decide(&step).locomotion,
             Motion::StickTarget { spawn_id: 91, .. }
         ));
-        assert!(!policy.used_confirmed_assist, "equal rank still keeps 91");
 
         // A single attacker needs no question.
         step.obs.target = None;
