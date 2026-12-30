@@ -303,28 +303,56 @@ fn a_dead_healer_counts_toward_two_deaths() {
     assert!(matches!(p.tick(2), Phase::Escape(_)));
 }
 
-#[test]
-fn distant_help_survives_the_walk_and_releases_late_blows() {
+fn reach_puller(arrival: u64) -> Party {
     // No blow is visible from the anchor. Only the call starts the walk.
     let mut p = group(true, false);
     put(&mut p, 0, 91, 282., 0.);
     put(&mut p, 0, 42, 282., 0.);
-    line_at(&mut p, 0, "Guest", "help", 1);
+    for i in 0..3 {
+        line_at(&mut p, i, "Guest", "help", 1);
+    }
     assert!(matches!(p.tick(1), Phase::WalkOut(_)));
     p.walk_to(12, 1., 210.);
     assert!(matches!(p.tick(12), Phase::WalkOut(_)));
-    p.walk_to(14, 1., 279.);
-    p.swing(0, 14, 42, 91);
-    assert_eq!(p.tick(14), Phase::Hold);
-    assert!(
-        p.slots[0]
-            .host
-            .camp_member(p.start + Duration::from_secs(14))
-            .unwrap()
-            .fighting
-    );
-    p.event(0, 15, WorldEvent::Despawn(42));
-    assert_eq!(p.tick(16), Phase::Return);
+    for i in 0..3 {
+        p.walk_slot_to(i, arrival, 1., 279.);
+    }
+    p
+}
+
+#[test]
+fn distant_help_survives_the_walk_and_releases_late_blows() {
+    for first_blow in [14, 16] {
+        let mut p = reach_puller(14);
+        for t in 14..first_blow {
+            p.step(t);
+            for s in &p.slots {
+                assert!(matches!(s.host.camp_phase, Some(Phase::WalkOut(_))));
+            }
+        }
+        for i in 0..3 {
+            p.swing(i, first_blow, 42, 91);
+        }
+        assert_eq!(p.tick(first_blow), Phase::Hold);
+        let now = p.start + Duration::from_secs(first_blow);
+        for s in &p.slots {
+            assert!(s.host.camp_member(now).unwrap().fighting);
+        }
+        for i in 0..3 {
+            p.event(i, first_blow + 1, WorldEvent::Despawn(42));
+        }
+        assert_eq!(p.tick(first_blow + 2), Phase::Return);
+    }
+}
+
+#[test]
+fn without_a_blow_help_ends_ten_seconds_after_arrival_or_sixty_after_the_call() {
+    for (arrival, end) in [(14, 24), (57, 61)] {
+        let mut p = reach_puller(arrival);
+        assert!(matches!(p.tick(arrival), Phase::WalkOut(_)));
+        assert!(matches!(p.tick(end - 1), Phase::WalkOut(_)));
+        assert_eq!(p.tick(end), Phase::Return);
+    }
 }
 
 #[test]

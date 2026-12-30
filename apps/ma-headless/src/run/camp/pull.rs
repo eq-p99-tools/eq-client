@@ -6,7 +6,7 @@ mod roles;
 mod tank;
 mod walk;
 use super::{Plan, Role};
-use crate::session::Session;
+use crate::{host::Host, session::Session};
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
 pub(crate) use retreat::Retreat;
@@ -20,6 +20,7 @@ pub(crate) use walk::Sight;
 const RESCUE_RADIUS: f32 = 150.;
 const RESCUE_BELOW: u8 = 30;
 const RESCUE_REACH: f32 = 5.;
+const RESCUE_WAIT: Duration = Duration::from_secs(10);
 
 fn needs_help(hp: Option<u8>, gap: f32) -> bool {
     gap <= RESCUE_RADIUS && hp.is_some_and(|v| v > 0 && v < RESCUE_BELOW)
@@ -221,7 +222,7 @@ impl Pull {
             track.cover.observe(plan, host, &view, now);
             let mut held = Vec::new();
             let mut watching = false;
-            let mut rescued = false;
+            let mut help_until = None;
             if own {
                 self.observers[index] = Observer::default();
                 let route = host.route_left(plan.anchor);
@@ -248,15 +249,14 @@ impl Pull {
                     .filter(|_| plan.puller_player.is_some());
                 let (incoming, distress) =
                     caller.map_or((false, false), |key| host.pull_calls(key, now));
-                if let Some(key) = caller {
-                    rescued = view.in_camp(plan, key.0)
-                        || view.roster.iter().any(|row| {
-                            row.spawn_id == Some(key.0)
-                                && row.distance.is_some_and(|d| d <= RESCUE_REACH)
-                        });
-                }
                 watching = incoming && !distress;
-                self.observers[index].observe(&view, plan, now, &mut held, distress);
+                let observer = &mut self.observers[index];
+                observer.observe(&view, plan, now, &mut held, distress);
+                if let Some(key) = caller.filter(|_| distress) {
+                    help_until = observer
+                        .help_deadline(&view, plan, host, key, now)
+                        .map(|until| (key, until));
+                }
             }
             // A pause before departure cannot prevent defense of camp.
             // Once combat reaches camp, combat itself keeps the group up.
@@ -270,7 +270,7 @@ impl Pull {
             }
             let follows = host.retreat.bound()
                 || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
-            host.finish_pull_calls(arrived, rescued);
+            host.finish_pull_calls(arrived, help_until);
             host.set_hold(
                 PullHold::new(own && !held.is_empty(), held)
                     .follow_tank(follows)
@@ -387,6 +387,32 @@ impl Flight {
 }
 
 impl Observer {
+    fn help_deadline(
+        &self,
+        view: &View<'_>,
+        plan: &Plan,
+        host: &Host,
+        puller: Key,
+        now: Instant,
+    ) -> Option<Instant> {
+        if view.in_camp(plan, puller.0) {
+            return Some(now);
+        }
+        let reached = view.roster.iter().any(|row| {
+            row.spawn_id == Some(puller.0) && row.distance.is_some_and(|d| d <= RESCUE_REACH)
+        });
+        if !reached {
+            return None;
+        }
+        // We can reach the puller between swings. Stay close until we
+        // see an attacker that we can fight.
+        let fighting = host.camp_threats(now).any(|(id, victim)| {
+            victim == puller.0
+                && local(view.world, id).is_some_and(|k| self.released.contains_key(&k))
+        });
+        Some(if fighting { now } else { now + RESCUE_WAIT })
+    }
+
     fn observe(
         &mut self,
         view: &View<'_>,

@@ -702,11 +702,21 @@ impl Host {
         true
     }
 
-    pub(crate) fn finish_pull_calls(&mut self, arrived: bool, rescued: bool) {
-        self.signals.heard.retain(|s| match s.kind {
-            Kind::Incoming => !arrived,
-            Kind::Help => !rescued,
-            _ => true,
+    pub(crate) fn finish_pull_calls(
+        &mut self,
+        arrived: bool,
+        help_until: Option<((u16, u64), Instant)>,
+    ) {
+        self.signals.heard.retain_mut(|s| {
+            if s.kind == Kind::Help
+                && let Some((key, until)) = help_until
+                && s.member.binding == key
+            {
+                // Neither another step beside the puller nor a late arrival
+                // can extend the first deadline.
+                s.expires = s.expires.min(until);
+            }
+            s.kind != Kind::Incoming || !arrived
         });
     }
 
