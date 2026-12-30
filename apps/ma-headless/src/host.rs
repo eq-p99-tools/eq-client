@@ -4,6 +4,7 @@ mod casting;
 pub(crate) use casting::Gem;
 mod defense;
 mod healing;
+pub(crate) use healing::TANK_LIMIT;
 mod mana;
 mod motion;
 mod queue;

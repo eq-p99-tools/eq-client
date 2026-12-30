@@ -29,7 +29,7 @@ pub(crate) struct Plan {
     #[serde(default)]
     pub(crate) players: Vec<String>,
     #[serde(default)]
-    tank_player: Option<String>,
+    pub(super) tank_player: Option<String>,
     #[serde(default)]
     pub(crate) essential_players: Vec<String>,
 }
@@ -124,7 +124,7 @@ impl Plan {
             self.roles
                 .iter()
                 .map(|role| match role {
-                    Role::MainTank => 70,
+                    Role::MainTank => crate::host::TANK_LIMIT,
                     Role::Healer => 60,
                     Role::MeleeDps | Role::Puller => 50,
                 })

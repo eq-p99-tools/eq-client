@@ -7,6 +7,8 @@ use eq_client_core::PostureState;
 use std::time::{Duration, Instant};
 
 const IDLE: Duration = Duration::from_secs(180);
+// People say they leave while they still fight, walk back or sit down.
+const SETTLED: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Watch {
@@ -21,7 +23,18 @@ pub(super) struct Watch {
 struct Person {
     last: Option<(Key, [f32; 3], Option<PostureState>)>,
     active: Option<Instant>,
-    away: bool,
+    // Since the call, or the last stir that still belonged to leaving.
+    away: Option<Instant>,
+}
+
+impl Person {
+    // Only a stir after a quiet while means that the person is back.
+    fn stirred(&mut self, now: Instant) {
+        self.away = self
+            .away
+            .filter(|&since| now.saturating_duration_since(since) < SETTLED)
+            .map(|_| now);
+    }
 }
 
 impl Watch {
@@ -84,9 +97,9 @@ impl Watch {
                 person.active = Some(now);
             }
             if let Some(value) = away {
-                person.away = value;
-            } else if changed || swung {
-                person.away = false;
+                person.away = value.then_some(now);
+            } else if swung || changed && posture != Some(PostureState::Sitting) {
+                person.stirred(now);
             }
             if !plan.is_tank_player(name) {
                 continue;
@@ -101,7 +114,7 @@ impl Watch {
                 self.unanswered = false;
                 host.tank_answered();
             }
-            if pulling && self.unanswered && !fighting && !person.away {
+            if pulling && self.unanswered && !fighting && person.away.is_none() {
                 host.ask_tank(Some(key), now, IDLE);
             }
         }
@@ -111,7 +124,7 @@ impl Watch {
     }
 
     pub(super) fn ready(&mut self, host: &mut Host, now: Instant) -> bool {
-        if self.people.iter().any(|p| p.away) {
+        if self.people.iter().any(|p| p.away.is_some()) {
             return false;
         }
         let Some((tank, key)) = self.tank else {
