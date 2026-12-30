@@ -497,6 +497,41 @@ fn a_silent_throw_or_bow_shot_walks_up_without_calling_incoming() {
     }
 }
 
+/// The creature reports itself two units nearer, moving with this input.
+fn closer(party: &mut Party, forward: f32) {
+    let event = WorldEvent::Position {
+        spawn_id: 42,
+        position: WorldPosition {
+            x: 27.,
+            y: 54.,
+            z: 3.75,
+            heading: 0.,
+        },
+        velocity: [0.; 3],
+        forward,
+        turn: 0.,
+    };
+    party.event(0, 3, event);
+}
+
+#[test]
+fn a_creature_that_wanders_closer_confirms_no_shot() {
+    // An ordinary creature walks at 0.45 and stands at 0.
+    for forward in [0., 0.45] {
+        let mut party = queued(RangedKind::Throwing);
+        shot_answer(
+            &mut party,
+            2,
+            RangedKind::Throwing,
+            CombatRequestStatus::Sent,
+        );
+        closer(&mut party, forward);
+        assert!(matches!(party.tick(3), Phase::Aim(..)));
+        assert!(matches!(party.tick(4), Phase::WalkOut(_)));
+        assert!(!party.slots[0].host.signals.has_incoming());
+    }
+}
+
 #[test]
 fn a_consumed_projectile_or_an_approaching_target_confirms_the_shot() {
     for kind in [RangedKind::Throwing, RangedKind::Archery] {
@@ -507,22 +542,7 @@ fn a_consumed_projectile_or_an_approaching_target_confirms_the_shot() {
             }
             shot_answer(&mut party, 2, kind, CombatRequestStatus::Sent);
             if !spent {
-                party.event(
-                    0,
-                    3,
-                    WorldEvent::Position {
-                        spawn_id: 42,
-                        position: WorldPosition {
-                            x: 27.,
-                            y: 54.,
-                            z: 3.75,
-                            heading: 0.,
-                        },
-                        velocity: [0.; 3],
-                        forward: 0.,
-                        turn: 0.,
-                    },
-                );
+                closer(&mut party, 1.25);
             }
             assert_eq!(party.tick(3), Phase::Return);
             assert!(party.slots[0].host.signals.has_incoming());
@@ -570,5 +590,30 @@ fn only_our_own_melee_swing_delays_both_kinds_of_projectile() {
             }
             assert_eq!(shots(&party), [kind]);
         }
+    }
+}
+
+#[test]
+fn losing_the_tank_during_a_shot_waits_for_proof_or_the_original_deadline() {
+    let kind = RangedKind::Throwing;
+    for lands in [true, false] {
+        let mut party = person::party();
+        equip(&mut party, kit(kind));
+        party.tick(0);
+        consider(&mut party, 7);
+        decide(&mut party, 0, 2);
+        assert_eq!(shots(&party), [kind]);
+        party.event(0, 3, WorldEvent::Despawn(91));
+        assert!(matches!(party.tick(3), Phase::Aim(42, _)));
+        decide(&mut party, 0, 3);
+        assert_eq!(shots(&party), []);
+        if lands {
+            spend(&mut party, kind, 3);
+            assert_eq!(party.tick(3), Phase::Return);
+        } else {
+            assert_eq!(party.tick(4), Phase::Hold);
+            assert!(!party.pull.in_flight(1));
+        }
+        assert_eq!(party.slots[0].host.signals.has_incoming(), lands);
     }
 }

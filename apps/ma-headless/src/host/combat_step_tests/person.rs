@@ -229,14 +229,7 @@ fn away_is_a_whole_line_and_does_not_expire() {
 
 #[test]
 fn silent_fight_asks_once_and_a_fresh_swing_releases_the_hold() {
-    let mut party = party();
-    party.arrive(1, 45);
-    party.swing(0, 1, 45, 44);
-    party.tick(1);
-    say(&mut party, 1);
-    party.event(0, 2, WorldEvent::Despawn(45));
-    assert_eq!(party.retry(12), Phase::Hold);
-    assert_eq!(say(&mut party, 12), ["ready?"]);
+    let mut party = after_quiet_fight();
     assert_eq!(party.retry(30), Phase::Hold);
     assert_eq!(say(&mut party, 30), Vec::<String>::new());
     party.swing(0, 31, 91, 42);
@@ -260,4 +253,91 @@ fn tank_loss_cancels_before_the_tag_but_a_simultaneous_tag_returns_home() {
         assert_eq!(party.pull.in_flight(1), tagged);
         assert_eq!(phase, if tagged { Phase::Return } else { Phase::Hold });
     }
+}
+
+#[test]
+fn leaving_the_roster_clears_brb_but_losing_sight_preserves_it() {
+    for leave in [false, true] {
+        let mut party = party();
+        retreat::line(&mut party, 0, "Guest", "brb");
+        assert_eq!(party.retry(1), Phase::Hold);
+        let group = |members: &[&str]| {
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: members.iter().map(|s| (*s).to_owned()).collect(),
+            })
+        };
+        if leave {
+            party.event(0, 2, group(&["Rin", "Tarin", "Tavi"]));
+        } else {
+            party.event(0, 2, WorldEvent::Despawn(91));
+        }
+        assert_eq!(party.retry(2), Phase::Hold);
+        if leave {
+            party.event(0, 3, group(&["Rin", "Tarin", "Tavi", "Guest"]));
+        } else {
+            let mut guest = attacker();
+            guest.name = "Guest".into();
+            guest.kind = SpawnKind::Player;
+            guest.spawn_id = 91;
+            party.event(0, 3, WorldEvent::Spawns(vec![guest]));
+        }
+        party.event(
+            0,
+            3,
+            WorldEvent::HealthPercent {
+                spawn_id: 91,
+                percent: 100,
+            },
+        );
+        assert_eq!(matches!(party.retry(3), Phase::WalkOut(_)), leave);
+    }
+}
+
+fn after_quiet_fight() -> Party {
+    let mut party = party();
+    party.arrive(1, 45);
+    party.swing(0, 1, 45, 44);
+    party.tick(1);
+    say(&mut party, 1);
+    party.event(0, 2, WorldEvent::Despawn(45));
+    assert_eq!(party.retry(12), Phase::Hold);
+    assert_eq!(say(&mut party, 12), ["ready?"]);
+    party
+}
+
+#[test]
+fn a_new_quiet_fight_prompts_immediately_after_an_answer_or_action() {
+    for reply in [true, false] {
+        let mut party = after_quiet_fight();
+        if reply {
+            retreat::line(&mut party, 0, "Guest", "ready");
+        } else {
+            party.arrive(13, 91);
+        }
+        assert!(matches!(party.retry(13), Phase::WalkOut(_)));
+        party.arrive(14, 42);
+        party.swing(0, 14, 42, 44);
+        party.tick(14);
+        party.event(0, 15, WorldEvent::Despawn(42));
+        party.tick(26);
+        assert_eq!(say(&mut party, 26), ["ready?"]);
+    }
+}
+
+#[test]
+fn only_whole_tank_replies_answer_an_open_question() {
+    for word in ["yes", "YEP", "y", "rdy"] {
+        let mut party = after_quiet_fight();
+        retreat::line(&mut party, 0, "Tavi", word);
+        retreat::line(&mut party, 0, "Guest", "yes later");
+        assert_eq!(party.retry(13), Phase::Hold);
+        retreat::line(&mut party, 0, "Guest", word);
+        assert!(matches!(party.retry(14), Phase::WalkOut(_)), "{word}");
+    }
+    let mut party = party();
+    retreat::line(&mut party, 0, "Guest", "brb");
+    assert_eq!(party.retry(1), Phase::Hold);
+    retreat::line(&mut party, 0, "Guest", "yes");
+    assert_eq!(party.retry(2), Phase::Hold);
 }

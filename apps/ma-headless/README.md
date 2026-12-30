@@ -144,16 +144,21 @@ leave `main-tank` out of the agent roles. Helpers recognize the tank in
 their own group window and assist on observed blows as for an agent.
 The puller needs to see the tank in camp with known health at or above
 the rest threshold. Losing the tank cancels an approach before the tag.
-After the tag the puller still comes home. Nobody replaces the tank.
+If a shot is already in flight, the puller waits out the original two
+seconds for confirmation. A confirmed tag still gets an incoming call
+and a trip home. Nobody replaces the tank.
 
 An essential person can type `afk` or `brb` in group chat to hold new
-pulls indefinitely. Type `back` or `ready`, move, change posture or swing
-to resume. These phrases take a whole line. After a camp fight with no
+pulls. Type `back` or `ready`, move, change posture or swing to resume.
+Leaving the group clears the hold. Going out of sight preserves it.
+These phrases take a whole line. After a camp fight with no
 observed swing from the person tanking, or after three minutes without
 movement, a swing, a posture change or group speech before a pull, the
 puller asks `ready?`. It waits for that person's reply or action and
-can repeat the question every three minutes. This check is separate
-from a mana check.
+can repeat an unanswered question every three minutes. While the question
+is open the tank can also answer with `yes`, `yep`, `y` or `rdy` on a line
+by itself. A fresh quiet fight can prompt a new question immediately
+after an answer. This check is separate from a mana check.
 
 With people, setup allows five minutes after admission. Each agent must
 see the leader, all other agents and all essential people in its group
@@ -239,8 +244,8 @@ firing once. After its own melee swing it waits one primary weapon
 delay (3.5 seconds unarmed) on its local clock. A send receipt alone
 does not start the return or the "inc" call. The puller waits up to
 two seconds for fewer matching projectiles, a hit or miss against the
-chosen target, or that target moving at least two units closer to the
-firing point. After silence or a refusal the puller walks up instead. A lost shot
+chosen target, or that target running at least two units closer to the
+firing point. One that wanders closer at its walk doesn't count. After silence or a refusal the puller walks up instead. A lost shot
 does not put the creature on the 60-second skip list. An opponent that leaves range or sight
 is aimed at again after three seconds at the earliest.
 Without usable equipment, or inside the 30-unit horizontal minimum, it
@@ -322,7 +327,8 @@ visible companions. It waits up to 15 seconds for missing roster entries,
 late arrivals or silent members, then camps. A confirmed logout logs
 "retreated". A member who dies and wakes in the camp zone ignores the old
 "run" and defends itself without starting another fight. On hearing a
-crossing report it logs out separately after any current fight.
+crossing report it logs out separately after any current fight. A report
+from before its death counts too, and so does its own crossing.
 
 For a zone-line plan the host prepares the destination navigation map
 before login, including both scale profiles when they differ. The first
