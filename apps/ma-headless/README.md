@@ -236,8 +236,8 @@ crossed and gathered, they sit and camp together. A confirmed logout
 then logs "retreated". A member who dies and wakes up in the camp zone
 doesn't start the same escape again.
 
-An urgent group "run" can follow another line immediately. Repeating the
-same call waits ten seconds. Calls from current members match whole lines,
+Urgent group calls ("run" and "inc <name>") can follow another line immediately.
+Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
 "mana check?" ask for a mana check. "run?", "inc?" and "ready?" give
 no orders. Without a reachable escape the call brings members to
@@ -390,9 +390,10 @@ low. If an agent stays silent, the puller asks again after 30 seconds. A
 Warrior never owes a mana reply. The whole lines "oom?", "lom?", "mana?",
 "are you oom", "are you oom?", "you oom" and "you oom?" also ask for a check.
 
-A missing essential member blocks the pull. One character says at most one
-line in ten seconds. Only whole group lines from current in-zone players
-count.
+A missing essential member blocks the pull. Ordinary lines wait ten seconds
+after the character last spoke. The puller can call "inc <name>" immediately
+after a mana check, once per pull. Only whole group lines from current
+in-zone players count.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
@@ -409,8 +410,9 @@ the one with the smallest share of their own limit left. It stays out of
 melee and the trajectory file.
 
 Memorize a direct, single-target heal and Cure Blindness. Gem order sets
-preference among affordable, available spells within range. The healer
-stands and stops to cast. It infers blindness from observed detrimental
+preference among affordable, available spells within range. A refreshed gem
+can be used again after recovery and its recast delay. The healer stands
+and stops to cast. It infers blindness from observed detrimental
 spell landings and the spell file's duration. A successful cure clears the
 estimate. Effects already active on entry or removed early may be missed.
 Injuries below the limit take priority over a cure. The healer returns or
