@@ -1624,3 +1624,67 @@ def test_helper_waiting_for_assist_timeout_while_rule_flips_not_missed() -> None
     assert rep.all.missed_switches == 0
     assert rep.bars_passed is not None
     assert rep.bars_passed["missed_switches"] is True
+
+
+def test_a_recorded_switch_to_a_runner_is_missed_by_clear_assist_or_another_creature() -> None:
+    """Only going to the creature the rule wants answers a recorded switch."""
+    group = make_group_obs(tick_ms=1000)
+    own = make_actor(
+        spawn_id=860,
+        revision=1,
+        distance=5.0,
+        hp_pct=60,
+        in_melee_range=True,
+        hitting_group_member=101,
+    )
+    runner = make_actor(
+        spawn_id=861,
+        revision=1,
+        distance=6.0,
+        hp_pct=15,
+        in_melee_range=False,
+        pos=(16.0, 20.0, 0.0),
+        vel=(3.0, 0.0, 0.0),
+    )
+    third = make_actor(
+        spawn_id=862,
+        revision=1,
+        distance=7.0,
+        hp_pct=90,
+        in_melee_range=True,
+        hitting_group_member=101,
+    )
+    frames = [
+        _frame(
+            dataclasses.replace(
+                group,
+                tick_ms=1000 + 100 * t,
+                target=own,
+                nearby=(own, runner, third),
+                events=(),
+            ),
+            tick_id=t,
+            target_action=TargetAction(kind="Select", spawn_id=861, revision=1) if t == 6 else None,
+        )
+        for t in range(12)
+    ]
+    cfg = BCTrainConfig(burn_in=0, train_len=12, device="cpu", use_bf16=False)
+    ep = prepare_episode((2, 3, 1), frames, cfg, tank_target_spawn_ids=[860] * 12)
+    to_runner = int(ep.target_ptr[6])
+    assert ep.target_tank_assist_slot is not None
+    assist = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[6])
+    for pick, tick, missed in (
+        (to_runner, 6, 0),
+        (to_runner, 11, 0),
+        (TARGET_PTR_NO_CHANGE, 6, 1),
+        (TARGET_PTR_CLEAR, 6, 1),
+        (assist, 6, 1),
+        (to_runner + 1, 6, 1),
+    ):
+        preds = EpisodeActionPredictions.empty(12)
+        preds.ptr_valid[:] = True
+        preds.ptr_pred[tick] = pick
+        rep = compute_gameplay_target_metrics([ep], [preds])
+        assert (rep.all.graded_switches, rep.all.missed_switches) == (1, missed), pick
+        assert rep.bars_passed is not None
+        assert rep.bars_passed["missed_switches"] is (missed == 0)

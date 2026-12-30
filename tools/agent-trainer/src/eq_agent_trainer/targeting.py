@@ -1018,7 +1018,14 @@ def _compute_slice_metrics(
                 if gt_ptr > TARGET_PTR_CLEAR and not is_switch_suppressed:
                     gt_switch_ticks.append(t)
 
-                if _is_real_target_switch(pr_ptr, cur_slot):
+                # Only a switch the rule itself allows on that tick answers a recorded one:
+                # a member of the tie set, or `Assist` while no runner is there. `Clear`,
+                # `Assist` instead of a runner, or a worse creature leaves it missed.
+                if _is_real_target_switch(pr_ptr, cur_slot) and (
+                    bool(ep.target_rule_tie_mask[t, pr_ptr])
+                    if ep.target_rule_tie_mask is not None and pr_ptr >= TARGET_PTR_ENTITY_OFFSET
+                    else pr_ptr != TARGET_PTR_CLEAR and best_rank != 0
+                ):
                     pr_switch_ticks.append(t)
 
                 if (
