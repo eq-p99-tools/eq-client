@@ -488,6 +488,7 @@ fn a_silent_throw_or_bow_shot_walks_up_without_calling_incoming() {
             assert!(matches!(party.tick(3), Phase::Aim(..)));
             assert!(matches!(party.tick(4), Phase::WalkOut(_)));
             assert_eq!(party.pull.stage(), "out");
+            assert_eq!(party.pull.skipped_targets(), 0);
             assert!(!party.slots[0].host.signals.has_incoming());
             party.walk_to(5, 27., 55.);
             assert!(matches!(party.tick(5), Phase::Tag(42, _)));

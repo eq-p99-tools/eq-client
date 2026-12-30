@@ -223,6 +223,11 @@ impl Pull {
     }
 
     #[cfg(test)]
+    pub(crate) fn skipped_targets(&self) -> usize {
+        self.tracks[0].failed.len()
+    }
+
+    #[cfg(test)]
     pub(crate) fn stage(&self) -> &'static str {
         match self.tracks[0].walk {
             Walk::Waiting => "waiting",
