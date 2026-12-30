@@ -650,3 +650,52 @@ fn helpers_stay_at_camp_when_the_tank_fights_outside() {
     party.tick(2);
     assert!(helpers(&mut party, 2).iter().all(|(assists, ..)| !assists));
 }
+
+#[test]
+fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_four_seconds() {
+    let mut party = standing();
+    party.plan.radius = 45.;
+    for (second, percent) in [(2, 90), (3, 95), (7, 95), (8, 92), (11, 87), (12, 87)] {
+        party.event(
+            2,
+            second,
+            WorldEvent::HealthPercent {
+                spawn_id: 44,
+                percent,
+            },
+        );
+        party.tick(second);
+        let [(other, ..), (asks, _, intent)] = helpers(&mut party, second);
+        assert!(!other);
+        assert_eq!(asks, second == 12, "second {second}");
+        if asks {
+            assert!(matches!(
+                intent.combat.target,
+                Some(eq_client_agent::TargetAction::Assist {
+                    member_spawn_id: 44,
+                    ..
+                })
+            ));
+        }
+    }
+    party.tick(18);
+    assert!(!helpers(&mut party, 18)[1].0);
+}
+
+#[test]
+fn leaving_the_circle_cancels_a_group_health_watch() {
+    let mut party = standing();
+    for (second, percent) in [(2, 100), (3, 90), (4, 80), (5, 80), (10, 80)] {
+        put(&mut party, second, 44, if second == 4 { 60. } else { 1. }, 0.);
+        party.event(
+            2,
+            second,
+            WorldEvent::HealthPercent {
+                spawn_id: 44,
+                percent,
+            },
+        );
+        party.tick(second);
+        assert!(!helpers(&mut party, second)[1].0);
+    }
+}
