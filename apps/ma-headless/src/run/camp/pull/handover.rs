@@ -1,10 +1,14 @@
 //! Each helper binds its own tank and asks through the normal assist goal.
 //! A swing is evidence of a fight, never a command to attack a target.
 use super::super::{Orders, Phase};
-use super::{Key, Plan, Role, View, distance, local};
+use super::{Key, Plan, Role, View, distance, local, walk::gap};
 use crate::host::Host;
 use std::time::{Duration, Instant};
 
+// Inside this range the helper should see blows directly. A drop
+// alone could just be lingering poison. Allow five units for movement
+// near the local server's 50-unit damage message boundary.
+const NEAR_TANK: f32 = 45.;
 const LEEWAY: f32 = 10.;
 const ASK_AFTER: Duration = Duration::from_secs(4);
 const SWING_MEMORY: Duration = Duration::from_secs(5);
@@ -39,10 +43,12 @@ pub(super) fn observe(
     let admission = world.session_id()?;
     let tank = view.member(plan, &Role::MainTank)?;
     let previous = previous.filter(|a| a.admission == admission && a.tank == tank);
+    let me = world.player()?.position;
     let health = view
         .roster
         .iter()
         .find(|r| r.spawn_id.zip(r.revision) == Some(tank))
+        .filter(|r| r.pos.is_some_and(|p| gap(me, p) > NEAR_TANK))
         .and_then(|r| r.hp_pct);
     let dropped = previous
         .as_ref()
@@ -72,7 +78,7 @@ pub(super) fn observe(
         admission,
         tank,
         health,
-        loss: loss.filter(|_| fight.is_none()),
+        loss: loss.filter(|_| health.is_some() && fight.is_none()),
         fight,
     })
 }

@@ -130,7 +130,7 @@ fn spawn_index(
         .map(|(i, _)| i)
 }
 
-fn gap(p: WorldPosition, [x, y, z]: [f32; 3]) -> f32 {
+pub(super) fn gap(p: WorldPosition, [x, y, z]: [f32; 3]) -> f32 {
     (p.x - x).hypot(p.y - y).hypot(p.z - z)
 }
 

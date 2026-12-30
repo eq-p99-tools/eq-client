@@ -276,9 +276,11 @@ Each helper watches the tank through its own roster. It starts assisting
 on a tank swing (including a miss), when it sees the attacker fighting
 the tank or hitting the helper, or after four seconds of seeing the fight
 inside camp. In a wide camp, damage messages may be out of range. If the
-tank loses health in the group window while in camp, a helper who saw no
-blow asks for the tank's target after four seconds. This uses the normal
-assist command and expires after five seconds without further evidence.
+tank is in camp and more than 45 units from the helper, a drop in group
+window health starts a four-second wait before asking for the tank's
+target. At closer range, lingering poison alone should not interrupt
+rest. The normal assist request expires after five seconds without
+further evidence.
 A helper can defend itself immediately.
 
 At handover the tank uses Taunt when it is ready and the opponent is

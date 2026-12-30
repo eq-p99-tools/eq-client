@@ -651,14 +651,18 @@ fn helpers_stay_at_camp_when_the_tank_fights_outside() {
     assert!(helpers(&mut party, 2).iter().all(|(assists, ..)| !assists));
 }
 
-#[test]
-fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_four_seconds() {
+fn wide_camp() -> Party {
     let mut args = planned();
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
     plan["radius"] = serde_json::json!(60);
     args.camp_plan = Some(serde_json::from_value(plan).unwrap());
-    let mut party = Party::with_plan(Some(&mut camp_floor()), args, &[2], 1);
+    Party::with_plan(Some(&mut camp_floor()), args, &[2], 1)
+}
+
+#[test]
+fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_four_seconds() {
+    let mut party = wide_camp();
     // Both are in camp, but fifty-four units apart. No damage events arrive.
     put(&mut party, 1, 44, 56., 0.);
     for (second, percent) in [(2, 90), (3, 95), (7, 95), (8, 92), (11, 87), (12, 87)] {
@@ -698,13 +702,13 @@ fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_fou
 
 #[test]
 fn leaving_the_circle_cancels_a_group_health_watch() {
-    let mut party = standing();
+    let mut party = wide_camp();
     for (second, percent) in [(2, 100), (3, 90), (4, 80), (5, 80), (10, 80)] {
         put(
             &mut party,
             second,
             44,
-            if second == 4 { 60. } else { 1. },
+            if second == 4 { 70. } else { 56. },
             0.,
         );
         party.event(
@@ -716,6 +720,29 @@ fn leaving_the_circle_cancels_a_group_health_watch() {
             },
         );
         party.tick(second);
-        assert!(!helpers(&mut party, second)[1].0);
+        assert!(!matches!(
+            decision(&mut party, 2, second).obs.goal,
+            GoalDirective::AssistMember { .. }
+        ));
+    }
+}
+
+#[test]
+fn nearby_poison_ticks_without_blows_do_not_start_an_assist() {
+    let mut party = standing();
+    put(&mut party, 2, 44, 12., 0.);
+    for (second, percent) in [(2, 100), (5, 95), (9, 90), (12, 85), (18, 80)] {
+        for slot in [0, 2] {
+            party.event(
+                slot,
+                second,
+                WorldEvent::HealthPercent {
+                    spawn_id: 44,
+                    percent,
+                },
+            );
+        }
+        party.tick(second);
+        assert!(helpers(&mut party, second).iter().all(|(asks, ..)| !asks));
     }
 }
