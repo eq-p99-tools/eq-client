@@ -166,7 +166,9 @@ fn replay(walking: bool, delay: usize, baseline: bool) -> Replay {
                 panic!("unexpected command {command:?}");
             };
             // Compare the sending frame, admission and full movement payload.
-            result.commands.push((frame, stamp.session_id, command.clone()));
+            result
+                .commands
+                .push((frame, stamp.session_id, command.clone()));
             if let StepCommand::Move(request) = command {
                 let request = stamp.on(request);
                 if frame >= 12 {
