@@ -7,6 +7,8 @@ mod healing;
 mod mana;
 mod motion;
 mod queue;
+mod ranged;
+pub(crate) use ranged::Shot;
 mod shutdown;
 mod signals;
 mod spells;
@@ -28,7 +30,7 @@ use eq_client_agent::{
 use eq_client_core::{
     CampStatus, ClientCommand, LeaveCommand, Posture, PostureCommand, WorldEvent, WorldUpdate,
     camp::{CampOutcome, CampTo},
-    combat::{CombatAnswer, CombatCommand, CombatRequest, CombatRequestStatus},
+    combat::CombatCommand,
     outbox::{Refusal, Sender},
     stamp::Stamp,
     world::{ClientWorld, Link, Reset},
@@ -97,16 +99,6 @@ impl CampZones {
     }
 }
 
-/// One ranged tag, from aiming to the session's answer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Shot {
-    #[default]
-    Ready,
-    Queued,
-    Sent,
-    Refused,
-}
-
 pub(crate) struct Host {
     pub slot: u32,
     pub group: Option<crate::group::Group>,
@@ -132,6 +124,7 @@ pub(crate) struct Host {
     pub(crate) sight: crate::run::camp::Sight,
     camp_phase: Option<Phase>,
     shot: Shot,
+    melee_ready: Option<Instant>,
     cast: Option<casting::Cast>,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
@@ -194,6 +187,7 @@ impl Host {
             sight: crate::run::camp::Sight::default(),
             camp_phase: None,
             shot: Shot::default(),
+            melee_ready: None,
             cast: None,
             outage,
             finish_until: None,
@@ -387,6 +381,8 @@ impl Host {
         }
         if afresh {
             self.swings.clear();
+            self.melee_ready = None;
+            self.shot = Shot::Ready;
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
             self.signals.reset_admission();
@@ -410,7 +406,7 @@ impl Host {
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
-        self.shot_answer(update);
+        self.shot_answer(update, now);
         self.note_strike(update, now);
         if changes.reset.is_some() {
             self.end_pause(now);
@@ -769,29 +765,6 @@ impl Host {
             && self.motion.clear_shot(&self.world, key, now)
     }
 
-    pub(crate) fn aiming_at(&self, (id, revision): (u16, u64)) -> Option<Shot> {
-        (self.camp_phase == Some(Phase::Aim(id, revision))).then_some(self.shot)
-    }
-
-    // The session makes the final range, skill and recovery checks.
-    fn shot_answer(&mut self, update: &WorldUpdate) {
-        if self.shot == Shot::Queued
-            && let WorldUpdate::Game(WorldEvent::CombatAnswer(answer)) = update
-            && Some(answer.session_id) == self.world.session_id()
-            && let CombatAnswer::Request {
-                request: CombatRequest::RangedAttack { .. },
-                status,
-            } = &answer.event
-        {
-            self.shot = if *status == CombatRequestStatus::Sent {
-                Shot::Sent
-            } else {
-                eprintln!("slot {} ranged tag not sent: {status:?}", self.slot);
-                Shot::Refused
-            };
-        }
-    }
-
     pub(crate) fn walk_failed(&self) -> bool {
         matches!(
             self.camp_phase,
@@ -1067,9 +1040,14 @@ impl Host {
         };
         // Binding Aim closed just this slot's episode. Selection, consideration
         // and the shot have no v1 policy beat. Return starts a fresh episode.
-        if matches!(self.camp_phase, Some(Phase::Aim(..))) && !agent.setup_defending() {
-            if reply.is_none() && self.shot == Shot::Ready && agent.ranged_tag(frame) {
-                self.shot = Shot::Queued;
+        if let Some(Phase::Aim(id, _)) = self.camp_phase
+            && !agent.setup_defending()
+        {
+            if reply.is_none()
+                && matches!(self.shot, Shot::Ready)
+                && agent.ranged_tag(frame, self.melee_ready.is_none_or(|until| now >= until))
+            {
+                self.shot = Shot::queued(&self.world, id, now);
             }
             return None;
         }

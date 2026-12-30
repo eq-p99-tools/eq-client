@@ -1,0 +1,2 @@
+fixes:
+  - 'Headless camp pullers wait after swinging before firing a bow or throwing. If the shot is silently lost they walk up instead of calling inc and running home.'
