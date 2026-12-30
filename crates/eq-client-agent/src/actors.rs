@@ -341,6 +341,16 @@ fn pace(dialect: eq_client_core::GameDialect, actor: &Spawn) -> [f32; 3] {
     actor.carried_since(dialect, SETTLED).velocity
 }
 
+/// Whether a spawn's last report has it run. An NPC wanders at its walk and
+/// runs once it fights.
+#[must_use]
+pub fn running(world: &ClientWorld, id: u16) -> bool {
+    world.spawn(id).is_some_and(|actor| {
+        let [x, y, _] = pace(world.generation(), actor);
+        eq_client_core::movement::runs(x.hypot(y), actor.state.walk_speed)
+    })
+}
+
 fn valid_position(p: WorldPosition) -> bool {
     (0.0..eq_client_core::FULL_TURN).contains(&p.heading)
         && [p.x, p.y, p.z].into_iter().all(f32::is_finite)

@@ -213,6 +213,11 @@ struct Announcements {
 }
 
 impl Signals {
+    #[cfg(test)]
+    pub(super) fn has_incoming(&self) -> bool {
+        self.incoming.is_some()
+    }
+
     fn refresh(&mut self, members: &[Member], now: Instant) {
         self.heard
             .retain(|s| now < s.expires && members.contains(&s.member));
