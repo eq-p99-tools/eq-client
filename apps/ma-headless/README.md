@@ -149,8 +149,9 @@ seconds for confirmation. A confirmed tag still gets an incoming call
 and a trip home. Nobody replaces the tank.
 
 An essential person can type `afk` or `brb` in group chat to hold new
-pulls. Type `back` or `ready`, move, change posture or swing to resume.
-Leaving the group clears the hold. Going out of sight preserves it.
+pulls. Type `back` or `ready` to resume. Moving, standing up or a swing
+resumes too, once the person has been still for ten seconds since the
+call. Sitting down does not. Leaving the group clears the hold. Going out of sight preserves it.
 These phrases take a whole line. After a camp fight with no
 observed swing from the person tanking, or after three minutes without
 movement, a swing, a posture change or group speech before a pull, the
@@ -514,7 +515,7 @@ Assign one `healer` slot running `--policy heuristic`. For example, use
 `"roles": ["main-tank", "puller", "healer", "melee-dps"]`. Optionally set
 `"heal_below": [70, 50, 60, 50]` in that same slot order. These are the
 defaults for those roles. A group member with no plan slot is healed below
-50% health. The threshold is exclusive. The healer checks
+50% health, or below 70% as the plan's `tank_player`. The threshold is exclusive. The healer checks
 the group window and its own health. Among those below their limits it heals
 the one with the smallest share of their own limit left. It stays out of
 melee and the trajectory file.

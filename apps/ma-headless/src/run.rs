@@ -265,7 +265,9 @@ fn drive(
             match Session::launch(launch, duration, Instant::now()) {
                 Ok(mut session) => {
                     if let Some(plan) = args.camp_plan.as_ref().filter(|plan| plan.healer(id)) {
-                        session.host.configure_healer(plan.heal_limits());
+                        session
+                            .host
+                            .configure_healer(plan.heal_limits(), plan.tank_player.clone());
                     }
                     session.host.attach(
                         cache.as_ref(),

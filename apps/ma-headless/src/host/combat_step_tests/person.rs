@@ -174,15 +174,20 @@ fn another_essential_person_can_hold_but_an_optional_one_cannot() {
         retreat::line(&mut party, 0, "Visitor", "brb");
         assert_eq!(matches!(party.retry(1), Phase::WalkOut(_)), !essential);
         if essential {
-            party.event(
-                0,
-                2,
-                WorldEvent::Posture {
-                    spawn_id: 92,
-                    posture: PostureState::Sitting,
-                },
-            );
-            assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+            for (second, posture) in [(20, PostureState::Sitting), (60, PostureState::Standing)] {
+                party.event(
+                    0,
+                    second,
+                    WorldEvent::Posture {
+                        spawn_id: 92,
+                        posture,
+                    },
+                );
+                assert_eq!(
+                    matches!(party.retry(second), Phase::WalkOut(_)),
+                    posture == PostureState::Standing
+                );
+            }
         }
     }
 }
@@ -229,6 +234,42 @@ fn away_is_a_whole_line_and_does_not_expire() {
         }
         assert!(matches!(party.retry(401), Phase::WalkOut(_)));
     }
+}
+
+#[test]
+fn leaving_still_takes_a_few_swings_and_steps_before_the_person_is_away() {
+    let mut party = party();
+    party.arrive(1, 45);
+    party.swing(0, 1, 91, 45);
+    retreat::line(&mut party, 0, "Guest", "brb");
+    party.tick(1);
+    for second in [4, 7] {
+        party.swing(0, second, 91, 45);
+        party.tick(second);
+    }
+    party.event(0, 8, WorldEvent::Despawn(45));
+    party.arrive(9, 91);
+    for second in [9, 18, 170] {
+        assert_eq!(party.retry(second), Phase::Hold, "second {second}");
+    }
+    party.event(
+        0,
+        171,
+        WorldEvent::Posture {
+            spawn_id: 91,
+            posture: PostureState::Sitting,
+        },
+    );
+    assert_eq!(party.retry(171), Phase::Hold);
+    party.event(
+        0,
+        175,
+        WorldEvent::Posture {
+            spawn_id: 91,
+            posture: PostureState::Standing,
+        },
+    );
+    assert!(matches!(party.retry(175), Phase::WalkOut(_)));
 }
 
 #[test]

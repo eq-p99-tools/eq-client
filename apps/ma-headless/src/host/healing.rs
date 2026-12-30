@@ -9,6 +9,7 @@ use eq_client_core::PostureState;
 use std::{collections::BTreeMap, num::NonZeroU16};
 
 const BLIND: u32 = 20;
+pub(crate) const TANK_LIMIT: u8 = 70;
 type Key = (u16, u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,7 @@ impl Patient {
 #[derive(Default)]
 pub(super) struct Healer {
     limits: Vec<u8>,
+    tank_player: Option<String>,
     blind: BTreeMap<Key, Instant>,
     retry: BTreeMap<u16, Instant>,
     next: Option<Instant>,
@@ -52,6 +54,15 @@ pub(super) struct Healer {
 }
 
 impl Healer {
+    /// People have no slot limit. The one who tanks gets the tank's default.
+    fn guest_limit(&self, name: &str) -> u8 {
+        let tank = self
+            .tank_player
+            .as_ref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name));
+        if tank { TANK_LIMIT } else { 50 }
+    }
+
     pub(super) fn reset(&mut self) {
         self.blind.clear();
         self.retry.clear();
@@ -161,9 +172,10 @@ fn suitable(data: &Definition, care: Care) -> bool {
 }
 
 impl Host {
-    pub(crate) fn configure_healer(&mut self, limits: Vec<u8>) {
+    pub(crate) fn configure_healer(&mut self, limits: Vec<u8>, tank_player: Option<String>) {
         self.healer = Some(Healer {
             limits,
+            tank_player,
             ..Healer::default()
         });
     }
@@ -187,7 +199,7 @@ impl Host {
                 .position(|name| name.eq_ignore_ascii_case(&row.name))
                 .and_then(|index| healer.limits.get(index))
                 .copied()
-                .unwrap_or(50);
+                .unwrap_or_else(|| healer.guest_limit(&row.name));
             if let (Some(id), Some(revision), Some(distance)) =
                 (row.spawn_id, row.revision, row.distance)
                 && self.world.spawn(id).is_some_and(|s| !s.is_corpse())
