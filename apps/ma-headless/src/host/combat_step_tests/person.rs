@@ -9,7 +9,7 @@ pub(super) fn party() -> Party {
     plan["essential_players"] = plan["players"].clone();
     plan["tank_player"] = serde_json::json!("guest");
     args.camp_plan = Some(serde_json::from_value(plan).unwrap());
-    let mut party = Party::with_plan(Some(&mut camp_floor()), args);
+    let mut party = Party::with_plan(Some(&mut camp_floor()), args, &[1, 2, 3]);
     for slot in 0..3 {
         party.slots[slot].host.until = Some(party.start + Duration::from_secs(1000));
         party.event(

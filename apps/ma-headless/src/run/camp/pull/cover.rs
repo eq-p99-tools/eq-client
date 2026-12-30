@@ -112,7 +112,12 @@ impl Cover {
             if let Some(i) = warriors.iter().position(|&id| id != victim)
                 && warriors.remove(i) == me.spawn_id
             {
-                self.target = Some(attacker);
+                // Class is visible to everyone. Only this Warrior knows
+                // whether it can actually Taunt. Keep assisting if it cannot.
+                let taunt = eq_client_agent::Ability::Taunt;
+                if world.ability_offered(taunt) && world.abilities().contains(&taunt) {
+                    self.target = Some(attacker);
+                }
                 return;
             }
         }

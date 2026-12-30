@@ -7,7 +7,7 @@ fn agent_tank() -> Party {
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
     plan["roles"] = serde_json::json!(["puller", "melee-dps", "main-tank"]);
     args.camp_plan = Some(serde_json::from_value(plan).unwrap());
-    Party::with_plan(Some(&mut camp_floor()), args)
+    Party::with_plan(Some(&mut camp_floor()), args, &[1, 2, 3])
 }
 
 fn taunts(party: &mut Party, second: u64) -> bool {
