@@ -386,8 +386,12 @@ impl Host {
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
             self.signals.reset_admission();
+        } else if self.slot == 1
+            && let Some(group) = &mut self.group
+        {
+            group.people.observe(&self.world, update, true);
         } else if self.queue.group_managed {
-            self.people.observe(&self.world, update);
+            self.people.observe(&self.world, update, false);
             self.signals.receive(&self.world, update, now, &self.agents);
         }
     }
