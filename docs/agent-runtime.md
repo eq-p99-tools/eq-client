@@ -199,14 +199,21 @@ complete episodes.
 
 ### Target ties
 
-Version 1 compares each eligible opponent at the best combat rank to
-the nearest one at that rank. Equal nearest distances use the lowest
-spawn ID as the reference. A tie includes both limits, 2 distance units
-and 5 health percentage points. Two unknown health values match each
-other. A known value never matches an unknown one.
+Version 1 keeps a permitted current target at the best combat rank,
+regardless of health or distance. A helper keeps fighting even if the
+tank switches to another opponent of the same rank.
 
-Keep the current target if it is in that set. Otherwise prefer the
-assisted member's opponent, then lower health, shorter distance and
-lower spawn ID. The helper uses the last melee swing it saw from that
-member, including a miss. Without a swing it uses an attacker whose
-victim is the member. Neither observation authorizes an attack by itself.
+For a new target, start with eligible opponents at the best rank.
+Prefer the assisted member's opponent. The helper uses the last melee
+swing it saw from that member, including a miss. Without a swing it
+uses an attacker whose victim is the member. Neither observation
+authorizes an attack by itself.
+
+If that leaves a choice, apply each step to the remaining opponents.
+
+1. If any are in melee reach, keep only those in reach.
+2. If any health values are known, keep only known values within
+   5 percentage points of the lowest.
+3. Keep opponents within 2 units of the nearest remaining opponent.
+4. Choose the lowest spawn ID. All opponents left before this step
+   count as equal for grading and training.

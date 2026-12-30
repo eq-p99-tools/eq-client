@@ -26,24 +26,98 @@ fn swing(id: u16) -> crate::AgentEvent {
     }
 }
 
+fn wounded_target(role: Role) {
+    let (mut obs, mut fresh) = scene();
+    let mut wounded = fresh.clone();
+    wounded.hp_pct = Some(40);
+    obs.target = Some(wounded);
+    fresh.spawn_id = 92;
+    fresh.hp_pct = Some(100);
+    obs.nearby.push(fresh);
+    for distance in [3.9, 1.] {
+        obs.nearby[0].distance = distance;
+        assert_eq!(opponent(&obs, role, None).unwrap().spawn_id, 91);
+    }
+    obs.target.as_mut().unwrap().combat.goal_authorized = false;
+    assert_eq!(opponent(&obs, role, None).unwrap().spawn_id, 92);
+}
+
 #[test]
-fn present_target_wins_exactly_through_both_inclusive_limits() {
+fn tank_keeps_a_wounded_opponent_over_a_closer_fresh_attacker() {
+    wounded_target(Role::MainTank);
+}
+
+#[test]
+fn helper_keeps_a_wounded_opponent_without_an_assist_answer() {
+    wounded_target(Role::MeleeDps);
+}
+
+#[test]
+fn tank_leaves_a_wounded_opponent_to_protect_a_group_member() {
+    let (mut obs, mut add) = scene();
+    let mut wounded = add.clone();
+    wounded.hp_pct = Some(40);
+    obs.target = Some(wounded);
+    add.spawn_id = 92;
+    add.distance = 9.;
+    add.combat.is_hitting_me = false;
+    add.combat.hitting_group_member = Some(8);
+    obs.nearby.push(add);
+    assert_eq!(opponent(&obs, Role::MainTank, None).unwrap().spawn_id, 92);
+}
+
+#[test]
+fn a_helper_keeps_its_target_when_the_tank_switches_at_the_same_rank() {
+    let mut step = tests::input();
+    let (mut obs, mut npc) = scene();
+    obs.target = Some(npc.clone());
+    npc.spawn_id = 92;
+    obs.nearby.push(npc);
+    obs.events.extend([swing(91), swing(92)]);
+    step.obs = obs;
+    let intent = HeuristicMeleePolicy::default().decide(&step);
+    assert_eq!(intent.combat.target, None);
+    assert!(matches!(
+        intent.locomotion,
+        Motion::StickTarget { spawn_id: 91, .. }
+    ));
+}
+
+#[test]
+fn a_new_choice_uses_both_inclusive_limits_before_spawn_id() {
     for (distance, health, expected) in [
-        (6., 79, 92),
+        (6., 79, 90),
         (6.01, 79, 91),
         (6., 80, 91),
-        (6., 69, 92),
-        (6., 68, 91),
+        (6., 69, 90),
+        (30., 68, 90),
     ] {
-        let (mut obs, mut current) = scene();
-        obs.nearby.push(current.clone());
-        obs.events.push(swing(91));
-        current.spawn_id = 92;
-        current.hp_pct = Some(health);
-        current.distance = distance;
-        obs.target = Some(current);
+        let (mut obs, mut npc) = scene();
+        npc.combat.in_melee_range = false;
+        obs.nearby.push(npc.clone());
+        npc.spawn_id = 90;
+        npc.hp_pct = Some(health);
+        npc.distance = distance;
+        obs.nearby.push(npc);
+        assert_eq!(choice(&obs), expected, "{distance}, {health}");
+        obs.nearby.reverse();
         assert_eq!(choice(&obs), expected, "{distance}, {health}");
     }
+}
+
+#[test]
+fn reach_beats_lower_health_but_the_tanks_opponent_beats_reach() {
+    let (mut obs, mut npc) = scene();
+    npc.combat.in_melee_range = true;
+    obs.nearby.push(npc.clone());
+    npc.spawn_id = 92;
+    npc.hp_pct = Some(35);
+    npc.distance = 34.;
+    npc.combat.in_melee_range = false;
+    obs.nearby.push(npc);
+    assert_eq!(choice(&obs), 91);
+    obs.events.push(swing(92));
+    assert_eq!(choice(&obs), 92);
 }
 
 #[test]
@@ -71,40 +145,23 @@ fn the_last_visible_tank_swing_beats_a_victim_and_the_victim_beats_health() {
 }
 
 #[test]
-fn health_then_distance_then_spawn_id_break_the_remaining_ties() {
+fn health_and_distance_limits_do_not_chain_or_cross_ranks() {
     let (mut obs, mut npc) = scene();
-    obs.nearby.push(npc.clone());
-    npc.spawn_id = 90;
-    npc.distance = 5.;
-    npc.hp_pct = Some(73);
-    obs.nearby.push(npc);
-    assert_eq!(choice(&obs), 90);
-    obs.nearby[1].hp_pct = Some(74);
-    assert_eq!(choice(&obs), 91);
-    obs.nearby[1].distance = 4.;
+    npc.combat.in_melee_range = false;
+    for (id, hp, distance) in [(91, 60, 9.), (90, 65, 10.5), (89, 70, 1.), (88, 64, 12.)] {
+        npc.spawn_id = id;
+        npc.hp_pct = Some(hp);
+        npc.distance = distance;
+        obs.nearby.push(npc.clone());
+    }
+    // Health excludes 89 before distance is measured. 88 is close to
+    // 90 but too far from 91, the nearest remaining opponent.
     assert_eq!(choice(&obs), 90);
     obs.nearby.reverse();
     assert_eq!(choice(&obs), 90);
-}
-
-#[test]
-fn ties_do_not_chain_or_cross_ranks() {
-    let (mut obs, mut npc) = scene();
-    obs.nearby.push(npc.clone());
-    npc.spawn_id = 92;
-    npc.distance = 5.5;
-    npc.hp_pct = Some(71);
-    obs.nearby.push(npc.clone());
-    npc.spawn_id = 93;
-    npc.distance = 7.;
-    npc.hp_pct = Some(68);
-    obs.target = Some(npc);
-    assert_eq!(choice(&obs), 92);
-    obs.nearby.reverse();
-    assert_eq!(choice(&obs), 92);
     obs.nearby[1].combat.hitting_group_member = Some(8);
     obs.nearby[1].combat.is_hitting_me = false;
-    assert_eq!(opponent(&obs, Role::MainTank, None).unwrap().spawn_id, 91);
+    assert_eq!(opponent(&obs, Role::MainTank, None).unwrap().spawn_id, 89);
 }
 
 #[test]
@@ -121,32 +178,18 @@ fn the_current_target_stays_selected_while_equal_opponents_move() {
 }
 
 #[test]
-fn unknown_health_is_only_tied_with_unknown_health() {
+fn unknown_health_only_competes_when_all_remaining_health_is_unknown() {
     let (mut obs, mut npc) = scene();
     obs.nearby.push(npc.clone());
     npc.hp_pct = None;
-    npc.spawn_id = 92;
-    npc.distance = 5.;
-    obs.target = Some(npc);
+    npc.spawn_id = 90;
+    npc.distance = 3.;
+    obs.nearby.push(npc);
     assert_eq!(choice(&obs), 91);
     obs.nearby[0].hp_pct = None;
-    assert_eq!(choice(&obs), 92);
-}
-
-#[test]
-fn equally_near_references_use_the_lowest_id_whichever_is_listed_first() {
-    let (mut obs, mut npc) = scene();
-    obs.nearby.push(npc.clone());
-    npc.spawn_id = 92;
-    npc.hp_pct = Some(90);
-    obs.nearby.push(npc.clone());
-    npc.distance = 5.;
-    npc.spawn_id = 93;
-    obs.target = Some(npc);
-    for _ in 0..2 {
-        assert_eq!(choice(&obs), 91);
-        obs.nearby.reverse();
-    }
+    assert_eq!(choice(&obs), 90);
+    obs.nearby[0].distance = 0.5;
+    assert_eq!(choice(&obs), 91);
 }
 
 #[test]

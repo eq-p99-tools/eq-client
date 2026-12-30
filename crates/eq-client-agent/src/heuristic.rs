@@ -127,14 +127,6 @@ fn current_role(obs: &Obs) -> Option<Role> {
 /// Version recorded alongside trajectories. The observation layout is unchanged.
 pub(crate) const TARGET_TIE_RULE_VERSION: u8 = 1;
 
-fn same_health_band(a: Option<u8>, b: Option<u8>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => a.abs_diff(b) <= 5,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 fn tank_choice(obs: &Obs) -> Option<Key> {
     let Goal::AssistMember {
         member_spawn_id,
@@ -164,11 +156,18 @@ enum Rank {
     Fresh,
 }
 
-/// Anchor the tie set to the nearest eligible opponent at the best rank.
-/// Compare each candidate directly to that one, inclusive at 2 units and
-/// 5 HP percentage points. Two unknown health values tie with each other,
-/// never with a known value. Equal nearest distances use the lowest spawn ID.
-/// Pairwise comparisons could chain a tie across the entire group.
+/// Rank first, as on main. A permitted present target of the best rank stays,
+/// whatever its distance or health. Only without such a target do we choose
+/// among the best rank, in steps so ties cannot chain:
+/// 1. the tank's creature
+/// 2. creatures in melee reach before those out of reach, by the existing
+///    `in_melee_range`. If none is in reach, everyone stays in
+/// 3. lowest health, everyone within 5 points of it stays in. If nobody's
+///    health is known, everyone stays in
+/// 4. nearest, everyone within 2 units of it stays in
+/// 5. lowest spawn ID
+///
+/// For grading and loss, all remaining candidates before step 5 are equal.
 fn opponent(obs: &Obs, role: Role, confirmed: Option<AssistSelection>) -> Option<&ActorObs> {
     let selected = obs.target.as_ref().map(key);
     let solo_fight = role == Role::Solo
@@ -194,27 +193,31 @@ fn opponent(obs: &Obs, role: Role, confirmed: Option<AssistSelection>) -> Option
         (priority, role == Role::MainTank && !runner)
     };
     let candidates = || actors(obs).filter(|a| eligible(obs, a));
-    let nearest = candidates().min_by(|a, b| {
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| a.distance.total_cmp(&b.distance))
-            .then_with(|| key(a).cmp(&key(b)))
-    })?;
-    let best = rank(nearest);
-    let tank = tank_choice(obs);
-    let preference = |a: &ActorObs| (selected != Some(key(a)), tank != Some(key(a)), a.hp_pct);
-    candidates()
-        .filter(|a| {
-            rank(a) == best
-                && a.distance <= nearest.distance + 2.
-                && same_health_band(a.hp_pct, nearest.hp_pct)
-        })
-        .min_by(|a, b| {
-            preference(a)
-                .cmp(&preference(b))
-                .then_with(|| a.distance.total_cmp(&b.distance))
-                .then_with(|| key(a).cmp(&key(b)))
-        })
+    let best = candidates().map(rank).min()?;
+    if let Some(current) = obs
+        .target
+        .as_ref()
+        .filter(|a| eligible(obs, a) && rank(a) == best)
+    {
+        return Some(current);
+    }
+    let mut choices: Vec<_> = candidates().filter(|a| rank(a) == best).collect();
+    if let Some(tank) = tank_choice(obs)
+        && let Some(&actor) = choices.iter().find(|a| key(a) == tank)
+    {
+        return Some(actor);
+    }
+    if choices.iter().any(|a| a.combat.in_melee_range) {
+        choices.retain(|a| a.combat.in_melee_range);
+    }
+    if let Some(lowest) = choices.iter().filter_map(|a| a.hp_pct).min() {
+        choices.retain(|a| a.hp_pct.is_some_and(|hp| hp <= lowest.saturating_add(5)));
+    }
+    let nearest = choices.iter().map(|a| a.distance).min_by(f32::total_cmp)?;
+    choices
+        .into_iter()
+        .filter(|a| a.distance <= nearest + 2.)
+        .min_by_key(|a| key(a))
 }
 
 fn skill(me: &SelfObs, actor: &ActorObs, role: Role) -> Option<Ability> {
@@ -642,7 +645,7 @@ impl HeuristicMeleePolicy {
                 return idle;
             }
             // Count only decisions the receipt changed, excluding a runner
-            // or a current target that would also win the ordinary tie.
+            // or a current target that would stay by rank alone.
             self.used_confirmed_assist = self.confirmed.is_some_and(|a| a.target == key(actor))
                 && opponent(obs, role, None).map(key) != Some(key(actor));
             let mut fight = AgentIntent {
@@ -1727,6 +1730,11 @@ mod tests {
         let mut near = far.clone();
         near.spawn_id = 92;
         near.distance = 1.;
+        near.combat.hitting_group_member = None;
+        near.combat.is_hitting_me = true;
+        step.obs
+            .nearby
+            .retain(|actor| actor.spawn_id != far.spawn_id);
         step.obs.nearby.extend([far.clone(), near]);
         let nearest = Some(Target::Select {
             spawn_id: 92,
@@ -1743,16 +1751,33 @@ mod tests {
                 member_revision: 3
             })
         ));
-        // An answer that names no one leaves the nearest attacker.
-        let mut silent = step.clone();
-        let mut alone = HeuristicMeleePolicy::default();
-        assert_eq!(alone.decide(&step), ask);
-        evidence(
-            &mut silent,
-            origin,
-            Stage::Failed(crate::FeedbackKind::TargetDead),
-        );
-        assert_eq!(alone.decide(&silent).combat.target, nearest);
+        // A failed assist leaves local evidence intact. Prefer the visible
+        // attacker of the tank, or the nearer one if both attack the helper.
+        for tank_hit in [true, false] {
+            let mut silent = step.clone();
+            let mut alone = HeuristicMeleePolicy::default();
+            assert_eq!(alone.decide(&step), ask);
+            evidence(
+                &mut silent,
+                origin,
+                Stage::Failed(crate::FeedbackKind::TargetDead),
+            );
+            let attacker = silent
+                .obs
+                .nearby
+                .iter_mut()
+                .find(|a| a.spawn_id == 91)
+                .unwrap();
+            attacker.combat.hitting_group_member = tank_hit.then_some(8);
+            attacker.combat.is_hitting_me = !tank_hit;
+            assert_eq!(
+                alone.decide(&silent).combat.target,
+                Some(Target::Select {
+                    spawn_id: if tank_hit { 91 } else { 92 },
+                    revision: 12
+                })
+            );
+        }
 
         step.obs.target = Some(far);
         evidence(
@@ -1765,7 +1790,10 @@ mod tests {
             Motion::StickTarget { spawn_id: 91, .. }
         ));
 
-        assert!(policy.used_confirmed_assist);
+        assert!(
+            !policy.used_confirmed_assist,
+            "the best rank alone keeps 91"
+        );
         advance(&mut step);
         step.obs
             .nearby
@@ -1777,10 +1805,7 @@ mod tests {
             policy.decide(&step).locomotion,
             Motion::StickTarget { spawn_id: 91, .. }
         ));
-        assert!(
-            !policy.used_confirmed_assist,
-            "ordinary tie already keeps 91"
-        );
+        assert!(!policy.used_confirmed_assist, "equal rank still keeps 91");
 
         // A single attacker needs no question.
         step.obs.target = None;
