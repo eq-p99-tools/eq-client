@@ -1,8 +1,8 @@
-"""Canonical targeting priority ranks, non-transitive anchor tie sets, and gameplay bars.
+"""Canonical targeting priority ranks, narrowed tie sets, and gameplay acceptance bars.
 
-Mirrors the Rust heuristic priority rules in `crates/eq-client-agent/src/heuristic.rs`
-and `crates/eq-client-agent/src/goal/chase.rs` as plain-value functions so BC training
-loss and offline evaluation share one source of truth.
+Mirrors the Rust heuristic priority and target-selection rules in
+`crates/eq-client-agent/src/heuristic.rs` and `crates/eq-client-agent/src/goal/chase.rs`
+as plain-value functions so BC training loss and offline evaluation share one source of truth.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import numpy as np
 from eq_agent_trainer.contract import ActorObs, AgentObservation, GroupMemberObs, TrajectoryFrame
 from eq_agent_trainer.featurizer import (
     TARGET_PTR_ASSIST_OFFSET,
+    TARGET_PTR_CLEAR,
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
     TARGET_PTR_NO_CHANGE,
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 # of nearest distance, 5) lowest (spawn_id, revision). Right set = all candidates before step 5.
 TARGET_TIE_DISTANCE_EPS: float = 2.0
 TARGET_TIE_HP_EPS: int = 5
-TICKS_PER_SECOND: float = 10.0
+DEFAULT_TARGET_SWITCH_TOLERANCE_TICKS: int = 5
 
 # Maximum shared-clock skew (ms) when pairing a helper frame with the simultaneous MainTank target.
 TANK_TARGET_SYNC_MAX_DELTA_MS: int = 150
@@ -80,11 +81,12 @@ class TargetTieSet:
 
 @dataclass(frozen=True, slots=True)
 class TargetSupervision:
-    """Per-tick multi-positive target supervision mask, equal-flip flag, and stay diagnostics."""
+    """Per-tick multi-positive target supervision mask, suppression flags, and stay diagnostics."""
 
     positive_mask: np.ndarray  # bool[TARGET_PTR_DIM]
     suppress_target_loss: bool
     flipped_between_equals: bool
+    legacy_switch_from_kept: bool
     stay_best_rank_outside_tie: bool
     stay_worse_rank: bool
     tie_set: TargetTieSet
@@ -107,6 +109,7 @@ class TargetGameplaySliceMetrics:
     fighting_seconds: float = 0.0
     needless_switches_per_fighting_hour: float | None = None
     suppressed_equal_flips: int = 0
+    suppressed_legacy_kept_switches: int = 0
     stay_best_rank_outside_tie_steps: int = 0
     stay_worse_rank_steps: int = 0
     helpers_on_tank_target_hits: int = 0
@@ -421,6 +424,40 @@ def compute_target_tie_set(
     )
 
 
+def is_in_fight(obs: AgentObservation, ordered_entities: Sequence[ActorObs]) -> bool:
+    """Return True while auto-attack is on or any living NPC is hitting the agent or its group."""
+    if obs.self_state.auto_attack_on:
+        return True
+    return any(
+        a.kind == "Npc"
+        and a.posture != "Dead"
+        and (a.is_hitting_me or a.hitting_group_member is not None)
+        for a in ordered_entities
+    )
+
+
+def helper_sees_fight(obs: AgentObservation, ordered_entities: Sequence[ActorObs]) -> bool:
+    """Return True once a helper can observe the fight from blows or aggro on itself/group."""
+    if any(
+        a.kind == "Npc"
+        and a.posture != "Dead"
+        and (a.is_hitting_me or a.hitting_group_member is not None)
+        for a in ordered_entities
+    ):
+        return True
+    goal = obs.goal
+    if goal.kind == "AssistMember" and goal.member_spawn_id is not None:
+        tank_id = goal.member_spawn_id
+        return any(
+            ev.kind == "CombatHit"
+            and ev.is_melee
+            and ev.attacker_id == tank_id
+            and ev.defender_id is not None
+            for ev in obs.events
+        )
+    return False
+
+
 def build_target_training_supervision(
     obs: AgentObservation,
     ordered_entities: Sequence[ActorObs],
@@ -430,7 +467,7 @@ def build_target_training_supervision(
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
 ) -> TargetSupervision:
-    """Compute multi-positive target supervision mask, equal-flip flag, and stay diagnostics.
+    """Compute multi-positive target supervision mask, suppression flags, and stay diagnostics.
 
     - Recorded labels are never rewritten: `gt_ptr` is always preserved inside `positive_mask`
       when valid.
@@ -439,9 +476,10 @@ def build_target_training_supervision(
     - When choosing a new target (`gt_ptr` selects an opponent in `tie_set.tie_slots` while no
       present target of `best_rank` is kept), every opponent in `tie_slots` is marked positive
       so training never forces memorization of arbitrary lowest-ID tie-breaks.
-    - On older recordings where the current target was already in `tie_set.tie_slots` and
-      `gt_ptr` flipped to another member of `tie_slots`, `flipped_between_equals=True` and
-      `suppress_target_loss=True` zero target loss while keeping other heads intact.
+    - On older recordings where `present_target_keeps` is True yet `gt_ptr` selects another
+      creature, target loss is suppressed while keeping other heads intact: switches between
+      two members of `tie_slots` set `flipped_between_equals=True`, and all other switches away
+      from a kept target (e.g., to a closer creature) set `legacy_switch_from_kept=True`.
     """
     tie_set = compute_target_tie_set(
         obs,
@@ -456,6 +494,7 @@ def build_target_training_supervision(
             positive_mask=pos,
             suppress_target_loss=False,
             flipped_between_equals=False,
+            legacy_switch_from_kept=False,
             stay_best_rank_outside_tie=False,
             stay_worse_rank=False,
             tie_set=tie_set,
@@ -482,24 +521,30 @@ def build_target_training_supervision(
             positive_mask=pos,
             suppress_target_loss=False,
             flipped_between_equals=False,
+            legacy_switch_from_kept=False,
             stay_best_rank_outside_tie=stay_best_outside,
             stay_worse_rank=stay_worse,
             tie_set=tie_set,
         )
 
     gt_slot = gt_ptr - TARGET_PTR_ENTITY_OFFSET
+    switching_from_kept = (
+        tie_set.present_target_keeps
+        and tie_set.current_target_slot is not None
+        and tie_set.current_target_slot != gt_slot
+    )
     if gt_slot in tie_set.tie_slots:
         for slot in tie_set.tie_slots:
             pos[TARGET_PTR_ENTITY_OFFSET + slot] = True
         flipped_between_equals = (
-            tie_set.current_target_slot is not None
-            and tie_set.current_target_slot != gt_slot
-            and tie_set.current_target_slot in tie_set.tie_slots
+            switching_from_kept and tie_set.current_target_slot in tie_set.tie_slots
         )
+        legacy_switch_from_kept = switching_from_kept and not flipped_between_equals
         return TargetSupervision(
             positive_mask=pos,
-            suppress_target_loss=flipped_between_equals,
+            suppress_target_loss=switching_from_kept,
             flipped_between_equals=flipped_between_equals,
+            legacy_switch_from_kept=legacy_switch_from_kept,
             stay_best_rank_outside_tie=False,
             stay_worse_rank=False,
             tie_set=tie_set,
@@ -508,8 +553,9 @@ def build_target_training_supervision(
     pos[gt_ptr] = True
     return TargetSupervision(
         positive_mask=pos,
-        suppress_target_loss=False,
+        suppress_target_loss=switching_from_kept,
         flipped_between_equals=False,
+        legacy_switch_from_kept=switching_from_kept,
         stay_best_rank_outside_tie=False,
         stay_worse_rank=False,
         tie_set=tie_set,
@@ -602,11 +648,61 @@ def lookup_tank_target_spawn_id(
     return tank_spawn_ids[best_idx]
 
 
+def _match_switch_ticks(
+    gt_ticks: Sequence[int],
+    pred_ticks: Sequence[int],
+    *,
+    tolerance_ticks: int = DEFAULT_TARGET_SWITCH_TOLERANCE_TICKS,
+) -> int:
+    """Maximum-cardinality 1-to-1 matching of target switch ticks within `±tolerance_ticks`."""
+    gt = sorted(gt_ticks)
+    pr = sorted(pred_ticks)
+    i = 0
+    j = 0
+    matched = 0
+    while i < len(gt) and j < len(pr):
+        diff = pr[j] - gt[i]
+        if diff < -tolerance_ticks:
+            j += 1
+        elif diff > tolerance_ticks:
+            i += 1
+        else:
+            matched += 1
+            i += 1
+            j += 1
+    return matched
+
+
+def _is_real_switch_away_from_kept(pr_ptr: int, cur_slot: int, tank_slot: int) -> bool:
+    """Return True if `pr_ptr` genuinely leaves a kept present target `cur_slot`.
+
+    Re-selecting `cur_slot` is not a switch away. For `Assist`, only counts as a change away
+    when the tank's creature is known (`tank_slot >= 0`) and differs from `cur_slot`.
+    """
+    if pr_ptr == TARGET_PTR_NO_CHANGE:
+        return False
+    if pr_ptr == TARGET_PTR_CLEAR:
+        return True
+    if pr_ptr >= TARGET_PTR_ENTITY_OFFSET:
+        return (pr_ptr - TARGET_PTR_ENTITY_OFFSET) != cur_slot
+    return tank_slot >= 0 and tank_slot != cur_slot
+
+
+def _is_real_target_switch(pr_ptr: int, cur_slot: int) -> bool:
+    """Return True if `pr_ptr` changes the target (ignoring `NoChange` and re-selecting self)."""
+    if pr_ptr == TARGET_PTR_NO_CHANGE:
+        return False
+    if pr_ptr >= TARGET_PTR_ENTITY_OFFSET:
+        return (pr_ptr - TARGET_PTR_ENTITY_OFFSET) != cur_slot
+    return True
+
+
 def _compute_slice_metrics(
     episodes: Sequence[PreparedEpisode],
     ep_preds: Sequence[EpisodeActionPredictions],
     *,
     role_filter: set[int] | None,
+    switch_tolerance_ticks: int = DEFAULT_TARGET_SWITCH_TOLERANCE_TICKS,
 ) -> TargetGameplaySliceMetrics:
     wrong_rank = 0
     clear_tp = 0
@@ -616,7 +712,9 @@ def _compute_slice_metrics(
     missed = 0
     needless = 0
     fighting_ticks = 0
+    fighting_ms = 0
     suppressed_flips = 0
+    suppressed_legacy_kept = 0
     stay_best_outside = 0
     stay_worse = 0
     helper_hits = 0
@@ -637,90 +735,134 @@ def _compute_slice_metrics(
             or ep.target_tank_assist_slot is None
         ):
             continue
-        for t in range(ep.length):
-            if not pred.ptr_valid[t]:
-                continue
-            rc = int(ep.target_role_code[t])
-            if role_filter is not None and rc not in role_filter:
-                continue
 
-            if ep.target_stay_best_outside_tie is not None and bool(
-                ep.target_stay_best_outside_tie[t]
-            ):
-                stay_best_outside += 1
-            if ep.target_stay_worse_rank is not None and bool(ep.target_stay_worse_rank[t]):
-                stay_worse += 1
+        # Split at internal recurrent_reset ticks so ±5-tick switch matching never crosses resets.
+        boundaries = [0]
+        for t in range(1, ep.length):
+            if bool(ep.recurrent_reset[t]):
+                boundaries.append(t)
+        boundaries.append(ep.length)
 
-            gt_ptr = int(ep.target_ptr[t])
-            pr_ptr = int(pred.ptr_pred[t])
-            best_rank = int(ep.target_best_rank[t])
-            if best_rank >= 0:
-                fighting_ticks += 1
-            is_equal_flip = (
-                bool(ep.target_equal_flip[t])
-                if ep.target_equal_flip is not None
-                else bool(ep.target_loss_suppressed[t])
-            )
-            if is_equal_flip:
-                suppressed_flips += 1
+        for seg_start, seg_end in zip(boundaries, boundaries[1:], strict=False):
+            gt_switch_ticks: list[int] = []
+            pr_switch_ticks: list[int] = []
 
-            # 1. Wrong priority rank (strictly worse rank or ineligible entity pick).
-            if pr_ptr >= TARGET_PTR_ENTITY_OFFSET and best_rank >= 0:
-                slot = pr_ptr - TARGET_PTR_ENTITY_OFFSET
-                pr_rank = int(ep.target_entity_rank[t, slot])
-                if pr_rank < 0 or pr_rank > best_rank:
-                    wrong_rank += 1
+            for t in range(seg_start, seg_end):
+                if not pred.ptr_valid[t]:
+                    continue
+                rc = int(ep.target_role_code[t])
+                if role_filter is not None and rc not in role_filter:
+                    continue
 
-            # 2. Clear vs tied multi-target Select choices.
-            is_multi = ep.multi_target_choice is not None and bool(ep.multi_target_choice[t])
-            if is_multi and gt_ptr >= TARGET_PTR_ENTITY_OFFSET and not is_equal_flip:
-                tie_sz = int(ep.target_tie_size[t])
-                if tie_sz <= 1:
-                    clear_sup += 1
-                    if pr_ptr == gt_ptr:
-                        clear_tp += 1
-                else:
-                    tie_sup += 1
-                    if bool(ep.target_positive_mask[t, pr_ptr]):
-                        tie_tp += 1
-
-            # 3. Missed and needless switches.
-            if gt_ptr > TARGET_PTR_NO_CHANGE and not is_equal_flip:
-                if pr_ptr == TARGET_PTR_NO_CHANGE:
-                    missed += 1
-            elif gt_ptr == TARGET_PTR_NO_CHANGE and pr_ptr != TARGET_PTR_NO_CHANGE:
-                needless += 1
-
-            # 4. Helpers on tank's creature (picking tank's target directly counts like Assist).
-            tank_slot = int(ep.target_tank_entity_slot[t])
-            assist_slot = int(ep.target_tank_assist_slot[t])
-            cur_slot = int(ep.target_current_entity_slot[t])
-
-            if (
-                rc == ROLE_CODE_MELEE_DPS
-                and assist_slot >= 0
-                and gt_ptr == TARGET_PTR_ASSIST_OFFSET + assist_slot
-            ):
-                assist_direct_sup += 1
-                if pr_ptr == gt_ptr or (
-                    tank_slot >= 0 and pr_ptr == TARGET_PTR_ENTITY_OFFSET + tank_slot
+                if ep.target_stay_best_outside_tie is not None and bool(
+                    ep.target_stay_best_outside_tie[t]
                 ):
-                    assist_direct_tp += 1
+                    stay_best_outside += 1
+                if ep.target_stay_worse_rank is not None and bool(ep.target_stay_worse_rank[t]):
+                    stay_worse += 1
 
-            # Skip higher-priority runner ticks (`best_rank == 0` for MeleeDps) and ticks where
-            # the tank's creature is ineligible for this helper when judging tank-target adherence.
-            tank_eligible = tank_slot >= 0 and int(ep.target_entity_rank[t, tank_slot]) >= 0
-            if rc == ROLE_CODE_MELEE_DPS and tank_eligible and best_rank != 0:
-                helper_total += 1
-                on_tank = (
-                    pr_ptr == TARGET_PTR_ENTITY_OFFSET + tank_slot
-                    or (assist_slot >= 0 and pr_ptr == TARGET_PTR_ASSIST_OFFSET + assist_slot)
-                    or (pr_ptr == TARGET_PTR_NO_CHANGE and cur_slot == tank_slot)
+                gt_ptr = int(ep.target_ptr[t])
+                pr_ptr = int(pred.ptr_pred[t])
+                best_rank = int(ep.target_best_rank[t])
+                cur_slot = int(ep.target_current_entity_slot[t])
+                tank_slot = int(ep.target_tank_entity_slot[t])
+                assist_slot = int(ep.target_tank_assist_slot[t])
+
+                if ep.target_in_fight is not None and bool(ep.target_in_fight[t]):
+                    fighting_ticks += 1
+                    if ep.target_tick_dt_ms is not None:
+                        fighting_ms += int(ep.target_tick_dt_ms[t])
+
+                is_equal_flip = (
+                    bool(ep.target_equal_flip[t]) if ep.target_equal_flip is not None else False
                 )
-                if on_tank:
-                    helper_hits += 1
+                is_legacy_kept = (
+                    bool(ep.target_legacy_kept_switch[t])
+                    if ep.target_legacy_kept_switch is not None
+                    else False
+                )
+                is_suppressed = is_equal_flip or is_legacy_kept or bool(ep.target_loss_suppressed[t])
+                if is_equal_flip:
+                    suppressed_flips += 1
+                elif is_legacy_kept:
+                    suppressed_legacy_kept += 1
 
-    fighting_seconds = fighting_ticks / TICKS_PER_SECOND
+                # 1. Wrong priority rank (strictly worse rank or ineligible entity pick).
+                if pr_ptr >= TARGET_PTR_ENTITY_OFFSET and best_rank >= 0:
+                    slot = pr_ptr - TARGET_PTR_ENTITY_OFFSET
+                    pr_rank = int(ep.target_entity_rank[t, slot])
+                    if pr_rank < 0 or pr_rank > best_rank:
+                        wrong_rank += 1
+
+                # 2. Clear vs tied multi-target Select choices (excluding suppressed kept switches).
+                is_multi = ep.multi_target_choice is not None and bool(ep.multi_target_choice[t])
+                if is_multi and gt_ptr >= TARGET_PTR_ENTITY_OFFSET and not is_suppressed:
+                    tie_sz = int(ep.target_tie_size[t])
+                    if tie_sz <= 1:
+                        clear_sup += 1
+                        if pr_ptr == gt_ptr:
+                            clear_tp += 1
+                    else:
+                        tie_sup += 1
+                        if bool(ep.target_positive_mask[t, pr_ptr]):
+                            tie_tp += 1
+
+                # 3. Missed switches (±tolerance_ticks) and needless switches away from kept target.
+                if gt_ptr > TARGET_PTR_NO_CHANGE and not is_suppressed:
+                    gt_switch_ticks.append(t)
+                if _is_real_target_switch(pr_ptr, cur_slot):
+                    pr_switch_ticks.append(t)
+
+                present_keeps = (
+                    bool(ep.target_present_keeps[t])
+                    if ep.target_present_keeps is not None
+                    else (
+                        cur_slot >= 0
+                        and best_rank >= 0
+                        and int(ep.target_entity_rank[t, cur_slot]) == best_rank
+                    )
+                )
+                if (
+                    gt_ptr == TARGET_PTR_NO_CHANGE
+                    and present_keeps
+                    and _is_real_switch_away_from_kept(pr_ptr, cur_slot, tank_slot)
+                ):
+                    needless += 1
+
+                # 4. Helpers on tank's creature (only once the helper itself can see the fight).
+                if (
+                    rc == ROLE_CODE_MELEE_DPS
+                    and assist_slot >= 0
+                    and gt_ptr == TARGET_PTR_ASSIST_OFFSET + assist_slot
+                ):
+                    assist_direct_sup += 1
+                    if pr_ptr == gt_ptr or (
+                        tank_slot >= 0 and pr_ptr == TARGET_PTR_ENTITY_OFFSET + tank_slot
+                    ):
+                        assist_direct_tp += 1
+
+                sees_fight = (
+                    bool(ep.target_helper_sees_fight[t])
+                    if ep.target_helper_sees_fight is not None
+                    else True
+                )
+                tank_eligible = tank_slot >= 0 and int(ep.target_entity_rank[t, tank_slot]) >= 0
+                if rc == ROLE_CODE_MELEE_DPS and tank_eligible and sees_fight and best_rank != 0:
+                    helper_total += 1
+                    on_tank = (
+                        pr_ptr == TARGET_PTR_ENTITY_OFFSET + tank_slot
+                        or (assist_slot >= 0 and pr_ptr == TARGET_PTR_ASSIST_OFFSET + assist_slot)
+                        or (pr_ptr == TARGET_PTR_NO_CHANGE and cur_slot == tank_slot)
+                    )
+                    if on_tank:
+                        helper_hits += 1
+
+            matched_switches = _match_switch_ticks(
+                gt_switch_ticks, pr_switch_ticks, tolerance_ticks=switch_tolerance_ticks
+            )
+            missed += len(gt_switch_ticks) - matched_switches
+
+    fighting_seconds = fighting_ms / 1000.0
     needless_per_hr = needless / (fighting_seconds / 3600.0) if fighting_seconds > 0.0 else None
     return TargetGameplaySliceMetrics(
         wrong_rank_count=wrong_rank,
@@ -736,6 +878,7 @@ def _compute_slice_metrics(
         fighting_seconds=round(fighting_seconds, 2),
         needless_switches_per_fighting_hour=needless_per_hr,
         suppressed_equal_flips=suppressed_flips,
+        suppressed_legacy_kept_switches=suppressed_legacy_kept,
         stay_best_rank_outside_tie_steps=stay_best_outside,
         stay_worse_rank_steps=stay_worse,
         helpers_on_tank_target_hits=helper_hits,
@@ -756,7 +899,11 @@ def evaluate_target_quality_bars(
     baseline: TargetGameplaySliceMetrics | None = None,
     bars: TargetQualityBars = DEFAULT_TARGET_QUALITY_BARS,
 ) -> dict[str, bool | None]:
-    """Evaluate all pre-registered targeting acceptance bars (`None` if no support)."""
+    """Evaluate all pre-registered targeting acceptance bars (`None` if no support).
+
+    `passed_all` is `True` only when every single bar has a result and passes, `False` if any
+    evaluated bar fails, and `None` when no bar failed yet at least one bar lacks data.
+    """
     wrong_rank_ok = candidate.wrong_rank_count <= bars.max_wrong_rank
     clear_ok = (
         None
@@ -784,15 +931,20 @@ def evaluate_target_quality_bars(
             <= bars.max_needless_switches_per_fighting_hour
         )
     )
-    checks = {
+    checks: dict[str, bool | None] = {
         "wrong_rank": wrong_rank_ok,
         "clear_choices": clear_ok,
         "helpers_on_tank_target": helpers_ok,
         "missed_switches": missed_ok,
         "needless_switches": needless_ok,
     }
-    evaluated = [v for v in checks.values() if v is not None]
-    checks["passed_all"] = all(evaluated) if evaluated else None
+    vals = tuple(checks.values())
+    if any(v is False for v in vals):
+        checks["passed_all"] = False
+    elif all(v is True for v in vals):
+        checks["passed_all"] = True
+    else:
+        checks["passed_all"] = None
     return checks
 
 

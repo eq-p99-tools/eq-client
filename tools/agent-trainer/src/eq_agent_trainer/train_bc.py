@@ -115,6 +115,8 @@ from eq_agent_trainer.targeting import (
     build_tank_target_timeline,
     build_target_training_supervision,
     compute_gameplay_target_metrics,
+    helper_sees_fight,
+    is_in_fight,
     lookup_tank_target_spawn_id,
     resolve_tank_entity_slot,
     role_to_code,
@@ -175,8 +177,8 @@ class BCTrainConfig:
     split_file: str | None = None
     # When True, also save `model_epoch_NNN.pt` after each epoch alongside `model_best.pt`.
     keep_epochs: bool = False
-    # Treat same-rank tied opponents (within 2.0 u and 5 HP of the nearest best-rank anchor) as
-    # a multi-positive target set, and suppress target loss on flips between equals.
+    # Use multi-positive set loss over the narrowed best-rank tie set (tank -> in_melee_range ->
+    # min_hp+5 -> min_dist+2) and suppress target loss on switches away from a kept best-rank target.
     use_tie_set_loss: bool = True
 
     def __post_init__(self) -> None:
@@ -249,6 +251,11 @@ class PreparedEpisode:
     target_positive_mask: np.ndarray | None = None  # bool[L, 32]
     target_loss_suppressed: np.ndarray | None = None  # bool[L]
     target_equal_flip: np.ndarray | None = None  # bool[L]
+    target_legacy_kept_switch: np.ndarray | None = None  # bool[L]
+    target_present_keeps: np.ndarray | None = None  # bool[L]
+    target_in_fight: np.ndarray | None = None  # bool[L]
+    target_tick_dt_ms: np.ndarray | None = None  # int64[L]
+    target_helper_sees_fight: np.ndarray | None = None  # bool[L]
     target_stay_best_outside_tie: np.ndarray | None = None  # bool[L]
     target_stay_worse_rank: np.ndarray | None = None  # bool[L]
     target_entity_rank: np.ndarray | None = None  # int8[L, 24] (-1 if ineligible)
@@ -616,6 +623,11 @@ def prepare_episode(
     target_positive_mask = np.zeros((n, TARGET_PTR_DIM), dtype=np.bool_)
     target_loss_suppressed = np.zeros(n, dtype=np.bool_)
     target_equal_flip = np.zeros(n, dtype=np.bool_)
+    target_legacy_kept_switch = np.zeros(n, dtype=np.bool_)
+    target_present_keeps = np.zeros(n, dtype=np.bool_)
+    target_in_fight = np.zeros(n, dtype=np.bool_)
+    target_tick_dt_ms = np.zeros(n, dtype=np.int64)
+    target_helper_sees_fight = np.zeros(n, dtype=np.bool_)
     target_stay_best_outside_tie = np.zeros(n, dtype=np.bool_)
     target_stay_worse_rank = np.zeros(n, dtype=np.bool_)
     target_entity_rank = np.full((n, MAX_NEARBY_ACTORS), -1, dtype=np.int8)
@@ -724,6 +736,10 @@ def prepare_episode(
         target_positive_mask[t] = sup.positive_mask
         target_loss_suppressed[t] = sup.suppress_target_loss
         target_equal_flip[t] = sup.flipped_between_equals
+        target_legacy_kept_switch[t] = sup.legacy_switch_from_kept
+        target_present_keeps[t] = sup.tie_set.present_target_keeps
+        target_in_fight[t] = is_in_fight(frame.obs, feat.ordered_entities)
+        target_helper_sees_fight[t] = helper_sees_fight(frame.obs, feat.ordered_entities)
         target_stay_best_outside_tie[t] = sup.stay_best_rank_outside_tie
         target_stay_worse_rank[t] = sup.stay_worse_rank
         for slot_idx, rank_val in sup.tie_set.eligible_ranks.items():
@@ -738,6 +754,22 @@ def prepare_episode(
         if tank_target_spawn_ids is not None:
             target_tank_entity_slot[t] = resolve_tank_entity_slot(
                 feat.ordered_entities, tank_target_spawn_ids[t]
+            )
+
+    # Compute per-tick elapsed duration from recorded `tick_ms` differences (never crossing resets).
+    run_starts = [0]
+    for t in range(1, n):
+        if bool(recurrent_reset[t]):
+            run_starts.append(t)
+    run_starts.append(n)
+    for r_start, r_end in zip(run_starts, run_starts[1:], strict=False):
+        if r_end - r_start <= 1:
+            continue
+        first_dt = max(0, int(frames[r_start + 1].obs.tick_ms) - int(frames[r_start].obs.tick_ms))
+        target_tick_dt_ms[r_start] = first_dt
+        for t in range(r_start + 1, r_end):
+            target_tick_dt_ms[t] = max(
+                0, int(frames[t].obs.tick_ms) - int(frames[t - 1].obs.tick_ms)
             )
 
     return PreparedEpisode(
@@ -779,6 +811,11 @@ def prepare_episode(
         target_positive_mask=target_positive_mask,
         target_loss_suppressed=target_loss_suppressed,
         target_equal_flip=target_equal_flip,
+        target_legacy_kept_switch=target_legacy_kept_switch,
+        target_present_keeps=target_present_keeps,
+        target_in_fight=target_in_fight,
+        target_tick_dt_ms=target_tick_dt_ms,
+        target_helper_sees_fight=target_helper_sees_fight,
         target_stay_best_outside_tie=target_stay_best_outside_tie,
         target_stay_worse_rank=target_stay_worse_rank,
         target_entity_rank=target_entity_rank,
@@ -2534,6 +2571,7 @@ def format_action_metrics_comparison(metrics: BCEvalMetrics) -> str:
             f"  {'target:gameplay':24s} wrong_rank={s.wrong_rank_count} clear={clr} tie={tie} "
             f"missed={s.missed_switches} needless={s.needless_switches}{ndl_hr} "
             f"equal_flips={s.suppressed_equal_flips} "
+            f"legacy_kept_sw={s.suppressed_legacy_kept_switches} "
             f"stay_outside_tie={s.stay_best_rank_outside_tie_steps} "
             f"stay_worse={s.stay_worse_rank_steps} "
             f"helpers_on_tank={hlp} bars={gtm.bars_passed}"
@@ -2725,6 +2763,11 @@ def train_bc(
         for ep in prepared
         if ep.target_equal_flip is not None
     )
+    legacy_kept_switch_total = sum(
+        int((ep.target_legacy_kept_switch & (ep.sample_weight > 0.0)).sum())
+        for ep in prepared
+        if ep.target_legacy_kept_switch is not None
+    )
     reported_assists_requested_total: int | None = (
         sum(int(v) for v in assists_requested_values if v is not None)
         if assists_requested_values and all(v is not None for v in assists_requested_values)
@@ -2740,6 +2783,7 @@ def train_bc(
         "stay_best_rank_outside_tie_steps": stay_best_outside_total,
         "stay_worse_rank_steps": stay_worse_total,
         "suppressed_equal_flips": equal_flip_total,
+        "suppressed_legacy_kept_switches": legacy_kept_switch_total,
         "reported_assists_requested": reported_assists_requested_total,
         "target_tie_rule_versions": sorted(tie_rule_versions),
     }

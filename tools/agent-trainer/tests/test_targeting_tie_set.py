@@ -35,6 +35,7 @@ from eq_agent_trainer.dataset import (
 )
 from eq_agent_trainer.featurizer import (
     TARGET_PTR_ASSIST_OFFSET,
+    TARGET_PTR_CLEAR,
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
     TARGET_PTR_NO_CHANGE,
@@ -271,8 +272,8 @@ def test_tank_choice_from_obs_matches_heuristic_rs() -> None:
     assert tie.tie_slots == (0,)  # mob_b at slot 0 selected at Step 1 without cross-client peek!
 
 
-def test_supervision_equal_flip_and_stay_diagnostics() -> None:
-    """Verify multi-positive mask, equal-flip suppression, and non-suppressing stay checks."""
+def test_supervision_equal_flip_legacy_kept_switch_and_stay_diagnostics() -> None:
+    """Verify multi-positive mask, equal-flip vs legacy-kept suppression, and stay checks."""
     mob_a = make_actor(
         spawn_id=201, revision=1, distance=10.0, hp_pct=80, in_melee_range=True, is_hitting_me=True
     )
@@ -285,41 +286,52 @@ def test_supervision_equal_flip_and_stay_diagnostics() -> None:
     )
     mobs = (mob_a, mob_b, mob_far)
 
-    # 1. Switching FROM outside tie set (mob_far) TO mob_b -> multi-positive {0, 1}, NOT suppressed.
-    obs_from_far = _clean_solo_obs(role="MainTank", nearby=mobs, target=mob_far)
-    sup_switch = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_ENTITY_OFFSET + 1)
-    assert bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 0])
-    assert bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 1])
-    assert not bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 2])
-    assert not sup_switch.suppress_target_loss
-    assert not sup_switch.flipped_between_equals
-    assert not sup_switch.stay_best_rank_outside_tie
-    assert not sup_switch.stay_worse_rank
+    # 1. Choosing a NEW target (target=None) -> multi-positive {0, 1}, NOT suppressed.
+    obs_no_target = _clean_solo_obs(role="MainTank", nearby=mobs, target=None)
+    sup_new = build_target_training_supervision(obs_no_target, mobs, TARGET_PTR_ENTITY_OFFSET + 1)
+    assert bool(sup_new.positive_mask[TARGET_PTR_ENTITY_OFFSET + 0])
+    assert bool(sup_new.positive_mask[TARGET_PTR_ENTITY_OFFSET + 1])
+    assert not bool(sup_new.positive_mask[TARGET_PTR_ENTITY_OFFSET + 2])
+    assert not sup_new.suppress_target_loss
+    assert not sup_new.flipped_between_equals
+    assert not sup_new.legacy_switch_from_kept
+    assert not sup_new.stay_best_rank_outside_tie
+    assert not sup_new.stay_worse_rank
 
-    # 2. Flipping between equals (mob_a -> mob_b, both in tie_slots) -> suppressed equal flip!
+    # 2. Legacy recording switching AWAY from kept best-rank mob_far to nearer mob_b -> suppressed
+    # as `legacy_switch_from_kept` (distinct from `flipped_between_equals`).
+    obs_from_far = _clean_solo_obs(role="MainTank", nearby=mobs, target=mob_far)
+    sup_legacy = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_ENTITY_OFFSET + 1)
+    assert sup_legacy.suppress_target_loss
+    assert sup_legacy.legacy_switch_from_kept
+    assert not sup_legacy.flipped_between_equals
+
+    # 3. Flipping between equals (mob_a -> mob_b, both in tie_slots) -> suppressed equal flip!
     obs_on_a = _clean_solo_obs(role="MainTank", nearby=mobs, target=mob_a)
     sup_flip = build_target_training_supervision(obs_on_a, mobs, TARGET_PTR_ENTITY_OFFSET + 1)
     assert sup_flip.flipped_between_equals
+    assert not sup_flip.legacy_switch_from_kept
     assert not sup_flip.stay_best_rank_outside_tie
     assert not sup_flip.stay_worse_rank
     assert sup_flip.suppress_target_loss
 
-    # 3. Staying (NoChange) on mob_far (40% HP, best_rank=1, outside tie set) -> simply right!
+    # 4. Staying (NoChange) on mob_far (40% HP, best_rank=1, outside tie set) -> simply right!
     # Not suppressed from loss, recorded in diagnostic counter `stay_best_rank_outside_tie`.
     sup_stay_far = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_NO_CHANGE)
     assert sup_stay_far.stay_best_rank_outside_tie
     assert not sup_stay_far.stay_worse_rank
     assert not sup_stay_far.flipped_between_equals
+    assert not sup_stay_far.legacy_switch_from_kept
     assert not sup_stay_far.suppress_target_loss
     assert bool(sup_stay_far.positive_mask[TARGET_PTR_NO_CHANGE])
 
-    # 4. Staying (NoChange) on mob_a (inside tie_slots) -> normal stay, NOT flagged.
+    # 5. Staying (NoChange) on mob_a (inside tie_slots) -> normal stay, NOT flagged.
     sup_stay_ok = build_target_training_supervision(obs_on_a, mobs, TARGET_PTR_NO_CHANGE)
     assert not sup_stay_ok.stay_best_rank_outside_tie
     assert not sup_stay_ok.stay_worse_rank
     assert not sup_stay_ok.suppress_target_loss
 
-    # 5. Staying (NoChange) on worse-rank mob (rank 3 vs best_rank 1) -> `stay_worse_rank` check.
+    # 6. Staying (NoChange) on worse-rank mob (rank 3 vs best_rank 1) -> `stay_worse_rank` check.
     mob_calm = make_actor(spawn_id=204, revision=1, distance=18.0, hp_pct=80, is_hitting_me=False)
     obs_worse = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_calm), target=mob_calm)
     sup_worse = build_target_training_supervision(
@@ -439,48 +451,77 @@ def test_suppressed_target_tick_preserves_other_head_losses_and_no_tie_set_flag(
 
 
 def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct_select() -> None:
-    """Verify all 5 bars, leaving a best-rank stay is a needless switch, and direct tank credit."""
+    """Verify helper fight-visibility gating, needless switches, direct credit, and passed_all."""
     raw_grp = make_group_obs(tick_ms=2000)
-    # Build two mobs for a MeleeDps helper assisting MainTank (spawn_id=101, revision=2).
-    mob_near = make_actor(spawn_id=501, revision=7, distance=8.0, hp_pct=90, is_hitting_me=False)
-    mob_tank = make_actor(spawn_id=502, revision=9, distance=16.0, hp_pct=40, is_hitting_me=False)
-    obs_stay = dataclasses.replace(raw_grp, target=mob_tank, nearby=(mob_near, mob_tank))
-    obs_assist = dataclasses.replace(raw_grp, target=None, nearby=(mob_near, mob_tank))
+    # Pre-blow pull: tank selected mob_tank (502), but no blow/aggro is visible to helper yet.
+    mob_near_calm = make_actor(
+        spawn_id=501, revision=7, distance=8.0, hp_pct=90, is_hitting_me=False
+    )
+    mob_tank_calm = make_actor(
+        spawn_id=502, revision=9, distance=16.0, hp_pct=100, is_hitting_me=False
+    )
+    # Active fight: mob_tank is now hitting tank (101), so helper sees the fight.
+    mob_tank_aggro = make_actor(
+        spawn_id=502,
+        revision=9,
+        distance=16.0,
+        hp_pct=40,
+        is_hitting_me=False,
+        hitting_group_member=101,
+    )
+    obs_pre_blow = dataclasses.replace(
+        raw_grp,
+        self_state=dataclasses.replace(raw_grp.self_state, auto_attack_on=False),
+        target=None,
+        nearby=(mob_near_calm, mob_tank_calm),
+        events=(),
+    )
+    obs_stay = dataclasses.replace(
+        raw_grp, target=mob_tank_aggro, nearby=(mob_near_calm, mob_tank_aggro), events=()
+    )
+    obs_assist = dataclasses.replace(
+        raw_grp,
+        tick_ms=2200,
+        target=None,
+        nearby=(mob_near_calm, mob_tank_aggro),
+        events=(),
+    )
 
-    # Tick 0: helper stays (NoChange) on mob_tank (same as tank's target -> inside tie set).
-    # Tick 1: helper assists tank (gt = Assist(tank)); model selects mob_tank directly!
-    f0 = _frame(obs_stay, tick_id=0, target_action=None)
-    f1 = _frame(
-        dataclasses.replace(obs_assist, tick_ms=2100),
-        tick_id=1,
+    # Tick 0: pre-blow (helper waits -> NOT counted against helpers_on_tank_target).
+    # Tick 1: helper stays on mob_tank_aggro (kept best-rank target).
+    # Tick 2: helper assists tank (gt = Assist(tank)); model selects mob_tank directly!
+    f0 = _frame(obs_pre_blow, tick_id=0, target_action=None)
+    f1 = _frame(dataclasses.replace(obs_stay, tick_ms=2100), tick_id=1, target_action=None)
+    f2 = _frame(
+        obs_assist,
+        tick_id=2,
         target_action=TargetAction(kind="Assist", member_spawn_id=101, member_revision=2),
     )
-    cfg = BCTrainConfig(burn_in=0, train_len=2, device="cpu", use_bf16=False)
-    # Supply tank's target spawn_id=502 (matching by spawn_id despite different revision).
-    # mob_tank has lower HP (40 < 90) and both are in melee range, so mob_tank is in the tie set.
-    ep = prepare_episode((1, 10, 1), [f0, f1], cfg, tank_target_spawn_ids=[502, 502])
-    assert ep.target_stay_best_outside_tie is not None
-    assert not bool(ep.target_stay_best_outside_tie.any())
-    assert ep.target_loss_suppressed is not None and not bool(ep.target_loss_suppressed.any())
-    assert ep.target_tank_entity_slot is not None and int(ep.target_tank_entity_slot[1]) == 1
+    cfg = BCTrainConfig(burn_in=0, train_len=3, device="cpu", use_bf16=False)
+    ep = prepare_episode((1, 10, 1), [f0, f1, f2], cfg, tank_target_spawn_ids=[502, 502, 502])
+    assert ep.target_helper_sees_fight is not None
+    assert not bool(ep.target_helper_sees_fight[0])
+    assert bool(ep.target_helper_sees_fight[1])
+    assert bool(ep.target_helper_sees_fight[2])
+    assert ep.target_tank_entity_slot is not None and int(ep.target_tank_entity_slot[2]) == 1
 
-    # Good model stays on mob_tank on tick 0 and selects mob_tank directly on tick 1.
-    preds = EpisodeActionPredictions.empty(2)
+    preds = EpisodeActionPredictions.empty(3)
     preds.ptr_valid[:] = True
-    preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
-    preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 1
+    preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE  # waiting before first blow
+    preds.ptr_pred[1] = TARGET_PTR_NO_CHANGE  # stays on mob_tank
+    preds.ptr_pred[2] = TARGET_PTR_ENTITY_OFFSET + 1  # directly selects tank's mob
 
     assert ep.target_tank_assist_slot is not None
-    base_preds = EpisodeActionPredictions.empty(2)
+    base_preds = EpisodeActionPredictions.empty(3)
     base_preds.ptr_valid[:] = True
     base_preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
-    base_preds.ptr_pred[1] = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[1])
+    base_preds.ptr_pred[1] = TARGET_PTR_NO_CHANGE
+    base_preds.ptr_pred[2] = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[2])
 
     rep = compute_gameplay_target_metrics([ep], [preds], baseline_preds=[base_preds])
-    assert rep.all.stay_best_rank_outside_tie_steps == 0
-    assert rep.all.stay_worse_rank_steps == 0
     assert rep.all.needless_switches == 0
     assert rep.all.wrong_rank_count == 0
+    # Only ticks 1 and 2 count (tick 0 pre-blow is excluded!).
     assert rep.helpers.helpers_on_tank_target_hits == 2
     assert rep.helpers.helpers_on_tank_target_total == 2
     assert rep.helpers.helpers_on_tank_target_rate == pytest.approx(1.0)
@@ -490,16 +531,20 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     assert rep.bars_passed["wrong_rank"] is True
     assert rep.bars_passed["helpers_on_tank_target"] is True
     assert rep.bars_passed["needless_switches"] is True
-    assert rep.bars_passed["passed_all"] is True
+    # No clear_choice_support here -> `clear_choices` is None, so `passed_all` must NOT be True!
+    assert rep.bars_passed["clear_choices"] is None
+    assert rep.bars_passed["passed_all"] is None
 
-    # Leaving a best-rank stay counts as a needless switch and exceeds 2.0/fighting-hour bar.
-    bad_preds = EpisodeActionPredictions.empty(2)
+    # Leaving a kept best-rank stay counts as a needless switch and makes passed_all False.
+    bad_preds = EpisodeActionPredictions.empty(3)
     bad_preds.ptr_valid[:] = True
-    bad_preds.ptr_pred[0] = TARGET_PTR_ENTITY_OFFSET + 0  # leaves mob_tank -> needless switch!
-    bad_preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0  # wrong mob (not tank's mob)
+    bad_preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
+    bad_preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0  # leaves mob_tank -> needless switch!
+    bad_preds.ptr_pred[2] = TARGET_PTR_ENTITY_OFFSET + 0  # wrong mob (not tank's mob)
     bad_rep = compute_gameplay_target_metrics([ep], [bad_preds], baseline_preds=[base_preds])
     assert bad_rep.all.needless_switches == 1
     assert bad_rep.all.fighting_ticks == 2
+    assert bad_rep.all.fighting_seconds == pytest.approx(0.2)
     assert bad_rep.all.needless_switches_per_fighting_hour is not None
     assert bad_rep.all.needless_switches_per_fighting_hour > 2.0
     assert bad_rep.helpers.helpers_on_tank_target_rate == pytest.approx(0.0)
@@ -507,6 +552,337 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     assert bad_rep.bars_passed["needless_switches"] is False
     assert bad_rep.bars_passed["helpers_on_tank_target"] is False
     assert bad_rep.bars_passed["passed_all"] is False
+
+
+def test_needless_switches_missed_tolerance_fighting_dt_and_legacy_exclusion() -> None:
+    """Verify exact review rules: needless-switch nuances, ±5-tick miss, tick_ms dt, legacy excl."""
+    raw_grp = make_group_obs(tick_ms=1000)
+    mob_a = make_actor(
+        spawn_id=801, revision=1, distance=10.0, hp_pct=80, in_melee_range=True, is_hitting_me=True
+    )
+    mob_b = make_actor(
+        spawn_id=802,
+        revision=1,
+        distance=18.0,
+        hp_pct=40,
+        in_melee_range=False,
+        is_hitting_me=True,
+    )
+    mob_calm = make_actor(spawn_id=803, revision=1, distance=12.0, hp_pct=100, is_hitting_me=False)
+
+    # Build a 10-tick episode at 250 ms cadence (`tick_ms` diffs = 250 ms):
+    # - Tick 0: idle camp with calm mob walking by (`auto_attack_on=False`, nobody hitting) -> NOT
+    #   counted in fighting_seconds!
+    # - Tick 1: MainTank has no target (`present_target_keeps=False`) and gt=NoChange (waiting) ->
+    #   model predicting Select(mob_a) is NOT a needless switch.
+    # - Tick 2: MainTank switches (Select mob_a) — model predicts it on tick 4 (+2 ticks <= 5) ->
+    #   NOT a missed switch!
+    # - Tick 3: MainTank keeps mob_a (`present_target_keeps=True`, gt=NoChange) — model re-selects
+    #   mob_a (same target) -> NOT a needless switch!
+    # - Tick 4: MainTank keeps mob_a — model switches to mob_b -> 1 needless switch!
+    # - Tick 5: Legacy switch from kept mob_b to mob_a -> suppressed_legacy_kept_switches=1 and
+    #   excluded from clear_choice_support and missed_switches!
+    # - Tick 6..9: Helper Assist needless check: kept mob_a, gt=NoChange, tank is on mob_a ->
+    #   model predicting Assist(tank) is NOT needless; on tick 8 tank is on mob_b -> Assist(tank)
+    #   IS a needless switch (+1 -> total 2). Tick 9: gt=Clear with model NoChange (>5 ticks) ->
+    #   1 missed switch!
+    obs_idle = dataclasses.replace(
+        _clean_solo_obs(role="MainTank", nearby=(mob_calm,), target=None, tick_ms=1000),
+        self_state=dataclasses.replace(
+            _clean_solo_obs(role="MainTank", nearby=(mob_calm,), target=None).self_state,
+            auto_attack_on=False,
+        ),
+    )
+    obs_wait = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=None, tick_ms=1250)
+    obs_sw = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=None, tick_ms=1500)
+    obs_keep_a = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_a, tick_ms=1750)
+    obs_keep_a2 = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_a, tick_ms=2000)
+    obs_legacy = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_b, tick_ms=2250)
+    obs_hlp_same = dataclasses.replace(
+        raw_grp, tick_ms=2500, target=mob_a, nearby=(mob_a, mob_b), events=()
+    )
+    obs_hlp_unk = dataclasses.replace(
+        raw_grp, tick_ms=2750, target=mob_a, nearby=(mob_a, mob_b), events=()
+    )
+    obs_hlp_diff = dataclasses.replace(
+        raw_grp, tick_ms=3000, target=mob_a, nearby=(mob_a, mob_b), events=()
+    )
+    obs_clear = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_a, tick_ms=3250)
+
+    frames = [
+        _frame(obs_idle, tick_id=0, target_action=None),
+        _frame(obs_wait, tick_id=1, target_action=None),
+        _frame(obs_sw, tick_id=2, target_action=TargetAction(kind="Select", spawn_id=801, revision=1)),
+        _frame(obs_keep_a, tick_id=3, target_action=None),
+        _frame(obs_keep_a2, tick_id=4, target_action=None),
+        _frame(
+            obs_legacy,
+            tick_id=5,
+            target_action=TargetAction(kind="Select", spawn_id=801, revision=1),
+        ),
+        _frame(obs_hlp_same, tick_id=6, target_action=None),
+        _frame(obs_hlp_unk, tick_id=7, target_action=None),
+        _frame(obs_hlp_diff, tick_id=8, target_action=None),
+        _frame(obs_clear, tick_id=9, target_action=TargetAction(kind="Clear")),
+    ]
+    tank_ids: list[int | None] = [None, None, None, None, None, None, 801, None, 802, None]
+    cfg = BCTrainConfig(burn_in=0, train_len=10, device="cpu", use_bf16=False)
+    ep = prepare_episode((0, 99, 1), frames, cfg, tank_target_spawn_ids=tank_ids)
+    assert ep.target_tank_assist_slot is not None
+    assist_ptr = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[6])
+
+    preds = EpisodeActionPredictions.empty(10)
+    preds.ptr_valid[:] = True
+    preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
+    preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0  # waiting (no kept target) -> NOT needless
+    preds.ptr_pred[2] = TARGET_PTR_NO_CHANGE  # delayed switch (matched by tick 4? Wait: tick 1!)
+    preds.ptr_pred[3] = TARGET_PTR_ENTITY_OFFSET + 0  # re-selecting cur_slot -> NOT needless
+    preds.ptr_pred[4] = TARGET_PTR_ENTITY_OFFSET + 1  # leaves kept mob_a -> needless #1
+    preds.ptr_pred[5] = TARGET_PTR_NO_CHANGE  # legacy kept switch ignored -> NOT missed, NOT clear
+    preds.ptr_pred[6] = assist_ptr  # tank is on mob_a == cur_slot -> NOT needless
+    preds.ptr_pred[7] = assist_ptr  # tank target unknown -> NOT needless
+    preds.ptr_pred[8] = assist_ptr  # tank is on mob_b != cur_slot -> needless #2
+    preds.ptr_pred[9] = TARGET_PTR_NO_CHANGE  # gt=Clear at tick 9; tick 8 Assist matches within ±5!
+
+    rep = compute_gameplay_target_metrics([ep], [preds])
+    # Tick 0 was idle (not in fight); ticks 1..9 are in fight at 250 ms each = 2.25 s!
+    assert rep.all.fighting_ticks == 9
+    assert rep.all.fighting_seconds == pytest.approx(2.25)
+    assert rep.all.needless_switches == 2
+    assert rep.all.suppressed_legacy_kept_switches == 1
+    assert rep.all.suppressed_equal_flips == 0
+    # Tick 2 gt=Select(mob_a) is clear_choice_support=1 (tick 5 legacy switch excluded!).
+    assert rep.all.clear_choice_support == 1
+    # Both gt switches (tick 2, tick 9) matched within ±5 ticks (tick 1/4, tick 8) -> missed=0!
+    assert rep.all.missed_switches == 0
+
+    # Now predict NoChange everywhere: both tick 2 and tick 9 are missed (tick 5 legacy excluded!).
+    noop_preds = EpisodeActionPredictions.empty(10)
+    noop_preds.ptr_valid[:] = True
+    rep_noop = compute_gameplay_target_metrics([ep], [noop_preds])
+    assert rep_noop.all.missed_switches == 2
+
+
+def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
+    """Self-check: recorded choices from a new-rule group fight pass EVERY bar (`passed_all`)."""
+    raw_grp = make_group_obs(tick_ms=1000)
+    grp_members = (
+        GroupMemberObs(
+            roster_index=0,
+            name="",
+            spawn_id=101,
+            revision=2,
+            class_id=1,
+            hp_pct=95,
+            pos=(10.0, 20.0, 0.0),
+            distance=0.0,
+            is_leader=True,
+        ),
+        GroupMemberObs(
+            roster_index=1,
+            name="",
+            spawn_id=100,
+            revision=1,
+            class_id=9,
+            hp_pct=95,
+            pos=(10.0, 20.0, 0.0),
+            distance=0.0,
+            is_leader=False,
+        ),
+    )
+    mob_pull = make_actor(spawn_id=901, revision=1, distance=25.0, hp_pct=100, is_hitting_me=False)
+    mob_grp = make_actor(
+        spawn_id=901, revision=1, distance=8.0, hp_pct=80, hitting_group_member=100
+    )
+    mob_tank_hit = make_actor(
+        spawn_id=902, revision=1, distance=6.0, hp_pct=100, is_hitting_me=True
+    )
+    mob_low = make_actor(
+        spawn_id=901,
+        revision=1,
+        distance=12.0,
+        hp_pct=40,
+        in_melee_range=False,
+        is_hitting_me=True,
+    )
+    mob_fresh = make_actor(
+        spawn_id=902,
+        revision=1,
+        distance=6.0,
+        hp_pct=100,
+        in_melee_range=True,
+        is_hitting_me=True,
+    )
+    tank_swing = AgentEvent(
+        kind="CombatHit", attacker_id=101, defender_id=901, damage=20, is_melee=True
+    )
+
+    # MainTank episode:
+    # - t=0: selects mob_pull before blow (idle pull)
+    # - t=1: mob_grp hits helper (rank 0) while mob_tank_hit hits tank (rank 1) -> clear choice!
+    # - t=2: keeps mob_low (40% HP, best_rank=1) even though fresh mob_fresh is closer!
+    # - t=3: keeps mob_low
+    tank_frames = [
+        _frame(
+            dataclasses.replace(
+                _clean_solo_obs(role="MainTank", nearby=(mob_pull,), target=mob_pull, tick_ms=1000),
+                self_state=dataclasses.replace(
+                    _clean_solo_obs(role="MainTank", nearby=(mob_pull,)).self_state,
+                    auto_attack_on=False,
+                ),
+                group=grp_members,
+            ),
+            agent_id=0,
+            session_id=1,
+            episode_id=1,
+            tick_id=0,
+            target_action=None,
+        ),
+        _frame(
+            dataclasses.replace(
+                _clean_solo_obs(
+                    role="MainTank",
+                    nearby=(mob_grp, mob_tank_hit),
+                    target=None,
+                    tick_ms=1100,
+                ),
+                group=grp_members,
+            ),
+            agent_id=0,
+            session_id=1,
+            episode_id=1,
+            tick_id=1,
+            target_action=TargetAction(kind="Select", spawn_id=901, revision=1),
+        ),
+        _frame(
+            dataclasses.replace(
+                _clean_solo_obs(
+                    role="MainTank", nearby=(mob_low, mob_fresh), target=mob_low, tick_ms=1200
+                ),
+                group=grp_members,
+            ),
+            agent_id=0,
+            session_id=1,
+            episode_id=1,
+            tick_id=2,
+            target_action=None,
+        ),
+        _frame(
+            dataclasses.replace(
+                _clean_solo_obs(
+                    role="MainTank", nearby=(mob_low, mob_fresh), target=mob_low, tick_ms=1300
+                ),
+                group=grp_members,
+            ),
+            agent_id=0,
+            session_id=1,
+            episode_id=1,
+            tick_id=3,
+            target_action=None,
+        ),
+    ]
+
+    # MeleeDps helper episode:
+    # - t=0: tank selected mob_pull, no blow yet -> helper waits (NoChange)
+    # - t=1: tank lands melee swing (CombatHit) -> helper assists tank
+    # - t=2: helper is now on mob_low (same as tank) -> stays (NoChange)
+    # - t=3: helper stays on mob_low (NoChange)
+    dps_frames = [
+        _frame(
+            dataclasses.replace(
+                raw_grp,
+                tick_ms=1000,
+                self_state=dataclasses.replace(raw_grp.self_state, auto_attack_on=False),
+                target=None,
+                nearby=(mob_pull,),
+                group=grp_members,
+                events=(),
+            ),
+            agent_id=1,
+            session_id=2,
+            episode_id=2,
+            tick_id=0,
+            target_action=None,
+        ),
+        _frame(
+            dataclasses.replace(
+                raw_grp,
+                tick_ms=1100,
+                target=None,
+                nearby=(mob_grp, mob_tank_hit),
+                group=grp_members,
+                events=(tank_swing,),
+            ),
+            agent_id=1,
+            session_id=2,
+            episode_id=2,
+            tick_id=1,
+            target_action=TargetAction(kind="Assist", member_spawn_id=101, member_revision=2),
+        ),
+        _frame(
+            dataclasses.replace(
+                raw_grp,
+                tick_ms=1200,
+                target=mob_low,
+                nearby=(mob_low, mob_fresh),
+                group=grp_members,
+                events=(),
+            ),
+            agent_id=1,
+            session_id=2,
+            episode_id=2,
+            tick_id=2,
+            target_action=None,
+        ),
+        _frame(
+            dataclasses.replace(
+                raw_grp,
+                tick_ms=1300,
+                target=mob_low,
+                nearby=(mob_low, mob_fresh),
+                group=grp_members,
+                events=(),
+            ),
+            agent_id=1,
+            session_id=2,
+            episode_id=2,
+            tick_id=3,
+            target_action=None,
+        ),
+    ]
+
+    cfg = BCTrainConfig(burn_in=0, train_len=4, device="cpu", use_bf16=False)
+    ep_tank = prepare_episode((0, 1, 1), tank_frames, cfg)
+    ep_dps = prepare_episode(
+        (1, 2, 2), dps_frames, cfg, tank_target_spawn_ids=[901, 901, 901, 901]
+    )
+
+    # Feed recorded ground-truth choices directly as the model's predictions (and baseline).
+    eps = [ep_tank, ep_dps]
+    recorded_preds = []
+    for ep in eps:
+        p = EpisodeActionPredictions.empty(ep.length)
+        p.ptr_valid[:] = True
+        p.ptr_pred[:] = ep.target_ptr
+        recorded_preds.append(p)
+
+    rep = compute_gameplay_target_metrics(eps, recorded_preds, baseline_preds=recorded_preds)
+    assert rep.all.wrong_rank_count == 0
+    assert rep.all.clear_choice_support == 1
+    assert rep.all.clear_choice_recall == pytest.approx(1.0)
+    assert rep.all.missed_switches == 0
+    assert rep.all.needless_switches == 0
+    assert rep.helpers.helpers_on_tank_target_total == 3  # t=1,2,3 (t=0 pre-blow excluded!)
+    assert rep.helpers.helpers_on_tank_target_rate == pytest.approx(1.0)
+    assert rep.bars_passed is not None
+    assert rep.bars_passed == {
+        "wrong_rank": True,
+        "clear_choices": True,
+        "helpers_on_tank_target": True,
+        "missed_switches": True,
+        "needless_switches": True,
+        "passed_all": True,
+    }
 
 
 def test_tank_target_timeline_sync_window_and_tie_preference() -> None:
