@@ -663,7 +663,14 @@ impl AgentController {
                 &mut self.motion,
             );
             // No updates can run between this observation and synchronous dispatch.
-            let _ = self.timeline.reply(now, reply, &step.obs, &mut sink);
+            if matches!(
+                self.timeline.reply(now, reply, &step.obs, &mut sink),
+                Ok(true)
+            ) && self.heuristic.used_confirmed_assist
+                && let Some(interval) = self.timeline.capture()
+            {
+                interval.mark_confirmed_assist();
+            }
         }
         Ok(beat)
     }

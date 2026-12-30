@@ -175,6 +175,14 @@ pub enum TrajectorySource {
     Model(String),
 }
 
+/// Why the recorder counted this step separately in the report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TargetAttribution {
+    #[default]
+    Other,
+    ConfirmedAssist,
+}
+
 /// One interval of play. The observation precedes every recorded input.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrajectoryFrame {
@@ -196,6 +204,9 @@ pub struct TrajectoryFrame {
     pub recurrent_reset: bool,
     /// No timely policy reply for this interval.
     pub fallback_tick: bool,
+    /// Recorder-only attribution. Never encoded in v1.
+    #[serde(skip)]
+    pub(crate) target_attribution: TargetAttribution,
     /// Provider of this interval's actions.
     pub source: TrajectorySource,
     /// State sampled before input.

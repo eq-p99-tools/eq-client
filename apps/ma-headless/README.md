@@ -426,6 +426,10 @@ in-zone players count.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
+They also include `target_tie_rule_version` for the recorder's
+[heuristic tie rule](../../docs/agent-runtime.md#target-ties) and
+`confirmed_assist_steps` for the number of recorded decisions where the
+confirmed answer changed the chosen opponent.
 
 ### Rule-based camp healer
 
