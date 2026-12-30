@@ -1,7 +1,7 @@
 //! Each member acts on its own roster, combat evidence and group chat.
 //! A stopped flight becomes a local defensive camp. Only a transfer ends the run.
 use super::super::{Exit, Phase, point_arrived, point_height_allowance};
-use super::{Plan, distance, walk::Progress};
+use super::{Plan, Role, distance, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
@@ -172,7 +172,14 @@ impl Host {
         }
         // The ordinary attacker and death checks still apply. A departed
         // healer removes support but is not another death.
-        let missing = plan.healer_player.as_ref().is_some_and(|name| {
+        let planned = plan.healer_player.as_ref().or_else(|| {
+            let index = plan.roles.iter().position(|r| *r == Role::Healer)?;
+            self.agents.get(index)
+        });
+        let missing = planned.is_some_and(|name| {
+            if plan.healer(self.slot) {
+                return waiting;
+            }
             !roster.iter().any(|row| {
                 row.name.eq_ignore_ascii_case(name)
                     && !self.retreat.fell(name)

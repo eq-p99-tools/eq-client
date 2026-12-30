@@ -81,7 +81,7 @@ const PHRASES: &[Phrase] = &[
     group("inc", Kind::Incoming, 60),
     group("pulling", Kind::Pulling, 90),
     group("tanking", Kind::Tanking, 90),
-    group("help", Kind::Help, 10),
+    group("help", Kind::Help, 60),
     group("run", Kind::Run, SPACING.as_secs()),
     group("zoned", Kind::Zoned, SPACING.as_secs()),
     group("across", Kind::Zoned, SPACING.as_secs()),
@@ -700,6 +700,14 @@ impl Host {
         }
         self.signals.sent(kind, now);
         true
+    }
+
+    pub(crate) fn finish_pull_calls(&mut self, arrived: bool, rescued: bool) {
+        self.signals.heard.retain(|s| match s.kind {
+            Kind::Incoming => !arrived,
+            Kind::Help => !rescued,
+            _ => true,
+        });
     }
 
     pub(crate) fn pull_calls(&self, key: (u16, u64), now: Instant) -> (bool, bool) {

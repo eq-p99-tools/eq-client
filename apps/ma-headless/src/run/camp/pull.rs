@@ -19,6 +19,7 @@ pub(crate) use walk::Sight;
 // Rescue limits for a person pulling, measured from the camp anchor.
 const RESCUE_RADIUS: f32 = 150.;
 const RESCUE_BELOW: u8 = 30;
+const RESCUE_REACH: f32 = 5.;
 
 fn needs_help(hp: Option<u8>, gap: f32) -> bool {
     gap <= RESCUE_RADIUS && hp.is_some_and(|v| v > 0 && v < RESCUE_BELOW)
@@ -154,6 +155,12 @@ impl View<'_> {
         })
     }
 
+    fn in_camp(&self, plan: &Plan, id: u16) -> bool {
+        self.world
+            .spawn(id)
+            .is_some_and(|s| distance(plan, s.state.position) <= plan.radius)
+    }
+
     fn other_victim(&self, key: Key, puller: Option<Key>) -> bool {
         self.swings.seen.iter().any(|&(source, target)| {
             source == key
@@ -214,6 +221,7 @@ impl Pull {
             track.cover.observe(plan, host, &view, now);
             let mut held = Vec::new();
             let mut watching = false;
+            let mut rescued = false;
             if own {
                 self.observers[index] = Observer::default();
                 let route = host.route_left(plan.anchor);
@@ -235,26 +243,34 @@ impl Pull {
                     held.retain(|&k| k != key);
                 }
             } else {
-                let (incoming, distress) = view
+                let caller = view
                     .member(plan, &Role::Puller)
-                    .filter(|_| plan.puller_player.is_some())
-                    .map_or((false, false), |key| host.pull_calls(key, now));
+                    .filter(|_| plan.puller_player.is_some());
+                let (incoming, distress) =
+                    caller.map_or((false, false), |key| host.pull_calls(key, now));
+                if let Some(key) = caller {
+                    rescued = view.in_camp(plan, key.0)
+                        || view.roster.iter().any(|row| {
+                            row.spawn_id == Some(key.0)
+                                && row.distance.is_some_and(|d| d <= RESCUE_REACH)
+                        });
+                }
                 watching = incoming && !distress;
                 self.observers[index].observe(&view, plan, now, &mut held, distress);
             }
             // A pause before departure cannot prevent defense of camp.
-            if plan.healer_player.is_some() || plan.puller_player.is_some() {
-                watching |= host.camp_threats(now).any(|(id, _)| {
-                    world
-                        .spawn(id)
-                        .is_some_and(|s| distance(plan, s.state.position) <= plan.radius)
-                });
-            }
+            // Once combat reaches camp, combat itself keeps the group up.
+            let arrived = (plan.healer_player.is_some() || plan.puller_player.is_some())
+                && host
+                    .camp_threats(now)
+                    .any(|(id, victim)| view.in_camp(plan, id) || view.in_camp(plan, victim));
+            watching |= arrived;
             if !host.retreat.bound() {
                 track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
             }
             let follows = host.retreat.bound()
                 || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
+            host.finish_pull_calls(arrived, rescued);
             host.set_hold(
                 PullHold::new(own && !held.is_empty(), held)
                     .follow_tank(follows)
@@ -412,17 +428,22 @@ impl Observer {
                 *until = now + FOUGHT;
                 continue;
             }
-            let home = gap <= plan.radius && plan.puller_player.is_none();
-            if home && !self.outside.contains_key(&key) {
+            let home = gap <= plan.radius;
+            if home && plan.puller_player.is_none() && !self.outside.contains_key(&key) {
                 continue;
             }
             let flight = self
                 .active
                 .get_or_insert_with(|| Flight::new(admission, now, gap, None));
-            flight.creatures.entry(key).or_insert(Creature {
+            let creature = flight.creatures.entry(key).or_insert(Creature {
                 arrived: home.then_some(now),
                 ..Creature::default()
             });
+            // A person can stop just inside the edge while the attacker
+            // is still outside. This swing proves it reached the camp.
+            if home && plan.puller_player.is_some() {
+                creature.arrived.get_or_insert(now);
+            }
         }
         let Some(flight) = &mut self.active else {
             return;

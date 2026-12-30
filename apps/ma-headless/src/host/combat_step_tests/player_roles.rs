@@ -302,3 +302,128 @@ fn a_dead_healer_counts_toward_two_deaths() {
     p.event(0, 2, roles::death(90));
     assert!(matches!(p.tick(2), Phase::Escape(_)));
 }
+
+#[test]
+fn distant_help_survives_the_walk_and_releases_late_blows() {
+    // No blow is visible from the anchor. Only the call starts the walk.
+    let mut p = group(true, false);
+    put(&mut p, 0, 91, 282., 0.);
+    put(&mut p, 0, 42, 282., 0.);
+    line_at(&mut p, 0, "Guest", "help", 1);
+    assert!(matches!(p.tick(1), Phase::WalkOut(_)));
+    p.walk_to(12, 1., 210.);
+    assert!(matches!(p.tick(12), Phase::WalkOut(_)));
+    p.walk_to(14, 1., 279.);
+    p.swing(0, 14, 42, 91);
+    assert_eq!(p.tick(14), Phase::Hold);
+    assert!(
+        p.slots[0]
+            .host
+            .camp_member(p.start + Duration::from_secs(14))
+            .unwrap()
+            .fighting
+    );
+    p.event(0, 15, WorldEvent::Despawn(42));
+    assert_eq!(p.tick(16), Phase::Return);
+}
+
+#[test]
+fn rescue_point_survives_small_movements_and_the_call_expires() {
+    let mut p = far(280., 100);
+    line_at(&mut p, 0, "Guest", "help", 1);
+    let first = p.tick(1);
+    assert!(matches!(first, Phase::WalkOut(_)));
+    put(&mut p, 2, 91, 287., 0.);
+    assert_eq!(p.tick(2), first);
+    put(&mut p, 3, 91, 288., 0.);
+    assert_ne!(p.tick(3), first);
+    assert!(matches!(p.tick(60), Phase::WalkOut(_)));
+    assert_eq!(p.tick(61), Phase::Hold);
+}
+
+#[test]
+fn help_ends_on_return_or_loss_of_the_caller() {
+    for end in 0..3 {
+        let mut p = far(280., 100);
+        line_at(&mut p, 0, "Guest", "help", 1);
+        assert!(matches!(p.tick(1), Phase::WalkOut(_)));
+        match end {
+            0 => p.arrive(2, 91),
+            1 => p.event(0, 2, roles::death(91)),
+            _ => roster(&mut p, 0, 2, false),
+        }
+        assert_eq!(p.tick(2), Phase::Hold);
+        if end == 0 {
+            put(&mut p, 3, 91, 280., 0.);
+            assert_eq!(p.tick(3), Phase::Hold);
+        }
+    }
+}
+
+#[test]
+fn tank_takes_an_attacker_just_outside_once_it_hits_inside() {
+    let mut p = far(40., 100);
+    assert_eq!(p.snapshot(0), [false; 3]);
+    put(&mut p, 1, 91, 30., 0.);
+    put(&mut p, 1, 42, 37., 0.);
+    assert!(!p.snapshot(1)[1]);
+    p.swing(1, 2, 42, 91);
+    assert!(p.snapshot(2)[1]);
+    let step = decision(&mut p, 1, 2);
+    assert!(
+        step.obs
+            .target
+            .is_some_and(|a| a.spawn_id == 42 && a.combat.goal_authorized)
+    );
+}
+
+#[test]
+fn a_finished_arrival_allows_rest_before_the_watch_timeout() {
+    let mut p = far(40., 100);
+    hp(&mut p, 1, 1, 9, 20);
+    line_at(&mut p, 1, "Guest", "inc", 1);
+    p.tick(1);
+    assert!(!matches!(
+        decision(&mut p, 1, 1).obs.goal,
+        GoalDirective::Rest { .. }
+    ));
+    p.arrive(2, 91);
+    p.arrive(2, 42);
+    p.swing(1, 2, 42, 91);
+    p.tick(2);
+    assert!(!matches!(
+        decision(&mut p, 1, 2).obs.goal,
+        GoalDirective::Rest { .. }
+    ));
+    p.event(1, 3, WorldEvent::Despawn(42));
+    p.tick(10);
+    assert!(matches!(
+        decision(&mut p, 1, 10).obs.goal,
+        GoalDirective::Rest { .. }
+    ));
+}
+
+#[test]
+fn losing_an_agent_healer_also_raises_the_limit_but_no_planned_healer_does_not() {
+    for planned_healer in [false, true] {
+        let mut p = Party::setup(Some(&mut camp_floor()));
+        if planned_healer {
+            let mut plan: serde_json::Value =
+                serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+            plan["roles"][2] = "healer".into();
+            p.plan = serde_json::from_value(plan).unwrap();
+        }
+        for id in [9, 44] {
+            hp(&mut p, 0, 1, id, 40);
+        }
+        for id in 50..54 {
+            let mut npc = attacker();
+            npc.spawn_id = id;
+            p.event(0, 1, WorldEvent::Spawns(vec![npc]));
+            p.swing(0, 1, id, 9);
+        }
+        assert!(!matches!(p.tick(1), Phase::Escape(_)));
+        p.event(0, 2, roles::death(90));
+        assert_eq!(matches!(p.tick(2), Phase::Escape(_)), planned_healer);
+    }
+}

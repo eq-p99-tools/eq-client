@@ -329,7 +329,15 @@ fn rescue(plan: &Plan, host: &Host, now: Instant) -> Option<Phase> {
     {
         return None;
     }
-    Some(Phase::WalkOut(row.pos?))
+    let point = match host.camp_member(now)?.phase {
+        Some(Phase::WalkOut(previous))
+            if gap(actor.state.position, previous) <= super::RESCUE_REACH =>
+        {
+            previous
+        }
+        _ => row.pos?,
+    };
+    Some(Phase::WalkOut(point))
 }
 
 impl Track {

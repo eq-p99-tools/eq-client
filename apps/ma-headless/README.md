@@ -163,16 +163,20 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   creatures within 30 units (including the target), the puller needs
   `ready` from the healer in the last two minutes. It asks `ready?` at
   most once every five minutes for this check.
-- If the player healer dies or leaves, the retreat health threshold
+- If a planned healer dies or leaves, the retreat health threshold
   rises from 30% to 50%. The attacker count and two-death rule still
   apply. The group defends itself even during a mana break.
 - A player puller chooses the pull. Their group `inc` or `inc <name>`
-  puts members on watch for 60 seconds without choosing an opponent.
-  They resume normal rest afterwards. Neither silence nor standing
-  still releases an attacker outside camp. Members go to the puller
-  on `help` in group chat or below 30% health within 150 units of camp.
-  They also respond if the creature arrives, hits another member or
-  the puller dies or leaves. They never start another pull themselves.
+  puts members on watch without choosing an opponent. Normal rest
+  resumes after the fight. The call expires after 60 seconds at most.
+  Neither silence nor standing still releases an attacker outside camp.
+  The tank responds when the creature arrives or strikes the puller
+  inside the circle, even from just outside it.
+- Members go to the puller on `help` in group chat or below 30% health
+  within 150 units of camp. A help call lasts until they reach the
+  puller, the puller returns, dies or leaves, or 60 seconds elapse.
+  They adjust their route when the puller moves more than five units.
+  They never start another pull themselves.
 
 An essential person can type `afk` or `brb` in group chat to hold new
 pulls. Type `back` or `ready` to resume. Moving, standing up or a swing
@@ -324,7 +328,8 @@ comes first.
 Each character judges danger from its own roster and attacks. Retreat
 requires a declared escape within range and an attacker. Two deaths
 trigger it. So does
-average health below 30% among the living with at least two distinct
+average health below 30% among the living (50% if the planned healer
+is dead or absent) with at least two distinct
 attackers per living member. Missing health counts as full. A death counts
 until the group regathers safely. A single high-level attacker alone never
 triggers a retreat.
