@@ -213,8 +213,8 @@ firing once. After its own melee swing it waits one primary weapon
 delay (3.5 seconds unarmed) on its local clock. A send receipt alone
 does not start the return or the "inc" call. The puller waits up to
 two seconds for fewer matching projectiles, a hit or miss against the
-chosen target, or that target moving at least two units closer to the
-firing point. After silence or a refusal the puller walks up instead. A lost shot
+chosen target, or that target running at least two units closer to the
+firing point. One that wanders closer at its walk doesn't count. After silence or a refusal the puller walks up instead. A lost shot
 does not put the creature on the 60-second skip list. An opponent that leaves range or sight
 is aimed at again after three seconds at the earliest.
 Without usable equipment, or inside the 30-unit horizontal minimum, it
