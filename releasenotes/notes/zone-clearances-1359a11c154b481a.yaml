@@ -1,0 +1,2 @@
+fixes:
+  - "Headless groups can reuse both navigation maps for an escape zone on the next run, saving the wait to rebuild them before login."

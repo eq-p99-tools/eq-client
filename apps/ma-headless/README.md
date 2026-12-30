@@ -262,8 +262,10 @@ separately after any current fight, within the usual shutdown deadline.
 
 For a zone-line plan the host prepares the destination navigation map
 before login, including both scale profiles when they differ. The first
-build can take time. If the zone or map cannot load, the run stops before
-connecting. Guard posts need no extra map.
+build can take time. The disk cache keeps both profiles for the next run
+and discards outdated maps when the zone or build settings change.
+If the zone or map cannot load, the run stops before connecting.
+Guard posts need no extra map.
 
 Urgent group calls ("run" and "inc <name>") can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
