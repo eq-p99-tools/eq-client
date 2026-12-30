@@ -251,7 +251,11 @@ impl Host {
         let healer = self.healer.as_ref()?;
         if self.pull_world(now).is_none()
             || self.gap.is_some()
-            || !matches!(self.camp_phase, Some(Phase::Hold | Phase::Defend(_)))
+            // Healers never pull. They only walk out to a person who needs help.
+            || !matches!(
+                self.camp_phase,
+                Some(Phase::Hold | Phase::Defend(_) | Phase::WalkOut(_))
+            )
             || !self.controller.as_ref()?.armed()
             || healer.next.is_some_and(|at| now < at)
         {

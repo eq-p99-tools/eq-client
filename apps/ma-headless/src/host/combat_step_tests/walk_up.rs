@@ -39,8 +39,12 @@ impl Party {
     }
 
     pub(super) fn walk_to(&mut self, second: u64, x: f32, y: f32) {
+        self.walk_slot_to(0, second, x, y);
+    }
+
+    pub(super) fn walk_slot_to(&mut self, slot: usize, second: u64, x: f32, y: f32) {
         self.event(
-            0,
+            slot,
             second,
             motion(MotionAnswer::Sent {
                 created: self.start + Duration::from_secs(second),

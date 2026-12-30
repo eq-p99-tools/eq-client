@@ -228,6 +228,21 @@ fn a_healer_uses_the_same_gem_twice_in_one_admission() {
     land_heal(&mut rig);
 }
 
+#[test]
+fn a_healer_who_walked_out_to_a_hurt_puller_heals_them() {
+    let mut rig = after_heal();
+    rig.now += Duration::from_secs(4);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 20,
+    }));
+    let at = rig.host.world.player().unwrap().position;
+    let beside = Phase::WalkOut([at.x, at.y, at.z]);
+    rig.host.bind(rig.now, &mut rig.output, Some(beside));
+    rig.tick(0);
+    land_heal(&mut rig);
+}
+
 fn effect(caster_id: u16, target_id: u16, spell_id: u16, effect_flag: u8) -> WorldUpdate {
     WorldUpdate::Game(WorldEvent::SpellEffect(SpellEffect {
         target_id,

@@ -1,7 +1,7 @@
 //! One decision before the group's goals are bound. Only the puller's
 //! current observation nominates a target. Never resolve a new actor by ID.
 use super::super::{Orders, Phase};
-use super::{Key, Plan, Pull, Track, distance, local};
+use super::{Key, Observer, Plan, Pull, Track, distance, local};
 use crate::{
     host::{Host, Shot},
     session::Session,
@@ -265,7 +265,7 @@ impl Pull {
                     .camp_member(now)
                     .is_some_and(|me| distance(plan, me.position) <= plan.radius)
                 && host.camp_threats(now).next().is_none()
-                && host.sees_support(plan, now)
+                && host.sees_support(plan, now, false)
                 && track.watch.ready(host, now);
             host.sight.watch();
             directives[index] = track.step(plan, host, now, ready);
@@ -280,7 +280,9 @@ impl Pull {
             let host = &session.host;
             let slot = host.slot as usize - 1;
             let track = &mut self.tracks[slot];
-            if let Some((id, revision)) = track.cover.target {
+            if let Some(help) = rescue(plan, host, &self.observers[slot], now) {
+                directives[slot] = Some(help);
+            } else if let Some((id, revision)) = track.cover.target {
                 directives[slot].get_or_insert(Phase::Cover(id, revision));
             } else if let Some(assist) = &track.assist {
                 assist.assign(plan, host, now, &mut orders);
@@ -306,6 +308,41 @@ impl Pull {
     }
 }
 
+// At a distance there may be no combat lines. Go to the person,
+// never to an NPC picked from chat or a change in health.
+fn rescue(plan: &Plan, host: &Host, observer: &Observer, now: Instant) -> Option<Phase> {
+    let name = plan.puller_player.as_ref()?;
+    let world = host.pull_world(now)?;
+    // A fighter's own opponent keeps it out there. A healer has none, so
+    // it stays with the puller while the group still fights outside.
+    let caring = plan.healer(host.slot) && observer.fight_outside(plan, host, world, now);
+    if host.retreat.called() || host.retreat.bound() || host.camp_member(now)?.fighting && !caring {
+        return None;
+    }
+    let row = eq_client_agent::observed_roster(world)
+        .into_iter()
+        .find(|r| r.name.eq_ignore_ascii_case(name))?;
+    let key = row.spawn_id.zip(row.revision)?;
+    let actor = world.spawn(key.0)?;
+    let away = distance(plan, actor.state.position);
+    if away <= plan.radius
+        || row.hp_pct == Some(0)
+        || actor.is_corpse()
+        || !(caring || host.pull_calls(key, now).1 || super::needs_help(row.hp_pct, away))
+    {
+        return None;
+    }
+    let point = match host.camp_member(now)?.phase {
+        Some(Phase::WalkOut(previous))
+            if gap(actor.state.position, previous) <= super::RESCUE_REACH =>
+        {
+            previous
+        }
+        _ => row.pos?,
+    };
+    Some(Phase::WalkOut(point))
+}
+
 impl Track {
     fn cancel(&mut self, now: Instant) -> Option<Phase> {
         self.walk = Walk::Done(now + RETRY);
@@ -314,12 +351,51 @@ impl Track {
 
     // Leaving Aim would discard any proof that arrives on the next tick.
     // Keep the original deadline and cancel as soon as the shot is refused.
-    fn lost_tank(&mut self, key: Key, shot: Option<Shot>, now: Instant) -> Option<Phase> {
+    fn lost_support(&mut self, key: Key, shot: Option<Shot>, now: Instant) -> Option<Phase> {
         if matches!(shot, Some(Shot::Waiting(_))) {
             Some(Phase::Aim(key.0, key.1))
         } else {
             self.cancel(now)
         }
+    }
+
+    fn depart(&mut self, plan: &Plan, host: &mut Host, now: Instant) -> Option<Phase> {
+        let world = host.pull_world(now)?;
+        let me = world.player()?.position;
+        self.failed
+            .retain(|target, until| *until > now && world.session_id() == Some(target.admission));
+        let target = host.sight.pick(plan, world, now, |t| {
+            self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
+        })?;
+        let p = target.position(world)?;
+        let index = spawn_index(plan, world, target, p)?;
+        let hard = plan.spawns[index].hard;
+        let crowded = plan.healer_player.is_some()
+            && world
+                .spawns()
+                .iter()
+                .filter(|(id, s)| {
+                    local(world, **id).is_some()
+                        && !s.state.invisible
+                        && !world.hides_by_body(&s.state)
+                        && world.can_see(&s.state)
+                        && gap(s.state.position, [p.x, p.y, p.z]) <= 30.
+                })
+                .nth(2)
+                .is_some();
+        if !self.watch.healer_ready(host, now, hard || crowded) || !host.mana_gate(plan, hard, now)
+        {
+            return None;
+        }
+        let goal = host.spawn_waypoint(target.key.0).unwrap_or(p);
+        let point = [goal.x, goal.y, goal.z];
+        self.walk = Walk::Out {
+            target,
+            point,
+            progress: Progress::new(now, gap(me, point), None),
+            aim: Some(now),
+        };
+        Some(outward(host, target, point, now, &mut Some(now)))
     }
 
     fn step(&mut self, plan: &Plan, host: &mut Host, now: Instant, ready: bool) -> Option<Phase> {
@@ -337,26 +413,7 @@ impl Track {
                 if self.active.is_some() || self.tag.is_some() || !ready {
                     return None;
                 }
-                self.failed.retain(|target, until| {
-                    *until > now && world.session_id() == Some(target.admission)
-                });
-                let target = host.sight.pick(plan, world, now, |t| {
-                    self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
-                })?;
-                let p = target.position(world)?;
-                let index = spawn_index(plan, world, target, p)?;
-                if !host.mana_gate(plan, plan.spawns[index].hard, now) {
-                    return None;
-                }
-                let goal = host.spawn_waypoint(target.key.0).unwrap_or(p);
-                let point = [goal.x, goal.y, goal.z];
-                self.walk = Walk::Out {
-                    target,
-                    point,
-                    progress: Progress::new(now, gap(me, point), None),
-                    aim: Some(now),
-                };
-                Some(outward(host, target, point, now, &mut Some(now)))
+                self.depart(plan, host, now)
             }
             Walk::Out { target, .. } | Walk::Tag { target, .. } => {
                 let target = *target;
@@ -373,7 +430,9 @@ impl Track {
                 let tagged = matches!(shot, Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
                 let add = incoming.iter().copied().find(|&key| key != target.key);
-                let lost = !host.sees_tank(plan, now);
+                let lost = !host.sees_tank(plan, now)
+                    || plan.healer_player.is_some()
+                        && (!host.sees_support(plan, now, true) || !self.watch.healer_available());
                 if tagged || add.is_some() || (contact && lost) {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
@@ -390,7 +449,7 @@ impl Track {
                     return Some(Phase::Return);
                 }
                 if lost {
-                    return self.lost_tank(target.key, shot, now);
+                    return self.lost_support(target.key, shot, now);
                 }
                 if contact && self.active.is_none() {
                     self.tag = Some(target.key);

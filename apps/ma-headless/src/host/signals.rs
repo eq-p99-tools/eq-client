@@ -22,6 +22,7 @@ enum Kind {
     Check,
     ReadyCheck,
     Incoming,
+    Help,
     Run,
     Zoned,
     Tanking,
@@ -50,6 +51,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
             Kind::Check
             | Kind::ReadyCheck
             | Kind::Incoming
+            | Kind::Help
             | Kind::Run
             | Kind::Zoned
             | Kind::Tanking
@@ -79,6 +81,7 @@ const PHRASES: &[Phrase] = &[
     group("inc", Kind::Incoming, 60),
     group("pulling", Kind::Pulling, 90),
     group("tanking", Kind::Tanking, 90),
+    group("help", Kind::Help, 60),
     group("run", Kind::Run, SPACING.as_secs()),
     group("zoned", Kind::Zoned, SPACING.as_secs()),
     group("across", Kind::Zoned, SPACING.as_secs()),
@@ -121,9 +124,16 @@ fn roster(world: &ClientWorld) -> Vec<Member> {
         .collect()
 }
 
+pub(crate) struct Reply {
+    pub caster: bool,
+    pub away: Option<bool>,
+    pub mana: Option<(bool, Instant)>,
+}
+
 struct Speech {
     member: Member,
     away: Option<bool>,
+    mana: Option<(bool, Instant)>,
 }
 
 struct Signal {
@@ -196,6 +206,13 @@ enum CrossingCall {
 pub(super) struct Signals {
     heard: Vec<Signal>,
     speech: Vec<Speech>,
+    ask_healer: Option<Instant>,
+    low_question: Option<Instant>,
+    asked_low: Option<Instant>,
+    asked_healer: Option<Instant>,
+    // Whose mana the next and the last "ready?" is about.
+    ask_mana: Vec<(u16, u64)>,
+    asked_mana: Vec<(u16, u64)>,
     ask_tank: Option<(u16, u64)>,
     asked_tank: Option<((u16, u64), Instant)>,
     // Private, bounded and never serialized. No free-text rules.
@@ -353,28 +370,42 @@ impl Signals {
             .trim()
             .trim_end_matches(['!', '.', ','])
             .to_ascii_lowercase();
+        let yes = matches!(words.as_str(), "yes" | "yep" | "y" | "rdy");
+        let recovered = yes && self.asked_mana.contains(&member.binding);
         let status = match words.as_str() {
             "afk" | "brb" => Some(true),
             "ready" | "back" => Some(false),
-            "yes" | "yep" | "y" | "rdy"
-                if self
-                    .asked_tank
-                    .is_some_and(|(key, _)| key == member.binding) =>
+            _ if recovered
+                || yes
+                    && self
+                        .asked_tank
+                        .is_some_and(|(key, _)| key == member.binding) =>
             {
                 Some(false)
             }
             _ => None,
         };
+        let signal = parse(member, channel, line, now);
+        let mana = match signal.as_ref().map(|s| s.kind) {
+            Some(Kind::Low) => Some((true, now)),
+            Some(Kind::Ready) => Some((false, now)),
+            _ => recovered.then_some((false, now)),
+        };
+        if mana.is_some() {
+            self.asked_mana.retain(|key| *key != member.binding);
+        }
         self.speech.retain(|s| members.contains(&s.member));
         if let Some(s) = self.speech.iter_mut().find(|s| s.member == *member) {
             s.away = status.or(s.away);
+            s.mana = mana.or(s.mana);
         } else {
             self.speech.push(Speech {
                 member: member.clone(),
                 away: status,
+                mana,
             });
         }
-        if let Some(signal) = parse(member, channel, line, now) {
+        if let Some(signal) = signal {
             self.accept(signal);
         } else {
             if self.unmatched.len() == 8 {
@@ -444,7 +475,9 @@ impl Signals {
         if let Some(role) = self.roles.pending {
             return Some(role);
         }
-        if self.ask_tank.is_some() && !pulling {
+        if (self.ask_tank.is_some() || self.ask_healer.is_some() || self.low_question.is_some())
+            && !pulling
+        {
             return Some(Kind::ReadyCheck);
         }
         if self.asking
@@ -475,7 +508,18 @@ impl Signals {
             self.roles.said_pull |= kind == Kind::Pulling;
             self.roles.pending = None;
         } else if kind == Kind::ReadyCheck {
-            self.asked_tank = self.ask_tank.take().map(|key| (key, now));
+            if !self.ask_mana.is_empty() {
+                self.asked_mana = std::mem::take(&mut self.ask_mana);
+            }
+            if self.low_question.take().is_some() {
+                self.asked_low = Some(now);
+            }
+            if self.ask_healer.take().is_some() {
+                self.asked_healer = Some(now);
+            }
+            if let Some(key) = self.ask_tank.take() {
+                self.asked_tank = Some((key, now));
+            }
         } else if kind == Kind::Check {
             self.asking = false;
             self.check = Some(now);
@@ -670,12 +714,80 @@ impl Host {
         true
     }
 
-    pub(crate) fn person_speech(&mut self, key: (u16, u64)) -> (bool, Option<bool>) {
+    pub(crate) fn finish_pull_calls(
+        &mut self,
+        arrived: bool,
+        help_until: Option<((u16, u64), Instant)>,
+    ) {
+        self.signals.heard.retain_mut(|s| {
+            if s.kind == Kind::Help
+                && let Some((key, until)) = help_until
+                && s.member.binding == key
+            {
+                // Neither another step beside the puller nor a late arrival
+                // can extend the first deadline.
+                s.expires = s.expires.min(until);
+            }
+            s.kind != Kind::Incoming || !arrived
+        });
+    }
+
+    pub(crate) fn pull_calls(&self, key: (u16, u64), now: Instant) -> (bool, bool) {
+        let mut calls = (false, false);
+        for s in &self.signals.heard {
+            if s.member.binding == key && now < s.expires {
+                match s.kind {
+                    Kind::Incoming => calls.0 = true,
+                    Kind::Help => calls.1 = true,
+                    _ => {}
+                }
+            }
+        }
+        calls
+    }
+
+    pub(crate) fn person_speech(&mut self, key: (u16, u64)) -> Option<Reply> {
         let speech = &mut self.signals.speech;
-        let Some(i) = speech.iter().position(|s| s.member.binding == key) else {
-            return (false, None);
-        };
-        (true, speech.swap_remove(i).away)
+        let i = speech.iter().position(|s| s.member.binding == key)?;
+        let s = speech.swap_remove(i);
+        Some(Reply {
+            caster: s.member.caster,
+            away: s.away,
+            mana: s.mana,
+        })
+    }
+
+    pub(crate) fn ask_after_low(
+        &mut self,
+        key: (u16, u64),
+        since: Instant,
+        now: Instant,
+        spacing: Duration,
+    ) {
+        if self
+            .signals
+            .asked_low
+            .is_none_or(|at| at < since || now.saturating_duration_since(at) >= spacing)
+        {
+            self.signals.low_question = Some(since);
+            self.signals.ask_mana.push(key);
+        }
+    }
+
+    pub(crate) fn healer_question(
+        &mut self,
+        question: Option<((u16, u64), Duration)>,
+        now: Instant,
+    ) {
+        self.signals.low_question = None;
+        self.signals.ask_mana.clear();
+        let question = question.filter(|&(_, gap)| {
+            self.signals
+                .asked_healer
+                .is_none_or(|last| now.saturating_duration_since(last) >= gap)
+        });
+        self.signals.ask_mana.extend(question.map(|(key, _)| key));
+        self.signals.ask_healer = question.map(|_| now);
     }
 
     pub(crate) fn tank_answered(&mut self) {
@@ -707,6 +819,7 @@ impl Host {
             .chain(
                 plan.essential_players
                     .iter()
+                    .filter(|name| !plan.is_healer_player(name))
                     .map(|name| (name.as_str(), false)),
             )
             .collect();
