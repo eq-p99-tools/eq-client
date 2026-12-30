@@ -26,11 +26,12 @@ from eq_agent_trainer.featurizer import (
 if TYPE_CHECKING:
     from eq_agent_trainer.train_bc import EpisodeActionPredictions, PreparedEpisode
 
-# Inclusive non-transitive tie thresholds measured directly against the anchor
-# (the nearest eligible opponent at the best priority rank, breaking equal nearest
-# distances by lowest `(spawn_id, revision)`).
+# Inclusive thresholds used during sequential narrowing when choosing a new best-rank target:
+# 1) tank's creature, 2) in_melee_range, 3) within +5 HP of lowest known HP, 4) within +2.0u
+# of nearest distance, 5) lowest (spawn_id, revision). Right set = all candidates before step 5.
 TARGET_TIE_DISTANCE_EPS: float = 2.0
 TARGET_TIE_HP_EPS: int = 5
+TICKS_PER_SECOND: float = 10.0
 
 # Maximum shared-clock skew (ms) when pairing a helper frame with the simultaneous MainTank target.
 TANK_TARGET_SYNC_MAX_DELTA_MS: int = 150
@@ -55,7 +56,7 @@ class TargetQualityBars:
     min_clear_choice_recall: float = 0.95
     min_helpers_on_tank_target: float = 0.90
     max_missed_switches_over_rules: int = 0
-    max_needless_switches_over_rules: int = 0
+    max_needless_switches_per_fighting_hour: float = 2.0
 
     def to_dict(self) -> dict[str, int | float]:
         return asdict(self)
@@ -66,13 +67,14 @@ DEFAULT_TARGET_QUALITY_BARS = TargetQualityBars()
 
 @dataclass(frozen=True, slots=True)
 class TargetTieSet:
-    """Anchor-based non-transitive tie set at the best tactical priority rank for one tick."""
+    """Order-independent narrowed tie set for choosing a new target at the best priority rank."""
 
     role: str | None
     best_rank: int | None
     anchor_slot: int | None
     tie_slots: tuple[int, ...]
     current_target_slot: int | None
+    present_target_keeps: bool
     eligible_ranks: dict[int, int]
 
 
@@ -101,6 +103,9 @@ class TargetGameplaySliceMetrics:
     tie_choice_recall: float | None = None
     missed_switches: int = 0
     needless_switches: int = 0
+    fighting_ticks: int = 0
+    fighting_seconds: float = 0.0
+    needless_switches_per_fighting_hour: float | None = None
     suppressed_equal_flips: int = 0
     stay_best_rank_outside_tie_steps: int = 0
     stay_worse_rank_steps: int = 0
@@ -252,14 +257,22 @@ def compute_target_tie_set(
     obs: AgentObservation,
     ordered_entities: Sequence[ActorObs],
     *,
+    tank_target_spawn_id: int | None = None,
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
 ) -> TargetTieSet:
-    """Build the non-transitive tie set anchored to the nearest eligible opponent at best rank.
+    """Build the order-independent tie set for choosing a new target at `best_rank`.
 
-    Every candidate is compared directly to the anchor (inclusive at `dist_eps` units and
-    `hp_eps` HP percentage points) so ties never chain across a crowd. Equal nearest
-    distances choose the lowest `(spawn_id, revision)` as the anchor reference.
+    When a permitted present target already has `best_rank`, `present_target_keeps=True`
+    (keeping it is the only right answer regardless of distance or health). For choosing a
+    new target among `best_rank` candidates, narrow sequentially so list order never matters:
+      1. Tank's creature (`tank_target_spawn_id`, if present among `best_rank`, else keep all).
+      2. Creatures in melee reach (`in_melee_range == True`, if any, else keep all).
+      3. Lowest known `hp_pct`: keep all within `min_hp + hp_eps` inclusive (unknown drops if
+         any known exists; if all unknown, keep all).
+      4. Nearest finite distance: keep all within `min_dist + dist_eps` inclusive.
+      5. Lowest `(spawn_id, revision)` picks `anchor_slot`; `tie_slots` is all candidates left
+         before step 5.
     """
     role = current_role(obs)
     cur_key = (
@@ -278,6 +291,7 @@ def compute_target_tie_set(
             anchor_slot=None,
             tie_slots=(),
             current_target_slot=cur_slot,
+            present_target_keeps=False,
             eligible_ranks={},
         )
 
@@ -294,37 +308,68 @@ def compute_target_tie_set(
             anchor_slot=None,
             tie_slots=(),
             current_target_slot=cur_slot,
+            present_target_keeps=False,
             eligible_ranks={},
         )
 
     best_rank = min(eligible_ranks.values())
-    at_best = [j for j, rank in eligible_ranks.items() if rank == best_rank]
-    anchor_slot = min(
-        at_best,
-        key=lambda j: (
-            ordered_entities[j].distance
+    present_keeps = cur_slot is not None and eligible_ranks.get(cur_slot) == best_rank
+    cands = [j for j, rank in eligible_ranks.items() if rank == best_rank]
+
+    # Step 1: Tank's creature (if known and among best_rank).
+    if tank_target_spawn_id is not None:
+        tank_cands = [j for j in cands if ordered_entities[j].spawn_id == tank_target_spawn_id]
+        if tank_cands:
+            cands = tank_cands
+
+    # Step 2: Creatures in melee reach before those out of reach.
+    in_reach = [j for j in cands if ordered_entities[j].in_melee_range]
+    if in_reach:
+        cands = in_reach
+
+    # Step 3: Lowest known HP within +hp_eps inclusive (unknown loses to known; all unknown stays).
+    known_hps = [
+        int(ordered_entities[j].hp_pct)
+        for j in cands
+        if ordered_entities[j].hp_pct is not None
+    ]
+    if known_hps:
+        min_hp = min(known_hps)
+        cands = [
+            j
+            for j in cands
+            if ordered_entities[j].hp_pct is not None
+            and int(ordered_entities[j].hp_pct) <= min_hp + hp_eps
+        ]
+
+    # Step 4: Nearest finite distance within +dist_eps inclusive.
+    finite_dists = [
+        float(ordered_entities[j].distance)
+        for j in cands
+        if math.isfinite(ordered_entities[j].distance)
+    ]
+    if finite_dists:
+        min_dist = min(finite_dists)
+        cands = [
+            j
+            for j in cands
             if math.isfinite(ordered_entities[j].distance)
-            else float("inf"),
-            ordered_entities[j].spawn_id,
-            ordered_entities[j].revision,
-        ),
-    )
-    anchor = ordered_entities[anchor_slot]
-    tie_slots = tuple(
-        j
-        for j in at_best
-        if j == anchor_slot
-        or (
-            distance_within_tie(anchor.distance, ordered_entities[j].distance, dist_eps=dist_eps)
-            and hp_within_tie(anchor.hp_pct, ordered_entities[j].hp_pct, hp_eps=hp_eps)
-        )
+            and float(ordered_entities[j].distance) <= min_dist + dist_eps
+        ]
+
+    # Step 5: Lowest (spawn_id, revision) selects the deterministic anchor; tie_slots is all
+    # candidates still left before step 5.
+    anchor_slot = min(
+        cands,
+        key=lambda j: (ordered_entities[j].spawn_id, ordered_entities[j].revision),
     )
     return TargetTieSet(
         role=role,
         best_rank=best_rank,
         anchor_slot=anchor_slot,
-        tie_slots=tie_slots,
+        tie_slots=tuple(cands),
         current_target_slot=cur_slot,
+        present_target_keeps=present_keeps,
         eligible_ranks=eligible_ranks,
     )
 
@@ -334,6 +379,7 @@ def build_target_training_supervision(
     ordered_entities: Sequence[ActorObs],
     gt_ptr: int,
     *,
+    tank_target_spawn_id: int | None = None,
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
 ) -> TargetSupervision:
@@ -341,19 +387,21 @@ def build_target_training_supervision(
 
     - Recorded labels are never rewritten: `gt_ptr` is always preserved inside `positive_mask`
       when valid.
-    - When `gt_ptr` selects an opponent in `tie_set.tie_slots`, every opponent in `tie_slots`
-      is marked positive so training never forces memorization of arbitrary tie-breaks.
-    - When the current target is already in `tie_set.tie_slots` and `gt_ptr` flips to a
-      different member of the same tie set, `flipped_between_equals=True` and
-      `suppress_target_loss=True` zero target loss on that tick while keeping locomotion and
-      combat losses intact.
-    - Staying (`gt_ptr == TARGET_PTR_NO_CHANGE`) on a permitted present target at `best_rank`
-      is supervised and graded normally as right regardless of distance or HP; leaving it is a
-      needless switch. Diagnostic flags `stay_best_rank_outside_tie` and `stay_worse_rank`
-      are recorded for auditing without suppressing loss or grading.
+    - Keeping a permitted present target of `best_rank` (`NoChange`) is supervised and graded
+      normally as the only right answer regardless of distance or HP.
+    - When choosing a new target (`gt_ptr` selects an opponent in `tie_set.tie_slots` while no
+      present target of `best_rank` is kept), every opponent in `tie_slots` is marked positive
+      so training never forces memorization of arbitrary lowest-ID tie-breaks.
+    - On older recordings where the current target was already in `tie_set.tie_slots` and
+      `gt_ptr` flipped to another member of `tie_slots`, `flipped_between_equals=True` and
+      `suppress_target_loss=True` zero target loss while keeping other heads intact.
     """
     tie_set = compute_target_tie_set(
-        obs, ordered_entities, dist_eps=dist_eps, hp_eps=hp_eps
+        obs,
+        ordered_entities,
+        tank_target_spawn_id=tank_target_spawn_id,
+        dist_eps=dist_eps,
+        hp_eps=hp_eps,
     )
     pos = np.zeros(TARGET_PTR_DIM, dtype=np.bool_)
     if gt_ptr < 0 or gt_ptr >= TARGET_PTR_DIM:
@@ -522,6 +570,7 @@ def _compute_slice_metrics(
     tie_sup = 0
     missed = 0
     needless = 0
+    fighting_ticks = 0
     suppressed_flips = 0
     stay_best_outside = 0
     stay_worse = 0
@@ -561,6 +610,8 @@ def _compute_slice_metrics(
             gt_ptr = int(ep.target_ptr[t])
             pr_ptr = int(pred.ptr_pred[t])
             best_rank = int(ep.target_best_rank[t])
+            if best_rank >= 0:
+                fighting_ticks += 1
             is_equal_flip = (
                 bool(ep.target_equal_flip[t])
                 if ep.target_equal_flip is not None
@@ -625,6 +676,10 @@ def _compute_slice_metrics(
                 if on_tank:
                     helper_hits += 1
 
+    fighting_seconds = fighting_ticks / TICKS_PER_SECOND
+    needless_per_hr = (
+        needless / (fighting_seconds / 3600.0) if fighting_seconds > 0.0 else None
+    )
     return TargetGameplaySliceMetrics(
         wrong_rank_count=wrong_rank,
         clear_choice_tp=clear_tp,
@@ -635,6 +690,9 @@ def _compute_slice_metrics(
         tie_choice_recall=(tie_tp / tie_sup if tie_sup > 0 else None),
         missed_switches=missed,
         needless_switches=needless,
+        fighting_ticks=fighting_ticks,
+        fighting_seconds=round(fighting_seconds, 2),
+        needless_switches_per_fighting_hour=needless_per_hr,
         suppressed_equal_flips=suppressed_flips,
         stay_best_rank_outside_tie_steps=stay_best_outside,
         stay_worse_rank_steps=stay_worse,
@@ -678,10 +736,10 @@ def evaluate_target_quality_bars(
     )
     needless_ok = (
         None
-        if baseline is None
+        if candidate.needless_switches_per_fighting_hour is None
         else (
-            candidate.needless_switches
-            <= baseline.needless_switches + bars.max_needless_switches_over_rules
+            candidate.needless_switches_per_fighting_hour
+            <= bars.max_needless_switches_per_fighting_hour
         )
     )
     checks = {

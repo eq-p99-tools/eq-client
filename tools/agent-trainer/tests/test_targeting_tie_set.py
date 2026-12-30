@@ -123,43 +123,79 @@ def _frame(
     )
 
 
-def test_anchor_tie_set_non_transitive_and_inclusive_bounds() -> None:
-    """Direct comparison to the nearest anchor is inclusive at 2.0u/5HP and never chains."""
-    # A (10.0) is anchor; B (12.0, exact +2.0u, +5 HP) joins; C (13.5) is within 1.5u of B
-    # but 3.5u from A -> must NOT chain in. D (12.01) exceeds distance; E (+6 HP) exceeds HP.
-    mob_a = make_actor(spawn_id=201, revision=1, distance=10.0, hp_pct=80, is_hitting_me=True)
-    mob_b = make_actor(spawn_id=202, revision=1, distance=12.0, hp_pct=85, is_hitting_me=True)
-    mob_c = make_actor(spawn_id=203, revision=1, distance=13.5, hp_pct=80, is_hitting_me=True)
-    mob_d = make_actor(spawn_id=204, revision=1, distance=12.01, hp_pct=80, is_hitting_me=True)
-    mob_e = make_actor(spawn_id=205, revision=1, distance=10.5, hp_pct=86, is_hitting_me=True)
+def test_tie_set_sequential_narrowing_order_independent_and_inclusive() -> None:
+    """Sequential narrowing: tank -> in_melee_range -> min_hp+5 -> min_dist+2, order-independent."""
+    # Step 2 (melee reach beats closer/lower-HP out-of-reach):
+    # A (in reach, 80 HP, 10.0u), B (in reach, 85 HP, 12.0u), C (in reach, 80 HP, 13.5u -> >+2.0u),
+    # D (in reach, 86 HP -> >+5 HP), E (out of reach, 20 HP, 15.0u -> dropped at step 2!).
+    mob_a = make_actor(
+        spawn_id=201, revision=1, distance=10.0, hp_pct=80, in_melee_range=True, is_hitting_me=True
+    )
+    mob_b = make_actor(
+        spawn_id=202, revision=1, distance=12.0, hp_pct=85, in_melee_range=True, is_hitting_me=True
+    )
+    mob_c = make_actor(
+        spawn_id=203, revision=1, distance=13.5, hp_pct=80, in_melee_range=True, is_hitting_me=True
+    )
+    mob_d = make_actor(
+        spawn_id=204, revision=1, distance=10.5, hp_pct=86, in_melee_range=True, is_hitting_me=True
+    )
+    mob_e = make_actor(
+        spawn_id=205, revision=1, distance=15.0, hp_pct=20, in_melee_range=False, is_hitting_me=True
+    )
     mobs = (mob_a, mob_b, mob_c, mob_d, mob_e)
-    obs = _clean_solo_obs(role="MainTank", nearby=mobs, target=mob_a)
+    obs = _clean_solo_obs(role="MainTank", nearby=mobs, target=None)
 
     tie = compute_target_tie_set(obs, mobs)
     assert tie.best_rank == 1
+    assert not tie.present_target_keeps
     assert tie.anchor_slot == 0
     assert tie.tie_slots == (0, 1)
 
+    # Order independence: reversing the entity list yields the exact same spawn_id set!
+    rev = tuple(reversed(mobs))
+    tie_rev = compute_target_tie_set(obs, rev)
+    assert {rev[s].spawn_id for s in tie_rev.tie_slots} == {201, 202}
+    assert rev[tie_rev.anchor_slot].spawn_id == 201  # type: ignore[index]
 
-def test_anchor_tie_break_by_lowest_spawn_id_revision_and_unknown_hp() -> None:
-    """Equal nearest distances pick lowest `(spawn_id, revision)` anchor; None==None only."""
+    # Step 1 (tank's creature wins among best_rank even when out of reach & higher HP):
+    tie_tank = compute_target_tie_set(obs, mobs, tank_target_spawn_id=205)
+    assert tie_tank.tie_slots == (4,)
+    assert tie_tank.anchor_slot == 4
+
+
+def test_tie_set_health_before_distance_unknown_hp_and_all_out_of_reach() -> None:
+    """Among equally reachable mobs: known HP beats unknown, all-unknown stays, HP beats dist."""
     assert hp_within_tie(None, None)
     assert not hp_within_tie(None, 100)
     assert not hp_within_tie(0, None)
     assert hp_within_tie(50, 55)
     assert not hp_within_tie(50, 56)
 
-    # Two equidistant nearest mobs: spawn 300 (HP 90) vs spawn 150 (HP None).
-    # Anchor must be spawn 150 (slot 1), so mob_unknown (slot 2) joins while mob_known does not.
-    mob_hi_id = make_actor(spawn_id=300, revision=1, distance=8.0, hp_pct=90, is_hitting_me=True)
-    mob_lo_id = make_actor(spawn_id=150, revision=1, distance=8.0, hp_pct=None, is_hitting_me=True)
-    mob_unk = make_actor(spawn_id=400, revision=1, distance=9.5, hp_pct=None, is_hitting_me=True)
-    mobs = (mob_hi_id, mob_lo_id, mob_unk)
+    # 1. Both out of reach -> everyone stays at step 2. Lower HP (50) beats closer (8u, 90 HP)
+    # and unknown HP (None), even though 50 HP is farther (16u).
+    mob_near_hi = make_actor(
+        spawn_id=300, revision=1, distance=8.0, hp_pct=90, in_melee_range=False, is_hitting_me=True
+    )
+    mob_far_lo = make_actor(
+        spawn_id=301, revision=1, distance=16.0, hp_pct=50, in_melee_range=False, is_hitting_me=True
+    )
+    mob_unk = make_actor(
+        spawn_id=150, revision=1, distance=8.0, hp_pct=None, in_melee_range=False, is_hitting_me=True
+    )
+    mobs = (mob_near_hi, mob_far_lo, mob_unk)
     obs = _clean_solo_obs(role="MainTank", nearby=mobs)
-
     tie = compute_target_tie_set(obs, mobs)
+    assert tie.tie_slots == (1,)
     assert tie.anchor_slot == 1
-    assert tie.tie_slots == (1, 2)
+
+    # 2. All unknown HP -> step 3 keeps all, step 4 narrows by distance +2.0, step 5 lowest ID.
+    u1 = make_actor(spawn_id=300, revision=1, distance=8.0, hp_pct=None, is_hitting_me=True)
+    u2 = make_actor(spawn_id=150, revision=1, distance=9.5, hp_pct=None, is_hitting_me=True)
+    u3 = make_actor(spawn_id=100, revision=1, distance=11.0, hp_pct=None, is_hitting_me=True)
+    tie_u = compute_target_tie_set(obs, (u1, u2, u3))
+    assert tie_u.tie_slots == (0, 1)
+    assert tie_u.anchor_slot == 1  # lowest spawn_id (150 < 300) among {u1, u2}
 
 
 def test_priority_ranks_prevent_lower_rank_joining_tie_set() -> None:
@@ -199,9 +235,16 @@ def test_priority_ranks_prevent_lower_rank_joining_tie_set() -> None:
 
 def test_supervision_equal_flip_and_stay_diagnostics() -> None:
     """Verify multi-positive mask, equal-flip suppression, and non-suppressing stay checks."""
-    mob_a = make_actor(spawn_id=201, revision=1, distance=10.0, hp_pct=80, is_hitting_me=True)
-    mob_b = make_actor(spawn_id=202, revision=1, distance=11.0, hp_pct=82, is_hitting_me=True)
-    mob_far = make_actor(spawn_id=203, revision=1, distance=18.0, hp_pct=40, is_hitting_me=True)
+    mob_a = make_actor(
+        spawn_id=201, revision=1, distance=10.0, hp_pct=80, in_melee_range=True, is_hitting_me=True
+    )
+    mob_b = make_actor(
+        spawn_id=202, revision=1, distance=11.0, hp_pct=82, in_melee_range=True, is_hitting_me=True
+    )
+    # Out of melee reach & 40% HP: excluded from new-target tie set by Step 2 (in_melee_range).
+    mob_far = make_actor(
+        spawn_id=203, revision=1, distance=18.0, hp_pct=40, in_melee_range=False, is_hitting_me=True
+    )
     mobs = (mob_a, mob_b, mob_far)
 
     # 1. Switching FROM outside tie set (mob_far) TO mob_b -> multi-positive {0, 1}, NOT suppressed.
@@ -368,7 +411,7 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     obs_stay = dataclasses.replace(raw_grp, target=mob_tank, nearby=(mob_near, mob_tank))
     obs_assist = dataclasses.replace(raw_grp, target=None, nearby=(mob_near, mob_tank))
 
-    # Tick 0: helper stays (NoChange) on mob_tank (best_rank, outside tie set) -> simply right.
+    # Tick 0: helper stays (NoChange) on mob_tank (same as tank's target -> inside tie set).
     # Tick 1: helper assists tank (gt = Assist(tank)); model selects mob_tank directly!
     f0 = _frame(obs_stay, tick_id=0, target_action=None)
     f1 = _frame(
@@ -380,8 +423,7 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     # Supply tank's target spawn_id=502 (matching by spawn_id despite different revision).
     ep = prepare_episode((1, 10, 1), [f0, f1], cfg, tank_target_spawn_ids=[502, 502])
     assert ep.target_stay_best_outside_tie is not None
-    assert bool(ep.target_stay_best_outside_tie[0])
-    assert not bool(ep.target_stay_best_outside_tie[1])
+    assert not bool(ep.target_stay_best_outside_tie.any())
     assert ep.target_loss_suppressed is not None and not bool(ep.target_loss_suppressed.any())
     assert ep.target_tank_entity_slot is not None and int(ep.target_tank_entity_slot[1]) == 1
 
@@ -398,7 +440,7 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     base_preds.ptr_pred[1] = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[1])
 
     rep = compute_gameplay_target_metrics([ep], [preds], baseline_preds=[base_preds])
-    assert rep.all.stay_best_rank_outside_tie_steps == 1
+    assert rep.all.stay_best_rank_outside_tie_steps == 0
     assert rep.all.stay_worse_rank_steps == 0
     assert rep.all.needless_switches == 0
     assert rep.all.wrong_rank_count == 0
@@ -413,13 +455,16 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     assert rep.bars_passed["needless_switches"] is True
     assert rep.bars_passed["passed_all"] is True
 
-    # Leaving a best-rank stay counts as a needless switch and fails the bar vs baseline.
+    # Leaving a best-rank stay counts as a needless switch and exceeds 2.0/fighting-hour bar.
     bad_preds = EpisodeActionPredictions.empty(2)
     bad_preds.ptr_valid[:] = True
     bad_preds.ptr_pred[0] = TARGET_PTR_ENTITY_OFFSET + 0  # leaves mob_tank -> needless switch!
     bad_preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0  # wrong mob (not tank's mob)
     bad_rep = compute_gameplay_target_metrics([ep], [bad_preds], baseline_preds=[base_preds])
     assert bad_rep.all.needless_switches == 1
+    assert bad_rep.all.fighting_ticks == 2
+    assert bad_rep.all.needless_switches_per_fighting_hour is not None
+    assert bad_rep.all.needless_switches_per_fighting_hour > 2.0
     assert bad_rep.helpers.helpers_on_tank_target_rate == pytest.approx(0.0)
     assert bad_rep.bars_passed is not None
     assert bad_rep.bars_passed["needless_switches"] is False
@@ -586,7 +631,7 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
     assert cfg_json["dataset_files"][0]["confirmed_assist_steps"] == 1
     assert met_json["target_tie_audit"]["reported_confirmed_assist_steps"] == 1
     assert met_json["target_tie_audit"]["stay_worse_rank_steps"] == 10
-    assert met_json["target_tie_audit"]["stay_best_rank_outside_tie_steps"] == 10
+    assert met_json["target_tie_audit"]["stay_best_rank_outside_tie_steps"] == 0
     assert met_json["best_val_metrics"]["gameplay_target_metrics"] is not None
 
     # CLI flag parses cleanly.

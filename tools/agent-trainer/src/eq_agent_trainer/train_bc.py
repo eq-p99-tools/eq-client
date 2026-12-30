@@ -714,8 +714,12 @@ def prepare_episode(
             allow_human and frame.source.kind == "Human"
         )
 
+        tank_sid = None if tank_target_spawn_ids is None else tank_target_spawn_ids[t]
         sup = build_target_training_supervision(
-            frame.obs, feat.ordered_entities, labels.target_ptr
+            frame.obs,
+            feat.ordered_entities,
+            labels.target_ptr,
+            tank_target_spawn_id=tank_sid,
         )
         target_positive_mask[t] = sup.positive_mask
         target_loss_suppressed[t] = sup.suppress_target_loss
@@ -2516,9 +2520,14 @@ def format_action_metrics_comparison(metrics: BCEvalMetrics) -> str:
             if h.helpers_on_tank_target_rate is not None
             else "-"
         )
+        ndl_hr = (
+            f" ({s.needless_switches_per_fighting_hour:.2f}/hr)"
+            if s.needless_switches_per_fighting_hour is not None
+            else ""
+        )
         lines.append(
             f"  {'target:gameplay':24s} wrong_rank={s.wrong_rank_count} clear={clr} tie={tie} "
-            f"missed={s.missed_switches} needless={s.needless_switches} "
+            f"missed={s.missed_switches} needless={s.needless_switches}{ndl_hr} "
             f"equal_flips={s.suppressed_equal_flips} "
             f"stay_outside_tie={s.stay_best_rank_outside_tie_steps} "
             f"stay_worse={s.stay_worse_rank_steps} "
