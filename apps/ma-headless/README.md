@@ -144,16 +144,21 @@ leave `main-tank` out of the agent roles. Helpers recognize the tank in
 their own group window and assist on observed blows as for an agent.
 The puller needs to see the tank in camp with known health at or above
 the rest threshold. Losing the tank cancels an approach before the tag.
-After the tag the puller still comes home. Nobody replaces the tank.
+If a shot is already in flight, the puller waits out the original two
+seconds for confirmation. A confirmed tag still gets an incoming call
+and a trip home. Nobody replaces the tank.
 
 An essential person can type `afk` or `brb` in group chat to hold new
-pulls indefinitely. Type `back` or `ready`, move, change posture or swing
-to resume. These phrases take a whole line. After a camp fight with no
+pulls. Type `back` or `ready`, move, change posture or swing to resume.
+Leaving the group clears the hold. Going out of sight preserves it.
+These phrases take a whole line. After a camp fight with no
 observed swing from the person tanking, or after three minutes without
 movement, a swing, a posture change or group speech before a pull, the
 puller asks `ready?`. It waits for that person's reply or action and
-can repeat the question every three minutes. This check is separate
-from a mana check.
+can repeat an unanswered question every three minutes. While the question
+is open the tank can also answer with `yes`, `yep`, `y` or `rdy` on a line
+by itself. A fresh quiet fight can prompt a new question immediately
+after an answer. This check is separate from a mana check.
 
 With people, setup allows five minutes after admission. Each agent must
 see the leader, all other agents and all essential people in its group

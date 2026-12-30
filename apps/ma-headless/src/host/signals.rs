@@ -196,8 +196,8 @@ enum CrossingCall {
 pub(super) struct Signals {
     heard: Vec<Signal>,
     speech: Vec<Speech>,
-    ask_tank: bool,
-    asked_tank: Option<Instant>,
+    ask_tank: Option<(u16, u64)>,
+    asked_tank: Option<((u16, u64), Instant)>,
     // Private, bounded and never serialized. No free-text rules.
     unmatched: VecDeque<(Member, Instant, String)>,
     check: Option<Instant>,
@@ -356,6 +356,13 @@ impl Signals {
         let status = match words.as_str() {
             "afk" | "brb" => Some(true),
             "ready" | "back" => Some(false),
+            "yes" | "yep" | "y" | "rdy"
+                if self
+                    .asked_tank
+                    .is_some_and(|(key, _)| key == member.binding) =>
+            {
+                Some(false)
+            }
             _ => None,
         };
         self.speech.retain(|s| members.contains(&s.member));
@@ -437,7 +444,7 @@ impl Signals {
         if let Some(role) = self.roles.pending {
             return Some(role);
         }
-        if self.ask_tank && !pulling {
+        if self.ask_tank.is_some() && !pulling {
             return Some(Kind::ReadyCheck);
         }
         if self.asking
@@ -468,8 +475,7 @@ impl Signals {
             self.roles.said_pull |= kind == Kind::Pulling;
             self.roles.pending = None;
         } else if kind == Kind::ReadyCheck {
-            self.ask_tank = false;
-            self.asked_tank = Some(now);
+            self.asked_tank = self.ask_tank.take().map(|key| (key, now));
         } else if kind == Kind::Check {
             self.asking = false;
             self.check = Some(now);
@@ -672,12 +678,16 @@ impl Host {
         (true, speech.swap_remove(i).away)
     }
 
-    pub(crate) fn ask_tank(&mut self, ask: bool, now: Instant, spacing: Duration) {
-        self.signals.ask_tank = ask
-            && self
-                .signals
-                .asked_tank
-                .is_none_or(|last| now.saturating_duration_since(last) >= spacing);
+    pub(crate) fn tank_answered(&mut self) {
+        self.signals.asked_tank = None;
+    }
+
+    pub(crate) fn ask_tank(&mut self, tank: Option<(u16, u64)>, now: Instant, spacing: Duration) {
+        self.signals.ask_tank = tank.filter(|key| {
+            self.signals.asked_tank.is_none_or(|(asked, last)| {
+                asked != *key || now.saturating_duration_since(last) >= spacing
+            })
+        });
     }
 
     pub(crate) fn mana_gate(&mut self, plan: &Plan, hard: bool, now: Instant) -> bool {

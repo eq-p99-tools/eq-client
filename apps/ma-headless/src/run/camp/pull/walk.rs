@@ -356,18 +356,15 @@ impl Track {
                     return self.cancel(now);
                 };
                 let contact = swings.incoming.contains(&target.key);
-                let tagged = matches!(host.aiming_at(target.key, now), Some(Shot::Confirmed))
+                let shot = host.aiming_at(target.key, now);
+                let tagged = matches!(shot, Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
-                let add = swings
-                    .incoming
-                    .iter()
-                    .copied()
-                    .find(|&key| key != target.key);
+                let add = swings.incoming.iter().find(|&&key| key != target.key);
                 let lost = !host.sees_tank(plan, now);
                 if tagged || add.is_some() || (contact && lost) {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
-                    let key = if tagged || contact { target.key } else { add? };
+                    let key = if tagged || contact { target.key } else { *add? };
                     if self.active.is_none() {
                         self.tag = Some(key);
                     }
@@ -379,9 +376,12 @@ impl Track {
                     };
                     return Some(Phase::Return);
                 }
-                // A confirmed tag in the same batch as a tank loss still
-                // needs the trip home. Only cancel an uncommitted approach.
                 if lost {
+                    // Keep the existing shot and its deadline. Leaving Aim
+                    // would discard any proof that arrives on the next tick.
+                    if matches!(shot, Some(Shot::Waiting(_))) {
+                        return Some(Phase::Aim(target.key.0, target.key.1));
+                    }
                     return self.cancel(now);
                 }
                 if contact && self.active.is_none() {

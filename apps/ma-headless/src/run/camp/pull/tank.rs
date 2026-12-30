@@ -11,7 +11,7 @@ const IDLE: Duration = Duration::from_secs(180);
 #[derive(Default)]
 pub(super) struct Watch {
     people: Vec<Person>,
-    tank: Option<usize>,
+    tank: Option<(usize, Key)>,
     // None outside combat. During a fight, did this observer see a tank swing?
     fight: Option<bool>,
     unanswered: bool,
@@ -26,7 +26,7 @@ struct Person {
 
 impl Watch {
     pub(super) fn observe(&mut self, plan: &Plan, host: &mut Host, now: Instant, pulling: bool) {
-        host.ask_tank(false, now, IDLE);
+        host.ask_tank(None, now, IDLE);
         if plan.essential_players.is_empty() {
             return;
         }
@@ -45,14 +45,22 @@ impl Watch {
         });
         for (i, name) in plan.essential_players.iter().enumerate() {
             let person = &mut self.people[i];
-            let Some(row) = roster
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(name) && m.hp_pct != Some(0))
-            else {
-                person.last = None;
+            let Some(row) = roster.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
+                // A group departure ends the hold. An unbound roster row
+                // below only means we cannot see this person right now.
+                *person = Person::default();
+                if plan.is_tank_player(name) {
+                    self.unanswered = false;
+                    host.tank_answered();
+                }
                 continue;
             };
-            let Some((key, pos)) = row.spawn_id.zip(row.revision).zip(row.pos) else {
+            let Some((key, pos)) = row
+                .spawn_id
+                .zip(row.revision)
+                .zip(row.pos)
+                .filter(|_| row.hp_pct != Some(0))
+            else {
                 person.last = None;
                 continue;
             };
@@ -83,7 +91,7 @@ impl Watch {
             if !plan.is_tank_player(name) {
                 continue;
             }
-            self.tank = Some(i);
+            self.tank = Some((i, key));
             if fighting {
                 *self.fight.get_or_insert(false) |= swung;
             } else if self.fight.take() == Some(false) {
@@ -91,9 +99,10 @@ impl Watch {
             }
             if swung || changed || away == Some(false) {
                 self.unanswered = false;
+                host.tank_answered();
             }
             if pulling && self.unanswered && !fighting && !person.away {
-                host.ask_tank(true, now, IDLE);
+                host.ask_tank(Some(key), now, IDLE);
             }
         }
         if self.tank.is_none() {
@@ -105,14 +114,16 @@ impl Watch {
         if self.people.iter().any(|p| p.away) {
             return false;
         }
-        let Some(tank) = self.tank else { return true };
+        let Some((tank, key)) = self.tank else {
+            return true;
+        };
         if self.people[tank]
             .active
             .is_some_and(|last| now.saturating_duration_since(last) >= IDLE)
         {
             self.unanswered = true;
         }
-        host.ask_tank(self.unanswered, now, IDLE);
+        host.ask_tank(self.unanswered.then_some(key), now, IDLE);
         !self.unanswered
     }
 }
