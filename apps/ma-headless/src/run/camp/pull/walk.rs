@@ -312,6 +312,16 @@ impl Track {
         None
     }
 
+    // Leaving Aim would discard any proof that arrives on the next tick.
+    // Keep the original deadline and cancel as soon as the shot is refused.
+    fn lost_tank(&mut self, key: Key, shot: Option<Shot>, now: Instant) -> Option<Phase> {
+        if matches!(shot, Some(Shot::Waiting(_))) {
+            Some(Phase::Aim(key.0, key.1))
+        } else {
+            self.cancel(now)
+        }
+    }
+
     fn step(&mut self, plan: &Plan, host: &mut Host, now: Instant, ready: bool) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
             self.walk = Walk::Waiting;
@@ -361,12 +371,16 @@ impl Track {
                 let shot = host.aiming_at(target.key, now);
                 let tagged = matches!(shot, Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
-                let add = swings.incoming.iter().find(|&&key| key != target.key);
+                let add = swings
+                    .incoming
+                    .iter()
+                    .copied()
+                    .find(|&key| key != target.key);
                 let lost = !host.sees_tank(plan, now);
                 if tagged || add.is_some() || (contact && lost) {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
-                    let key = if tagged || contact { target.key } else { *add? };
+                    let key = if tagged || contact { target.key } else { add? };
                     if self.active.is_none() {
                         self.tag = Some(key);
                     }
@@ -379,12 +393,7 @@ impl Track {
                     return Some(Phase::Return);
                 }
                 if lost {
-                    // Keep the existing shot and its deadline. Leaving Aim
-                    // would discard any proof that arrives on the next tick.
-                    if matches!(shot, Some(Shot::Waiting(_))) {
-                        return Some(Phase::Aim(target.key.0, target.key.1));
-                    }
-                    return self.cancel(now);
+                    return self.lost_tank(target.key, shot, now);
                 }
                 if contact && self.active.is_none() {
                     self.tag = Some(target.key);
