@@ -19,6 +19,12 @@ impl Party {
     }
 
     pub(super) fn tick(&mut self, second: u64) -> Phase {
+        self.step(second);
+        let now = self.start + Duration::from_secs(second);
+        self.slots[0].host.camp_member(now).unwrap().phase.unwrap()
+    }
+
+    pub(super) fn step(&mut self, second: u64) {
         let now = self.start + Duration::from_secs(second);
         let orders = self
             .pull
@@ -30,7 +36,6 @@ impl Party {
                 host.bind(now, &mut self.output, Some(phase));
             }
         }
-        self.slots[0].host.camp_member(now).unwrap().phase.unwrap()
     }
 
     pub(super) fn walk_to(&mut self, second: u64, x: f32, y: f32) {

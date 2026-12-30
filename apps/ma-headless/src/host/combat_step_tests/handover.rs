@@ -365,7 +365,7 @@ fn helpers_finish_a_runner_while_the_tank_holds_the_other_attacker() {
 
 // Two creatures stand in the circle, one beside each helper, and every
 // member knows that they are hostile. Nobody has touched them.
-fn standing() -> Party {
+pub(super) fn standing() -> Party {
     use eq_client_core::combat::{CombatAnswer, CombatRequest, CombatRequestStatus, Consideration};
     let mut party = Party::setup(Some(&mut camp_floor()));
     for (second, id, y) in [(0, 42, 9.), (1, 45, -5.)] {
@@ -415,7 +415,7 @@ fn standing() -> Party {
     party
 }
 
-fn choices(party: &mut Party, second: u64) -> [Vec<u16>; 3] {
+pub(super) fn choices(party: &mut Party, second: u64) -> [Vec<u16>; 3] {
     [0, 1, 2].map(|slot| {
         let step = decision(party, slot, second);
         let nearby = step.obs.nearby.iter();

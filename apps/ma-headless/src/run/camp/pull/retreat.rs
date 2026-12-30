@@ -83,7 +83,7 @@ impl Retreat {
     pub(crate) fn gathered(&self) -> bool {
         self.across() && self.arrived
     }
-    pub(super) fn bound(&self) -> bool {
+    pub(crate) fn bound(&self) -> bool {
         matches!(self.transfer, Transfer::Bound)
     }
     pub(super) fn accept_zone(&mut self, plan: &Plan, zone: &str) -> bool {
@@ -226,9 +226,12 @@ impl Host {
         let here = [at.x, at.y, at.z];
         let fighting = member.fighting || self.camp_threats(now).next().is_some();
         if !self.retreat.called() {
-            if self.retreat.bound() && retreat_underway {
+            if self.retreat.bound() {
+                // A call meant for the others must not outlive the reunion.
                 self.clear_run();
-                return;
+                if retreat_underway {
+                    return;
+                }
             }
             if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
                 self.retreat.fallen.clear();
