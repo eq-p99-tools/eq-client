@@ -70,6 +70,27 @@ fn a_player_outside_the_plan_is_healed_below_half_health() {
 }
 
 #[test]
+fn a_player_who_tanks_is_healed_at_the_tanks_limit() {
+    let host = crate::host::tests::healer_with_guest();
+    let guest = host
+        .world
+        .spawn(42)
+        .map(|spawn| spawn.state.name.to_ascii_uppercase());
+    let healer = Healer {
+        limits: vec![35],
+        tank_player: guest,
+        ..Healer::default()
+    };
+    let below = |id| {
+        host.patients(&healer)
+            .into_iter()
+            .find(|p| p.key.0 == id)
+            .map(|p| p.below)
+    };
+    assert_eq!(below(42), Some(TANK_LIMIT));
+}
+
+#[test]
 fn a_badly_hurt_tank_goes_before_a_member_who_is_a_little_lower() {
     let need = |hp, below| {
         Patient {
