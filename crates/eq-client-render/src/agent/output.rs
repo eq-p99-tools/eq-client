@@ -22,7 +22,7 @@ pub(super) enum Recording {
     Open(TrajectoryWriter),
     Stopped {
         notice: Option<RecordingError>,
-        drain: Result<JoinHandle<RecordingReport>, TrajectoryWriter>,
+        drain: Result<JoinHandle<RecordingReport>, Box<TrajectoryWriter>>,
     },
 }
 
@@ -77,23 +77,26 @@ impl Recording {
     // leaves a stopped writer whose report can be collected at shutdown.
     fn drain(
         mut writer: TrajectoryWriter,
-    ) -> Result<JoinHandle<RecordingReport>, TrajectoryWriter> {
+    ) -> Result<JoinHandle<RecordingReport>, Box<TrajectoryWriter>> {
         writer.stop();
         let (tx, rx) = mpsc::sync_channel::<TrajectoryWriter>(1);
         let thread = thread::Builder::new()
             .name("trajectory-drain".into())
             .spawn(move || rx.recv().expect("one writer").finish());
         match thread {
-            Ok(worker) => tx.send(writer).map(|()| worker).map_err(|error| error.0),
-            Err(_) => Err(writer),
+            Ok(worker) => tx
+                .send(writer)
+                .map(|()| worker)
+                .map_err(|error| Box::new(error.0)),
+            Err(_) => Err(Box::new(writer)),
         }
     }
 
     fn join(&mut self) -> Option<RecordingReport> {
         match std::mem::take(self) {
             Self::Off => None,
-            Self::Open(writer)
-            | Self::Stopped {
+            Self::Open(writer) => Some(writer.finish()),
+            Self::Stopped {
                 drain: Err(writer), ..
             } => Some(writer.finish()),
             Self::Stopped {
