@@ -129,8 +129,7 @@ fn land_heal(rig: &mut Rig) {
     assert!(!rig.host.world.casting().holds_item_use());
 }
 
-#[test]
-fn a_healer_uses_the_same_gem_twice_in_one_admission() {
+fn after_heal() -> Rig {
     let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
     let mut event = entered(7);
     let ClientEvent::World(WorldEvent::Entered {
@@ -146,6 +145,7 @@ fn a_healer_uses_the_same_gem_twice_in_one_admission() {
     player.mana = 100;
     player.posture = Some(eq_client_core::PostureState::Standing);
     player.memorized_spells[1] = Some(73);
+    player.memorized_spells[2] = Some(75);
     rig.host.motion.spells = spells::Spells::heal();
     rig.receive(event);
     rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
@@ -156,6 +156,65 @@ fn a_healer_uses_the_same_gem_twice_in_one_admission() {
     rig.tick(0);
     land_heal(&mut rig);
 
+    rig
+}
+
+#[test]
+fn a_healer_cures_a_group_member_only_after_a_visible_landing() {
+    use eq_client_core::combat::{Damage, DamageOutcome, SPELL_DAMAGE_KIND};
+    let mut rig = after_heal();
+    rig.now += Duration::from_secs(4);
+    let mut caster = attack::spawn(47);
+    caster.level = 6;
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![caster])));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 100,
+    }));
+    rig.host
+        .apply(&effect(47, 42, 74, 0), rig.now, &mut rig.output);
+    rig.tick(0);
+    assert!(
+        rig.sent.try_recv().is_err(),
+        "an animation alone can resist"
+    );
+    let landing = |spell_id| {
+        ClientEvent::World(WorldEvent::Damage(Damage {
+            source_id: 47,
+            target_id: 42,
+            kind: SPELL_DAMAGE_KIND,
+            spell_id: Some(spell_id),
+            outcome: DamageOutcome::Landed,
+            push: None,
+        }))
+    };
+    rig.receive(landing(74));
+    rig.receive(landing(75));
+    rig.tick(0);
+    assert!(
+        rig.sent.try_recv().is_err(),
+        "another cure cleared the blind"
+    );
+    rig.receive(landing(74));
+    rig.tick(0);
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().expect("cure after observed blind")
+    else {
+        panic!("expected a cure")
+    };
+    assert!(matches!(
+        cmd.command,
+        CastCommand::Spell {
+            gem: 2,
+            spell_id: 75,
+            target_id: 42,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_healer_uses_the_same_gem_twice_in_one_admission() {
+    let mut rig = after_heal();
     // The healer's one-second retry has passed, but the gem is still cooling down.
     rig.now += Duration::from_secs(2);
     rig.receive(ClientEvent::World(WorldEvent::HealthPercent {

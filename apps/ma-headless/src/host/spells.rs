@@ -19,35 +19,53 @@ impl eq_client_movement::attributes::SpellNames for Spells {
 impl Spells {
     #[cfg(test)]
     pub(super) fn example() -> Self {
-        Self::test_spell(&[(15, "456"), (86, "3"), (87, "74")])
+        Self::test_spells(&[&[(15, "456"), (86, "3"), (87, "74")]])
     }
 
     #[cfg(test)]
     pub(super) fn heal() -> Self {
         // A level one Cleric's direct heal with a three-second recast.
-        Self::test_spell(&[
-            (9, "100"),
-            (15, "3000"),
-            (19, "5"),
-            (20, "25"),
-            (83, "1"),
-            (105, "1"),
+        Self::test_spells(&[
+            &[
+                (9, "100"),
+                (15, "3000"),
+                (19, "5"),
+                (20, "25"),
+                (83, "1"),
+                (105, "1"),
+            ],
+            &[(0, "74"), (16, "5"), (86, "20")],
+            &[
+                (0, "75"),
+                (9, "100"),
+                (19, "5"),
+                (83, "1"),
+                (86, "20"),
+                (105, "1"),
+            ],
         ])
     }
 
     #[cfg(test)]
-    fn test_spell(values: &[(usize, &str)]) -> Self {
-        let mut fields = vec!["0"; 220];
-        fields[0] = "73";
-        fields[1] = "Example";
-        fields[13] = "1000";
-        fields[14] = "123";
-        fields[98] = "5";
-        for &(index, value) in values {
-            fields[index] = value;
-        }
+    fn test_spells(rows: &[&[(usize, &str)]]) -> Self {
+        let lines = rows
+            .iter()
+            .map(|&values| {
+                let mut fields = vec!["0"; 220];
+                fields[0] = "73";
+                fields[1] = "Example";
+                fields[13] = "1000";
+                fields[14] = "123";
+                fields[98] = "5";
+                for &(index, value) in values {
+                    fields[index] = value;
+                }
+                fields.join("^")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         Self(Arc::new(Definitions::parse(
-            &fields.join("^"),
+            &lines,
             &eq_client_assets::spells::Layout::TITANIUM,
         )))
     }

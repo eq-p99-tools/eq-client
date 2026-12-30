@@ -476,6 +476,32 @@ mod tests {
     }
 
     #[test]
+    fn direct_login_keeps_the_same_zone_in_filters_as_a_fresh_character() {
+        use eq_client_core::{
+            GameDialect,
+            chat_filters::ChatFilters,
+            filters::{FilterCategory, FilterMode, encode},
+        };
+        let mut client = config(ServerProtocol::EqEmu);
+        client.host = "127.0.0.1".into();
+        client.character = "Example".into();
+        AgentOptions::default().headless(&mut client).unwrap();
+        let dialect = GameDialect::from(client.protocol);
+        let expected = ChatFilters::default().for_session(dialect);
+        for category in [
+            FilterCategory::PcSpells,
+            FilterCategory::NpcSpells,
+            FilterCategory::GroupChat,
+        ] {
+            assert_eq!(client.server_filters.get(category), FilterMode::Show);
+        }
+        assert_eq!(
+            encode(dialect, &client.server_filters).unwrap().body,
+            encode(dialect, &expected).unwrap().body
+        );
+    }
+
+    #[test]
     fn both_hosts_apply_the_same_lock_even_for_recording_alone() {
         let recording = parse(&[
             "--record-trajectories",

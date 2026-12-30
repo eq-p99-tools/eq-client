@@ -66,13 +66,34 @@ impl Healer {
         update: &WorldUpdate,
         now: Instant,
     ) {
-        let WorldUpdate::Game(WorldEvent::SpellEffect(effect)) = update else {
-            return;
+        use eq_client_core::combat::{DamageOutcome, SPELL_DAMAGE_KIND};
+
+        // EQEmu Mob::SpellOnTarget sends the success action to the caster
+        // and target. Bystanders get a spell damage record with zero damage.
+        // The initial animation alone can still be resisted.
+        let (id, spell_id, level) = match update {
+            WorldUpdate::Game(WorldEvent::SpellEffect(effect))
+                if world.rules().and_then(|r| r.spell_landing_flag.value)
+                    == Some(effect.effect_flag) =>
+            {
+                (effect.target_id, effect.spell_id, effect.caster_level)
+            }
+            WorldUpdate::Game(WorldEvent::Damage(hit))
+                if hit.kind == SPELL_DAMAGE_KIND
+                    && hit.outcome == DamageOutcome::Landed
+                    && !world.is_player(hit.target_id)
+                    && !world.is_player(hit.source_id) =>
+            {
+                let Some(spell) = hit.spell_id else { return };
+                // This record has no level. Estimate the duration from the
+                // visible caster, conservatively using level one if unseen.
+                let level = world
+                    .spawn(hit.source_id)
+                    .map_or(1, |s| s.state.level.max(1));
+                (hit.target_id, spell, u16::from(level))
+            }
+            _ => return,
         };
-        let id = effect.target_id;
-        if world.rules().and_then(|r| r.spell_landing_flag.value) != Some(effect.effect_flag) {
-            return;
-        }
         let revision = if world.is_player(id) {
             0
         } else if let Some(row) = eq_client_agent::observed_roster(world)
@@ -84,7 +105,7 @@ impl Healer {
         } else {
             return;
         };
-        let Some(spell) = spells.definition(u32::from(effect.spell_id)) else {
+        let Some(spell) = spells.definition(u32::from(spell_id)) else {
             return;
         };
         let Some(data) = &spell.mechanics else { return };
@@ -97,7 +118,7 @@ impl Healer {
                 self.blind.remove(&key);
             }
             Some(false) => {
-                if let Some(BaseDuration::Ticks(ticks)) = data.base_duration(effect.caster_level) {
+                if let Some(BaseDuration::Ticks(ticks)) = data.base_duration(level) {
                     self.blind
                         .insert(key, now + Duration::from_secs(u64::from(ticks) * 6));
                 }

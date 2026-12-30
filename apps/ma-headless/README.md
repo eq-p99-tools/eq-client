@@ -413,7 +413,10 @@ Memorize a direct, single-target heal and Cure Blindness. Gem order sets
 preference among affordable, available spells within range. A refreshed gem
 can be used again after recovery and its recast delay. The healer stands
 and stops to cast. It infers blindness from observed detrimental
-spell landings and the spell file's duration. A successful cure clears the
+spell landings and the spell file's duration. When another member is
+blinded, the healer uses the nearby spell landing report and estimates
+duration from the caster's visible level (level one if unknown). A casting
+animation alone does not establish blindness. A successful cure clears the
 estimate. Effects already active on entry or removed early may be missed.
 Injuries below the limit take priority over a cure. The healer returns or
 retreats with the camp before resuming casts. A retreat breaks off a cast.
