@@ -656,12 +656,11 @@ fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_fou
     let mut args = planned();
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
-    plan["radius"] = serde_json::json!(45);
+    plan["radius"] = serde_json::json!(60);
     args.camp_plan = Some(serde_json::from_value(plan).unwrap());
     let mut party = Party::with_plan(Some(&mut camp_floor()), args, &[2], 1);
-    // Both are in camp, but sixty units apart. No damage events arrive.
-    put(&mut party, 1, 44, 42., 0.);
-    put(&mut party, 1, 9, -18., 0.);
+    // Both are in camp, but fifty-four units apart. No damage events arrive.
+    put(&mut party, 1, 44, 56., 0.);
     for (second, percent) in [(2, 90), (3, 95), (7, 95), (8, 92), (11, 87), (12, 87)] {
         party.event(
             2,
@@ -672,10 +671,15 @@ fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_fou
             },
         );
         party.tick(second);
-        let [(other, ..), (asks, _, intent)] = helpers(&mut party, second);
-        assert!(!other);
+        assert!(!matches!(
+            party.slots[0].host.camp_phase,
+            Some(Phase::Assist(..))
+        ));
+        let step = decision(&mut party, 2, second);
+        let asks = matches!(step.obs.goal, GoalDirective::AssistMember { .. });
         assert_eq!(asks, second == 12, "second {second}");
         if asks {
+            let intent = HeuristicMeleePolicy::default().decide(&step);
             assert!(matches!(
                 intent.combat.target,
                 Some(eq_client_agent::TargetAction::Assist {
@@ -686,7 +690,10 @@ fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_fou
         }
     }
     party.tick(18);
-    assert!(!helpers(&mut party, 18)[1].0);
+    assert!(!matches!(
+        decision(&mut party, 2, 18).obs.goal,
+        GoalDirective::AssistMember { .. }
+    ));
 }
 
 #[test]

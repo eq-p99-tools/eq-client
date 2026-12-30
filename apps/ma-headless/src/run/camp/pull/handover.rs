@@ -67,7 +67,7 @@ pub(super) fn observe(
     let loss = loss
         .filter(|&at| now.saturating_duration_since(at) < ASK_AFTER + SWING_MEMORY)
         .or_else(|| dropped.then_some(now));
-    let fight = fight(previous, host, view, tank, now, held, inside);
+    let fight = fight(previous.as_ref(), host, view, tank, now, held, inside);
     Some(Assist {
         admission,
         tank,
@@ -78,7 +78,7 @@ pub(super) fn observe(
 }
 
 fn fight(
-    previous: Option<Fight>,
+    previous: Option<&Fight>,
     host: &Host,
     view: &View<'_>,
     tank: Key,
@@ -87,7 +87,7 @@ fn fight(
     inside: impl Fn(u16) -> bool,
 ) -> Option<Fight> {
     let world = view.world;
-    let active = previous.as_ref().is_some_and(|a| a.active);
+    let active = previous.is_some_and(|a| a.active);
     // Use the helper's spawn revisions even when two clients happen to
     // assign the same numeric ID. A missed blow counts as a swing too.
     let swings = view.swings.seen.iter().rev().filter_map(|&(from, to)| {
@@ -101,7 +101,7 @@ fn fight(
     // A stunned tank or one that falls behind a runner stops swinging. The
     // helper then finishes the fight it is in.
     let fighting = active && host.camp_member(now).is_some_and(|m| m.fighting);
-    let recent = previous.as_ref().filter(|a| {
+    let recent = previous.filter(|a| {
         (fighting
             || a.last_contact
                 .is_some_and(|at| now.saturating_duration_since(at) < SWING_MEMORY))
@@ -116,7 +116,7 @@ fn fight(
         .find(|key| inside(key.0) && local(world, key.0) == Some(*key) && !held.contains(key));
     // Only time a known fight. An idle creature standing at the anchor
     // must never start a new one. A returning pull may outlast its last hit.
-    let waiting = previous.as_ref().filter(|a| {
+    let waiting = previous.filter(|a| {
         !a.active && local(world, a.opponent.0) == Some(a.opponent) && inside(a.opponent.0)
     });
     let opponent = observed
@@ -125,7 +125,6 @@ fn fight(
         .or_else(|| threats().map(|(key, _)| key).min())
         .or_else(|| held.iter().copied().find(|key| inside(key.0)))?;
     let since = previous
-        .as_ref()
         .filter(|a| a.opponent == opponent)
         .map_or(now, |a| a.since);
     let swung = view.swings.seen.contains(&(tank, opponent));
