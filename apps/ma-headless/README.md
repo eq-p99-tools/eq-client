@@ -147,8 +147,10 @@ essential person prevents the start. No other names are invited.
 
 A person leaving during play does not end the run. Only an essential
 absence holds new pulls. Someone who disappears and returns outside
-the group gets one fresh offer. Someone who leaves in sight can ask
-slot 1 by tell with the entire message `inv` or `invite`.
+the group gets one fresh offer once slot 1 has confirmed its own
+leadership and the person's absence from the roster. During setup
+(even after all three offers) or after leaving in sight, a visible
+person can ask slot 1 by tell with the entire message `inv` or `invite`.
 
 Bind every character in the camp's zone before starting. A living member
 in another zone logs out separately. A missing tank prevents new pulls.

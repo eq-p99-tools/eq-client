@@ -93,7 +93,7 @@ impl People {
     }
 
     // Check each event so a disappearance and return in one drain count.
-    pub(crate) fn observe(&mut self, world: &ClientWorld, update: &WorldUpdate) {
+    pub(crate) fn observe(&mut self, world: &ClientWorld, update: &WorldUpdate, setup: bool) {
         if self.is_empty() || !world.in_world() {
             return;
         }
@@ -105,7 +105,7 @@ impl People {
                     let away = world.group_member(&p.name).is_none();
                     if away || p.joined(world) {
                         p.requested = false;
-                    } else if p.away {
+                    } else if !setup && p.away {
                         p.requested = true;
                     }
                     p.away = away;
@@ -147,7 +147,8 @@ impl People {
                 p.requested = false;
                 continue;
             }
-            if setup {
+            let automatic = setup && !p.requested;
+            if automatic {
                 // Never spend a required person's invitations before they appear.
                 let absent_until = *p
                     .absent_until
@@ -164,7 +165,7 @@ impl People {
                     p.next = None;
                     continue;
                 }
-            } else if !p.requested {
+            } else if !p.requested || !setup && !world.leads_group() {
                 continue;
             }
             // An absent person gets the same three opportunities without
@@ -190,7 +191,7 @@ impl People {
             } else {
                 continue;
             }
-            if setup {
+            if automatic {
                 p.attempts += 1;
                 p.next = Some(now + INTERVAL);
             } else {

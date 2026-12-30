@@ -205,3 +205,75 @@ fn a_visible_departure_needs_a_whole_tell_but_returning_to_view_gets_one_offer()
     no_invite(&mut rig);
     assert!(rig.host.in_run(rig.now));
 }
+
+#[test]
+fn a_return_before_the_group_window_waits_for_confirmed_leadership() {
+    for still_joined in [false, true] {
+        let mut rig = planned_slot(1, false);
+        show(&mut rig);
+        members(&mut rig, "Tester", &["Friend", "Tavi", "Guest"]);
+        rig.host.start_group_run(rig.now, &mut rig.output);
+        rig.receive(ClientEvent::World(WorldEvent::Despawn(14)));
+        rig.receive(ClientEvent::Progress(ConnectionStage::ConnectingZone));
+        let mut entry = entered(8);
+        if let ClientEvent::World(WorldEvent::Entered {
+            capabilities,
+            player,
+            ..
+        }) = &mut entry
+        {
+            capabilities.push(Capability::Grouping);
+            player.name = "Tester".into();
+        }
+        rig.receive(entry);
+        rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+        show(&mut rig);
+        assert!(rig.host.world.group().is_none());
+        rig.tick(1);
+        no_invite(&mut rig);
+        members(&mut rig, "Friend", &["Friend", "Tavi"]);
+        rig.tick(2);
+        no_invite(&mut rig);
+        if still_joined {
+            members(&mut rig, "Tester", &["Friend", "Tavi", "Guest"]);
+            rig.tick(3);
+            no_invite(&mut rig);
+        } else {
+            members(&mut rig, "Tester", &["Friend", "Tavi"]);
+            rig.tick(3);
+            invite(&mut rig);
+        }
+        rig.tick(4);
+        no_invite(&mut rig);
+    }
+}
+
+#[test]
+fn setup_accepts_a_private_request_even_after_three_unanswered_offers() {
+    let mut rig = planned_slot(1, true);
+    show(&mut rig);
+    for at in [0, 30, 60] {
+        rig.tick(at);
+        invite(&mut rig);
+    }
+    rig.now += Duration::from_secs(95);
+    for (from, text, tell) in [
+        ("Guest", "inv please", true),
+        ("Guest", "inv", false),
+        ("Stranger", "invite", true),
+    ] {
+        line(&mut rig, from, text, tell);
+        rig.tick(0);
+        no_invite(&mut rig);
+    }
+    for text in ["inv", "Invite"] {
+        line(&mut rig, "Guest", text, true);
+        rig.tick(0);
+        invite(&mut rig);
+        rig.tick(1);
+        no_invite(&mut rig);
+    }
+    assert!(!rig.host.group_ready());
+    members(&mut rig, "Tester", &["Friend", "Tavi", "Guest"]);
+    assert!(rig.host.group_ready());
+}
