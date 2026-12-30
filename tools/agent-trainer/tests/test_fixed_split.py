@@ -258,6 +258,8 @@ def test_fixed_split_excludes_held_out_frames_from_training_and_warmup_and_recor
         model_config=ModelConfig(d_model=32, n_heads=2, d_ff=64, n_entity_layers=1, gru_hidden=32),
     )
     assert res.test_episodes == len(test_eps)
+    assert res.best_epoch == 1
+    assert not list(run_dir.glob("model_epoch_*.pt"))
     saved_cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
     assert saved_cfg["test_episodes"] == len(test_eps)
     assert len(saved_cfg["dataset_files"]) == 2
@@ -270,6 +272,22 @@ def test_fixed_split_excludes_held_out_frames_from_training_and_warmup_and_recor
     assert saved_cfg["split_manifest"]["sha256"] == file_sha256(manifest)
     assert saved_cfg["split_manifest"]["select_frames"] == sum(ep.length for ep in select_eps)
     assert saved_cfg["split_manifest"]["test_frames"] == sum(ep.length for ep in test_eps)
+
+    # With keep_epochs=True, every epoch checkpoint is saved and loads with weights_only=True.
+    run_dir_epochs = tmp_path / "run_out_epochs"
+    cfg_epochs = dataclasses.replace(cfg, epochs=2, keep_epochs=True)
+    res_ep = train_bc(
+        [rec_a, rec_b],
+        run_dir_epochs,
+        cfg_epochs,
+        model_config=ModelConfig(d_model=32, n_heads=2, d_ff=64, n_entity_layers=1, gru_hidden=32),
+    )
+    assert 1 <= res_ep.best_epoch <= 2
+    for ep_num in (1, 2):
+        ep_ckpt = run_dir_epochs / f"model_epoch_{ep_num:03d}.pt"
+        assert ep_ckpt.is_file()
+        loaded = torch.load(ep_ckpt, map_location="cpu", weights_only=True)
+        assert isinstance(loaded, dict) and loaded
 
 
 def test_fixed_split_refuses_stretch_in_both_lists_or_overlapping(tmp_path: Path) -> None:

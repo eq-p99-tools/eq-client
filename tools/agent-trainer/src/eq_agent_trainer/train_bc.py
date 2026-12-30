@@ -161,6 +161,8 @@ class BCTrainConfig:
     group_stretch_sec: float = 120.0
     # Optional path to a fixed JSON split manifest (`select` + `test` stretches).
     split_file: str | None = None
+    # When True, also save `model_epoch_NNN.pt` after each epoch alongside `model_best.pt`.
+    keep_epochs: bool = False
 
     def __post_init__(self) -> None:
         if self.group_split_mode not in GROUP_SPLIT_MODES:
@@ -2306,6 +2308,7 @@ class BCTrainResult:
     observation_revisions: tuple[int, ...] = ()
     observation_revision_counts: dict[str, dict[str, int]] = field(default_factory=dict)
     test_episodes: int = 0
+    best_epoch: int = 0
 
 
 def train_bc(
@@ -2458,6 +2461,7 @@ def train_bc(
 
     best_checkpoint = out_dir / "model_best.pt"
     best_val_loss = math.inf
+    best_epoch = 0
     best_val_metrics = BCEvalMetrics()
     final_train_metrics = BCEvalMetrics()
     rng = random.Random(cfg.seed)
@@ -2508,8 +2512,17 @@ def train_bc(
                 val_metrics = final_train_metrics
                 score = final_train_metrics.loss
 
+            if cfg.keep_epochs:
+                save_policy_weights(
+                    model,
+                    out_dir / f"model_epoch_{epoch:03d}.pt",
+                    policy_version=resolved_policy_version,
+                    featurizer_config=resolved_fcfg,
+                )
+
             if score <= best_val_loss:
                 best_val_loss = score
+                best_epoch = epoch
                 best_val_metrics = val_metrics
                 save_policy_weights(
                     model,
@@ -2537,6 +2550,7 @@ def train_bc(
         json.dumps(
             {
                 "peak_rss_mb": peak_rss_mb,
+                "best_epoch": best_epoch,
                 "observation_revisions": list(observation_revisions),
                 "observation_revision_counts": observation_revision_counts,
                 "dataset_action_counts": dataset_action_counts,
@@ -2561,6 +2575,7 @@ def train_bc(
         observation_revisions=observation_revisions,
         observation_revision_counts=observation_revision_counts,
         test_episodes=len(test_eps),
+        best_epoch=best_epoch,
     )
 
 
@@ -2635,6 +2650,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "'test' (fully held-out) stretches, each with its own start_sec/end_sec."
         ),
     )
+    parser.add_argument(
+        "--keep-epochs",
+        action="store_true",
+        help="Also save `model_epoch_NNN.pt` after each epoch alongside `model_best.pt`.",
+    )
     return parser
 
 
@@ -2659,6 +2679,7 @@ def main(argv: list[str] | None = None) -> None:
         group_split_mode=args.group_split,
         group_stretch_sec=args.group_stretch_sec,
         split_file=args.split_file,
+        keep_epochs=args.keep_epochs,
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(
