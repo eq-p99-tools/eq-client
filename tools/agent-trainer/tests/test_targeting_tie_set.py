@@ -52,6 +52,7 @@ from eq_agent_trainer.targeting import (
     hp_within_tie,
     lookup_tank_target_spawn_id,
     opponent_priority_rank,
+    rule_picks_outside_entities,
     tank_choice_from_obs,
 )
 from eq_agent_trainer.train_bc import (
@@ -362,8 +363,12 @@ def test_legacy_assist_away_from_kept_target_suppressed_and_excluded_from_gradin
     mob_a = make_actor(spawn_id=501, revision=7, distance=8.0, hp_pct=80, hitting_group_member=101)
     mob_b = make_actor(spawn_id=502, revision=9, distance=12.0, hp_pct=90, hitting_group_member=101)
     # Helper already has permitted best-rank mob_a (`present_target_keeps=True`), yet legacy
-    # recording emits `Assist(tank)` while tank is on mob_b.
+    # recording emits `Assist(tank)` while tank is on mob_b. Tick 1 emits Clear (stays taught).
+    # Tick 2 has target=None (a genuine rule switch that NoChange misses).
     obs_kept = dataclasses.replace(raw_grp, target=mob_a, nearby=(mob_a, mob_b), events=())
+    obs_need = dataclasses.replace(
+        raw_grp, tick_ms=2200, target=None, nearby=(mob_a, mob_b), events=()
+    )
     f0 = _frame(
         obs_kept,
         tick_id=0,
@@ -374,8 +379,13 @@ def test_legacy_assist_away_from_kept_target_suppressed_and_excluded_from_gradin
         tick_id=1,
         target_action=TargetAction(kind="Clear"),
     )
-    cfg = BCTrainConfig(burn_in=0, train_len=2, device="cpu", use_bf16=False)
-    ep = prepare_episode((1, 20, 1), [f0, f1], cfg, tank_target_spawn_ids=[502, 502])
+    f2 = _frame(
+        obs_need,
+        tick_id=2,
+        target_action=TargetAction(kind="Select", spawn_id=501, revision=7),
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=3, device="cpu", use_bf16=False)
+    ep = prepare_episode((1, 20, 1), [f0, f1, f2], cfg, tank_target_spawn_ids=[502, 502, 502])
     assert ep.target_loss_suppressed is not None
     assert ep.target_legacy_kept_switch is not None
     assert bool(ep.target_loss_suppressed[0])
@@ -383,14 +393,15 @@ def test_legacy_assist_away_from_kept_target_suppressed_and_excluded_from_gradin
     assert not bool(ep.target_loss_suppressed[1])  # Clear stays taught!
     assert not bool(ep.target_legacy_kept_switch[1])
 
-    # Model stays (`NoChange`) on both ticks: tick 0 (legacy Assist) is NOT missed and NOT in
-    # assist_or_tank_direct; tick 1 (Clear) IS missed!
-    preds = EpisodeActionPredictions.empty(2)
+    # Model stays (`NoChange`) on all ticks: tick 0 (legacy Assist) is NOT in rule_switches or
+    # assist_or_tank_direct; tick 2 (rule switch with target=None) IS missed!
+    preds = EpisodeActionPredictions.empty(3)
     preds.ptr_valid[:] = True
     rep = compute_gameplay_target_metrics([ep], [preds])
     assert rep.all.suppressed_legacy_kept_switches == 1
     assert rep.all.suppressed_equal_flips == 0
-    assert rep.all.missed_switches == 1  # only tick 1 (Clear), not tick 0 (legacy Assist)
+    assert rep.all.graded_switches == 1
+    assert rep.all.missed_switches == 1
     assert rep.helpers.assist_or_tank_direct_support == 0
 
 
@@ -505,12 +516,19 @@ def test_suppressed_target_tick_preserves_other_head_losses_and_no_tie_set_flag(
 def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct_select() -> None:
     """Verify helper fight-visibility gating, needless switches, direct credit, and passed_all."""
     raw_grp = make_group_obs(tick_ms=2000)
-    # Pre-blow pull: tank selected mob_tank (502), but no blow/aggro is visible to helper yet.
+    # Pre-blow pull: tank selected mob_tank (502), but no blow/aggro is visible to helper yet
+    # (on AssistMember, goal_authorized is False before fight starts, matching goal.rs).
     mob_near_calm = make_actor(
         spawn_id=501, revision=7, distance=8.0, hp_pct=90, is_hitting_me=False
     )
+    mob_near_unauth = dataclasses.replace(mob_near_calm, goal_authorized=False)
     mob_tank_calm = make_actor(
-        spawn_id=502, revision=9, distance=16.0, hp_pct=100, is_hitting_me=False
+        spawn_id=502,
+        revision=9,
+        distance=16.0,
+        hp_pct=100,
+        is_hitting_me=False,
+        goal_authorized=False,
     )
     # Active fight: mob_tank is now hitting tank (101), so helper sees the fight.
     mob_tank_aggro = make_actor(
@@ -525,7 +543,7 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
         raw_grp,
         self_state=dataclasses.replace(raw_grp.self_state, auto_attack_on=False),
         target=None,
-        nearby=(mob_near_calm, mob_tank_calm),
+        nearby=(mob_near_unauth, mob_tank_calm),
         events=(),
     )
     obs_stay = dataclasses.replace(
@@ -570,38 +588,41 @@ def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct
     base_preds.ptr_pred[1] = TARGET_PTR_NO_CHANGE
     base_preds.ptr_pred[2] = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[2])
 
-    rep = compute_gameplay_target_metrics([ep], [preds], baseline_preds=[base_preds])
+    rep = compute_gameplay_target_metrics([ep], [preds])
     assert rep.all.needless_switches == 0
     assert rep.all.wrong_rank_count == 0
-    # Only ticks 1 and 2 count (tick 0 pre-blow is excluded!).
-    assert rep.helpers.helpers_on_tank_target_hits == 2
-    assert rep.helpers.helpers_on_tank_target_total == 2
+    assert rep.all.wrong_rank_graded == 1
+    # Only tick 2 (new choice) counts in helpers_on_tank_target; tick 1 is counted in stay!
+    assert rep.helpers.helpers_on_tank_target_hits == 1
+    assert rep.helpers.helpers_on_tank_target_total == 1
+    assert rep.helpers.helpers_on_tank_stay_hits == 1
+    assert rep.helpers.helpers_on_tank_stay_total == 1
     assert rep.helpers.helpers_on_tank_target_rate == pytest.approx(1.0)
     assert rep.helpers.assist_or_tank_direct_tp == 1
     assert rep.helpers.assist_or_tank_direct_support == 1
     assert rep.bars_passed is not None
     assert rep.bars_passed["wrong_rank"] is True
     assert rep.bars_passed["helpers_on_tank_target"] is True
-    assert rep.bars_passed["needless_switches"] is True
-    # No clear_choice_support here -> `clear_choices` is None, so `passed_all` must NOT be True!
+    assert rep.bars_passed["missed_switches"] is True
+    # Only 0.2 s of fighting (< 30 min) -> needless_switches is None; no clear choices -> None.
+    assert rep.bars_passed["needless_switches"] is None
     assert rep.bars_passed["clear_choices"] is None
     assert rep.bars_passed["passed_all"] is None
 
-    # Leaving a kept best-rank stay counts as a needless switch and makes passed_all False.
+    # Leaving a kept best-rank stay counts as a needless switch; wrong pick fails helpers bar.
     bad_preds = EpisodeActionPredictions.empty(3)
     bad_preds.ptr_valid[:] = True
     bad_preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
     bad_preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0  # leaves mob_tank -> needless switch!
     bad_preds.ptr_pred[2] = TARGET_PTR_ENTITY_OFFSET + 0  # wrong mob (not tank's mob)
-    bad_rep = compute_gameplay_target_metrics([ep], [bad_preds], baseline_preds=[base_preds])
+    bad_rep = compute_gameplay_target_metrics([ep], [bad_preds])
     assert bad_rep.all.needless_switches == 1
     assert bad_rep.all.fighting_ticks == 2
     assert bad_rep.all.fighting_seconds == pytest.approx(0.2)
-    assert bad_rep.all.needless_switches_per_fighting_hour is not None
-    assert bad_rep.all.needless_switches_per_fighting_hour > 2.0
+    assert bad_rep.all.needless_switches_per_fighting_hour is None
     assert bad_rep.helpers.helpers_on_tank_target_rate == pytest.approx(0.0)
     assert bad_rep.bars_passed is not None
-    assert bad_rep.bars_passed["needless_switches"] is False
+    assert bad_rep.bars_passed["needless_switches"] is None
     assert bad_rep.bars_passed["helpers_on_tank_target"] is False
     assert bad_rep.bars_passed["passed_all"] is False
 
@@ -620,7 +641,14 @@ def test_needless_switches_missed_tolerance_fighting_dt_and_legacy_exclusion() -
         in_melee_range=False,
         is_hitting_me=True,
     )
-    mob_calm = make_actor(spawn_id=803, revision=1, distance=12.0, hp_pct=100, is_hitting_me=False)
+    mob_calm = make_actor(
+        spawn_id=803,
+        revision=1,
+        distance=12.0,
+        hp_pct=100,
+        is_hitting_me=False,
+        goal_authorized=False,
+    )
 
     # Build a 10-tick episode at 250 ms cadence (`tick_ms` diffs = 250 ms):
     # - Tick 0: idle camp with calm mob walking by (`auto_attack_on=False`, nobody hitting) -> NOT
@@ -709,14 +737,16 @@ def test_needless_switches_missed_tolerance_fighting_dt_and_legacy_exclusion() -
     assert rep.all.suppressed_equal_flips == 0
     # Tick 2 gt=Select(mob_a) is clear_choice_support=1 (tick 5 legacy switch excluded!).
     assert rep.all.clear_choice_support == 1
-    # Both gt switches (tick 2, tick 9) matched within ±5 ticks (tick 1/4, tick 8) -> missed=0!
+    # Recorded Select(mob_a) at tick 2 matched by tick 1 -> missed=0!
+    assert rep.all.graded_switches == 1
     assert rep.all.missed_switches == 0
 
-    # Now predict NoChange everywhere: both tick 2 and tick 9 are missed (tick 5 legacy excluded!).
+    # Now predict NoChange everywhere: tick 2 recorded switch is missed (tick 5 legacy excluded!).
     noop_preds = EpisodeActionPredictions.empty(10)
     noop_preds.ptr_valid[:] = True
     rep_noop = compute_gameplay_target_metrics([ep], [noop_preds])
-    assert rep_noop.all.missed_switches == 2
+    assert rep_noop.all.graded_switches == 1
+    assert rep_noop.all.missed_switches == 1
 
 
 def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
@@ -747,6 +777,7 @@ def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
         ),
     )
     mob_pull = make_actor(spawn_id=901, revision=1, distance=25.0, hp_pct=100, is_hitting_me=False)
+    mob_pull_helper = dataclasses.replace(mob_pull, goal_authorized=False)
     mob_grp = make_actor(
         spawn_id=901, revision=1, distance=8.0, hp_pct=80, hitting_group_member=100
     )
@@ -850,7 +881,7 @@ def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
                 tick_ms=1000,
                 self_state=dataclasses.replace(raw_grp.self_state, auto_attack_on=False),
                 target=None,
-                nearby=(mob_pull,),
+                nearby=(mob_pull_helper,),
                 group=grp_members,
                 events=(),
             ),
@@ -911,7 +942,7 @@ def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
     ep_tank = prepare_episode((0, 1, 1), tank_frames, cfg)
     ep_dps = prepare_episode((1, 2, 2), dps_frames, cfg, tank_target_spawn_ids=[901, 901, 901, 901])
 
-    # Feed recorded ground-truth choices directly as the model's predictions (and baseline).
+    # Feed recorded ground-truth choices directly as the model's predictions.
     eps = [ep_tank, ep_dps]
     recorded_preds = []
     for ep in eps:
@@ -920,15 +951,38 @@ def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
         p.ptr_pred[:] = ep.target_ptr
         recorded_preds.append(p)
 
-    rep = compute_gameplay_target_metrics(eps, recorded_preds, baseline_preds=recorded_preds)
-    assert rep.all.wrong_rank_count == 0
-    assert rep.all.clear_choice_support == 1
-    assert rep.all.clear_choice_recall == pytest.approx(1.0)
-    assert rep.all.missed_switches == 0
-    assert rep.all.needless_switches == 0
-    assert rep.helpers.helpers_on_tank_target_total == 3  # t=1,2,3 (t=0 pre-blow excluded!)
-    assert rep.helpers.helpers_on_tank_target_rate == pytest.approx(1.0)
-    assert rep.bars_passed is not None
+    # Short fight (< 30 min): four testable bars pass; needless_switches & passed_all are None.
+    rep_short = compute_gameplay_target_metrics(eps, recorded_preds)
+    assert rep_short.all.wrong_rank_count == 0
+    assert rep_short.all.wrong_rank_graded == 1
+    assert rep_short.all.clear_choice_support == 1
+    assert rep_short.all.clear_choice_recall == pytest.approx(1.0)
+    assert rep_short.all.graded_switches == 2
+    assert rep_short.all.missed_switches == 0
+    assert rep_short.all.needless_switches == 0
+    assert rep_short.helpers.helpers_on_tank_target_total == 1  # t=1 new choice only!
+    assert rep_short.helpers.helpers_on_tank_stay_total == 2  # t=2,3 stays tracked separately
+    assert rep_short.helpers.helpers_on_tank_target_rate == pytest.approx(1.0)
+    assert rep_short.bars_passed == {
+        "wrong_rank": True,
+        "clear_choices": True,
+        "helpers_on_tank_target": True,
+        "missed_switches": True,
+        "needless_switches": None,
+        "passed_all": None,
+    }
+
+    # Combine enough fighting time (>= 30 min) across recordings -> EVERY bar passes (`passed_all`)!
+    ep_tank_long = dataclasses.replace(
+        ep_tank,
+        target_tick_dt_ms=ep_tank.target_tick_dt_ms * 3000,  # 0.3s * 3000 = 900s
+    )
+    ep_dps_long = dataclasses.replace(
+        ep_dps,
+        target_tick_dt_ms=ep_dps.target_tick_dt_ms * 3000,  # 0.3s * 3000 = 900s -> 1800s!
+    )
+    rep = compute_gameplay_target_metrics([ep_tank_long, ep_dps_long], recorded_preds)
+    assert rep.all.fighting_seconds == pytest.approx(1800.0)
     assert rep.bars_passed == {
         "wrong_rank": True,
         "clear_choices": True,
@@ -1111,4 +1165,462 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
     assert evaluate_target_quality_bars(
         res.best_val_metrics.gameplay_target_metrics.all,
         helpers=res.best_val_metrics.gameplay_target_metrics.helpers,
-    )["wrong_rank"] in (True, False)
+    )["wrong_rank"] in (True, False, None)
+
+
+def test_empty_set_returns_none_for_wrong_rank_and_missed_switches() -> None:
+    """Case 1: With zero graded choices and zero rule switches, every bar must be None."""
+    obs = _clean_solo_obs(role="MeleeDps", nearby=(), target=None)
+    cfg = BCTrainConfig(burn_in=0, train_len=1, device="cpu", use_bf16=False)
+    ep = prepare_episode((0, 1, 1), [_frame(obs, tick_id=0)], cfg)
+    preds = EpisodeActionPredictions.empty(1)
+    preds.ptr_valid[:] = True
+
+    rep = compute_gameplay_target_metrics([ep], [preds])
+    assert rep.all.wrong_rank_graded == 0
+    assert rep.all.graded_switches == 0
+    assert rep.bars_passed == {
+        "wrong_rank": None,
+        "clear_choices": None,
+        "helpers_on_tank_target": None,
+        "missed_switches": None,
+        "needless_switches": None,
+        "passed_all": None,
+    }
+
+
+def test_missed_switches_baseline_is_compute_target_tie_set_for_runner() -> None:
+    """Case 2: A model that never follows a runner must FAIL missed_switches against the rule."""
+    cur = make_actor(
+        spawn_id=1, revision=1, distance=5.0, hp_pct=80, in_melee_range=True, is_hitting_me=True
+    )
+    runner = make_actor(
+        spawn_id=2,
+        revision=1,
+        distance=6.0,
+        hp_pct=15,
+        in_melee_range=False,
+        is_hitting_me=False,
+        pos=(16.0, 20.0, 0.0),
+        vel=(3.0, 0.0, 0.0),
+        goal_authorized=True,
+        attackable=True,
+    )
+    frames = [
+        _frame(
+            _clean_solo_obs(
+                role="MeleeDps", nearby=(cur, runner), target=cur, tick_ms=1000 + 100 * t
+            ),
+            tick_id=t,
+            target_action=TargetAction(kind="Select", spawn_id=2, revision=1) if t == 1 else None,
+        )
+        for t in range(4)
+    ]
+    cfg = BCTrainConfig(burn_in=0, train_len=4, device="cpu", use_bf16=False)
+    ep = prepare_episode((0, 1, 1), frames, cfg)
+    assert ep.target_rule_ptr is not None
+    assert ep.target_rule_ptr.tolist() == [TARGET_PTR_ENTITY_OFFSET + 1] * 4
+    assert ep.baseline_preds is not None
+    assert ep.baseline_preds.ptr_pred.tolist() == [TARGET_PTR_ENTITY_OFFSET + 1] * 4
+
+    # Model never switches (`NoChange` on every tick) -> MUST fail missed_switches!
+    still = EpisodeActionPredictions.empty(4)
+    still.ptr_valid[:] = True
+    rep_still = compute_gameplay_target_metrics([ep], [still])
+    assert rep_still.all.graded_switches == 1
+    assert rep_still.all.missed_switches == 1
+    assert rep_still.bars_passed is not None
+    assert rep_still.bars_passed["missed_switches"] is False
+    assert rep_still.bars_passed["passed_all"] is False
+
+    # Model follows the runner at tick 1 -> passes missed_switches and clear_choices!
+    follows = EpisodeActionPredictions.empty(4)
+    follows.ptr_valid[:] = True
+    follows.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 1
+    rep_ok = compute_gameplay_target_metrics([ep], [follows])
+    assert rep_ok.all.missed_switches == 0
+    assert rep_ok.bars_passed is not None
+    assert rep_ok.bars_passed["missed_switches"] is True
+    assert rep_ok.bars_passed["clear_choices"] is True
+
+
+def test_old_rule_recording_suppressed_from_loss_and_graded_against_rule_anchor() -> None:
+    """Case 3: Old-rule Select outside tie set is left out of loss & graded by rule's anchor."""
+    near = make_actor(
+        spawn_id=3, revision=1, distance=4.0, hp_pct=100, in_melee_range=True, is_hitting_me=True
+    )
+    low = make_actor(
+        spawn_id=4, revision=1, distance=5.0, hp_pct=30, in_melee_range=True, is_hitting_me=True
+    )
+    frame = _frame(
+        _clean_solo_obs(role="Solo", nearby=(near, low), target=None),
+        tick_id=0,
+        target_action=TargetAction(kind="Select", spawn_id=3, revision=1),
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=1, device="cpu", use_bf16=False)
+    ep = prepare_episode((0, 1, 1), [frame], cfg)
+
+    # Recorded choice `near` (slot 0) is outside tie set `{1}` -> suppressed from target loss!
+    assert ep.target_loss_suppressed is not None and bool(ep.target_loss_suppressed[0])
+    assert ep.target_outside_tie_set is not None and bool(ep.target_outside_tie_set[0])
+    batch = collate_windows([ep], [(0, 0)], burn_in=0, train_len=1)
+    model = TacticalPolicyNet()
+    _, st = compute_bc_chunk_loss(model, batch, cfg)
+    assert st["total"]["target_ptr"] == 0  # old choice not taught
+    assert st["total"]["locomotion_mode"] == 1  # other heads stay supervised
+
+    # Model copying the old choice (`near`, slot 0) FAILS clear_choices (0/1).
+    old_pred = EpisodeActionPredictions.empty(1)
+    old_pred.ptr_valid[:] = True
+    old_pred.ptr_pred[0] = TARGET_PTR_ENTITY_OFFSET + 0
+    rep_old = compute_gameplay_target_metrics([ep], [old_pred])
+    assert rep_old.all.clear_choice_tp == 0
+    assert rep_old.all.clear_choice_support == 1
+    assert rep_old.all.suppressed_outside_tie_choices == 1
+    assert rep_old.all.graded_switches == 0
+    assert rep_old.bars_passed is not None
+    assert rep_old.bars_passed["clear_choices"] is False
+    assert rep_old.bars_passed["missed_switches"] is None
+    assert rep_old.bars_passed["passed_all"] is False
+
+    # Model choosing the rule's anchor (`low`, slot 1) PASSES clear_choices (1/1), while
+    # missed_switches is None because the only recorded switch was outside the tie set.
+    tie = compute_target_tie_set(frame.obs, [near, low])
+    assert tie.anchor_slot == 1
+    right_pred = EpisodeActionPredictions.empty(1)
+    right_pred.ptr_valid[:] = True
+    right_pred.ptr_pred[0] = TARGET_PTR_ENTITY_OFFSET + tie.anchor_slot
+    rep_right = compute_gameplay_target_metrics([ep], [right_pred])
+    assert rep_right.all.clear_choice_tp == 1
+    assert rep_right.all.clear_choice_support == 1
+    assert rep_right.all.graded_switches == 0
+    assert rep_right.bars_passed is not None
+    assert rep_right.bars_passed["clear_choices"] is True
+    assert rep_right.bars_passed["wrong_rank"] is True
+    assert rep_right.bars_passed["missed_switches"] is None
+
+
+def test_helpers_on_tank_excludes_kept_own_target_and_counts_only_new_choices() -> None:
+    """Case 4: Helper keeping its own best-rank target isn't penalized; stays never dilute rate."""
+    raw_grp = make_group_obs(tick_ms=1000)
+    a1 = make_actor(
+        spawn_id=11,
+        revision=1,
+        distance=5.0,
+        hp_pct=40,
+        in_melee_range=True,
+        hitting_group_member=100,
+    )
+    a2 = make_actor(
+        spawn_id=12,
+        revision=1,
+        distance=6.0,
+        hp_pct=100,
+        in_melee_range=True,
+        hitting_group_member=100,
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=6, device="cpu", use_bf16=False)
+
+    # Part A: Helper already has a1 (best rank), tank switches to a2. Rule demands keeping a1!
+    frames_keep = [
+        _frame(
+            dataclasses.replace(
+                raw_grp, tick_ms=1000 + 100 * t, target=a1, nearby=(a1, a2), events=()
+            ),
+            tick_id=t,
+        )
+        for t in range(6)
+    ]
+    ep_keep = prepare_episode((0, 1, 1), frames_keep, cfg, tank_target_spawn_ids=[12] * 6)
+    stay_pred = EpisodeActionPredictions.empty(6)
+    stay_pred.ptr_valid[:] = True
+    rep_keep = compute_gameplay_target_metrics([ep_keep], [stay_pred])
+    assert rep_keep.helpers.helpers_on_tank_target_total == 0
+    assert rep_keep.helpers.helpers_on_tank_target_rate is None
+    assert rep_keep.bars_passed is not None
+    assert rep_keep.bars_passed["helpers_on_tank_target"] is None
+    assert rep_keep.bars_passed["passed_all"] is None
+
+    # Part B: 1 new choice where helper sees tank swing at a2 (`rule_anchor_slot == tank_slot`),
+    # followed by 20 stay ticks on tank's a2. A model that NEVER acts must FAIL with 0/1!
+    tank_swing_a2 = AgentEvent(
+        kind="CombatHit", attacker_id=101, defender_id=12, damage=20, is_melee=True
+    )
+    frames_mix = [
+        _frame(
+            dataclasses.replace(
+                raw_grp, tick_ms=1000, target=None, nearby=(a1, a2), events=(tank_swing_a2,)
+            ),
+            tick_id=0,
+            target_action=TargetAction(kind="Assist", member_spawn_id=101, member_revision=2),
+        )
+    ] + [
+        _frame(
+            dataclasses.replace(
+                raw_grp, tick_ms=1000 + 100 * t, target=a2, nearby=(a1, a2), events=()
+            ),
+            tick_id=t,
+        )
+        for t in range(1, 21)
+    ]
+    ep_mix = prepare_episode((0, 2, 1), frames_mix, cfg, tank_target_spawn_ids=[12] * 21)
+    still_mix = EpisodeActionPredictions.empty(21)
+    still_mix.ptr_valid[:] = True
+    rep_still = compute_gameplay_target_metrics([ep_mix], [still_mix])
+    assert rep_still.helpers.helpers_on_tank_target_hits == 0
+    assert rep_still.helpers.helpers_on_tank_target_total == 1
+    assert rep_still.helpers.helpers_on_tank_stay_hits == 20
+    assert rep_still.helpers.helpers_on_tank_stay_total == 20
+    assert rep_still.bars_passed is not None
+    assert rep_still.bars_passed["helpers_on_tank_target"] is False
+    assert rep_still.bars_passed["passed_all"] is False
+
+
+def test_needless_switches_fight_only_and_30_minute_minimum() -> None:
+    """Case 5: Count needless switches inside fights only, and return None below 30 min."""
+    calm = make_actor(spawn_id=21, revision=1, distance=9.0, hp_pct=100, is_hitting_me=False)
+    calm2 = make_actor(spawn_id=22, revision=1, distance=9.0, hp_pct=100, is_hitting_me=False)
+    frames = []
+    for t in range(6):
+        base = _clean_solo_obs(
+            role="MainTank", nearby=(calm, calm2), target=calm, tick_ms=1000 + 100 * t
+        )
+        frames.append(
+            _frame(
+                dataclasses.replace(
+                    base, self_state=dataclasses.replace(base.self_state, auto_attack_on=(t == 5))
+                ),
+                tick_id=t,
+            )
+        )
+    cfg = BCTrainConfig(burn_in=0, train_len=6, device="cpu", use_bf16=False)
+    ep = prepare_episode((0, 1, 1), frames, cfg)
+    pred = EpisodeActionPredictions.empty(6)
+    pred.ptr_valid[:] = True
+    pred.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 1  # switch OUTSIDE fight (t=1)!
+
+    rep = compute_gameplay_target_metrics([ep], [pred])
+    assert rep.all.needless_switches == 0
+    assert rep.all.fighting_seconds == pytest.approx(0.1)
+    assert rep.all.needless_switches_per_fighting_hour is None
+    assert rep.bars_passed is not None
+    assert rep.bars_passed["needless_switches"] is None
+
+    # Exact 30-minute boundary (1800.0 s):
+    # 1799.9 s fighting with 1 in-fight switch -> still None!
+    ep_short = dataclasses.replace(
+        ep,
+        target_tick_dt_ms=ep.target_tick_dt_ms * 17999,  # 100ms * 17999 = 1799.9s at t=5
+    )
+    pred_infight = EpisodeActionPredictions.empty(6)
+    pred_infight.ptr_valid[:] = True
+    pred_infight.ptr_pred[5] = TARGET_PTR_ENTITY_OFFSET + 1  # switch INSIDE fight (t=5)
+    rep_below = compute_gameplay_target_metrics([ep_short], [pred_infight])
+    assert rep_below.all.needless_switches == 1
+    assert rep_below.all.fighting_seconds == pytest.approx(1799.9)
+    assert rep_below.all.needless_switches_per_fighting_hour is None
+    assert rep_below.bars_passed is not None
+    assert rep_below.bars_passed["needless_switches"] is None
+
+    # 1800.0 s fighting with 1 in-fight switch -> 2.0/hr -> True!
+    ep_exact = dataclasses.replace(
+        ep,
+        target_tick_dt_ms=ep.target_tick_dt_ms * 18000,  # 100ms * 18000 = 1800.0s at t=5
+    )
+    rep_at = compute_gameplay_target_metrics([ep_exact], [pred_infight])
+    assert rep_at.all.fighting_seconds == pytest.approx(1800.0)
+    assert rep_at.all.needless_switches_per_fighting_hour == pytest.approx(2.0)
+    assert rep_at.bars_passed is not None
+    assert rep_at.bars_passed["needless_switches"] is True
+
+    # 1800.0 s fighting with 2 in-fight switches (two 900s halves) -> 4.0/hr -> False!
+    ep_half = dataclasses.replace(ep, target_tick_dt_ms=ep.target_tick_dt_ms * 9000)
+    rep_over = compute_gameplay_target_metrics([ep_half, ep_half], [pred_infight, pred_infight])
+    assert rep_over.all.needless_switches == 2
+    assert rep_over.all.fighting_seconds == pytest.approx(1800.0)
+    assert rep_over.all.needless_switches_per_fighting_hour == pytest.approx(4.0)
+    assert rep_over.bars_passed is not None
+    assert rep_over.bars_passed["needless_switches"] is False
+
+
+def test_entity_list_overflow_omits_unobserved_rule_choice_from_loss_and_grading() -> None:
+    """When >24 nearby mobs cause heuristic.rs to pick beyond ordered_entities, omit the tick."""
+    # 24 closer mobs hitting me (rank 1 for MainTank), plus a 25th farther mob hitting a group
+    # member (rank 0 for MainTank -> picked by heuristic.rs, invisible to the 24-slot model!).
+    visible_24 = tuple(
+        make_actor(
+            spawn_id=1000 + i,
+            revision=1,
+            distance=5.0 + 0.2 * i,
+            hp_pct=90,
+            in_melee_range=True,
+            is_hitting_me=True,
+        )
+        for i in range(24)
+    )
+    unseen_urgent = make_actor(
+        spawn_id=2000,
+        revision=1,
+        distance=45.0,
+        hp_pct=90,
+        in_melee_range=False,
+        hitting_group_member=100,
+    )
+    unseen_calm = make_actor(
+        spawn_id=2001,
+        revision=1,
+        distance=45.0,
+        hp_pct=100,
+        in_melee_range=False,
+        is_hitting_me=False,
+    )
+
+    obs_overflow = _clean_solo_obs(
+        role="MainTank", nearby=(*visible_24, unseen_urgent), target=None, tick_ms=1000
+    )
+    obs_ok = _clean_solo_obs(
+        role="MainTank", nearby=(*visible_24, unseen_calm), target=None, tick_ms=1100
+    )
+    assert rule_picks_outside_entities(obs_overflow, visible_24) is True
+    assert rule_picks_outside_entities(obs_ok, visible_24) is False
+
+    # Tick 0: overflow (rule picks unseen #25) -> omitted from target loss AND grading!
+    # Tick 1: #25 is calm (rule picks visible #0) -> taught and graded normally!
+    frames = [
+        _frame(
+            obs_overflow,
+            tick_id=0,
+            target_action=TargetAction(kind="Select", spawn_id=1000, revision=1),
+        ),
+        _frame(
+            obs_ok,
+            tick_id=1,
+            target_action=TargetAction(kind="Select", spawn_id=1000, revision=1),
+        ),
+    ]
+    cfg = BCTrainConfig(burn_in=0, train_len=2, device="cpu", use_bf16=False)
+    ep = prepare_episode((0, 1, 1), frames, cfg)
+    assert ep.target_outside_entity_list is not None
+    assert ep.target_outside_entity_list.tolist() == [True, False]
+    assert ep.target_loss_suppressed is not None
+    assert ep.target_loss_suppressed.tolist() == [True, False]
+
+    batch = collate_windows([ep], [(0, 0)], burn_in=0, train_len=2)
+    model = TacticalPolicyNet()
+    _, st = compute_bc_chunk_loss(model, batch, cfg)
+    assert st["total"]["target_ptr"] == 1  # only tick 1 taught, tick 0 omitted!
+
+    # Model picks a wrong-rank/calm target? On tick 0 (omitted), even a bad pick or NoChange is
+    # excluded from grading; tick 1 is graded normally.
+    preds = EpisodeActionPredictions.empty(2)
+    preds.ptr_valid[:] = True
+    preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
+    preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0
+    rep = compute_gameplay_target_metrics([ep], [preds])
+    assert rep.all.unobservable_target_ticks == 1
+    assert rep.all.wrong_rank_graded == 1
+    assert rep.all.wrong_rank_count == 0
+    assert rep.all.graded_switches == 1
+    assert rep.all.missed_switches == 0
+
+
+def test_helper_tank_changed_target_without_swing_excluded_from_helper_bar() -> None:
+    """When tank switched target without swinging while another mob hits tank, don't count miss."""
+    raw_grp = make_group_obs(tick_ms=1000)
+    # mob_on_tank (841) is hitting tank (101); mob_on_helper (844) is hitting helper, and tank
+    # already switched its target bar to 844 without landing a melee hit yet.
+    mob_on_tank = make_actor(
+        spawn_id=841,
+        revision=1,
+        distance=5.2,
+        hp_pct=96,
+        in_melee_range=True,
+        hitting_group_member=101,
+    )
+    mob_on_helper = make_actor(
+        spawn_id=844,
+        revision=1,
+        distance=5.2,
+        hp_pct=100,
+        in_melee_range=True,
+        is_hitting_me=True,
+    )
+    obs = dataclasses.replace(raw_grp, target=None, nearby=(mob_on_tank, mob_on_helper), events=())
+    frame = _frame(
+        obs, tick_id=0, target_action=TargetAction(kind="Select", spawn_id=841, revision=1)
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=1, device="cpu", use_bf16=False)
+    ep = prepare_episode((2, 1, 1), [frame], cfg, tank_target_spawn_ids=[844])
+    assert ep.target_rule_anchor_slot is not None and int(ep.target_rule_anchor_slot[0]) == 0
+    assert ep.target_tank_entity_slot is not None and int(ep.target_tank_entity_slot[0]) == 1
+
+    # Recorded choice follows helper's own rule (Select 841) -> NOT counted against helper bar!
+    preds = EpisodeActionPredictions.empty(1)
+    preds.ptr_valid[:] = True
+    preds.ptr_pred[:] = ep.target_ptr
+    rep = compute_gameplay_target_metrics([ep], [preds])
+    assert rep.helpers.helpers_on_tank_target_total == 0
+    assert rep.helpers.helpers_on_tank_target_rate is None
+    assert rep.bars_passed is not None
+    assert rep.bars_passed["helpers_on_tank_target"] is None
+    assert rep.bars_passed["clear_choices"] is True
+
+
+def test_helper_waiting_for_assist_timeout_while_rule_flips_not_missed() -> None:
+    """While helper waits on silent /assist to time out, transient rule flips aren't misses."""
+    raw_grp = make_group_obs(tick_ms=1000)
+    mob_a = make_actor(
+        spawn_id=850,
+        revision=1,
+        distance=10.4,
+        hp_pct=100,
+        in_melee_range=True,
+        hitting_group_member=101,
+    )
+    mob_b = make_actor(
+        spawn_id=851,
+        revision=1,
+        distance=9.4,
+        hp_pct=100,
+        in_melee_range=True,
+        hitting_group_member=101,
+    )
+    # t=0: helper sends Assist(101) and waits 20 ticks for timeout (t=1..20, gt=None).
+    # At t=6, a brief tank swing on mob_b flips stateless compute_target_tie_set 850 -> 851 -> 850.
+    # At t=21, Assist times out -> Clear; at t=22, helper emits Select(850).
+    swing_b = AgentEvent(
+        kind="CombatHit", attacker_id=101, defender_id=851, damage=12, is_melee=True
+    )
+    frames: list[TrajectoryFrame] = []
+    for t in range(23):
+        evs = (swing_b,) if t == 6 else ()
+        if t == 0:
+            act: TargetAction | None = TargetAction(
+                kind="Assist", member_spawn_id=101, member_revision=2
+            )
+        elif t == 21:
+            act = TargetAction(kind="Clear")
+        elif t == 22:
+            act = TargetAction(kind="Select", spawn_id=850, revision=1)
+        else:
+            act = None
+        obs = dataclasses.replace(
+            raw_grp,
+            tick_ms=1000 + 100 * t,
+            target=None,
+            nearby=(mob_a, mob_b),
+            events=evs,
+        )
+        frames.append(_frame(obs, tick_id=t, target_action=act))
+
+    cfg = BCTrainConfig(burn_in=0, train_len=23, device="cpu", use_bf16=False)
+    ep = prepare_episode((2, 2, 1), frames, cfg, tank_target_spawn_ids=[850] * 23)
+    preds = EpisodeActionPredictions.empty(23)
+    preds.ptr_valid[:] = True
+    preds.ptr_pred[:] = ep.target_ptr
+
+    rep = compute_gameplay_target_metrics([ep], [preds])
+    assert rep.all.graded_switches == 2  # t=0 Assist and t=22 Select (not t=6..7 flips or Clear)
+    assert rep.all.missed_switches == 0
+    assert rep.bars_passed is not None
+    assert rep.bars_passed["missed_switches"] is True

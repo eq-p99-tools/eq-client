@@ -112,14 +112,18 @@ from eq_agent_trainer.model import (
 from eq_agent_trainer.targeting import (
     TargetGameplayReport,
     assist_goal_group_slot,
+    build_rule_target_predictions,
     build_tank_target_timeline,
     build_target_training_supervision,
     compute_gameplay_target_metrics,
+    compute_target_tie_set,
     helper_sees_fight,
     is_in_fight,
     lookup_tank_target_spawn_id,
+    predict_rule_target_ptr,
     resolve_tank_entity_slot,
     role_to_code,
+    tank_choice_from_obs,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -252,6 +256,8 @@ class PreparedEpisode:
     target_loss_suppressed: np.ndarray | None = None  # bool[L]
     target_equal_flip: np.ndarray | None = None  # bool[L]
     target_legacy_kept_switch: np.ndarray | None = None  # bool[L]
+    target_outside_tie_set: np.ndarray | None = None  # bool[L]
+    target_outside_entity_list: np.ndarray | None = None  # bool[L]
     target_present_keeps: np.ndarray | None = None  # bool[L]
     target_in_fight: np.ndarray | None = None  # bool[L]
     target_tick_dt_ms: np.ndarray | None = None  # int64[L]
@@ -261,6 +267,9 @@ class PreparedEpisode:
     target_entity_rank: np.ndarray | None = None  # int8[L, 24] (-1 if ineligible)
     target_best_rank: np.ndarray | None = None  # int8[L] (-1 if none eligible)
     target_tie_size: np.ndarray | None = None  # int16[L]
+    target_rule_anchor_slot: np.ndarray | None = None  # int8[L] (-1 if none)
+    target_rule_ptr: np.ndarray | None = None  # int64[L]
+    target_rule_tie_mask: np.ndarray | None = None  # bool[L, 32]
     target_role_code: np.ndarray | None = None  # int8[L]
     target_current_entity_slot: np.ndarray | None = None  # int8[L] (-1 if none)
     target_tank_entity_slot: np.ndarray | None = None  # int8[L] (-1 if unknown)
@@ -416,53 +425,29 @@ def predict_simple_baseline_tick(
     group_tuple = tuple(ordered_group)
     has_valid_target = obs.target is not None and is_permitted_opponent(obs.target)
 
-    # Head 2: Target Pointer (evaluated first for the target-mutation barrier)
-    ptr = 0
-    if not has_valid_target:
-        goal = obs.goal
-        picked_special = False
-        if (
-            goal.kind == "AssistMember"
-            and goal.member_spawn_id is not None
-            and goal.member_revision is not None
-        ):
-            for i, member in enumerate(group_tuple):
-                slot = TARGET_PTR_ASSIST_OFFSET + i
-                if (
-                    member.spawn_id == goal.member_spawn_id
-                    and member.revision == goal.member_revision
-                    and pre_barrier_masks.target_ptr[slot]
-                ):
-                    ptr = slot
-                    picked_special = True
-                    break
-        elif (
-            goal.kind == "EngageTarget" and goal.spawn_id is not None and goal.revision is not None
-        ):
-            for j, actor in enumerate(entities_tuple):
-                slot = TARGET_PTR_ENTITY_OFFSET + j
-                if (
-                    actor.spawn_id == goal.spawn_id
-                    and actor.revision == goal.revision
-                    and actor.posture != "Dead"
-                    and pre_barrier_masks.target_ptr[slot]
-                ):
-                    ptr = slot
-                    picked_special = True
-                    break
-        if not picked_special:
-            candidates: list[tuple[int, float, int, int, int]] = []
-            for j, actor in enumerate(entities_tuple):
-                slot = TARGET_PTR_ENTITY_OFFSET + j
-                if not pre_barrier_masks.target_ptr[slot] or not is_permitted_opponent(actor):
-                    continue
-                dist = actor.distance if math.isfinite(actor.distance) else float("inf")
-                candidates.append(
-                    (0 if actor.is_hitting_me else 1, dist, actor.spawn_id, actor.revision, slot)
-                )
-            if candidates:
-                candidates.sort()
-                ptr = candidates[0][4]
+    # Head 2: Target Pointer (evaluated first for the target-mutation barrier).
+    # Uses `compute_target_tie_set` (matching `heuristic.rs` priority ranks and narrowing),
+    # keeping the `AssistMember` assist fallback when no target is selected, no runner is present,
+    # and the helper cannot yet observe the tank's creature.
+    tie_set = compute_target_tie_set(obs, entities_tuple)
+    ptr = predict_rule_target_ptr(tie_set, pre_barrier_masks.target_ptr)
+    if (
+        not has_valid_target
+        and obs.goal.kind == "AssistMember"
+        and obs.goal.member_spawn_id is not None
+        and obs.goal.member_revision is not None
+        and tie_set.best_rank != 0
+        and tank_choice_from_obs(obs, entities_tuple) is None
+    ):
+        for i, member in enumerate(group_tuple):
+            slot = TARGET_PTR_ASSIST_OFFSET + i
+            if (
+                member.spawn_id == obs.goal.member_spawn_id
+                and member.revision == obs.goal.member_revision
+                and pre_barrier_masks.target_ptr[slot]
+            ):
+                ptr = slot
+                break
 
     target_changed = target_ptr_changes_target(obs, ptr, entities_tuple)
     post_masks = (
@@ -624,6 +609,8 @@ def prepare_episode(
     target_loss_suppressed = np.zeros(n, dtype=np.bool_)
     target_equal_flip = np.zeros(n, dtype=np.bool_)
     target_legacy_kept_switch = np.zeros(n, dtype=np.bool_)
+    target_outside_tie_set = np.zeros(n, dtype=np.bool_)
+    target_outside_entity_list = np.zeros(n, dtype=np.bool_)
     target_present_keeps = np.zeros(n, dtype=np.bool_)
     target_in_fight = np.zeros(n, dtype=np.bool_)
     target_tick_dt_ms = np.zeros(n, dtype=np.int64)
@@ -633,6 +620,9 @@ def prepare_episode(
     target_entity_rank = np.full((n, MAX_NEARBY_ACTORS), -1, dtype=np.int8)
     target_best_rank = np.full(n, -1, dtype=np.int8)
     target_tie_size = np.zeros(n, dtype=np.int16)
+    target_rule_anchor_slot = np.full(n, -1, dtype=np.int8)
+    target_rule_ptr = np.zeros(n, dtype=np.int64)
+    target_rule_tie_mask = np.zeros((n, TARGET_PTR_DIM), dtype=np.bool_)
     target_role_code = np.zeros(n, dtype=np.int8)
     target_current_entity_slot = np.full(n, -1, dtype=np.int8)
     target_tank_entity_slot = np.full(n, -1, dtype=np.int8)
@@ -737,6 +727,8 @@ def prepare_episode(
         target_loss_suppressed[t] = sup.suppress_target_loss
         target_equal_flip[t] = sup.flipped_between_equals
         target_legacy_kept_switch[t] = sup.legacy_switch_from_kept
+        target_outside_tie_set[t] = sup.outside_tie_set
+        target_outside_entity_list[t] = sup.outside_entity_list
         target_present_keeps[t] = sup.tie_set.present_target_keeps
         target_in_fight[t] = is_in_fight(frame.obs, feat.ordered_entities)
         target_helper_sees_fight[t] = helper_sees_fight(frame.obs, feat.ordered_entities)
@@ -747,10 +739,18 @@ def prepare_episode(
         if sup.tie_set.best_rank is not None:
             target_best_rank[t] = sup.tie_set.best_rank
         target_tie_size[t] = len(sup.tie_set.tie_slots)
+        if sup.tie_set.anchor_slot is not None:
+            target_rule_anchor_slot[t] = sup.tie_set.anchor_slot
+        assist_slot_t = assist_goal_group_slot(frame.obs, feat.ordered_group)
+        target_tank_assist_slot[t] = assist_slot_t
+        target_rule_ptr[t] = predict_rule_target_ptr(
+            sup.tie_set, feat.masks.target_ptr, assist_slot=assist_slot_t
+        )
+        for slot_idx in sup.tie_set.tie_slots:
+            target_rule_tie_mask[t, TARGET_PTR_ENTITY_OFFSET + slot_idx] = True
         target_role_code[t] = role_to_code(sup.tie_set.role)
         if sup.tie_set.current_target_slot is not None:
             target_current_entity_slot[t] = sup.tie_set.current_target_slot
-        target_tank_assist_slot[t] = assist_goal_group_slot(frame.obs, feat.ordered_group)
         if tank_target_spawn_ids is not None:
             target_tank_entity_slot[t] = resolve_tank_entity_slot(
                 feat.ordered_entities, tank_target_spawn_ids[t]
@@ -812,6 +812,8 @@ def prepare_episode(
         target_loss_suppressed=target_loss_suppressed,
         target_equal_flip=target_equal_flip,
         target_legacy_kept_switch=target_legacy_kept_switch,
+        target_outside_tie_set=target_outside_tie_set,
+        target_outside_entity_list=target_outside_entity_list,
         target_present_keeps=target_present_keeps,
         target_in_fight=target_in_fight,
         target_tick_dt_ms=target_tick_dt_ms,
@@ -821,6 +823,9 @@ def prepare_episode(
         target_entity_rank=target_entity_rank,
         target_best_rank=target_best_rank,
         target_tie_size=target_tie_size,
+        target_rule_anchor_slot=target_rule_anchor_slot,
+        target_rule_ptr=target_rule_ptr,
+        target_rule_tie_mask=target_rule_tie_mask,
         target_role_code=target_role_code,
         target_current_entity_slot=target_current_entity_slot,
         target_tank_entity_slot=target_tank_entity_slot,
@@ -2485,16 +2490,18 @@ def evaluate_bc(
         episodes, ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
     )
     baseline_ep_preds = _align_baseline_predictions(episodes, ep_preds)
+    rule_target_ep_preds = build_rule_target_predictions(episodes, ep_preds)
     metrics.gameplay_target_metrics = compute_gameplay_target_metrics(
-        episodes, ep_preds, baseline_preds=baseline_ep_preds
+        episodes, ep_preds, baseline_preds=rule_target_ep_preds
     )
     if baseline_ep_preds is not None:
         metrics.baseline_action_metrics = compute_exact_action_metrics(episodes, baseline_ep_preds)
         metrics.baseline_action_metrics_tol5 = compute_tolerant_action_metrics(
             episodes, baseline_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
         )
+    if rule_target_ep_preds is not None:
         metrics.baseline_gameplay_target_metrics = compute_gameplay_target_metrics(
-            episodes, baseline_ep_preds
+            episodes, rule_target_ep_preds, baseline_preds=rule_target_ep_preds
         )
     return metrics
 
@@ -2562,19 +2569,28 @@ def format_action_metrics_comparison(metrics: BCEvalMetrics) -> str:
             if h.helpers_on_tank_target_rate is not None
             else "-"
         )
+        hlp_stay = (
+            f" stay={h.helpers_on_tank_stay_hits}/{h.helpers_on_tank_stay_total}"
+            if h.helpers_on_tank_stay_total > 0
+            else ""
+        )
         ndl_hr = (
             f" ({s.needless_switches_per_fighting_hour:.2f}/hr)"
             if s.needless_switches_per_fighting_hour is not None
             else ""
         )
         lines.append(
-            f"  {'target:gameplay':24s} wrong_rank={s.wrong_rank_count} clear={clr} tie={tie} "
-            f"missed={s.missed_switches} needless={s.needless_switches}{ndl_hr} "
+            f"  {'target:gameplay':24s} wrong_rank={s.wrong_rank_count}/{s.wrong_rank_graded} "
+            f"clear={clr} tie={tie} "
+            f"missed={s.missed_switches}/{s.graded_switches} "
+            f"needless={s.needless_switches}{ndl_hr} "
             f"equal_flips={s.suppressed_equal_flips} "
             f"legacy_kept_sw={s.suppressed_legacy_kept_switches} "
+            f"outside_tie={s.suppressed_outside_tie_choices} "
+            f"unobservable={s.unobservable_target_ticks} "
             f"stay_outside_tie={s.stay_best_rank_outside_tie_steps} "
             f"stay_worse={s.stay_worse_rank_steps} "
-            f"helpers_on_tank={hlp} bars={gtm.bars_passed}"
+            f"helpers_on_tank={hlp}{hlp_stay} bars={gtm.bars_passed}"
         )
     return "\n".join(lines)
 
@@ -2768,6 +2784,16 @@ def train_bc(
         for ep in prepared
         if ep.target_legacy_kept_switch is not None
     )
+    outside_tie_total = sum(
+        int((ep.target_outside_tie_set & (ep.sample_weight > 0.0)).sum())
+        for ep in prepared
+        if ep.target_outside_tie_set is not None
+    )
+    unobservable_target_total = sum(
+        int((ep.target_outside_entity_list & (ep.sample_weight > 0.0)).sum())
+        for ep in prepared
+        if ep.target_outside_entity_list is not None
+    )
     reported_assists_requested_total: int | None = (
         sum(int(v) for v in assists_requested_values if v is not None)
         if assists_requested_values and all(v is not None for v in assists_requested_values)
@@ -2784,6 +2810,8 @@ def train_bc(
         "stay_worse_rank_steps": stay_worse_total,
         "suppressed_equal_flips": equal_flip_total,
         "suppressed_legacy_kept_switches": legacy_kept_switch_total,
+        "suppressed_outside_tie_choices": outside_tie_total,
+        "unobservable_target_ticks": unobservable_target_total,
         "reported_assists_requested": reported_assists_requested_total,
         "target_tie_rule_versions": sorted(tie_rule_versions),
     }
@@ -2859,8 +2887,9 @@ def train_bc(
                 train_eps, train_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
             )
             train_base_preds = _align_baseline_predictions(train_eps, train_ep_preds)
+            train_rule_preds = build_rule_target_predictions(train_eps, train_ep_preds)
             final_train_metrics.gameplay_target_metrics = compute_gameplay_target_metrics(
-                train_eps, train_ep_preds, baseline_preds=train_base_preds
+                train_eps, train_ep_preds, baseline_preds=train_rule_preds
             )
             if train_base_preds is not None:
                 final_train_metrics.baseline_action_metrics = compute_exact_action_metrics(
@@ -2869,8 +2898,11 @@ def train_bc(
                 final_train_metrics.baseline_action_metrics_tol5 = compute_tolerant_action_metrics(
                     train_eps, train_base_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
                 )
+            if train_rule_preds is not None:
                 final_train_metrics.baseline_gameplay_target_metrics = (
-                    compute_gameplay_target_metrics(train_eps, train_base_preds)
+                    compute_gameplay_target_metrics(
+                        train_eps, train_rule_preds, baseline_preds=train_rule_preds
+                    )
                 )
             if val_windows:
                 val_metrics = evaluate_bc(model, val_eps, val_windows, cfg, device)
