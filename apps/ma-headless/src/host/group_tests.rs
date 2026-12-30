@@ -199,7 +199,7 @@ fn poll(rig: &mut Rig, expected: Option<GroupCommand>) {
 }
 
 #[test]
-fn slot_one_invites_visible_roster_players_once_even_without_an_answer() {
+fn slot_one_spaces_offers_independently_even_when_a_peer_respawns() {
     let mut rig = slot("3", &["--group"], 1);
     rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
     rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![
@@ -232,6 +232,71 @@ fn slot_one_invites_visible_roster_players_once_even_without_an_answer() {
         poll(&mut rig, None);
     }
     assert!(!rig.host.group_ready());
+}
+
+#[test]
+fn a_lost_offer_repeats_until_the_leader_sees_the_join_or_runs_out() {
+    for joins in [true, false] {
+        let mut rig = slot("2", &["--group"], 1);
+        rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![peer(
+            11,
+            "Friend",
+            SpawnKind::Player,
+        )])));
+        for second in 0..=91 {
+            if second == 32 && joins {
+                members(&mut rig, "Tester", &["Friend"]);
+            }
+            let invite = matches!(second, 0 | 30) || second == 60 && !joins;
+            poll(
+                &mut rig,
+                invite.then(|| GroupCommand::Invite {
+                    name: "Friend".into(),
+                }),
+            );
+            if invite {
+                rig.receive(ClientEvent::World(WorldEvent::Group(
+                    GroupUpdate::Inviting {
+                        player: "Friend".into(),
+                    },
+                )));
+            }
+            assert_eq!(rig.host.group_ready(), joins && second >= 32);
+        }
+    }
+}
+
+#[test]
+fn a_lost_acceptance_needs_a_new_offer_from_the_leader() {
+    let mut rig = slot("2", &["--group"], 2);
+    rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![peer(
+        11,
+        "Tester",
+        SpawnKind::Player,
+    )])));
+    for id in [41, 42] {
+        offer(&mut rig, "Tester", id);
+        poll(
+            &mut rig,
+            Some(GroupCommand::Follow {
+                inviter: "Tester".into(),
+                invitation_id: InvitationId::new(id),
+            }),
+        );
+        poll(&mut rig, None);
+        rig.receive(ClientEvent::World(WorldEvent::Group(
+            GroupUpdate::Following {
+                inviter: "Tester".into(),
+            },
+        )));
+        rig.now += Duration::from_secs(27);
+        poll(&mut rig, None);
+        assert!(!rig.host.group_ready());
+    }
+    members(&mut rig, "Tester", &["Tester"]);
+    assert!(rig.host.group_ready());
 }
 
 #[test]

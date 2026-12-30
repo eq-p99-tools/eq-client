@@ -113,6 +113,26 @@ fn only_the_leader_makes_three_spaced_offers_then_allows_an_optional_absence() {
 }
 
 #[test]
+fn a_full_group_skips_only_optional_people_without_spending_offers() {
+    for essential in [false, true] {
+        let mut rig = planned_slot(1, essential);
+        show(&mut rig);
+        members(
+            &mut rig,
+            "Tester",
+            &["Friend", "Tavi", "Stranger", "Four", "Five"],
+        );
+        rig.tick(1);
+        no_invite(&mut rig);
+        assert_eq!(rig.host.group_ready(), !essential);
+        members(&mut rig, "Tester", &["Friend", "Tavi", "Stranger", "Four"]);
+        assert!(!rig.host.group_ready());
+        rig.tick(2);
+        invite(&mut rig);
+    }
+}
+
+#[test]
 fn each_slot_needs_essential_members_in_the_window_and_in_view() {
     for index in [1, 2] {
         let mut rig = planned_slot(index, true);
