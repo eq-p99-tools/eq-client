@@ -146,10 +146,15 @@ impl Host {
                     && hit.kind == p.kind.skill()
             }
             // Use reported positions relative to the firing point. Moving
-            // ourselves or extrapolating a runner cannot confirm a pull.
+            // ourselves or extrapolating a runner cannot confirm a pull,
+            // nor can a creature that wanders closer at its walk.
             WorldEvent::Position {
                 spawn_id, position, ..
-            } => *spawn_id == id && gap(p.origin, *position) + 2. <= p.distance,
+            } => {
+                *spawn_id == id
+                    && gap(p.origin, *position) + 2. <= p.distance
+                    && eq_client_agent::running(&self.world, id)
+            }
             _ => false,
         };
         if evidence {
