@@ -1,0 +1,2 @@
+fixes:
+  - "Trajectory recording resumes after a disk stall fills the queue. The recording report marks missing intervals so training can keep the two sides separate."

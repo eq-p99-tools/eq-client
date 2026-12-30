@@ -1,18 +1,19 @@
 //! Bounded, uncompressed trajectory output. Open and join on a management
 //! thread. The simulation only hands off owned frames with a nonblocking send.
 
+mod queue;
 use crate::{FrameError, TrajectoryFileHeader, TrajectoryFrame};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     thread::{self, JoinHandle},
 };
 
-const QUEUE_FRAMES: usize = 32;
+// Stop rather than continuing across a gap we cannot describe.
+const MAX_GAPS: usize = 4096;
 
-/// A recording cannot continue after losing a decision interval.
+/// A queue overflow drops one interval. Other errors end recording.
 #[derive(Debug, thiserror::Error)]
 pub enum RecordingError {
     /// This writer produces an uncompressed stream.
@@ -38,6 +39,15 @@ pub enum RecordingError {
     Io(#[from] io::Error),
 }
 
+/// Consecutive refused intervals in submission order across all slots.
+#[derive(Debug, serde::Serialize)]
+pub struct RecordingGap {
+    /// Number of complete records before the gap, excluding earlier losses.
+    pub after_frames: u64,
+    /// Number of consecutive missing intervals.
+    pub lost: u64,
+}
+
 /// Final accounting after the worker exits.
 #[derive(Debug, Default)]
 #[must_use]
@@ -50,6 +60,8 @@ pub struct RecordingReport {
     pub bytes: u64,
     /// Submitted frames without a confirmed complete write, including rejects.
     pub lost: u64,
+    /// Queue loss boundaries, including a possible gap at end of file.
+    pub gaps: Vec<RecordingGap>,
     /// Why capture ended early, if known.
     pub error: Option<RecordingError>,
 }
@@ -73,6 +85,9 @@ impl RecordingReport {
             "group_lines_spoken": spoken,
             "frames": self.frames, "bytes": self.bytes, "lost": self.lost, "error": error
         });
+        if !self.gaps.is_empty() {
+            data["gaps"] = serde_json::json!(self.gaps);
+        }
         if !time_limit_slots.is_empty() {
             data["time_limit_slots"] = serde_json::json!(time_limit_slots);
         }
@@ -91,10 +106,12 @@ impl RecordingReport {
 #[must_use]
 pub struct TrajectoryWriter {
     report_path: PathBuf,
-    queue: Option<SyncSender<TrajectoryFrame>>,
+    queue: Option<queue::Queue>,
     worker: JoinHandle<RecordingReport>,
     submitted: u64,
-    full: bool,
+    accepted: u64,
+    gaps: Vec<RecordingGap>,
+    exhausted: bool,
 }
 
 impl TrajectoryWriter {
@@ -141,9 +158,9 @@ impl TrajectoryWriter {
 
     fn spawn(
         report_path: PathBuf,
-        run: impl FnOnce(Receiver<TrajectoryFrame>) -> RecordingReport + Send + 'static,
+        run: impl FnOnce(queue::Frames) -> RecordingReport + Send + 'static,
     ) -> Result<Self, RecordingError> {
-        let (tx, rx) = sync_channel(QUEUE_FRAMES);
+        let (tx, rx) = queue::channel();
         let worker = thread::Builder::new()
             .name("trajectory".into())
             .spawn(move || run(rx))?;
@@ -152,28 +169,45 @@ impl TrajectoryWriter {
             queue: Some(tx),
             worker,
             submitted: 0,
-            full: false,
+            accepted: 0,
+            gaps: Vec::new(),
+            exhausted: false,
         })
     }
 
     /// Queue a completed interval without encoding, writing or waiting.
     ///
     /// # Errors
-    /// A full queue ends capture after its accepted prefix. Later submissions
-    /// return [`RecordingError::Closed`]. Never retry an interval across a gap.
+    /// On [`RecordingError::Full`] drop this interval and submit the next
+    /// normally. Never retry a lost interval. A closed writer stays closed.
     pub fn submit(&mut self, frame: TrajectoryFrame) -> Result<(), RecordingError> {
         self.submitted += 1;
-        let queue = self.queue.as_ref().ok_or(RecordingError::Closed)?;
-        match queue.try_send(frame) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => {
-                self.full = true;
-                self.stop();
+        let queue = self.queue.as_mut().ok_or(RecordingError::Closed)?;
+        match queue.send(frame) {
+            Ok(()) => {
+                self.accepted += 1;
+                Ok(())
+            }
+            Err(RecordingError::Full) => {
+                if let Some(last) = self.gaps.last_mut()
+                    && last.after_frames == self.accepted
+                {
+                    last.lost += 1;
+                } else if self.gaps.len() < MAX_GAPS {
+                    self.gaps.push(RecordingGap {
+                        after_frames: self.accepted,
+                        lost: 1,
+                    });
+                } else {
+                    self.exhausted = true;
+                    self.stop();
+                    return Err(RecordingError::Closed);
+                }
                 Err(RecordingError::Full)
             }
-            Err(TrySendError::Disconnected(_)) => {
+            Err(error) => {
                 self.stop();
-                Err(RecordingError::Closed)
+                Err(error)
             }
         }
     }
@@ -204,7 +238,10 @@ impl TrajectoryWriter {
             ..RecordingReport::default()
         });
         report.lost = self.submitted - report.frames;
-        if self.full && report.error.is_none() {
+        // A hard failure may have ended the file before a queued gap.
+        self.gaps.retain(|g| g.after_frames <= report.frames);
+        report.gaps = self.gaps;
+        if self.exhausted && report.error.is_none() {
             report.error = Some(RecordingError::Full);
         }
         if let Err(error) = report.publish(&self.report_path, slots, spoken) {
@@ -217,7 +254,7 @@ impl TrajectoryWriter {
 fn write_records(
     mut file: File,
     header: &TrajectoryFileHeader,
-    queue: Receiver<TrajectoryFrame>,
+    queue: impl Iterator<Item = TrajectoryFrame>,
     bytes: u64,
     max_bytes: u64,
 ) -> RecordingReport {
@@ -267,6 +304,7 @@ fn write_records(
 
 #[cfg(test)]
 mod tests {
+    use super::queue::QUEUE_FRAMES;
     use super::*;
     use crate::{ChatChannel, HostKind, SocialAction, decode_frame};
     use std::{
@@ -518,9 +556,9 @@ mod tests {
         let path = Output::new();
         let mut file = File::create(&path.0).unwrap();
         let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
-        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |mut queue| {
             file.write_all(&header.encode_prefix().unwrap()).unwrap();
-            let record = header.encode_record(queue.recv().unwrap()).unwrap();
+            let record = header.encode_record(queue.next().unwrap()).unwrap();
             file.write_all(&record).unwrap();
             panic!("synthetic failure after writing a frame");
         })
@@ -564,13 +602,179 @@ mod tests {
     }
 
     #[test]
-    fn a_full_queue_stops_capture_without_waiting_for_the_worker() {
+    fn ten_seconds_at_32_slots_and_ten_hz_fit_with_the_disk_blocked() {
         let (release, wait) = mpsc::channel();
         let path = Output::new();
         let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
             wait.recv().unwrap();
             RecordingReport {
-                frames: queue.into_iter().count() as u64,
+                frames: queue.count() as u64,
+                ..RecordingReport::default()
+            }
+        })
+        .unwrap();
+        let mut sample = frame();
+        let actor = sample.obs.nearby[0].clone();
+        sample.obs.nearby.resize(crate::MAX_NEARBY_ACTORS, actor);
+        for tick in 0..100 {
+            sample.tick_id = tick;
+            for agent in 1..=32 {
+                sample.agent_id = agent;
+                writer.submit(sample.clone()).unwrap();
+            }
+        }
+        release.send(()).unwrap();
+        let report = writer.finish();
+        assert_eq!((report.frames, report.lost), (3200, 0));
+        assert!(report.error.is_none());
+    }
+
+    #[test]
+    fn a_second_overflow_is_another_gap_after_the_worker_resumes() {
+        let (release, wait) = mpsc::channel();
+        let (drained, resume) = mpsc::channel();
+        let path = Output::new();
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
+            let mut frames = queue;
+            for _ in 0..2 {
+                wait.recv().unwrap();
+                for _ in 0..QUEUE_FRAMES {
+                    frames.next().unwrap();
+                }
+                drained.send(()).unwrap();
+            }
+            let last = frames.next().unwrap();
+            assert_eq!(last.tick_id, 9000);
+            RecordingReport {
+                frames: 2 * QUEUE_FRAMES as u64 + 1,
+                ..RecordingReport::default()
+            }
+        })
+        .unwrap();
+        let mut sample = frame();
+        for _ in 0..2 {
+            for _ in 0..QUEUE_FRAMES {
+                writer.submit(sample.clone()).unwrap();
+            }
+            assert!(matches!(
+                writer.submit(sample.clone()),
+                Err(RecordingError::Full)
+            ));
+            release.send(()).unwrap();
+            resume.recv().unwrap();
+        }
+        sample.tick_id = 9000;
+        writer.submit(sample).unwrap();
+        let report = writer.finish();
+        assert!(report.error.is_none());
+        assert_eq!(report.lost, 2);
+        assert_eq!(
+            path.report()["gaps"],
+            serde_json::json!([
+                {"after_frames":QUEUE_FRAMES,"lost":1},
+                {"after_frames":2*QUEUE_FRAMES,"lost":1}
+            ])
+        );
+    }
+
+    #[test]
+    fn byte_pressure_releases_space_and_the_file_contains_both_sides() {
+        let (release, wait) = mpsc::channel();
+        let (drained, resume) = mpsc::channel();
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let mut file = File::create(&path.0).unwrap();
+        let prefix = header.encode_prefix().unwrap();
+        file.write_all(&prefix).unwrap();
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
+            wait.recv().unwrap();
+            let mut drained = Some(drained);
+            let queue = queue.inspect(move |_| {
+                if let Some(tx) = drained.take() {
+                    tx.send(()).unwrap();
+                }
+            });
+            write_records(file, &header, queue, prefix.len() as u64, 100_000)
+        })
+        .unwrap();
+        let mut sample = frame();
+        let budget = queue::retained(&sample);
+        writer.queue.as_mut().unwrap().limit = budget;
+        sample.tick_id = 1;
+        writer.submit(sample.clone()).unwrap();
+        sample.tick_id = 2;
+        assert!(matches!(
+            writer.submit(sample.clone()),
+            Err(RecordingError::Full)
+        ));
+        release.send(()).unwrap();
+        resume.recv().unwrap();
+        sample.tick_id = 3;
+        writer.submit(sample.clone()).unwrap();
+        sample.obs.zone.reserve(budget);
+        assert!(matches!(writer.submit(sample), Err(RecordingError::Full)));
+        let report = writer.finish();
+        assert_eq!((report.frames, report.lost), (2, 2));
+        assert!(report.error.is_none());
+        assert_eq!(
+            path.report()["gaps"],
+            serde_json::json!([
+                {"after_frames":1,"lost":1},{"after_frames":2,"lost":1}
+            ])
+        );
+        let bytes = fs::read(&path.0).unwrap();
+        assert_eq!(report.bytes, bytes.len() as u64);
+        let (_, records) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
+        let (first, rest) = decode_frame::<TrajectoryFrame>(records).unwrap();
+        let (last, rest) = decode_frame::<TrajectoryFrame>(rest).unwrap();
+        assert_eq!((first.tick_id, last.tick_id, rest.len()), (1, 3, 0));
+    }
+
+    #[test]
+    fn spare_text_capacity_and_nested_chat_are_charged_before_encoding() {
+        let mut sample = frame();
+        let initial = queue::retained(&sample);
+        sample.obs.events.push(crate::AgentEvent::Chat {
+            channel: ChatChannel::Group,
+            sender: String::with_capacity(5000),
+            text: String::with_capacity(7000),
+        });
+        sample.intent.social.push(SocialAction::Chat {
+            channel: ChatChannel::Tell,
+            target: Some(String::with_capacity(9000)),
+            text: String::with_capacity(11000),
+        });
+        assert!(queue::retained(&sample) >= initial + 32_000);
+    }
+
+    #[test]
+    fn a_gap_that_cannot_be_reported_ends_capture() {
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Headless, 0);
+        let mut writer = TrajectoryWriter::create(&path.0, header, 100_000).unwrap();
+        writer.queue.as_mut().unwrap().limit = 0;
+        writer.gaps = (1..=MAX_GAPS as u64)
+            .map(|after_frames| RecordingGap {
+                after_frames,
+                lost: 1,
+            })
+            .collect();
+        assert!(matches!(
+            writer.submit(frame()),
+            Err(RecordingError::Closed)
+        ));
+        assert!(matches!(writer.finish().error, Some(RecordingError::Full)));
+        assert!(path.report().get("gaps").is_none());
+    }
+
+    #[test]
+    fn consecutive_rejections_at_shutdown_form_one_trailing_gap() {
+        let (release, wait) = mpsc::channel();
+        let path = Output::new();
+        let mut writer = TrajectoryWriter::spawn(path.sidecar(), move |queue| {
+            wait.recv().unwrap();
+            RecordingReport {
+                frames: queue.count() as u64,
                 ..RecordingReport::default()
             }
         })
@@ -583,12 +787,16 @@ mod tests {
             writer.submit(sample.clone()),
             Err(RecordingError::Full)
         ));
-        assert!(matches!(writer.submit(sample), Err(RecordingError::Closed)));
+        assert!(matches!(writer.submit(sample), Err(RecordingError::Full)));
         release.send(()).unwrap();
         let report = writer.finish();
-        assert!(matches!(report.error, Some(RecordingError::Full)));
+        assert!(report.error.is_none());
         assert_eq!((report.frames, report.lost), (QUEUE_FRAMES as u64, 2));
-        assert_eq!(path.report()["error"], "full");
+        assert!(path.report()["error"].is_null());
+        assert_eq!(
+            path.report()["gaps"],
+            serde_json::json!([{"after_frames":QUEUE_FRAMES,"lost":2}])
+        );
         assert_eq!(path.report()["lost"], 2);
     }
 }

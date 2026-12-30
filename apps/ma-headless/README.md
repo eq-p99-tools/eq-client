@@ -462,6 +462,10 @@ and camp from training. The shared writer stops accepting frames when all
 slots have finished recording. After shutdown, `<file>.report.json` lists
 the IDs of any slots cut off by the clock in `time_limit_slots`. This adds
 no terminal observation and leaves the v1 file format unchanged.
+A brief disk stall can fill the recording queue. Once space returns,
+recording resumes. The [close report](../../docs/agent-runtime.md#read-the-recording)
+lists missing intervals in `gaps`. A run with lost intervals still exits
+with an incomplete recording warning and nonzero status.
 
 At the end of a run or a setup timeout, the built-in fighter handles
 defense without asking the model or starting new pulls. The group stays
