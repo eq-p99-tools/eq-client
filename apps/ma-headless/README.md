@@ -278,7 +278,8 @@ the tank or hitting the helper, or after four seconds of seeing the fight
 inside camp. In a wide camp, damage messages may be out of range. If the
 tank loses health in the group window while in camp, a helper who saw no
 blow asks for the tank's target after four seconds. This uses the normal
-assist command and expires after five seconds without further evidence. A helper can defend itself immediately.
+assist command and expires after five seconds without further evidence.
+A helper can defend itself immediately.
 
 At handover the tank uses Taunt when it is ready and the opponent is
 in melee range and attacking a groupmate. A private target change on the

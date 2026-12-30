@@ -653,8 +653,15 @@ fn helpers_stay_at_camp_when_the_tank_fights_outside() {
 
 #[test]
 fn a_group_health_drop_without_visible_blows_prompts_only_the_observer_after_four_seconds() {
-    let mut party = standing();
-    party.plan.radius = 45.;
+    let mut args = planned();
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["radius"] = serde_json::json!(45);
+    args.camp_plan = Some(serde_json::from_value(plan).unwrap());
+    let mut party = Party::with_plan(Some(&mut camp_floor()), args, &[2], 1);
+    // Both are in camp, but sixty units apart. No damage events arrive.
+    put(&mut party, 1, 44, 42., 0.);
+    put(&mut party, 1, 9, -18., 0.);
     for (second, percent) in [(2, 90), (3, 95), (7, 95), (8, 92), (11, 87), (12, 87)] {
         party.event(
             2,
