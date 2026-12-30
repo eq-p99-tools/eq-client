@@ -197,11 +197,11 @@ def test_priority_ranks_prevent_lower_rank_joining_tie_set() -> None:
     assert tie.tie_slots == (1,)
 
 
-def test_supervision_equal_flip_and_ambiguous_stay_outside_tie() -> None:
-    """Verify multi-positive mask, equal-flip suppression, and ambiguous-stay-outside-tie."""
+def test_supervision_equal_flip_and_stay_diagnostics() -> None:
+    """Verify multi-positive mask, equal-flip suppression, and non-suppressing stay checks."""
     mob_a = make_actor(spawn_id=201, revision=1, distance=10.0, hp_pct=80, is_hitting_me=True)
     mob_b = make_actor(spawn_id=202, revision=1, distance=11.0, hp_pct=82, is_hitting_me=True)
-    mob_far = make_actor(spawn_id=203, revision=1, distance=18.0, hp_pct=80, is_hitting_me=True)
+    mob_far = make_actor(spawn_id=203, revision=1, distance=18.0, hp_pct=40, is_hitting_me=True)
     mobs = (mob_a, mob_b, mob_far)
 
     # 1. Switching FROM outside tie set (mob_far) TO mob_b -> multi-positive {0, 1}, NOT suppressed.
@@ -214,34 +214,40 @@ def test_supervision_equal_flip_and_ambiguous_stay_outside_tie() -> None:
     assert not bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 2])
     assert not sup_switch.suppress_target_loss
     assert not sup_switch.flipped_between_equals
-    assert not sup_switch.ambiguous_stay_outside_tie
+    assert not sup_switch.stay_best_rank_outside_tie
+    assert not sup_switch.stay_worse_rank
 
     # 2. Flipping between equals (mob_a -> mob_b, both in tie_slots) -> suppressed equal flip!
     obs_on_a = _clean_solo_obs(role="MainTank", nearby=mobs, target=mob_a)
     sup_flip = build_target_training_supervision(obs_on_a, mobs, TARGET_PTR_ENTITY_OFFSET + 1)
     assert sup_flip.flipped_between_equals
-    assert not sup_flip.ambiguous_stay_outside_tie
+    assert not sup_flip.stay_best_rank_outside_tie
+    assert not sup_flip.stay_worse_rank
     assert sup_flip.suppress_target_loss
 
-    # 3. Staying (NoChange) on mob_far (same best_rank=1, but outside tie_slots) -> ambiguous stay!
-    sup_ambig = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_NO_CHANGE)
-    assert sup_ambig.ambiguous_stay_outside_tie
-    assert not sup_ambig.flipped_between_equals
-    assert sup_ambig.suppress_target_loss
-    assert bool(sup_ambig.positive_mask[TARGET_PTR_NO_CHANGE])
+    # 3. Staying (NoChange) on mob_far (40% HP, best_rank=1, outside tie set) -> simply right!
+    # Not suppressed from loss, recorded in diagnostic counter `stay_best_rank_outside_tie`.
+    sup_stay_far = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_NO_CHANGE)
+    assert sup_stay_far.stay_best_rank_outside_tie
+    assert not sup_stay_far.stay_worse_rank
+    assert not sup_stay_far.flipped_between_equals
+    assert not sup_stay_far.suppress_target_loss
+    assert bool(sup_stay_far.positive_mask[TARGET_PTR_NO_CHANGE])
 
-    # 4. Staying (NoChange) on mob_a (inside tie_slots) -> normal stay, NOT suppressed.
+    # 4. Staying (NoChange) on mob_a (inside tie_slots) -> normal stay, NOT flagged.
     sup_stay_ok = build_target_training_supervision(obs_on_a, mobs, TARGET_PTR_NO_CHANGE)
-    assert not sup_stay_ok.ambiguous_stay_outside_tie
+    assert not sup_stay_ok.stay_best_rank_outside_tie
+    assert not sup_stay_ok.stay_worse_rank
     assert not sup_stay_ok.suppress_target_loss
 
-    # 5. Staying (NoChange) on worse-rank mob (rank 3 vs best_rank 1) -> NOT ambiguous stay.
+    # 5. Staying (NoChange) on worse-rank mob (rank 3 vs best_rank 1) -> `stay_worse_rank` check.
     mob_calm = make_actor(spawn_id=204, revision=1, distance=18.0, hp_pct=80, is_hitting_me=False)
     obs_worse = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_calm), target=mob_calm)
     sup_worse = build_target_training_supervision(
         obs_worse, (mob_a, mob_calm), TARGET_PTR_NO_CHANGE
     )
-    assert not sup_worse.ambiguous_stay_outside_tie
+    assert not sup_worse.stay_best_rank_outside_tie
+    assert sup_worse.stay_worse_rank
     assert not sup_worse.suppress_target_loss
 
 
@@ -353,18 +359,18 @@ def test_suppressed_target_tick_preserves_other_head_losses_and_no_tie_set_flag(
     assert not torch.isclose(loss_on, loss_off)
 
 
-def test_gameplay_target_metrics_bars_ambiguous_stay_and_helper_direct_select() -> None:
-    """Verify all 5 bars, ambiguous-stay exclusion, and direct tank-target credit for helpers."""
+def test_gameplay_target_metrics_bars_stay_is_needless_if_left_and_helper_direct_select() -> None:
+    """Verify all 5 bars, leaving a best-rank stay is a needless switch, and direct tank credit."""
     raw_grp = make_group_obs(tick_ms=2000)
     # Build two mobs for a MeleeDps helper assisting MainTank (spawn_id=101, revision=2).
     mob_near = make_actor(spawn_id=501, revision=7, distance=8.0, hp_pct=90, is_hitting_me=False)
-    mob_tank = make_actor(spawn_id=502, revision=9, distance=16.0, hp_pct=90, is_hitting_me=False)
-    obs_ambig = dataclasses.replace(raw_grp, target=mob_tank, nearby=(mob_near, mob_tank))
+    mob_tank = make_actor(spawn_id=502, revision=9, distance=16.0, hp_pct=40, is_hitting_me=False)
+    obs_stay = dataclasses.replace(raw_grp, target=mob_tank, nearby=(mob_near, mob_tank))
     obs_assist = dataclasses.replace(raw_grp, target=None, nearby=(mob_near, mob_tank))
 
-    # Tick 0: helper stays (NoChange) on mob_tank outside tie set -> ambiguous_stay_outside_tie.
+    # Tick 0: helper stays (NoChange) on mob_tank (best_rank, outside tie set) -> simply right.
     # Tick 1: helper assists tank (gt = Assist(tank)); model selects mob_tank directly!
-    f0 = _frame(obs_ambig, tick_id=0, target_action=None)
+    f0 = _frame(obs_stay, tick_id=0, target_action=None)
     f1 = _frame(
         dataclasses.replace(obs_assist, tick_ms=2100),
         tick_id=1,
@@ -373,17 +379,16 @@ def test_gameplay_target_metrics_bars_ambiguous_stay_and_helper_direct_select() 
     cfg = BCTrainConfig(burn_in=0, train_len=2, device="cpu", use_bf16=False)
     # Supply tank's target spawn_id=502 (matching by spawn_id despite different revision).
     ep = prepare_episode((1, 10, 1), [f0, f1], cfg, tank_target_spawn_ids=[502, 502])
-    assert ep.target_ambiguous_stay is not None
-    assert bool(ep.target_ambiguous_stay[0])
-    assert not bool(ep.target_ambiguous_stay[1])
+    assert ep.target_stay_best_outside_tie is not None
+    assert bool(ep.target_stay_best_outside_tie[0])
+    assert not bool(ep.target_stay_best_outside_tie[1])
+    assert ep.target_loss_suppressed is not None and not bool(ep.target_loss_suppressed.any())
     assert ep.target_tank_entity_slot is not None and int(ep.target_tank_entity_slot[1]) == 1
 
+    # Good model stays on mob_tank on tick 0 and selects mob_tank directly on tick 1.
     preds = EpisodeActionPredictions.empty(2)
     preds.ptr_valid[:] = True
-    # Even if model predicts a different target on tick 0 (ambiguous stay), it must NOT be graded
-    # as wrong_rank or needless_switch — only counted in ambiguous_stay_outside_tie_steps!
-    preds.ptr_pred[0] = TARGET_PTR_ENTITY_OFFSET + 0
-    # On tick 1, model directly selects tank's target (slot 1) instead of emitting Assist.
+    preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
     preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 1
 
     assert ep.target_tank_assist_slot is not None
@@ -393,27 +398,31 @@ def test_gameplay_target_metrics_bars_ambiguous_stay_and_helper_direct_select() 
     base_preds.ptr_pred[1] = TARGET_PTR_ASSIST_OFFSET + int(ep.target_tank_assist_slot[1])
 
     rep = compute_gameplay_target_metrics([ep], [preds], baseline_preds=[base_preds])
-    assert rep.all.ambiguous_stay_outside_tie_steps == 1
+    assert rep.all.stay_best_rank_outside_tie_steps == 1
+    assert rep.all.stay_worse_rank_steps == 0
     assert rep.all.needless_switches == 0
     assert rep.all.wrong_rank_count == 0
-    assert rep.helpers.helpers_on_tank_target_hits == 1
-    assert rep.helpers.helpers_on_tank_target_total == 1
+    assert rep.helpers.helpers_on_tank_target_hits == 2
+    assert rep.helpers.helpers_on_tank_target_total == 2
     assert rep.helpers.helpers_on_tank_target_rate == pytest.approx(1.0)
     assert rep.helpers.assist_or_tank_direct_tp == 1
     assert rep.helpers.assist_or_tank_direct_support == 1
     assert rep.bars_passed is not None
     assert rep.bars_passed["wrong_rank"] is True
     assert rep.bars_passed["helpers_on_tank_target"] is True
+    assert rep.bars_passed["needless_switches"] is True
     assert rep.bars_passed["passed_all"] is True
 
-    # Verify bar failure detection when wrong_rank > 0 or helpers_on_tank_target < 0.90.
+    # Leaving a best-rank stay counts as a needless switch and fails the bar vs baseline.
     bad_preds = EpisodeActionPredictions.empty(2)
     bad_preds.ptr_valid[:] = True
-    bad_preds.ptr_pred[0] = TARGET_PTR_NO_CHANGE
+    bad_preds.ptr_pred[0] = TARGET_PTR_ENTITY_OFFSET + 0  # leaves mob_tank -> needless switch!
     bad_preds.ptr_pred[1] = TARGET_PTR_ENTITY_OFFSET + 0  # wrong mob (not tank's mob)
     bad_rep = compute_gameplay_target_metrics([ep], [bad_preds], baseline_preds=[base_preds])
+    assert bad_rep.all.needless_switches == 1
     assert bad_rep.helpers.helpers_on_tank_target_rate == pytest.approx(0.0)
     assert bad_rep.bars_passed is not None
+    assert bad_rep.bars_passed["needless_switches"] is False
     assert bad_rep.bars_passed["helpers_on_tank_target"] is False
     assert bad_rep.bars_passed["passed_all"] is False
 
@@ -472,14 +481,16 @@ def test_recording_report_optional_tie_fields_and_validation(tmp_path: Path) -> 
         RecordingReport(frames=1, bytes=1, lost=0, error=None, confirmed_assist_steps=-1)
 
 
-def test_train_bc_writes_gameplay_target_metrics_and_warns_on_ambiguous_stay_mismatch(
+def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """End-to-end `train_bc` logs gameplay target metrics, tie audit, and mismatch warning."""
+    """End-to-end `train_bc` logs gameplay target metrics, tie audit, and worse-rank warning."""
     raw_grp = make_group_obs(tick_ms=1000)
-    mob_near = make_actor(spawn_id=601, revision=1, distance=8.0, hp_pct=90, is_hitting_me=True)
-    mob_far = make_actor(spawn_id=602, revision=1, distance=18.0, hp_pct=90, is_hitting_me=True)
+    mob_grp_hit = make_actor(
+        spawn_id=601, revision=1, distance=8.0, hp_pct=90, hitting_group_member=100
+    )
+    mob_far = make_actor(spawn_id=602, revision=1, distance=18.0, hp_pct=40, is_hitting_me=True)
     grp_members = (
         GroupMemberObs(
             roster_index=0,
@@ -507,18 +518,19 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_ambiguous_stay_mis
 
     frames: list[TrajectoryFrame] = []
     for t in range(10):
-        # Slot 0: MainTank targeting mob_far
+        # Slot 0: MainTank stays on mob_far (rank 1) while mob_grp_hit (rank 0) hits groupmate
+        # -> triggers `stay_worse_rank_steps` audit warning on a tie-rule recording!
         tank_obs = dataclasses.replace(
-            _clean_solo_obs(role="MainTank", nearby=(mob_near, mob_far), target=mob_far),
+            _clean_solo_obs(role="MainTank", nearby=(mob_grp_hit, mob_far), target=mob_far),
             tick_ms=1000 + t * 100,
             group=grp_members,
         )
-        # Slot 1: MeleeDps staying on mob_far outside tie set -> triggers ambiguous_stay (10 ticks)
+        # Slot 1: MeleeDps stays on mob_far (best_rank=1, outside tie set) -> normal right stay.
         dps_obs = dataclasses.replace(
             raw_grp,
             tick_ms=1000 + t * 100,
             target=mob_far,
-            nearby=(mob_near, mob_far),
+            nearby=(mob_grp_hit, mob_far),
             group=grp_members,
             events=(),
         )
@@ -534,7 +546,6 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_ambiguous_stay_mis
         host_kind="Headless",
     )
     n_written = write_eqtraj(eq_path, header, frames)
-    # Report claims confirmed_assist_steps=1 while dataset has 20 ambiguous stays -> must warn!
     write_recording_report(
         eq_path,
         RecordingReport(
@@ -563,7 +574,7 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_ambiguous_stay_mis
     with caplog.at_level(logging.WARNING):
         res = train_bc([eq_path], run_dir, cfg)
 
-    assert any("ambiguous_stay_outside_tie_steps" in r.message for r in caplog.records)
+    assert any("stay_worse_rank_steps" in r.message for r in caplog.records)
     assert res.best_val_metrics.gameplay_target_metrics is not None
     assert res.best_val_metrics.baseline_gameplay_target_metrics is not None
     summary_text = format_action_metrics_comparison(res.best_val_metrics)
@@ -574,7 +585,8 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_ambiguous_stay_mis
     assert cfg_json["dataset_files"][0]["target_tie_rule_version"] == 1
     assert cfg_json["dataset_files"][0]["confirmed_assist_steps"] == 1
     assert met_json["target_tie_audit"]["reported_confirmed_assist_steps"] == 1
-    assert met_json["target_tie_audit"]["ambiguous_stay_outside_tie_steps"] > 1
+    assert met_json["target_tie_audit"]["stay_worse_rank_steps"] == 10
+    assert met_json["target_tie_audit"]["stay_best_rank_outside_tie_steps"] == 10
     assert met_json["best_val_metrics"]["gameplay_target_metrics"] is not None
 
     # CLI flag parses cleanly.

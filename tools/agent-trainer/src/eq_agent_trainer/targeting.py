@@ -78,12 +78,13 @@ class TargetTieSet:
 
 @dataclass(frozen=True, slots=True)
 class TargetSupervision:
-    """Per-tick multi-positive target supervision mask and loss-suppression flags."""
+    """Per-tick multi-positive target supervision mask, equal-flip flag, and stay diagnostics."""
 
     positive_mask: np.ndarray  # bool[TARGET_PTR_DIM]
     suppress_target_loss: bool
     flipped_between_equals: bool
-    ambiguous_stay_outside_tie: bool
+    stay_best_rank_outside_tie: bool
+    stay_worse_rank: bool
     tie_set: TargetTieSet
 
 
@@ -101,7 +102,8 @@ class TargetGameplaySliceMetrics:
     missed_switches: int = 0
     needless_switches: int = 0
     suppressed_equal_flips: int = 0
-    ambiguous_stay_outside_tie_steps: int = 0
+    stay_best_rank_outside_tie_steps: int = 0
+    stay_worse_rank_steps: int = 0
     helpers_on_tank_target_hits: int = 0
     helpers_on_tank_target_total: int = 0
     helpers_on_tank_target_rate: float | None = None
@@ -335,7 +337,7 @@ def build_target_training_supervision(
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
 ) -> TargetSupervision:
-    """Compute multi-positive target supervision mask and target-loss suppression flags.
+    """Compute multi-positive target supervision mask, equal-flip flag, and stay diagnostics.
 
     - Recorded labels are never rewritten: `gt_ptr` is always preserved inside `positive_mask`
       when valid.
@@ -345,12 +347,10 @@ def build_target_training_supervision(
       different member of the same tie set, `flipped_between_equals=True` and
       `suppress_target_loss=True` zero target loss on that tick while keeping locomotion and
       combat losses intact.
-    - When `gt_ptr == TARGET_PTR_NO_CHANGE` (rules stayed on the present target) and the
-      present target has `best_rank` yet lies outside `tie_set.tie_slots`, a v1 recording
-      cannot distinguish whether a confirmed assist caused the stay; mark
-      `ambiguous_stay_outside_tie=True` and `suppress_target_loss=True` so the step is left
-      out of target loss and gameplay right/wrong grading and counted separately for auditing
-      against `RecordingReport.confirmed_assist_steps`.
+    - Staying (`gt_ptr == TARGET_PTR_NO_CHANGE`) on a permitted present target at `best_rank`
+      is supervised and graded normally as right regardless of distance or HP; leaving it is a
+      needless switch. Diagnostic flags `stay_best_rank_outside_tie` and `stay_worse_rank`
+      are recorded for auditing without suppressing loss or grading.
     """
     tie_set = compute_target_tie_set(
         obs, ordered_entities, dist_eps=dist_eps, hp_eps=hp_eps
@@ -361,25 +361,34 @@ def build_target_training_supervision(
             positive_mask=pos,
             suppress_target_loss=False,
             flipped_between_equals=False,
-            ambiguous_stay_outside_tie=False,
+            stay_best_rank_outside_tie=False,
+            stay_worse_rank=False,
             tie_set=tie_set,
         )
 
     if gt_ptr < TARGET_PTR_ENTITY_OFFSET:
         pos[gt_ptr] = True
         cur_slot = tie_set.current_target_slot
-        ambiguous_stay = (
+        cur_rank = None if cur_slot is None else tie_set.eligible_ranks.get(cur_slot)
+        stay_best_outside = (
             gt_ptr == TARGET_PTR_NO_CHANGE
             and cur_slot is not None
             and tie_set.best_rank is not None
-            and tie_set.eligible_ranks.get(cur_slot) == tie_set.best_rank
+            and cur_rank == tie_set.best_rank
             and cur_slot not in tie_set.tie_slots
+        )
+        stay_worse = (
+            gt_ptr == TARGET_PTR_NO_CHANGE
+            and cur_slot is not None
+            and tie_set.best_rank is not None
+            and (cur_rank is None or cur_rank > tie_set.best_rank)
         )
         return TargetSupervision(
             positive_mask=pos,
-            suppress_target_loss=ambiguous_stay,
+            suppress_target_loss=False,
             flipped_between_equals=False,
-            ambiguous_stay_outside_tie=ambiguous_stay,
+            stay_best_rank_outside_tie=stay_best_outside,
+            stay_worse_rank=stay_worse,
             tie_set=tie_set,
         )
 
@@ -396,7 +405,8 @@ def build_target_training_supervision(
             positive_mask=pos,
             suppress_target_loss=flipped_between_equals,
             flipped_between_equals=flipped_between_equals,
-            ambiguous_stay_outside_tie=False,
+            stay_best_rank_outside_tie=False,
+            stay_worse_rank=False,
             tie_set=tie_set,
         )
 
@@ -405,7 +415,8 @@ def build_target_training_supervision(
         positive_mask=pos,
         suppress_target_loss=False,
         flipped_between_equals=False,
-        ambiguous_stay_outside_tie=False,
+        stay_best_rank_outside_tie=False,
+        stay_worse_rank=False,
         tie_set=tie_set,
     )
 
@@ -512,7 +523,8 @@ def _compute_slice_metrics(
     missed = 0
     needless = 0
     suppressed_flips = 0
-    ambiguous_stays = 0
+    stay_best_outside = 0
+    stay_worse = 0
     helper_hits = 0
     helper_total = 0
     assist_direct_tp = 0
@@ -538,12 +550,13 @@ def _compute_slice_metrics(
             if role_filter is not None and rc not in role_filter:
                 continue
 
-            is_ambiguous_stay = (
-                ep.target_ambiguous_stay is not None and bool(ep.target_ambiguous_stay[t])
-            )
-            if is_ambiguous_stay:
-                ambiguous_stays += 1
-                continue
+            if (
+                ep.target_stay_best_outside_tie is not None
+                and bool(ep.target_stay_best_outside_tie[t])
+            ):
+                stay_best_outside += 1
+            if ep.target_stay_worse_rank is not None and bool(ep.target_stay_worse_rank[t]):
+                stay_worse += 1
 
             gt_ptr = int(ep.target_ptr[t])
             pr_ptr = int(pred.ptr_pred[t])
@@ -623,7 +636,8 @@ def _compute_slice_metrics(
         missed_switches=missed,
         needless_switches=needless,
         suppressed_equal_flips=suppressed_flips,
-        ambiguous_stay_outside_tie_steps=ambiguous_stays,
+        stay_best_rank_outside_tie_steps=stay_best_outside,
+        stay_worse_rank_steps=stay_worse,
         helpers_on_tank_target_hits=helper_hits,
         helpers_on_tank_target_total=helper_total,
         helpers_on_tank_target_rate=(helper_hits / helper_total if helper_total > 0 else None),

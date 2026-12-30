@@ -249,7 +249,8 @@ class PreparedEpisode:
     target_positive_mask: np.ndarray | None = None  # bool[L, 32]
     target_loss_suppressed: np.ndarray | None = None  # bool[L]
     target_equal_flip: np.ndarray | None = None  # bool[L]
-    target_ambiguous_stay: np.ndarray | None = None  # bool[L]
+    target_stay_best_outside_tie: np.ndarray | None = None  # bool[L]
+    target_stay_worse_rank: np.ndarray | None = None  # bool[L]
     target_entity_rank: np.ndarray | None = None  # int8[L, 24] (-1 if ineligible)
     target_best_rank: np.ndarray | None = None  # int8[L] (-1 if none eligible)
     target_tie_size: np.ndarray | None = None  # int16[L]
@@ -615,7 +616,8 @@ def prepare_episode(
     target_positive_mask = np.zeros((n, TARGET_PTR_DIM), dtype=np.bool_)
     target_loss_suppressed = np.zeros(n, dtype=np.bool_)
     target_equal_flip = np.zeros(n, dtype=np.bool_)
-    target_ambiguous_stay = np.zeros(n, dtype=np.bool_)
+    target_stay_best_outside_tie = np.zeros(n, dtype=np.bool_)
+    target_stay_worse_rank = np.zeros(n, dtype=np.bool_)
     target_entity_rank = np.full((n, MAX_NEARBY_ACTORS), -1, dtype=np.int8)
     target_best_rank = np.full(n, -1, dtype=np.int8)
     target_tie_size = np.zeros(n, dtype=np.int16)
@@ -718,7 +720,8 @@ def prepare_episode(
         target_positive_mask[t] = sup.positive_mask
         target_loss_suppressed[t] = sup.suppress_target_loss
         target_equal_flip[t] = sup.flipped_between_equals
-        target_ambiguous_stay[t] = sup.ambiguous_stay_outside_tie
+        target_stay_best_outside_tie[t] = sup.stay_best_rank_outside_tie
+        target_stay_worse_rank[t] = sup.stay_worse_rank
         for slot_idx, rank_val in sup.tie_set.eligible_ranks.items():
             target_entity_rank[t, slot_idx] = rank_val
         if sup.tie_set.best_rank is not None:
@@ -772,7 +775,8 @@ def prepare_episode(
         target_positive_mask=target_positive_mask,
         target_loss_suppressed=target_loss_suppressed,
         target_equal_flip=target_equal_flip,
-        target_ambiguous_stay=target_ambiguous_stay,
+        target_stay_best_outside_tie=target_stay_best_outside_tie,
+        target_stay_worse_rank=target_stay_worse_rank,
         target_entity_rank=target_entity_rank,
         target_best_rank=target_best_rank,
         target_tie_size=target_tie_size,
@@ -1030,12 +1034,12 @@ def _masked_head_set_loss(
     *,
     non_noop_weight: float,
 ) -> tuple[Tensor, int, int, int, int, Tensor, Tensor]:
-    """Compute multi-positive set loss `-log sum_{k in S} p_k` with loss-suppression masking.
+    """Compute multi-positive set loss `-log sum_{k in S} p_k` with equal-flip suppression.
 
     - Identical to `_masked_head_ce` when `|S| == 1` and `suppress_loss` is False.
-    - When `suppress_loss` is True (flip between equal tied opponents or ambiguous stay on a
-      best-rank target outside the tie set), contributes zero target loss while preserving
-      `valid` in the returned mask so downstream evaluation still sees and counts those ticks.
+    - When `suppress_loss` is True (recorded flip between equal tied opponents), contributes zero
+      target loss while preserving `valid` in the returned mask so downstream evaluation still
+      counts `suppressed_equal_flips` and checks `wrong_rank_count`.
     """
     num_classes = logits.shape[-1]
     supervised = base_weight > 0.0
@@ -2516,7 +2520,8 @@ def format_action_metrics_comparison(metrics: BCEvalMetrics) -> str:
             f"  {'target:gameplay':24s} wrong_rank={s.wrong_rank_count} clear={clr} tie={tie} "
             f"missed={s.missed_switches} needless={s.needless_switches} "
             f"equal_flips={s.suppressed_equal_flips} "
-            f"ambig_stay={s.ambiguous_stay_outside_tie_steps} "
+            f"stay_outside_tie={s.stay_best_rank_outside_tie_steps} "
+            f"stay_worse={s.stay_worse_rank_steps} "
             f"helpers_on_tank={hlp} bars={gtm.bars_passed}"
         )
     return "\n".join(lines)
@@ -2691,10 +2696,15 @@ def train_bc(
             }
         )
 
-    ambiguous_stay_total = sum(
-        int((ep.target_ambiguous_stay & (ep.sample_weight > 0.0)).sum())
+    stay_best_outside_total = sum(
+        int((ep.target_stay_best_outside_tie & (ep.sample_weight > 0.0)).sum())
         for ep in prepared
-        if ep.target_ambiguous_stay is not None
+        if ep.target_stay_best_outside_tie is not None
+    )
+    stay_worse_total = sum(
+        int((ep.target_stay_worse_rank & (ep.sample_weight > 0.0)).sum())
+        for ep in prepared
+        if ep.target_stay_worse_rank is not None
     )
     equal_flip_total = sum(
         int((ep.target_equal_flip & (ep.sample_weight > 0.0)).sum())
@@ -2706,18 +2716,16 @@ def train_bc(
         if confirmed_assist_values and all(v is not None for v in confirmed_assist_values)
         else None
     )
-    if (
-        reported_confirmed_assist_total is not None
-        and ambiguous_stay_total > reported_confirmed_assist_total
-    ):
+    if stay_worse_total > 0 and tie_rule_versions:
         LOGGER.warning(
-            "Target tie-rule audit: ambiguous_stay_outside_tie_steps=%d exceeds "
-            "reported confirmed_assist_steps=%d; inspect for a tie-rule mismatch before training",
-            ambiguous_stay_total,
+            "Target tie-rule audit: stay_worse_rank_steps=%d on tie-rule recording(s) "
+            "(reported confirmed_assist_steps=%s); inspect for a rank/eligibility mismatch",
+            stay_worse_total,
             reported_confirmed_assist_total,
         )
     target_tie_audit: dict[str, Any] = {
-        "ambiguous_stay_outside_tie_steps": ambiguous_stay_total,
+        "stay_best_rank_outside_tie_steps": stay_best_outside_total,
+        "stay_worse_rank_steps": stay_worse_total,
         "suppressed_equal_flips": equal_flip_total,
         "reported_confirmed_assist_steps": reported_confirmed_assist_total,
         "target_tie_rule_versions": sorted(tie_rule_versions),
@@ -2962,8 +2970,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--no-tie-set-loss",
         action="store_true",
         help=(
-            "Disable multi-positive tie-set target loss and equal-flip / ambiguous-stay "
-            "suppression (revert target_ptr head to single-label CE for ablations)."
+            "Disable multi-positive tie-set target loss and equal-flip suppression "
+            "(revert target_ptr head to single-label CE for ablations)."
         ),
     )
     return parser
