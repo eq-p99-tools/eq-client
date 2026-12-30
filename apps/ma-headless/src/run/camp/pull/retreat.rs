@@ -5,9 +5,15 @@ use super::{Plan, distance, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
-const QUIET: std::time::Duration = std::time::Duration::from_secs(5);
+// Wait for delayed group and spawn updates, never for another session.
+const GATHER_WAIT: Duration = Duration::from_secs(15);
+
+const QUIET: Duration = Duration::from_secs(5);
 
 fn losing(dead: usize, living: usize, total: usize, attackers: usize) -> Option<&'static str> {
     if attackers == 0 {
@@ -28,7 +34,7 @@ pub(crate) struct Retreat {
     quiet: Option<Instant>,
     transfer: Transfer,
     returning: bool,
-    arrived: bool,
+    arrived: Option<Instant>,
     fallen: BTreeSet<String>,
     escape: Escape,
 }
@@ -81,12 +87,12 @@ impl Retreat {
         matches!(self.phase, Some(Phase::Gather(_)))
     }
     pub(crate) fn gathered(&self) -> bool {
-        self.across() && self.arrived
+        self.across() && self.arrived.is_some()
     }
     pub(crate) fn bound(&self) -> bool {
         matches!(self.transfer, Transfer::Bound)
     }
-    pub(super) fn accept_zone(&mut self, plan: &Plan, zone: &str) -> bool {
+    fn accept_zone(&mut self, plan: &Plan, zone: &str) -> bool {
         let Some(Exit::ZoneLine {
             zone: expected,
             gather,
@@ -98,8 +104,10 @@ impl Retreat {
         if !matches!(self.transfer, Transfer::Crossing) || !zone.eq_ignore_ascii_case(expected) {
             return false;
         }
-        self.quiet = None;
-        self.phase = Some(Phase::Gather(*gather));
+        if !self.across() {
+            self.quiet = None;
+            self.phase = Some(Phase::Gather(*gather));
+        }
         true
     }
 
@@ -212,12 +220,31 @@ impl Host {
         eprintln!("slot {} regrouping at {goal:?}", self.slot);
     }
 
-    pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant, retreat_underway: bool) {
+    pub(super) fn check_retreat(&mut self, plan: &Plan, now: Instant) {
+        let line = matches!(plan.escape, Some(Exit::ZoneLine { .. }));
+        let crossing = line && self.heard_zoned();
+        if let Some(world) = self.pull_world(now) {
+            if !plan.zone.eq_ignore_ascii_case(world.zone()) {
+                let zone = world.zone().to_owned();
+                if !self.retreat.accept_zone(plan, &zone) {
+                    self.leave_plan(now);
+                    return;
+                }
+            } else if (crossing || line && self.said_zoned()) && self.retreat.bound() {
+                self.leave_plan(now);
+                return;
+            }
+        }
+        self.advance_retreat(plan, now);
+        self.regroup(plan, now, crossing);
+    }
+
+    fn advance_retreat(&mut self, plan: &Plan, now: Instant) {
         let Some(member) = self.camp_member(now) else {
             self.retreat.escape = Escape::Waiting;
             self.retreat.quiet = None;
             if self.in_run(now) {
-                self.retreat.arrived = false;
+                self.retreat.arrived = None;
             }
             self.set_hold(PullHold::default());
             return;
@@ -229,9 +256,6 @@ impl Host {
             if self.retreat.bound() {
                 // A call meant for the others must not outlive the reunion.
                 self.clear_run();
-                if retreat_underway {
-                    return;
-                }
             }
             if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
                 self.retreat.fallen.clear();
@@ -243,8 +267,17 @@ impl Host {
         }
         match self.retreat.phase {
             Some(Phase::Gather(point)) => {
-                self.retreat.arrived = arrived_at(here, point);
                 self.set_hold(PullHold::default());
+                if !arrived_at(here, point) {
+                    self.retreat.arrived = None;
+                    return;
+                }
+                let since = *self.retreat.arrived.get_or_insert(now);
+                if now.saturating_duration_since(since) >= GATHER_WAIT
+                    || self.said_zoned() && self.sees_party_at(point, now)
+                {
+                    self.end_group_run(now);
+                }
             }
             Some(Phase::Escape(goal)) => {
                 let remaining = gap(here, goal);
@@ -281,6 +314,26 @@ impl Host {
         }
     }
 
+    // Group information can lag behind entry. An empty or partial roster
+    // cannot prove everyone arrived. A silent member costs at most GATHER_WAIT.
+    fn sees_party_at(&self, point: [f32; 3], now: Instant) -> bool {
+        let Some(world) = self.pull_world(now) else {
+            return false;
+        };
+        let roster = observed_roster(world);
+        !roster.is_empty()
+            && self.agents.iter().enumerate().all(|(i, name)| {
+                i + 1 == self.slot as usize
+                    || self.retreat.fell(name)
+                    || roster.iter().any(|row| row.name.eq_ignore_ascii_case(name))
+            })
+            && roster.iter().all(|row| {
+                self.retreat.fell(&row.name)
+                    || row.hp_pct == Some(0)
+                    || row.pos.is_some_and(|p| arrived_at(p, point))
+            })
+    }
+
     fn recovered(&self, now: Instant) -> bool {
         self.retreat
             .quiet
@@ -306,7 +359,7 @@ impl Host {
 
     /// Each member decides alone when to go back to camp. Once someone has
     /// crossed the line, the others follow instead, however far away.
-    pub(super) fn regroup(&mut self, plan: &Plan, now: Instant, crossed: bool) {
+    fn regroup(&mut self, plan: &Plan, now: Instant, crossed: bool) {
         let rested = match self.retreat.phase {
             None => crossed && self.camp_rested(now),
             Some(Phase::Defend(_)) => self.recovered(now),

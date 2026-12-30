@@ -46,7 +46,6 @@ impl CaptureInterval {
             tick_id: step.tick_id,
             episode_reset: step.episode_reset,
             recurrent_reset: step.recurrent_reset,
-            target_attribution: crate::TargetAttribution::Other,
             fallback_tick: matches!(
                 source,
                 TrajectorySource::Model(_) | TrajectorySource::Heuristic
@@ -74,10 +73,6 @@ impl CaptureInterval {
             self.frame.source,
             TrajectorySource::Human | TrajectorySource::HumanTakeover
         )
-    }
-
-    pub(crate) fn mark_confirmed_assist(&mut self) {
-        self.frame.target_attribution = crate::TargetAttribution::ConfirmedAssist;
     }
 
     /// Opening observation, retained unchanged for dispatch validation.

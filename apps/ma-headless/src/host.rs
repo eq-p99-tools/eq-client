@@ -387,9 +387,9 @@ impl Host {
             self.swings.clear();
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
-            self.signals = signals::Signals::default();
+            self.signals.reset_admission();
         } else if self.queue.group_managed {
-            self.signals.receive(&self.world, update, now);
+            self.signals.receive(&self.world, update, now, &self.agents);
         }
     }
 
@@ -429,10 +429,8 @@ impl Host {
                 self.outage = Some(now);
             }
         }
+        self.await_admission(changes.reset);
         let collision = if changes.reset == Some(Reset::Died) {
-            if self.queue.group_managed {
-                self.retreat.own_death(&self.world);
-            }
             self.motion.terminal_collision(&self.world)
         } else {
             None
@@ -714,6 +712,8 @@ impl Host {
         if let Some(group) = self.group.take() {
             self.agents = group.agents;
         }
+        self.signals = signals::Signals::default();
+        self.signals.observe(&self.world);
         self.queue.group_managed = true;
         self.until = Some(now + self.duration);
     }
@@ -916,11 +916,24 @@ impl Host {
         if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
             return self.fail("world entry timed out");
         }
+        // Charge waiting for a transfer to the original shutdown window,
+        // even if the run clock first expires between admissions.
+        if self.camp_due(now) && self.camp_deadline.is_none() {
+            let end = self.until.unwrap_or(now).min(now);
+            self.finish_until = Some(end + PURSUIT_LIMIT);
+            self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
+            if let Some(reason) = self.shutdown_timeout(now) {
+                return self.fail(reason);
+            }
+        }
         if !self.world.in_world() {
-            if self.camp_due(now) {
+            if self.camp_due(now) && self.phase != CampPhase::Transferring {
                 self.fail("unable to camp outside a live admission");
             }
             return;
+        }
+        if self.phase == CampPhase::Transferring {
+            self.phase = CampPhase::Running;
         }
         self.queue.sample(&self.world, &self.motion, now);
         if let Some(agent) = &mut self.controller {
@@ -928,14 +941,6 @@ impl Host {
         }
         self.start_cast(now);
         if self.camp_due(now) {
-            if self.camp_deadline.is_none() {
-                let end = self.until.unwrap_or(now).min(now);
-                self.finish_until = Some(end + PURSUIT_LIMIT);
-                self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
-                if let Some(reason) = self.shutdown_timeout(now) {
-                    return self.fail(reason);
-                }
-            }
             if self.recovering() {
                 return;
             }

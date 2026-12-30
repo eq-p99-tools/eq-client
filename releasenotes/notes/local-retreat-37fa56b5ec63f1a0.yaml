@@ -1,0 +1,2 @@
+fixes:
+  - 'Headless groups use visible companions and group chat to regroup across a zone line. A character that dies again while preparing to camp can finish logging out after returning to bind.'

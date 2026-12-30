@@ -1,2 +1,2 @@
 features:
-  - 'Melee agents keep fighting a permitted opponent of the best rank. When choosing a new one, they prefer the tank''s opponent, then enemies in melee reach, before comparing health and distance. Recording reports include the tie rule version and the number of decisions changed by a confirmed assist.'
+  - 'Melee agents keep fighting a permitted opponent of the best rank. When choosing a new one, they prefer the tank''s opponent, then enemies in melee reach, before comparing health and distance. Recording reports include the tie rule version and the number of recorded assist requests.'

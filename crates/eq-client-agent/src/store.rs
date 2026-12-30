@@ -44,8 +44,8 @@ pub enum RecordingError {
 pub struct RecordingReport {
     /// Complete frames written before shutdown.
     pub frames: u64,
-    /// Written steps where a confirmed assist changed the heuristic opponent.
-    pub confirmed_assist_steps: u64,
+    /// Assist requests in complete frames, including additional manual presses.
+    pub assists_requested: u64,
     /// Bytes in the header and complete frames.
     pub bytes: u64,
     /// Submitted frames without a confirmed complete write, including rejects.
@@ -69,7 +69,7 @@ impl RecordingReport {
         let mut data = serde_json::json!({
             "observation_revision": crate::observe::OBSERVATION_REVISION,
             "target_tie_rule_version": crate::heuristic::TARGET_TIE_RULE_VERSION,
-            "confirmed_assist_steps": self.confirmed_assist_steps,
+            "assists_requested": self.assists_requested,
             "group_lines_spoken": spoken,
             "frames": self.frames, "bytes": self.bytes, "lost": self.lost, "error": error
         });
@@ -227,7 +227,21 @@ fn write_records(
     };
     let write = || -> Result<(), RecordingError> {
         for frame in queue {
-            let assisted = frame.target_attribution == crate::TargetAttribution::ConfirmedAssist;
+            // Capture removes the retained manual press from the overflow.
+            // Count attempts, regardless of a later answer or target change.
+            let assists = u64::from(matches!(
+                frame.intent.combat.target,
+                Some(crate::TargetAction::Assist { .. })
+            )) + frame
+                .extra_human_actions
+                .iter()
+                .filter(|action| {
+                    matches!(
+                        action,
+                        crate::CombatOverflowAction::Target(crate::TargetAction::Assist { .. })
+                    )
+                })
+                .count() as u64;
             let encoded = header.encode_record(frame)?;
             let size = encoded.len() as u64;
             if size > max_bytes - report.bytes {
@@ -239,7 +253,7 @@ fn write_records(
                 return Err(error.into());
             }
             report.frames += 1;
-            report.confirmed_assist_steps += u64::from(assisted);
+            report.assists_requested += assists;
             report.bytes += size;
         }
         Ok(())
@@ -319,11 +333,35 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
+                "observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 1, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
                 "lost": 0, "error": null
             })
         );
         assert_eq!(fs::read_dir(path.0.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn count_requested_assists_including_manual_overflow_but_not_other_target_actions() {
+        use crate::{CombatOverflowAction as Extra, TargetAction};
+        let path = Output::new();
+        let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
+        let mut writer = TrajectoryWriter::create(&path.0, header, 100_000).unwrap();
+        let mut sample = frame();
+        sample.source = crate::TrajectorySource::Human;
+        let assist = sample.intent.combat.target.take().unwrap();
+        sample.intent.combat.target = Some(TargetAction::Clear);
+        writer.submit(sample.clone()).unwrap();
+        sample.tick_id += 1;
+        sample.extra_human_actions = vec![
+            Extra::Target(assist),
+            Extra::Target(TargetAction::Clear),
+            Extra::Target(assist),
+        ];
+        writer.submit(sample).unwrap();
+        let report = writer.finish();
+        assert!(report.error.is_none());
+        assert_eq!(report.assists_requested, 2);
+        assert_eq!(path.report()["assists_requested"], 2);
     }
 
     #[test]
@@ -403,7 +441,7 @@ mod tests {
             assert_eq!(
                 path.report(),
                 serde_json::json!({
-                    "observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
+                    "observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 2, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
                 })
             );
             let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
@@ -438,9 +476,8 @@ mod tests {
         assert!(!path.0.exists());
         header.zstd_compressed = false;
         let mut writer = TrajectoryWriter::create(&path.0, header.clone(), cap).unwrap();
-        // Attribution never changes encoded bytes. Count only the written prefix.
-        let mut sample = frame();
-        sample.target_attribution = crate::TargetAttribution::ConfirmedAssist;
+        // Both frames request an assist. Only the written prefix counts.
+        let sample = frame();
         writer.submit(sample.clone()).unwrap();
         writer.submit(sample).unwrap();
         let report = writer.finish();
@@ -449,7 +486,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 1, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
+                "observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 1, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
             })
         );
         assert!(
@@ -496,7 +533,7 @@ mod tests {
         assert!(fs::metadata(&path.0).unwrap().len() > 0);
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 0, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
         );
     }
 
@@ -521,7 +558,7 @@ mod tests {
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "confirmed_assist_steps": 0, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 0, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
         );
         assert_eq!(fs::read(&path.0).unwrap(), partial);
     }

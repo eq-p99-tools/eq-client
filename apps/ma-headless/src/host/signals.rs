@@ -1,4 +1,5 @@
-//! Only displayed group speech from a current in-zone member reaches the rules.
+//! Only displayed group speech from current members reaches the rules.
+//! Only a crossing report can come from a member outside this zone.
 use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
 use crate::run::camp::Plan;
 use eq_client_agent::SignalOrigin as Origin;
@@ -21,6 +22,7 @@ enum Kind {
     Check,
     Incoming,
     Run,
+    Zoned,
     Tanking,
     Pulling,
 }
@@ -44,7 +46,12 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
-            Kind::Check | Kind::Incoming | Kind::Run | Kind::Tanking | Kind::Pulling => None,
+            Kind::Check
+            | Kind::Incoming
+            | Kind::Run
+            | Kind::Zoned
+            | Kind::Tanking
+            | Kind::Pulling => None,
         },
     }
 }
@@ -70,6 +77,9 @@ const PHRASES: &[Phrase] = &[
     group("pulling", Kind::Pulling, 90),
     group("tanking", Kind::Tanking, 90),
     group("run", Kind::Run, SPACING.as_secs()),
+    group("zoned", Kind::Zoned, SPACING.as_secs()),
+    group("across", Kind::Zoned, SPACING.as_secs()),
+    group("im in", Kind::Zoned, SPACING.as_secs()),
     group("lom", Kind::Low, 90),
     group("oom", Kind::Low, 90),
 ];
@@ -166,6 +176,14 @@ enum RetreatCall {
     Sent,
 }
 
+#[derive(Default, PartialEq)]
+enum CrossingCall {
+    #[default]
+    Quiet,
+    Heard,
+    Sent,
+}
+
 #[derive(Default)]
 pub(super) struct Signals {
     heard: Vec<Signal>,
@@ -176,6 +194,9 @@ pub(super) struct Signals {
     unanswered: Option<Instant>,
     asking: bool,
     retreat_call: RetreatCall,
+    crossing: CrossingCall,
+    seen: Vec<String>,
+    zone: String,
     incoming: Option<(String, Instant)>,
     last_line: Option<Instant>,
     recent_urgent: Vec<(Instant, String)>,
@@ -200,7 +221,52 @@ impl Signals {
         });
     }
 
-    pub(super) fn receive(&mut self, world: &ClientWorld, update: &WorldUpdate, now: Instant) {
+    // Keep sightings across a bind in the same zone, and a known crossing:
+    // a member who dies after it still has nobody to wait for at camp.
+    // Other chat and calls belong only to the admission that received them.
+    pub(super) fn reset_admission(&mut self) {
+        *self = Self {
+            seen: std::mem::take(&mut self.seen),
+            zone: std::mem::take(&mut self.zone),
+            crossing: std::mem::take(&mut self.crossing),
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn observe(&mut self, world: &ClientWorld) {
+        if !world.in_world() {
+            return;
+        }
+        if self.zone != world.zone() {
+            self.seen.clear();
+            world.zone().clone_into(&mut self.zone);
+        }
+        let Some(group) = world.group() else { return };
+        self.seen
+            .retain(|n| group.members.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        for name in &group.members {
+            if !self.seen.iter().any(|n| n.eq_ignore_ascii_case(name))
+                && world.group_member(name).is_some()
+            {
+                self.seen.push(name.clone());
+            }
+        }
+    }
+
+    pub(super) fn receive(
+        &mut self,
+        world: &ClientWorld,
+        update: &WorldUpdate,
+        now: Instant,
+        agents: &[String],
+    ) {
+        if matches!(
+            update,
+            WorldUpdate::Game(super::WorldEvent::Spawns(_) | super::WorldEvent::Group(_))
+                | WorldUpdate::Connection(_)
+        ) {
+            self.observe(world);
+        }
         let WorldUpdate::Chat(line) = update else {
             // An intervening leave or death invalidates even a same-name rejoin.
             if !self.heard.is_empty() || !self.unmatched.is_empty() {
@@ -214,6 +280,36 @@ impl Signals {
             text,
         }) = eq_client_agent::displayed_chat(world, line)
         {
+            // A zone line removes the spawn, not the roster name. Never
+            // loosen spawn binding for any other call (including "run").
+            let words = text.trim().trim_end_matches(['!', '.', ',']);
+            if channel == ChatChannel::Group
+                && PHRASES
+                    .iter()
+                    .any(|p| p.kind == Kind::Zoned && words.eq_ignore_ascii_case(p.words))
+            {
+                // The group window excludes self. An echo must never replace
+                // our own Sent state, even if another member speaks too.
+                if self.crossing != CrossingCall::Sent
+                    && (world.in_world() || world.is_dead())
+                    && self.zone == world.zone()
+                    && self.seen.iter().any(|n| n.eq_ignore_ascii_case(&sender))
+                    && world.group_member(&sender).is_none()
+                    && (self.retreat_call != RetreatCall::Quiet
+                        || agents.iter().any(|n| n.eq_ignore_ascii_case(&sender)))
+                    && world.group().is_some_and(|group| {
+                        group
+                            .members
+                            .iter()
+                            .filter(|name| name.eq_ignore_ascii_case(&sender))
+                            .count()
+                            == 1
+                    })
+                {
+                    self.crossing = CrossingCall::Heard;
+                }
+                return;
+            }
             self.listen(&roster(world), channel, &sender, &text, now);
         }
     }
@@ -323,6 +419,8 @@ impl Signals {
         self.last_line = Some(now);
         if kind == Kind::Run {
             self.retreat_call = RetreatCall::Sent;
+        } else if kind == Kind::Zoned {
+            self.crossing = CrossingCall::Sent;
         } else if kind == Kind::Incoming {
             self.incoming = None;
         } else if matches!(kind, Kind::Tanking | Kind::Pulling) {
@@ -414,12 +512,21 @@ impl Host {
         }
     }
 
+    pub(crate) fn heard_zoned(&self) -> bool {
+        self.signals.crossing == CrossingCall::Heard
+    }
+
+    pub(crate) fn said_zoned(&self) -> bool {
+        self.signals.crossing == CrossingCall::Sent
+    }
+
     pub(crate) fn heard_run(&self) -> bool {
         self.signals.retreat_call == RetreatCall::Heard
     }
 
     pub(crate) fn clear_run(&mut self) {
         self.signals.retreat_call = RetreatCall::Quiet;
+        self.signals.crossing = CrossingCall::Quiet;
         self.signals.incoming = None;
     }
     pub(crate) fn announce_run(&mut self) {
@@ -455,6 +562,9 @@ impl Host {
         if !self.signals.heard.is_empty() || !self.signals.unmatched.is_empty() {
             self.signals.refresh(&roster(&self.world), now);
         }
+        if self.retreat.across() {
+            return !self.said_zoned() && self.send_signal(Kind::Zoned, now);
+        }
         if self.retreat.called() {
             return self.signals.retreat_call == RetreatCall::Pending
                 && self.send_signal(Kind::Run, now);
@@ -475,7 +585,7 @@ impl Host {
             _ => row.words.to_owned(),
         };
         // Compare the whole line, even across an intervening call about another creature.
-        let urgent = matches!(kind, Kind::Run | Kind::Incoming);
+        let urgent = matches!(kind, Kind::Run | Kind::Incoming | Kind::Zoned);
         if urgent {
             let recent = &mut self.signals.recent_urgent;
             recent.retain(|(at, _)| now.saturating_duration_since(*at) < SPACING);

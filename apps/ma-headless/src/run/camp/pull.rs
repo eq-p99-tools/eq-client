@@ -54,8 +54,6 @@ impl Swings {
 pub(crate) struct Pull {
     pub(crate) tracks: [Track; 6],
     observers: [Observer; 6],
-    departed: [bool; 6],
-    survivors_across: bool,
 }
 
 // Two members can briefly volunteer at once. Each keeps its own target,
@@ -165,7 +163,7 @@ impl Pull {
                 self.observers[index] = Observer::default();
                 continue;
             }
-            let Some(world) = host.pull_world(now).filter(|_| !self.departed[index]) else {
+            let Some(world) = host.pull_world(now) else {
                 self.observers[index] = Observer::default();
                 if own {
                     track.active = None;
