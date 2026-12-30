@@ -126,7 +126,8 @@ ma-headless --eq-dir <installation> --sessions 3 --group --policy heuristic --ca
 
 Use a zone short name and finite world coordinates in `[x, y, z]` order.
 The anchor radius must be at least 3 units. List one role per slot in
-order, with one `main-tank`, one `puller` and one to four `melee-dps`.
+order, with one `puller` and one to four `melee-dps`. Give one agent
+`main-tank` unless a person will tank.
 Slot 1 still forms the group. The plan supplies all goals, so omit
 `--goal`, `--session-goal` and `--group-leader`. Camp filters and rest
 thresholds still apply.
@@ -137,6 +138,22 @@ and must be distinct across agents and people. Six fit in total. Give
 only agents sessions and roles. Keep the file private. Logs identify
 people by plan order (person 1, person 2, and so on). Recordings omit
 names and chat even with `--record-debug-text`.
+
+For a person to tank, set `tank_player` to a name in both lists and
+leave `main-tank` out of the agent roles. Helpers recognize the tank in
+their own group window and assist on observed blows as for an agent.
+The puller needs to see the tank in camp with known health at or above
+the rest threshold. Losing the tank cancels an approach before the tag.
+After the tag the puller still comes home. Nobody replaces the tank.
+
+An essential person can type `afk` or `brb` in group chat to hold new
+pulls indefinitely. Type `back` or `ready`, move, change posture or swing
+to resume. These phrases take a whole line. After a camp fight with no
+observed swing from the person tanking, or after three minutes without
+movement, a swing, a posture change or group speech before a pull, the
+puller asks `ready?`. It waits for that person's reply or action and
+can repeat the question every three minutes. This check is separate
+from a mana check.
 
 With people, setup allows five minutes after admission. Each agent must
 see the leader, all other agents and all essential people in its group
@@ -156,12 +173,12 @@ Bind every character in the camp's zone before starting. A living member
 in another zone logs out separately. A missing tank prevents new pulls.
 The others can continue without a departed damage dealer.
 
-At the start the tank says "tanking" and the puller says "pulling" in
+At the start an agent tank says "tanking" and the puller says "pulling" in
 group chat. After a death the tank says "tanking" once on returning to
 the group so the others know the tank is back. If the puller dies,
 the next living melee member says "pulling" and takes over.
 The configured puller comes first, followed
-by the tank and melee damage dealers in slot order. A tank who pulls
+by the agent tank and melee damage dealers in slot order. A tank who pulls
 still tanks back at camp. The healer stays on healing duty.
 
 Each member uses its own group window and observed deaths. Losing sight

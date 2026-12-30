@@ -1,0 +1,2 @@
+features:
+  - "A person can tank for a managed camp group with `tank_player`. Essential players can say `afk` or `brb` in group chat to pause pulls and `back` or `ready` to resume."

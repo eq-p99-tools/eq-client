@@ -15,7 +15,7 @@ fn frame(party: &mut Party, second: u64) {
     .unwrap();
 }
 
-fn lines(party: &Party, slot: usize) -> Vec<String> {
+pub(super) fn lines(party: &Party, slot: usize) -> Vec<String> {
     party.sent[slot]
         .try_iter()
         .filter_map(|command| {

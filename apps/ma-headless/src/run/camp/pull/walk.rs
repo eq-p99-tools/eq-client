@@ -251,7 +251,9 @@ impl Pull {
             host.check_retreat(plan, now);
             let index = host.slot as usize - 1;
             let track = &mut self.tracks[index];
-            if host.retreat.called() || host.pull_slot(plan, now) != Some(index) {
+            let pulling = host.pull_slot(plan, now) == Some(index);
+            track.watch.observe(plan, host, now, pulling);
+            if host.retreat.called() || !pulling {
                 track.walk = Walk::Waiting;
                 track.active = None;
                 track.tag = None;
@@ -263,12 +265,8 @@ impl Pull {
                     .camp_member(now)
                     .is_some_and(|me| distance(plan, me.position) <= plan.radius)
                 && host.camp_threats(now).next().is_none()
-                && host.sees_support(plan, now);
-            if matches!(track.walk, Walk::Out { .. } | Walk::Tag { .. })
-                && !host.sees_tank(plan, now)
-            {
-                track.walk = Walk::Done(now + RETRY);
-            }
+                && host.sees_support(plan, now)
+                && track.watch.ready(host, now);
             host.sight.watch();
             directives[index] = track.step(plan, host, now, ready);
             if matches!(track.walk, Walk::Done(_)) {
@@ -307,6 +305,11 @@ impl Pull {
 }
 
 impl Track {
+    fn cancel(&mut self, now: Instant) -> Option<Phase> {
+        self.walk = Walk::Done(now + RETRY);
+        None
+    }
+
     fn step(&mut self, plan: &Plan, host: &mut Host, now: Instant, ready: bool) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
             self.walk = Walk::Waiting;
@@ -350,8 +353,7 @@ impl Track {
                         && !host.approach_deferred(target.key, now)
                         && world.observed_player_health().is_some_and(|hp| hp >= 30)
                 }) else {
-                    self.walk = Walk::Done(now + RETRY);
-                    return None;
+                    return self.cancel(now);
                 };
                 let contact = swings.incoming.contains(&target.key);
                 let tagged = matches!(host.aiming_at(target.key, now), Some(Shot::Confirmed))
@@ -359,9 +361,10 @@ impl Track {
                 let add = swings
                     .incoming
                     .iter()
-                    .find(|&&key| key != target.key)
-                    .copied();
-                if tagged || add.is_some() {
+                    .copied()
+                    .find(|&key| key != target.key);
+                let lost = !host.sees_tank(plan, now);
+                if tagged || add.is_some() || (contact && lost) {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
                     let key = if tagged || contact { target.key } else { add? };
@@ -375,6 +378,11 @@ impl Track {
                         drawn: contact || add.is_some() || self.active.is_some(),
                     };
                     return Some(Phase::Return);
+                }
+                // A confirmed tag in the same batch as a tank loss still
+                // needs the trip home. Only cancel an uncommitted approach.
+                if lost {
+                    return self.cancel(now);
                 }
                 if contact && self.active.is_none() {
                     self.tag = Some(target.key);

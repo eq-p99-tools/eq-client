@@ -6,6 +6,8 @@ use crate::{run::camp::Pull, session::Session};
 mod gate;
 #[path = "handover.rs"]
 mod handover;
+#[path = "person.rs"]
+mod person;
 #[path = "ranged.rs"]
 mod ranged;
 #[path = "retreat.rs"]
@@ -57,8 +59,11 @@ impl Party {
     }
 
     fn setup(cache: Option<&mut ZoneCache>) -> Self {
+        Self::with_plan(cache, planned())
+    }
+
+    fn with_plan(cache: Option<&mut ZoneCache>, args: Args) -> Self {
         let walking = cache.is_some();
-        let args = planned();
         let mut rigs = Vec::new();
         for launch in args.clients(group::roster_field).unwrap() {
             let mut rig = Rig::for_slot(launch.slot, launch.options, 64);

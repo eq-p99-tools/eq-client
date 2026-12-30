@@ -1,0 +1,263 @@
+use super::*;
+
+fn party() -> Party {
+    let mut args = planned();
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"] = serde_json::json!(["puller", "melee-dps", "melee-dps"]);
+    plan["players"] = serde_json::json!(["Guest"]);
+    plan["essential_players"] = plan["players"].clone();
+    plan["tank_player"] = serde_json::json!("guest");
+    args.camp_plan = Some(serde_json::from_value(plan).unwrap());
+    let mut party = Party::with_plan(Some(&mut camp_floor()), args);
+    for slot in 0..3 {
+        party.slots[slot].host.until = Some(party.start + Duration::from_secs(1000));
+        party.event(
+            slot,
+            0,
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: ["Rin", "Tarin", "Tavi", "Guest"].map(String::from).to_vec(),
+            }),
+        );
+        let mut person = attacker();
+        person.name = "Guest".into();
+        person.spawn_id = 91;
+        person.kind = SpawnKind::Player;
+        party.event(slot, 0, WorldEvent::Spawns(vec![person]));
+        party.event(
+            slot,
+            0,
+            WorldEvent::HealthPercent {
+                spawn_id: 91,
+                percent: 100,
+            },
+        );
+    }
+    party
+}
+
+fn say(party: &mut Party, second: u64) -> Vec<String> {
+    party.slots[0].host.plan_line(
+        &party.plan,
+        party.start + Duration::from_secs(second),
+        false,
+    );
+    roles::lines(party, 0)
+}
+
+#[test]
+fn only_a_current_known_healthy_tank_can_start_a_pull() {
+    for hp in [None, Some(0), Some(10), Some(95)] {
+        let mut party = party();
+        party.event(0, 0, WorldEvent::Despawn(91));
+        let mut fresh = attacker();
+        fresh.name = "Guest".into();
+        fresh.spawn_id = 91;
+        fresh.kind = SpawnKind::Player;
+        fresh.hp_percent = None;
+        party.event(0, 1, WorldEvent::Spawns(vec![fresh]));
+        if let Some(percent) = hp {
+            party.event(
+                0,
+                1,
+                WorldEvent::HealthPercent {
+                    spawn_id: 91,
+                    percent,
+                },
+            );
+        }
+        assert_eq!(matches!(party.retry(1), Phase::WalkOut(_)), hp == Some(95));
+    }
+}
+
+#[test]
+fn a_local_miss_starts_assist_and_only_the_observer_losing_the_tank_stops() {
+    let mut party = party();
+    party.arrive(1, 42);
+    party.incoming(1, 42);
+    for slot in [0, 2] {
+        party.swing(slot, 1, 91, 42);
+    }
+    assert!(matches!(party.tick(1), Phase::Assist(91, _)));
+    party.event(0, 2, WorldEvent::Despawn(91));
+    assert_eq!(party.tick(2), Phase::Hold);
+    assert!(matches!(
+        handover::decision(&mut party, 2, 2).obs.goal,
+        GoalDirective::AssistMember {
+            member_spawn_id: 91,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_reused_player_id_does_not_inherit_the_previous_tanks_swing() {
+    let mut party = party();
+    party.arrive(1, 42);
+    party.swing(0, 1, 91, 42);
+    party.event(0, 1, WorldEvent::Despawn(91));
+    let mut replacement = attacker();
+    replacement.spawn_id = 91;
+    replacement.name = "Guest".into();
+    replacement.kind = SpawnKind::Player;
+    party.event(0, 1, WorldEvent::Spawns(vec![replacement]));
+    assert!(!matches!(party.tick(1), Phase::Assist(..)));
+    party.swing(0, 2, 91, 42);
+    assert!(matches!(party.tick(2), Phase::Assist(91, _)));
+}
+
+#[test]
+fn idle_tank_must_answer_and_questions_are_spaced() {
+    let mut party = party();
+    party.event(
+        0,
+        0,
+        WorldEvent::HealthPercent {
+            spawn_id: 91,
+            percent: 10,
+        },
+    );
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert_eq!(say(&mut party, 0), ["pulling"]);
+    party.event(
+        0,
+        180,
+        WorldEvent::HealthPercent {
+            spawn_id: 91,
+            percent: 100,
+        },
+    );
+    for second in [180, 359, 360] {
+        assert_eq!(party.retry(second), Phase::Hold);
+        let lines = say(&mut party, second);
+        if second == 359 {
+            assert_eq!(lines, Vec::<String>::new());
+        } else {
+            assert_eq!(lines, ["ready?"]);
+        }
+        retreat::line(&mut party, 0, "Tavi", "ready");
+        retreat::line(&mut party, 0, "Guest", "ready?");
+    }
+    retreat::line(&mut party, 0, "Guest", "ready");
+    assert!(matches!(party.retry(361), Phase::WalkOut(_)));
+}
+
+#[test]
+fn another_essential_person_can_hold_but_an_optional_one_cannot() {
+    for essential in [false, true] {
+        let mut party = party();
+        party.event(
+            0,
+            1,
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: ["Rin", "Tarin", "Tavi", "Guest", "Visitor"]
+                    .map(String::from)
+                    .to_vec(),
+            }),
+        );
+        let mut visitor = attacker();
+        visitor.name = "Visitor".into();
+        visitor.kind = SpawnKind::Player;
+        visitor.spawn_id = 92;
+        party.event(0, 1, WorldEvent::Spawns(vec![visitor]));
+        party.plan.players.push("Visitor".into());
+        if essential {
+            party.plan.essential_players.push("Visitor".into());
+        }
+        retreat::line(&mut party, 0, "Guest", "afk later");
+        retreat::line(&mut party, 0, "Visitor", "brb");
+        assert_eq!(matches!(party.retry(1), Phase::WalkOut(_)), !essential);
+        if essential {
+            party.event(
+                0,
+                2,
+                WorldEvent::Posture {
+                    spawn_id: 92,
+                    posture: PostureState::Sitting,
+                },
+            );
+            assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+        }
+    }
+}
+
+#[test]
+fn quiet_but_active_tank_gets_no_question() {
+    let mut party = party();
+    party.event(
+        0,
+        0,
+        WorldEvent::HealthPercent {
+            spawn_id: 91,
+            percent: 10,
+        },
+    );
+    party.tick(0);
+    say(&mut party, 0);
+    party.arrive(179, 91);
+    party.event(
+        0,
+        181,
+        WorldEvent::HealthPercent {
+            spawn_id: 91,
+            percent: 100,
+        },
+    );
+    assert!(matches!(party.retry(181), Phase::WalkOut(_)));
+    assert_eq!(say(&mut party, 181), Vec::<String>::new());
+}
+
+#[test]
+fn away_is_a_whole_line_and_does_not_expire() {
+    for (hold, release) in [("AFK", "back"), ("brb", "ready"), ("brb", "move")] {
+        let mut party = party();
+        retreat::line(&mut party, 0, "Guest", hold);
+        assert_eq!(party.retry(1), Phase::Hold);
+        retreat::line(&mut party, 0, "Guest", "not ready");
+        retreat::line(&mut party, 0, "Tavi", "back");
+        assert_eq!(party.retry(400), Phase::Hold);
+        if release == "move" {
+            party.arrive(401, 91);
+        } else {
+            retreat::line(&mut party, 0, "Guest", release);
+        }
+        assert!(matches!(party.retry(401), Phase::WalkOut(_)));
+    }
+}
+
+#[test]
+fn silent_fight_asks_once_and_a_fresh_swing_releases_the_hold() {
+    let mut party = party();
+    party.arrive(1, 45);
+    party.swing(0, 1, 45, 44);
+    party.tick(1);
+    say(&mut party, 1);
+    party.event(0, 2, WorldEvent::Despawn(45));
+    assert_eq!(party.retry(12), Phase::Hold);
+    assert_eq!(say(&mut party, 12), ["ready?"]);
+    assert_eq!(party.retry(30), Phase::Hold);
+    assert_eq!(say(&mut party, 30), Vec::<String>::new());
+    party.swing(0, 31, 91, 42);
+    // A blow also marks that target as engaged for ten seconds.
+    party.tick(31);
+    assert!(matches!(party.retry(42), Phase::WalkOut(_)));
+}
+
+#[test]
+fn tank_loss_cancels_before_the_tag_but_a_simultaneous_tag_returns_home() {
+    for tagged in [false, true] {
+        let mut party = party();
+        assert!(matches!(party.tick(0), Phase::WalkOut(_)));
+        if tagged {
+            party.walk_to(2, 27., 55.);
+            assert!(matches!(party.tick(2), Phase::Tag(42, _)));
+            party.swing(0, 3, 9, 42);
+        }
+        party.event(0, 3, WorldEvent::Despawn(91));
+        let phase = party.tick(3);
+        assert_eq!(party.pull.in_flight(1), tagged);
+        assert_eq!(phase, if tagged { Phase::Return } else { Phase::Hold });
+    }
+}
