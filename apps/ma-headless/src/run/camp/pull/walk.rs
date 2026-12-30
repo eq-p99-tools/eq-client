@@ -365,15 +365,12 @@ impl Track {
                 }) else {
                     return self.cancel(now);
                 };
-                let contact = swings.incoming.contains(&target.key);
+                let incoming = &swings.incoming;
+                let contact = incoming.contains(&target.key);
                 let shot = host.aiming_at(target.key, now);
                 let tagged = matches!(shot, Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
-                let add = swings
-                    .incoming
-                    .iter()
-                    .copied()
-                    .find(|&key| key != target.key);
+                let add = incoming.iter().copied().find(|&key| key != target.key);
                 let lost = !host.sees_tank(plan, now);
                 if tagged || add.is_some() || (contact && lost) {
                     // Even a miss ends the tag. The flight also collects all
