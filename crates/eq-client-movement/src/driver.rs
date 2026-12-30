@@ -300,7 +300,8 @@ pub fn spawn_waypoint(
     target: &eq_client_core::SpawnState,
 ) -> WorldPosition {
     let position = target.position;
-    let goal = actor_goal(world, client, collision, target, position);
+    let (soles, reach) = actor_soles(world, client, collision, target, position);
+    let goal = floor_below(collision, soles, reach);
     if collision.ground(goal, FLOOR_MARGIN, FLOOR_MARGIN).is_some() {
         WorldPosition {
             z: goal.y,
@@ -311,13 +312,14 @@ pub fn spawn_waypoint(
     }
 }
 
-fn actor_goal(
+// The inferred soles, and how far below them the actor's floor may lie.
+fn actor_soles(
     world: &ClientWorld,
     client: InstalledClient,
     collision: &CollisionWorld,
     target: &eq_client_core::SpawnState,
     position: WorldPosition,
-) -> Vec3 {
+) -> (Vec3, f32) {
     let scale = client.model_scale();
     let zone = ZoneScale {
         classic_reduced: world.classic_model_scale_flag().is_some_and(|n| n != 0),
@@ -335,9 +337,12 @@ fn actor_goal(
         offset,
         size,
     );
-    // Some stationary creatures hang slightly above the surface. Search
-    // only below the inferred soles, never a second standing height down.
-    let reach = (size * 0.5).min(3.);
+    (soles, (size * 0.5).min(3.))
+}
+
+// Some stationary creatures hang slightly above the surface. Search only
+// below the inferred soles, never a second standing height down.
+fn floor_below(collision: &CollisionWorld, soles: Vec3, reach: f32) -> Vec3 {
     collision
         .ground(soles, FLOOR_MARGIN, reach)
         .map_or(soles, |height| soles.with_y(height))
@@ -474,13 +479,20 @@ impl<'a> Step<'a> {
         // A lease can begin between reports. Start at the report's own
         // timestamp even when the destination or route was just reset.
         let carried = target.carried(world.generation(), self.frame.instant);
-        let actor = actor_goal(
+        let (soles, reach) = actor_soles(
             world,
             self.frame.client,
             &ground.collision,
             &target.state,
             carried,
         );
+        // Beside an actor at a ledge or afloat, a lower floor is no reason
+        // to leave its level.
+        let actor = if ground.reached(soles, desired_range) {
+            soles
+        } else {
+            floor_below(&ground.collision, soles, reach)
+        };
         self.driver.track_actor(actor, desired_range);
         // Close to melee range on the near side before circling. A long
         // pursuit must never aim through the target at a rear waypoint.
@@ -934,6 +946,39 @@ mod tests {
         assert!(
             point_floor(&both, Vec3::from_array(render_position(point(&both, &orc)))).is_none()
         );
+    }
+
+    #[test]
+    fn a_target_past_the_edge_in_reach_is_no_reason_to_step_down() {
+        let (mut session, _) = actor();
+        let mut target = session.world.spawn(2).unwrap().state.clone();
+        target.position = at(4.);
+        session.spawn_entry(2, target);
+        let revision = session.world.spawn(2).unwrap().revision;
+        let me = Vec3::from_array(render_position(at(0.))) - Vec3::Y * BODY.feet_offset;
+        let away = (Vec3::from_array(render_position(at(4.))) - me).with_y(0.);
+        let away = away.normalize();
+        let across = Vec3::new(away.z, 0., away.x).abs() * 20.;
+        // The target hangs over a floor this far below the ledge.
+        for drop in [1., 1.9, 2.1, 2.9, 3.5] {
+            let (back, edge) = (me - away * 20., me + away * 3.5);
+            let mut faces = solid_box(
+                back.min(edge) - across - Vec3::Y * 9.,
+                back.max(edge) + across,
+            );
+            let floor = me - Vec3::Y * drop;
+            faces.extend(solid_box(
+                floor - Vec3::new(60., 1., 60.),
+                floor + Vec3::new(60., 0., 60.),
+            ));
+            let collision = CollisionWorld::new(faces).unwrap();
+            let mut driver = Driver::default();
+            let guidance = driver
+                .frame(frame(&session, &collision))
+                .stick(2, revision, 8., false)
+                .unwrap();
+            assert!(!guidance.advance, "{drop}");
+        }
     }
 
     #[test]
