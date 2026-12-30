@@ -148,8 +148,10 @@ A question like "pulling?" does not count. Once the group is back
 together and quiet at camp, the original order applies again.
 
 Before walking out, the puller must see the tank and essential members
-inside the camp circle. It waits while any of them are sitting or
-visibly low on health. Each still checks its own readiness.
+inside the camp circle. It waits while any of them are visibly low on
+health, or while one of the agents sits. A person may sit through the
+whole camp and says "low mana, hold pulls" to stop a pull. Each still
+checks its own readiness.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. Pick a clear staging spot. Members can still pursue attackers

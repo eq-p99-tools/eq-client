@@ -150,3 +150,24 @@ fn the_successor_waits_until_it_sees_the_tank_at_camp() {
     frame(&mut party, 3);
     assert!(party.pull.in_flight(2));
 }
+
+#[test]
+fn a_seated_agent_delays_the_pull_but_a_seated_person_does_not() {
+    use eq_client_core::PostureState::{Sitting, Standing};
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["essential_players"] = serde_json::json!(["Tavi"]);
+    for (tank, person, leaves) in [
+        (Standing, Standing, true),
+        (Standing, Sitting, true),
+        (Sitting, Standing, false),
+    ] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        party.plan = serde_json::from_value(plan.clone()).unwrap();
+        for (spawn_id, posture) in [(44, tank), (90, person)] {
+            party.event(0, 0, WorldEvent::Posture { spawn_id, posture });
+        }
+        frame(&mut party, 0);
+        assert_eq!(party.pull.in_flight(1), leaves, "{tank:?} {person:?}");
+    }
+}

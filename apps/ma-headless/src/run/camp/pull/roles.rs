@@ -37,18 +37,21 @@ impl Host {
     }
 
     // Never infer from another session being ready that we can see the
-    // tank or other essential members back at the anchor.
+    // tank or other essential members back at the anchor. An agent stands
+    // once it has recovered. A person may sit through a whole camp and
+    // says so when low.
     pub(super) fn sees_support(&self, plan: &Plan, now: Instant) -> bool {
         let Some(world) = self.pull_world(now) else {
             return false;
         };
         let roster = eq_client_agent::observed_roster(world);
-        let present = |name: &str| {
+        let present = |name: &str, may_sit: bool| {
             roster.iter().any(|m| {
                 m.name.eq_ignore_ascii_case(name)
                     && m.hp_pct.is_none_or(|hp| hp > 0 && hp >= self.rest_below())
                     && m.spawn_id.is_some_and(|id| {
-                        world.posture(id) != Some(eq_client_core::PostureState::Sitting)
+                        (may_sit
+                            || world.posture(id) != Some(eq_client_core::PostureState::Sitting))
                             && world.spawn(id).is_some_and(|s| {
                                 !s.is_corpse()
                                     && super::distance(plan, s.state.position) <= plan.radius
@@ -59,8 +62,11 @@ impl Host {
         plan.roles.iter().enumerate().all(|(i, role)| {
             i == self.slot as usize - 1
                 || (*role != Role::MainTank && !plan.essential(i))
-                || self.agents.get(i).is_some_and(|name| present(name))
-        }) && plan.essential_players.iter().all(|name| present(name))
+                || self.agents.get(i).is_some_and(|name| present(name, false))
+        }) && plan
+            .essential_players
+            .iter()
+            .all(|name| present(name, true))
     }
 
     pub(crate) fn plan_line(&mut self, plan: &Plan, now: Instant, walking: bool) -> bool {
