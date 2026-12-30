@@ -14,6 +14,8 @@ const STAY_UP: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CampPhase {
     Running,
+    // No command from the old admission may be retried before Ready.
+    Transferring,
     Preparing,
     StandRequested,
     Recover,
@@ -31,6 +33,22 @@ impl CampPhase {
 }
 
 impl Host {
+    pub(super) fn await_admission(&mut self, reset: Option<super::Reset>) {
+        use super::Reset;
+        if !matches!(reset, Some(Reset::Died | Reset::Zoning { .. })) {
+            return;
+        }
+        if reset == Some(Reset::Died) && self.queue.group_managed {
+            self.retreat.own_death(&self.world);
+        }
+        // LoggingOut means the SDK already sent the final logout.
+        if self.phase != CampPhase::LoggingOut {
+            self.phase = CampPhase::Transferring;
+            self.reply_deadline = None;
+            self.camp_again = None;
+        }
+    }
+
     /// The run clock ends fighting and starts no more camps. A camp already
     /// submitted keeps its own reply window, so a logout on its way counts.
     pub(super) fn shutdown_timeout(&self, now: Instant) -> Option<&'static str> {
@@ -71,6 +89,11 @@ impl Host {
         // Do not ask what ended the camp or wait for the hit. The stand, the
         // end of the camp and the damage can arrive in any order.
         self.phase = match (self.phase, status) {
+            // The old camp can be abandoned after a transfer begins. One that
+            // reached the session after the death is refused there.
+            (CampPhase::Transferring, CampStatus::Abandoned { .. } | CampStatus::Rejected(_)) => {
+                return Ok(());
+            }
             // Our own stand is still on its way.
             (StandRequested, CampStatus::Abandoned { by }) if *by != CampEnd::Stunned => StandingUp,
             (Preparing | StandRequested, CampStatus::Abandoned { .. }) => Recover,
