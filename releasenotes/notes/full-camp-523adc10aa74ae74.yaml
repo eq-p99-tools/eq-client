@@ -1,0 +1,2 @@
+fixes:
+  - "A full camp group now starts as soon as all agents and required people are present, even if an optional player cannot join."

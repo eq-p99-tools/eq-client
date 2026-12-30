@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 const INTERVAL: Duration = Duration::from_secs(30);
 const ATTEMPTS: u8 = 3;
 
+// The group window lists the other five characters.
+fn full(world: &ClientWorld) -> bool {
+    world.group().is_some_and(|g| g.members.len() >= 5)
+}
+
 struct Person {
     name: String,
     essential: bool,
@@ -77,6 +82,7 @@ impl People {
     pub(super) fn ready(&self, world: &ClientWorld, leader: bool) -> bool {
         self.missing(world).is_none()
             && (!leader
+                || full(world)
                 || self
                     .0
                     .iter()
@@ -141,6 +147,9 @@ impl People {
         setup: bool,
         mut send: impl FnMut(ClientCommand) -> bool,
     ) {
+        if full(world) {
+            return;
+        }
         let now = commands.stamp.created;
         for p in &mut self.0 {
             if p.joined(world) {
@@ -172,10 +181,7 @@ impl People {
             // targeting an unseen or ambiguous player. Give each offer
             // its full interval to be answered, including the last.
             if let Some(actor) = world.group_member(&p.name) {
-                if world
-                    .group()
-                    .is_some_and(|g| !world.leads_group() || g.members.len() >= 5)
-                {
+                if world.group().is_some() && !world.leads_group() {
                     continue;
                 }
                 let invite = SocialAction::GroupInvite {

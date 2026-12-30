@@ -143,7 +143,8 @@ see the leader, all other agents and all essential people in its group
 window and in the zone. Slot 1 invites each visible person up to three
 times, 30 seconds apart. Allow 30 seconds to answer the last offer.
 After 90 seconds an unseen optional person can be skipped. An absent
-essential person prevents the start. No other names are invited.
+essential person prevents the start. A full group can start without
+waiting for optional people. No other names are invited.
 
 A person leaving during play does not end the run. Only an essential
 absence holds new pulls. Someone who disappears and returns outside
