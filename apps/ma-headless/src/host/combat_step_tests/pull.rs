@@ -31,7 +31,7 @@ struct Party {
 }
 
 // The same characters have distinct local spawn identities on each client.
-fn add_party(rig: &mut Rig, slot: u32, walking: bool) {
+fn add_party(rig: &mut Rig, slot: u32, walking: bool, puller_class: u8) {
     let names = ["Rin", "Tarin", "Tavi"].map(String::from);
     rig.host.group.as_mut().unwrap().agents = names.to_vec();
     rig.receive(ClientEvent::World(WorldEvent::Group(
@@ -46,6 +46,9 @@ fn add_party(rig: &mut Rig, slot: u32, walking: bool) {
         }
         let mut friend = attacker();
         friend.spawn_id = id;
+        if id == 43 {
+            friend.class = Some(puller_class);
+        }
         friend.kind = SpawnKind::Player;
         friend.name = name;
         if id == 43 && !walking {
@@ -61,10 +64,15 @@ impl Party {
     }
 
     fn setup(cache: Option<&mut ZoneCache>) -> Self {
-        Self::with_plan(cache, planned(), &[2])
+        Self::with_plan(cache, planned(), &[2], 1)
     }
 
-    fn with_plan(cache: Option<&mut ZoneCache>, args: Args, trained: &[u32]) -> Self {
+    fn with_plan(
+        cache: Option<&mut ZoneCache>,
+        args: Args,
+        trained: &[u32],
+        puller_class: u8,
+    ) -> Self {
         let walking = cache.is_some();
         let mut rigs = Vec::new();
         for launch in args.clients(group::roster_field).unwrap() {
@@ -73,6 +81,9 @@ impl Party {
             rig.host.duration = Duration::from_secs(90);
             admit_beside(&mut rig, |me, enemy| {
                 me.name = ["Rin", "Tarin", "Tavi"][launch.slot as usize - 1].into();
+                if launch.slot == 1 {
+                    me.class = Some(puller_class.into());
+                }
                 if trained.contains(&launch.slot) {
                     let mut skills = vec![0; 80];
                     skills[usize::try_from(eq_client_agent::Ability::Taunt.skill()).unwrap()] = 50;
@@ -92,7 +103,7 @@ impl Party {
             add.spawn_id = 45;
             add.position.y = -80.;
             rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![add])));
-            add_party(&mut rig, launch.slot, walking);
+            add_party(&mut rig, launch.slot, walking, puller_class);
             rigs.push(rig);
         }
         let mut start = rigs.last().unwrap().now;

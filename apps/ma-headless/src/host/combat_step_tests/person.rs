@@ -1,6 +1,10 @@
 use super::*;
 
 pub(super) fn party() -> Party {
+    with_puller(1)
+}
+
+pub(super) fn with_puller(class: u8) -> Party {
     let mut args = planned();
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
@@ -9,7 +13,7 @@ pub(super) fn party() -> Party {
     plan["essential_players"] = plan["players"].clone();
     plan["tank_player"] = serde_json::json!("guest");
     args.camp_plan = Some(serde_json::from_value(plan).unwrap());
-    let mut party = Party::with_plan(Some(&mut camp_floor()), args, &[1, 2, 3]);
+    let mut party = Party::with_plan(Some(&mut camp_floor()), args, &[1, 2, 3], class);
     for slot in 0..3 {
         party.slots[slot].host.until = Some(party.start + Duration::from_secs(1000));
         party.event(
