@@ -72,7 +72,41 @@ fn group_name(text: &str) -> Checked<&str> {
     Ok(name)
 }
 
+fn check_people(plan: &crate::run::camp::Plan, mut names: BTreeSet<String>) -> Checked<()> {
+    if names.len() + plan.players.len() > 6 {
+        return Err("a camp group holds at most six agents and people");
+    }
+    for name in &plan.players {
+        if group_name(name)? != name || !names.insert(name.to_ascii_lowercase()) {
+            return Err("expected distinct agent and player names");
+        }
+    }
+    let mut essential = BTreeSet::new();
+    for name in &plan.essential_players {
+        if !plan.players.iter().any(|p| p.eq_ignore_ascii_case(name))
+            || !essential.insert(name.to_ascii_lowercase())
+        {
+            return Err("essential_players must be a distinct subset of players");
+        }
+    }
+    Ok(())
+}
+
 impl Args {
+    fn configure_group(&self, clients: &mut [Launch], roster: &[String], external: Option<&str>) {
+        for launch in clients {
+            let mut group = Group::new(launch.slot, roster, external);
+            if let Some(plan) = &self.camp_plan {
+                group.people = crate::group::People::new(plan);
+                if !plan.players.is_empty() {
+                    // Debug text includes chat and unredacted roster names.
+                    launch.options.record_debug_text = false;
+                }
+            }
+            launch.group = Some(group);
+        }
+    }
+
     fn goals(&self) -> Checked<BTreeMap<u32, AgentOptions>> {
         let mut settings = BTreeMap::new();
         for entry in &self.session_goal {
@@ -210,9 +244,10 @@ impl Args {
             });
         }
         if grouped {
-            for launch in &mut clients {
-                launch.group = Some(Group::new(launch.slot, &roster, external));
+            if let Some(plan) = &self.camp_plan {
+                check_people(plan, characters)?;
             }
+            self.configure_group(&mut clients, &roster, external);
         }
         Ok(clients)
     }

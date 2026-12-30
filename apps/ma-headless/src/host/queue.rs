@@ -61,6 +61,23 @@ impl Queue {
         }
     }
 
+    // Only the runner can post a planned invite after CommandContext has
+    // checked its binding, stamp and outbox. Policies still use deliver.
+    pub(super) fn invite(&self, command: ClientCommand) -> bool {
+        matches!(&command, ClientCommand::Group(c)
+            if matches!(c.command, eq_client_core::group::GroupCommand::Invite { .. }))
+            && self.enqueue(command).is_ok()
+    }
+
+    fn enqueue(&self, command: ClientCommand) -> Result<(), Refusal> {
+        self.tx.try_send(command).map_err(|err| match err {
+            TrySendError::Full(_) => Refusal::Busy,
+            TrySendError::Disconnected(_) => Refusal::Ended,
+        })?;
+        self.wake.wake();
+        Ok(())
+    }
+
     pub(super) fn sample(&mut self, world: &ClientWorld, motion: &Motion, now: Instant) {
         self.stamp = world.session_id().map(|session_id| Stamp {
             session_id,
@@ -83,12 +100,7 @@ impl Sender for Queue {
 
     fn deliver(&self, world: &ClientWorld, command: ClientCommand) -> Result<(), Refusal> {
         self.check_command(world, &command)?;
-        self.tx.try_send(command).map_err(|err| match err {
-            TrySendError::Full(_) => Refusal::Busy,
-            TrySendError::Disconnected(_) => Refusal::Ended,
-        })?;
-        self.wake.wake();
-        Ok(())
+        self.enqueue(command)
     }
 
     fn refused(&self, _refusal: Refusal) {

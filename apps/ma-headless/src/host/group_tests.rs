@@ -1,6 +1,8 @@
 //! Synthetic launches and SDK events through the real host setup queue.
 #[path = "group_tests/diagnostics.rs"]
 mod diagnostics;
+#[path = "group_tests/people.rs"]
+mod people;
 
 use super::*;
 use eq_client_core::{

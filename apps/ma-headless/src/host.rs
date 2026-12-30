@@ -117,6 +117,7 @@ pub(crate) struct Host {
     controller: Option<AgentController>,
     mana: mana::Mana,
     pub(crate) agents: Vec<String>,
+    people: crate::group::People,
     signals: signals::Signals,
     healer: Option<healing::Healer>,
     terminal: Option<AgentStepInput>,
@@ -178,6 +179,7 @@ impl Host {
             controller: None,
             mana: mana::Mana::default(),
             agents: Vec::new(),
+            people: crate::group::People::default(),
             signals: signals::Signals::default(),
             healer: None,
             terminal: None,
@@ -388,7 +390,12 @@ impl Host {
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
             self.signals.reset_admission();
+        } else if self.slot == 1
+            && let Some(group) = &mut self.group
+        {
+            group.people.observe(&self.world, update, true);
         } else if self.queue.group_managed {
+            self.people.observe(&self.world, update, false);
             self.signals.receive(&self.world, update, now, &self.agents);
         }
     }
@@ -419,11 +426,10 @@ impl Host {
         }
         // Entered and Ready can arrive separately. Start the clock once both hold.
         if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
-            let limit = if self.group.is_some() {
-                ENTRY_TIMEOUT
-            } else {
-                self.duration
-            };
+            let limit = self
+                .group
+                .as_ref()
+                .map_or(self.duration, |g| g.people.timeout(ENTRY_TIMEOUT));
             self.until = Some(now + limit);
             if self.outage.is_some() {
                 self.outage = Some(now);
@@ -711,6 +717,10 @@ impl Host {
         self.end_defense(now, output);
         if let Some(group) = self.group.take() {
             self.agents = group.agents;
+            if self.slot == 1 {
+                self.people = group.people;
+                self.people.start(&self.world);
+            }
         }
         self.signals = signals::Signals::default();
         self.signals.observe(&self.world);
@@ -863,6 +873,24 @@ impl Host {
         }
     }
 
+    fn invite_people(&mut self, now: Instant) {
+        if self.slot != 1 || self.camp_due(now) || !self.world.in_world() {
+            return;
+        }
+        let Some(commands) = self.commands(now) else {
+            return;
+        };
+        let setup = self.group.is_some();
+        let people = match &mut self.group {
+            Some(group) if group.admitted(&self.world) => &mut group.people,
+            None if self.queue.group_managed => &mut self.people,
+            _ => return,
+        };
+        people.step(&self.world, commands, setup, |command| {
+            self.queue.invite(command)
+        });
+    }
+
     /// Only the runner may change membership before the common start.
     fn form_group(&mut self, now: Instant) {
         let Some(commands) = self.commands(now) else {
@@ -940,6 +968,7 @@ impl Host {
             agent.expire(now, RECEIPT_LIMIT);
         }
         self.start_cast(now);
+        self.invite_people(now);
         if self.camp_due(now) {
             if self.recovering() {
                 return;
