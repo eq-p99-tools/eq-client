@@ -1,0 +1,2 @@
+fixes:
+  - "Starting two clients together no longer disables the navigation cache when both clean up the same temporary file."

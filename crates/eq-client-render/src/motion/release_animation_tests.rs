@@ -73,7 +73,7 @@ fn exhausted_cursor_stands(mut controls: ResMut<Controls>) {
 struct Replay {
     clips: Vec<&'static str>,
     phases: Vec<f32>,
-    commands: Vec<String>,
+    commands: Vec<(usize, u64, StepCommand)>,
     repress_gap_frames: usize,
     used_release: bool,
     used_repress: bool,
@@ -107,7 +107,7 @@ fn observe(app: &App, root: Entity, awaiting_sample: bool, result: &mut Replay) 
         .push(crate::character::testing::elapsed(app.world(), root));
 }
 
-fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay {
+fn replay(walking: bool, delay: usize, baseline: bool) -> Replay {
     let (mut app, requests, news) = timing_app();
     let root = model(&mut app);
     {
@@ -135,6 +135,9 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
     };
     let mut replies: VecDeque<(usize, Stamped<MovementRequest>)> = VecDeque::new();
     let mut awaiting_sample = true;
+    // App setup and the preceding replay can take longer than a sample
+    // lifetime on a busy machine. Start this replay at its first frame.
+    let base = Instant::now();
     for frame in 0..45 {
         while replies.front().is_some_and(|(due, _)| *due <= frame) {
             answer(&news, &replies.pop_front().unwrap().1);
@@ -159,12 +162,12 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
         }
         tick(&mut app, base, frame);
         for command in requests.try_iter() {
-            result.commands.push(format!("{command:?}"));
-            if let ClientCommand::Step(Stamped {
-                stamp,
-                command: StepCommand::Move(request),
-            }) = command
-            {
+            let ClientCommand::Step(Stamped { stamp, command }) = command else {
+                panic!("unexpected command {command:?}");
+            };
+            // Compare the sending frame, admission and full movement payload.
+            result.commands.push((frame, stamp.session_id, command.clone()));
+            if let StepCommand::Move(request) = command {
                 let request = stamp.on(request);
                 if frame >= 12 {
                     awaiting_sample = false;
@@ -179,11 +182,10 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
 
 #[test]
 fn release_repress_keeps_walk_and_run_phase_through_one_and_three_late_frames() {
-    let base = Instant::now();
     for walking in [false, true] {
         for delay in [1, 3] {
-            let fixed = replay(walking, delay, false, base);
-            let before = replay(walking, delay, true, base);
+            let fixed = replay(walking, delay, false);
+            let before = replay(walking, delay, true);
             assert_eq!(
                 fixed.commands, before.commands,
                 "animation changed commands"
