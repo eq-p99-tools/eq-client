@@ -60,8 +60,7 @@ impl Output {
         #[cfg(test)]
         self.recorded.push((frame.agent_id, frame.tick_id));
         if let Some(writer) = &mut self.writer {
-            // The writer accounts for every refused submission and stops
-            // on a gap. Report the final count after all simulations stop.
+            // Submit even after a gap. The writer reports losses at shutdown.
             let _ = writer.submit(frame);
         }
     }

@@ -175,7 +175,13 @@ takeover stays in the episode. Handback resets the policy's recurrent state.
 
 Player names and chat text are stripped by default. Use `--record-debug-text`
 only for private diagnostics. Keep all recordings outside source control.
-A full queue or a write failure stops capture. Choose a fresh path for each
+The simulation queues up to 4,096 intervals, with 128 MiB for their
+owned allocations in addition to the fixed channel slots. Ten seconds at
+32 slots and 10 Hz needs 3,200 intervals. Unusually large observations can
+hit the byte limit first. When full, the writer drops only the intervals
+that do not fit, then resumes without blocking play. A write failure, file
+size limit or more than 4,096 distinct gaps ends capture.
+Choose a fresh path for each
 run. Both hosts reserve the recording name and refuse to start if a report
 already exists beside it.
 
@@ -190,12 +196,23 @@ with the decoded frame count. The third unsigned count, `lost`, includes
 rejected submissions. The `error` field is null or a short error code.
 Headless runs report missing terminal observations separately in the run log.
 
+The optional `gaps` array lists queue losses across the whole file.
+For example, `[{"after_frames":3200,"lost":7}]` means that seven intervals
+are absent after the first 3,200 complete records. Start a new segment
+for **every** slot before reading record 3,200 (zero-based). Never pair
+observations or carry recurrent state across the boundary. The offset
+counts written records only. Zero and the end of the file are valid.
+For a recovered overflow, `error` is null and `lost` is the sum of the
+positive gap counts. The headless host still reports an incomplete run.
+Use a gap-aware trainer and verify strictly increasing offsets, counts
+and file size before using the segments. Reject inconsistent gap data.
+
 A missing report can mean the run was interrupted. A worker crash can leave
 both counts at zero even when frames reached disk. A failed write can leave
 a partial frame after the reported bytes. If the report is missing, the
-counts disagree, or the writer reports a loss or error, warn and read only
-complete frames. Discard the last episode of each session, keeping earlier
-complete episodes.
+counts disagree, or the writer reports an error or unexplained loss,
+warn and read only complete frames. Discard the last episode of each
+session. Always honor known gap boundaries in earlier episodes.
 
 ### Target ties
 

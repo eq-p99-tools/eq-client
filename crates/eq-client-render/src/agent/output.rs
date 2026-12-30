@@ -48,6 +48,7 @@ impl Recording {
     pub(super) fn submit(&mut self, frame: Option<TrajectoryFrame>) {
         if let (Self::Open(writer), Some(frame)) = (&mut *self, frame)
             && let Err(reason) = writer.submit(frame)
+            && !matches!(reason, RecordingError::Full)
         {
             error!("Trajectory recording stopped: {reason}");
             if let Self::Open(writer) = std::mem::take(self) {
@@ -107,8 +108,9 @@ impl Recording {
     /// The session owner collects the report exactly once during shutdown.
     pub(super) fn finish(&mut self) {
         if let Some(report) = self.join()
-            && let Some(reason) = report.error
+            && (report.lost > 0 || report.error.is_some())
         {
+            let reason = report.error.unwrap_or(RecordingError::Full);
             error!(
                 "Trajectory recording lost {} intervals: {reason}",
                 report.lost
@@ -232,6 +234,33 @@ mod tests {
         sender.set_posture_check(Block);
         assert!(!camp(&world, &sender));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn queue_pressure_keeps_the_graphical_writer_open() {
+        let mut fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../eq-client-agent/fixtures/v1/trajectory_human_takeover.json"
+        ))
+        .unwrap();
+        let frame: TrajectoryFrame = serde_json::from_value(fixture["frames"][0].take()).unwrap();
+        let path =
+            std::env::temp_dir().join(format!("eq-render-gap-{}.eqtraj", std::process::id()));
+        let header = TrajectoryFileHeader::new(HostKind::Graphical, 0);
+        let mut recording =
+            Recording::Open(TrajectoryWriter::create(&path, header, u64::MAX).unwrap());
+        // Reserve without touching pages so the byte budget, not disk timing,
+        // determines which interval is rejected.
+        let mut large = frame.clone();
+        large.obs.zone.reserve(128 * 1024 * 1024);
+        recording.submit(Some(large));
+        assert!(matches!(recording, Recording::Open(_)));
+        recording.submit(Some(frame));
+        let report = recording.join().unwrap();
+        std::fs::remove_file(path.with_added_extension("report.json")).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(report.error.is_none());
+        assert_eq!((report.frames, report.lost), (1, 1));
+        assert_eq!(report.gaps[0].after_frames, 0);
     }
 
     #[test]
