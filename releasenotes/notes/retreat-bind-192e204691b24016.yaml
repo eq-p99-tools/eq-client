@@ -1,0 +1,2 @@
+fixes:
+  - "Headless groups prepare the escape zone map before login. Members who die and wake up alone defend themselves and camp separately when the survivors cross."

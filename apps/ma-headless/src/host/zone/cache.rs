@@ -44,7 +44,7 @@ pub(super) struct ZoneAssets {
     pub(super) regions: ZoneRegions,
     pub(super) models: BTreeMap<String, Triangles>,
     pub(super) settings: Settings,
-    pub(super) meshes: OnceLock<SizedMeshes>,
+    pub(super) meshes: OnceLock<Option<SizedMeshes>>,
     pub(super) parameters: String,
     requests: SyncSender<ModelRequest>,
     definitions: Mutex<Models>,
@@ -105,20 +105,46 @@ impl ZoneCache {
 
     pub(super) fn get(&mut self, world: &ClientWorld) -> Option<Arc<ZoneAssets>> {
         let key = (
-            world.zone().to_owned(),
+            world.zone().to_ascii_lowercase(),
             world.classic_model_scale_flag()? != 0,
         );
         if key.0.is_empty() || !world.in_world() {
             return None;
         }
-        let pending = self.zones.entry(key.clone()).or_insert_with(|| {
+        self.scene(key).get()?.clone()
+    }
+
+    // The destination's scale flag first arrives during zone-in. Prepare
+    // both possibilities before login, sharing equal clearance profiles.
+    pub(crate) fn prepare_escape(&mut self, zone: &str) -> Result<(), &'static str> {
+        let zone = zone.to_ascii_lowercase();
+        let normal = self.scene((zone.clone(), false)).clone();
+        let assets = ready(&normal)?;
+        let reduced = clearance::settings(
+            assets.client,
+            ZoneScale {
+                classic_reduced: true,
+            },
+        );
+        if reduced.room.map(f32::to_bits) == assets.settings.room.map(f32::to_bits) {
+            self.zones.insert((zone, true), normal);
+        } else {
+            ready(self.scene((zone, true)))?;
+        }
+        Ok(())
+    }
+
+    fn scene(&mut self, key: (String, bool)) -> &Scene {
+        self.zones.entry(key.clone()).or_insert_with(|| {
             let done = Arc::new(OnceLock::new());
             let result = done.clone();
             let path = self.path.clone();
             let started = thread::Builder::new()
                 .name("agent-zone".into())
                 .spawn(move || {
-                    let Some((assets, rx)) = load(&path, &key.0, key.1) else {
+                    let Ok(Some((assets, rx))) =
+                        std::panic::catch_unwind(|| load(&path, &key.0, key.1))
+                    else {
                         eprintln!("navmesh failed (zone assets unavailable)");
                         let _ = result.set(None);
                         return;
@@ -138,9 +164,21 @@ impl ZoneCache {
                 let _ = done.set(None);
             }
             done
-        });
-        pending.get()?.clone()
+        })
     }
+}
+
+fn ready(scene: &Scene) -> Result<&ZoneAssets, &'static str> {
+    let assets = scene
+        .wait()
+        .as_ref()
+        .ok_or("escape zone assets unavailable")?;
+    assets
+        .meshes
+        .wait()
+        .as_ref()
+        .ok_or("escape zone navigation unavailable")?;
+    Ok(assets)
 }
 
 fn load(
@@ -191,10 +229,14 @@ fn load(
             .unwrap_or(Err("worker panicked"));
             match loaded {
                 Ok(source) => eprintln!("navmesh ready for {name} ({source})"),
-                Err(reason) => eprintln!("navmesh failed for {name} ({reason})"),
+                Err(reason) => {
+                    let _ = building.meshes.set(None);
+                    eprintln!("navmesh failed for {name} ({reason})");
+                }
             }
         });
     if started.is_err() {
+        let _ = assets.meshes.set(None);
         eprintln!("navmesh failed for {zone} (could not start worker)");
     }
     Some((assets, rx))
@@ -226,7 +268,7 @@ fn load_mesh(
     };
     assets
         .meshes
-        .set(loaded.mesh.split(assets.settings.sizes))
+        .set(Some(loaded.mesh.split(assets.settings.sizes)))
         .map_err(|_| "mesh already loaded")?;
     Ok(source)
 }

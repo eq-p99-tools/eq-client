@@ -370,7 +370,7 @@ fn no_escape_keeps_the_tank_at_camp_with_taunt() {
     );
 }
 
-fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
+pub(super) fn line(party: &mut Party, slot: usize, from: &str, text: &str) {
     use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
     let update = WorldUpdate::Chat(ChatLine {
         channel: ChannelName::Group,
@@ -946,7 +946,159 @@ fn a_camp_zone_bind_does_not_restart_the_escape() {
         .coordinate(&party.plan, &mut party.slots, now)
         .unwrap();
     assert!(party.slots[0].host.camp_due(now));
-    assert!(party.slots[2].host.in_run(now));
+    let helper = &mut party.slots[2].host;
+    assert!(!helper.in_run(now));
+    assert!(!helper.retreat.gathered());
+    helper.prepare(None, now, &mut party.output);
+    check_camp_in(&party.sent[2], 8);
+    for status in [
+        CampStatus::Preparing,
+        CampStatus::LoggingOut,
+        CampStatus::Camped,
+    ] {
+        helper.receive(
+            ClientEvent::World(WorldEvent::Camp(status)),
+            now,
+            &mut party.output,
+        );
+    }
+    assert_eq!(helper.outcome(), Ok(()));
+}
+
+#[test]
+fn a_bound_tank_alone_at_camp_only_fights_after_a_hit() {
+    let mut party = handover::standing();
+    party.tick(2);
+    assert_eq!(handover::choices(&mut party, 2)[1], [42, 45]);
+    let tank = &mut party.slots[1].host;
+    tank.retreat.own_death(&tank.world);
+    for id in [43, 90] {
+        party.event(1, 3, WorldEvent::Despawn(id));
+    }
+    party.tick(3);
+    assert_eq!(handover::choices(&mut party, 3)[1], Vec::<u16>::new());
+    party.swing(1, 4, 42, 9);
+    party.tick(4);
+    assert_eq!(handover::choices(&mut party, 4)[1], [42]);
+}
+
+// Wake up in the camp's zone. Everyone already awake there sees the
+// newcomer, and the newcomer sees them, each under its own spawn id.
+fn wake(party: &mut Party, slot: usize, second: u64, awake: &[usize]) {
+    let friend = |slot: usize| {
+        let mut friend = attacker();
+        friend.spawn_id = [91, 92, 93][slot];
+        friend.kind = SpawnKind::Player;
+        friend.name = ["Rin", "Tarin", "Tavi"][slot].into();
+        friend.position.y = 2.;
+        friend
+    };
+    let now = party.start + Duration::from_secs(second);
+    let mut event = entered(8);
+    if let ClientEvent::World(WorldEvent::Entered { player, .. }) = &mut event {
+        player.name = friend(slot).name;
+        player.position = friend(slot).position;
+    }
+    for event in [
+        ClientEvent::Progress(ConnectionStage::ConnectingZone),
+        event,
+        ClientEvent::Progress(ConnectionStage::Ready),
+    ] {
+        party.slots[slot]
+            .host
+            .receive(event, now, &mut party.output);
+    }
+    party.event(
+        slot,
+        second,
+        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: ["Rin", "Tarin", "Tavi"].map(String::from).to_vec(),
+        }),
+    );
+    for &other in awake {
+        party.event(slot, second, WorldEvent::Spawns(vec![friend(other)]));
+        party.event(other, second, WorldEvent::Spawns(vec![friend(slot)]));
+    }
+}
+
+#[test]
+fn a_group_that_died_to_the_last_meets_at_camp_before_anyone_runs_or_pulls() {
+    let mut party = zone_line_party();
+    let falls = |id| {
+        WorldEvent::Death(eq_client_core::Death {
+            spawn_id: id,
+            killer_id: 42,
+            corpse_id: id,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        })
+    };
+    die(&mut party, 1, 1);
+    party.event(1, 1, falls(90));
+    die(&mut party, 2, 1);
+    assert_eq!(party.tick(1), ESCAPE);
+    wake(&mut party, 2, 5, &[0]);
+    party.step(5);
+    // The last one standing calls and falls before the others' next look.
+    line(&mut party, 2, "Rin", "run");
+    party.event(2, 6, falls(91));
+    party.event(1, 6, falls(43));
+    die(&mut party, 0, 6);
+    for (second, slot, awake) in [
+        (6, 2, None),
+        (20, 1, Some(&[2][..])),
+        (30, 0, Some(&[1, 2])),
+    ] {
+        if let Some(awake) = awake {
+            wake(&mut party, slot, second, awake);
+        }
+        for second in second..second + 3 {
+            party.step(second);
+            let now = party.start + Duration::from_secs(second);
+            for s in &party.slots {
+                let host = &s.host;
+                assert!(host.in_run(now) && !host.camp_due(now), "{second}");
+                assert!(!host.retreat.called(), "slot {} at {second}", host.slot);
+                assert_eq!(host.retreat.bound(), second < 30, "{second}");
+            }
+            assert_eq!(party.pull.stage(), "waiting", "{second}");
+        }
+    }
+}
+
+#[test]
+fn a_late_bind_under_attack_defends_before_one_separate_camp() {
+    let mut party = zone_line_party();
+    die(&mut party, 1, 1);
+    die(&mut party, 2, 1);
+    assert_eq!(party.tick(1), ESCAPE);
+    let crossed = party.start + Duration::from_secs(2);
+    enter_destination(&mut party, 0, crossed);
+    party
+        .pull
+        .coordinate(&party.plan, &mut party.slots, crossed)
+        .unwrap();
+    assert!(!party.slots[2].host.camp_due(crossed));
+    respawn(&mut party, 2, 3, 2.);
+    let now = party.start + Duration::from_secs(3);
+    party.event(2, 3, WorldEvent::Spawns(vec![attacker()]));
+    hit(&mut party, 2, now);
+    party
+        .pull
+        .coordinate(&party.plan, &mut party.slots, now)
+        .unwrap();
+    let helper = &mut party.slots[2].host;
+    assert!(helper.camp_due(now));
+    helper.prepare(None, now, &mut party.output);
+    assert!(helper.defending());
+    assert_eq!(helper.camps, 0);
+    let limit = helper.camp_deadline.unwrap();
+    helper.prepare(None, now + Duration::from_secs(6), &mut party.output);
+    assert_eq!(helper.camps, 1);
+    assert_eq!(helper.camp_deadline, Some(limit));
+    check_camp_in(&party.sent[2], 8);
 }
 
 #[test]

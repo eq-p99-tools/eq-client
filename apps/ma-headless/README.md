@@ -132,8 +132,26 @@ Slot 1 still forms the group. The plan supplies all goals, so omit
 thresholds still apply.
 
 Bind every character in the camp's zone before starting. A living member
-in another zone logs out separately. Losing the tank or puller stops new
-pulls. The others can continue without a departed damage dealer.
+in another zone logs out separately. A missing tank prevents new pulls.
+The others can continue without a departed damage dealer.
+
+At the start the tank says "tanking" and the puller says "pulling" in
+group chat. If the puller dies, the next living melee member says
+"pulling" and takes over. The configured puller comes first, followed
+by the tank and melee damage dealers in slot order. A tank who pulls
+still tanks back at camp. The healer stays on healing duty.
+
+Each member uses its own group window and observed deaths. Losing sight
+of the puller alone does not transfer the job. If two members volunteer,
+the later one steps down when it hears "pulling" from an earlier member.
+A question like "pulling?" does not count. Once the group is back
+together and quiet at camp, the original order applies again.
+
+Before walking out, the puller must see the tank and essential members
+inside the camp circle. It waits while any of them are visibly low on
+health, or while one of the agents sits. A person may sit through the
+whole camp and says "low mana, hold pulls" to stop a pull. Each still
+checks its own readiness.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. Pick a clear staging spot. Members can still pursue attackers
@@ -235,7 +253,14 @@ however far away they are, after five quiet seconds and enough rest if
 they had to stop and fight. Once all survivors still in the plan have
 crossed and gathered, they sit and camp together. A confirmed logout
 then logs "retreated". A member who dies and wakes up in the camp zone
-doesn't start the same escape again.
+doesn't start the same escape again. Alone at camp it defends itself
+without opening a new fight. Once the survivors cross, it logs out
+separately after any current fight, within the usual shutdown deadline.
+
+For a zone-line plan the host prepares the destination navigation map
+before login, including both scale profiles when they differ. The first
+build can take time. If the zone or map cannot load, the run stops before
+connecting. Guard posts need no extra map.
 
 Urgent group calls ("run" and "inc <name>") can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,

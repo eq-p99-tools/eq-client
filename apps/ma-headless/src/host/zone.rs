@@ -158,7 +158,7 @@ impl Zone {
         }
         collision.set_door_obstacles_with(solids);
         let mesh = clearance::profile_size(body, &assets.settings, client.headroom())
-            .and_then(|height| assets.meshes.get()?.for_height(height));
+            .and_then(|height| assets.meshes.get()?.as_ref()?.for_height(height));
         let scale = ZoneScale {
             classic_reduced: flag? != 0,
         };
