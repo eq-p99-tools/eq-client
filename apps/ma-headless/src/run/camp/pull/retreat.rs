@@ -163,11 +163,20 @@ impl Host {
         let Some(world) = self.pull_world(now) else {
             return false;
         };
+        let roster = observed_roster(world);
+        // An empty view just after a bind is not a reunion.
+        if self.retreat.bound()
+            && !roster
+                .iter()
+                .any(|row| row.spawn_id.is_some() && row.hp_pct != Some(0))
+        {
+            return false;
+        }
         self.camp_member(now)
             .is_some_and(|me| !me.fighting && distance(plan, me.position) <= plan.radius)
             && self.camp_threats(now).next().is_none()
             && world.group().is_some()
-            && observed_roster(world).iter().all(|row| {
+            && roster.iter().all(|row| {
                 match row.spawn_id.and_then(|id| world.spawn(id)) {
                     Some(member) => {
                         row.hp_pct != Some(0)
@@ -225,7 +234,7 @@ impl Host {
                 self.retreat.fallen.clear();
                 self.retreat.transfer = Transfer::None;
             }
-            if !self.retreat.bound() || self.heard_run() {
+            if !self.retreat.bound() {
                 self.start_retreat(plan, now, here);
             }
         }

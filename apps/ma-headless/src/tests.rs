@@ -274,10 +274,14 @@ fn player(spawn_id: u16) -> PlayerState {
 }
 
 fn check_camp(sent: &Receiver<ClientCommand>) {
+    check_camp_in(sent, 7);
+}
+
+fn check_camp_in(sent: &Receiver<ClientCommand>, admission: u64) {
     let ClientCommand::Posture(sit) = sent.try_recv().unwrap() else {
         panic!("missing sit");
     };
-    assert_eq!(sit.stamp.session_id, 7);
+    assert_eq!(sit.stamp.session_id, admission);
     assert!(matches!(
         sit.command,
         PostureCommand::Set {

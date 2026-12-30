@@ -234,7 +234,14 @@ however far away they are, after five quiet seconds and enough rest if
 they had to stop and fight. Once all survivors still in the plan have
 crossed and gathered, they sit and camp together. A confirmed logout
 then logs "retreated". A member who dies and wakes up in the camp zone
-doesn't start the same escape again.
+doesn't start the same escape again. Alone at camp it defends itself
+without opening a new fight. Once the survivors cross, it logs out
+separately after any current fight, within the usual shutdown deadline.
+
+For a zone-line plan the host prepares the destination navigation map
+before login, including both scale profiles when they differ. The first
+build can take time. If the zone or map cannot load, the run stops before
+connecting. Guard posts need no extra map.
 
 An urgent group "run" can follow another line immediately. Repeating the
 same call waits ten seconds. Calls from current members match whole lines,

@@ -58,6 +58,7 @@ pub(crate) struct Pull {
     // A failed pull only affects selection. It never suppresses defense.
     failed: BTreeMap<walk::Target, Instant>,
     departed: [bool; 6],
+    survivors_across: bool,
     assisting: bool,
 }
 
@@ -185,7 +186,8 @@ impl Pull {
             } else {
                 self.observers[index].observe(&view, plan, now, &mut held);
             }
-            let follows = *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
+            let follows = host.retreat.bound()
+                || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
             host.set_hold(PullHold::new(own && !held.is_empty(), held).follow_tank(follows));
         }
         self.assisting = handover::assisting(plan, sessions, now, self.assisting);

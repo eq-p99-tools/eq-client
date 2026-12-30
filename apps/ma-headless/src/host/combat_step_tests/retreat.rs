@@ -946,7 +946,73 @@ fn a_camp_zone_bind_does_not_restart_the_escape() {
         .coordinate(&party.plan, &mut party.slots, now)
         .unwrap();
     assert!(party.slots[0].host.camp_due(now));
-    assert!(party.slots[2].host.in_run(now));
+    let helper = &mut party.slots[2].host;
+    assert!(!helper.in_run(now));
+    assert!(!helper.retreat.gathered());
+    helper.prepare(None, now, &mut party.output);
+    check_camp_in(&party.sent[2], 8);
+    for status in [
+        CampStatus::Preparing,
+        CampStatus::LoggingOut,
+        CampStatus::Camped,
+    ] {
+        helper.receive(
+            ClientEvent::World(WorldEvent::Camp(status)),
+            now,
+            &mut party.output,
+        );
+    }
+    assert_eq!(helper.outcome(), Ok(()));
+}
+
+#[test]
+fn a_bound_tank_alone_at_camp_only_fights_after_a_hit() {
+    let mut party = zone_line_party();
+    let tank = &mut party.slots[1].host;
+    tank.retreat.own_death(&tank.world);
+    for id in [43, 90] {
+        party.event(1, 1, WorldEvent::Despawn(id));
+    }
+    put(&mut party, 1, 42, 5., 0.);
+    party.tick(1);
+    let quiet = decision(&mut party, 1, 1);
+    assert!(!quiet.obs.goal_has_live_target);
+    party.swing(1, 2, 42, 9);
+    party.tick(2);
+    assert!(decision(&mut party, 1, 2).obs.goal_has_live_target);
+}
+
+#[test]
+fn a_late_bind_under_attack_defends_before_one_separate_camp() {
+    let mut party = zone_line_party();
+    die(&mut party, 1, 1);
+    die(&mut party, 2, 1);
+    assert_eq!(party.tick(1), ESCAPE);
+    let crossed = party.start + Duration::from_secs(2);
+    enter_destination(&mut party, 0, crossed);
+    party
+        .pull
+        .coordinate(&party.plan, &mut party.slots, crossed)
+        .unwrap();
+    assert!(!party.slots[2].host.camp_due(crossed));
+    respawn(&mut party, 2, 3, 2.);
+    let now = party.start + Duration::from_secs(3);
+    party.event(2, 3, WorldEvent::Spawns(vec![attacker()]));
+    hit(&mut party, 2, now);
+    party
+        .pull
+        .coordinate(&party.plan, &mut party.slots, now)
+        .unwrap();
+    let helper = &mut party.slots[2].host;
+    assert!(helper.camp_due(now));
+    helper.prepare(None, now, &mut party.output);
+    assert!(helper.defending());
+    assert_eq!(helper.camps, 0);
+    let limit = helper.camp_deadline.unwrap();
+    helper.prepare(None, now + Duration::from_secs(6), &mut party.output);
+    assert_eq!(helper.camps, 1);
+    assert_eq!(helper.camp_deadline, Some(limit));
+    check_camp_in(&party.sent[2], 8);
 }
 
 #[test]

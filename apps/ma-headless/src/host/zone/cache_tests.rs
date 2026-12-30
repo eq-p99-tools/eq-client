@@ -233,7 +233,14 @@ fn a_second_zone_load_reuses_the_graphical_navmesh_cache() {
     assert_eq!(cached, Ok("cache"));
     assert!(visible.unwrap().polygon_count() > 0);
     for scene in [first, second] {
-        let mesh = scene.meshes.get().unwrap().for_height(6.).unwrap();
+        let mesh = scene
+            .meshes
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .for_height(6.)
+            .unwrap();
         assert!(mesh.locate(Vec3::ZERO).is_some());
     }
 }
@@ -249,6 +256,27 @@ fn navmesh_runs_without_disk_but_never_publishes_an_empty_floor() {
     let empty = zone_assets(floor());
     assert!(load_mesh(None, "arena", &[], &empty).is_err());
     assert!(empty.meshes.get().is_none());
+}
+
+#[test]
+fn escape_waits_for_a_real_mesh_and_reuses_it_for_the_first_arrival() {
+    let normal = zone_assets(floor());
+    let reduced = zone_assets(floor());
+    for scene in [&normal, &reduced] {
+        load_mesh(None, "arena", &collision_triangles(&floor()), scene).unwrap();
+    }
+    let mut cache = cached_zone(normal.clone());
+    cache.zones.insert(
+        ("qeytoqrg".into(), true),
+        Arc::new(OnceLock::from(Some(reduced))),
+    );
+    cache.prepare_escape("Qeytoqrg").unwrap();
+    let first = cache.get(&admission(Instant::now(), false)).unwrap();
+    assert!(Arc::ptr_eq(&first, &normal));
+    assert!(first.meshes.get().unwrap().is_some());
+    let failed = zone_assets(floor());
+    assert!(failed.meshes.set(None).is_ok());
+    assert!(cached_zone(failed).prepare_escape("qeytoqrg").is_err());
 }
 
 #[test]

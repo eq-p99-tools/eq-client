@@ -254,6 +254,19 @@ impl Pull {
         // Death and leaving the plan have their own outcomes. At least one
         // survivor must have actually crossed before we start camping.
         let survivor = |s: &Session| s.host.in_run(now) && !s.host.retreat.bound();
+        // Remember the crossing after the last survivor has logged out.
+        // A dead member can only begin its own logout after re-admission.
+        let mut alive = sessions.iter().filter(|s| survivor(s)).peekable();
+        self.survivors_across |= alive.peek().is_some() && alive.all(|s| s.host.retreat.across());
+        if self.survivors_across {
+            for s in sessions
+                .iter_mut()
+                .filter(|s| s.host.retreat.bound() && s.host.pull_world(now).is_some())
+            {
+                self.departed[s.host.slot as usize - 1] = true;
+                s.host.leave_plan(now);
+            }
+        }
         let mut crossing = sessions.iter().filter(|s| survivor(s)).peekable();
         if crossing.peek().is_some() && crossing.all(|s| s.host.retreat.gathered()) {
             for session in sessions.iter_mut().filter(|s| survivor(s)) {
@@ -280,7 +293,9 @@ impl Pull {
             return Ok(Orders::default());
         }
         let puller = sessions.iter().position(|s| {
-            plan.roles[s.host.slot as usize - 1] == Role::Puller && !s.host.retreat.called()
+            plan.roles[s.host.slot as usize - 1] == Role::Puller
+                && !s.host.retreat.bound()
+                && !s.host.retreat.called()
         });
         let mut directive = None;
         if let Some(i) = puller {

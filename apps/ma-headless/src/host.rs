@@ -845,7 +845,7 @@ impl Host {
     pub(crate) fn leave_plan(&mut self, now: Instant) {
         let zone = self.zone_label().unwrap_or_else(|| "unknown zone".into());
         eprintln!(
-            "slot {} in {zone} left the camp zone, logging out separately",
+            "slot {} in {zone} left the plan, logging out separately",
             self.slot
         );
         self.queue.group_managed = false;

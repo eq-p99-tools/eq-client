@@ -126,6 +126,12 @@ impl Clock {
 pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     let options = &launches.first().ok_or("no sessions")?.options;
     let mut cache = args.eq_dir.clone().map(ZoneCache::new);
+    if let Some(zone) = args.camp_plan.as_ref().and_then(camp::Plan::escape_zone) {
+        cache
+            .as_mut()
+            .ok_or("zone-line escape requires an installation")?
+            .prepare_escape(zone)?;
+    }
     let mut link = match options.policy {
         Some(PolicyChoice::Ipc(address)) => {
             Some(InferenceLink::new(address).map_err(|_| "cannot start inference transport")?)
