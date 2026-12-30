@@ -64,6 +64,39 @@ impl Party {
 }
 
 #[test]
+fn a_hanging_patrol_gets_a_walkable_destination_without_changing_the_spawn() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.event(
+        0,
+        0,
+        WorldEvent::Position {
+            spawn_id: 42,
+            position: WorldPosition {
+                x: 30.,
+                y: 60.,
+                z: 6.75,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    assert!(matches!(party.tick(0), Phase::WalkOut([30., 60., z]) if z.abs() < 0.001));
+    assert_eq!(
+        party.slots[0]
+            .host
+            .world
+            .spawn(42)
+            .unwrap()
+            .state
+            .position
+            .z,
+        6.75
+    );
+}
+
+#[test]
 fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     // The wall spans the floor between camp and the patrol at y=60.
     // The second planned NPC is on the camp side at y=-80.
@@ -85,7 +118,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
             "position":[0,-80,4],"radius":5,"names":["a_bandit"]
         }));
     party.plan = serde_json::from_value(plan).unwrap();
-    let near = Phase::WalkOut([30., 60., 3.75]);
+    let near = Phase::WalkOut([30., 60., 0.]);
     assert_eq!(party.tick(0), near);
     let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
     *party.slots[0].host.motion.test_driver() =
@@ -94,7 +127,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     for frame in 1..=40 {
         let now = party.start + Duration::from_millis(frame * 50);
         // The planner leads as near as it can. Stand at the end of that way.
-        if !arrived && party.slots[0].host.route_left([30., 60., 3.75]).is_some() {
+        if !arrived && party.slots[0].host.route_left([30., 60., 0.]).is_some() {
             arrived = true;
             party.walk_to(0, 30., 38.);
         }
@@ -146,7 +179,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     party.walk_to(2, 1., 2.);
     assert_eq!(party.tick(2), Phase::Hold);
     assert_eq!(party.retry(10), Phase::Hold);
-    assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 3.75]));
+    assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 0.]));
     // End the second walk without moving the clock for the first one.
     party.event(
         0,

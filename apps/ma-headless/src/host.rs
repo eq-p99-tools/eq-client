@@ -750,6 +750,10 @@ impl Host {
         }
     }
 
+    pub(crate) fn spawn_waypoint(&self, id: u16) -> Option<eq_client_core::WorldPosition> {
+        self.motion.spawn_waypoint(&self.world, id)
+    }
+
     pub(crate) fn route_left(&self, destination: [f32; 3]) -> Option<f32> {
         self.motion.point_distance(&self.world, destination)
     }

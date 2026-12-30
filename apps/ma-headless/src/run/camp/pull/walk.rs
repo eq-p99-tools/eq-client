@@ -371,7 +371,8 @@ impl Pull {
                 if !host.mana_gate(plan, plan.spawns[index].hard, now) {
                     return None;
                 }
-                let point = [p.x, p.y, p.z];
+                let goal = host.spawn_waypoint(target.key.0).unwrap_or(p);
+                let point = [goal.x, goal.y, goal.z];
                 self.walk = Walk::Out {
                     target,
                     point,
