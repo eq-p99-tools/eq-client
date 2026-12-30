@@ -143,6 +143,16 @@ impl Plan {
 
     fn parse(bytes: &[u8]) -> Result<Self, String> {
         let plan: Self = serde_json::from_slice(bytes).map_err(|e| {
+            // Keep the migration hint for removed fields, but never echo
+            // plan values (including a malformed player list).
+            let message = e.to_string();
+            if ["respawn_sec", "respawn_secs"]
+                .iter()
+                .any(|field| message.starts_with(&format!("unknown field `{field}`")))
+            {
+                return "invalid camp plan: remove respawn_sec or respawn_secs from spawns"
+                    .to_owned();
+            }
             format!(
                 "invalid camp plan at line {}, column {}",
                 e.line(),
@@ -483,6 +493,18 @@ mod tests {
         assert_eq!(plan.phase(&member, now).0, Phase::Return);
         member.position.y = 5.;
         assert_eq!(plan.phase(&member, now).0, Phase::Hold);
+    }
+
+    #[test]
+    fn malformed_player_lists_do_not_echo_the_private_value() {
+        let mut plan: Value =
+            serde_json::from_str(include_str!("../../examples/camp.json")).unwrap();
+        for field in ["players", "essential_players"] {
+            plan[field] = json!("PrivateExample");
+            let reason = Plan::parse(plan.to_string().as_bytes()).err().unwrap();
+            assert!(!reason.contains("PrivateExample"));
+            plan[field] = json!([]);
+        }
     }
 
     #[test]
