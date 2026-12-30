@@ -188,7 +188,7 @@ pub fn present(directory: &Path, zone: &str, settings: &Settings) -> bool {
     let expected = header(0, 0, settings);
     // The key and the triangle count sit between the format and the
     // settings.
-    let (format, settings_at) = (MAGIC.len() + 4, MAGIC.len() + 4 + 8 + 8);
+    let format = MAGIC.len() + 4;
     entries.flatten().any(|entry| {
         let name = entry.file_name();
         let ours = name
@@ -200,7 +200,7 @@ pub fn present(directory: &Path, zone: &str, settings: &Settings) -> bool {
             let header = &bytes[..expected.len()];
             let coverage = &bytes[expected.len()..];
             header[..format] == expected[..format]
-                && header[settings_at..] == expected[settings_at..]
+                && header[SETTINGS_AT..] == expected[SETTINGS_AT..]
                 && coverage[..4] == 0_u32.to_le_bytes()
                 && coverage[4..] != 0_u32.to_le_bytes()
         })
@@ -216,7 +216,8 @@ fn read_prefix(path: &Path, length: usize) -> Option<Vec<u8>> {
 }
 
 /// Keeps `mesh` as the cached mesh for `zone` over `triangles`, removing the
-/// zone's files under other keys; the bytes written.
+/// stale keys. Keep one other headroom profile for the same inputs.
+/// Returns the number of bytes written.
 ///
 /// # Errors
 ///
@@ -239,38 +240,84 @@ pub fn store(
     let path = path(directory, zone, key)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "zone name"))?;
     let folder = path.parent().unwrap_or(directory);
-    fs::create_dir_all(folder)?;
     let mut bytes = header(key, triangles.len(), settings);
+    let header_len = bytes.len();
     encode(mesh, &mut bytes);
-    // Written whole beside the file, then moved into place, so a crash never
-    // leaves half a file under the key.
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, &bytes)?;
-    // A file under the key is one a read just rejected; Windows renames
-    // onto no existing file, so it goes first.
-    match fs::remove_file(&path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => (),
-    }
-    fs::rename(&temporary, &path)?;
-    let name = path.file_name().and_then(|name| name.to_str());
+    crate::atomic_file::replace(&path, &bytes)?;
+    crate::atomic_file::remove_stale(folder);
+    prune(folder, zone, &path, |other| {
+        // A different scale changes just the three headroom values. Recompute
+        // its key with today's geometry, collision, liquids and build rules.
+        let Some(prefix) = read_prefix(other, header_len) else {
+            return false;
+        };
+        let Some(room) = stored_room(&prefix) else {
+            return false;
+        };
+        if room.map(f32::to_bits) == settings.room.map(f32::to_bits) {
+            return false;
+        }
+        let alternate = Settings { room, ..*settings };
+        let Some(other_key) = self::key(triangles, world, &alternate) else {
+            return false;
+        };
+        self::path(directory, zone, other_key).as_deref() == Some(other)
+            && prefix == header(other_key, triangles.len(), &alternate)
+    })?;
+    Ok(bytes.len())
+}
+
+// Magic, format, key and triangle count precede settings_values.
+const SETTINGS_AT: usize = MAGIC.len() + 4 + 8 + 8;
+
+fn stored_room(prefix: &[u8]) -> Option<[f32; 3]> {
+    // room follows the first nine floats in settings_values.
+    const ROOM_AT: usize = SETTINGS_AT + 9 * size_of::<f32>();
+    Some(Reader(prefix.get(ROOM_AT..)?).point()?.to_array())
+}
+
+fn prune(
+    folder: &Path,
+    zone: &str,
+    current: &Path,
+    matches: impl Fn(&Path) -> bool,
+) -> io::Result<()> {
+    let mut others = Vec::new();
     for entry in fs::read_dir(folder)?.flatten() {
-        let other = entry.file_name();
-        let Some(other) = other.to_str() else {
+        let path = entry.path();
+        let Some((owner, key)) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.rsplit_once('-'))
+        else {
             continue;
         };
-        // The zone's files under other keys, and any temp file a crash left.
-        let stale = Some(other) != name
-            && other
-                .strip_suffix(".bin")
-                .or_else(|| other.strip_suffix(".tmp"))
-                .and_then(|stem| stem.rsplit_once('-'))
-                .is_some_and(|(owner, _)| owner == zone);
-        if stale {
-            fs::remove_file(entry.path())?;
+        if owner != zone
+            || key.len() != 16
+            || !key.bytes().all(|b| b.is_ascii_hexdigit())
+            || path == current
+        {
+            continue;
+        }
+        match path.extension().and_then(|s| s.to_str()) {
+            Some("bin") => others.push((entry.metadata().and_then(|m| m.modified()).ok(), path)),
+            // The old single-writer cache left these after a crash.
+            Some("tmp") => fs::remove_file(path)?,
+            _ => {}
         }
     }
-    Ok(bytes.len())
+    others.sort_unstable();
+    let mut kept = false;
+    for (_, path) in others.into_iter().rev() {
+        if !kept && matches(&path) {
+            kept = true;
+        } else if let Err(error) = fs::remove_file(path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// The fields of `settings` that change a build.
