@@ -1,0 +1,3 @@
+fixes:
+  - "Headless healers can cast again when their spell gem is ready, without logging back in. They also recognize blindness on nearby group members."
+  - "Pullers now announce incoming creatures immediately after a mana check. Only a repeat of the same incoming call waits ten seconds."

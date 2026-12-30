@@ -156,13 +156,12 @@ fn a_kill_leaves_the_second_creature_of_the_same_area_open_for_the_next_pull() {
     assert_eq!(party.retry(12), Phase::WalkOut([0., -80., 3.75]));
 }
 
-#[test]
-fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
-    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+fn with_healer(hard: bool) -> Party {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
     plan["roles"][2] = "healer".into();
+    plan["spawns"][0]["hard"] = hard.into();
     party.plan = serde_json::from_value(plan).unwrap();
     let mut caster = attacker();
     caster.spawn_id = 90;
@@ -171,28 +170,84 @@ fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
     caster.name = "Tavi".into();
     party.event(0, 0, WorldEvent::Despawn(90));
     party.event(0, 0, WorldEvent::Spawns(vec![caster]));
-    let line = |party: &mut Party, second, text: &str| {
-        let update = WorldUpdate::Chat(ChatLine {
-            channel: ChannelName::Group,
-            sender: Some("Tavi".into()),
-            target: None,
-            message: Message {
-                message: None,
-                message_hex: None,
-                text: text.into(),
-                item_links: vec![],
-            },
-            source: Source::Server,
-            message_type: None,
-            tongue: None,
-        });
-        let now = party.start + Duration::from_secs(second);
-        party.slots[0].host.apply(&update, now, &mut party.output);
-    };
+    party
+}
+
+fn line(party: &mut Party, second: u64, text: &str) {
+    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+    let update = WorldUpdate::Chat(ChatLine {
+        channel: ChannelName::Group,
+        sender: Some("Tavi".into()),
+        target: None,
+        message: Message {
+            message: None,
+            message_hex: None,
+            text: text.into(),
+            item_links: vec![],
+        },
+        source: Source::Server,
+        message_type: None,
+        tongue: None,
+    });
+    let now = party.start + Duration::from_secs(second);
+    party.slots[0].host.apply(&update, now, &mut party.output);
+}
+
+#[test]
+fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
+    let mut party = with_healer(false);
     line(&mut party, 0, "low mana, hold pulls");
     assert_eq!(party.tick(0), Phase::Hold);
     line(&mut party, 1, "ready");
     assert!(matches!(party.retry(1), Phase::WalkOut(_)));
     line(&mut party, 2, "oom");
     assert!(matches!(party.tick(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn a_quick_hard_pull_announces_the_tag_right_after_the_mana_check() {
+    use eq_network_game::chat::{ChatCommand, OutboundChat};
+    let mut party = with_healer(true);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert!(party.slots[0].host.group_line(party.start, false));
+    line(&mut party, 1, "ready");
+    assert!(matches!(party.retry(1), Phase::WalkOut(_)));
+    party.walk_to(2, 27., 55.);
+    assert!(matches!(party.tick(2), Phase::Tag(42, _)));
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let now = party.start + Duration::from_secs(3);
+    let host = &mut party.slots[0].host;
+    assert!(host.group_line(now, true));
+    assert!(!host.group_line(now + Duration::from_secs(1), true));
+    let lines: Vec<_> = party.sent[0]
+        .try_iter()
+        .filter_map(|command| {
+            if let ClientCommand::Chat(stamped) = command
+                && let ChatCommand::InAdmission {
+                    message: OutboundChat::Group(text),
+                    ..
+                } = stamped.command
+            {
+                return Some(text);
+            }
+            None
+        })
+        .collect();
+    assert_eq!(lines, ["mana check", "inc a patrol"]);
+}
+
+#[test]
+fn only_the_same_incoming_line_waits_ten_seconds() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let host = &mut party.slots[0].host;
+    let at = |second| party.start + Duration::from_secs(second);
+    host.announce_pull(42, at(0));
+    assert!(host.group_line(at(0), true));
+    host.announce_pull(45, at(1));
+    assert!(host.group_line(at(1), true));
+    host.announce_pull(42, at(2));
+    assert!(!host.group_line(at(9), true));
+    assert!(host.group_line(at(10), true));
+    assert!(!host.group_line(at(11), true));
 }

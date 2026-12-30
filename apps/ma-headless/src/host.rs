@@ -899,7 +899,7 @@ impl Host {
         if self.done() {
             return;
         }
-        self.world.tick_spawns(now);
+        self.world.tick(now, &self.motion.spells);
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
