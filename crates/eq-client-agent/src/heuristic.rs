@@ -49,6 +49,7 @@ pub struct HeuristicMeleePolicy {
     assisted: Option<(Key, u64)>,
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
+    pub(crate) used_confirmed_assist: bool,
     rear: crate::steering::RearGuard,
     consider: AutoConsider,
 }
@@ -123,47 +124,97 @@ fn current_role(obs: &Obs) -> Option<Role> {
     }
 }
 
-fn opponent(obs: &Obs, role: Role) -> Option<&ActorObs> {
-    let runner = |actor: &ActorObs| crate::goal::fleeing(actor, obs.self_state.pos);
-    if role != Role::MainTank
-        && let Some(actor) = actors(obs)
-            .filter(|a| eligible(obs, a) && runner(a))
-            .min_by(|a, b| {
-                (Some(key(a)) != obs.target.as_ref().map(key))
-                    .cmp(&(Some(key(b)) != obs.target.as_ref().map(key)))
-                    .then_with(|| a.distance.total_cmp(&b.distance))
-                    .then_with(|| key(a).cmp(&key(b)))
-            })
-    {
-        return Some(actor);
+/// Version recorded alongside trajectories. The observation layout is unchanged.
+pub(crate) const TARGET_TIE_RULE_VERSION: u8 = 1;
+
+fn same_health_band(a: Option<u8>, b: Option<u8>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.abs_diff(b) <= 5,
+        (None, None) => true,
+        _ => false,
     }
-    // A solo camper already fighting a valid opponent need not restart the
-    // attack each time one NPC's five-second victim record expires.
-    if role == Role::Solo
-        && matches!(obs.goal, Goal::HoldCamp { .. })
-        && obs.self_state.auto_attack_on
-        && let Some(current) = obs.target.as_ref().filter(|a| eligible(obs, a))
-        && current.combat.in_melee_range
-    {
-        return Some(current);
-    }
-    let selected = obs.target.as_ref().map(key);
-    // A tank protects group members first, then itself, then finishes a
-    // runner before starting a fresh fight. Keep the current target on ties.
-    let priority = |actor: &ActorObs| {
-        (
-            role == Role::MainTank && actor.combat.hitting_group_member.is_none(),
-            role != Role::MeleeDps && !threatened_by(actor),
-            role == Role::MainTank && !runner(actor),
-            selected != Some(key(actor)),
-        )
+}
+
+fn tank_choice(obs: &Obs) -> Option<Key> {
+    let Goal::AssistMember {
+        member_spawn_id,
+        member_revision,
+        role: Role::MeleeDps,
+    } = obs.goal
+    else {
+        return None;
     };
-    actors(obs).filter(|a| eligible(obs, a)).min_by(|a, b| {
-        priority(a)
-            .cmp(&priority(b))
+    let tank = (member_spawn_id, member_revision);
+    if !member(obs, tank) {
+        return None;
+    }
+    let swing = member_opponent(obs, tank).map(|opponent| (member_spawn_id, opponent));
+    let attackers = actors(obs)
+        .filter(|a| a.kind == ActorKind::Npc && living(a))
+        .filter_map(|a| Some((key(a), a.combat.hitting_group_member?)));
+    crate::tank_opponent(member_spawn_id, swing.into_iter(), attackers)
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Rank {
+    Runner,
+    Committed,
+    ProtectGroup,
+    Fight,
+    Fresh,
+}
+
+/// Anchor the tie set to the nearest eligible opponent at the best rank.
+/// Compare each candidate directly to that one, inclusive at 2 units and
+/// 5 HP percentage points. Two unknown health values tie with each other,
+/// never with a known value. Equal nearest distances use the lowest spawn ID.
+/// Pairwise comparisons could chain a tie across the entire group.
+fn opponent(obs: &Obs, role: Role, confirmed: Option<AssistSelection>) -> Option<&ActorObs> {
+    let selected = obs.target.as_ref().map(key);
+    let solo_fight = role == Role::Solo
+        && matches!(obs.goal, Goal::HoldCamp { .. })
+        && obs.self_state.auto_attack_on;
+    let rank = |actor: &ActorObs| {
+        let runner = crate::goal::fleeing(actor, obs.self_state.pos);
+        let priority = if role != Role::MainTank && runner {
+            Rank::Runner
+        } else if confirmed.is_some_and(|a| a.target == key(actor))
+            || (solo_fight && selected == Some(key(actor)) && actor.combat.in_melee_range)
+        {
+            // Honor a confirmed assist and the solo melee commitment.
+            // A selected target alone has neither privilege.
+            Rank::Committed
+        } else if role == Role::MainTank && actor.combat.hitting_group_member.is_some() {
+            Rank::ProtectGroup
+        } else if role == Role::MeleeDps || threatened_by(actor) {
+            Rank::Fight
+        } else {
+            Rank::Fresh
+        };
+        (priority, role == Role::MainTank && !runner)
+    };
+    let candidates = || actors(obs).filter(|a| eligible(obs, a));
+    let nearest = candidates().min_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
             .then_with(|| a.distance.total_cmp(&b.distance))
             .then_with(|| key(a).cmp(&key(b)))
-    })
+    })?;
+    let best = rank(nearest);
+    let tank = tank_choice(obs);
+    let preference = |a: &ActorObs| (selected != Some(key(a)), tank != Some(key(a)), a.hp_pct);
+    candidates()
+        .filter(|a| {
+            rank(a) == best
+                && a.distance <= nearest.distance + 2.
+                && same_health_band(a.hp_pct, nearest.hp_pct)
+        })
+        .min_by(|a, b| {
+            preference(a)
+                .cmp(&preference(b))
+                .then_with(|| a.distance.total_cmp(&b.distance))
+                .then_with(|| key(a).cmp(&key(b)))
+        })
 }
 
 fn skill(me: &SelfObs, actor: &ActorObs, role: Role) -> Option<Ability> {
@@ -389,6 +440,7 @@ impl HeuristicMeleePolicy {
     /// changed the selected actor, posture or recovery timer.
     #[must_use]
     pub fn decide(&mut self, step: &AgentStepInput) -> AgentIntent {
+        self.used_confirmed_assist = false;
         let obs = &step.obs;
         let scope = Scope {
             agent: step.agent_id,
@@ -412,8 +464,13 @@ impl HeuristicMeleePolicy {
         self.rear.observe(obs);
         self.settle(obs);
         if self.confirmed.is_some_and(|a| {
-            obs.target.as_ref().map(key) != Some(a.target)
-                || !member(obs, a.member)
+            obs.target.as_ref().is_none_or(|actor| {
+                // An unknown con still needs the receipt to request /consider.
+                key(actor) != a.target
+                    || !living(actor)
+                    || actor.kind != ActorKind::Npc
+                    || (actor.con_known && !eligible(obs, actor))
+            }) || !member(obs, a.member)
                 || !matches!(obs.goal,Goal::AssistMember{member_spawn_id,member_revision,..}
                 if a.member == (member_spawn_id,member_revision))
         }) {
@@ -569,7 +626,7 @@ impl HeuristicMeleePolicy {
         let Some(role) = current_role(obs) else {
             return idle;
         };
-        let chosen = opponent(obs, role);
+        let chosen = opponent(obs, role, self.confirmed);
         if !matches!(obs.goal, Goal::AssistMember { .. }) {
             self.assisted = None;
             self.last_opponent = None;
@@ -584,6 +641,10 @@ impl HeuristicMeleePolicy {
                 idle.combat.target = Some(self.pick(obs, actor));
                 return idle;
             }
+            // Count only decisions the receipt changed, excluding a runner
+            // or a current target that would also win the ordinary tie.
+            self.used_confirmed_assist = self.confirmed.is_some_and(|a| a.target == key(actor))
+                && opponent(obs, role, None).map(key) != Some(key(actor));
             let mut fight = AgentIntent {
                 locomotion: stick(
                     key(actor),
@@ -648,11 +709,14 @@ impl HeuristicMeleePolicy {
 }
 
 #[cfg(test)]
+mod ties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ActionOutcome, TickBatch};
 
-    fn input() -> AgentStepInput {
+    pub(super) fn input() -> AgentStepInput {
         let data: TickBatch =
             serde_json::from_str(include_str!("../fixtures/v1/ipc_tick_batch.json")).unwrap();
         let mut step = data.steps.into_iter().next().unwrap();
@@ -1596,6 +1660,62 @@ mod tests {
     }
 
     #[test]
+    fn an_assist_expires_on_death_loss_revocation_or_replacement() {
+        for change in 0..4 {
+            let mut step = assist();
+            let mut policy = HeuristicMeleePolicy::default();
+            let origin = step.tick_id;
+            assert!(matches!(
+                policy.decide(&step).combat.target,
+                Some(Target::Assist { .. })
+            ));
+            step.obs.target = input().obs.target;
+            evidence(
+                &mut step,
+                origin,
+                Stage::Confirmed(ConfirmationKind::TargetChanged),
+            );
+            assert!(matches!(
+                policy.decide(&step).locomotion,
+                Motion::StickTarget { spawn_id: 91, .. }
+            ));
+            assert_eq!(policy.confirmed.unwrap().target, (91, 12));
+            advance(&mut step);
+            match change {
+                0 => step.obs.target.as_mut().unwrap().posture = PostureKind::Dead,
+                1 => step.obs.target = None,
+                2 => step.obs.target.as_mut().unwrap().combat.goal_authorized = false,
+                _ => {
+                    policy.selection = Selection::Waiting {
+                        tick: step.tick_id,
+                        action: Target::Assist {
+                            member_spawn_id: 8,
+                            member_revision: 3,
+                        },
+                    };
+                    step.obs.target.as_mut().unwrap().spawn_id = 92;
+                    let next = step.tick_id;
+                    evidence(
+                        &mut step,
+                        next,
+                        Stage::Confirmed(ConfirmationKind::TargetChanged),
+                    );
+                }
+            }
+            let next = policy.decide(&step);
+            assert!(!matches!(
+                next.locomotion,
+                Motion::StickTarget { spawn_id: 91, .. }
+            ));
+            assert_eq!(
+                policy.confirmed.map(|a| a.target),
+                (change == 3).then_some((92, 12))
+            );
+            assert!(!policy.used_confirmed_assist);
+        }
+    }
+
+    #[test]
     fn a_free_damage_dealer_asks_the_member_which_of_two_attackers_to_fight() {
         let mut step = input();
         step.obs.goal = Goal::AssistMember {
@@ -1644,6 +1764,23 @@ mod tests {
             policy.decide(&step).locomotion,
             Motion::StickTarget { spawn_id: 91, .. }
         ));
+
+        assert!(policy.used_confirmed_assist);
+        advance(&mut step);
+        step.obs
+            .nearby
+            .iter_mut()
+            .find(|a| a.spawn_id == 92)
+            .unwrap()
+            .distance = 3.;
+        assert!(matches!(
+            policy.decide(&step).locomotion,
+            Motion::StickTarget { spawn_id: 91, .. }
+        ));
+        assert!(
+            !policy.used_confirmed_assist,
+            "ordinary tie already keeps 91"
+        );
 
         // A single attacker needs no question.
         step.obs.target = None;

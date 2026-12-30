@@ -336,6 +336,7 @@ impl ControlTimeline {
             tick_id: self.tick,
             episode_reset,
             recurrent_reset: episode_reset,
+            target_attribution: crate::TargetAttribution::Other,
             fallback_tick: false,
             source: self.authority.source(self.policy.clone()),
             obs,

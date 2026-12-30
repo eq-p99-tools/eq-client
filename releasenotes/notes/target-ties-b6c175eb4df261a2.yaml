@@ -1,0 +1,2 @@
+features:
+  - 'Melee agents keep their current opponent in close ties and prefer the tank''s opponent next. Recording reports include the tie rule version and the number of decisions changed by a confirmed assist.'

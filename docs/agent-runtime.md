@@ -98,8 +98,10 @@ member on a new opponent can prompt an earlier check. The helper stays
 put until it has an eligible opponent.
 
 When several opponents attack the group, a free damage dealer checks
-whom the member is fighting before it picks one. Without an answer it
-takes the nearest.
+whom the member is fighting before it picks one. A confirmed assist
+comes after a runner and before ordinary choices. The answer expires
+when the target dies, disappears, loses permission or is replaced.
+Without an answer the helper uses the normal ranking and tie rule.
 
 For a camp or movement point the driver checks horizontal distance
 and height above or below the destination floor separately. Both must
@@ -194,3 +196,17 @@ a partial frame after the reported bytes. If the report is missing, the
 counts disagree, or the writer reports a loss or error, warn and read only
 complete frames. Discard the last episode of each session, keeping earlier
 complete episodes.
+
+### Target ties
+
+Version 1 compares each eligible opponent at the best combat rank to
+the nearest one at that rank. Equal nearest distances use the lowest
+spawn ID as the reference. A tie includes both limits, 2 distance units
+and 5 health percentage points. Two unknown health values match each
+other. A known value never matches an unknown one.
+
+Keep the current target if it is in that set. Otherwise prefer the
+assisted member's opponent, then lower health, shorter distance and
+lower spawn ID. The helper uses the last melee swing it saw from that
+member, including a miss. Without a swing it uses an attacker whose
+victim is the member. Neither observation authorizes an attack by itself.
