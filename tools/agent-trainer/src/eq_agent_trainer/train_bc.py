@@ -2213,11 +2213,16 @@ def load_episodes_from_paths(
             shared_ms_for_tank = _recording_clock_ms(res.frames)
             tank_times, tank_targets = build_tank_target_timeline(res.frames, shared_ms_for_tank)
 
-        def _seg_tank_targets(seg: EpisodeSegment) -> tuple[int | None, ...] | None:
-            if shared_ms_for_tank is None or not tank_times:
+        def _seg_tank_targets(
+            seg: EpisodeSegment,
+            shared_ms: dict[int, int] | None = shared_ms_for_tank,
+            t_times: list[int] = tank_times,
+            t_targets: list[int | None] = tank_targets,
+        ) -> tuple[int | None, ...] | None:
+            if shared_ms is None or not t_times:
                 return None
             return tuple(
-                lookup_tank_target_spawn_id(tank_times, tank_targets, shared_ms_for_tank[f_idx])
+                lookup_tank_target_spawn_id(t_times, t_targets, shared_ms[f_idx])
                 for f_idx in seg.frame_indices
             )
 

@@ -77,7 +77,7 @@ class RecordingReport:
     group_lines_spoken: bool | None = None
     # Optional target tie-break rule version recorded by the heuristic policy (None on older runs).
     target_tie_rule_version: int | None = None
-    # Optional informational count of recorded steps where an assist was requested (None on older runs).
+    # Optional count of recorded steps requesting an assist (informational; None on older runs).
     assists_requested: int | None = None
 
     def __post_init__(self) -> None:

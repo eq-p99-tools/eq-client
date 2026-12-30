@@ -183,7 +183,12 @@ def test_tie_set_health_before_distance_unknown_hp_and_all_out_of_reach() -> Non
         spawn_id=301, revision=1, distance=16.0, hp_pct=50, in_melee_range=False, is_hitting_me=True
     )
     mob_unk = make_actor(
-        spawn_id=150, revision=1, distance=8.0, hp_pct=None, in_melee_range=False, is_hitting_me=True
+        spawn_id=150,
+        revision=1,
+        distance=8.0,
+        hp_pct=None,
+        in_melee_range=False,
+        is_hitting_me=True,
     )
     mobs = (mob_near_hi, mob_far_lo, mob_unk)
     obs = _clean_solo_obs(role="MainTank", nearby=mobs)
@@ -282,9 +287,7 @@ def test_supervision_equal_flip_and_stay_diagnostics() -> None:
 
     # 1. Switching FROM outside tie set (mob_far) TO mob_b -> multi-positive {0, 1}, NOT suppressed.
     obs_from_far = _clean_solo_obs(role="MainTank", nearby=mobs, target=mob_far)
-    sup_switch = build_target_training_supervision(
-        obs_from_far, mobs, TARGET_PTR_ENTITY_OFFSET + 1
-    )
+    sup_switch = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_ENTITY_OFFSET + 1)
     assert bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 0])
     assert bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 1])
     assert not bool(sup_switch.positive_mask[TARGET_PTR_ENTITY_OFFSET + 2])
@@ -674,7 +677,7 @@ def test_train_bc_writes_gameplay_target_metrics_and_warns_on_stay_worse_rank(
         ["--dataset", str(eq_path), "--run-dir", str(run_dir), "--no-tie-set-loss"]
     )
     assert args.no_tie_set_loss is True
-    assert DEFAULT_TARGET_QUALITY_BARS == TargetQualityBars()
+    assert TargetQualityBars() == DEFAULT_TARGET_QUALITY_BARS
     assert evaluate_target_quality_bars(
         res.best_val_metrics.gameplay_target_metrics.all,
         helpers=res.best_val_metrics.gameplay_target_metrics.helpers,

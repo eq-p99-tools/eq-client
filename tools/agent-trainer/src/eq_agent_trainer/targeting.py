@@ -141,9 +141,7 @@ class TargetGameplayReport:
 
 
 def _group_member_present(obs: AgentObservation, member_key: tuple[int, int]) -> bool:
-    return any(
-        m.spawn_id == member_key[0] and m.revision == member_key[1] for m in obs.group
-    )
+    return any(m.spawn_id == member_key[0] and m.revision == member_key[1] for m in obs.group)
 
 
 def current_role(obs: AgentObservation) -> str | None:
@@ -319,9 +317,7 @@ def compute_target_tie_set(
          before step 5.
     """
     role = current_role(obs)
-    cur_key = (
-        None if obs.target is None else (obs.target.spawn_id, obs.target.revision)
-    )
+    cur_key = None if obs.target is None else (obs.target.spawn_id, obs.target.revision)
     cur_slot: int | None = None
     for j, actor in enumerate(ordered_entities):
         if cur_key is not None and (actor.spawn_id, actor.revision) == cur_key:
@@ -340,11 +336,7 @@ def compute_target_tie_set(
         )
 
     self_pos = obs.self_state.pos
-    solo_fight = (
-        role == "Solo"
-        and obs.goal.kind == "HoldCamp"
-        and obs.self_state.auto_attack_on
-    )
+    solo_fight = role == "Solo" and obs.goal.kind == "HoldCamp" and obs.self_state.auto_attack_on
     eligible_ranks: dict[int, int] = {}
     for j, actor in enumerate(ordered_entities):
         if is_eligible_opponent(obs, actor):
@@ -386,9 +378,7 @@ def compute_target_tie_set(
 
     # Step 3: Lowest known HP within +hp_eps inclusive (unknown loses to known; all unknown stays).
     known_hps = [
-        int(ordered_entities[j].hp_pct)
-        for j in cands
-        if ordered_entities[j].hp_pct is not None
+        int(ordered_entities[j].hp_pct) for j in cands if ordered_entities[j].hp_pct is not None
     ]
     if known_hps:
         min_hp = min(known_hps)
@@ -526,9 +516,7 @@ def build_target_training_supervision(
     )
 
 
-def assist_goal_group_slot(
-    obs: AgentObservation, ordered_group: Sequence[GroupMemberObs]
-) -> int:
+def assist_goal_group_slot(obs: AgentObservation, ordered_group: Sequence[GroupMemberObs]) -> int:
     """Return the `ordered_group` index (`0..5`) of an `AssistMember` goal, or `-1`."""
     if (
         obs.goal.kind != "AssistMember"
@@ -656,9 +644,8 @@ def _compute_slice_metrics(
             if role_filter is not None and rc not in role_filter:
                 continue
 
-            if (
-                ep.target_stay_best_outside_tie is not None
-                and bool(ep.target_stay_best_outside_tie[t])
+            if ep.target_stay_best_outside_tie is not None and bool(
+                ep.target_stay_best_outside_tie[t]
             ):
                 stay_best_outside += 1
             if ep.target_stay_worse_rank is not None and bool(ep.target_stay_worse_rank[t]):
@@ -734,9 +721,7 @@ def _compute_slice_metrics(
                     helper_hits += 1
 
     fighting_seconds = fighting_ticks / TICKS_PER_SECOND
-    needless_per_hr = (
-        needless / (fighting_seconds / 3600.0) if fighting_seconds > 0.0 else None
-    )
+    needless_per_hr = needless / (fighting_seconds / 3600.0) if fighting_seconds > 0.0 else None
     return TargetGameplaySliceMetrics(
         wrong_rank_count=wrong_rank,
         clear_choice_tp=clear_tp,
