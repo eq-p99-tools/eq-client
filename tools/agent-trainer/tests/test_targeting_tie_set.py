@@ -35,6 +35,7 @@ from eq_agent_trainer.dataset import (
 )
 from eq_agent_trainer.featurizer import (
     TARGET_PTR_ASSIST_OFFSET,
+    TARGET_PTR_CLEAR,
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
     TARGET_PTR_NO_CHANGE,
@@ -339,6 +340,58 @@ def test_supervision_equal_flip_legacy_kept_switch_and_stay_diagnostics() -> Non
     assert not sup_worse.stay_best_rank_outside_tie
     assert sup_worse.stay_worse_rank
     assert not sup_worse.suppress_target_loss
+
+    # 7. Legacy `Assist` away from a kept best-rank target -> suppressed as legacy kept switch;
+    # `Clear` stays supervised!
+    sup_assist_kept = build_target_training_supervision(
+        obs_from_far, mobs, TARGET_PTR_ASSIST_OFFSET + 0
+    )
+    assert sup_assist_kept.suppress_target_loss
+    assert sup_assist_kept.legacy_switch_from_kept
+    assert not sup_assist_kept.flipped_between_equals
+
+    sup_clear_kept = build_target_training_supervision(obs_from_far, mobs, TARGET_PTR_CLEAR)
+    assert not sup_clear_kept.suppress_target_loss
+    assert not sup_clear_kept.legacy_switch_from_kept
+    assert bool(sup_clear_kept.positive_mask[TARGET_PTR_CLEAR])
+
+
+def test_legacy_assist_away_from_kept_target_suppressed_and_excluded_from_grading() -> None:
+    """Legacy `Assist` on a kept best-rank target skips loss, missed_switches, assist_or_tank."""
+    raw_grp = make_group_obs(tick_ms=2000)
+    mob_a = make_actor(spawn_id=501, revision=7, distance=8.0, hp_pct=80, hitting_group_member=101)
+    mob_b = make_actor(spawn_id=502, revision=9, distance=12.0, hp_pct=90, hitting_group_member=101)
+    # Helper already has permitted best-rank mob_a (`present_target_keeps=True`), yet legacy
+    # recording emits `Assist(tank)` while tank is on mob_b.
+    obs_kept = dataclasses.replace(raw_grp, target=mob_a, nearby=(mob_a, mob_b), events=())
+    f0 = _frame(
+        obs_kept,
+        tick_id=0,
+        target_action=TargetAction(kind="Assist", member_spawn_id=101, member_revision=2),
+    )
+    f1 = _frame(
+        dataclasses.replace(obs_kept, tick_ms=2100),
+        tick_id=1,
+        target_action=TargetAction(kind="Clear"),
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=2, device="cpu", use_bf16=False)
+    ep = prepare_episode((1, 20, 1), [f0, f1], cfg, tank_target_spawn_ids=[502, 502])
+    assert ep.target_loss_suppressed is not None
+    assert ep.target_legacy_kept_switch is not None
+    assert bool(ep.target_loss_suppressed[0])
+    assert bool(ep.target_legacy_kept_switch[0])
+    assert not bool(ep.target_loss_suppressed[1])  # Clear stays taught!
+    assert not bool(ep.target_legacy_kept_switch[1])
+
+    # Model stays (`NoChange`) on both ticks: tick 0 (legacy Assist) is NOT missed and NOT in
+    # assist_or_tank_direct; tick 1 (Clear) IS missed!
+    preds = EpisodeActionPredictions.empty(2)
+    preds.ptr_valid[:] = True
+    rep = compute_gameplay_target_metrics([ep], [preds])
+    assert rep.all.suppressed_legacy_kept_switches == 1
+    assert rep.all.suppressed_equal_flips == 0
+    assert rep.all.missed_switches == 1  # only tick 1 (Clear), not tick 0 (legacy Assist)
+    assert rep.helpers.assist_or_tank_direct_support == 0
 
 
 def test_masked_head_set_loss_matches_ce_for_singleton_and_respects_ties_and_suppression() -> None:

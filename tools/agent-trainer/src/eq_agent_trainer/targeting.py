@@ -477,9 +477,10 @@ def build_target_training_supervision(
       present target of `best_rank` is kept), every opponent in `tie_slots` is marked positive
       so training never forces memorization of arbitrary lowest-ID tie-breaks.
     - On older recordings where `present_target_keeps` is True yet `gt_ptr` selects another
-      creature, target loss is suppressed while keeping other heads intact: switches between
-      two members of `tie_slots` set `flipped_between_equals=True`, and all other switches away
-      from a kept target (e.g., to a closer creature) set `legacy_switch_from_kept=True`.
+      creature or requests an `Assist`, target loss is suppressed while keeping other heads
+      intact (`Clear` stays supervised): switches between two members of `tie_slots` set
+      `flipped_between_equals=True`, and all other switches/`Assist` away from a kept target
+      set `legacy_switch_from_kept=True`.
     """
     tie_set = compute_target_tie_set(
         obs,
@@ -504,6 +505,8 @@ def build_target_training_supervision(
         pos[gt_ptr] = True
         cur_slot = tie_set.current_target_slot
         cur_rank = None if cur_slot is None else tie_set.eligible_ranks.get(cur_slot)
+        is_assist = TARGET_PTR_ASSIST_OFFSET <= gt_ptr < TARGET_PTR_ENTITY_OFFSET
+        legacy_assist_from_kept = is_assist and tie_set.present_target_keeps
         stay_best_outside = (
             gt_ptr == TARGET_PTR_NO_CHANGE
             and cur_slot is not None
@@ -519,9 +522,9 @@ def build_target_training_supervision(
         )
         return TargetSupervision(
             positive_mask=pos,
-            suppress_target_loss=False,
+            suppress_target_loss=legacy_assist_from_kept,
             flipped_between_equals=False,
-            legacy_switch_from_kept=False,
+            legacy_switch_from_kept=legacy_assist_from_kept,
             stay_best_rank_outside_tie=stay_best_outside,
             stay_worse_rank=stay_worse,
             tie_set=tie_set,
@@ -836,6 +839,7 @@ def _compute_slice_metrics(
                     rc == ROLE_CODE_MELEE_DPS
                     and assist_slot >= 0
                     and gt_ptr == TARGET_PTR_ASSIST_OFFSET + assist_slot
+                    and not is_suppressed
                 ):
                     assist_direct_sup += 1
                     if pr_ptr == gt_ptr or (
