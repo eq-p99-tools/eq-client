@@ -117,12 +117,12 @@ fn missing(slot: Option<View<'_>>, slots: &[Option<View<'_>>]) -> Option<&'stati
         }
         if !listed
             && owns
-            && !group.accepted
+            && group.accepted.is_none()
             && other
                 .peers
                 .iter()
-                .zip(&other.sent)
-                .any(|(peer, sent)| peer == &group.me && *sent)
+                .zip(&other.offers)
+                .any(|(peer, offers)| peer == &group.me && offers.attempts > 0)
         {
             return Some("invitation queued without observed acceptance");
         }
@@ -134,7 +134,7 @@ fn missing(slot: Option<View<'_>>, slots: &[Option<View<'_>>]) -> Option<&'stati
         return Some("leader not in this zone or not uniquely visible");
     }
     if !leader && world.group().is_none() {
-        return Some(if group.accepted {
+        return Some(if group.accepted.is_some() {
             "acceptance queued without roster confirmation"
         } else if world
             .group_invitation()

@@ -386,10 +386,11 @@ impl Host {
             self.sight = crate::run::camp::Sight::default();
             self.camp_phase = None;
             self.signals.reset_admission();
-        } else if self.slot == 1
-            && let Some(group) = &mut self.group
-        {
-            group.people.observe(&self.world, update, true);
+            if let Some(group) = &mut self.group {
+                group.reset_admission();
+            }
+        } else if let Some(group) = &mut self.group {
+            group.observe(self.slot, &self.world, update);
         } else if self.queue.group_managed {
             self.people.observe(&self.world, update, false);
             self.signals.receive(&self.world, update, now, &self.agents);
@@ -870,7 +871,9 @@ impl Host {
             return;
         };
         if let (Some(agent), Some(group)) = (&mut self.controller, &mut self.group) {
-            group.step(&self.world, agent, &self.queue, commands);
+            group.step(&self.world, agent, &self.queue, commands, |command| {
+                self.queue.invite(command)
+            });
         }
     }
 

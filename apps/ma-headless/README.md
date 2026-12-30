@@ -96,9 +96,12 @@ During setup, followers accept only a current invitation from the
 configured leader and decline other invitations. The headless leader
 declines all incoming invitations during setup. Only one invitation
 can wait at a time. Let a decline finish before inviting a follower
-from a watched client. Each queued invitation consumes that
-peer's attempt for this login, including after a refusal or timeout. A new
-launch starts a fresh setup. No automatic disband or retry occurs.
+from a watched client. Slot 1 invites each visible agent or planned person
+up to three times, 30 seconds apart, until they appear in its group window.
+An ungrouped follower can accept a new offer from the leader if the first
+answer was lost. It answers each offer at most once. Standard error reports
+offers, acceptances and joins by slot or person number. No automatic disband
+occurs.
 
 Without planned people, setup allows two minutes after admission. All headless slots must see the
 configured leader, exact membership and each peer in the zone before the
@@ -140,8 +143,7 @@ names and chat even with `--record-debug-text`.
 
 With people, setup allows five minutes after admission. Each agent must
 see the leader, all other agents and all essential people in its group
-window and in the zone. Slot 1 invites each visible person up to three
-times, 30 seconds apart. Allow 30 seconds to answer the last offer.
+window and in the zone. Allow 30 seconds to answer the last offer.
 After 90 seconds an unseen optional person can be skipped. An absent
 essential person prevents the start. A full group can start without
 waiting for optional people. No other names are invited.
@@ -296,9 +298,10 @@ At the gathering point, each survivor checks its own group window and
 visible companions. It waits up to 15 seconds for missing roster entries,
 late arrivals or silent members, then camps. A confirmed logout logs
 "retreated". A member who dies and wakes in the camp zone ignores the old
-"run" and defends itself without starting another fight. On hearing a
-crossing report it logs out separately after any current fight. A report
-from before its death counts too, and so does its own crossing.
+"run" and defends itself on the way back. If it regroups at camp before
+a crossing report, it can retreat with the group on a new call. If it is
+still separated when it learns of a crossing, it logs out after any
+current fight. A report from before its death or its own crossing counts too.
 
 For a zone-line plan the host prepares the destination navigation map
 before login, including both scale profiles when they differ. The first
@@ -461,7 +464,8 @@ is known to be low, and every essential caster agent must answer. It waits up
 to 12 seconds, because a caster that has just said something else may only
 speak again after ten. A person has five seconds and can stay silent unless
 low. If an agent stays silent, the puller asks again after 30 seconds. A
-Warrior never owes a mana reply. The whole lines "oom?", "lom?", "mana?",
+Warrior never owes a mana reply. The mana check ignores "low mana" and
+"ready" from members whose class has no mana. The whole lines "oom?", "lom?", "mana?",
 "are you oom", "are you oom?", "you oom" and "you oom?" also ask for a check.
 
 A missing essential member blocks the pull. Ordinary lines wait ten seconds

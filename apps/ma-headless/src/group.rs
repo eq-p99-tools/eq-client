@@ -5,7 +5,10 @@ mod people;
 pub(crate) use people::People;
 
 use eq_client_agent::{AgentController, CommandContext, SocialAction};
-use eq_client_core::{Capability, outbox::Sender, world::ClientWorld};
+use eq_client_core::{
+    Capability, ClientCommand, WorldEvent, WorldUpdate, group::GroupUpdate, outbox::Sender,
+    world::ClientWorld,
+};
 
 pub(crate) struct Group {
     pub(crate) agents: Vec<String>,
@@ -13,8 +16,8 @@ pub(crate) struct Group {
     me: String,
     leader: String,
     peers: Vec<String>,
-    sent: Vec<bool>,
-    accepted: bool,
+    offers: Vec<people::Offers>,
+    accepted: Option<u64>,
 }
 
 impl Group {
@@ -33,9 +36,9 @@ impl Group {
             people: People::default(),
             me,
             leader,
-            sent: vec![false; peers.len()],
+            offers: vec![people::Offers::default(); peers.len()],
             peers,
-            accepted: false,
+            accepted: None,
         }
     }
 
@@ -57,14 +60,37 @@ impl Group {
                     .is_some_and(|name| name.eq_ignore_ascii_case(&self.leader))
                     && (!self.people.is_empty() || group.members.len() == self.peers.len())
                     && self.people.ready(world, self.me == self.leader)
-                    && self.peers.iter().all(|peer| {
-                        group
-                            .members
-                            .iter()
-                            .any(|name| name.eq_ignore_ascii_case(peer))
-                            && unique_player(world, peer)
-                    })
+                    && self
+                        .peers
+                        .iter()
+                        .all(|peer| people::listed(world, peer) && unique_player(world, peer))
             })
+    }
+
+    pub(crate) fn reset_admission(&mut self) {
+        // Invitation IDs are local to the worker's current admission.
+        self.accepted = None;
+    }
+
+    pub(crate) fn observe(&mut self, slot: u32, world: &ClientWorld, update: &WorldUpdate) {
+        if self.me == self.leader {
+            self.people.observe(world, update, true);
+            if let WorldUpdate::Game(WorldEvent::Group(event)) = update {
+                for (index, (peer, offers)) in self.peers.iter().zip(&mut self.offers).enumerate() {
+                    offers.observe(world, event, peer, people::Invitee::Slot(index + 2));
+                }
+            }
+        } else if let WorldUpdate::Game(WorldEvent::Group(GroupUpdate::Following { inviter })) =
+            update
+            && inviter.eq_ignore_ascii_case(&self.leader)
+        {
+            let leader = if self.agents[0] == self.leader {
+                "slot 1"
+            } else {
+                "external leader"
+            };
+            eprintln!("slot {slot} accepted invitation from {leader}");
+        }
     }
 
     pub fn step(
@@ -73,6 +99,7 @@ impl Group {
         agent: &mut AgentController,
         sender: &dyn Sender,
         commands: CommandContext,
+        mut send: impl FnMut(ClientCommand) -> bool,
     ) {
         if !self.admitted(world) {
             return;
@@ -89,9 +116,11 @@ impl Group {
                 // the offer or a different invitation takes its place.
                 let action = SocialAction::GroupDecline { invitation_id };
                 let _ = agent.setup_group(world, sender, commands, action);
-            } else if !self.accepted && world.group().is_none() {
+            } else if self.accepted != Some(invitation_id) && world.group().is_none() {
                 let action = SocialAction::GroupAccept { invitation_id };
-                self.accepted = agent.setup_group(world, sender, commands, action).is_ok();
+                if agent.setup_group(world, sender, commands, action).is_ok() {
+                    self.accepted = Some(invitation_id);
+                }
             }
             return;
         }
@@ -109,27 +138,10 @@ impl Group {
         {
             return;
         }
-        for (peer, sent) in self.peers.iter().zip(&mut self.sent) {
-            if *sent
-                || world.group().is_some_and(|group| {
-                    group
-                        .members
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(peer))
-                })
-            {
-                continue;
+        for (peer, offers) in self.peers.iter().zip(&mut self.offers) {
+            if !people::listed(world, peer) {
+                offers.step(world, commands, peer, &mut send);
             }
-            let Some(spawn) = world.group_member(peer) else {
-                continue;
-            };
-            let action = SocialAction::GroupInvite {
-                spawn_id: spawn.state.spawn_id,
-                revision: spawn.revision,
-            };
-            // A busy queue has sent nothing. Once queued, even a refusal or
-            // an unanswered invitation consumes this peer's one attempt.
-            *sent = agent.setup_group(world, sender, commands, action).is_ok();
         }
     }
 }

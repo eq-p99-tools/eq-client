@@ -1,2 +1,3 @@
 fixes:
   - "A full camp group now starts as soon as all agents and required people are present, even if an optional player cannot join."
+  - "During group setup, the headless leader retries missed invitations twice, 30 seconds apart. Ungrouped agents can accept a fresh invitation after a lost reply."
