@@ -151,6 +151,29 @@ If a shot is already in flight, the puller waits out the original two
 seconds for confirmation. A confirmed tag still gets an incoming call
 and a trip home. Nobody replaces the tank.
 
+A person can also heal or pull. Set `healer_player` or `puller_player`
+to a distinct name in both lists. Leave the corresponding agent role
+out of `roles`. Nobody replaces a person who dies or leaves.
+
+- A player healer can sit. Before the tag the agent puller needs to
+  see them alive in camp with known health at or above the rest limit.
+  After rejoining they must say `ready`. After three idle minutes the
+  puller checks readiness as for a player tank.
+- Before leaving for a hard spawn or a group of at least three visible
+  creatures within 30 units (including the target), the puller needs
+  `ready` from the healer in the last two minutes. It asks `ready?` at
+  most once every five minutes for this check.
+- If the player healer dies or leaves, the retreat health threshold
+  rises from 30% to 50%. The attacker count and two-death rule still
+  apply. The group defends itself even during a mana break.
+- A player puller chooses the pull. Their group `inc` or `inc <name>`
+  puts members on watch for 60 seconds without choosing an opponent.
+  They resume normal rest afterwards. Neither silence nor standing
+  still releases an attacker outside camp. Members go to the puller
+  on `help` in group chat or below 30% health within 150 units of camp.
+  They also respond if the creature arrives, hits another member or
+  the puller dies or leaves. They never start another pull themselves.
+
 An essential person can type `afk` or `brb` in group chat to hold new
 pulls. Type `back` or `ready` to resume. Moving, standing up or a swing
 resumes too, once the person has been still for ten seconds since the
@@ -184,7 +207,7 @@ The others can continue without a departed damage dealer.
 
 At the start an agent tank says "tanking" and the puller says "pulling" in
 group chat. After a death the tank says "tanking" once on returning to
-the group so the others know the tank is back. If the puller dies,
+the group so the others know the tank is back. If the agent puller dies,
 the next living melee member says "pulling" and takes over.
 The configured puller comes first, followed
 by the agent tank and melee damage dealers in slot order. A tank who pulls
@@ -499,13 +522,18 @@ slot failed.
 A camp plan can set `"essential_roles": ["healer"]` (the default), and
 `"essential_players": ["Name"]` for people listed in `players`. A spawn entry can set `"hard": true`.
 The puller checks only before leaving. It pauses for "low mana", "low mana, hold pulls"
-(also "lom" and "oom") from an essential member until "ready" or 90 seconds
+(also "lom" and "oom") from an essential agent until "ready" or 90 seconds
 of silence. Casters repeat every 30 seconds while low between pulls.
+
+A low mana call from an essential player who casts lasts until `ready`.
+Only the puller asks `ready?` after 90 seconds and every three minutes
+thereafter. A break ending does not clear low mana.
 
 Before a hard pull the puller says "mana check", unless an essential member
 is known to be low, and every essential caster agent must answer. It waits up
 to 12 seconds, because a caster that has just said something else may only
-speak again after ten. A person has five seconds and can stay silent unless
+speak again after ten. A person other than the named healer has five
+seconds and can stay silent unless
 low. If an agent stays silent, the puller asks again after 30 seconds. A
 Warrior never owes a mana reply. The mana check ignores "low mana" and
 "ready" from members whose class has no mana. The whole lines "oom?", "lom?", "mana?",

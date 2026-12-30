@@ -15,13 +15,19 @@ const GATHER_WAIT: Duration = Duration::from_secs(15);
 
 const QUIET: Duration = Duration::from_secs(5);
 
-fn losing(dead: usize, living: usize, total: usize, attackers: usize) -> Option<&'static str> {
+fn losing(
+    dead: usize,
+    living: usize,
+    total: usize,
+    attackers: usize,
+    limit: usize,
+) -> Option<&'static str> {
     if attackers == 0 {
         // Whatever it cost, the fight is over. There is nothing to run from.
         None
     } else if dead >= 2 {
         Some("two members dead")
-    } else if living > 0 && total < 30 * living && attackers >= 2 * living {
+    } else if living > 0 && total < limit * living && attackers >= 2 * living {
         Some("group critically low and outnumbered")
     } else {
         None
@@ -144,7 +150,7 @@ impl Retreat {
 
 impl Host {
     // Treat unknown health as full. Each attacker is counted only once.
-    fn danger(&self, now: Instant) -> Option<&'static str> {
+    fn danger(&self, plan: &Plan, now: Instant) -> Option<&'static str> {
         let world = self.pull_world(now)?;
         let me = world.player()?;
         let roster = observed_roster(world);
@@ -164,7 +170,26 @@ impl Host {
                 total += usize::from(row.hp_pct.unwrap_or(100));
             }
         }
-        losing(dead, living, total, self.camp_threats(now).count())
+        // The ordinary attacker and death checks still apply. A departed
+        // healer removes support but is not another death.
+        let missing = plan.healer_player.as_ref().is_some_and(|name| {
+            !roster.iter().any(|row| {
+                row.name.eq_ignore_ascii_case(name)
+                    && !self.retreat.fell(name)
+                    && row.hp_pct != Some(0)
+                    && row
+                        .spawn_id
+                        .and_then(|id| world.spawn(id))
+                        .is_some_and(|s| !s.is_corpse())
+            })
+        });
+        losing(
+            dead,
+            living,
+            total,
+            self.camp_threats(now).count(),
+            if missing { 50 } else { 30 },
+        )
     }
 
     fn regrouped(&self, plan: &Plan, now: Instant) -> bool {
@@ -204,7 +229,7 @@ impl Host {
             direct <= limit && self.route_left(point).is_none_or(|left| left <= limit)
         });
         if !heard {
-            if exit.is_none() || self.danger(now).is_none() {
+            if exit.is_none() || self.danger(plan, now).is_none() {
                 return;
             }
             self.announce_run();
@@ -406,11 +431,11 @@ mod tests {
     use super::*;
     #[test]
     fn two_deaths_or_under_thirty_percent_and_two_attackers_each() {
-        assert!(losing(2, 1, 100, 1).is_some());
-        assert!(losing(2, 1, 100, 0).is_none());
-        assert!(losing(1, 2, 60, 4).is_none());
-        assert!(losing(1, 2, 59, 3).is_none());
-        assert!(losing(1, 2, 59, 4).is_some());
-        assert!(losing(0, 3, 89, 6).is_some());
+        assert!(losing(2, 1, 100, 1, 30).is_some());
+        assert!(losing(2, 1, 100, 0, 30).is_none());
+        assert!(losing(1, 2, 60, 4, 30).is_none());
+        assert!(losing(1, 2, 59, 3, 30).is_none());
+        assert!(losing(1, 2, 59, 4, 30).is_some());
+        assert!(losing(0, 3, 89, 6, 30).is_some());
     }
 }

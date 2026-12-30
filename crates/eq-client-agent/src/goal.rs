@@ -12,12 +12,20 @@ use std::{collections::BTreeMap, time::Duration};
 mod chase;
 pub(crate) use chase::{Chases, fleeing};
 
+#[derive(Debug, Default, PartialEq, Eq)]
+enum PullMode {
+    #[default]
+    Camp,
+    Watch,
+    Returning,
+    Retreat,
+}
+
 /// Veto targets for one member. A returning puller ignores held attackers.
 /// During a group retreat, every escaping member ignores all attackers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PullHold {
-    returning: bool,
-    retreating: bool,
+    mode: PullMode,
     held: std::collections::BTreeSet<(u16, u64)>,
     follows_tank: bool,
 }
@@ -26,8 +34,11 @@ impl PullHold {
     /// Bind the coordinator's list using this client's own spawn revisions.
     pub fn new(returning: bool, held: impl IntoIterator<Item = (u16, u64)>) -> Self {
         Self {
-            returning,
-            retreating: false,
+            mode: if returning {
+                PullMode::Returning
+            } else {
+                PullMode::Camp
+            },
             held: held.into_iter().collect(),
             follows_tank: false,
         }
@@ -36,7 +47,7 @@ impl PullHold {
     /// During escape the veto includes new arrivals and personal attackers.
     pub fn retreat() -> Self {
         Self {
-            retreating: true,
+            mode: PullMode::Retreat,
             ..Self::default()
         }
     }
@@ -49,12 +60,23 @@ impl PullHold {
         self
     }
 
+    /// Stand by for an incoming pull without authorizing a target.
+    #[must_use]
+    pub fn watch_incoming(mut self, watching: bool) -> Self {
+        if watching && self.mode == PullMode::Camp {
+            self.mode = PullMode::Watch;
+        }
+        self
+    }
+
     pub(crate) fn veto(&self, id: u16, revision: u64, hitting_me: bool) -> bool {
-        self.retreating || (self.returning || !hitting_me) && self.held.contains(&(id, revision))
+        self.mode == PullMode::Retreat
+            || (self.mode == PullMode::Returning || !hitting_me)
+                && self.held.contains(&(id, revision))
     }
 
     pub(crate) fn lists(&self, key: (u16, u64)) -> bool {
-        self.retreating || self.held.contains(&key)
+        self.mode == PullMode::Retreat || self.held.contains(&key)
     }
 
     pub(crate) fn holds(&self, actor: &ActorObs) -> bool {
@@ -167,7 +189,7 @@ impl GoalSource {
             && hp_pct < self.until
             && (self.health_rest || (!in_combat && hp_pct < self.below));
         let lowest = hp_pct.min(self.mana.unwrap_or(100));
-        if under_attack || lowest >= self.until {
+        if under_attack || self.hold.mode == PullMode::Watch || lowest >= self.until {
             self.rest = None;
         } else if self.rest.is_none()
             && lowest < self.below

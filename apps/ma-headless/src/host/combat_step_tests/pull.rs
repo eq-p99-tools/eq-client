@@ -10,6 +10,8 @@ mod gate;
 mod handover;
 #[path = "person.rs"]
 mod person;
+#[path = "player_roles.rs"]
+mod player_roles;
 #[path = "ranged.rs"]
 mod ranged;
 #[path = "retreat.rs"]

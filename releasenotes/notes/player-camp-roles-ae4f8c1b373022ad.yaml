@@ -1,0 +1,2 @@
+features:
+  - "A managed camp can now name a player as healer or puller with `healer_player` or `puller_player`. The group waits for the healer to recover and responds to the puller's `help` call."
