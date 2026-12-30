@@ -279,21 +279,17 @@ fn inc_keeps_a_multiword_name_and_does_not_answer_a_mana_check() {
 }
 
 #[test]
-fn an_incoming_call_shares_the_chat_budget_and_cannot_outlive_the_pull() {
+fn an_incoming_call_bypasses_spacing_but_cannot_outlive_the_pull() {
     let now = Instant::now();
     let mut s = Signals::default();
     s.sent(Kind::Check, now);
     s.incoming = Some(("a patrol".into(), now + Duration::from_secs(15)));
     assert_eq!(
-        s.outgoing(now + Duration::from_secs(9), None, (50, 80), true),
-        None
-    );
-    assert_eq!(
-        s.outgoing(now + Duration::from_secs(10), None, (50, 80), true),
+        s.outgoing(now + Duration::from_secs(1), None, (50, 80), true),
         Some(Kind::Incoming)
     );
     assert_eq!(
-        s.outgoing(now + Duration::from_secs(11), None, (50, 80), false),
+        s.outgoing(now + Duration::from_secs(2), None, (50, 80), false),
         None
     );
     assert!(s.incoming.is_none());

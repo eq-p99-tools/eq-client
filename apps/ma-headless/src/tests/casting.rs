@@ -87,6 +87,88 @@ fn sent() -> Rig {
     rig
 }
 
+#[track_caller]
+fn land_heal(rig: &mut Rig) {
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().expect("expected a heal") else {
+        panic!("expected a gem press")
+    };
+    assert_eq!(cmd.stamp.session_id, 7);
+    let CastCommand::Spell {
+        gem: 1,
+        request_id,
+        spell_id: 73,
+        target_id: 42,
+    } = cmd.command
+    else {
+        panic!("wrong heal or patient")
+    };
+    rig.receive(ClientEvent::World(pending()));
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::ProducerSettled {
+            producer: CastProducerKey::Gem { request_id },
+            outcome: CastProducerOutcome::StatePublished,
+        },
+    })));
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Began {
+        caster_id: 9,
+        spell_id: 73,
+        duration_ms: 1000,
+    })));
+    rig.now += Duration::from_secs(1);
+    rig.host
+        .apply(&effect(9, 42, 73, 4), rig.now, &mut rig.output);
+    assert!(rig.host.cast.is_none());
+    rig.receive(ClientEvent::World(WorldEvent::Spell(
+        SpellUpdate::BarRefresh {
+            slot: 1,
+            spell_id: 73,
+            reduction_ms: 0,
+        },
+    )));
+    assert!(!rig.host.world.casting().holds_item_use());
+}
+
+#[test]
+fn a_healer_uses_the_same_gem_twice_in_one_admission() {
+    let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    let mut event = entered(7);
+    let ClientEvent::World(WorldEvent::Entered {
+        player,
+        capabilities,
+        ..
+    }) = &mut event
+    else {
+        unreachable!()
+    };
+    capabilities.push(Capability::Casting);
+    player.class = Some(2);
+    player.mana = 100;
+    player.posture = Some(eq_client_core::PostureState::Standing);
+    player.memorized_spells[1] = Some(73);
+    rig.host.motion.spells = spells::Spells::heal();
+    rig.receive(event);
+    rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.host.configure_healer(vec![60]);
+    add_wounded_guest(&mut rig);
+    rig.host.bind(rig.now, &mut rig.output, Some(Phase::Hold));
+    rig.tick(0);
+    land_heal(&mut rig);
+
+    // The healer's one-second retry has passed, but the gem is still cooling down.
+    rig.now += Duration::from_secs(2);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 30,
+    }));
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    rig.now += Duration::from_secs(2);
+    rig.tick(0);
+    land_heal(&mut rig);
+}
+
 fn effect(caster_id: u16, target_id: u16, spell_id: u16, effect_flag: u8) -> WorldUpdate {
     WorldUpdate::Game(WorldEvent::SpellEffect(SpellEffect {
         target_id,

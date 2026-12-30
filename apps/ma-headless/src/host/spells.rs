@@ -19,15 +19,33 @@ impl eq_client_movement::attributes::SpellNames for Spells {
 impl Spells {
     #[cfg(test)]
     pub(super) fn example() -> Self {
+        Self::test_spell(&[(15, "456"), (86, "3"), (87, "74")])
+    }
+
+    #[cfg(test)]
+    pub(super) fn heal() -> Self {
+        // A level one Cleric's direct heal with a three-second recast.
+        Self::test_spell(&[
+            (9, "100"),
+            (15, "3000"),
+            (19, "5"),
+            (20, "25"),
+            (83, "1"),
+            (105, "1"),
+        ])
+    }
+
+    #[cfg(test)]
+    fn test_spell(values: &[(usize, &str)]) -> Self {
         let mut fields = vec!["0"; 220];
         fields[0] = "73";
         fields[1] = "Example";
         fields[13] = "1000";
         fields[14] = "123";
-        fields[15] = "456";
-        fields[86] = "3";
-        fields[87] = "74";
         fields[98] = "5";
+        for &(index, value) in values {
+            fields[index] = value;
+        }
         Self(Arc::new(Definitions::parse(
             &fields.join("^"),
             &eq_client_assets::spells::Layout::TITANIUM,

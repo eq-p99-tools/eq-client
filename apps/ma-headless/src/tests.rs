@@ -843,6 +843,11 @@ mod camp_zone_tests;
 pub(super) fn healer_with_guest() -> Host {
     let mut rig = Rig::new(8, &[]);
     rig.ready(7);
+    add_wounded_guest(&mut rig);
+    rig.host
+}
+
+fn add_wounded_guest(rig: &mut Rig) {
     rig.host.agents = vec!["Example".into()];
     rig.receive(ClientEvent::World(WorldEvent::Group(
         eq_client_core::group::GroupUpdate::Members {
@@ -858,5 +863,4 @@ pub(super) fn healer_with_guest() -> Host {
         spawn_id: 42,
         percent: 49,
     }));
-    rig.host
 }
