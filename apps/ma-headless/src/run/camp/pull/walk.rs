@@ -1,7 +1,7 @@
 //! One decision before the group's goals are bound. Only the puller's
 //! current observation nominates a target. Never resolve a new actor by ID.
 use super::super::{Orders, Phase};
-use super::{Key, Plan, Pull, Track, distance, local};
+use super::{Key, Observer, Plan, Pull, Track, distance, local};
 use crate::{
     host::{Host, Shot},
     session::Session,
@@ -280,7 +280,7 @@ impl Pull {
             let host = &session.host;
             let slot = host.slot as usize - 1;
             let track = &mut self.tracks[slot];
-            if let Some(help) = rescue(plan, host, now) {
+            if let Some(help) = rescue(plan, host, &self.observers[slot], now) {
                 directives[slot] = Some(help);
             } else if let Some((id, revision)) = track.cover.target {
                 directives[slot].get_or_insert(Phase::Cover(id, revision));
@@ -310,10 +310,13 @@ impl Pull {
 
 // At a distance there may be no combat lines. Go to the person,
 // never to an NPC picked from chat or a change in health.
-fn rescue(plan: &Plan, host: &Host, now: Instant) -> Option<Phase> {
+fn rescue(plan: &Plan, host: &Host, observer: &Observer, now: Instant) -> Option<Phase> {
     let name = plan.puller_player.as_ref()?;
     let world = host.pull_world(now)?;
-    if host.retreat.called() || host.retreat.bound() || host.camp_member(now)?.fighting {
+    // A fighter's own opponent keeps it out there. A healer has none, so
+    // it stays with the puller while the group still fights outside.
+    let caring = plan.healer(host.slot) && observer.fight_outside(plan, host, world, now);
+    if host.retreat.called() || host.retreat.bound() || host.camp_member(now)?.fighting && !caring {
         return None;
     }
     let row = eq_client_agent::observed_roster(world)
@@ -325,7 +328,7 @@ fn rescue(plan: &Plan, host: &Host, now: Instant) -> Option<Phase> {
     if away <= plan.radius
         || row.hp_pct == Some(0)
         || actor.is_corpse()
-        || !(host.pull_calls(key, now).1 || super::needs_help(row.hp_pct, away))
+        || !(caring || host.pull_calls(key, now).1 || super::needs_help(row.hp_pct, away))
     {
         return None;
     }

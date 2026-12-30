@@ -210,6 +210,9 @@ pub(super) struct Signals {
     low_question: Option<Instant>,
     asked_low: Option<Instant>,
     asked_healer: Option<Instant>,
+    // Whose mana the next and the last "ready?" is about.
+    ask_mana: Vec<(u16, u64)>,
+    asked_mana: Vec<(u16, u64)>,
     ask_tank: Option<(u16, u64)>,
     asked_tank: Option<((u16, u64), Instant)>,
     // Private, bounded and never serialized. No free-text rules.
@@ -367,24 +370,30 @@ impl Signals {
             .trim()
             .trim_end_matches(['!', '.', ','])
             .to_ascii_lowercase();
+        let yes = matches!(words.as_str(), "yes" | "yep" | "y" | "rdy");
+        let recovered = yes && self.asked_mana.contains(&member.binding);
         let status = match words.as_str() {
             "afk" | "brb" => Some(true),
             "ready" | "back" => Some(false),
-            "yes" | "yep" | "y" | "rdy"
-                if self
-                    .asked_tank
-                    .is_some_and(|(key, _)| key == member.binding) =>
+            _ if recovered
+                || yes
+                    && self
+                        .asked_tank
+                        .is_some_and(|(key, _)| key == member.binding) =>
             {
                 Some(false)
             }
             _ => None,
         };
         let signal = parse(member, channel, line, now);
-        let mana = signal.as_ref().and_then(|s| match s.kind {
-            Kind::Low => Some((true, now)),
-            Kind::Ready => Some((false, now)),
-            _ => None,
-        });
+        let mana = match signal.as_ref().map(|s| s.kind) {
+            Some(Kind::Low) => Some((true, now)),
+            Some(Kind::Ready) => Some((false, now)),
+            _ => recovered.then_some((false, now)),
+        };
+        if mana.is_some() {
+            self.asked_mana.retain(|key| *key != member.binding);
+        }
         self.speech.retain(|s| members.contains(&s.member));
         if let Some(s) = self.speech.iter_mut().find(|s| s.member == *member) {
             s.away = status.or(s.away);
@@ -499,6 +508,9 @@ impl Signals {
             self.roles.said_pull |= kind == Kind::Pulling;
             self.roles.pending = None;
         } else if kind == Kind::ReadyCheck {
+            if !self.ask_mana.is_empty() {
+                self.asked_mana = std::mem::take(&mut self.ask_mana);
+            }
             if self.low_question.take().is_some() {
                 self.asked_low = Some(now);
             }
@@ -745,25 +757,37 @@ impl Host {
         })
     }
 
-    pub(crate) fn ask_after_low(&mut self, since: Instant, now: Instant, spacing: Duration) {
+    pub(crate) fn ask_after_low(
+        &mut self,
+        key: (u16, u64),
+        since: Instant,
+        now: Instant,
+        spacing: Duration,
+    ) {
         if self
             .signals
             .asked_low
             .is_none_or(|at| at < since || now.saturating_duration_since(at) >= spacing)
         {
             self.signals.low_question = Some(since);
+            self.signals.ask_mana.push(key);
         }
     }
 
-    pub(crate) fn healer_question(&mut self, spacing: Option<Duration>, now: Instant) {
+    pub(crate) fn healer_question(
+        &mut self,
+        question: Option<((u16, u64), Duration)>,
+        now: Instant,
+    ) {
         self.signals.low_question = None;
-        self.signals.ask_healer = spacing
-            .filter(|&gap| {
-                self.signals
-                    .asked_healer
-                    .is_none_or(|last| now.saturating_duration_since(last) >= gap)
-            })
-            .map(|_| now);
+        self.signals.ask_mana.clear();
+        let question = question.filter(|&(_, gap)| {
+            self.signals
+                .asked_healer
+                .is_none_or(|last| now.saturating_duration_since(last) >= gap)
+        });
+        self.signals.ask_mana.extend(question.map(|(key, _)| key));
+        self.signals.ask_healer = question.map(|_| now);
     }
 
     pub(crate) fn tank_answered(&mut self) {

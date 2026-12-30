@@ -413,6 +413,19 @@ impl Observer {
         Some(if fighting { now } else { now + RESCUE_WAIT })
     }
 
+    /// Does a released attacker still fight a member away from camp?
+    fn fight_outside(&self, plan: &Plan, host: &Host, world: &ClientWorld, now: Instant) -> bool {
+        host.camp_threats(now).any(|(id, victim)| {
+            local(world, id).is_some_and(|k| self.released.contains_key(&k))
+                && world
+                    .player()
+                    .filter(|me| me.spawn_id == victim)
+                    .map(|me| me.position)
+                    .or_else(|| world.spawn(victim).map(|s| s.state.position))
+                    .is_some_and(|at| distance(plan, at) > plan.radius)
+        })
+    }
+
     fn observe(
         &mut self,
         view: &View<'_>,

@@ -162,7 +162,8 @@ out of `roles`. Nobody replaces a person who dies or leaves.
 - Before leaving for a hard spawn or a group of at least three visible
   creatures within 30 units (including the target), the puller needs
   `ready` from the healer in the last two minutes. It asks `ready?` at
-  most once every five minutes for this check.
+  most once every five minutes for this check. `yes`, `yep`, `y` and
+  `rdy` also answer the puller's question.
 - If a planned healer dies or leaves, the retreat health threshold
   rises from 30% to 50%. The attacker count and two-death rule still
   apply. The group defends itself even during a mana break.
@@ -178,7 +179,9 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   ends when that member can fight the attacker, when the puller returns
   to camp, dies or leaves, or 60 seconds after the call, whichever comes first.
   They adjust their route when the puller moves more than five units.
-  They never start another pull themselves.
+  They never start another pull themselves. An agent healer can heal
+  out there and stays with the puller until the group's fight outside
+  camp is over.
 
 An essential person can type `afk` or `brb` in group chat to hold new
 pulls. Type `back` or `ready` to resume. Moving, standing up or a swing

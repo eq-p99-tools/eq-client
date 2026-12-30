@@ -105,6 +105,24 @@ fn hard_or_crowded_requires_a_recent_answer() {
 }
 
 #[test]
+fn yes_answers_the_readiness_question_but_nothing_before_it() {
+    for low in [true, false] {
+        let mut p = group(false, !low);
+        if low {
+            line_at(&mut p, 0, "Guest", "lom", 0);
+        }
+        assert_eq!(p.tick(0), Phase::Hold);
+        say(&mut p, 0);
+        line_at(&mut p, 0, "Guest", "yes", 80);
+        assert_eq!(p.retry(80), Phase::Hold);
+        assert_eq!(p.retry(90), Phase::Hold);
+        assert!(say(&mut p, 90).contains(&"ready?".into()));
+        line_at(&mut p, 0, "Guest", "yep!", 95);
+        assert!(matches!(p.retry(95), Phase::WalkOut(_)));
+    }
+}
+
+#[test]
 fn rejoined_healer_must_answer_even_for_an_easy_pull() {
     let mut p = group(false, false);
     assert!(matches!(p.tick(0), Phase::WalkOut(_)));
@@ -343,6 +361,39 @@ fn distant_help_survives_the_walk_and_releases_late_blows() {
         }
         assert_eq!(p.tick(first_blow + 2), Phase::Return);
     }
+}
+
+#[test]
+fn an_agent_healer_stays_with_a_distant_fight_until_it_ends() {
+    let mut p = reach_puller(14);
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"] = serde_json::json!(["melee-dps", "main-tank", "healer"]);
+    plan["players"] = serde_json::json!(["Guest"]);
+    plan["essential_players"] = plan["players"].clone();
+    plan["puller_player"] = "Guest".into();
+    p.plan = serde_json::from_value(plan).unwrap();
+    put(&mut p, 14, 44, 280., 0.);
+    // The tank takes over from the puller at second 18.
+    for t in 14..=22 {
+        let victim = |slot| match (t < 18, slot) {
+            (true, _) => 91,
+            (false, 1) => 9,
+            _ => 44,
+        };
+        for i in 0..3 {
+            p.swing(i, t, 42, victim(i));
+        }
+        p.step(t);
+        assert_eq!(p.slots[0].host.camp_phase, Some(Phase::Hold), "{t}");
+        assert!(
+            matches!(p.slots[2].host.camp_phase, Some(Phase::WalkOut(_))),
+            "left the fight at second {t}"
+        );
+    }
+    p.event(2, 23, WorldEvent::Despawn(42));
+    p.step(24);
+    assert_eq!(p.slots[2].host.camp_phase, Some(Phase::Return));
 }
 
 #[test]

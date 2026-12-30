@@ -76,7 +76,7 @@ impl Person {
             && let Some(since) = self.low
             && now.saturating_duration_since(since) >= Duration::from_secs(90)
         {
-            host.ask_after_low(since, now, IDLE);
+            host.ask_after_low(key, since, now, IDLE);
         }
         self.active.get_or_insert(now);
         if changed || swung || spoke {
@@ -197,10 +197,8 @@ impl Watch {
             && p.ready
                 .is_none_or(|at| now.saturating_duration_since(at) > Duration::from_secs(120));
         if idle || stale || p.rejoined {
-            host.healer_question(
-                Some(if hard { Duration::from_secs(300) } else { IDLE }),
-                now,
-            );
+            let spacing = if hard { Duration::from_secs(300) } else { IDLE };
+            host.healer_question(p.last.map(|(key, ..)| (key, spacing)), now);
             return false;
         }
         true
