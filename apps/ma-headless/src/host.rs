@@ -393,13 +393,17 @@ impl Host {
         }
     }
 
+    fn note_death(&mut self, update: &WorldUpdate) {
+        if self.queue.group_managed {
+            self.retreat.death(&self.world, update);
+        }
+    }
+
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
-        if self.queue.group_managed {
-            self.retreat.death(&self.world, update);
-        }
+        self.note_death(update);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
@@ -789,6 +793,10 @@ impl Host {
         self.controller
             .as_ref()
             .is_some_and(|agent| agent.approach_deferred(key, self.elapsed(now)))
+    }
+
+    pub(crate) fn rest_below(&self) -> u8 {
+        self.options.rest_below()
     }
 
     pub(crate) fn camp_rested(&self, now: Instant) -> bool {

@@ -338,7 +338,7 @@ impl Phase {
                     y,
                     z,
                     stop_radius: 3.,
-                })
+                });
             }
             Self::WalkOut([x, y, z]) => launch.set_goal(GoalDirective::MoveTo {
                 x,

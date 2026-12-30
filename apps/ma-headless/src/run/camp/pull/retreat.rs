@@ -4,13 +4,16 @@ use super::super::{Exit, Phase, point_arrived, point_height_allowance};
 use super::{Plan, distance, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
-use eq_client_core::{WorldEvent, WorldUpdate, world::ClientWorld};
+use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
 use std::{collections::BTreeSet, time::Instant};
 
 const QUIET: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn losing(dead: usize, living: usize, total: usize, attackers: usize) -> Option<&'static str> {
-    if dead >= 2 {
+    if attackers == 0 {
+        // Whatever it cost, the fight is over. There is nothing to run from.
+        None
+    } else if dead >= 2 {
         Some("two members dead")
     } else if living > 0 && total < 30 * living && attackers >= 2 * living {
         Some("group critically low and outnumbered")
@@ -266,27 +269,54 @@ impl Host {
         }
     }
 
-    pub(super) fn recovered(&self, now: Instant) -> bool {
+    fn recovered(&self, now: Instant) -> bool {
         self.retreat
             .quiet
             .is_some_and(|t| now.saturating_duration_since(t) >= QUIET)
             && self.camp_rested(now)
+            && self.everyone_up(now)
     }
 
-    pub(super) fn resume_crossing(&mut self, plan: &Plan, now: Instant) {
-        if let Some(Exit::ZoneLine { point, .. }) = &plan.escape
-            && matches!(self.retreat.transfer, Transfer::Crossing)
-            && matches!(self.retreat.phase, Some(Phase::Defend(_)))
-            && self.recovered(now)
-        {
-            self.retreat.quiet = None;
-            self.retreat.escape = Escape::Waiting;
-            self.retreat.phase = Some(Phase::Escape(*point));
+    // Each member sees who is low and who still sits, itself and a person
+    // included. Sitting can mean a rest for mana. Nobody waits for the dead.
+    fn everyone_up(&self, now: Instant) -> bool {
+        self.pull_world(now).is_some_and(|world| {
+            let sits = |id| world.posture(id) == Some(PostureState::Sitting);
+            !world.player().is_some_and(|me| sits(me.spawn_id))
+                && observed_roster(world).iter().all(|row| {
+                    self.retreat.fell(&row.name)
+                        || row.hp_pct == Some(0)
+                        || !row.spawn_id.is_some_and(sits)
+                            && row.hp_pct.is_none_or(|hp| hp >= self.rest_below())
+                })
+        })
+    }
+
+    /// Each member decides alone when to go back to camp. Once someone has
+    /// crossed the line, the others follow instead, however far away.
+    pub(super) fn regroup(&mut self, plan: &Plan, now: Instant, crossed: bool) {
+        let rested = match self.retreat.phase {
+            None => crossed && self.camp_rested(now),
+            Some(Phase::Defend(_)) => self.recovered(now),
+            _ => false,
+        };
+        if !rested || self.retreat.bound() {
+            return;
+        }
+        if crossed && let Some(Exit::ZoneLine { point, .. }) = &plan.escape {
+            self.retreat = Retreat {
+                phase: Some(Phase::Escape(*point)),
+                transfer: Transfer::Crossing,
+                fallen: std::mem::take(&mut self.retreat.fallen),
+                ..Retreat::default()
+            };
             self.set_hold(PullHold::retreat());
+        } else {
+            self.resume_camp();
         }
     }
 
-    pub(super) fn resume_camp(&mut self) {
+    fn resume_camp(&mut self) {
         self.retreat = Retreat::default();
         self.clear_run();
         self.set_hold(PullHold::default());
@@ -311,7 +341,8 @@ mod tests {
     use super::*;
     #[test]
     fn two_deaths_or_under_thirty_percent_and_two_attackers_each() {
-        assert!(losing(2, 1, 100, 0).is_some());
+        assert!(losing(2, 1, 100, 1).is_some());
+        assert!(losing(2, 1, 100, 0).is_none());
         assert!(losing(1, 2, 60, 4).is_none());
         assert!(losing(1, 2, 59, 3).is_none());
         assert!(losing(1, 2, 59, 4).is_some());

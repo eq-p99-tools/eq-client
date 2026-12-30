@@ -207,7 +207,8 @@ hits it, because the tank takes that one back. A fleeing opponent still
 comes first.
 
 Each character judges danger from its own roster and attacks. Retreat
-requires a declared escape within range. Two deaths trigger it. So does
+requires a declared escape within range and an attacker. Two deaths
+trigger it. So does
 average health below 30% among the living with at least two distinct
 attackers per living member. Missing health counts as full. A death counts
 until the group regathers safely. A single high-level attacker alone never
@@ -228,9 +229,9 @@ Choose a post where the guards attack these enemies. For a zone line, put
 the first point beyond the boundary and the gathering point just inside
 the named destination. Both kinds accept an optional `max_distance` in
 units, which defaults to 300. Arriving at the source coordinates alone
-never counts as a transfer. If someone has already crossed, a member
-who stops to fight resumes the crossing after five quiet seconds and
-enough rest. Once all survivors still in the plan have
+never counts as a transfer. Once someone has crossed, the others follow
+however far away they are, after five quiet seconds and enough rest if
+they had to stop and fight. Once all survivors still in the plan have
 crossed and gathered, they sit and camp together. A confirmed logout
 then logs "retreated". A member who dies and wakes up in the camp zone
 doesn't start the same escape again.
@@ -243,8 +244,9 @@ no orders. Without a reachable escape the call brings members to
 the anchor. After reaching guards or failing to make half a unit of progress
 for five seconds, members defend where they stand, including tank Taunt
 and pursuit relative to that spot. Hurt members sit and rest there once
-the fight ends. Once quiet for five seconds and rested,
-they return to camp and can pull again.
+the fight ends. Each member goes back to camp by itself after five quiet
+seconds, once it is rested and nobody it sees in the group, itself
+included, is low or still sitting. Then the group can pull again.
 
 Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.
