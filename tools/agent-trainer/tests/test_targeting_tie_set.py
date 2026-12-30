@@ -35,7 +35,6 @@ from eq_agent_trainer.dataset import (
 )
 from eq_agent_trainer.featurizer import (
     TARGET_PTR_ASSIST_OFFSET,
-    TARGET_PTR_CLEAR,
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
     TARGET_PTR_NO_CHANGE,
@@ -596,7 +595,9 @@ def test_needless_switches_missed_tolerance_fighting_dt_and_legacy_exclusion() -
     obs_wait = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=None, tick_ms=1250)
     obs_sw = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=None, tick_ms=1500)
     obs_keep_a = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_a, tick_ms=1750)
-    obs_keep_a2 = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_a, tick_ms=2000)
+    obs_keep_a2 = _clean_solo_obs(
+        role="MainTank", nearby=(mob_a, mob_b), target=mob_a, tick_ms=2000
+    )
     obs_legacy = _clean_solo_obs(role="MainTank", nearby=(mob_a, mob_b), target=mob_b, tick_ms=2250)
     obs_hlp_same = dataclasses.replace(
         raw_grp, tick_ms=2500, target=mob_a, nearby=(mob_a, mob_b), events=()
@@ -612,7 +613,9 @@ def test_needless_switches_missed_tolerance_fighting_dt_and_legacy_exclusion() -
     frames = [
         _frame(obs_idle, tick_id=0, target_action=None),
         _frame(obs_wait, tick_id=1, target_action=None),
-        _frame(obs_sw, tick_id=2, target_action=TargetAction(kind="Select", spawn_id=801, revision=1)),
+        _frame(
+            obs_sw, tick_id=2, target_action=TargetAction(kind="Select", spawn_id=801, revision=1)
+        ),
         _frame(obs_keep_a, tick_id=3, target_action=None),
         _frame(obs_keep_a2, tick_id=4, target_action=None),
         _frame(
@@ -853,9 +856,7 @@ def test_recorded_new_rule_group_fight_passes_every_bar() -> None:
 
     cfg = BCTrainConfig(burn_in=0, train_len=4, device="cpu", use_bf16=False)
     ep_tank = prepare_episode((0, 1, 1), tank_frames, cfg)
-    ep_dps = prepare_episode(
-        (1, 2, 2), dps_frames, cfg, tank_target_spawn_ids=[901, 901, 901, 901]
-    )
+    ep_dps = prepare_episode((1, 2, 2), dps_frames, cfg, tank_target_spawn_ids=[901, 901, 901, 901])
 
     # Feed recorded ground-truth choices directly as the model's predictions (and baseline).
     eps = [ep_tank, ep_dps]

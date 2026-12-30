@@ -781,7 +781,9 @@ def _compute_slice_metrics(
                     if ep.target_legacy_kept_switch is not None
                     else False
                 )
-                is_suppressed = is_equal_flip or is_legacy_kept or bool(ep.target_loss_suppressed[t])
+                is_suppressed = (
+                    is_equal_flip or is_legacy_kept or bool(ep.target_loss_suppressed[t])
+                )
                 if is_equal_flip:
                     suppressed_flips += 1
                 elif is_legacy_kept:

@@ -178,7 +178,7 @@ class BCTrainConfig:
     # When True, also save `model_epoch_NNN.pt` after each epoch alongside `model_best.pt`.
     keep_epochs: bool = False
     # Use multi-positive set loss over the narrowed best-rank tie set (tank -> in_melee_range ->
-    # min_hp+5 -> min_dist+2) and suppress target loss on switches away from a kept best-rank target.
+    # min_hp+5 -> min_dist+2) and suppress target loss on switches away from a kept target.
     use_tie_set_loss: bool = True
 
     def __post_init__(self) -> None:
