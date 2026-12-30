@@ -106,7 +106,11 @@ class RecordingReport:
                 if type(gap.lost) is not int or gap.lost <= 0:
                     raise InvalidRecordingGaps("gap lost must be a positive integer")
                 previous = gap.after_frames
-            if sum(gap.lost for gap in self.gaps) != self.lost:
+            # The writer counts every unwritten submission, including a failed tail.
+            gap_losses = sum(gap.lost for gap in self.gaps)
+            if gap_losses > self.lost:
+                raise InvalidRecordingGaps("gap losses exceed report lost")
+            if self.error is None and gap_losses != self.lost:
                 raise InvalidRecordingGaps("gap losses must sum to report lost")
         if self.target_tie_rule_version is not None and (
             isinstance(self.target_tie_rule_version, bool)
@@ -2220,7 +2224,10 @@ def check_recording_integrity(
         reasons.append(f"bytes mismatch (report={report.bytes}, file={actual_bytes})")
     if report.frames != parsed_frames:
         reasons.append(f"frames mismatch (report={report.frames}, parsed={parsed_frames})")
-    if report.gaps and reasons:
+    # After a write error the counts describe a prefix. A partial next frame
+    # does not invalidate gaps inside that prefix.
+    prefix_complete = actual_bytes >= report.bytes and parsed_frames >= report.frames
+    if report.gaps and reasons and (report.error is None or not prefix_complete):
         raise InvalidRecordingGaps("Cannot verify gap offsets: " + "; ".join(reasons))
     if report.error is not None:
         reasons.append(f"error={report.error!r}")

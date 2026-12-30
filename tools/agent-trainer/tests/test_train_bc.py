@@ -33,6 +33,7 @@ from eq_agent_trainer.dataset import (
     check_recording_velocity_sanity,
     inspect_recording,
     read_eqtraj_checked,
+    read_eqtraj_header,
     read_recording_exclusions,
     read_recording_report,
     recording_exclude_path,
@@ -796,6 +797,9 @@ def test_multiple_gap_offsets_count_written_frames_only(tmp_path: Path) -> None:
     "override",
     [
         {"lost": 2},
+        {"lost": 5},
+        {"error": "io", "lost": 2},
+        {"error": "io", "frames": 13},
         {"bytes": 1},
         {"frames": 11},
         {"gaps": None},
@@ -822,12 +826,43 @@ def test_invalid_gaps_never_fall_back_to_tail_recovery(
         )
 
 
-def test_gap_survives_incomplete_tail_recovery(tmp_path: Path) -> None:
+@pytest.mark.parametrize("lost, partial", [(3, False), (5, False), (3, True), (5, True)])
+def test_gap_survives_incomplete_tail_recovery(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, lost: int, partial: bool
+) -> None:
     path = tmp_path / "error.eqtraj"
-    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io")
+    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io", lost=lost)
+    if partial:
+        tail = tmp_path / "tail.eqtraj"
+        _gap_recording(tail, _slot(1, 2, length=1), [])
+        with tail.open("rb") as stream:
+            read_eqtraj_header(stream)
+            frame = stream.read()
+        with path.open("ab") as stream:
+            stream.write(frame[: len(frame) // 2])
+        assert read_eqtraj_checked(path).truncated
     episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert "Incomplete recording" in caplog.text and "error='io'" in caplog.text
     assert [(ep.key[2], ep.length) for ep in episodes] == [(1, 2), (1, 2)]
     assert episodes[1].recurrent_reset[0]
+
+
+def test_gap_recovery_accepts_extra_complete_frames(tmp_path: Path) -> None:
+    path = tmp_path / "extra.eqtraj"
+    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io", frames=7)
+    episodes = load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
+    assert [(ep.key[2], ep.length) for ep in episodes] == [(1, 2), (1, 2)]
+
+
+def test_gap_recovery_requires_all_reported_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "short.eqtraj"
+    _gap_recording(path, _slot(1) + _slot(1, 2), [2], error="io", lost=5)
+    # Keep all eight frames decodable so only the byte check can reject this file.
+    report = read_recording_report(path)
+    assert report is not None
+    write_recording_report(path, dataclasses.replace(report, bytes=report.bytes + 1))
+    with pytest.raises(ValueError, match="bytes mismatch"):
+        load_episodes_from_paths([path], BCTrainConfig(device="cpu"))
 
 
 def test_recording_report_sidecar_clean_loss_worker_crash_trailing_bytes_and_missing(
