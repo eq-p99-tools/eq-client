@@ -193,6 +193,7 @@ enum RetreatCall {
     Quiet,
     Pending,
     Heard,
+    Sent,
 }
 
 #[derive(Default, PartialEq)]
@@ -331,7 +332,8 @@ impl Signals {
                     && self.zone == world.zone()
                     && self.seen.iter().any(|n| n.eq_ignore_ascii_case(&sender))
                     && world.group_member(&sender).is_none()
-                    && (self.person_crossing_until.is_some_and(|until| now < until)
+                    && (self.retreat_call != RetreatCall::Quiet
+                        || self.person_crossing_until.is_some_and(|until| now < until)
                         || agents.iter().any(|n| n.eq_ignore_ascii_case(&sender)))
                     && world.group().is_some_and(|group| {
                         group
@@ -501,7 +503,7 @@ impl Signals {
     fn sent(&mut self, kind: Kind, now: Instant) {
         self.last_line = Some(now);
         if kind == Kind::Run {
-            self.retreat_call = RetreatCall::Quiet;
+            self.retreat_call = RetreatCall::Sent;
         } else if kind == Kind::Zoned {
             self.crossing = CrossingCall::Sent;
         } else if kind == Kind::Incoming {

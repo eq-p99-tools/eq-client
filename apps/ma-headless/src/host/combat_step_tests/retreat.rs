@@ -1012,6 +1012,44 @@ fn join_guest(party: &mut Party) {
     party.event(0, 1, WorldEvent::Spawns(vec![guest]));
 }
 
+fn late_crossing(mut party: Party) {
+    for second in 2..=81 {
+        party.swing(0, second, 42, 9);
+        party.step(second);
+    }
+    assert!(matches!(party.tick(81), Phase::Defend(_)));
+    party.event(0, 81, WorldEvent::Despawn(96));
+    line_at(&mut party, 0, "Guest", "im in", 81);
+    assert!(party.slots[0].host.heard_zoned());
+    party.event(0, 82, WorldEvent::Despawn(42));
+    party.step(82);
+    assert_eq!(party.tick(87), ESCAPE);
+}
+
+#[test]
+fn late_crossing_during_defense_after_hearing_run() {
+    let mut party = distant_zone_line_party();
+    join_guest(&mut party);
+    line_at(&mut party, 0, "Guest", "run", 1);
+    assert!(matches!(party.tick(1), Phase::Defend(_)));
+    late_crossing(party);
+}
+
+#[test]
+fn late_crossing_during_defense_after_sending_run() {
+    let mut party = zone_line_party();
+    join_guest(&mut party);
+    die(&mut party, 1, 1);
+    die(&mut party, 2, 1);
+    assert_eq!(party.tick(1), ESCAPE);
+    assert!(
+        party.slots[0]
+            .host
+            .group_line(party.start + Duration::from_secs(1), false)
+    );
+    late_crossing(party);
+}
+
 #[test]
 fn a_person_can_report_crossing_after_camp_resumes() {
     for (delay, left, follow) in [
