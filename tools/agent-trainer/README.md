@@ -65,3 +65,42 @@ All commands run from `tools/agent-trainer/` via `uv run python -m ...`:
 - `eq_agent_trainer.train_ppo --init-checkpoint ... --run-dir runs/<name>` — Stage 3 decoupled Actor/Learner async PPO.
 - `eq_agent_trainer.eval_arena --benchmark <name> --candidate ... --baseline ... --output eval_report.json` — Multi-run (`>= 5` trials) bootstrap-CI KPI evaluator.
 - `eq_agent_trainer.export_onnx --checkpoint ... --output policy.onnx` — Stateless-step FP32 ONNX export with `< 1e-4` parity check and CPU latency measurement.
+
+## Comparing a fixed policy with learning
+
+Run one trainer per host run. The default still samples and learns.
+Add `--no-learn` to sample without updates, or add both `--no-learn`
+and `--deterministic` to use the same best guess as `serve`. Learning
+rejects deterministic actions. Frozen runs use the checkpoint's weights
+and version directly, including its steering spread. They never watch or
+write a live checkpoint. They compute rewards and check fallback masks
+at each rollout boundary, then discard the segment.
+
+For a scored run, pass a fresh path to the headless host's `--run-report`
+and give the same path to the trainer. For example, the trainer command
+for a fixed best guess is
+
+```console
+uv run python -m eq_agent_trainer.train_ppo --init-checkpoint model.pt --run-dir runs/fixed --no-learn --deterministic --host-report runs/fixed/host.json
+```
+
+Give the host a fresh path for `--run-report`. The trainer refuses a
+pre-existing report. With `--host-report` the
+trainer exits once that file is published and all clients disconnect.
+Without it, stop the trainer with Ctrl+C. The trainer
+writes `report.json` in the run directory. A kept rollout has at least
+one valid transition. Dropped counts distinguish stale versions, fully
+masked segments and segments still waiting for an update at shutdown.
+The report counts mismatched terminal rows separately in
+`rollouts.mismatched_terminals`. Invalid host data includes a `host_error`.
+The reward sum covers all transitions evaluated for fallback, including
+masked ones. Model share is timely model decisions divided by completed
+host decisions, including the heuristic slots and fallback intervals.
+
+The host supplies the group clock and per-slot measurements. Hourly
+experience is the sum of positive changes across slots per elapsed hour
+in bar units (330 per level). One missing slot's experience makes the
+group rate unknown. Recovery times are milliseconds from death to the
+next damaging outgoing melee hit, or null if unseen. Missing or invalid
+host data leaves the corresponding measurements null. Nothing from
+this file is an input to the model.

@@ -42,7 +42,20 @@ impl Ground {
         let Some(key) = eq_client_core::races::model(s.race, s.gender) else {
             return ModelRadius::Unavailable;
         };
-        let radius = match self.assets.resolve(key) {
+        // Match the renderer (Titanium 0x43c84b). Only a completed miss
+        // can change the model, and the stand-in supplies both scale and radius.
+        let mut model = self.assets.resolve(key);
+        let (key, race) = if matches!(model, cache::Model::Missing)
+            && eq_client_core::races::drawn(s.race)
+            && eq_client_core::races::carrier_actor(s.race, s.gender).is_none()
+        {
+            let stand_in = eq_client_core::races::stand_in(s.race, s.gender);
+            model = self.assets.resolve(stand_in.0);
+            stand_in
+        } else {
+            (key, s.race)
+        };
+        let radius = match model {
             cache::Model::Ready(radius) => radius,
             cache::Model::Pending => return ModelRadius::Pending,
             cache::Model::Missing => return ModelRadius::Unavailable,
@@ -50,7 +63,7 @@ impl Ground {
         let scale = self
             .client
             .model_scale()
-            .drawn_scale(s.race, s.gender, s.size, self.scale);
+            .drawn_scale(race, s.gender, s.size, self.scale);
         collision_factor(&self.assets.parameters, key)
             .and_then(|factor| radius.scaled(factor, scale))
             .into()

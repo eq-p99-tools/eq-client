@@ -1,0 +1,2 @@
+fixes:
+  - 'After a death, managed camp agents memorize their spells again before reporting ready. A healer can resume healing without you having to put the spells back.'

@@ -606,3 +606,24 @@ fn a_blocked_member_can_stop_only_after_five_quiet_seconds_inside_camp() {
     assert_home(rig, &stopped, &intent);
     assert_eq!(intent.locomotion, LocomotionIntent::Idle);
 }
+
+#[test]
+fn a_missing_model_uses_the_human_stand_in_for_an_unselected_attacker() {
+    let (plan, mut rig) = quiet_member(2., 6.);
+    let mut enemy = attacker();
+    enemy.spawn_id = 46;
+    enemy.race = 39;
+    let mut marker = attacker();
+    marker.spawn_id = 47;
+    marker.race = 127;
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![enemy, marker])));
+    swing(&mut rig, 46, 9);
+    let step = sample(&plan, &mut rig, &mut camp_floor(), 0);
+    assert!(!step.obs.nearby.iter().any(|a| a.spawn_id == 47));
+    let threat = step.obs.nearby.iter().find(|a| a.spawn_id == 46).unwrap();
+    assert!(threat.combat.is_hitting_me && threat.combat.goal_authorized);
+    assert_eq!(
+        threat.body_radius.to_bits(),
+        step.obs.target.unwrap().body_radius.to_bits()
+    );
+}

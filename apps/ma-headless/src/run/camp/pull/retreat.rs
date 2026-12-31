@@ -175,17 +175,18 @@ impl Host {
         });
         let missing = planned.is_some_and(|name| {
             if plan.healer(self.slot) {
-                return waiting;
+                return waiting || self.restoring_spells();
             }
-            !roster.iter().any(|row| {
-                row.name.eq_ignore_ascii_case(name)
-                    && !self.retreat.fell(name)
-                    && row.hp_pct != Some(0)
-                    && row
-                        .spawn_id
-                        .and_then(|id| world.spawn(id))
-                        .is_some_and(|s| !s.is_corpse())
-            })
+            self.waiting_for_spells(name)
+                || !roster.iter().any(|row| {
+                    row.name.eq_ignore_ascii_case(name)
+                        && !self.retreat.fell(name)
+                        && row.hp_pct != Some(0)
+                        && row
+                            .spawn_id
+                            .and_then(|id| world.spawn(id))
+                            .is_some_and(|s| !s.is_corpse())
+                })
         });
         losing(
             dead,
