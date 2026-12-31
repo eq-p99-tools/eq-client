@@ -250,6 +250,33 @@ fn another_essential_person_can_hold_but_an_optional_one_cannot() {
 }
 
 #[test]
+fn each_person_must_release_their_own_hold() {
+    let mut p = party();
+    p.event(
+        0,
+        0,
+        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: ["Rin", "Tarin", "Tavi", "Guest", "Visitor"]
+                .map(String::from)
+                .to_vec(),
+        }),
+    );
+    let mut visitor = attacker();
+    visitor.name = "Visitor".into();
+    visitor.kind = SpawnKind::Player;
+    visitor.spawn_id = 92;
+    p.event(0, 0, WorldEvent::Spawns(vec![visitor]));
+    for name in ["Guest", "Visitor"] {
+        retreat::line(&mut p, 0, name, "wait");
+    }
+    retreat::line(&mut p, 0, "Guest", "ready");
+    assert_eq!(p.retry(1), Phase::Hold);
+    retreat::line_at(&mut p, 0, "Visitor", "go", 2);
+    assert!(matches!(p.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
 fn quiet_but_active_tank_gets_no_question() {
     let mut party = party();
     party.event(
@@ -276,12 +303,92 @@ fn quiet_but_active_tank_gets_no_question() {
 }
 
 #[test]
+fn explicit_holds_override_ready_until_the_same_person_releases() {
+    for (stop, resume) in [
+        (" Hold! ", "ready"),
+        ("hold up", "rdy"),
+        ("hold pulls", "go"),
+        ("wait", "back"),
+        ("not ready", "ok pull"),
+        ("one sec", "Ready."),
+        ("hold on", "go"),
+        ("1 sec", "ready"),
+        ("sec", "back"),
+    ] {
+        let mut p = party();
+        retreat::line_at(&mut p, 0, "Guest", "ready", 0);
+        retreat::line_at(&mut p, 0, "Guest", stop, 0);
+        assert_eq!(p.tick(0), Phase::Hold, "{stop}");
+        assert_eq!(say(&mut p, 0), ["pulling"]);
+        retreat::line(&mut p, 0, "Tavi", "ready");
+        retreat::line(&mut p, 0, "Guest", "ready?");
+        p.arrive(15, 91);
+        for t in [89, 90, 269, 270, 400] {
+            assert_eq!(p.retry(t), Phase::Hold);
+            assert_eq!(
+                say(&mut p, t).contains(&"ready?".into()),
+                matches!(t, 90 | 270)
+            );
+        }
+        retreat::line_at(&mut p, 0, "Guest", resume, 401);
+        assert!(matches!(p.retry(401), Phase::WalkOut(_)), "{resume}");
+    }
+}
+
+#[test]
+fn yes_before_the_pullers_hold_question_does_not_release() {
+    for answer in ["yes", "yep", "y"] {
+        let mut p = party();
+        retreat::line_at(&mut p, 0, "Guest", "hold", 0);
+        assert_eq!(p.tick(0), Phase::Hold);
+        assert_eq!(say(&mut p, 0), ["pulling"]);
+        assert_eq!(p.retry(90), Phase::Hold);
+        retreat::line_at(&mut p, 0, "Guest", answer, 90);
+        assert_eq!(p.retry(91), Phase::Hold, "{answer}");
+        assert_eq!(say(&mut p, 91), ["ready?"]);
+    }
+}
+
+#[test]
+fn yes_releases_only_the_callers_hold_after_the_question() {
+    for answer in ["Yes!", "yep", "y"] {
+        let mut p = party();
+        retreat::line_at(&mut p, 0, "Guest", "hold", 0);
+        assert_eq!(p.tick(0), Phase::Hold);
+        assert_eq!(say(&mut p, 0), ["pulling"]);
+        assert_eq!(p.retry(90), Phase::Hold);
+        assert_eq!(say(&mut p, 90), ["ready?"]);
+        retreat::line_at(&mut p, 0, "Tavi", answer, 91);
+        assert_eq!(p.retry(91), Phase::Hold);
+        retreat::line_at(&mut p, 0, "Guest", answer, 92);
+        assert!(matches!(p.retry(92), Phase::WalkOut(_)), "{answer}");
+    }
+}
+
+#[test]
+fn only_a_whole_order_from_a_person_holds_a_new_pull() {
+    let mut p = party();
+    for (from, words) in [
+        ("Tavi", "hold"),
+        ("Tarin", "not ready"),
+        ("Guest", "hold?"),
+        ("Guest", "wait for me"),
+        ("Stranger", "wait"),
+    ] {
+        retreat::line(&mut p, 0, from, words);
+    }
+    assert!(matches!(p.tick(0), Phase::WalkOut(_)));
+    retreat::line_at(&mut p, 0, "Guest", "hold", 1);
+    assert!(matches!(p.tick(1), Phase::WalkOut(_)));
+}
+
+#[test]
 fn away_is_a_whole_line_and_does_not_expire() {
     for (hold, release) in [("AFK", "back"), ("brb", "ready"), ("brb", "move")] {
         let mut party = party();
         retreat::line(&mut party, 0, "Guest", hold);
         assert_eq!(party.retry(1), Phase::Hold);
-        retreat::line(&mut party, 0, "Guest", "not ready");
+        retreat::line(&mut party, 0, "Guest", "not ready yet");
         retreat::line(&mut party, 0, "Tavi", "back");
         assert_eq!(party.retry(400), Phase::Hold);
         if release == "move" {
