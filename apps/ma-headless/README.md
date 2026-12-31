@@ -588,6 +588,19 @@ A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.
 
+### Pausing pulls
+
+Anyone in the group other than an agent can say `hold`, `hold up`, `hold on`,
+`hold pulls`, `wait`, `not ready`, `one sec`, `1 sec` or `sec` on a line of
+its own. The puller finishes the
+current pull and waits for each caller to say `ready`, `rdy`, `go`, `back` or
+`ok pull`, leave the group or die. It asks `ready?` after 90 seconds and every
+three minutes thereafter. Once the puller has asked about your hold,
+you can also answer `yes`, `yep` or `y` to release it.
+You can pause or resume pulls from another zone.
+Your hold survives the puller's death or zone change. Movement and silence
+never cancel the request. Mana and absence checks still apply.
+
 ### Class actions
 
 Camp rules press one of the eight memorized gems for the current recipient.
@@ -639,8 +652,8 @@ and local readiness. Sources are `own` (own command or message), `seen`
 never proves an ending. The disappearance of a previously listed self buff
 records `worn_off`. Loss of sight or shutdown leaves the end unknown.
 
-A worker writes each line as it arrives. It never overwrites an existing
-log. A full queue, a write failure or exceeding 16,384 rows per slot fails
+A worker writes each line as it arrives. A log left by an earlier run is
+never overwritten: the next run stops before anyone signs in. A full queue, a write failure or exceeding 16,384 rows per slot fails
 the recording. Only a finished log ends with `closed: true`. After a crash
 use complete lines only. The last line and queued events may be missing.
 
@@ -669,7 +682,7 @@ Warrior never owes a mana reply. The mana check ignores "low mana" and
 A missing essential member blocks the pull. Ordinary lines wait ten seconds
 after the character last spoke. The puller can call "inc <name>" immediately
 after a mana check, once per pull. Only whole group lines from current
-in-zone players count.
+in-zone players count for mana checks.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.

@@ -280,6 +280,7 @@ impl Pull {
             let track = &mut self.tracks[index];
             let pulling = host.pull_slot(plan, now) == Some(index);
             track.watch.observe(plan, host, now, pulling);
+            let held = host.pulls_held(now, pulling);
             if host.retreat.called() || !pulling {
                 host.consider_split(false, false, now);
                 track.walk = Walk::Waiting;
@@ -288,6 +289,7 @@ impl Pull {
                 continue;
             }
             let ready = matches!(track.walk, Walk::Waiting | Walk::Done(_))
+                && !held
                 && host.ready_to_pull(now)
                 && host
                     .camp_member(now)
