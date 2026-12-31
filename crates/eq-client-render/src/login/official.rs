@@ -410,7 +410,8 @@ pub(crate) fn login_screen(
         return;
     };
     let login = front.has_login() && front.screen(&online) == Showing::Login;
-    let opening = backdrop.opening(&front);
+    let automatic = scene.holds_launch();
+    let opening = automatic || backdrop.opening(&front);
     let screens = look.current.as_ref().filter(|_| login && !opening);
     let over = scene.shown() || scene.opening() || scene.lake();
     // The still lake belongs to both screens. Keep the same image handles
@@ -418,7 +419,9 @@ pub(crate) fn login_screen(
     let list = front.screen(&online) == Showing::Servers;
     let painting = scene.opening() || scene.fading();
     let keep_lake = scene.lake() || (list && painting && scene.held());
-    let place = if keep_lake && up(&front, &online) {
+    let place = if automatic {
+        Some(OpeningCover::Centre)
+    } else if keep_lake && up(&front, &online) {
         Some(OpeningCover::Lake)
     } else if (login || list) && painting {
         // Form input and status can change under the painting. Only the

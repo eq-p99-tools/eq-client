@@ -101,6 +101,7 @@ pub(crate) struct CoverUnavailable;
 pub(crate) struct LoginScene {
     /// A login screen is up that the scene can stand behind ([`watch`]).
     wanted: bool,
+    launch: Launch,
     phase: Phase,
     /// First real clock sample after the centred cover had a frame to draw.
     covered_since: Option<Duration>,
@@ -144,6 +145,17 @@ impl Asked<'_> {
                 .as_ref()
                 .is_some_and(|scene| !scene.settled() || scene.fading())
     }
+}
+
+/// The login that the launch began, if it did.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Launch {
+    /// None, or it needs the player or has ended.
+    #[default]
+    Over,
+    UnderWay,
+    /// Still under way, for longer than the painting may stay without a word.
+    Overdue,
 }
 
 /// How far the scene has come.
@@ -307,6 +319,15 @@ impl LoginScene {
 
     pub(crate) const fn lake(&self) -> bool {
         matches!(self.phase, Phase::Lake)
+    }
+
+    /// Whether the painting stands in for the login form while the login
+    /// that the launch began is under way. Runs without the painting keep
+    /// the form, and so does a login that takes too long: it says what is
+    /// happening and how to stop.
+    /// labelled departure `automatic-login-picture`
+    pub(crate) const fn holds_launch(&self) -> bool {
+        matches!(self.launch, Launch::UnderWay) && (self.opening() || self.lake())
     }
 
     /// Time since the scene could first draw, for the fade.
@@ -794,8 +815,16 @@ pub(crate) fn watch(
     settings: Res<ViewerSettings>,
 ) {
     let wanted = login::up(&front, &online) && !comparison(&settings.0);
+    let launching = wanted && front.launching(&online);
     if live.wanted != wanted {
         live.wanted = wanted;
+    }
+    if launching != (live.launch != Launch::Over) {
+        live.launch = if launching {
+            Launch::UnderWay
+        } else {
+            Launch::Over
+        };
     }
 }
 
@@ -864,9 +893,11 @@ pub(crate) fn run(
         .as_deref()
         .map(Programs::missing)
         .unwrap_or_default();
-    if (live.opening() || live.reveal.form.is_some())
-        && covered.is_some_and(|elapsed| elapsed >= FALLBACK_AFTER)
-    {
+    let expired = covered.is_some_and(|elapsed| elapsed >= FALLBACK_AFTER);
+    if expired && live.launch == Launch::UnderWay {
+        live.launch = Launch::Overdue;
+    }
+    if (live.opening() || live.reveal.form.is_some()) && expired {
         info!(
             ?missing,
             "Login opening timed out, keeping the lake for this visit"
@@ -876,11 +907,13 @@ pub(crate) fn run(
         }
         return;
     }
-    let can_slide = covered.is_none() || live.held();
+    // A login the launch began keeps the painting until it needs the player.
+    let can_slide = !live.holds_launch() && (covered.is_none() || live.held());
     // A ready live scene can still fade in after one second over the
     // login form. A quick server list uses the longer hold above.
     let can_fade = can_slide
-        || (front.screen(&online) == Screen::Login
+        || (!live.holds_launch()
+            && front.screen(&online) == Screen::Login
             && live.displayed.is_some_and(|time| time >= MINIMUM_COVER));
     match &mut live.phase {
         Phase::Away => live.open(&mut wanting),

@@ -375,6 +375,16 @@ impl FrontEnd {
         self.session.is_some()
     }
 
+    /// Whether the login the launch began is under way, with nothing for
+    /// the player to choose yet.
+    pub(crate) fn launching(&self, online: &OnlineState) -> bool {
+        self.screen(online) == Screen::Login
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|running| running.login.is_none())
+    }
+
     /// The screen the player is at. A character list shows whenever one is
     /// up, and once a session has reached one it stays there between
     /// characters; before that, the login server's list shows while it is
@@ -943,6 +953,13 @@ impl Backdrop<'_> {
 
     fn opening(&self, front: &FrontEnd) -> bool {
         self.scene.as_ref().is_some_and(|scene| scene.opening()) && self.idle(front)
+    }
+
+    /// Whether the painting stands in for the form.
+    fn holds_launch(&self) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.holds_launch())
     }
 
     /// Whether the live scene stands behind them.

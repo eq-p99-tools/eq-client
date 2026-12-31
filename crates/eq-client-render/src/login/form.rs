@@ -102,7 +102,7 @@ pub(crate) fn form(
             }
         }
     }
-    let draw = visible && !official && !backdrop.opening(&front);
+    let draw = visible && !official && !backdrop.holds_launch() && !backdrop.opening(&front);
     let painted = backdrop
         .scene
         .as_ref()

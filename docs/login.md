@@ -69,7 +69,13 @@ picture follows the game window as soon as it is maximized.
 Once the game has been in front, switching to another program dismisses
 the picture. Minimizing the game also dismisses it. The picture cannot
 take clicks and closes after 15 seconds even if the game is still starting.
-Screenshots, scripts, benchmarks and `--online` skip it.
+Screenshots, scripts, benchmarks and agents skip it.
+
+With `--online` the session starts under the painting, which gives way to the
+first choice you still need to make. Escape cancels the login. If the server
+refuses it, the login screen shows the reason and waits for you to try again.
+After 15 seconds the login screen opens over the still lake and says that the
+login is still under way.
 
 The **Marginal Advantage** painting stays centred for at least one second
 of rendered frames before the live scene can fade in behind the login form.
