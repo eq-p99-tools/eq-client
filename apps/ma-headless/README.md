@@ -277,6 +277,12 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
+For returns, pull readiness and regrouping after a death, measure the
+horizontal distance to the anchor. Check height separately against the
+radius plus the walker's allowance for standing above the floor. When
+checking another member, allow two extra units on both limits for rounding
+and delayed updates. Combat and target selection keep their 3D ranges.
+
 The puller checks its own rest, combat and position, and waits if it
 sees a group member under attack. It uses the group window and chat
 to check support. A helper's private goal, connection and rest settings

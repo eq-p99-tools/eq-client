@@ -1,7 +1,7 @@
 //! Each member acts on its own roster, combat evidence and group chat.
 //! A stopped flight becomes a local defensive camp. Only a transfer ends the run.
 use super::super::{Exit, Phase, point_arrived, point_height_allowance};
-use super::{Plan, Role, distance, walk::Progress};
+use super::{Plan, Role, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
@@ -210,14 +210,13 @@ impl Host {
         {
             return false;
         }
-        self.camp_member(now).is_some_and(|me| {
-            !self.camp_fighting(&me, now) && distance(plan, me.position) <= plan.radius
-        }) && world.group().is_some()
+        self.camp_member(now)
+            .is_some_and(|me| !self.camp_fighting(&me, now) && plan.at_camp(me.position))
+            && world.group().is_some()
             && roster.iter().all(|row| {
                 match row.spawn_id.and_then(|id| world.spawn(id)) {
                     Some(member) => {
-                        row.hp_pct != Some(0)
-                            && distance(plan, member.state.position) <= plan.radius
+                        row.hp_pct != Some(0) && plan.sees_at_camp(member.state.position)
                     }
                     // Someone in another zone is only waited for after a death.
                     None => !self.retreat.fell(&row.name),

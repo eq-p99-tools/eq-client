@@ -286,7 +286,7 @@ impl Pull {
                 && host.ready_to_pull(now)
                 && host
                     .camp_member(now)
-                    .is_some_and(|me| distance(plan, me.position) <= plan.radius)
+                    .is_some_and(|me| plan.at_camp(me.position))
                 && host.camp_threats(now).next().is_none()
                 && host.sees_support(plan, now, false)
                 && track.watch.ready(host, now);
