@@ -296,6 +296,9 @@ impl Host {
         if let Some(healer) = &mut self.healer {
             healer.completed(attempt.target, result, now);
         }
+        let key = (attempt.target, attempt.revision.unwrap_or_default());
+        let spell = attempt.spell;
+        self.buff_ended(key, spell, result, now);
         self.record_result(result, now);
         self.end_cast(result);
         Some(result)
