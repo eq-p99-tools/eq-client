@@ -606,7 +606,9 @@ three enemies have been attacking that monk. It stands when all but one
 have moved beyond 40 units, after six seconds, or on failure or retreat.
 A timer and lying down do not prove success. The recording distinguishes
 the monk's own failure message, movement out of range, standing and renewed
-attacks for fifteen seconds. An unconfirmed roll remains unknown.
+attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
+separately from those whose departure or presence is unknown. An unconfirmed
+roll remains unknown.
 
 ### Recording class actions
 
