@@ -130,7 +130,42 @@ fn land_heal(rig: &mut Rig) {
 }
 
 fn after_heal() -> Rig {
+    heal_recording(false)
+}
+
+#[test]
+fn class_rows_bind_the_patient_and_separate_the_result() {
+    let mut rig = heal_recording(true);
+    let mut bytes = Vec::new();
+    rig.host.write_actions(&mut bytes).unwrap();
+    let lines = String::from_utf8(bytes).unwrap();
+    let rows: Vec<serde_json::Value> = lines
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
+        .collect();
+    let inputs = rows.iter().find_map(|r| r["gems"].as_array()).unwrap();
+    assert_eq!(inputs.len(), 8);
+    assert_eq!(inputs[1]["purpose"], "heal");
+    let cast = rows.iter().find(|r| r["action"] == "cast_gem").unwrap();
+    assert_eq!(cast["list"], "member");
+    let place = usize::try_from(cast["place"].as_u64().unwrap()).unwrap();
+    assert_eq!(cast["bindings"][place], cast["target"]);
+    assert_eq!(cast["target"][0], 42);
+    let end = rows.iter().find(|r| r["cast_result"] == "Landed").unwrap();
+    assert_eq!(end["request"], cast["request"]);
+    assert!(end["end_ms"].as_u64() > cast["start_ms"].as_u64());
+    assert!(!lines.contains("Guest"));
+    let mut silent = after_heal();
+    let mut other = Vec::new();
+    silent.host.write_actions(&mut other).unwrap();
+    assert_eq!(other, Vec::<u8>::new());
+}
+
+fn heal_recording(record: bool) -> Rig {
     let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    if record {
+        rig.host.options.record_trajectories = Some("unused.eqtraj".into());
+    }
     let mut event = entered(7);
     let ClientEvent::World(WorldEvent::Entered {
         player,

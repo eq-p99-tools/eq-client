@@ -593,6 +593,25 @@ The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
 enemy stopped pursuing the monk. The version-one ability list stays fixed.
 
+### Recording class actions
+
+With `--record-trajectories PATH`, the headless runner also creates
+`PATH.classes-v2.jsonl`. It never appends to an existing file. Version one
+stays unchanged. Each new row includes a slot and a version. Times are
+milliseconds from that slot starting. The companion contains no names or chat.
+Rows are buffered per slot until shutdown, up to 16,384 each. Overflow or a
+write error makes the recording incomplete.
+
+Read each slot in order. Changes to the eight gem inputs give purpose,
+mana cost, cast time, range and local readiness before choosing a recipient.
+A cast or skill points at a zero-based place in the supplied binding list.
+For spells the member list starts with self, followed by group window slots.
+The actor list holds current attackers. A skill supplies just its recipient.
+Cast request IDs join starts and results. Mana is the last report at each
+boundary. A landing starts a lasting effect with an estimated base duration.
+Death and recasting can close it. Loss of sight and shutdown leave its end
+unknown. A skill receipt says whether the press went through.
+
 ### Mana before a pull
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and

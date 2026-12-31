@@ -1,6 +1,7 @@
 //! A single character and its ordered SDK stream. Session identities stay
 //! distinct even when different workers assign the same admission number.
 mod casting;
+mod journal;
 pub(crate) use casting::Gem;
 mod defense;
 mod healing;
@@ -132,6 +133,7 @@ pub(crate) struct Host {
     shot: Shot,
     melee_ready: Option<Instant>,
     cast: Option<casting::Cast>,
+    journal: journal::Journal,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -167,6 +169,10 @@ impl Host {
         wake: Wake,
         now: Instant,
     ) -> Self {
+        let mut queue = Queue::new(commands, wake);
+        if options.record_trajectories.is_some() {
+            queue.record_skills();
+        }
         let outage = matches!(options.policy, Some(PolicyChoice::Ipc(_))).then_some(now);
         Self {
             slot,
@@ -174,7 +180,7 @@ impl Host {
             options,
             world: ClientWorld::default(),
             bind_zone: None,
-            queue: Queue::new(commands, wake),
+            queue,
             motion: Motion::new(slot),
             air: eq_client_movement::breath::AirState::default(),
             controller: None,
@@ -198,6 +204,7 @@ impl Host {
             shot: Shot::default(),
             melee_ready: None,
             cast: None,
+            journal: journal::Journal::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -468,7 +475,9 @@ impl Host {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
+        self.skill_events(Some(update), now);
         let changes = self.apply_world(update, now);
+        self.check_effects(changes.entered || changes.reset.is_some(), now);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
         self.shot_answer(update, now);
@@ -990,6 +999,8 @@ impl Host {
             &self.queue,
             now,
         );
+        self.skill_events(None, now);
+        self.sample_gems(now);
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
