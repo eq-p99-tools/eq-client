@@ -179,6 +179,12 @@ impl Healer {
         self.up = Some(now + Duration::from_secs(seconds.min(2)) + Duration::from_millis(500));
     }
 
+    /// A buff that can't land holds nobody back. Leave this member out until
+    /// then, as if they had it.
+    fn give_up(&mut self, key: Key, spell: u32, until: Instant) {
+        self.buffed.insert(key, (spell, until));
+    }
+
     /// Whether to stay on the spot and on one's feet. Between two casts the
     /// healer does not sit down for a second. A retreat breaks off a cast.
     fn busy(&self, casting: bool, phase: Option<Phase>, now: Instant) -> bool {
@@ -286,6 +292,31 @@ impl Host {
             })
     }
 
+    /// The cleric's cast ended. A target that already has something better
+    /// is served for the spell's duration, one out of sight for a minute.
+    pub(super) fn buff_ended(&mut self, key: Key, spell: u32, result: ResultOfCast, now: Instant) {
+        let Some(BaseDuration::Ticks(ticks)) = self
+            .learned(spell, Care::Buff)
+            .and_then(|data| data.mechanics.as_ref())
+            .zip(self.world.player())
+            .and_then(|(m, me)| m.base_duration(u16::from(me.level)))
+        else {
+            return;
+        };
+        let wait = match result {
+            ResultOfCast::NoEffect => u64::from(ticks) * 6,
+            ResultOfCast::NoLineOfSight
+            | ResultOfCast::OutOfRange
+            | ResultOfCast::Resisted
+            | ResultOfCast::Refused(_)
+            | ResultOfCast::TimedOut => 60,
+            _ => return,
+        };
+        if let Some(healer) = &mut self.healer {
+            healer.give_up(key, spell, now + Duration::from_secs(wait));
+        }
+    }
+
     // Keep enough for two casts of the cheapest memorized direct heal.
     fn heal_reserve(&self) -> Option<u32> {
         self.world
@@ -329,7 +360,17 @@ impl Host {
     }
 
     pub(super) fn preparing_buffs(&self, now: Instant) -> bool {
-        self.heal_reserve().is_some() && self.missing_buff(now).is_some()
+        let (Some(reserve), Some((_, _, cost))) = (self.heal_reserve(), self.missing_buff(now))
+        else {
+            return false;
+        };
+        // Full, and still too little: waiting would never end.
+        self.mana.percent != Some(100)
+            || self
+                .world
+                .vitals()
+                .mana
+                .is_none_or(|mana| mana >= cost + reserve)
     }
 
     fn buff(&self, now: Instant) -> Option<(Key, u8)> {
@@ -419,9 +460,13 @@ impl Host {
             return;
         }
         let (key, slot) = gem;
+        let spell = player.memorized_spells[usize::from(slot)];
         if let Err(reason) = self.cast_gem(slot, key, now) {
             if let Some(healer) = &mut self.healer {
                 healer.completed(key.0, ResultOfCast::Refused(reason), now);
+            }
+            if let Some(spell) = spell {
+                self.buff_ended(key, spell, ResultOfCast::Refused(reason), now);
             }
             eprintln!("slot {} heal refused ({reason})", self.slot);
         }

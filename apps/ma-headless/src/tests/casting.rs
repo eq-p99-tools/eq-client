@@ -415,14 +415,16 @@ fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
 #[test]
 fn a_returning_guest_does_not_inherit_the_previous_lifes_buff_timer() {
     let mut rig = buffed_party();
-    rig.receive(ClientEvent::World(WorldEvent::Death(eq_client_core::Death {
-        spawn_id: 42,
-        killer_id: 77,
-        corpse_id: 42,
-        bind_zone_id: 0,
-        killing_blow: None,
-        corpse_name: None,
-    })));
+    rig.receive(ClientEvent::World(WorldEvent::Death(
+        eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 77,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        },
+    )));
     assert!(!rig.host.preparing_buffs(rig.now));
     rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
     add_wounded_guest(&mut rig);
@@ -942,4 +944,80 @@ fn recovery_keeps_a_heal_when_only_the_cure_was_refused() {
     assert!(!rig.host.lost_heal());
     rig.host.mana.percent = Some(100);
     assert!(rig.host.group_line(rig.now, false));
+}
+
+fn buff_costing(cost: &str) -> spells::Spells {
+    spells::Spells::test_spells(&[
+        &[(9, "100"), (19, "5"), (20, "25"), (83, "1"), (105, "1")],
+        &[
+            (0, "75"),
+            (9, "100"),
+            (16, "3"),
+            (17, "10"),
+            (19, cost),
+            (20, "25"),
+            (83, "1"),
+            (86, "69"),
+            (105, "1"),
+        ],
+    ])
+}
+
+/// Only the guest still lacks the buff.
+fn guest_lacks_a_buff_costing(cost: &str) -> Rig {
+    let mut rig = after_heal();
+    rig.now += Duration::from_secs(5);
+    for id in [9, 42] {
+        rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+            spawn_id: id,
+            percent: 100,
+        }));
+    }
+    rig.host.motion.spells = buff_costing(cost);
+    rig.host
+        .apply(&effect(9, 9, 75, 4), rig.now, &mut rig.output);
+    assert!(rig.host.preparing_buffs(rig.now));
+    rig
+}
+
+#[test]
+fn a_buff_that_can_never_land_does_not_hold_the_group_back() {
+    // The line, and how long the cleric leaves the guest out.
+    for (line, seconds) in [(263, 60), (268, 60), (271, 60), (214, 60)] {
+        let mut rig = guest_lacks_a_buff_costing("5");
+        rig.tick(0);
+        assert!(
+            rig.sent
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Casting(_)))
+        );
+        rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+            session_id: 7,
+            event: CastAnswer::Pending {
+                spell_id: Some(75),
+                gem: Some(2),
+            },
+        })));
+        assert!(rig.host.preparing_buffs(rig.now));
+        let refusal = WorldUpdate::ServerMessage {
+            string_id: line,
+            arguments: vec![],
+            message_type: None,
+        };
+        rig.host.apply(&refusal, rig.now, &mut rig.output);
+        assert!(!rig.host.preparing_buffs(rig.now), "line {line}");
+        rig.now += Duration::from_secs(seconds);
+        assert!(rig.host.preparing_buffs(rig.now), "line {line}");
+    }
+}
+
+#[test]
+fn a_cleric_with_full_mana_never_waits_for_more() {
+    let mut rig = guest_lacks_a_buff_costing("91");
+    for (percent, waits) in [(None, true), (Some(99), true), (Some(100), false)] {
+        rig.host.mana.percent = percent;
+        assert_eq!(rig.host.preparing_buffs(rig.now), waits);
+    }
+    rig.host.motion.spells = buff_costing("90");
+    assert!(rig.host.preparing_buffs(rig.now));
 }
