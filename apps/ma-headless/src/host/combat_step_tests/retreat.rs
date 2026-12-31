@@ -695,7 +695,7 @@ fn zone_line_party() -> Party {
     party
 }
 
-fn enter_destination(party: &mut Party, slot: usize, now: Instant) {
+pub(super) fn enter_destination(party: &mut Party, slot: usize, now: Instant) {
     let host = &mut party.slots[slot].host;
     host.receive(
         ClientEvent::Progress(ConnectionStage::ConnectingZone),

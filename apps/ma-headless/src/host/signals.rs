@@ -1,9 +1,10 @@
 //! Only displayed group speech from current members reaches the rules.
-//! Only a crossing report can come from a member outside this zone.
+//! Crossing reports and explicit pull holds or releases can cross zones.
 use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
 use crate::run::camp::Plan;
 use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
+use eq_client_core::group::GroupUpdate;
 use std::{collections::VecDeque, time::Duration};
 
 /// Urgent lines bypass ordinary spacing, but never their own repeat limit.
@@ -286,7 +287,7 @@ impl Signals {
 
     // Keep sightings across a bind in the same zone, and a known crossing:
     // a member who dies after it still has nobody to wait for at camp.
-    // Other chat and calls belong only to the admission that received them.
+    // A person's hold also survives the puller's own death or zone change.
     pub(super) fn reset_admission(&mut self) {
         *self = Self {
             holds: std::mem::take(&mut self.holds),
@@ -307,14 +308,11 @@ impl Signals {
             self.seen.clear();
             world.zone().clone_into(&mut self.zone);
         }
-        self.holds.retain(|(name, _)| {
-            world
-                .group()
-                .is_some_and(|g| g.members.iter().any(|n| n.eq_ignore_ascii_case(name)))
-        });
+        // After zoning, the roster can arrive later than the first spawns.
         let Some(group) = world.group() else { return };
-        self.seen
-            .retain(|n| group.members.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        let listed = |name: &str| group.members.iter().any(|m| m.eq_ignore_ascii_case(name));
+        self.holds.retain(|(name, _)| listed(name));
+        self.seen.retain(|name| listed(name));
         for name in &group.members {
             if !self.seen.iter().any(|n| n.eq_ignore_ascii_case(name))
                 && world.group_member(name).is_some()
@@ -338,6 +336,15 @@ impl Signals {
         now: Instant,
         agents: &[String],
     ) {
+        // An explicit end to the group cancels holds even if the same
+        // people regroup before the next pull.
+        if let WorldUpdate::Game(super::WorldEvent::Group(
+            GroupUpdate::Disbanded | GroupUpdate::Left { .. } | GroupUpdate::Members { .. },
+        )) = update
+            && world.group().is_none()
+        {
+            self.holds.clear();
+        }
         if matches!(
             update,
             WorldUpdate::Game(super::WorldEvent::Spawns(_) | super::WorldEvent::Group(_))
@@ -358,9 +365,18 @@ impl Signals {
             text,
         }) = eq_client_agent::displayed_chat(world, line)
         {
-            // A zone line removes the spawn, not the roster name. Never
-            // loosen spawn binding for any other call (including "run").
+            // A zone line removes the spawn but leaves the roster name.
             let words = text.trim().trim_end_matches(['!', '.', ',']);
+            let listed = || {
+                world.group().is_some_and(|group| {
+                    group
+                        .members
+                        .iter()
+                        .filter(|name| name.eq_ignore_ascii_case(&sender))
+                        .count()
+                        == 1
+                })
+            };
             if channel == ChatChannel::Group
                 && PHRASES
                     .iter()
@@ -376,21 +392,18 @@ impl Signals {
                     && (self.retreat_call != RetreatCall::Quiet
                         || self.person_crossing_until.is_some_and(|until| now < until)
                         || agents.iter().any(|n| n.eq_ignore_ascii_case(&sender)))
-                    && world.group().is_some_and(|group| {
-                        group
-                            .members
-                            .iter()
-                            .filter(|name| name.eq_ignore_ascii_case(&sender))
-                            .count()
-                            == 1
-                    })
+                    && listed()
                 {
                     self.crossing = CrossingCall::Heard;
                 }
                 return;
             }
-            if self.listen(&roster(world), channel, &sender, &text, now)
+            self.listen(&roster(world), channel, &sender, &text, now);
+            // Group chat reaches other zones. Only a person's explicit
+            // hold or release needs no visible speaker here.
+            if channel == ChatChannel::Group
                 && !agents.iter().any(|n| n.eq_ignore_ascii_case(&sender))
+                && listed()
             {
                 self.pull_order(&sender, words, now);
             }
@@ -430,16 +443,14 @@ impl Signals {
         from: &str,
         line: &str,
         now: Instant,
-    ) -> bool {
+    ) {
         if channel != ChatChannel::Group {
-            return false;
+            return;
         }
         let mut matches = members.iter().filter(|m| m.name.eq_ignore_ascii_case(from));
-        let Some(member) = matches.next() else {
-            return false;
-        };
+        let Some(member) = matches.next() else { return };
         if matches.next().is_some() {
-            return false;
+            return;
         }
         // A whole group line can change away status. Other speech counts
         // for the idle clock only. Keep at most one update per member.
@@ -491,7 +502,6 @@ impl Signals {
             self.unmatched
                 .push_back((member.clone(), now, line.chars().take(160).collect()));
         }
-        true
     }
 
     fn accept(&mut self, signal: Signal) {
