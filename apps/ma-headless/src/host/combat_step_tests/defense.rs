@@ -997,6 +997,113 @@ fn losing_the_connection_without_a_transfer_is_still_an_error() {
     );
 }
 
+fn own_hp(rig: &mut Rig, current: i32) {
+    rig.receive(ClientEvent::World(WorldEvent::HitPoints {
+        spawn_id: 9,
+        current,
+        maximum: 150,
+        items: eq_client_core::ItemHitPoints::LeftOut,
+    }));
+}
+
+#[test]
+fn camp_waits_for_consciousness_and_submits_once_after_waking() {
+    let mut rig = grouped();
+    own_hp(&mut rig, 0);
+    assert!(rig.host.world.is_unconscious());
+    rig.tick(0);
+    assert!(!rig.host.done(), "{:?}", rig.host.outcome());
+    assert!(rig.sent.try_recv().is_err());
+    let limit = rig.host.camp_deadline.unwrap();
+    rig.now += Duration::from_secs(10);
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    own_hp(&mut rig, 1);
+    assert!(!rig.host.world.is_unconscious());
+    seated(&mut rig);
+    assert_eq!(rig.host.camp_deadline, Some(limit));
+    rig.now += Duration::from_secs(1);
+    rig.tick(0);
+    assert!(rig.sent.try_recv().is_err());
+    status(&mut rig, CampStatus::LoggingOut);
+    status(&mut rig, CampStatus::Camped);
+    assert_eq!(rig.host.outcome(), Ok(()));
+}
+
+#[test]
+fn death_while_waiting_to_wake_moves_the_camp_to_the_bind() {
+    let mut rig = grouped();
+    own_hp(&mut rig, 0);
+    rig.tick(0);
+    let limit = rig.host.camp_deadline.unwrap();
+    rig.now += Duration::from_secs(5);
+    bind_after_death(&mut rig, 7);
+    rig.tick(0);
+    assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+    rig.receive(ClientEvent::Progress(ConnectionStage::ConnectingZone));
+    rig.now += Duration::from_secs(10);
+    rig.ready(8);
+    rig.tick(0);
+    check_camp_in(&rig.sent, 8);
+    assert_eq!(rig.host.camp_deadline, Some(limit));
+    rig.tick(1);
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn a_local_sit_block_waits_for_room_or_times_out() {
+    for clear in [true, false] {
+        let mut rig = grouped();
+        posture(&mut rig, PostureState::Ducking);
+        rig.tick(0);
+        assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+        if clear {
+            posture(&mut rig, PostureState::Standing);
+            rig.tick(1);
+            check_camp(&rig.sent);
+        } else {
+            rig.tick(SHUTDOWN_LIMIT.as_secs());
+            assert_eq!(rig.host.outcome(), Err("sit unavailable at camp deadline"));
+        }
+    }
+}
+
+#[test]
+fn interrupted_camp_waits_for_consciousness_before_standing() {
+    let mut rig = grouped();
+    seated(&mut rig);
+    own_hp(&mut rig, 0);
+    status(
+        &mut rig,
+        CampStatus::Abandoned {
+            by: eq_client_core::CampEnd::Other,
+        },
+    );
+    rig.tick(0);
+    assert!(!rig.host.done() && rig.sent.try_recv().is_err());
+    own_hp(&mut rig, 10);
+    rig.tick(1);
+    assert!(
+        matches!(rig.sent.try_recv(), Ok(ClientCommand::Posture(command))
+        if matches!(command.command, PostureCommand::Set { posture: Posture::Standing, .. }))
+    );
+}
+
+#[test]
+fn unconscious_until_the_camp_deadline_is_an_explicit_error() {
+    let mut rig = grouped();
+    own_hp(&mut rig, -1);
+    rig.tick(0);
+    rig.tick(SHUTDOWN_LIMIT.as_secs() - 1);
+    assert!(!rig.host.done());
+    rig.tick(SHUTDOWN_LIMIT.as_secs());
+    assert_eq!(
+        rig.host.outcome(),
+        Err("still unconscious at camp deadline")
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
 #[test]
 fn waiting_for_a_bind_cannot_extend_the_shutdown_clock() {
     let mut rig = grouped();
@@ -1007,7 +1114,7 @@ fn waiting_for_a_bind_cannot_extend_the_shutdown_clock() {
     rig.tick(0);
     assert_eq!(
         rig.host.outcome(),
-        Err("fight continued until camp deadline")
+        Err("still waiting for bind after death at camp deadline")
     );
     assert!(rig.sent.try_recv().is_err());
 }

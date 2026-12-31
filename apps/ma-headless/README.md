@@ -575,8 +575,11 @@ restarts. Once quiet, each member stops moving before sitting to camp.
 A hit while the party prepares to camp brings the helpers back to their
 feet. The host waits for confirmation that the camp was interrupted and
 the character is standing before resuming defense. It tries again when
-the group is quiet. A partial submission, an ambiguous abandonment or
-a refusal fails the slot. A confirmed death before logout cancels the
+the group is quiet. Before sitting, the host waits for the character to
+wake up, for room to sit and for space in the command queue. These waits
+share the original three-minute deadline. A missing capability, a partial
+submission, an ambiguous abandonment or a rejected camp fails the slot.
+A confirmed death before logout cancels the
 old preparation. The host waits for a live admission at bind and tries
 again within the original deadline, even after a second death. A logout
 already sent is never repeated.
@@ -585,7 +588,8 @@ Each slot has three minutes from time up to fight, withdraw and start
 to camp, however often it is interrupted. Each camp allows up to 60
 seconds for the logout reply. A camp under way when the three minutes end
 keeps the rest of its reply time, but an interruption then fails the
-slot. The host logs attempts, interruptions and the slot's final result on
+slot. The host logs blocked commands and their reasons, attempts,
+interruptions and the slot's final result on
 standard error. Recording alone grants no combat control.
 A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any

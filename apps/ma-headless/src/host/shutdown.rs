@@ -1,8 +1,8 @@
 //! A camp that ends before its logout went out may be tried again until the
 //! camp deadline. A logout already sent may not.
 use super::{
-    CampStatus, ClientCommand, Host, Instant, Outcome, Posture, PostureCommand, Sender, WorldEvent,
-    WorldUpdate,
+    CampStatus, ClientCommand, Host, Instant, Outcome, Posture, PostureCommand, Refusal, Sender,
+    WorldEvent, WorldUpdate,
 };
 use eq_client_core::{CampEnd, PostureState};
 use std::time::Duration;
@@ -16,6 +16,8 @@ pub(super) enum CampPhase {
     Running,
     // Before the first sit, the ordinary movement slot still owns a step.
     Stopping,
+    // Neither sit nor camp has reached the queue yet.
+    Blocked(Refusal),
     // No command from the old admission may be retried before Ready.
     Transferring,
     Preparing,
@@ -35,6 +37,25 @@ impl CampPhase {
 }
 
 impl Host {
+    pub(super) fn sit_refused(&mut self, reason: Refusal) -> Outcome {
+        if self.phase != CampPhase::Blocked(reason) {
+            let detail = match reason {
+                Refusal::Away => "local posture check did not clear sitting",
+                _ => reason.text(),
+            };
+            eprintln!("slot {} sit blocked: {reason:?} ({detail})", self.slot);
+        }
+        // With a current stamp and player, Away means the local posture
+        // check did not allow sitting. Check again on the next sample.
+        match reason {
+            Refusal::Unconscious | Refusal::Away | Refusal::Busy => {
+                self.phase = CampPhase::Blocked(reason);
+                Ok(())
+            }
+            _ => Err("sit command refused"),
+        }
+    }
+
     pub(super) fn await_admission(&mut self, reset: Option<super::Reset>) {
         use super::Reset;
         if !matches!(reset, Some(Reset::Died | Reset::Zoning { .. })) {
@@ -54,17 +75,20 @@ impl Host {
     /// The run clock ends fighting and starts no more camps. A camp already
     /// submitted keeps its own reply window, so a logout on its way counts.
     pub(super) fn shutdown_timeout(&self, now: Instant) -> Option<&'static str> {
-        let (deadline, reason) = if self.phase.waiting_for_reply() {
-            (self.reply_deadline, "camp reply timed out")
-        } else if self.phase == CampPhase::Stopping {
-            (
-                self.camp_deadline,
-                "movement did not stop before camp deadline",
-            )
-        } else {
-            (self.camp_deadline, "fight continued until camp deadline")
-        };
-        deadline.is_some_and(|end| now >= end).then_some(reason)
+        if self.phase.waiting_for_reply() {
+            return (now >= self.reply_deadline?).then_some("camp reply timed out");
+        }
+        if now < self.camp_deadline? {
+            return None;
+        }
+        Some(match self.phase {
+            _ if self.world.is_dead() => "still waiting for bind after death at camp deadline",
+            _ if self.world.is_unconscious() => "still unconscious at camp deadline",
+            CampPhase::Stopping => "movement did not stop before camp deadline",
+            CampPhase::Blocked(Refusal::Busy) => "sit queue still full at camp deadline",
+            CampPhase::Blocked(_) => "sit unavailable at camp deadline",
+            _ => "fight continued until camp deadline",
+        })
     }
 
     // A hit on a peer must interrupt our own preparation too. Never
@@ -147,6 +171,9 @@ impl Host {
     }
 
     fn stand(&mut self) -> bool {
+        if self.world.is_unconscious() {
+            return false;
+        }
         let (Some(stamp), Some(player)) = (self.queue.peek(&self.world), self.world.player())
         else {
             return false;
@@ -155,7 +182,11 @@ impl Host {
             spawn_id: player.spawn_id,
             posture: Posture::Standing,
         }));
-        if self.queue.deliver(&self.world, stand).is_err() {
+        if let Err(reason) = self.queue.deliver(&self.world, stand) {
+            eprintln!(
+                "slot {} stand command refused: {reason:?} ({reason})",
+                self.slot
+            );
             self.fail("cannot stand after camp interruption");
             return false;
         }

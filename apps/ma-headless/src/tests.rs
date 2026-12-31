@@ -801,8 +801,45 @@ fn missing_camp_capability_does_not_even_queue_the_sit() {
         rig.receive(event);
         rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
         rig.tick(20);
-        assert!(rig.host.done() && rig.host.outcome().is_err());
+        let reason = if missing == Capability::Camping {
+            "camp command refused"
+        } else {
+            "sit command refused"
+        };
+        assert_eq!(rig.host.outcome(), Err(reason));
         assert!(rig.sent.try_recv().is_err());
+    }
+}
+
+#[test]
+fn camp_retries_a_full_queue_only_before_sit_went_out() {
+    for clear in [true, false] {
+        let mut rig = Rig::new(2, &[]);
+        rig.ready(7);
+        rig.host
+            .queue
+            .sample(&rig.host.world, &rig.host.motion, rig.now);
+        let stamp = rig.host.queue.peek(&rig.host.world).unwrap();
+        for _ in 0..2 {
+            let command = ClientCommand::Posture(stamp.on(PostureCommand::Set {
+                spawn_id: 9,
+                posture: Posture::Standing,
+            }));
+            rig.host.queue.deliver(&rig.host.world, command).unwrap();
+        }
+        rig.tick(20);
+        assert!(!rig.host.done());
+        if clear {
+            assert_eq!(rig.sent.try_iter().count(), 2);
+            rig.tick(21);
+            check_camp(&rig.sent);
+        } else {
+            rig.tick(20 + SHUTDOWN_LIMIT.as_secs());
+            assert_eq!(
+                rig.host.outcome(),
+                Err("sit queue still full at camp deadline")
+            );
+        }
     }
 }
 
@@ -817,7 +854,10 @@ fn a_partial_or_unconfirmed_camp_cannot_replay_or_stop_a_peer() {
         first.sent.try_recv(),
         Ok(ClientCommand::Posture(_))
     ));
-    assert!(first.host.done() && first.host.outcome().is_err());
+    assert_eq!(
+        first.host.outcome(),
+        Err("camp submission interrupted after sit")
+    );
     first.tick(21);
     assert!(first.sent.try_recv().is_err());
     assert!(!second.host.done() && second.sent.try_recv().is_err());
