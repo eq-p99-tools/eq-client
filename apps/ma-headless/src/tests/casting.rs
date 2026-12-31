@@ -195,6 +195,58 @@ fn heal_recording(record: bool) -> Rig {
 }
 
 #[test]
+fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
+    let mut rig = after_heal();
+    rig.now += Duration::from_secs(5);
+    for id in [9, 42] {
+        rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+            spawn_id: id,
+            percent: 100,
+        }));
+    }
+    for (cost, send) in [("91", false), ("90", true)] {
+        rig.host.motion.spells = spells::Spells::test_spells(&[
+            &[(9, "100"), (19, "5"), (20, "25"), (83, "1"), (105, "1")],
+            &[
+                (0, "75"),
+                (9, "100"),
+                (16, "3"),
+                (17, "10"),
+                (19, cost),
+                (20, "25"),
+                (83, "1"),
+                (86, "69"),
+                (105, "1"),
+            ],
+        ]);
+        assert!(rig.host.preparing_buffs(rig.now));
+        rig.tick(0);
+        let cast = rig.sent.try_iter().find_map(|c| match c {
+            ClientCommand::Casting(cmd) => Some(cmd.command),
+            _ => None,
+        });
+        assert_eq!(
+            matches!(
+                cast,
+                Some(CastCommand::Spell {
+                    spell_id: 75,
+                    target_id: 9,
+                    ..
+                })
+            ),
+            send
+        );
+    }
+    for id in [9, 42] {
+        rig.host
+            .apply(&effect(9, id, 75, 4), rig.now, &mut rig.output);
+        assert_eq!(rig.host.preparing_buffs(rig.now), id == 9);
+    }
+    rig.now += Duration::from_secs(65);
+    assert!(rig.host.preparing_buffs(rig.now));
+}
+
+#[test]
 fn a_healer_cures_a_group_member_only_after_a_visible_landing() {
     use eq_client_core::combat::{Damage, DamageOutcome, SPELL_DAMAGE_KIND};
     let mut rig = after_heal();

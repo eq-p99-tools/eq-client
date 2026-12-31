@@ -215,6 +215,7 @@ enum CrossingCall {
 pub(super) struct Signals {
     heard: Vec<Signal>,
     awaiting: Vec<String>,
+    checked_cleric: Option<(u16, u64)>,
     restored: bool,
     speech: Vec<Speech>,
     ask_healer: Option<Instant>,
@@ -314,6 +315,8 @@ impl Signals {
     /// they count again only once they are back in sight.
     pub(super) fn forget_sighting(&mut self, name: &str) {
         self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
+        self.checked_cleric = None;
+        self.heard.retain(|s| s.kind != Kind::Ready);
     }
 
     pub(super) fn receive(
@@ -751,6 +754,9 @@ impl Host {
         let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {
             return false;
         };
+        if kind == Kind::Ready && self.preparing_buffs(now) {
+            return false;
+        }
         self.send_signal(kind, now)
     }
 
@@ -900,6 +906,33 @@ impl Host {
             matches!(agent.goal(), eq_client_agent::GoalDirective::Rest { .. })
         }) {
             return false;
+        }
+        // The puller has only the roster and chat. Ask for a fresh ready
+        // from the planned cleric before the first departure or after death.
+        for (i, name) in self.agents.iter().enumerate() {
+            if !plan.healer(u32::try_from(i + 1).unwrap_or_default()) || !plan.essential(i) {
+                continue;
+            }
+            if let Some(member) = roster(&self.world)
+                .into_iter()
+                .find(|m| m.name.eq_ignore_ascii_case(name))
+                && self
+                    .world
+                    .spawn(member.binding.0)
+                    .is_some_and(|s| s.state.class == Some(2))
+                && self.signals.checked_cleric != Some(member.binding)
+            {
+                if !self
+                    .signals
+                    .heard
+                    .iter()
+                    .any(|s| s.member == member && s.kind == Kind::Ready && now < s.expires)
+                {
+                    self.signals.asking = true;
+                    return false;
+                }
+                self.signals.checked_cleric = Some(member.binding);
+            }
         }
         let essential: Vec<_> = self
             .agents

@@ -600,6 +600,16 @@ A timer and lying down do not prove success. The recording distinguishes
 the monk's own failure message, movement out of range, standing and renewed
 attacks for fifteen seconds. An unconfirmed roll remains unknown.
 
+At a quiet camp, a cleric with a memorized direct heal uses the first
+single-target maximum-health buff it can cast. It checks itself and then
+nearby group members. Heals and cures come first. Each buff must leave
+enough mana for two casts of the cheapest learned direct heal in the gems.
+The cleric estimates duration from observed landings. Death, a replaced
+spawn or a new admission can make a member need the buff again.
+Before the first pull and after a death, the puller waits for the essential
+cleric agent to answer a mana check. It cannot see the cleric's private
+spell list. A cleric with outstanding buffs withholds its ready reply.
+
 ### Recording class actions
 
 With `--record-trajectories PATH`, the headless runner also creates

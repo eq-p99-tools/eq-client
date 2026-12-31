@@ -15,6 +15,7 @@ type Key = (u16, u64);
 enum Care {
     Heal,
     Cure,
+    Buff,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +48,7 @@ pub(super) struct Healer {
     limits: Vec<u8>,
     tank_player: Option<String>,
     blind: BTreeMap<Key, Instant>,
+    buffed: BTreeMap<Key, Instant>,
     retry: BTreeMap<u16, Instant>,
     next: Option<Instant>,
     up: Option<Instant>,
@@ -64,6 +66,7 @@ impl Healer {
 
     pub(super) fn reset(&mut self) {
         self.blind.clear();
+        self.buffed.clear();
         self.retry.clear();
         self.next = None;
         self.up = None;
@@ -119,6 +122,14 @@ impl Healer {
             return;
         };
         let Some(data) = &spell.mechanics else { return };
+        if suitable(spell, Care::Buff)
+            && let Some(BaseDuration::Ticks(ticks)) = data.base_duration(level)
+        {
+            self.buffed.insert(
+                (id, revision),
+                now + Duration::from_secs(u64::from(ticks) * 6),
+            );
+        }
         if !data.effects.iter().any(|e| e.id == BLIND) {
             return;
         }
@@ -169,6 +180,8 @@ fn suitable(data: &Definition, care: Care) -> bool {
         && data.target_type == Some(5)
         && data.mechanics.as_ref().is_some_and(|m| match care {
             Care::Heal => m.instant() && m.effects.iter().any(|e| e.id == 0 && e.base > 0),
+            // EQEmu spdat.h TotalHP. Ignore temporary heals and group spells.
+            Care::Buff => !m.instant() && m.effects.iter().any(|e| e.id == 69 && e.base > 0),
             Care::Cure => m.effects.iter().any(|e| e.id == BLIND),
         })
 }
@@ -259,6 +272,68 @@ impl Host {
             })
     }
 
+    // Keep enough for two casts of the cheapest memorized direct heal.
+    fn heal_reserve(&self) -> Option<u32> {
+        self.world
+            .gems()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.learned(id, Care::Heal)?.mana)
+            .min()?
+            .checked_mul(2)
+    }
+
+    fn missing_buff(&self, now: Instant) -> Option<(Patient, u8, u32)> {
+        let healer = self.healer.as_ref()?;
+        let me = self.world.player()?;
+        if me.class != Some(2) {
+            return None;
+        }
+        let (slot, cost, range) = me.memorized_spells.iter().enumerate().find_map(|(i, id)| {
+            let data = self.learned((*id)?, Care::Buff)?;
+            let BaseDuration::Ticks(1..) = data
+                .mechanics
+                .as_ref()?
+                .base_duration(u16::from(me.level))?
+            else {
+                return None;
+            };
+            Some((u8::try_from(i).ok()?, data.mana?, data.range?))
+        })?;
+        let patient = self.patients(healer).into_iter().find(|p| {
+            p.hp != Some(0)
+                && p.distance <= range
+                && healer.buffed.get(&p.key).is_none_or(|until| now >= *until)
+        })?;
+        Some((patient, slot, cost))
+    }
+
+    pub(super) fn preparing_buffs(&self, now: Instant) -> bool {
+        self.heal_reserve().is_some() && self.missing_buff(now).is_some()
+    }
+
+    fn buff(&self, now: Instant) -> Option<(Key, u8)> {
+        if self.camp_phase != Some(Phase::Hold)
+            || !self.camp_rested(now)
+            || self.camp_threats(now).next().is_some()
+        {
+            return None;
+        }
+        let (patient, slot, cost) = self.missing_buff(now)?;
+        if self
+            .healer
+            .as_ref()?
+            .retry
+            .get(&patient.key.0)
+            .is_some_and(|until| now < *until)
+            || self.world.vitals().mana?.checked_sub(cost)? < self.heal_reserve()?
+            || self.gem_for(patient, Care::Buff, now)? != slot
+        {
+            return None;
+        }
+        Some((patient.key, slot))
+    }
+
     fn treatment(&self, now: Instant) -> Option<(Key, u8)> {
         let healer = self.healer.as_ref()?;
         if self.pull_world(now).is_none()
@@ -288,11 +363,20 @@ impl Host {
             })
             .min_by_key(|(hp, key, _)| (*hp, *key))
             .map(|(_, key, gem)| (key, gem))
+            .or_else(|| self.buff(now))
     }
 
     pub(super) fn heal(&mut self, now: Instant) {
         if let Some(healer) = &mut self.healer {
             healer.retry.retain(|_, until| now < *until);
+            healer.buffed.retain(|&(id, rev), until| {
+                now < *until
+                    && (self.world.is_player(id)
+                        || self
+                            .world
+                            .spawn(id)
+                            .is_some_and(|s| s.revision == rev && !s.is_corpse()))
+            });
             healer.blind.retain(|_, until| now < *until);
         }
         let gem = if self.cast.is_none() {
