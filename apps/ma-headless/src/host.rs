@@ -697,10 +697,11 @@ impl Host {
         // The session waits for the stop before camping. Keep advancing
         // without steering until the last step has been acknowledged.
         if !self.motion.at_rest() {
+            self.phase = CampPhase::Stopping;
             if let Some(cache) = cache {
                 self.motion.prepare(cache, &self.world, &self.queue, now);
             }
-            return Ok(());
+            return self.motion.stop_drift(&self.world, &self.queue);
         }
         if self.camp_again.is_some_and(|at| now < at) {
             return Ok(());
@@ -998,7 +999,7 @@ impl Host {
             }
             return;
         }
-        if self.phase == CampPhase::Transferring {
+        if matches!(self.phase, CampPhase::Transferring | CampPhase::Stopping) {
             self.phase = CampPhase::Running;
         }
         if let Some(agent) = &mut self.controller {

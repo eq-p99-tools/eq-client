@@ -14,6 +14,8 @@ const STAY_UP: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CampPhase {
     Running,
+    // Before the first sit, the ordinary movement slot still owns a step.
+    Stopping,
     // No command from the old admission may be retried before Ready.
     Transferring,
     Preparing,
@@ -54,6 +56,11 @@ impl Host {
     pub(super) fn shutdown_timeout(&self, now: Instant) -> Option<&'static str> {
         let (deadline, reason) = if self.phase.waiting_for_reply() {
             (self.reply_deadline, "camp reply timed out")
+        } else if self.phase == CampPhase::Stopping {
+            (
+                self.camp_deadline,
+                "movement did not stop before camp deadline",
+            )
         } else {
             (self.camp_deadline, "fight continued until camp deadline")
         };

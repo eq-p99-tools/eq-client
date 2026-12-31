@@ -1,0 +1,2 @@
+fixes:
+  - "An idle headless swimmer can stop and camp in deep water. A missing movement reply no longer looks like an ongoing fight."

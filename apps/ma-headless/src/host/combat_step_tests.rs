@@ -22,6 +22,8 @@ mod defense;
 mod routes;
 #[path = "combat_step_tests/speed.rs"]
 mod speed;
+#[path = "combat_step_tests/swim_camp.rs"]
+mod swim_camp;
 
 fn attacker() -> SpawnState {
     SpawnState {
@@ -78,6 +80,14 @@ fn admit_fight(rig: &mut Rig, kind: u8, setup: impl Fn(&mut PlayerState, &mut Sp
 
 /// Select an opponent that has not attacked anyone yet.
 fn admit_beside(rig: &mut Rig, setup: impl Fn(&mut PlayerState, &mut SpawnState)) {
+    admit_with(rig, &[], setup);
+}
+
+fn admit_with(
+    rig: &mut Rig,
+    extra: &[Capability],
+    setup: impl Fn(&mut PlayerState, &mut SpawnState),
+) {
     let mut enemy = attacker();
     rig.host.connected();
     for mut update in entry() {
@@ -95,6 +105,7 @@ fn admit_beside(rig: &mut Rig, setup: impl Fn(&mut PlayerState, &mut SpawnState)
                 Capability::Assisting,
                 Capability::Talking,
             ]);
+            capabilities.extend_from_slice(extra);
             player.base_attributes = Some(BaseAttributes {
                 strength: 90,
                 ..BaseAttributes::default()
@@ -167,6 +178,15 @@ fn acknowledge_speed(rig: &mut Rig, granted: bool) {
 }
 
 fn acknowledge_speed_at(rig: &mut Rig, granted: bool, speed: f32) {
+    grant_motion(rig, granted, speed, None);
+}
+
+fn grant_motion(
+    rig: &mut Rig,
+    granted: bool,
+    speed: f32,
+    swim: Option<eq_client_core::movement::SwimCalibration>,
+) {
     let ClientCommand::Motion(command) = rig.sent.try_recv().unwrap() else {
         panic!("expected speed report")
     };
@@ -179,7 +199,7 @@ fn acknowledge_speed_at(rig: &mut Rig, granted: bool, speed: f32) {
         panic!("expected measured speed inputs")
     };
     rig.receive(ClientEvent::World(motion(MotionAnswer::State {
-        swim: None,
+        swim,
         diagonal: eq_client_core::DiagonalRates::default(),
         units_per_second: Some(speed),
         backward_units_per_second: Some(2.),
