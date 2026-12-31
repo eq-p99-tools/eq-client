@@ -1,0 +1,153 @@
+use super::*;
+use crate::outfit::{Features, TextureSlot, WearChange};
+use eq_network_game::appearance::{AppearanceChange, Illusion};
+
+pub(super) fn place_player(world: &mut ClientWorld, position: WorldPosition) {
+    game(
+        world,
+        WorldEvent::Position {
+            spawn_id: 9,
+            position,
+            velocity: [1., 2., 3.],
+            forward: 4.,
+            turn: 0.,
+        },
+    );
+}
+
+fn arrive(world: &mut ClientWorld) {
+    game(
+        world,
+        WorldEvent::Spawns(vec![SpawnState {
+            kind: SpawnKind::Player,
+            ..spawn(9)
+        }]),
+    );
+}
+
+#[test]
+fn a_receipt_updates_both_places_without_a_server_placement() {
+    let mut world = admitted();
+    arrive(&mut world);
+    place_player(&mut world, WorldPosition::default());
+    for (x, refused) in [(8., None), (3., Some("refused".to_owned()))] {
+        let position = WorldPosition {
+            x,
+            ..WorldPosition::default()
+        };
+        let changes = game(
+            &mut world,
+            WorldEvent::MotionAnswer(Admitted {
+                session_id: 1,
+                event: MotionAnswer::Sent {
+                    created: Instant::now(),
+                    position,
+                    refused: refused.clone(),
+                },
+            }),
+        );
+        assert_eq!(changes.moved.unwrap().refused, refused);
+        assert_eq!(changes.placed, None);
+        world.tick(Instant::now(), &NoSpells);
+        let own = world.spawn(9).unwrap();
+        assert_eq!(world.player().unwrap().position, position);
+        assert_eq!(own.state.position, position);
+        assert_eq!(own.reported_position(), position);
+        assert_eq!(own.state.velocity, [1., 2., 3.]);
+        assert_eq!(own.state.forward.to_bits(), 4_f32.to_bits());
+        assert_eq!(
+            world.spawn(5).unwrap().state.position,
+            WorldPosition::default()
+        );
+    }
+}
+
+#[test]
+fn the_live_spawn_joins_the_current_player_even_after_an_illusion() {
+    let mut world = admitted();
+    world.carry_as(crate::GameDialect::Titanium);
+    let position = WorldPosition {
+        y: 20.,
+        ..WorldPosition::default()
+    };
+    place_player(&mut world, position);
+    game(
+        &mut world,
+        WorldEvent::Appearance {
+            spawn_id: 9,
+            change: AppearanceChange::Illusion(Illusion {
+                race: 8,
+                gender: u8::MAX,
+                size: 7.,
+                texture: None,
+                helm_texture: None,
+                features: Features::default(),
+            }),
+        },
+    );
+    assert!(world.spawn(9).is_none());
+    arrive(&mut world);
+    game(
+        &mut world,
+        WorldEvent::FaceChanged {
+            spawn_id: Some(9),
+            features: Features {
+                face: 3,
+                ..Features::default()
+            },
+            eye_colors: None,
+        },
+    );
+    game(
+        &mut world,
+        WorldEvent::WearChange(WearChange {
+            spawn_id: 9,
+            slot: TextureSlot::Head,
+            material: 42,
+            tint: None,
+        }),
+    );
+    game(
+        &mut world,
+        WorldEvent::Visibility {
+            spawn_id: 9,
+            state: crate::vision::Invisibility::Titanium(1),
+        },
+    );
+    for replace in [false, true] {
+        if replace {
+            arrive(&mut world);
+        }
+        world.tick_spawns(Instant::now());
+        let player = world.player().unwrap();
+        let own = &world.spawn(9).unwrap().state;
+        assert_eq!(own.position, position);
+        assert_eq!(player.race, 1);
+        assert_eq!((own.race, own.gender, own.size), (8, 0, 7.));
+        assert_eq!(own.appearance, player.appearance);
+        assert_eq!(own.appearance.face, 3);
+        assert_eq!(own.appearance.material(TextureSlot::Head), 42);
+        assert_eq!(player.appearance.titanium_invisibility, Some(1));
+        assert!(own.invisible);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "own position")]
+fn a_tick_catches_a_one_sided_write() {
+    let mut world = admitted();
+    arrive(&mut world);
+    world.player.as_mut().unwrap().position.x = 10.;
+    world.tick(Instant::now(), &NoSpells);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "own velocity")]
+fn a_spawn_tick_catches_motion_drift() {
+    let mut world = admitted();
+    arrive(&mut world);
+    world.zone.spawns.get_mut(&9).unwrap().state.velocity[0] = 1.;
+    world.tick_spawns(Instant::now());
+}

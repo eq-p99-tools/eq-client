@@ -107,6 +107,14 @@ scripts read it directly. Both front ends call `ClientWorld::tick_spawns`,
 the graphical one through `ClientWorld::tick`. The player owns its own
 position even when it also appears in the spawn list.
 
+`ClientWorld::update_actor` in `world/actor.rs` updates the player and any
+matching zone entry together. A new live entry takes the player's current
+position, walk and run speeds, visible form and appearance, including gear.
+An illusion leaves the character's original race and gender alone.
+Debug builds check the copies on every spawn tick and compare velocity and
+forward input with the spawn's motion report. A corpse can keep the player's
+ID and can receive its own position even before the death report.
+
 From the last report, cache only complete 50 ms steps. Apply the remaining
 time once to a copy. Each step changes speed, so continuing from a partial
 step would make the result depend on frame timing. `Spawn::carried` can

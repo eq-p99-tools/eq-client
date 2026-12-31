@@ -1,7 +1,9 @@
 //! News about the session's course: the worlds and characters on offer,
 //! admissions, the motion the session allows, transfers between zones, and
 //! camping.
-use super::{Changes, ClientWorld, Ignored, MotionGrant, Moved, Notice, Reset, Vitals};
+use super::{
+    ActorUpdate, Changes, ClientWorld, Ignored, MotionGrant, Moved, Notice, Reset, Vitals,
+};
 use crate::{
     CampStatus, Capability, CharacterChoice, PlayerState, WorldPosition, ZoneOffer, ZoneRejection,
     servers::{ServerChoice, ServerRefusal},
@@ -135,7 +137,7 @@ impl ClientWorld {
         self.casting.bard_refresh = player.class == Some(super::casting::BARD)
             && (titanium || self.can(crate::Capability::BardRefreshTimers));
         self.displayed_level = Some(player.level);
-        self.player = Some(player.clone());
+        self.update_actor(player.spawn_id, ActorUpdate::Admitted(player));
         changes
     }
 
@@ -154,9 +156,9 @@ impl ClientWorld {
         refused: Option<&String>,
         changes: &mut Changes,
     ) {
-        match self.player.as_mut() {
+        match &self.player {
             Some(player) if self.connected && !self.dying.dead() => {
-                player.position = position;
+                self.update_actor(player.spawn_id, ActorUpdate::Sent(position, created));
                 changes.moved = Some(Moved {
                     created,
                     position,
@@ -229,16 +231,15 @@ impl ClientWorld {
             changes.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
             return;
         }
-        let Some(player) = self
+        if !self
             .player
-            .as_mut()
-            .filter(|player| player.spawn_id == spawn_id && player.position == from)
-        else {
+            .as_ref()
+            .is_some_and(|player| player.spawn_id == spawn_id && player.position == from)
+        {
             changes.ignore(Ignored::Unexpected);
             return;
-        };
-        player.position = landing;
-        self.zone.moved(spawn_id, (landing, [0.; 3], 0.), now);
+        }
+        self.update_actor(spawn_id, ActorUpdate::Motion((landing, [0.; 3], 0.), now));
         self.zone.arrival = None;
         changes.underworld_return = Some(landing);
         changes.notices.push(Notice::ProgramLine {
@@ -273,15 +274,16 @@ impl ClientWorld {
             changes.ignore(Ignored::ByDesign);
             return;
         }
-        let Some(player) = self.player.as_mut().filter(|player| {
+        if !self.player.as_ref().is_some_and(|player| {
             player.spawn_id == crossing.spawn_id && player.position == crossing.entry
-        }) else {
+        }) {
             changes.ignore(Ignored::Unexpected);
             return;
-        };
-        player.position = crossing.landing;
-        self.zone
-            .moved(crossing.spawn_id, (crossing.landing, [0.0; 3], 0.0), now);
+        }
+        self.update_actor(
+            crossing.spawn_id,
+            ActorUpdate::Motion((crossing.landing, [0.; 3], 0.), now),
+        );
         self.transfers.pad_crossed(crossing);
         changes.local_pad = Some(crossing);
     }
@@ -304,15 +306,16 @@ impl ClientWorld {
             );
             return;
         }
-        let Some(player) = self.player.as_mut().filter(|player| {
+        if !self.player.as_ref().is_some_and(|player| {
             player.spawn_id == crossing.spawn_id && player.position == crossing.landing
-        }) else {
+        }) {
             changes.ignore(Ignored::Unexpected);
             return;
-        };
-        player.position = completed.position;
-        self.zone
-            .moved(crossing.spawn_id, (completed.position, [0.0; 3], 0.0), now);
+        }
+        self.update_actor(
+            crossing.spawn_id,
+            ActorUpdate::Motion((completed.position, [0.; 3], 0.), now),
+        );
         self.transfers.pad_settled();
         changes.local_pad_completed = Some(completed);
     }
