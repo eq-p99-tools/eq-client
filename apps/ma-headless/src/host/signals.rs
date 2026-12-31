@@ -14,6 +14,8 @@ const PERSON_ANSWERS: Duration = Duration::from_secs(5);
 const AGENT_ANSWERS: Duration = Duration::from_secs(12);
 /// Before a low line is repeated, or a check that nobody answered.
 const REPEAT: Duration = Duration::from_secs(30);
+/// A person may still be crossing the zone line after camp quiets down.
+const PERSON_CROSSING: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -222,6 +224,7 @@ pub(super) struct Signals {
     unanswered: Option<Instant>,
     asking: bool,
     retreat_call: RetreatCall,
+    person_crossing_until: Option<Instant>,
     crossing: CrossingCall,
     seen: Vec<String>,
     zone: String,
@@ -287,6 +290,12 @@ impl Signals {
         }
     }
 
+    /// The dead wake at their bind point. That is no crossing from here, so
+    /// they count again only once they are back in sight.
+    pub(super) fn forget_sighting(&mut self, name: &str) {
+        self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
+    }
+
     pub(super) fn receive(
         &mut self,
         world: &ClientWorld,
@@ -330,6 +339,7 @@ impl Signals {
                     && self.seen.iter().any(|n| n.eq_ignore_ascii_case(&sender))
                     && world.group_member(&sender).is_none()
                     && (self.retreat_call != RetreatCall::Quiet
+                        || self.person_crossing_until.is_some_and(|until| now < until)
                         || agents.iter().any(|n| n.eq_ignore_ascii_case(&sender)))
                     && world.group().is_some_and(|group| {
                         group
@@ -431,6 +441,7 @@ impl Signals {
             // A valid order takes effect even if the caller dies in the
             // same event drain. It also cancels a pending echo.
             self.retreat_call = RetreatCall::Heard;
+            self.person_crossing_until = Some(signal.heard + PERSON_CROSSING);
         }
         self.heard.retain(|s| {
             s.member != signal.member || (s.kind != signal.kind && signal.closes != Some(s.kind))
@@ -618,12 +629,20 @@ impl Host {
     }
 
     pub(crate) fn clear_run(&mut self) {
+        self.finish_retreat_calls();
+        self.signals.person_crossing_until = None;
+    }
+
+    /// Retire the orders without restarting the clock for a person's reply.
+    pub(crate) fn finish_retreat_calls(&mut self) {
         self.signals.retreat_call = RetreatCall::Quiet;
         self.signals.crossing = CrossingCall::Quiet;
         self.signals.incoming = None;
     }
-    pub(crate) fn announce_run(&mut self) {
+
+    pub(crate) fn announce_run(&mut self, now: Instant) {
         self.signals.retreat_call = RetreatCall::Pending;
+        self.signals.person_crossing_until = Some(now + PERSON_CROSSING);
     }
 
     pub(crate) fn heard_pulling(&self, name: &str, now: Instant) -> bool {

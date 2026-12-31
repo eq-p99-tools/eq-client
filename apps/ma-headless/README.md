@@ -360,9 +360,11 @@ never counts as a transfer. After entering the named destination, each
 survivor says "zoned" once in group chat. For a zone-line plan only,
 a current group member can say "zoned", "across" or "im in" to call the
 others across even beyond the distance limit. The listener must have seen
-the speaker in this zone during the run and lost sight of them. A planned
-agent can reach someone who missed "run". Other members count only after
-the listener called or heard "run". Resuming camp clears both calls.
+the speaker in this zone during the run and lost sight of them. Someone
+who died counts again only after they are back in sight. A planned
+agent can reach someone who missed "run". Other members can report a
+crossing throughout the retreat. If camp resumes within 60 seconds of
+the listener calling or hearing "run", the rest of that minute still counts.
 If time runs out during a transfer, the agent waits for the next ready
 admission within the original shutdown deadline.
 A member who had to stop and fight first waits for five quiet seconds
