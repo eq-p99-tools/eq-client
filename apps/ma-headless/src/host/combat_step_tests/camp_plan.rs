@@ -608,6 +608,42 @@ fn a_blocked_member_can_stop_only_after_five_quiet_seconds_inside_camp() {
 }
 
 #[test]
+fn an_attacker_without_a_model_name_can_be_selected_but_markers_and_carriers_cannot() {
+    let (plan, mut rig) = quiet_member(2., 6.);
+    let spawns = [(46, 9999), (47, 127), (48, 240), (49, 72), (50, 114)].map(|(spawn_id, race)| {
+        SpawnState {
+            spawn_id,
+            race,
+            ..attacker()
+        }
+    });
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(spawns.into())));
+    swing(&mut rig, 46, 9);
+    let step = sample(&plan, &mut rig, &mut camp_floor(), 0);
+    for id in 47..=50 {
+        let spawn = rig.host.world.spawn(id).unwrap();
+        assert!(matches!(
+            rig.host.motion.radius(spawn),
+            eq_client_agent::ModelRadius::Unavailable
+        ));
+        assert!(!step.obs.nearby.iter().any(|a| a.spawn_id == id));
+    }
+    let threat = step.obs.nearby.iter().find(|a| a.spawn_id == 46).unwrap();
+    assert_eq!(
+        threat.body_radius.to_bits(),
+        step.obs.target.as_ref().unwrap().body_radius.to_bits()
+    );
+    let intent = HeuristicMeleePolicy::default().decide(&step);
+    assert!(
+        matches!(
+            intent.combat.target,
+            Some(eq_client_agent::TargetAction::Select { spawn_id: 46, .. })
+        ),
+        "{intent:?}"
+    );
+}
+
+#[test]
 fn a_missing_model_uses_the_human_stand_in_for_an_unselected_attacker() {
     let (plan, mut rig) = quiet_member(2., 6.);
     let mut enemy = attacker();

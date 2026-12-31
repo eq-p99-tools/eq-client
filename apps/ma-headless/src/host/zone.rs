@@ -39,21 +39,20 @@ impl Ground {
     pub(super) fn radius(&self, spawn: &Spawn) -> eq_client_agent::ModelRadius {
         use eq_client_agent::ModelRadius;
         let s = &spawn.state;
-        let Some(key) = eq_client_core::races::model(s.race, s.gender) else {
-            return ModelRadius::Unavailable;
-        };
-        // Match the renderer (Titanium 0x43c84b). Only a completed miss
-        // can change the model, and the stand-in supplies both scale and radius.
-        let mut model = self.assets.resolve(key);
-        let (key, race) = if matches!(model, cache::Model::Missing)
-            && eq_client_core::races::drawn(s.race)
-            && eq_client_core::races::carrier_actor(s.race, s.gender).is_none()
+        if !eq_client_core::races::drawn(s.race) || eq_network_game::movement::carrier_race(s.race)
         {
-            let stand_in = eq_client_core::races::stand_in(s.race, s.gender);
-            model = self.assets.resolve(stand_in.0);
-            stand_in
+            return ModelRadius::Unavailable;
+        }
+        // Use the missing-model stand-in (Titanium 0x43c84b) for collision
+        // even when we know no model name and the renderer shows a marker.
+        let (key, race, model) = if let Some(key) = eq_client_core::races::model(s.race, s.gender)
+            && let model = self.assets.resolve(key)
+            && !matches!(model, cache::Model::Missing)
+        {
+            (key, s.race, model)
         } else {
-            (key, s.race)
+            let (key, race) = eq_client_core::races::stand_in(s.race, s.gender);
+            (key, race, self.assets.resolve(key))
         };
         let radius = match model {
             cache::Model::Ready(radius) => radius,
