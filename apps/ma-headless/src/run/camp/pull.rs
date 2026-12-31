@@ -23,6 +23,33 @@ const RESCUE_UNTIL: u8 = 60;
 const RESCUE_REACH: f32 = 5.;
 const RESCUE_WAIT: Duration = Duration::from_secs(10);
 
+#[derive(Default)]
+struct Rescue {
+    recovering: Option<Instant>,
+}
+
+impl Rescue {
+    // Only the puller's own words during partial recovery can end the wait.
+    fn update(
+        previous: Option<Self>,
+        hp: u8,
+        now: Instant,
+        resumed: Option<Instant>,
+    ) -> Option<Self> {
+        if hp == 0 || hp >= RESCUE_UNTIL {
+            return None;
+        }
+        if hp < RESCUE_BELOW {
+            return Some(Self::default());
+        }
+        let mut rescue = previous?;
+        let since = *rescue.recovering.get_or_insert(now);
+        (now.saturating_duration_since(since) < Duration::from_secs(60)
+            && resumed.is_none_or(|at| at < since))
+        .then_some(rescue)
+    }
+}
+
 type Key = (u16, u64);
 
 /// Melee seen by this slot since its previous decision.
@@ -95,7 +122,7 @@ struct Creature {
 /// Never transfer an identity or a hold across admissions or between clients.
 #[derive(Default)]
 struct Observer {
-    rescuing: bool,
+    rescue: Option<Rescue>,
     binding: Option<(u64, Key)>,
     movement: Option<(WorldPosition, Instant)>,
     active: Option<Flight>,
@@ -245,12 +272,13 @@ impl Pull {
                 let caller = view
                     .member(plan, &Role::Puller)
                     .filter(|_| plan.puller_player.is_some());
-                let (incoming, distress) =
-                    caller.map_or((false, false), |key| host.pull_calls(key, now));
-                watching = incoming && !distress;
+                let calls = caller
+                    .map(|key| host.pull_calls(key, now))
+                    .unwrap_or_default();
+                watching = calls.incoming && !calls.help;
                 let observer = &mut self.observers[index];
-                observer.observe(&view, plan, now, &mut held, distress);
-                if let Some(key) = caller.filter(|_| distress) {
+                observer.observe(&view, plan, now, &mut held, calls.help, calls.resumed);
+                if let Some(key) = caller.filter(|_| calls.help) {
                     help_until = observer
                         .help_deadline(&view, plan, host, key, now)
                         .map(|until| (key, until));
@@ -434,6 +462,7 @@ impl Observer {
         now: Instant,
         held: &mut Vec<Key>,
         distress: bool,
+        resumed: Option<Instant>,
     ) {
         let Some(binding) = view
             .world
@@ -459,17 +488,14 @@ impl Observer {
             .iter()
             .find(|m| m.spawn_id == Some(puller.0))
             .and_then(|m| m.hp_pct);
-        // A partial heal must not send helpers back to camp. The binding
-        // above resets this decision if the person leaves or is replaced.
-        let threshold = if self.rescuing {
-            RESCUE_UNTIL
-        } else {
-            RESCUE_BELOW
-        };
-        let needs_help = plan.puller_player.is_some()
-            && gap <= RESCUE_RADIUS
-            && health.is_some_and(|hp| hp > 0 && hp < threshold);
-        self.rescuing = needs_help && gap > plan.radius;
+        // The binding above resets the rescue if the person leaves or changes.
+        self.rescue = health
+            .filter(|_| plan.puller_player.is_some() && gap <= RESCUE_RADIUS)
+            .and_then(|hp| Rescue::update(self.rescue.take(), hp, now, resumed));
+        let needs_help = self.rescue.is_some();
+        if gap <= plan.radius {
+            self.rescue = None;
+        }
         self.remember(view, plan, puller, now);
         for &(key, victim) in &view.swings.seen {
             if victim != puller || local(view.world, key.0) != Some(key) {

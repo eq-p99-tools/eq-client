@@ -542,3 +542,33 @@ fn regroup_stays_with_a_rescued_puller_until_sixty_percent() {
         assert_eq!(matches!(p.tick(t), Phase::WalkOut(_)), help, "hp {percent}");
     }
 }
+
+#[test]
+fn partial_rescue_ends_on_the_pullers_word_or_after_a_minute_and_can_restart() {
+    for answer in [Some("inc"), Some("ready"), None] {
+        let mut p = far(100., 25);
+        let helping = |p: &mut Party, t| matches!(p.tick(t), Phase::WalkOut(_));
+        assert!(helping(&mut p, 0));
+        hp(&mut p, 0, 2, 91, 37);
+        assert!(helping(&mut p, 2));
+        let end = if let Some(words) = answer {
+            line_at(&mut p, 0, "Tarin", words, 3);
+            assert!(helping(&mut p, 3));
+            line_at(&mut p, 0, "Guest", words, 4);
+            4
+        } else {
+            hp(&mut p, 0, 61, 91, 52);
+            assert!(helping(&mut p, 61));
+            62
+        };
+        assert!(!helping(&mut p, end));
+        hp(&mut p, 0, end + 1, 91, 30);
+        assert!(!helping(&mut p, end + 1));
+        hp(&mut p, 0, end + 2, 91, 29);
+        assert!(helping(&mut p, end + 2));
+        line_at(&mut p, 0, "Guest", "ready", end + 3);
+        assert!(helping(&mut p, end + 3));
+        hp(&mut p, 0, end + 4, 91, 37);
+        assert!(helping(&mut p, end + 4));
+    }
+}

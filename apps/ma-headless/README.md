@@ -175,8 +175,10 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   The tank responds when the creature arrives or strikes the puller
   inside the circle, even from just outside it.
 - Members go to the puller on `help` in group chat or below 30% health
-  within 150 units of camp. A low-health rescue continues until 60%
-  health or the puller returns or leaves that area. On reaching the caller, each member stays
+  within 150 units of camp. They stay until the puller reaches 60% health,
+  comes home or leaves that area. Once health reaches 30%, the puller's
+  `inc` or `ready` also ends the rescue, as does a minute without falling
+  below 30% again. On reaching a caller, each member stays
   with them for up to ten seconds to see an attacker strike. The call
   ends when that member can fight the attacker, when the puller returns
   to camp, dies or leaves, or 60 seconds after the call, whichever comes first.

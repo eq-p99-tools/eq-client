@@ -1,2 +1,2 @@
 fixes:
-  - "Headless groups ask again when a hard pull needs fresh confirmation and stay with an injured puller until 60% health. A stun no longer uses up escape time, and crossing reports still count briefly after a long fight."
+  - "Headless groups ask again when a hard pull needs fresh confirmation and stay with an injured puller through partial recovery. A stun no longer uses up escape time, and crossing reports still count briefly after a long fight."

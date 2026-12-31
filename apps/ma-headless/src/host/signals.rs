@@ -126,6 +126,13 @@ fn roster(world: &ClientWorld) -> Vec<Member> {
         .collect()
 }
 
+#[derive(Default)]
+pub(crate) struct PullCalls {
+    pub incoming: bool,
+    pub help: bool,
+    pub resumed: Option<Instant>,
+}
+
 pub(crate) struct Reply {
     pub caster: bool,
     pub away: Option<bool>,
@@ -753,13 +760,16 @@ impl Host {
         });
     }
 
-    pub(crate) fn pull_calls(&self, key: (u16, u64), now: Instant) -> (bool, bool) {
-        let mut calls = (false, false);
+    pub(crate) fn pull_calls(&self, key: (u16, u64), now: Instant) -> PullCalls {
+        let mut calls = PullCalls::default();
         for s in &self.signals.heard {
             if s.member.binding == key && now < s.expires {
                 match s.kind {
-                    Kind::Incoming => calls.0 = true,
-                    Kind::Help => calls.1 = true,
+                    Kind::Incoming | Kind::Ready => {
+                        calls.incoming |= s.kind == Kind::Incoming;
+                        calls.resumed = Some(s.heard);
+                    }
+                    Kind::Help => calls.help = true,
                     _ => {}
                 }
             }
