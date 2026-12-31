@@ -236,7 +236,10 @@ Each member uses its own group window and observed deaths. Losing sight
 of the puller alone does not transfer the job. If two members volunteer,
 the later one steps down when it hears "pulling" from an earlier member.
 A question like "pulling?" does not count. Once the group is back
-together and quiet at camp, the original order applies again.
+together and quiet at camp, the original order applies again. After a
+death, agents wait for visible agents and essential players to return to
+camp. Other players can stay away and still say "wait" to hold the next
+pull.
 
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on
