@@ -216,11 +216,19 @@ enum CrossingCall {
 }
 
 #[derive(Default)]
+enum AdmissionRoster {
+    #[default]
+    Awaiting,
+    Seen,
+}
+
+#[derive(Default)]
 pub(super) struct Signals {
     heard: Vec<Signal>,
     awaiting: Vec<String>,
     // An explicit request belongs to the person, even out of sight.
     holds: Vec<(String, Instant)>,
+    roster: AdmissionRoster,
     ask_hold: Option<Instant>,
     asked_hold: Option<Instant>,
     restored: bool,
@@ -310,6 +318,7 @@ impl Signals {
         }
         // After zoning, the roster can arrive later than the first spawns.
         let Some(group) = world.group() else { return };
+        self.roster = AdmissionRoster::Seen;
         let listed = |name: &str| group.members.iter().any(|m| m.eq_ignore_ascii_case(name));
         self.holds.retain(|(name, _)| listed(name));
         self.seen.retain(|name| listed(name));
@@ -336,11 +345,12 @@ impl Signals {
         now: Instant,
         agents: &[String],
     ) {
-        // An explicit end to the group cancels holds even if the same
-        // people regroup before the next pull.
+        // An empty entry profile can report a disband before the roster
+        // arrives. Only a group seen in this admission can have ended.
         if let WorldUpdate::Game(super::WorldEvent::Group(
             GroupUpdate::Disbanded | GroupUpdate::Left { .. } | GroupUpdate::Members { .. },
         )) = update
+            && matches!(self.roster, AdmissionRoster::Seen)
             && world.group().is_none()
         {
             self.holds.clear();

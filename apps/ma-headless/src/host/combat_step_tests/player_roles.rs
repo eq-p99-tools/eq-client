@@ -84,6 +84,40 @@ fn a_hold_survives_the_gap_before_the_pullers_roster_returns() {
 }
 
 #[test]
+fn another_member_leaving_before_the_roster_returns_keeps_the_hold() {
+    check_hold_on_entry(&eq_client_core::group::GroupUpdate::Left {
+        member: "Visitor".into(),
+    });
+}
+
+#[test]
+fn a_disband_on_entry_before_the_roster_returns_keeps_the_hold() {
+    check_hold_on_entry(&eq_client_core::group::GroupUpdate::Disbanded);
+}
+
+#[test]
+fn an_empty_list_on_entry_before_the_roster_returns_keeps_the_hold() {
+    check_hold_on_entry(&eq_client_core::group::GroupUpdate::Members {
+        leader: String::new(),
+        members: vec![],
+    });
+}
+
+fn check_hold_on_entry(update: &eq_client_core::group::GroupUpdate) {
+    for present in [true, false] {
+        let mut p = group(false, false);
+        line_at(&mut p, 0, "Guest", "hold", 0);
+        let arrival = p.start + Duration::from_secs(1);
+        retreat::enter_destination(&mut p, 0, arrival);
+        p.event(0, 2, WorldEvent::Group(update.clone()));
+        assert!(p.slots[0].host.world.group().is_none());
+        roster(&mut p, 0, 3, present);
+        let now = p.start + Duration::from_secs(3);
+        assert_eq!(p.slots[0].host.pulls_held(now, false), present);
+    }
+}
+
+#[test]
 fn disbanding_clears_holds_even_if_the_same_people_regroup() {
     use eq_client_core::group::GroupUpdate;
     for end in [
