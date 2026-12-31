@@ -1598,3 +1598,33 @@ fn recovery_after_both_deaths_holds_the_pull_until_the_healer_is_ready() {
     line_at(&mut party, 0, "Tavi", "ready", 5);
     assert!(matches!(party.retry(5), Phase::WalkOut(_)));
 }
+
+#[test]
+fn the_puller_asks_a_fallen_healer_only_in_sight_and_not_while_low() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"] = serde_json::json!(["puller", "main-tank", "healer"]);
+    plan["essential_roles"] = serde_json::json!(["main-tank", "healer"]);
+    party.plan = serde_json::from_value(plan).unwrap();
+    party.slots[0].host.until = Some(party.start + Duration::from_mins(15));
+    party.event(0, 1, roles::death(90));
+    assert!(party.slots[0].host.waiting_for_spells("Tavi"));
+    let ask = |party: &mut Party, second| {
+        let now = party.start + Duration::from_secs(second);
+        party.slots[0].host.plan_line(&party.plan, now, false);
+        roles::lines(party, 0).contains(&"mana check".to_owned())
+    };
+    assert!(!(2..=300).any(|second| ask(&mut party, second)));
+    let mut healer = attacker();
+    healer.spawn_id = 91;
+    healer.kind = SpawnKind::Player;
+    healer.name = "Tavi".into();
+    party.event(0, 301, WorldEvent::Spawns(vec![healer]));
+    assert!(ask(&mut party, 301));
+    line_at(&mut party, 0, "Tavi", "low mana", 302);
+    assert!(!(302..=360).any(|second| ask(&mut party, second)));
+    assert!(party.slots[0].host.waiting_for_spells("Tavi"));
+    line_at(&mut party, 0, "Tavi", "ready", 361);
+    assert!(!party.slots[0].host.waiting_for_spells("Tavi"));
+}

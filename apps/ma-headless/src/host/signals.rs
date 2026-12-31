@@ -691,6 +691,18 @@ impl Host {
         self.signals.asking = true;
     }
 
+    /// Nobody asks a healer who is still out of sight, or one who just
+    /// said "low mana" and will say "ready" unasked.
+    pub(crate) fn should_ask_for_spells(&self, name: &str) -> bool {
+        self.waiting_for_spells(name)
+            && self.world.group_member(name).is_some()
+            && !self
+                .signals
+                .heard
+                .iter()
+                .any(|s| s.kind == Kind::Low && s.member.name.eq_ignore_ascii_case(name))
+    }
+
     pub(crate) fn waiting_for_spells(&self, name: &str) -> bool {
         self.signals
             .awaiting

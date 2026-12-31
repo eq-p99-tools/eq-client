@@ -122,7 +122,7 @@ impl Host {
                     && self
                         .agents
                         .get(i)
-                        .is_some_and(|name| self.waiting_for_spells(name))
+                        .is_some_and(|name| self.should_ask_for_spells(name))
             })
         {
             self.ask_for_mana();
