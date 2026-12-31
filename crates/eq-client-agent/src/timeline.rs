@@ -10,6 +10,10 @@ use std::time::Instant;
 /// The previous interval closes before the new observation can receive any inputs.
 #[must_use]
 pub struct Beat {
+    /// Identity of this observation, including when a built-in rule consumes the request.
+    pub tick_id: u64,
+    /// Elapsed clock carried by this observation.
+    pub tick_ms: u64,
     /// Complete record to enqueue if recording is enabled.
     pub completed: Option<TrajectoryFrame>,
     /// Fresh policy input. None while recording manual play.
@@ -112,6 +116,7 @@ impl ControlTimeline {
     /// The caller schedules this at 10 Hz and after a mid-interval takeover.
     pub fn beat(&mut self, now: Instant, mut obs: AgentObservation) -> Beat {
         self.gap = false;
+        let tick_ms = obs.tick_ms;
         let completed = self.close();
         self.tick += 1;
         obs.action_outcomes.extend_from_slice(&self.outcomes);
@@ -135,7 +140,12 @@ impl ControlTimeline {
             self.last_recorded = Some(identity);
             self.interval = CaptureInterval::begin(step, source, self.turn_rate);
         }
-        Beat { completed, request }
+        Beat {
+            tick_id: self.tick,
+            tick_ms,
+            completed,
+            request,
+        }
     }
 
     /// Restore reset flags and record fallback after a busy IPC send.

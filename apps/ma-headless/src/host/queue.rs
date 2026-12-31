@@ -26,9 +26,21 @@ pub(super) struct Queue {
     stand: bool,
     sit: bool,
     gem: Option<u32>,
+    skills: Option<std::cell::RefCell<Vec<Skill>>>,
 }
 
+type Skill = (Instant, eq_client_agent::Ability, Option<u16>);
 impl Queue {
+    pub(super) fn record_skills(&mut self) {
+        self.skills = Some(std::cell::RefCell::default());
+    }
+    pub(super) fn take_skills(&mut self) -> Vec<Skill> {
+        self.skills
+            .as_mut()
+            .map(|s| std::mem::take(s.get_mut()))
+            .unwrap_or_default()
+    }
+
     /// Admit just this checked gem for the duration of the synchronous post.
     pub(super) fn post_gem(
         &mut self,
@@ -58,6 +70,7 @@ impl Queue {
             stand: false,
             sit: false,
             gem: None,
+            skills: None,
         }
     }
 
@@ -100,6 +113,22 @@ impl Sender for Queue {
 
     fn deliver(&self, world: &ClientWorld, command: ClientCommand) -> Result<(), Refusal> {
         self.check_command(world, &command)?;
+        if let Some(rows) = &self.skills
+            && let ClientCommand::Skill(cmd) = &command
+            && let eq_client_core::abilities::SkillCommand::Use {
+                ability, target, ..
+            } = &cmd.command
+        {
+            let id = if ability.at_target() || *ability == eq_client_agent::Ability::BindWound {
+                target.and_then(|t| t.spawn_id)
+            } else {
+                None
+            };
+            let row = (cmd.stamp.created, *ability, id);
+            self.enqueue(command)?;
+            rows.borrow_mut().push(row);
+            return Ok(());
+        }
         self.enqueue(command)
     }
 
