@@ -1,0 +1,2 @@
+fixes:
+  - 'A stunned camp puller can continue bringing the attacker home after the stun wears off. Time spent stunned no longer counts as a stalled walk home.'
