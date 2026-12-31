@@ -366,6 +366,23 @@ fn yes_releases_only_the_callers_hold_after_the_question() {
 }
 
 #[test]
+fn not_ready_as_an_answer_needs_a_new_question_before_yes_counts() {
+    let mut p = party();
+    retreat::line_at(&mut p, 0, "Guest", "hold", 0);
+    assert_eq!(p.tick(0), Phase::Hold);
+    assert_eq!(say(&mut p, 0), ["pulling"]);
+    p.retry(90);
+    assert_eq!(say(&mut p, 90), ["ready?"]);
+    retreat::line_at(&mut p, 0, "Guest", "not ready", 91);
+    retreat::line_at(&mut p, 0, "Guest", "yes", 95);
+    assert_eq!(p.retry(95), Phase::Hold);
+    p.retry(181);
+    assert_eq!(say(&mut p, 181), ["ready?"]);
+    retreat::line_at(&mut p, 0, "Guest", "yes", 182);
+    assert!(matches!(p.retry(182), Phase::WalkOut(_)));
+}
+
+#[test]
 fn only_a_whole_order_from_a_person_holds_a_new_pull() {
     let mut p = party();
     for (from, words) in [
@@ -379,7 +396,60 @@ fn only_a_whole_order_from_a_person_holds_a_new_pull() {
     }
     assert!(matches!(p.tick(0), Phase::WalkOut(_)));
     retreat::line_at(&mut p, 0, "Guest", "hold", 1);
-    assert!(matches!(p.tick(1), Phase::WalkOut(_)));
+    assert_eq!(p.tick(1), Phase::Hold);
+    assert!(!p.pull.in_flight(1));
+}
+
+#[test]
+fn a_hold_before_contact_turns_back_without_marking_the_creature_unreachable() {
+    for near in [false, true] {
+        let mut p = party();
+        assert!(matches!(p.tick(0), Phase::WalkOut(_)));
+        if near {
+            p.walk_to(1, 27., 55.);
+            assert!(matches!(p.tick(1), Phase::Tag(42, _)));
+        } else {
+            p.walk_to(1, 20., 40.);
+            assert!(matches!(p.tick(1), Phase::WalkOut(_)));
+        }
+        retreat::line_at(&mut p, 0, "Guest", "hold", 2);
+        assert_eq!(p.tick(2), Phase::Return);
+        assert!(!p.pull.in_flight(1));
+        assert!(!p.slots[0].host.signals.has_incoming());
+        assert_eq!(p.pull.skipped_targets(), 0);
+        p.walk_to(3, 1., 2.);
+        assert_eq!(p.retry(13), Phase::Hold);
+        retreat::line_at(&mut p, 0, "Guest", "ready", 14);
+        assert!(matches!(p.retry(14), Phase::WalkOut(_)));
+    }
+}
+
+#[test]
+fn a_hold_preserves_the_return_after_contact_even_between_swings() {
+    for (source, target, when) in [(9, 42, 2), (42, 9, 2), (42, 9, 1), (45, 9, 2)] {
+        let mut p = party();
+        assert!(matches!(p.tick(0), Phase::WalkOut(_)));
+        p.walk_to(1, 27., 55.);
+        if when == 1 {
+            p.swing(0, 1, source, target);
+        }
+        assert!(matches!(p.tick(1), Phase::Tag(42, _)));
+        if when == 2 {
+            p.swing(0, 2, source, target);
+        }
+        retreat::line_at(&mut p, 0, "Guest", "hold", 2);
+        assert_eq!(p.tick(2), Phase::Return);
+        assert_eq!(p.pull.stage(), "home");
+        assert!(p.slots[0].host.signals.has_incoming());
+        p.walk_to(3, 1., 2.);
+        p.arrive(3, if source == 45 { 45 } else { 42 });
+        p.tick(3);
+        // The tank takes over, and no new pull starts afterwards.
+        for second in 4..20 {
+            assert!(!matches!(p.retry(second), Phase::WalkOut(_)));
+        }
+        assert_eq!(p.retry(20), Phase::Hold);
+    }
 }
 
 #[test]

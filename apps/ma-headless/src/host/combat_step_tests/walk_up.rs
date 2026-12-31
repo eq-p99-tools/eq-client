@@ -3,10 +3,15 @@ use super::*;
 impl Party {
     // Replay the unchanged view from the anchor at a new decision time.
     pub(super) fn retry(&mut self, second: u64) -> Phase {
-        self.slots[0].host.sight.sample(
-            self.sighting.as_ref().unwrap(),
-            self.start + Duration::from_secs(second),
-        );
+        let obs = self.sighting.as_ref().unwrap();
+        let keys: Vec<_> = obs.nearby.iter().chain(&obs.target)
+            .filter(|a| matches!(&obs.goal, GoalDirective::HoldCamp { filter, .. } if filter.permits_pull(a)))
+            .map(|a| (a.spawn_id, a.revision))
+            .collect();
+        self.slots[0]
+            .host
+            .sight
+            .sample(obs, &keys, self.start + Duration::from_secs(second));
         self.tick(second)
     }
 
@@ -69,6 +74,45 @@ impl Party {
             GoalDirective::EngageTarget { spawn_id: 42, .. }
         ));
         party
+    }
+}
+
+#[test]
+fn thirty_closer_guards_do_not_hide_a_planned_goblin_from_the_puller() {
+    for invisible in [false, true] {
+        let mut args = planned();
+        let mut plan: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+        plan["spawns"][0]["names"] = serde_json::json!(["a_goblin"]);
+        args.camp_plan = Some(serde_json::from_value(plan).unwrap());
+        let mut crowd: Vec<_> = (100..130)
+            .map(|id| {
+                let mut guard = attacker();
+                guard.spawn_id = id;
+                guard.name = format!("a_guard{id}");
+                guard.position.y = 40.;
+                guard
+            })
+            .collect();
+        let mut goblin = attacker();
+        goblin.spawn_id = 130;
+        goblin.name = "a_goblin001".into();
+        goblin.position.x = 30.;
+        goblin.position.y = 60.;
+        goblin.invisible = invisible;
+        crowd.push(goblin);
+        let mut party = Party::with_scene(Some(&mut camp_floor()), args, &[2], 1, crowd);
+        let obs = party.sighting.as_ref().unwrap();
+        assert_eq!(obs.nearby.len(), eq_client_agent::MAX_NEARBY_ACTORS);
+        assert!(obs.nearby.iter().all(|a| a.spawn_id != 130));
+        assert_eq!(obs.target.as_ref().unwrap().spawn_id, 42);
+        if invisible {
+            assert_eq!(party.tick(0), Phase::Hold);
+        } else {
+            assert_eq!(party.tick(0), Phase::WalkOut([30., 60., 0.]));
+            party.walk_to(1, 27., 55.);
+            assert!(matches!(party.tick(1), Phase::Tag(130, _)));
+        }
     }
 }
 

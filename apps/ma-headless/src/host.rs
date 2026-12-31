@@ -1181,7 +1181,9 @@ impl Host {
             }
             return None;
         }
-        match agent.beat_observing(frame, |obs| self.sight.sample(obs, now)) {
+        match agent.beat_watching_pulls(frame, self.sight.watching(), |obs, keys| {
+            self.sight.sample(obs, keys, now);
+        }) {
             Ok(beat) => {
                 let overflow = agent.threat_overflow();
                 if overflow > 0 && !self.crowded {
