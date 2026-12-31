@@ -1,0 +1,2 @@
+fixes:
+  - "Headless agents can fight creatures shown with a Human stand-in when the zone lacks their model."
