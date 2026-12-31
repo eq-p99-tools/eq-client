@@ -483,7 +483,7 @@ fn a_run_call_can_follow_an_incoming_call_immediately() {
     assert_eq!(party.tick(1), ESCAPE);
     let host = &mut party.slots[0].host;
     assert!(host.group_line(now + Duration::from_secs(1), false));
-    host.announce_run();
+    host.announce_run(now + Duration::from_secs(9));
     assert!(!host.group_line(now + Duration::from_secs(9), false));
     assert!(host.group_line(now + Duration::from_secs(11), false));
     assert!(!host.group_line(now + Duration::from_secs(20), false));
@@ -985,14 +985,97 @@ fn a_stranded_defender_recovers_and_follows_the_others_across() {
     );
 }
 
-#[test]
-fn a_member_beyond_the_limit_follows_once_the_others_have_crossed() {
-    let mut party = zone_line_party();
+fn distant_zone_line_party() -> Party {
+    let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
     plan["escape"] = serde_json::json!({"kind":"zone-line","point":[8,-25,4],"zone":"qeynos",
         "gather":[1,2,4],"max_distance":20});
     party.plan = serde_json::from_value(plan).unwrap();
+    party
+}
+
+fn join_guest(party: &mut Party) {
+    party.event(
+        0,
+        1,
+        WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+            leader: "Rin".into(),
+            members: ["Rin", "Tarin", "Tavi", "Guest"].map(String::from).to_vec(),
+        }),
+    );
+    let mut guest = attacker();
+    guest.kind = SpawnKind::Player;
+    guest.spawn_id = 96;
+    guest.name = "Guest".into();
+    guest.position.y = 2.;
+    party.event(0, 1, WorldEvent::Spawns(vec![guest]));
+}
+
+#[test]
+fn a_person_can_report_crossing_after_camp_resumes() {
+    for (delay, left, follow) in [
+        (6, true, true),
+        (30, true, true),
+        (59, true, true),
+        (60, true, false),
+        (30, false, false),
+    ] {
+        let mut party = distant_zone_line_party();
+        join_guest(&mut party);
+        line(&mut party, 0, "Guest", "run");
+        assert_eq!(party.tick(1), Phase::Defend([1., 2., 4.]));
+        party.step(2);
+        party.step(7);
+        assert!(!party.slots[0].host.retreat.called());
+        let second = 1 + delay;
+        if left {
+            party.event(0, second, WorldEvent::Despawn(96));
+        }
+        line_at(&mut party, 0, "Guest", "im in", second);
+        assert_eq!(
+            party.tick(second) == ESCAPE,
+            follow,
+            "{delay}s, left={left}"
+        );
+    }
+}
+
+#[test]
+fn a_person_can_answer_the_listeners_own_run_call() {
+    let mut party = zone_line_party();
+    join_guest(&mut party);
+    die(&mut party, 1, 1);
+    die(&mut party, 2, 1);
+    assert_eq!(party.tick(1), ESCAPE);
+    assert!(
+        party.slots[0]
+            .host
+            .group_line(party.start + Duration::from_secs(1), false)
+    );
+    party.event(0, 31, WorldEvent::Despawn(96));
+    line_at(&mut party, 0, "Guest", "across", 31);
+    assert!(party.slots[0].host.heard_zoned());
+}
+
+#[test]
+fn a_run_heard_while_bound_cannot_authorize_a_crossing_after_reunion() {
+    let mut party = zone_line_party();
+    join_guest(&mut party);
+    let host = &mut party.slots[0].host;
+    host.retreat.own_death(&host.world);
+    line(&mut party, 0, "Tarin", "run");
+    assert!(party.slots[0].host.heard_run());
+    party.step(2);
+    assert!(!party.slots[0].host.retreat.bound());
+    party.event(0, 7, WorldEvent::Despawn(96));
+    line_at(&mut party, 0, "Guest", "zoned", 7);
+    assert_ne!(party.tick(7), ESCAPE);
+}
+
+#[test]
+fn a_member_beyond_the_limit_follows_once_the_others_have_crossed() {
+    let mut party = distant_zone_line_party();
     for slot in [1, 2] {
         let now = party.start + Duration::from_secs(1);
         party.event(

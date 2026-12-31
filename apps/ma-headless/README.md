@@ -359,8 +359,9 @@ survivor says "zoned" once in group chat. For a zone-line plan only,
 a current group member can say "zoned", "across" or "im in" to call the
 others across even beyond the distance limit. The listener must have seen
 the speaker in this zone during the run and lost sight of them. A planned
-agent can reach someone who missed "run". Other members count only after
-the listener called or heard "run". Resuming camp clears both calls.
+agent can reach someone who missed "run". Other members have 60 seconds
+from when the listener called or heard "run" to report crossing. Resuming
+camp ends the retreat but leaves the rest of that minute for their reply.
 If time runs out during a transfer, the agent waits for the next ready
 admission within the original shutdown deadline.
 A member who had to stop and fight first waits for five quiet seconds

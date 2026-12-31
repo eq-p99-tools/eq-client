@@ -239,7 +239,7 @@ impl Host {
             if exit.is_none() || self.danger(plan, now).is_none() {
                 return;
             }
-            self.announce_run();
+            self.announce_run(now);
         }
         self.retreat.transfer = if matches!(exit, Some(Exit::ZoneLine { .. })) {
             Transfer::Crossing
@@ -415,7 +415,7 @@ impl Host {
 
     fn resume_camp(&mut self) {
         self.retreat = Retreat::default();
-        self.clear_run();
+        self.finish_retreat_calls();
         self.set_hold(PullHold::default());
     }
 }
