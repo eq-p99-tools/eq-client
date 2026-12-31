@@ -35,7 +35,7 @@ fn field(key: &str) -> Option<String> {
     )
 }
 
-fn args(extra: &[&str]) -> Args {
+pub(super) fn args(extra: &[&str]) -> Args {
     Args::try_parse_from(std::iter::once("test").chain(extra.iter().copied())).unwrap()
 }
 
@@ -302,6 +302,11 @@ struct Rig {
     now: Instant,
     sent: Receiver<ClientCommand>,
     output: Output,
+}
+
+pub(super) fn offline_slot(slot: u32) -> crate::session::Session {
+    let options = args(&[]).clients(field).unwrap().remove(0).options;
+    crate::session::Session::offline(Rig::for_slot(slot, options, 4).host)
 }
 
 impl Rig {

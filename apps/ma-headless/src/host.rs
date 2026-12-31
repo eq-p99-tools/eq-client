@@ -106,6 +106,8 @@ pub(crate) struct Host {
     pub group: Option<crate::group::Group>,
     options: LocalAgentOptions,
     world: ClientWorld,
+    // Keep the last known bind across admission resets until the new profile arrives.
+    bind_zone: Option<&'static str>,
     queue: Queue,
     motion: Motion,
     controller: Option<AgentController>,
@@ -170,6 +172,7 @@ impl Host {
             group: None,
             options,
             world: ClientWorld::default(),
+            bind_zone: None,
             queue: Queue::new(commands, wake),
             motion: Motion::new(slot),
             controller: None,
@@ -444,6 +447,9 @@ impl Host {
         self.note_death(update);
         let gems = self.world.gems();
         let changes = self.world.apply(update, now, &self.motion.spells);
+        if let WorldUpdate::Game(WorldEvent::BoundIn { zone_id }) = update {
+            self.bind_zone = eq_client_core::zones::short_name(u32::from(*zone_id));
+        }
         if self.queue.group_managed {
             if changes.reset == Some(Reset::Died) {
                 self.recovery.died(self.slot, gems);

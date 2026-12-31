@@ -302,3 +302,183 @@ fn pending_model_can_finish_without_a_collision_definition() {
     assert!(matches!(zone.resolve("TEST"), Model::Missing));
     assert!(matches!(zone.resolve("HUM"), Model::Ready(_)));
 }
+
+#[test]
+fn repeated_crossings_reuse_scenes_and_bound_workers_even_with_unfinished_meshes() {
+    use crate::host::tests::offline_slot;
+    let now = Instant::now();
+    let mut sessions = vec![offline_slot(1)];
+    let mut cache = ZoneCache::new(PathBuf::new());
+    cache.loader = |_, _, _| {
+        let mut assets = wet_zone();
+        let (tx, rx) = sync_channel(1);
+        Arc::get_mut(&mut assets).unwrap().requests = tx;
+        Some((assets, rx))
+    };
+    let mut visit = |cache: &mut ZoneCache, name: &str| {
+        let world = &mut sessions[0].host.world;
+        for mut update in entry() {
+            if let WorldUpdate::Game(WorldEvent::Entered { zone, .. }) = &mut update {
+                name.clone_into(zone);
+            }
+            world.apply(&update, now, &NoSpells);
+        }
+        cache.get(world);
+        cache.finish_frame(&sessions);
+        cache.zones.get(&(name.into(), false))?.wait().clone()
+    };
+    // Keep two asset references as the mesh builders would. No frame can
+    // wait for either worker, even when a new request must be deferred.
+    let first = visit(&mut cache, "a").unwrap();
+    let second = visit(&mut cache, "b").unwrap();
+    for _ in 0..10 {
+        assert!(Arc::ptr_eq(&first, &visit(&mut cache, "a").unwrap()));
+        assert!(Arc::ptr_eq(&second, &visit(&mut cache, "b").unwrap()));
+    }
+    let mut held = std::collections::VecDeque::from([first, second]);
+    for name in ["c", "d", "e"] {
+        held.push_back(visit(&mut cache, name).unwrap());
+    }
+    assert_eq!(cache.workers.len(), 5);
+    assert!(visit(&mut cache, "f").is_none());
+    assert_eq!(cache.workers.len(), 5);
+    // Only the test waits for exits. Once an old mesh finishes, the next
+    // frame can admit the deferred request without reloading a neighbour.
+    for i in 0..48 {
+        while held.len() >= cache.zones.len() + RETIRING_WORKERS {
+            drop(held.pop_front().unwrap());
+            cache.workers.remove(0).join().unwrap();
+        }
+        let name = if i == 0 {
+            "f".into()
+        } else {
+            format!("zone{i}")
+        };
+        held.push_back(visit(&mut cache, &name).unwrap());
+        assert_eq!(cache.zones.len(), 3);
+        assert!(cache.workers.len() <= 5);
+    }
+    drop(held);
+    cache.zones.clear();
+    for worker in cache.workers {
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn a_bind_stays_across_readmission_until_a_new_profile_replaces_it() {
+    let mut slot = crate::host::tests::offline_slot(1);
+    let now = Instant::now();
+    let mut output = crate::run::Output::default();
+    let mut cache = ready_zone();
+    let binding = |id| WorldUpdate::Game(WorldEvent::BoundIn { zone_id: id });
+    for update in entry() {
+        slot.host.apply(&update, now, &mut output);
+    }
+    slot.host.apply(&binding(1), now, &mut output);
+    let old = ("qeynos".to_owned(), false);
+    let new = (
+        eq_client_core::zones::short_name(2).unwrap().to_owned(),
+        false,
+    );
+    let churn = |cache: &mut ZoneCache, slot: &crate::session::Session, first| {
+        for i in first..first + 4 {
+            cache
+                .zones
+                .insert((format!("old{i}"), false), Arc::new(OnceLock::from(None)));
+            cache.finish_frame(std::slice::from_ref(slot));
+        }
+    };
+    cache
+        .zones
+        .insert(old.clone(), Arc::new(OnceLock::from(Some(wet_zone()))));
+    slot.host.receive(entered(8), now, &mut output);
+    assert!(slot.host.world.bound_in().is_none());
+    churn(&mut cache, &slot, 0);
+    assert!(cache.zones.contains_key(&old));
+    slot.host.apply(&binding(2), now, &mut output);
+    cache
+        .zones
+        .insert(new.clone(), Arc::new(OnceLock::from(Some(wet_zone()))));
+    churn(&mut cache, &slot, 4);
+    assert!(!cache.zones.contains_key(&old));
+    assert!(cache.zones.contains_key(&new));
+}
+
+#[test]
+fn frames_keep_each_slots_zone_transfer_and_bind_and_both_escape_scales() {
+    use crate::host::tests::{args, offline_slot};
+    use crate::run::{Output, camp::Pull, prepare_frame};
+    let now = Instant::now();
+    let mut sessions = vec![offline_slot(1), offline_slot(2)];
+    let mut output = Output::default();
+    for session in &mut sessions {
+        for update in entry() {
+            session.host.apply(&update, now, &mut output);
+        }
+    }
+    let moving = &mut sessions[1].host;
+    moving.apply(
+        &WorldUpdate::Game(WorldEvent::BoundIn { zone_id: 1 }),
+        now,
+        &mut output,
+    );
+    moving.apply(
+        &WorldUpdate::Game(WorldEvent::ZoneTransfer(eq_client_core::ZoneOffer {
+            zone_id: 2,
+            instance_id: 0,
+            position: WorldPosition::default(),
+            reason: 0,
+            to_bind: false,
+            solicited: true,
+        })),
+        now,
+        &mut output,
+    );
+    let mut cache = ready_zone();
+    let current = cache.zones[&("qeytoqrg".into(), false)].clone();
+    for reduced in [false, true] {
+        let assets = zone_assets(floor());
+        load_mesh(None, "escape", &collision_triangles(&floor()), &assets).unwrap();
+        cache.zones.insert(
+            ("escape".into(), reduced),
+            Arc::new(OnceLock::from(Some(assets))),
+        );
+    }
+    cache.prepare_escape("Escape").unwrap();
+    let destination = eq_client_core::zones::short_name(2).unwrap();
+    let loading = Arc::new(OnceLock::new());
+    cache
+        .zones
+        .insert((destination.into(), false), loading.clone());
+    let bound = Arc::new(OnceLock::from(Some(wet_zone())));
+    cache.zones.insert(("qeynos".into(), false), bound.clone());
+    let mut cache = Some(cache);
+    let options = args(&[]);
+    let mut pull = Pull::default();
+    for i in 0..32 {
+        cache
+            .as_mut()
+            .unwrap()
+            .zones
+            .insert((format!("old{i}"), false), Arc::new(OnceLock::from(None)));
+        prepare_frame(
+            &mut sessions,
+            &options,
+            &mut pull,
+            &mut cache,
+            &mut output,
+            now,
+        )
+        .unwrap();
+    }
+    let zones = &cache.as_ref().unwrap().zones;
+    assert!(zones.len() <= 7, "{} zones retained", zones.len());
+    assert!(Arc::ptr_eq(&zones[&("qeytoqrg".into(), false)], &current));
+    assert!(Arc::ptr_eq(&zones[&(destination.into(), false)], &loading));
+    assert!(Arc::ptr_eq(&zones[&("qeynos".into(), false)], &bound));
+    for reduced in [false, true] {
+        assert!(zones.contains_key(&("escape".into(), reduced)));
+    }
+    assert!(zones.contains_key(&("old31".into(), false)));
+}

@@ -245,7 +245,7 @@ pub(crate) fn prepare_frame(
     }
     let fighting =
         args.group && crate::host::Host::group_under_attack(sessions.iter().map(|s| &s.host), now);
-    for session in sessions {
+    for session in &mut *sessions {
         session.host.prepare_ordered(
             cache.as_mut(),
             now,
@@ -253,6 +253,9 @@ pub(crate) fn prepare_frame(
             fighting,
             orders.as_ref().ok().and_then(Option::as_ref),
         );
+    }
+    if let Some(cache) = cache {
+        cache.finish_frame(sessions);
     }
     orders.map(|_| ())
 }

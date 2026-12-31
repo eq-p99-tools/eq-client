@@ -395,6 +395,13 @@ and discards outdated maps when the zone or build settings change.
 If the zone or map cannot load, the run stops before connecting.
 Guard posts need no extra map.
 
+All slots share one in-memory zone cache. It keeps the prepared escape
+zone, each slot's current zone, pending destination and last reported
+bind zone, plus the two most recently unused zones for quick returns.
+Eviction closes the model queue when its last user lets go. If old
+workers are still finishing, the host can defer a new load to a later
+frame while the other slots keep running.
+
 Urgent group calls ("run", "zoned" and "inc <name>") can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
