@@ -17,6 +17,16 @@ pub(super) struct Split {
 }
 
 impl Host {
+    fn near_monk(&self, (id, revision): Key) -> Option<bool> {
+        let me = self.world.player()?.position;
+        let spawn = self.world.spawn(id)?;
+        if spawn.revision != revision || spawn.is_corpse() {
+            return None;
+        }
+        let p = spawn.state.position;
+        Some((p.x - me.x).hypot(p.y - me.y) <= 40.)
+    }
+
     pub(crate) fn consider_split(&mut self, home: bool, outside: bool, now: Instant) {
         if !home {
             self.split.tried = false;
@@ -55,15 +65,7 @@ impl Host {
         let near = before
             .iter()
             .copied()
-            .filter(|key| {
-                self.world
-                    .player()
-                    .zip(self.world.spawn(key.0))
-                    .is_some_and(|(me, s)| {
-                        let p = s.state.position;
-                        (p.x - me.position.x).hypot(p.y - me.position.y) <= 40.
-                    })
-            })
+            .filter(|&key| self.near_monk(key) == Some(true))
             .collect();
         self.split = Split {
             near,
@@ -112,13 +114,18 @@ impl Host {
             if matches!(update, WorldUpdate::Game(WorldEvent::FeignHeld(false))) {
                 self.split.waiting = None;
                 self.split.stood = Some(now);
-                let stayed: Vec<_> = self
+                let (stayed, unknown): (Vec<_>, Vec<_>) = self
                     .split
                     .before
                     .iter()
                     .filter(|k| !self.split.left.contains(k))
-                    .collect();
-                self.action_row(json!({"feign":"stood","at_ms":self.ms(now),"source":"own","still_near_or_unknown":stayed,"roll":if self.split.failed{"failed"}else{"unknown"}}));
+                    .copied()
+                    .partition(|&key| self.near_monk(key) == Some(true));
+                self.action_row(json!({
+                    "feign":"stood","at_ms":self.ms(now),"source":"own",
+                    "stayed":stayed,"unknown":unknown,"positions_source":"seen",
+                    "roll":if self.split.failed{"failed"}else{"unknown"}
+                }));
             }
         } else if self
             .split
@@ -154,17 +161,11 @@ impl Host {
             }
             return;
         }
-        let Some(me) = self.world.player().map(|p| p.position) else {
-            return;
-        };
         for key in self.split.before.clone() {
             if !self.split.left.contains(&key)
-                && let Some(s) = self.world.spawn(key.0)
-                && s.revision == key.1
-                && !s.is_corpse()
+                && let Some(near) = self.near_monk(key)
             {
-                let p = s.state.position;
-                if (p.x - me.x).hypot(p.y - me.y) <= 40. {
+                if near {
                     if !self.split.near.contains(&key) {
                         self.split.near.push(key);
                     }

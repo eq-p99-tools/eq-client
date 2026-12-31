@@ -130,46 +130,153 @@ fn land_heal(rig: &mut Rig) {
 }
 
 fn after_heal() -> Rig {
-    heal_recording(false)
+    heal_recording(None)
 }
 
 #[test]
 fn class_rows_bind_the_patient_and_separate_the_result() {
-    let mut rig = heal_recording(true);
-    let mut bytes = Vec::new();
-    rig.host.write_actions(&mut bytes).unwrap();
-    let lines = String::from_utf8(bytes).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run.eqtraj");
+    let log = dir.path().join("run.eqtraj.slot-1.class-actions-v1.jsonl");
+    let mut rig = heal_recording(Some(path.clone()));
+    // A reader can recover complete rows before shutdown, without a footer.
+    rig.host.journal.wait_for_prefix();
+    let prefix = std::fs::read_to_string(&log).unwrap();
+    assert!(prefix.contains("Landed") && !prefix.contains("closed"));
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines = std::fs::read_to_string(&log).unwrap();
     let rows: Vec<serde_json::Value> = lines
         .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
+        .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let inputs = rows.iter().find_map(|r| r["gems"].as_array()).unwrap();
+    let header = &rows[0]["event"];
+    assert_eq!(header["recording"], "run.eqtraj");
+    assert_eq!(header["header"], "class actions log");
+    assert_eq!(header["version"], 1);
+    assert_eq!(header["client_commit"], env!("CLASS_LOG_COMMIT"));
+    assert_eq!(
+        header["observation_revision"],
+        eq_client_agent::OBSERVATION_REVISION
+    );
+    assert_eq!(rows.last().unwrap()["event"]["closed"], true);
+    for (i, r) in rows.iter().enumerate() {
+        assert_eq!(r["slot"], 1);
+        assert_eq!(r["admission_id"], 7);
+        assert_eq!(r["sequence"], i + 1);
+        assert!(r.get("tick_ms").is_some() && r.get("tick_id").is_some() && r["at_ms"].is_number());
+        assert!(r["event"]["source"].is_string());
+    }
+    let inputs = rows
+        .iter()
+        .find_map(|r| r["event"]["gems"].as_array())
+        .unwrap();
     assert_eq!(inputs.len(), 8);
     assert_eq!(inputs[1]["purpose"], "heal");
-    let cast = rows.iter().find(|r| r["action"] == "cast_gem").unwrap();
+    let start = rows
+        .iter()
+        .find(|r| r["event"]["action"] == "cast_gem")
+        .unwrap();
+    let cast = &start["event"];
+    assert_eq!(cast["caster"]["spawn_id"], 9);
+    assert_eq!(cast["caster"]["incarnation"], 7);
+    assert_eq!(cast["target"]["spawn_id"], 42);
     assert_eq!(cast["list"], "member");
     let place = usize::try_from(cast["place"].as_u64().unwrap()).unwrap();
     assert_eq!(cast["bindings"][place], cast["target"]);
-    assert_eq!(cast["target"][0], 42);
-    let end = rows.iter().find(|r| r["cast_result"] == "Landed").unwrap();
-    assert_eq!(end["request"], cast["request"]);
-    assert!(end["end_ms"].as_u64() > cast["start_ms"].as_u64());
-    assert!(!lines.contains("Guest"));
-    let mut silent = after_heal();
-    let mut other = Vec::new();
-    silent.host.write_actions(&mut other).unwrap();
-    assert_eq!(other, Vec::<u8>::new());
+    assert!(cast["target"]["incarnation"].is_number());
+    assert!(cast["target"]["member"].is_number());
+    assert_ne!(cast["target"]["member"], cast["caster"]["member"]);
+    let end = rows
+        .iter()
+        .find(|r| r["event"]["cast_result"] == "Landed")
+        .unwrap();
+    assert_eq!(end["event"]["cast_id"], cast["cast_id"]);
+    assert!(end["at_ms"].as_u64() > start["at_ms"].as_u64());
+    assert!(!lines.contains("Guest") && !lines.contains("Example"));
+    let mut other = heal_recording(Some(path));
+    assert!(other.host.finish_actions(other.now).is_err());
+    assert_eq!(std::fs::read_to_string(log).unwrap(), lines);
 }
 
-fn heal_recording(record: bool) -> Rig {
-    heal_with_capabilities(record, true)
-}
-
-fn heal_with_capabilities(record: bool, can_stop: bool) -> Rig {
+#[test]
+fn a_self_buff_must_be_seen_before_its_absence_proves_wear_off() {
+    let dir = tempfile::tempdir().unwrap();
     let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
-    if record {
-        rig.host.options.record_trajectories = Some("unused.eqtraj".into());
+    rig.host.options.record_trajectories = Some(dir.path().join("run"));
+    rig.host.motion.spells = spells::Spells::heal();
+    let mut cache = zone::cache::tests::ready_zone();
+    for update in zone::cache::tests::entry() {
+        rig.host.apply(&update, rig.now, &mut rig.output);
     }
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 95,
+    }));
+    rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+        session_id: 7,
+        event: eq_client_core::control::ControlAnswer::Stun {
+            revision: 0,
+            state: eq_client_core::control::StunState::Clear,
+        },
+    })));
+    let me = (9, 0);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(50);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.decide(rig.now, None, &mut rig.output);
+    let tick = rig.host.journal.tick.unwrap();
+    assert_eq!(tick, (1, 50));
+    rig.host.record_start(88, 2, 74, me, rig.now);
+    rig.host.landed(me, 74, rig.now);
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(vec![Some(
+        eq_client_core::Buff {
+            spell_id: 74,
+            caster_level: 1,
+            effect_type: 2,
+            bard_modifier: 10,
+            duration_ticks: 5,
+            counters: 0,
+            caster_id: 9,
+        },
+    )])));
+    rig.now += Duration::from_secs(2);
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
+    rig.host.record_start(89, 2, 74, me, rig.now);
+    rig.host.landed(me, 74, rig.now);
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("run.slot-1.class-actions-v1.jsonl")).unwrap();
+    let rows: Vec<serde_json::Value> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let ends: Vec<_> = rows
+        .iter()
+        .filter(|r| r["event"]["effect_end"].is_string())
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0]["event"]["effect_end"], "worn_off");
+    assert_eq!(ends[0]["event"]["source"], "seen");
+    assert_eq!(ends[0]["event"]["end_ms"], 2050);
+    assert_eq!(ends[0]["tick_id"], tick.0);
+    assert_eq!(ends[0]["tick_ms"], tick.1);
+    assert_eq!(ends[1]["event"]["effect_end"], "unknown");
+    assert!(ends[1]["event"]["end_ms"].is_null());
+    assert_ne!(ends[0]["event"]["cast_id"], ends[1]["event"]["cast_id"]);
+    for end in ends {
+        assert!(rows.iter().any(|r| r["event"]["effect_start"] == true
+            && r["event"]["cast_id"] == end["event"]["cast_id"]));
+    }
+}
+
+fn heal_recording(path: Option<std::path::PathBuf>) -> Rig {
+    heal_with_capabilities(path, true)
+}
+
+fn heal_with_capabilities(path: Option<std::path::PathBuf>, can_stop: bool) -> Rig {
+    let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    rig.host.options.record_trajectories = path;
     let mut event = entered(7);
     let ClientEvent::World(WorldEvent::Entered {
         player,
@@ -201,8 +308,7 @@ fn heal_with_capabilities(record: bool, can_stop: bool) -> Rig {
     rig
 }
 
-#[test]
-fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
+fn buffed_party() -> Rig {
     let mut rig = after_heal();
     rig.now += Duration::from_secs(5);
     for id in [9, 42] {
@@ -249,7 +355,34 @@ fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
             .apply(&effect(9, id, 75, 4), rig.now, &mut rig.output);
         assert_eq!(rig.host.preparing_buffs(rig.now), id == 9);
     }
+    rig
+}
+
+#[test]
+fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
+    let mut rig = buffed_party();
     rig.now += Duration::from_secs(65);
+    assert!(rig.host.preparing_buffs(rig.now));
+}
+
+#[test]
+fn the_cleric_renews_a_self_buff_after_seeing_it_disappear() {
+    let mut rig = buffed_party();
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
+    assert!(!rig.host.preparing_buffs(rig.now));
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(vec![Some(
+        eq_client_core::Buff {
+            spell_id: 75,
+            caster_id: 9,
+            caster_level: 1,
+            effect_type: 2,
+            bard_modifier: 10,
+            duration_ticks: 10,
+            counters: 0,
+        },
+    )])));
+    assert!(!rig.host.preparing_buffs(rig.now));
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
     assert!(rig.host.preparing_buffs(rig.now));
 }
 
@@ -425,7 +558,7 @@ fn a_resist_of_another_spell_does_not_end_the_cast() {
 
 fn under_attack(can_stop: bool) -> Rig {
     use eq_client_core::combat::{Damage, DamageOutcome};
-    let mut rig = heal_with_capabilities(false, can_stop);
+    let mut rig = heal_with_capabilities(None, can_stop);
     rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
         slot: 3,
         spell_id: 74,

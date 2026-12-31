@@ -61,6 +61,83 @@ fn add_party(rig: &mut Rig, slot: u32, walking: bool, puller_class: u8) {
 }
 
 #[test]
+fn a_three_way_split_waits_for_two_departures_and_records_the_return() {
+    for missing in [false, true] {
+        check_split_record(missing);
+    }
+}
+
+fn check_split_record(missing: bool) {
+    let mut p = person::with_puller(7);
+    let dir = tempfile::tempdir().unwrap();
+    let host = &mut p.slots[0].host;
+    host.options.record_trajectories = Some(dir.path().join("split"));
+    host.open_actions(
+        p.start,
+        host.world.session_id().unwrap(),
+        &crate::host::journal::Members::default(),
+    )
+    .unwrap();
+    assert!(matches!(p.tick(0), Phase::WalkOut(_)));
+    p.walk_to(1, 27., 55.);
+    assert!(matches!(p.tick(1), Phase::Tag(42, _)));
+    let mut add = attacker();
+    add.spawn_id = 46;
+    p.event(0, 2, WorldEvent::Spawns(vec![add]));
+    for id in [42, 45, 46] {
+        handover::put(&mut p, 2, id, 55., 0.);
+        p.swing(0, 2, id, 9);
+    }
+    p.tick(2);
+    assert!(p.slots[0].host.splitting());
+    p.event(0, 2, WorldEvent::FeignHeld(true));
+    for (second, id) in [(3, 45), (4, 46)] {
+        handover::put(&mut p, second, id, 110., 0.);
+        let now = p.start + Duration::from_secs(second);
+        p.slots[0].host.split_tick(now);
+        assert_eq!(
+            p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_))),
+            second == 4
+        );
+    }
+    if missing {
+        p.event(0, 5, WorldEvent::Despawn(42));
+    }
+    p.event(0, 5, WorldEvent::FeignHeld(false));
+    p.swing(0, 6, 42, 9);
+    p.swing(0, 7, 42, 9);
+    p.slots[0]
+        .host
+        .finish_actions(p.start + Duration::from_secs(8))
+        .unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("split.slot-1.class-actions-v1.jsonl")).unwrap();
+    let events: Vec<_> = lines
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["event"]["feign"].is_string())
+        .collect();
+    assert_eq!(events.len(), if missing { 4 } else { 5 }, "{events:?}");
+    assert_eq!(events[0]["event"]["before"].as_array().unwrap().len(), 3);
+    for (i, id) in [(1, 45), (2, 46)] {
+        assert_eq!(events[i]["event"]["feign"], "moved_away");
+        assert_eq!(events[i]["event"]["actor"][0], id);
+    }
+    assert_eq!(events[3]["event"]["feign"], "stood");
+    assert_eq!(events[3]["event"]["roll"], "unknown");
+    if missing {
+        assert_eq!(events[3]["event"]["unknown"][0][0], 42);
+        assert_eq!(events[3]["event"]["stayed"], serde_json::json!([]));
+        return;
+    }
+    assert_eq!(events[3]["event"]["stayed"][0][0], 42);
+    assert_eq!(events[4]["event"]["feign"], "attacked_again");
+    assert_eq!(events[4]["event"]["actor"][0], 42);
+}
+
+#[test]
 fn the_returning_monk_only_feigns_on_a_multiple_pull_and_stands_on_own_failure() {
     let mut p = person::with_puller(7);
     let now = p.start + Duration::from_secs(1);

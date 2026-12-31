@@ -25,10 +25,17 @@ mod tests {
         spawn.race = player.race;
         spawn.gender = player.gender;
         spawn.size = 8.0;
-        testing::spawns(&mut online, vec![spawn]);
+        testing::spawns(&mut online, vec![spawn.clone()]);
         assert_eq!(
             basis.for_player(online.world(), &player),
             Err(Unavailable::ModelMismatch)
+        );
+        // A replacement record has its own model evidence.
+        spawn.size = player.size;
+        testing::spawns(&mut online, vec![spawn]);
+        assert_eq!(
+            basis.for_player(online.world(), &player),
+            Err(Unavailable::MissingZoneScale)
         );
         testing::admit(&mut online, 6, player.clone());
         assert_eq!(

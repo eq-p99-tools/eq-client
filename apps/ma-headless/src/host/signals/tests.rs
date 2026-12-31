@@ -85,7 +85,10 @@ fn hard_pulls_need_fresh_agent_replies_and_allow_silent_people_after_five_second
     let at = |seconds| now + Duration::from_secs(seconds);
     s.listen(&roster, ChatChannel::Group, "Cleric", "ready", now);
     assert!(!s.permits(at(1), true, TEAM, &roster));
-    assert_eq!(s.outgoing(at(1), None, (50, 90), false), Some(Kind::Check));
+    assert_eq!(
+        s.outgoing(at(1), None, (50, 90), false, None),
+        Some(Kind::Check)
+    );
     s.sent(Kind::Check, at(1));
     assert!(!s.permits(at(6), true, TEAM, &roster));
     let human = &[("Cleric", false)];
@@ -104,14 +107,23 @@ fn one_sender_spaces_checks_answers_and_repeats_and_waits_for_the_pull() {
     let now = Instant::now();
     let at = |seconds| now + Duration::from_secs(seconds);
     let band = (30, 80);
-    assert_eq!(s.outgoing(now, Some(29), band, true), None);
-    assert_eq!(s.outgoing(now, Some(29), band, false), Some(Kind::Low));
+    assert_eq!(s.outgoing(now, Some(29), band, true, None), None);
+    assert_eq!(
+        s.outgoing(now, Some(29), band, false, None),
+        Some(Kind::Low)
+    );
     s.sent(Kind::Low, now);
-    assert_eq!(s.outgoing(at(29), Some(60), band, false), None);
-    assert_eq!(s.outgoing(at(30), Some(60), band, false), Some(Kind::Low));
+    assert_eq!(s.outgoing(at(29), Some(60), band, false, None), None);
+    assert_eq!(
+        s.outgoing(at(30), Some(60), band, false, None),
+        Some(Kind::Low)
+    );
     s.sent(Kind::Low, at(30));
-    assert_eq!(s.outgoing(at(39), Some(80), band, false), None);
-    assert_eq!(s.outgoing(at(40), Some(80), band, false), Some(Kind::Ready));
+    assert_eq!(s.outgoing(at(39), Some(80), band, false, None), None);
+    assert_eq!(
+        s.outgoing(at(40), Some(80), band, false, None),
+        Some(Kind::Ready)
+    );
     s.sent(Kind::Ready, at(40));
     s.listen(
         &members(),
@@ -120,9 +132,9 @@ fn one_sender_spaces_checks_answers_and_repeats_and_waits_for_the_pull() {
         "mana check",
         at(49),
     );
-    assert_eq!(s.outgoing(at(49), Some(100), band, false), None);
+    assert_eq!(s.outgoing(at(49), Some(100), band, false, None), None);
     assert_eq!(
-        s.outgoing(at(50), Some(100), band, false),
+        s.outgoing(at(50), Some(100), band, false, None),
         Some(Kind::Ready)
     );
 }
@@ -158,7 +170,10 @@ fn mana_questions_get_an_answer_without_marking_the_speaker_low() {
             let mut s = Signals::default();
             s.listen(&roster, ChatChannel::Group, "Cleric", question, now);
             assert!(s.permits(now, false, TEAM, &roster), "{question}");
-            assert_eq!(s.outgoing(now, Some(mana), (50, 90), false), Some(answer));
+            assert_eq!(
+                s.outgoing(now, Some(mana), (50, 90), false, None),
+                Some(answer)
+            );
         }
     }
 }
@@ -229,14 +244,14 @@ impl Pair {
         let roster = members();
         let go = self.puller.permits(now, true, TEAM, &roster);
         self.cleric.refresh(&roster, now);
-        if let Some(kind) = self.cleric.outgoing(now, mana, (50, 90), false) {
+        if let Some(kind) = self.cleric.outgoing(now, mana, (50, 90), false, None) {
             self.cleric.sent(kind, now);
             self.answers += 1;
             let words = WORDS[kind as usize];
             self.puller
                 .listen(&roster, ChatChannel::Group, "Cleric", words, now);
         }
-        if let Some(kind) = self.puller.outgoing(now, None, (50, 90), false) {
+        if let Some(kind) = self.puller.outgoing(now, None, (50, 90), false, None) {
             self.puller.sent(kind, now);
             self.checks += 1;
             let words = WORDS[kind as usize];
@@ -297,11 +312,11 @@ fn an_incoming_call_bypasses_spacing_but_cannot_outlive_the_pull() {
     s.sent(Kind::Check, now);
     s.incoming = Some(("a patrol".into(), now + Duration::from_secs(15)));
     assert_eq!(
-        s.outgoing(now + Duration::from_secs(1), None, (50, 80), true),
+        s.outgoing(now + Duration::from_secs(1), None, (50, 80), true, None),
         Some(Kind::Incoming)
     );
     assert_eq!(
-        s.outgoing(now + Duration::from_secs(2), None, (50, 80), false),
+        s.outgoing(now + Duration::from_secs(2), None, (50, 80), false, None),
         None
     );
     assert!(s.incoming.is_none());
@@ -317,6 +332,7 @@ fn closing_punctuation_is_optional_but_questions_are_still_questions() {
         ("run.", Kind::Run),
         ("RUN!", Kind::Run),
         ("Ready...", Kind::Ready),
+        ("ready?", Kind::ReadyCheck),
         ("oom?!", Kind::Check),
         ("OOM!", Kind::Low),
         ("Mana check?", Kind::Check),
@@ -329,7 +345,7 @@ fn closing_punctuation_is_optional_but_questions_are_still_questions() {
         "RUN?!",
         "inc?",
         "inc a guard?",
-        "ready?",
+        "ready now?",
     ] {
         assert_eq!(parse_line(words), None, "{words}");
     }

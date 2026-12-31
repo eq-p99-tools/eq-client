@@ -171,6 +171,7 @@ impl Host {
         self.queue.sample(&self.world, &self.motion, now);
         let attempt = self.press(gem, now)?;
         self.record_start(attempt.request, slot, attempt.spell, key, now);
+        self.sample_gems(now);
         self.cast = Some(Cast::Waiting(attempt));
         Ok(())
     }
@@ -307,20 +308,20 @@ impl Host {
         let Some(Cast::Waiting(a)) = &self.cast else {
             return;
         };
-        let (request, key, spell) = (a.request, (a.target, a.revision.unwrap_or(0)), a.spell);
+        let (key, spell) = ((a.target, a.revision.unwrap_or(0)), a.spell);
         let mana = (Some(a.session) == self.world.session_id())
             .then_some(self.world.vitals().mana)
             .flatten();
         let source = if matches!(result, ResultOfCast::TimedOut) {
-            "estimate"
+            "guessed"
         } else if self.world.session_id() != Some(a.session) || a.replaced(&self.world) {
             "seen"
         } else {
             "own"
         };
-        self.action_row(serde_json::json!({"cast_result":format!("{result:?}"),"request":request,"end_ms":self.ms(now),"mana_after":mana,"source":source}));
+        self.record_cast_result(now, &format!("{result:?}"), mana, source);
         if result == ResultOfCast::Landed {
-            self.landed(request, key, spell, now);
+            self.landed(key, spell, now);
         }
     }
 

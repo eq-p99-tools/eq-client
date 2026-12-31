@@ -4,12 +4,8 @@
 //! in one step.
 use super::{Ignored, MotionReport, Notice, Spawn, spell_impact::ImpactRange, trade::Trade};
 use crate::{
-    PostureState, SpawnKind, SpawnState, WorldPosition,
-    combat::ConColor,
-    control::Charm,
-    doors::DoorTable,
-    ground::Objects,
-    outfit::{Features, WearChange},
+    PostureState, SpawnKind, SpawnState, WorldPosition, combat::ConColor, control::Charm,
+    doors::DoorTable, ground::Objects,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -92,7 +88,7 @@ pub(super) struct Zone {
     /// Outstanding Begging and Pick Pockets replies reported by this admission.
     pub(super) pending_asks: u32,
     /// Received form of the local model. The profile retains the player's character race.
-    pub(super) player_form: Option<(u32, u32, f32)>,
+    pub(super) player_form: super::actor::FormChanges,
     pub(super) entry_stage: EntryStage,
     pub(super) player_health_source: PlayerHealthSource,
     /// The titles and suffixes the latest list in this zone offered.
@@ -183,7 +179,9 @@ impl Zone {
             self.spawns.insert(
                 spawn.spawn_id,
                 Spawn {
+                    local_player: false,
                     motion_report: MotionReport::new(&state, now),
+                    corpse_position: false,
                     carry_cache: None,
                     state,
                     health: spawn.hp_percent,
@@ -295,13 +293,6 @@ impl Zone {
         self.own_pet = pet;
     }
 
-    /// A spawn shows or hides.
-    pub(super) fn visibility(&mut self, id: u16, state: crate::vision::Invisibility) {
-        if let Some(spawn) = self.spawns.get_mut(&id) {
-            state.apply(&mut spawn.state);
-        }
-    }
-
     /// A spawn, or the player, sits, stands or ducks.
     pub(super) fn posture(&mut self, id: u16, posture: PostureState, player: bool) {
         if player {
@@ -320,43 +311,6 @@ impl Zone {
         }
     }
 
-    /// A spawn moved, as of `now`.
-    pub(super) fn moved(
-        &mut self,
-        id: u16,
-        (position, velocity, forward): (WorldPosition, [f32; 3], f32),
-        now: Instant,
-    ) {
-        if let Some(spawn) = self.spawns.get_mut(&id) {
-            spawn.state.position = position;
-            spawn.state.velocity = velocity;
-            spawn.state.forward = forward;
-            still_if_corpse(&mut spawn.state);
-            spawn.motion_report = MotionReport::new(&spawn.state, now);
-            spawn.carry_cache = None;
-        }
-    }
-
-    /// A spawn put on or took off something visible.
-    pub(super) fn wear(&mut self, change: &WearChange) {
-        if let Some(spawn) = self.spawns.get_mut(&change.spawn_id) {
-            spawn.state.appearance.apply(change);
-            // Every head wear change counts, one that names the helm the
-            // spawn already wears too: that is how a player who turns Show
-            // My Helm on is told of.
-            if change.slot == crate::outfit::TextureSlot::Head {
-                spawn.build_head();
-            }
-        }
-    }
-
-    /// A named spawn's face or hair changed.
-    pub(super) fn features(&mut self, id: Option<u16>, features: Features) {
-        if let Some(spawn) = id.and_then(|id| self.spawns.get_mut(&id)) {
-            spawn.state.appearance.set_features(features);
-        }
-    }
-
     /// A spawn the session named took a new name.
     pub(super) fn rename(&mut self, id: Option<u16>, name: &str) {
         if let Some(spawn) = id.and_then(|id| self.spawns.get_mut(&id)) {
@@ -367,6 +321,7 @@ impl Zone {
     /// A corpse lies somewhere new, facing as it did.
     pub(super) fn corpse_moved(&mut self, id: u16, [x, y, z]: [f32; 3]) {
         if let Some(spawn) = self.spawns.get_mut(&id) {
+            spawn.corpse_position = true;
             spawn.motion_report.position = WorldPosition {
                 x,
                 y,
@@ -380,18 +335,12 @@ impl Zone {
 
     /// The server placed the actor at death. This can arrive on either
     /// side of the death event, which owns the change to corpse kind.
-    pub(super) fn corpse_placed(&mut self, id: u16, [x, y, z]: [f32; 3], now: Instant) {
+    pub(super) fn corpse_placed(&mut self, id: u16, position: [f32; 3], now: Instant) {
+        self.corpse_moved(id, position);
         if let Some(spawn) = self.spawns.get_mut(&id) {
-            spawn.state.position = WorldPosition {
-                x,
-                y,
-                z,
-                ..spawn.motion_report.position
-            };
             spawn.state.velocity = [0.0; 3];
             spawn.state.forward = 0.0;
             spawn.motion_report = MotionReport::new(&spawn.state, now);
-            spawn.carry_cache = None;
         }
     }
 
@@ -446,7 +395,7 @@ impl Zone {
 
 /// Stills a corpse, which never moves on its own: no velocity and no
 /// forward input; a drag places it anew. Inferred; recording item 6.275.
-fn still_if_corpse(state: &mut SpawnState) {
+pub(super) fn still_if_corpse(state: &mut SpawnState) {
     if matches!(state.kind, SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse) {
         state.velocity = [0.0; 3];
         state.forward = 0.0;
@@ -792,14 +741,11 @@ impl super::ClientWorld {
         now: Instant,
         changes: &mut super::Changes,
     ) {
-        self.zone
-            .moved(spawn_id, (position, velocity, forward), now);
-        if let Some(player) = self
-            .player
-            .as_mut()
-            .filter(|player| player.spawn_id == spawn_id)
-        {
-            player.position = position;
+        self.update_actor(
+            spawn_id,
+            super::ActorUpdate::Motion((position, velocity, forward), now),
+        );
+        if self.is_player(spawn_id) {
             self.transfers.pad_settled();
             changes.placed = Some(position);
         }
@@ -810,63 +756,7 @@ impl super::ClientWorld {
     pub fn player_form(&self) -> Option<(u32, u32, f32)> {
         self.player
             .as_ref()
-            .map(|p| self.zone.player_form.unwrap_or((p.race, p.gender, p.size)))
-    }
-
-    pub(super) fn apply_appearance(
-        &mut self,
-        id: u16,
-        change: &eq_network_game::appearance::AppearanceChange,
-    ) {
-        use eq_network_game::appearance::AppearanceChange;
-        // The Titanium illusion record leaves the actor's current gender intact at 0xff.
-        let keep_gender = crate::generations::dialect(self.generation()).illusion_keeps_gender
-            && (matches!(change, AppearanceChange::Illusion(look) if look.gender == u8::MAX));
-        if let Some(spawn) = self.zone.spawns.get_mut(&id) {
-            let gender = spawn.state.gender;
-            spawn.state.apply_appearance(change);
-            if keep_gender {
-                spawn.state.gender = gender;
-            }
-            if matches!(change, AppearanceChange::Illusion(_)) {
-                spawn.build_head();
-            }
-        }
-        let Some(player) = self.player.as_mut().filter(|p| p.spawn_id == id) else {
-            return;
-        };
-        player.appearance.apply_update(change);
-        let old = self
-            .zone
-            .player_form
-            .unwrap_or((player.race, player.gender, player.size));
-        let form = match change {
-            AppearanceChange::Size(size) => (old.0, old.1, *size),
-            AppearanceChange::Illusion(look) => (
-                look.race,
-                if keep_gender {
-                    old.1
-                } else {
-                    u32::from(look.gender)
-                },
-                look.size,
-            ),
-            _ => return,
-        };
-        self.liquid_hazards.own_model_changed |= form != old;
-        self.zone.player_form = Some(form);
-    }
-
-    /// A spawn, or the player, put on or took off something visible.
-    pub(super) fn wear(&mut self, change: &WearChange) {
-        self.zone.wear(change);
-        if let Some(player) = self
-            .player
-            .as_mut()
-            .filter(|player| player.spawn_id == change.spawn_id)
-        {
-            player.appearance.apply(change);
-        }
+            .map(|p| self.zone.player_form.apply_to((p.race, p.gender, p.size)))
     }
 
     /// The server's word on a door the player used.

@@ -23,6 +23,7 @@ enum Kind {
     Ready,
     Check,
     ReadyCheck,
+    NotReady,
     Incoming,
     Help,
     Run,
@@ -51,6 +52,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
             Kind::Check
+            | Kind::NotReady
             | Kind::ReadyCheck
             | Kind::Incoming
             | Kind::Help
@@ -66,7 +68,8 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
 const PHRASES: &[Phrase] = &[
     group("low mana, hold pulls", Kind::Low, 90),
     group("low mana", Kind::Low, 90),
-    group("ready?", Kind::ReadyCheck, 0),
+    group("ready?", Kind::ReadyCheck, AGENT_ANSWERS.as_secs()),
+    group("not ready", Kind::NotReady, 0),
     group("ready", Kind::Ready, 90),
     group("mana check", Kind::Check, SPACING.as_secs()),
     group("oom?", Kind::Check, SPACING.as_secs()),
@@ -162,7 +165,7 @@ fn parse(member: &Member, channel: ChatChannel, text: &str, now: Instant) -> Opt
     let question = text.contains('?');
     for row in PHRASES.iter().filter(|row| row.channel == channel) {
         let argument = if question {
-            if row.kind != Kind::Check
+            if !matches!(row.kind, Kind::Check | Kind::ReadyCheck)
                 || !bare.eq_ignore_ascii_case(row.words.trim_end_matches('?'))
             {
                 continue;
@@ -482,6 +485,7 @@ impl Signals {
         percent: Option<u8>,
         band: (u8, u8),
         pulling: bool,
+        readiness: Option<bool>,
     ) -> Option<Kind> {
         if let Some(value) = percent {
             self.low = value < if self.low { band.1 } else { band.0 };
@@ -502,6 +506,15 @@ impl Signals {
         }
         if age < SPACING {
             return None;
+        }
+        if let Some(ready) = readiness {
+            return Some(if percent.is_some() && self.low {
+                Kind::Low
+            } else if ready {
+                Kind::Ready
+            } else {
+                Kind::NotReady
+            });
         }
         if self
             .heard
@@ -563,6 +576,10 @@ impl Signals {
             self.check = Some(now);
             self.unanswered = Some(now);
         } else {
+            self.heard.retain(|s| s.kind != Kind::ReadyCheck);
+            if kind == Kind::NotReady {
+                return;
+            }
             if kind == Kind::Ready {
                 self.restored = false;
             }
@@ -751,13 +768,46 @@ impl Host {
             self.signals.asking = false;
         }
         let band = (self.options.rest_below(), self.options.rest_until());
-        let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {
+        let readiness = self.readiness_reply(now, pulling);
+        let Some(kind) = self
+            .signals
+            .outgoing(now, self.mana.percent, band, pulling, readiness)
+        else {
             return false;
         };
         if kind == Kind::Ready && self.preparing_buffs(now) {
             return false;
         }
         self.send_signal(kind, now)
+    }
+
+    // Only a person's question needs a reply. Recheck at send time in
+    // case a fight started while waiting for chat spacing.
+    fn readiness_reply(&self, now: Instant, pulling: bool) -> Option<bool> {
+        use eq_client_core::resources::ManaAttribute;
+        self.signals.heard.iter().find(|s| {
+            s.kind == Kind::ReadyCheck
+                && !self
+                    .agents
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&s.member.name))
+        })?;
+        let class = self.world.player()?.class;
+        let known = match class.and_then(ManaAttribute::for_class) {
+            Some(ManaAttribute::None) => true,
+            Some(_) => self.mana.percent.is_some(),
+            None => false,
+        };
+        Some(
+            known
+                && !pulling
+                && self.ready_to_pull(now)
+                // An attacker on its way in still keeps the group busy.
+                && self.camp_threats(now).next().is_none()
+                && self.cast.is_none()
+                && !self.world.is_stunned()
+                && !self.world.is_unconscious(),
+        )
     }
 
     fn send_signal(&mut self, kind: Kind, now: Instant) -> bool {

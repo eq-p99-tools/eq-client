@@ -8,11 +8,13 @@ use std::{collections::BTreeMap, path::Path};
 
 // Include tests so a new production read in a file with tests still shows up.
 const READS: &[(&str, usize)] = &[
-    ("agent/src/actors.rs", 1),    // pace from the reported inputs
-    ("agent/src/commands.rs", 1),  // test clock
-    ("core/src/world.rs", 5),      // accessors, tick and carry origin
-    ("core/src/world/zone.rs", 7), // reports and corpse placement
+    ("agent/src/actors.rs", 1),     // pace from the reported inputs
+    ("agent/src/commands.rs", 1),   // test clock
+    ("core/src/world.rs", 5),       // accessors, tick and carry origin
+    ("core/src/world/actor.rs", 3), // motion writes and the debug agreement check
+    ("core/src/world/zone.rs", 5),  // corpse placement
     ("core/src/world/tests.rs", 7),
+    ("core/src/world/tests/own_actor.rs", 1), // movement receipt
     ("core/src/world/tests/banker.rs", 1),    // test clock
     ("core/src/world/tests/targeting.rs", 1), // test clock
     ("core/src/world/tests/target_end.rs", 2),
