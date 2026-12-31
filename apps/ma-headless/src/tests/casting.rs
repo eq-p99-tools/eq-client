@@ -466,3 +466,133 @@ fn missing_admission_and_empty_gem_have_separate_refusals() {
     rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
     assert_eq!(rig.host.press(gem, rig.now).unwrap_err(), "empty gem");
 }
+
+fn rebound() -> Rig {
+    use eq_client_core::{SpellBook, ZoningAnswer};
+    let mut rig = after_heal();
+    rig.receive(ClientEvent::World(WorldEvent::ZoningAnswer(Admitted {
+        session_id: 7,
+        event: ZoningAnswer::DeathBind,
+    })));
+    let mut event = entered(8);
+    let ClientEvent::World(WorldEvent::Entered {
+        player,
+        capabilities,
+        ..
+    }) = &mut event
+    else {
+        unreachable!()
+    };
+    capabilities.extend([
+        Capability::Casting,
+        Capability::Spellbook,
+        Capability::Talking,
+    ]);
+    player.class = Some(2);
+    player.mana = 100;
+    player.posture = Some(eq_client_core::PostureState::Standing);
+    rig.receive(event);
+    rig.receive(ClientEvent::Progress(ConnectionStage::Ready));
+    let mut book = SpellBook::default();
+    for spell_id in [73, 75] {
+        book.apply(&SpellUpdate::Slot {
+            slot: spell_id,
+            spell_id,
+            mode: 0,
+        });
+    }
+    rig.receive(ClientEvent::World(WorldEvent::SpellBook(book)));
+    add_wounded_guest(&mut rig);
+    rig.host.bind(rig.now, &mut rig.output, Some(Phase::Hold));
+    rig
+}
+
+#[test]
+fn after_death_the_healer_waits_for_each_gem_before_healing_and_reporting_ready() {
+    use eq_client_core::{BookActionStatus, SpellbookCommand};
+    let mut rig = rebound();
+    rig.host.mana.percent = Some(100);
+    assert!(!rig.host.group_line(rig.now, false));
+    for (gem, spell_id) in [(1, 73), (2, 75)] {
+        rig.tick(0);
+        assert!(
+            matches!(rig.sent.try_recv(), Ok(ClientCommand::Spellbook(cmd))
+            if cmd.stamp.session_id == 8 && matches!(cmd.command, SpellbookCommand::Memorize {gem: g, spell_id: id, ..} if g == gem && id == spell_id))
+        );
+        rig.receive(ClientEvent::World(WorldEvent::BookAction(
+            BookActionStatus::Submitted,
+        )));
+        rig.tick(0);
+        assert!(rig.sent.try_recv().is_err());
+        rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
+            slot: gem.into(),
+            spell_id,
+            mode: 1,
+        })));
+        rig.receive(ClientEvent::World(WorldEvent::BookAction(
+            BookActionStatus::Confirmed,
+        )));
+    }
+    rig.now += Duration::from_secs(5);
+    rig.tick(0);
+    assert!(
+        matches!(rig.sent.try_recv(), Ok(ClientCommand::Casting(c)) if matches!(c.command, CastCommand::Spell {gem: 1, target_id: 42,..}))
+    );
+    rig.host.mana.percent = Some(100);
+    assert!(rig.host.group_line(rig.now, false));
+}
+
+#[test]
+fn interrupted_preparation_retries_but_a_silent_request_is_not_repeated() {
+    let mut rig = rebound();
+    rig.host.until = Some(rig.now + Duration::from_secs(100));
+    rig.tick(0);
+    assert!(matches!(
+        rig.sent.try_recv(),
+        Ok(ClientCommand::Spellbook(_))
+    ));
+    rig.receive(ClientEvent::World(WorldEvent::BookAction(
+        eq_client_core::BookActionStatus::Cancelled(String::new()),
+    )));
+    rig.tick(4);
+    assert!(rig.sent.try_recv().is_err());
+    rig.tick(5);
+    assert!(matches!(
+        rig.sent.try_recv(),
+        Ok(ClientCommand::Spellbook(_))
+    ));
+    rig.tick(50);
+    assert!(rig.sent.try_recv().is_err());
+    assert!(rig.host.camp_due(rig.now + Duration::from_secs(50)));
+}
+
+#[test]
+fn recovery_skips_a_level_refusal_and_bounds_other_refusals() {
+    use eq_client_core::{BookActionStatus, SpellbookCommand};
+    for (reason, attempts) in [("server line 12048 (10)", 1), ("Busy", 3)] {
+        let mut rig = rebound();
+        rig.host.until = Some(rig.now + Duration::from_secs(100));
+        for i in 0..attempts {
+            rig.tick(i * 5);
+            assert!(
+                matches!(rig.sent.try_recv(), Ok(ClientCommand::Spellbook(cmd))
+                if matches!(cmd.command, SpellbookCommand::Memorize { gem: 1, .. }))
+            );
+            rig.receive(ClientEvent::World(WorldEvent::BookAction(
+                BookActionStatus::Rejected(reason.into()),
+            )));
+        }
+        rig.tick((attempts - 1) * 5);
+        assert!(
+            matches!(rig.sent.try_recv(), Ok(ClientCommand::Spellbook(cmd))
+            if matches!(cmd.command, SpellbookCommand::Memorize { gem: 2, spell_id: 75, .. }))
+        );
+        rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
+            slot: 2,
+            spell_id: 75,
+            mode: 1,
+        })));
+        rig.tick(attempts * 5);
+        assert!(!rig.host.restoring_spells());
+    }
+}

@@ -207,6 +207,8 @@ enum CrossingCall {
 #[derive(Default)]
 pub(super) struct Signals {
     heard: Vec<Signal>,
+    awaiting: Vec<String>,
+    restored: bool,
     speech: Vec<Speech>,
     ask_healer: Option<Instant>,
     low_question: Option<Instant>,
@@ -249,6 +251,16 @@ impl Signals {
         self.incoming.is_some()
     }
 
+    pub(super) fn await_ready(&mut self, name: String) {
+        if !self.awaiting.contains(&name) {
+            self.awaiting.push(name);
+        }
+    }
+
+    pub(super) fn restored(&mut self) {
+        self.restored = true;
+    }
+
     fn refresh(&mut self, members: &[Member], now: Instant) {
         self.speech.retain(|s| members.contains(&s.member));
         self.heard
@@ -263,6 +275,7 @@ impl Signals {
     // Other chat and calls belong only to the admission that received them.
     pub(super) fn reset_admission(&mut self) {
         *self = Self {
+            awaiting: std::mem::take(&mut self.awaiting),
             seen: std::mem::take(&mut self.seen),
             zone: std::mem::take(&mut self.zone),
             crossing: std::mem::take(&mut self.crossing),
@@ -437,6 +450,10 @@ impl Signals {
                 signal.kind, signal.member.place
             );
         }
+        if signal.kind == Kind::Ready {
+            self.awaiting
+                .retain(|n| !n.eq_ignore_ascii_case(&signal.member.name));
+        }
         if signal.kind == Kind::Run {
             // A valid order takes effect even if the caller dies in the
             // same event drain. It also cancels a pending echo.
@@ -503,7 +520,7 @@ impl Signals {
         if self.low && !pulling && (self.announced != Some(Kind::Low) || age >= REPEAT) {
             return Some(Kind::Low);
         }
-        (!self.low && self.announced == Some(Kind::Low)).then_some(Kind::Ready)
+        (!self.low && (self.restored || self.announced == Some(Kind::Low))).then_some(Kind::Ready)
     }
 
     fn sent(&mut self, kind: Kind, now: Instant) {
@@ -536,6 +553,9 @@ impl Signals {
             self.check = Some(now);
             self.unanswered = Some(now);
         } else {
+            if kind == Kind::Ready {
+                self.restored = false;
+            }
             self.announced = Some(kind);
             self.heard.retain(|s| s.kind != Kind::Check);
         }
@@ -667,6 +687,29 @@ impl Host {
         };
     }
 
+    pub(crate) fn ask_for_mana(&mut self) {
+        self.signals.asking = true;
+    }
+
+    /// Nobody asks a healer who is still out of sight, or one who just
+    /// said "low mana" and will say "ready" unasked.
+    pub(crate) fn should_ask_for_spells(&self, name: &str) -> bool {
+        self.waiting_for_spells(name)
+            && self.world.group_member(name).is_some()
+            && !self
+                .signals
+                .heard
+                .iter()
+                .any(|s| s.kind == Kind::Low && s.member.name.eq_ignore_ascii_case(name))
+    }
+
+    pub(crate) fn waiting_for_spells(&self, name: &str) -> bool {
+        self.signals
+            .awaiting
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+    }
+
     pub(crate) fn group_line(&mut self, now: Instant, pulling: bool) -> bool {
         // All members have considered this batch before sending a group line.
         self.signals.speech.clear();
@@ -682,6 +725,9 @@ impl Host {
         if self.retreat.called() {
             return self.signals.retreat_call == RetreatCall::Pending
                 && self.send_signal(Kind::Run, now);
+        }
+        if self.recovery.pending() {
+            return false;
         }
         let band = (self.options.rest_below(), self.options.rest_until());
         let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {
@@ -728,6 +774,9 @@ impl Host {
         }
         if let Some(line) = remember {
             self.signals.recent_urgent.push((now, line));
+        }
+        if kind == Kind::Ready && self.signals.restored {
+            eprintln!("slot {} reported ready after spell recovery", self.slot);
         }
         self.signals.sent(kind, now);
         true

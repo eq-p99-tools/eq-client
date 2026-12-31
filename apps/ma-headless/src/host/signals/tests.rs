@@ -9,6 +9,18 @@ fn members() -> [Member; 2] {
     })
 }
 
+#[test]
+fn only_the_returning_agents_ready_line_restores_support() {
+    let now = Instant::now();
+    let mut s = Signals::default();
+    s.await_ready("Cleric".into());
+    s.listen(&members(), ChatChannel::Group, "Wizard", "ready", now);
+    s.listen(&members(), ChatChannel::Group, "Cleric", "low mana", now);
+    assert_eq!(s.awaiting, ["Cleric"]);
+    s.listen(&members(), ChatChannel::Group, "Cleric", "ready", now);
+    assert_eq!(s.awaiting, [] as [String; 0]);
+}
+
 const TEAM: &[(&str, bool)] = &[("Cleric", true)];
 
 #[test]

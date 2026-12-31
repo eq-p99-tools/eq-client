@@ -569,6 +569,18 @@ They also include `target_tie_rule_version` for the recorder's
 `assists_requested` for the number of assist requests in complete recorded
 frames, whether or not they received an answer.
 
+### Spell recovery after death
+
+During a managed run each caster remembers its eight gem positions across
+death. At bind it uses the new spellbook to memorize missing spells in
+order, waiting for each gem update. It logs requests, confirmations and
+readiness. It never overwrites an occupied gem. A conflict or a silent
+request after 45 seconds ends that slot's run. A level refusal skips that gem immediately.
+Other refusals or interruptions retry after five seconds, up to three
+attempts per gem. Skipped gems are logged. Healing and `ready` resume
+once the remaining gems return. An observer who saw the agent healer die
+waits for its group `ready` even across the observer's own death.
+
 ### Rule-based camp healer
 
 Assign one `healer` slot running `--policy heuristic`. For example, use
