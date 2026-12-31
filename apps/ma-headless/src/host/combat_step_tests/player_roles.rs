@@ -58,6 +58,29 @@ fn say(p: &mut Party, t: u64) -> Vec<String> {
 }
 
 #[test]
+fn optional_members_hold_until_departure_even_when_out_of_sight() {
+    let mut p = group(false, false);
+    p.plan.healer_player = None;
+    p.plan.essential_players.clear();
+    line_at(&mut p, 0, "Guest", "hold", 0);
+    assert_eq!(p.tick(0), Phase::Hold);
+    p.event(0, 1, WorldEvent::Despawn(91));
+    assert!(p.slots[0].host.pulls_held(p.start, false));
+    assert_eq!(p.retry(1), Phase::Hold);
+    roster(&mut p, 0, 2, false);
+    assert!(matches!(p.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn death_cancels_an_explicit_hold() {
+    let mut p = group(false, false);
+    line_at(&mut p, 0, "Guest", "wait", 0);
+    assert!(p.slots[0].host.pulls_held(p.start, false));
+    p.event(0, 1, roles::death(91));
+    assert!(!p.slots[0].host.pulls_held(p.start, false));
+}
+
+#[test]
 fn only_ready_ends_low_mana_and_only_the_puller_prompts() {
     let mut p = group(false, false);
     for i in 0..3 {

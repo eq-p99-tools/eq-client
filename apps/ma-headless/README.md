@@ -588,6 +588,15 @@ A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.
 
+### Pausing pulls
+
+Anyone in the group other than an agent can say `hold`, `hold up`, `hold pulls`,
+`wait`, `not ready` or `one sec` on a line of its own. The puller finishes the
+current pull and waits for each caller to say `ready`, `rdy`, `go`, `back` or
+`ok pull`, leave the group or die. It asks `ready?` after 90 seconds and every
+three minutes thereafter. Movement and silence never cancel the request.
+Mana and absence checks still apply.
+
 ### Mana before a pull
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and

@@ -218,6 +218,10 @@ enum CrossingCall {
 pub(super) struct Signals {
     heard: Vec<Signal>,
     awaiting: Vec<String>,
+    // An explicit request belongs to the person, even out of sight.
+    holds: Vec<(String, Instant)>,
+    ask_hold: Option<Instant>,
+    asked_hold: Option<Instant>,
     restored: bool,
     speech: Vec<Speech>,
     ask_healer: Option<Instant>,
@@ -285,6 +289,8 @@ impl Signals {
     // Other chat and calls belong only to the admission that received them.
     pub(super) fn reset_admission(&mut self) {
         *self = Self {
+            holds: std::mem::take(&mut self.holds),
+            asked_hold: self.asked_hold,
             awaiting: std::mem::take(&mut self.awaiting),
             seen: std::mem::take(&mut self.seen),
             zone: std::mem::take(&mut self.zone),
@@ -301,6 +307,11 @@ impl Signals {
             self.seen.clear();
             world.zone().clone_into(&mut self.zone);
         }
+        self.holds.retain(|(name, _)| {
+            world
+                .group()
+                .is_some_and(|g| g.members.iter().any(|n| n.eq_ignore_ascii_case(name)))
+        });
         let Some(group) = world.group() else { return };
         self.seen
             .retain(|n| group.members.iter().any(|m| m.eq_ignore_ascii_case(n)));
@@ -316,6 +327,7 @@ impl Signals {
     /// The dead wake at their bind point. That is no crossing from here, so
     /// they count again only once they are back in sight.
     pub(super) fn forget_sighting(&mut self, name: &str) {
+        self.holds.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
         self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
     }
 
@@ -377,7 +389,37 @@ impl Signals {
                 }
                 return;
             }
-            self.listen(&roster(world), channel, &sender, &text, now);
+            if self.listen(&roster(world), channel, &sender, &text, now)
+                && !agents.iter().any(|n| n.eq_ignore_ascii_case(&sender))
+            {
+                self.pull_order(&sender, words, now);
+            }
+        }
+    }
+
+    // Inferred camp rule. A hold is independent of mana and AFK. Even
+    // an optional member can stop the next departure.
+    fn pull_order(&mut self, from: &str, words: &str, now: Instant) {
+        let index = self
+            .holds
+            .iter()
+            .position(|(n, _)| n.eq_ignore_ascii_case(from));
+        match words.to_ascii_lowercase().as_str() {
+            "hold" | "hold up" | "hold pulls" | "wait" | "not ready" | "one sec" => {
+                if index.is_none() {
+                    self.holds.push((from.to_owned(), now));
+                }
+                self.heard
+                    .retain(|s| s.kind != Kind::Ready || !s.member.name.eq_ignore_ascii_case(from));
+                self.check = None;
+                self.asking = false;
+            }
+            "ready" | "rdy" | "go" | "back" | "ok pull" => {
+                if let Some(i) = index {
+                    self.holds.swap_remove(i);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -388,14 +430,16 @@ impl Signals {
         from: &str,
         line: &str,
         now: Instant,
-    ) {
+    ) -> bool {
         if channel != ChatChannel::Group {
-            return;
+            return false;
         }
         let mut matches = members.iter().filter(|m| m.name.eq_ignore_ascii_case(from));
-        let Some(member) = matches.next() else { return };
+        let Some(member) = matches.next() else {
+            return false;
+        };
         if matches.next().is_some() {
-            return;
+            return false;
         }
         // A whole group line can change away status. Other speech counts
         // for the idle clock only. Keep at most one update per member.
@@ -447,6 +491,7 @@ impl Signals {
             self.unmatched
                 .push_back((member.clone(), now, line.chars().take(160).collect()));
         }
+        true
     }
 
     fn accept(&mut self, signal: Signal) {
@@ -523,7 +568,10 @@ impl Signals {
         if let Some(role) = self.roles.pending {
             return Some(role);
         }
-        if (self.ask_tank.is_some() || self.ask_healer.is_some() || self.low_question.is_some())
+        if (self.ask_hold.is_some()
+            || self.ask_tank.is_some()
+            || self.ask_healer.is_some()
+            || self.low_question.is_some())
             && !pulling
         {
             return Some(Kind::ReadyCheck);
@@ -556,6 +604,9 @@ impl Signals {
             self.roles.said_pull |= kind == Kind::Pulling;
             self.roles.pending = None;
         } else if kind == Kind::ReadyCheck {
+            if self.ask_hold.take().is_some() {
+                self.asked_hold = Some(now);
+            }
             if !self.ask_mana.is_empty() {
                 self.asked_mana = std::mem::take(&mut self.ask_mana);
             }
@@ -892,6 +943,18 @@ impl Host {
             away: s.away,
             mana: s.mana,
         })
+    }
+
+    pub(crate) fn pulls_held(&mut self, now: Instant, pulling: bool) -> bool {
+        let s = &mut self.signals;
+        s.ask_hold = s.holds.iter().map(|&(_, since)| since).find(|&since| {
+            pulling
+                && now.saturating_duration_since(since) >= Duration::from_secs(90)
+                && s.asked_hold.is_none_or(|at| {
+                    at < since || now.saturating_duration_since(at) >= Duration::from_secs(180)
+                })
+        });
+        !s.holds.is_empty()
     }
 
     pub(crate) fn ask_after_low(
