@@ -20,6 +20,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{
+    ClientCommand, PostureState, WorldEvent,
     chat::ChatTab,
     movement::navmesh::{NavMesh, Settings},
     qol::Fix,
@@ -306,18 +307,86 @@ fn no_walk_begins_with_the_option_off_or_while_a_script_runs() {
     );
 }
 
-#[test]
-fn a_sitting_player_is_asked_to_stand_first() {
-    let mut walker = Walker::new();
+fn posture(walker: &mut Walker, posture: PostureState) {
     testing::news(
         &mut walker.app.world_mut().resource_mut::<OnlineState>(),
-        [eq_client_core::WorldEvent::Posture {
+        [WorldEvent::Posture {
             spawn_id: 7,
-            posture: eq_client_core::PostureState::Sitting,
+            posture,
         }],
     );
+}
+
+fn seated_walker(auto_stand: bool) -> (Walker, std::sync::mpsc::Receiver<ClientCommand>) {
+    let mut walker = Walker::new();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    walker
+        .app
+        .insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    walker
+        .app
+        .world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .allow_auto_stand = auto_stand;
+    posture(&mut walker, PostureState::Sitting);
+    (walker, receiver)
+}
+
+#[test]
+fn a_seated_map_walk_asks_once_and_waits_for_standing_before_moving() {
+    let (mut walker, sent) = seated_walker(true);
     walker.ask(Goal::Spot(SPOT));
-    assert!(!walker.map().active());
+    for _ in 0..5 {
+        walker.frame();
+        assert!(walker.map().active());
+        assert_eq!(walker.map().points(), []);
+    }
+    assert!(matches!(
+        sent.try_recv(),
+        Ok(ClientCommand::Posture(eq_client_core::stamp::Stamped {
+            command: eq_client_core::PostureCommand::Set {
+                spawn_id: 7,
+                posture: eq_client_core::Posture::Standing,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(sent.try_recv().is_err());
+    posture(&mut walker, PostureState::Standing);
+    walker.until(|walker| !walker.map().points().is_empty());
+    assert!(walker.map().points().last().unwrap().distance(SPOT) < 0.1);
+    walker.stand_at(SPOT);
+    walker.until(|walker| !walker.map().active());
+    assert_eq!(walker.last_said(), "You reach the spot you picked.");
+}
+
+#[test]
+fn a_seated_map_walk_explains_auto_stand_off_without_starting() {
+    let (mut walker, sent) = seated_walker(false);
+    walker
+        .app
+        .world_mut()
+        .resource_mut::<Controls>()
+        .set_autorun(true);
+    walker.ask(Goal::Spot(SPOT));
+    assert!(!walker.map().active() && !walker.walking());
+    assert!(sent.try_recv().is_err());
+    assert!(walker.app.world().resource::<Controls>().autorun());
+    assert_eq!(
+        walker.last_said(),
+        "You are sitting and Allow Auto-Stand is off."
+    );
+}
+
+#[test]
+fn auto_stand_does_not_raise_a_lying_player_for_a_map_walk() {
+    let (mut walker, sent) = seated_walker(true);
+    posture(&mut walker, PostureState::Lying);
+    walker.ask(Goal::Spot(SPOT));
+    assert!(!walker.map().active() && !walker.walking());
+    assert!(sent.try_recv().is_err());
     assert_eq!(walker.last_said(), "You must be standing to walk there.");
 }
 
