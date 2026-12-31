@@ -1,0 +1,2 @@
+fixes:
+  - "When a healer returns after dying, the puller waits until the fight is over before asking for a mana check."

@@ -1599,8 +1599,7 @@ fn recovery_after_both_deaths_holds_the_pull_until_the_healer_is_ready() {
     assert!(matches!(party.retry(5), Phase::WalkOut(_)));
 }
 
-#[test]
-fn the_puller_asks_a_fallen_healer_only_in_sight_and_not_while_low() {
+fn fallen_healer() -> Party {
     let mut party = Party::setup(Some(&mut camp_floor()));
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
@@ -1610,23 +1609,64 @@ fn the_puller_asks_a_fallen_healer_only_in_sight_and_not_while_low() {
     party.slots[0].host.until = Some(party.start + Duration::from_mins(15));
     party.event(0, 1, roles::death(90));
     assert!(party.slots[0].host.waiting_for_spells("Tavi"));
-    let ask = |party: &mut Party, second| {
-        let now = party.start + Duration::from_secs(second);
-        party.slots[0].host.plan_line(&party.plan, now, false);
-        roles::lines(party, 0).contains(&"mana check".to_owned())
-    };
-    assert!(!(2..=300).any(|second| ask(&mut party, second)));
+    party
+}
+
+fn ask(party: &mut Party, second: u64) -> bool {
+    let now = party.start + Duration::from_secs(second);
+    party.slots[0].host.plan_line(&party.plan, now, false);
+    roles::lines(party, 0).contains(&"mana check".to_owned())
+}
+
+fn healer_returns(party: &mut Party, second: u64) {
     let mut healer = attacker();
     healer.spawn_id = 91;
     healer.kind = SpawnKind::Player;
     healer.name = "Tavi".into();
-    party.event(0, 301, WorldEvent::Spawns(vec![healer]));
+    party.event(0, second, WorldEvent::Spawns(vec![healer]));
+}
+
+#[test]
+fn the_puller_asks_a_fallen_healer_only_in_sight_and_not_while_low() {
+    let mut party = fallen_healer();
+    assert!(!(2..=300).any(|second| ask(&mut party, second)));
+    healer_returns(&mut party, 301);
     assert!(ask(&mut party, 301));
     line_at(&mut party, 0, "Tavi", "low mana", 302);
     assert!(!(302..=360).any(|second| ask(&mut party, second)));
     assert!(party.slots[0].host.waiting_for_spells("Tavi"));
     line_at(&mut party, 0, "Tavi", "ready", 361);
     assert!(!party.slots[0].host.waiting_for_spells("Tavi"));
+}
+
+#[test]
+fn the_puller_waits_for_the_tanks_fight_to_end_and_accepts_ready_during_it() {
+    for ready in [false, true] {
+        let mut party = fallen_healer();
+        assert!(!ask(&mut party, 2)); // Announce the puller first.
+        party.swing(0, 12, 42, 44);
+        healer_returns(&mut party, 12);
+        assert!(!ask(&mut party, 12));
+        if ready {
+            line_at(&mut party, 0, "Tavi", "ready", 13);
+        }
+        assert_eq!(party.slots[0].host.waiting_for_spells("Tavi"), !ready);
+        party.event(0, 14, WorldEvent::Despawn(42));
+        assert_eq!(ask(&mut party, 15), !ready);
+    }
+}
+
+#[test]
+fn a_fight_during_chat_spacing_cancels_a_pending_healer_question() {
+    let mut party = fallen_healer();
+    assert!(!ask(&mut party, 2));
+    healer_returns(&mut party, 3);
+    assert!(!ask(&mut party, 3));
+    party.swing(0, 11, 42, 9);
+    line_at(&mut party, 0, "Tavi", "ready", 11);
+    assert!(!ask(&mut party, 12));
+    party.event(0, 13, WorldEvent::Despawn(42));
+    assert!(!ask(&mut party, 23));
 }
 
 #[test]
