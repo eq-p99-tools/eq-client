@@ -222,7 +222,7 @@ session. Always honor known gap boundaries in earlier episodes.
 ### Target ties
 
 Version 1 keeps a permitted current target at the best combat rank.
-Version 2 makes one exception for the main tank after protecting the group.
+Versions 2 and 3 make one exception for the main tank after protecting the group.
 Helpers still keep fighting even if the tank switches to another opponent
 of the same rank.
 
@@ -235,6 +235,15 @@ of the same rank with more than five percentage points less health. Both
 health values must be known. Among qualifying opponents use steps 2–4
 below. Losing sight of an opponent or starting a new session clears the
 corresponding history.
+
+Version 2 counts damage from a shield on a helper's own swing as a hit.
+Version 3 excludes only `CombatHit` events marked `is_damage_shield: true`
+from the two-second wait. A melee hit or damaging spell still restarts it.
+The damage and both actor IDs remain available for replay.
+
+New recording reports carry observation revision 5 and target tie rule 3,
+even if no shield returned damage. The trainer reads the rule from each
+report. Trainers that support only rules 1 and 2 reject rule 3.
 
 For a new target, start with eligible opponents at the best rank.
 Prefer the assisted member's opponent. The helper uses the last melee

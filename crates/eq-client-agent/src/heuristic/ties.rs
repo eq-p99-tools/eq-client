@@ -27,6 +27,7 @@ fn swing(id: u16) -> crate::AgentEvent {
         defender_id: Some(id),
         damage: 0,
         is_melee: true,
+        is_damage_shield: false,
     }
 }
 

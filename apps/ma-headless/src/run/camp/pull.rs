@@ -118,6 +118,8 @@ pub(crate) struct Pull {
 // admission, route, hold and failed approaches even when the role changes.
 #[derive(Default)]
 pub(crate) struct Track {
+    #[cfg(test)]
+    pub(crate) withdrawals: Vec<String>,
     pub tag: Option<Key>,
     watch: tank::Watch,
     cover: cover::Cover,
@@ -281,21 +283,7 @@ impl Pull {
             let mut help_until = None;
             if own {
                 self.observers[index] = Observer::default();
-                let route = host.route_left(plan.anchor);
-                track.active = Flight::from_tag(
-                    track.active.take(),
-                    tag,
-                    &view,
-                    plan,
-                    now,
-                    route,
-                    tag.is_none() && host.walk_failed(),
-                );
-                if let Some(flight) = &mut track.active
-                    && !flight.observe(&view, plan, now, &mut held)
-                {
-                    track.active = None;
-                }
+                track.observe_return(host, tag, &view, plan, now, &mut held);
                 if let Some(key) = track.walk.tagging() {
                     held.retain(|&k| k != key);
                 }
@@ -342,6 +330,45 @@ impl Pull {
     }
 }
 
+impl Track {
+    fn observe_return(
+        &mut self,
+        host: &Host,
+        tag: Option<Key>,
+        view: &View<'_>,
+        plan: &Plan,
+        now: Instant,
+        held: &mut Vec<Key>,
+    ) {
+        if tag.is_none() && self.active.is_none() {
+            return;
+        }
+        let failure = if tag.is_none() {
+            host.walk_failure()
+        } else {
+            None
+        };
+        match Flight::from_tag(
+            self.active.take(),
+            tag,
+            view,
+            plan,
+            now,
+            host.route_left(plan.anchor),
+            failure,
+        ) {
+            Err(reason) => self.return_failed(host.slot, reason),
+            Ok(mut flight) => {
+                if flight.observe(view, plan, now, held) {
+                    self.active = Some(flight);
+                } else if flight.creatures.values().all(|c| c.arrived.is_none()) {
+                    self.return_failed(host.slot, "target lost");
+                }
+            }
+        }
+    }
+}
+
 impl Flight {
     fn new(admission: u64, now: Instant, gap: f32, route: Option<f32>) -> Self {
         Self {
@@ -361,53 +388,58 @@ impl Flight {
         plan: &Plan,
         now: Instant,
         route: Option<f32>,
-        failed: bool,
-    ) -> Option<Self> {
+        failed: Option<&'static str>,
+    ) -> Result<Self, &'static str> {
         let world = view.world;
-        let admission = world.session_id()?;
-        let me = world.player()?;
+        let admission = world.session_id().ok_or("session lost")?;
+        let me = world.player().ok_or("player lost")?;
         let gap = distance(plan, me.position);
         let mut flight = if let Some(key) = tag {
             if local(world, key.0) != Some(key) {
-                return None;
+                return Err("target lost");
             }
             let mut flight = Self::new(admission, now, gap, route);
             flight.creatures.insert(key, Creature::default());
             flight
         } else {
-            previous?
+            previous.ok_or("no active pull")?
         };
-        if flight.admission != admission
-            || flight.expired(
-                view,
-                me.spawn_id,
-                Some(world.observed_player_health()?),
-                now,
-                |progress, time| {
-                    if gap <= plan.radius {
-                        *progress = walk::Progress::new(time, gap, route);
-                        return false;
-                    }
-                    failed || progress.return_stalled(time, gap, route, world.is_stunned())
-                },
-            )
-        {
-            return None;
+        if flight.admission != admission {
+            return Err("session changed");
+        }
+        if let Some(reason) = flight.expiry(
+            view,
+            me.spawn_id,
+            Some(world.observed_player_health().ok_or("health unknown")?),
+            now,
+            |progress, time| {
+                if gap <= plan.radius {
+                    *progress = walk::Progress::new(time, gap, route);
+                    return None;
+                }
+                failed.or_else(|| {
+                    progress
+                        .return_stalled(time, gap, route, world.is_stunned())
+                        .then_some("no progress")
+                })
+            },
+        ) {
+            return Err(reason);
         }
         for &key in &view.swings.incoming {
             flight.creatures.entry(key).or_default();
         }
-        Some(flight)
+        Ok(flight)
     }
 
-    fn expired(
+    fn expiry(
         &mut self,
         view: &View<'_>,
         id: u16,
         health: Option<u8>,
         now: Instant,
-        stalled: impl FnOnce(&mut walk::Progress, Instant) -> bool,
-    ) -> bool {
+        stalled: impl FnOnce(&mut walk::Progress, Instant) -> Option<&'static str>,
+    ) -> Option<&'static str> {
         let (down, hit) = if view.own {
             (view.feigning, view.swings.own_feign_hit)
         } else {
@@ -418,22 +450,28 @@ impl Flight {
             (lying_monk(view.world, id), hit)
         };
         if hit {
-            return true;
+            return Some("hit while feigning");
         }
         // Both clients count only time spent returning. Bound the pause
         // even if the standing update never reaches this client.
         if down {
             let start = *self.lying_since.get_or_insert(now);
-            return self.paused + now.duration_since(start) >= split::WAIT + split::STAND_GRACE;
+            return (self.paused + now.duration_since(start) >= split::WAIT + split::STAND_GRACE)
+                .then_some("feign timeout");
         }
         if let Some(start) = self.lying_since.take() {
             self.paused += now.duration_since(start);
         }
         let elapsed = now.duration_since(self.tagged).saturating_sub(self.paused);
-        self.paused >= split::WAIT + split::STAND_GRACE
-            || health.is_some_and(|hp| hp < 30)
-            || elapsed >= Duration::from_secs(60)
-            || stalled(&mut self.progress, self.tagged + elapsed)
+        if self.paused >= split::WAIT + split::STAND_GRACE {
+            Some("feign timeout")
+        } else if health.is_some_and(|hp| hp < 30) {
+            Some("low health")
+        } else if elapsed >= Duration::from_secs(60) {
+            Some("return timeout")
+        } else {
+            stalled(&mut self.progress, self.tagged + elapsed)
+        }
     }
 
     fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) -> bool {
@@ -605,19 +643,21 @@ impl Observer {
         let expired = if plan.puller_player.is_some() {
             distress || needs_help
         } else {
-            flight.expired(view, puller.0, health, now, |_, time| {
-                // Only the puller knows its route. A detour can take it farther from camp.
-                let at = actor.state.position;
-                let (previous, since) = self.movement.get_or_insert((at, time));
-                let moved = (at.x - previous.x)
-                    .hypot(at.y - previous.y)
-                    .hypot(at.z - previous.z);
-                if gap <= plan.radius || moved >= 2. {
-                    *previous = at;
-                    *since = time;
-                }
-                time.duration_since(*since) >= Duration::from_secs(5)
-            })
+            flight
+                .expiry(view, puller.0, health, now, |_, time| {
+                    // Only the puller knows its route. A detour can take it farther from camp.
+                    let at = actor.state.position;
+                    let (previous, since) = self.movement.get_or_insert((at, time));
+                    let moved = (at.x - previous.x)
+                        .hypot(at.y - previous.y)
+                        .hypot(at.z - previous.z);
+                    if gap <= plan.radius || moved >= 2. {
+                        *previous = at;
+                        *since = time;
+                    }
+                    (time.duration_since(*since) >= Duration::from_secs(5)).then_some("no progress")
+                })
+                .is_some()
         };
         let done = expired || !flight.observe(view, plan, now, held);
         for (&key, c) in &flight.creatures {

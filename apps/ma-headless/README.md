@@ -157,6 +157,15 @@ If a shot is already in flight, the puller waits out the original two
 seconds for confirmation. A confirmed tag still gets an incoming call
 and a trip home. Nobody replaces the tank.
 
+For a creature suspended above its usual footing the puller tries the first
+surface below the sighting. Route and progress checks still apply. This
+doesn't change the height check for a camp or a fixed waypoint.
+
+When a pull is withdrawn, the puller's log gives the slot, numeric target,
+stage (`out`, `tag` or `home`) and reason. For example, `unsupported height`
+means the destination had no usable support before route search. A stalled
+walk reports `no progress`. A normal handoff produces no withdrawal line.
+
 A person can also heal or pull. Set `healer_player` or `puller_player`
 to a distinct name in both lists. Leave the corresponding agent role
 out of `roles`. Nobody replaces a person who dies or leaves.
@@ -236,7 +245,10 @@ Each member uses its own group window and observed deaths. Losing sight
 of the puller alone does not transfer the job. If two members volunteer,
 the later one steps down when it hears "pulling" from an earlier member.
 A question like "pulling?" does not count. Once the group is back
-together and quiet at camp, the original order applies again.
+together and quiet at camp, the original order applies again. After a
+death, agents wait for visible agents and essential players to return to
+camp. Other players can stay away and still say "wait" to hold the next
+pull.
 
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on
@@ -751,20 +763,21 @@ after the character last spoke. The puller can call "inc <name>" immediately
 after a mana check, once per pull. Only whole group lines from current
 in-zone players count for mana checks.
 
-The v1 frame format stays unchanged. Revision 5 reports include
+Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.
 They also include `target_tie_rule_version` for the recorder's
 [heuristic tie rule](../../docs/agent-runtime.md#target-ties) and
 `assists_requested` for the number of assist requests in complete recorded
 frames, whether or not they received an answer.
 
-With target tie rule version 2, the main tank can return to the helpers'
+With target tie rule version 3, the main tank can return to the helpers'
 opponent after a taunt. Protecting another member still comes first.
 After two seconds without a hit on another member, the tank can switch
 if it is fighting alone and a helper's opponent of the same rank has
-over five percentage points less health. The tank remembers each helper's
-last melee swing for five seconds. Helpers keep their existing targets
-as before.
+over five percentage points less health. Version 2 counted shield damage
+as a hit. Version 3 excludes marked shield returns from the wait. A melee
+hit or damaging spell still restarts it. The tank remembers each helper's
+last melee swing for five seconds. Helpers keep their existing targets.
 
 ### Spell recovery after death
 

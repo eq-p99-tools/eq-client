@@ -1441,17 +1441,11 @@ fn world_release_with_inventory_closed_uses_default_fast_and_never_modes() {
 }
 
 #[test]
-fn a_world_click_on_an_unsettled_or_queued_cursor_says_why_it_drops_nothing() {
+fn a_world_click_asks_about_the_visible_item_but_waits_for_a_destroy_to_settle() {
     use crate::online::testing as session;
     use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
     let point = Some(Vec2::new(400.0, 300.0));
-    for (destroyed, said) in [
-        (
-            true,
-            "Wait for current received inventory before dropping an item",
-        ),
-        (false, "Another item waits behind the cursor item"),
-    ] {
+    for destroyed in [true, false] {
         let (mut app, commands) = drop_scene(eq_client_core::options::NoSafeDrop::Ask);
         app.add_systems(
             Update,
@@ -1478,27 +1472,39 @@ fn a_world_click_on_an_unsettled_or_queued_cursor_says_why_it_drops_nothing() {
         }
         update(&mut app, InventoryUpdate::Cursor(vec![next]));
         click(&mut app);
-        assert!(
-            app.world()
-                .resource::<crate::confirm::Asked>()
-                .question()
-                .is_none()
-        );
-        assert_eq!(
-            app.world().resource::<crate::chat::ChatState>().newest(),
-            said
-        );
-        // Once the destroy settles the same click asks as usual.
         if destroyed {
-            update(&mut app, InventoryUpdate::Settled);
-            click(&mut app);
             assert!(
                 app.world()
                     .resource::<crate::confirm::Asked>()
                     .question()
-                    .is_some()
+                    .is_none()
             );
+            assert_eq!(
+                app.world().resource::<crate::chat::ChatState>().newest(),
+                "Wait for current received inventory before dropping an item"
+            );
+            update(&mut app, InventoryUpdate::Settled);
+            click(&mut app);
         }
+        assert!(
+            app.world()
+                .resource::<crate::confirm::Asked>()
+                .question()
+                .is_some()
+        );
+        assert!(commands.try_recv().is_err());
+        app.world_mut()
+            .resource_mut::<crate::confirm::Asked>()
+            .give(true);
+        app.update();
+        let expected = std::num::NonZeroU32::new(if destroyed { 18 } else { 17 });
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Drop(drop),
+                ..
+            })) if drop.item.rules.ground_drop_serial == expected
+        ));
         assert!(commands.try_recv().is_err());
     }
 }

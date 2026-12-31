@@ -863,6 +863,7 @@ class AgentEvent:
     channel: ChatChannel | None = None
     sender: str = ""
     text: str = ""
+    is_damage_shield: bool = False
 
     def to_wire(self) -> str | dict[str, Any]:
         if self.kind == "SelfDied":
@@ -874,6 +875,7 @@ class AgentEvent:
                     "defender_id": None if self.defender_id is None else int(self.defender_id),
                     "damage": int(self.damage),
                     "is_melee": bool(self.is_melee),
+                    **({"is_damage_shield": True} if self.is_damage_shield else {}),
                 }
             }
         if self.kind == "ActionFeedback":
@@ -925,6 +927,7 @@ class AgentEvent:
                 defender_id=None if dfn is None else int(dfn),
                 damage=int(_require_key(m, "damage", tag)),
                 is_melee=bool(_require_key(m, "is_melee", tag)),
+                is_damage_shield=m.get("is_damage_shield", False) is True,
             )
         if tag == "ActorDied":
             return cls(

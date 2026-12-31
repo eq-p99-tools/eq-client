@@ -669,6 +669,10 @@ ordinary, verified droppable item or whole stack. The server chooses the
 location. The session offers this action by provider because the protocol
 has no negotiated drop flag. If the item lacks a verified instance serial
 or droppable flag, a click cannot authorize a drop.
+Items waiting behind the visible cursor item stay in order. After a drop
+the next one appears on the cursor and needs a separate action. A no-drop
+item stays protected when its turn comes. Queued drops on P99 still need
+an attended check.
 A click that drops nothing says why in chat, for example while the server's
 answer to your last item move is still awaited.
 A known item moved onto the cursor can be dropped after the ordinary

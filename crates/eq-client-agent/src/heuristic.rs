@@ -130,7 +130,7 @@ fn current_role(obs: &Obs) -> Option<Role> {
 }
 
 /// Version recorded alongside trajectories. The observation layout is unchanged.
-pub(crate) const TARGET_TIE_RULE_VERSION: u8 = 2;
+pub(crate) const TARGET_TIE_RULE_VERSION: u8 = 3;
 const HEALTH_BAND: u8 = 5;
 
 fn tank_choice(obs: &Obs) -> Option<Key> {
@@ -981,6 +981,7 @@ mod tests {
             defender_id: Some(91),
             damage: 1,
             is_melee: true,
+            is_damage_shield: false,
         };
         advance(&mut step);
         step.obs.events = vec![swing(9)];
