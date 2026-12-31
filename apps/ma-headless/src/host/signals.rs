@@ -433,7 +433,10 @@ impl Signals {
         match words.to_ascii_lowercase().as_str() {
             "hold" | "hold up" | "hold on" | "hold pulls" | "wait" | "not ready" | "one sec"
             | "1 sec" | "sec" => {
-                if index.is_none() {
+                // Said again, it needs a new question before a yes counts.
+                if let Some(i) = index {
+                    self.holds[i].1 = now;
+                } else {
                     self.holds.push((from.to_owned(), now));
                 }
                 self.heard

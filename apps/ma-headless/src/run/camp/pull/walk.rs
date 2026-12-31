@@ -291,7 +291,7 @@ impl Pull {
                 && host.sees_support(plan, now, false)
                 && track.watch.ready(host, now);
             host.sight.watch();
-            directives[index] = track.step(plan, host, now, ready);
+            directives[index] = track.step(plan, host, now, ready, held);
             let outside = host
                 .camp_member(now)
                 .is_some_and(|m| distance(plan, m.position) > plan.radius);
@@ -378,7 +378,7 @@ impl Track {
 
     // Leaving Aim would discard any proof that arrives on the next tick.
     // Keep the original deadline and cancel as soon as the shot is refused.
-    fn lost_support(&mut self, key: Key, shot: Option<Shot>, now: Instant) -> Option<Phase> {
+    fn stop_approach(&mut self, key: Key, shot: Option<Shot>, now: Instant) -> Option<Phase> {
         if matches!(shot, Some(Shot::Waiting(_))) {
             Some(Phase::Aim(key.0, key.1))
         } else {
@@ -425,7 +425,14 @@ impl Track {
         Some(outward(host, target, point, now, &mut Some(now)))
     }
 
-    fn step(&mut self, plan: &Plan, host: &mut Host, now: Instant, ready: bool) -> Option<Phase> {
+    fn step(
+        &mut self,
+        plan: &Plan,
+        host: &mut Host,
+        now: Instant,
+        ready: bool,
+        held: bool,
+    ) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
             self.walk = Walk::Waiting;
             return None;
@@ -457,13 +464,17 @@ impl Track {
                 let tagged = matches!(shot, Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
                 let add = incoming.iter().copied().find(|&key| key != target.key);
-                let lost = !host.sees_tank(plan, now)
+                let stop = held
+                    || !host.sees_tank(plan, now)
                     || plan.healer_player.is_some()
                         && (!host.sees_support(plan, now, true) || !self.watch.healer_available());
-                if tagged || add.is_some() || (contact && lost) {
+                // A hold cancels an approach, never the return with a
+                // creature that struck on this beat or an earlier one.
+                let drawn = contact || self.active.is_some();
+                if tagged || add.is_some() || (stop && drawn) {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
-                    let key = if tagged || contact { target.key } else { add? };
+                    let key = if tagged || drawn { target.key } else { add? };
                     if self.active.is_none() {
                         self.tag = Some(key);
                     }
@@ -471,12 +482,12 @@ impl Track {
                     self.walk = Walk::Home {
                         target,
                         initial: distance(plan, p),
-                        drawn: contact || add.is_some() || self.active.is_some(),
+                        drawn: drawn || add.is_some(),
                     };
                     return Some(Phase::Return);
                 }
-                if lost {
-                    return self.lost_support(target.key, shot, now);
+                if stop {
+                    return self.stop_approach(target.key, shot, now);
                 }
                 if contact && self.active.is_none() {
                     self.tag = Some(target.key);

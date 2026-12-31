@@ -595,11 +595,15 @@ slot failed.
 
 Anyone in the group other than an agent can say `hold`, `hold up`, `hold on`,
 `hold pulls`, `wait`, `not ready`, `one sec`, `1 sec` or `sec` on a line of
-its own. The puller finishes the
-current pull and waits for each caller to say `ready`, `rdy`, `go`, `back` or
+its own. Before contact the puller turns back. If a shot is already on
+its way, the puller waits for confirmation or the original two-second
+deadline without firing again. Once a creature is after the puller or
+the tag is confirmed, the puller finishes bringing it home.
+The puller waits for each caller to say `ready`, `rdy`, `go`, `back` or
 `ok pull`, leave the group or die. It asks `ready?` after 90 seconds and every
 three minutes thereafter. Once the puller has asked about your hold,
-you can also answer `yes`, `yep` or `y` to release it.
+you can also answer `yes`, `yep` or `y` to release it. If you repeat a
+hold or answer `not ready`, those short answers need a fresh question.
 You can pause or resume pulls from another zone.
 Your hold survives the puller's death or zone change. Movement and silence
 never cancel the request. Mana and absence checks still apply.
