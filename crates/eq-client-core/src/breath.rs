@@ -79,6 +79,14 @@ impl Breath {
         self.air
     }
 
+    /// Ticks usable on the next dive. A hidden gauge does not mean the
+    /// refill tick has occurred, and a lost effect can lower capacity.
+    #[must_use]
+    pub fn available(&self, capacity: NonZeroU32) -> u32 {
+        self.remaining
+            .map_or(capacity.get(), |left| left.min(capacity.get()))
+    }
+
     /// Breaks elapsed continuity without granting air. Used on correction
     /// or while a required observation is missing.
     pub const fn interrupt(&mut self) {

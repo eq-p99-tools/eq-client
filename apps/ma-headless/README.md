@@ -432,9 +432,24 @@ including water breathing from race, equipment and active spells. Unknown
 modifiers withhold a report. Only a session that requests client drowning
 reports gets one, and the server remains responsible for HP changes.
 
-At logout an idle swimmer can still be sinking. The slot waits for the
-outstanding movement receipt, sends a stop at the confirmed position and
-waits for acceptance before sitting and camping. A refused stop gets a fresh
+For a route to camp, a chosen point or a group member, the agent can
+plan a swim only with a swim grant and a known air supply. Each dive
+must fit within half the remaining air at the slower granted swim speed.
+A brief surface hop can hide the meter before the air has refilled.
+Confirmed water breathing removes the time limit. A surface route that
+keeps the head in air can use a known empty counter. If a route fails in
+deep water, the agent aims up while looking for a way to a nearby bank.
+
+A swimmer who reaches a leader or waypoint stays near it and strokes up
+whenever the head goes under. Agents can sit in shallow water. They
+defend themselves and the group against attackers in water but do not
+swim after opponents.
+
+At logout a submerged swimmer first tries to swim straight up. If the
+confirmed height fails to rise by half a unit in two seconds, the slot
+camps in place. A drifting swimmer waits for the outstanding movement
+receipt, sends a stop at the confirmed position and waits for acceptance
+before sitting and camping. A refused stop gets a fresh
 attempt, up to three attempts in all. A fight still takes priority. Running
 out of air during the countdown can interrupt camp without starting a fight.
 

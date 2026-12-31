@@ -850,6 +850,7 @@ impl AgentController {
             in_combat: false,
             assisted: None,
             nav_hint,
+            water: None,
             nav_target: None,
         };
         self.evidence

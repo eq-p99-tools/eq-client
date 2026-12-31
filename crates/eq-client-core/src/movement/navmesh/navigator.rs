@@ -66,13 +66,26 @@ const MOST_REFUSED: usize = 16;
 #[derive(Clone, Debug)]
 pub struct MeshNavigator {
     mesh: Arc<NavMesh>,
+    strict_breath: bool,
 }
 
 impl MeshNavigator {
     /// Plans over `mesh`, built for the walker's own height.
     #[must_use]
     pub const fn new(mesh: Arc<NavMesh>) -> Self {
-        Self { mesh }
+        Self {
+            mesh,
+            strict_breath: false,
+        }
+    }
+
+    /// Require the first dive to fit the measured air supply, even if the
+    /// swimmer starts submerged. Rescue searches can still seek the nearest
+    /// air when no route is short enough.
+    #[must_use]
+    pub const fn with_strict_breath(mut self) -> Self {
+        self.strict_breath = true;
+        self
     }
 
     /// Try the cheaper ground approaches first when choosing a zone exit.
@@ -171,7 +184,11 @@ impl Navigator for MeshNavigator {
     fn search(&self, request: SearchRequest) -> Box<dyn RouteSearch> {
         match request.scope {
             Scope::Local => GridNavigator.search(request),
-            Scope::Whole => Box::new(MeshSearch::new(Arc::clone(&self.mesh), request)),
+            Scope::Whole => {
+                let mut search = MeshSearch::new(Arc::clone(&self.mesh), request);
+                search.strict_breath = self.strict_breath;
+                Box::new(search)
+            }
         }
     }
 }
@@ -220,6 +237,7 @@ struct MeshSearch {
     fallback: Option<Fallback>,
     /// The mesh's shores, once no dry way was found for a walker who swims.
     shores: Option<Arc<Shores>>,
+    strict_breath: bool,
     /// The jumps over its gaps, looked for so often: once no other way was
     /// found for a walker who takes them, then from where those lead.
     leaps: Vec<GroundLink>,
@@ -589,6 +607,7 @@ impl MeshSearch {
             failed: None,
             fallback: None,
             shores: None,
+            strict_breath: false,
             leaps: Vec::new(),
             gaps: 0,
             beyond_reach: None,
@@ -1104,7 +1123,7 @@ impl MeshSearch {
             return Err(Fallback::OffMesh);
         };
         if let Some(water) = &mut water {
-            water.sets_out((start, from), (goal, to));
+            water.sets_out((start, from), (goal, to), self.strict_breath);
         }
         let links = self.links(world, doors);
         let weight = if water.is_some() {
@@ -1679,6 +1698,18 @@ fn flat(v: Vec3) -> f32 {
     Vec2::new(v.x, v.z).length()
 }
 
+impl MeshSearch {
+    // Grid repairs know about the floor, but cannot price a dive.
+    fn dry_grid(&self, world: &CollisionWorld, path: &[Vec3]) -> bool {
+        let mut from = self.walked.feet(self.request.start);
+        path.iter().all(|&to| {
+            let dry = world.water_entry(from, to, self.request.height).is_none();
+            from = to;
+            dry
+        })
+    }
+}
+
 impl RouteSearch for MeshSearch {
     fn advance(&mut self, world: &CollisionWorld, budget: usize) -> PathProgress {
         // A stage that ends inside the call hands on what is left of it.
@@ -1738,6 +1769,12 @@ impl RouteSearch for MeshSearch {
                 }
                 Stage::Grid(mut search) => {
                     let progress = search.advance(world, left);
+                    if self.strict_breath
+                        && let PathProgress::Found(path) = &progress
+                        && !self.dry_grid(world, path)
+                    {
+                        return PathProgress::Failed;
+                    }
                     if matches!(progress, PathProgress::Failed)
                         && let Some(stage) = self.rejoin(world, &*search)
                     {

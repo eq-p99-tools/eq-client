@@ -257,7 +257,7 @@ impl<'a> Ground<'a> {
         match next {
             RouteStep::Searching => Ok(Leg::Searching),
             RouteStep::Toward(toward) => {
-                if !self.falling {
+                if !self.falling && route.stroke(&routed, self.feet, goal).is_none() {
                     self.probe(&self.collision, toward)?;
                 }
                 Ok(Leg::Toward(toward))

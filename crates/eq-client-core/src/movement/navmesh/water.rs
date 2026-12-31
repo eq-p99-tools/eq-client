@@ -103,6 +103,61 @@ pub(super) struct Shores {
 }
 
 impl Shores {
+    /// Only consider banks that allow the reverse crossing. A link on a
+    /// slope can still be underwater, so find a dry goal on the same island.
+    pub(super) fn exits(
+        &self,
+        mesh: &NavMesh,
+        world: &CollisionWorld,
+        height: f32,
+        from: Vec3,
+    ) -> Vec<Vec3> {
+        let mut banks: Vec<_> = self.all.iter().filter(|shore| shore.back).collect();
+        banks.sort_by(|a, b| {
+            from.distance_squared(a.stand)
+                .total_cmp(&from.distance_squared(b.stand))
+        });
+        let dry = |p| !world.in_swimmable_water(p, height) && !world.in_liquid(p);
+        let mut exits = Vec::new();
+        for shore in banks {
+            if !shore.passes(world, height) {
+                continue;
+            }
+            let mut goal = shore.stand;
+            if !dry(goal) {
+                let Some(near) = mesh.nearest_among(goal, 32., |i| {
+                    mesh.connected(i, shore.polygon) && mesh.polygon_point(i).is_some_and(dry)
+                }) else {
+                    continue;
+                };
+                let Some((polygon, _)) = mesh.locate(near) else {
+                    continue;
+                };
+                if !mesh.connected(polygon, shore.polygon) {
+                    continue;
+                }
+                goal = if dry(near) {
+                    near
+                } else if let Some(center) = mesh.polygon_point(polygon).filter(|&p| dry(p)) {
+                    center
+                } else {
+                    continue;
+                };
+            }
+            // Avoid retrying the same bank with tiny changes of endpoint.
+            if exits
+                .iter()
+                .all(|&p| goal.distance_squared(p) > COLUMN * COLUMN)
+            {
+                exits.push(goal);
+                if exits.len() == 32 {
+                    break;
+                }
+            }
+        }
+        exits
+    }
+
     /// The places along the outline of `mesh` where a body `height` tall
     /// would swim if it stood there, or steps down into water. A big zone's
     /// outline takes seconds, so several threads share it.
@@ -527,7 +582,12 @@ impl Water {
 
     /// A search sets out from the point `start`, at place `from`, to `goal`, at
     /// place `to`.
-    pub fn sets_out(&mut self, (start, from): (Vec3, u32), (goal, to): (Vec3, u32)) {
+    pub fn sets_out(
+        &mut self,
+        (start, from): (Vec3, u32),
+        (goal, to): (Vec3, u32),
+        strict_breath: bool,
+    ) {
         self.held.clear();
         self.last = None;
         if self.holds(from) {
@@ -536,7 +596,7 @@ impl Water {
                 under: self.dive(0.0, &[start, up]).0,
                 first: self.submerged(start) && self.submerged(up),
             };
-            if held.first && self.breath < f32::MAX {
+            if !strict_breath && held.first && self.breath < f32::MAX {
                 let air = match self.air {
                     Some(air) => air,
                     None => self.nearest_air(from, held.under),

@@ -25,6 +25,8 @@ pub struct Guidance {
     pub advance: bool,
     /// Remaining horizontal distance before stopping or turning a corner.
     pub remaining: f32,
+    /// Vertical aim in radians for a planned stroke.
+    pub stroke: Option<f32>,
 }
 
 /// A rejected steering request, distinct from a route still being planned.
@@ -36,8 +38,22 @@ pub enum GuidanceFailure {
     Route(&'static str),
 }
 
+impl Guidance {
+    /// While a route is pending, use an upward stroke instead of sinking.
+    #[must_use]
+    pub fn surface() -> Self {
+        Self {
+            heading: None,
+            advance: true,
+            remaining: 0.,
+            stroke: Some(std::f32::consts::FRAC_PI_2),
+        }
+    }
+}
+
 /// Current geometry. The host must clear the driver when replacing the
 /// connection or zone collision, even if an admission number repeats.
+#[derive(Clone)]
 pub struct Frame<'a> {
     /// World after the latest ordered updates.
     pub world: &'a ClientWorld,
@@ -51,6 +67,8 @@ pub struct Frame<'a> {
     pub mesh: Option<Arc<NavMesh>>,
     /// Existing fall state, when the session simulates falls.
     pub airborne: Option<&'a AirborneController>,
+    /// Allowed distance submerged, absent for dry-only movement.
+    pub swims: Option<f32>,
     /// Time since the start of the simulation.
     pub now: Duration,
     /// Simulation instant on the same clock as spawn reports.
@@ -61,6 +79,7 @@ pub struct Frame<'a> {
 enum Destination {
     Actor(u16, u64, f32, bool),
     Point(Vec3, f32),
+    Shore,
 }
 
 #[derive(PartialEq)]
@@ -69,6 +88,8 @@ struct Scope {
     moves: Moves,
     body: [f32; 3],
     destination: Destination,
+    // Air ticks change the next search budget, not the identity of this route.
+    can_swim: bool,
 }
 
 // Half a movement sample, like a route's last waypoint. A mesh endpoint
@@ -90,6 +111,11 @@ struct Retry {
     after: Duration,
 }
 
+struct Banks {
+    exits: Arc<std::sync::OnceLock<Vec<Vec3>>>,
+    index: usize,
+}
+
 /// Persistent pursuit and search state for one character.
 #[derive(Default)]
 pub struct Driver {
@@ -102,6 +128,7 @@ pub struct Driver {
     retry: Option<Retry>,
     failure: Option<GuidanceFailure>,
     front_until: Option<Duration>,
+    banks: Option<Banks>,
 }
 
 impl Driver {
@@ -112,6 +139,14 @@ impl Driver {
             background: Some(background),
             ..Self::default()
         }
+    }
+
+    /// A failed or absent swim objective handed control to shore recovery.
+    pub fn recovering(&self) -> bool {
+        matches!(
+            self.scope.as_ref().map(|s| &s.destination),
+            Some(Destination::Shore)
+        )
     }
 
     /// Whether the walker is still waiting for a path.
@@ -209,6 +244,7 @@ pub struct Step<'a> {
 fn guide_toward(feet: Vec3, toward: Vec3, stop: f32) -> Guidance {
     let (heading, distance) = pursuit::direction(feet, toward);
     Guidance {
+        stroke: None,
         heading,
         advance: heading.is_some() && pursuit::runs(Some(distance), stop),
         remaining: (distance - stop).max(0.),
@@ -309,6 +345,32 @@ pub fn spawn_waypoint(
         }
     } else {
         position
+    }
+}
+
+/// The local swimmer and the scene used to check an opponent's footing.
+pub struct SwimCheck {
+    /// Current zone with the player's swim origin.
+    pub collision: CollisionWorld,
+    /// Model scale used to place the opponent's feet.
+    pub client: InstalledClient,
+    /// The local player's collision height.
+    pub height: f32,
+}
+
+impl SwimCheck {
+    /// Would the player need to swim to stand at this actor's feet?
+    pub fn at_actor(&self, world: &ClientWorld, id: u16, now: std::time::Instant) -> bool {
+        world.spawn(id).is_some_and(|spawn| {
+            let (feet, _) = actor_soles(
+                world,
+                self.client,
+                &self.collision,
+                &spawn.state,
+                spawn.carried(world.generation(), now),
+            );
+            self.collision.in_swimmable_water(feet, self.height)
+        })
     }
 }
 
@@ -435,6 +497,7 @@ impl<'a> Step<'a> {
             moves: Moves::of(world),
             body: dimensions,
             destination,
+            can_swim: self.frame.swims.is_some(),
         };
         let same_mesh = match (&self.driver.mesh, &self.frame.mesh) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -450,6 +513,60 @@ impl<'a> Step<'a> {
         // probe and plan with the walking capsule, keeping the live doors.
         let ground = Ground::new(world, client, body, collision, airborne, false)?.as_capsule();
         ground.feet.is_finite().then_some(ground)
+    }
+
+    /// After a failed crossing, stay aimed up while
+    /// waiting for the first route or trying another bank.
+    pub fn recover(mut self) -> Option<Guidance> {
+        let ground = self.start(Destination::Shore)?;
+        let rise = Guidance::surface();
+        let frame = &self.frame;
+        let Some(mesh) = frame.mesh.clone().filter(|_| frame.swims.is_some()) else {
+            self.driver.failure = Some(GuidanceFailure::Route(
+                "cannot plan a swim to shore, trying to surface",
+            ));
+            return Some(rise);
+        };
+        let background = &self.driver.background;
+        let banks = self.driver.banks.get_or_insert_with(|| {
+            let exits = Arc::new(std::sync::OnceLock::new());
+            let result = Arc::downgrade(&exits);
+            let world = crate::body_model::route_world(frame.client, &ground.collision);
+            let (height, feet) = (frame.body.height, ground.feet);
+            let find = move || {
+                if let Some(result) = result.upgrade() {
+                    let _ = result.set(mesh.exits_from_water(&world, height, feet));
+                }
+            };
+            if let Some(worker) = background {
+                worker.spawn(Box::new(find));
+            } else {
+                find();
+            }
+            Banks { exits, index: 0 }
+        });
+        let Some(points) = banks.exits.get() else {
+            if Arc::weak_count(&banks.exits) == 0 && Arc::strong_count(&banks.exits) == 1 {
+                self.driver.banks = None;
+            }
+            return Some(rise);
+        };
+        let Some(&bank) = points.get(banks.index) else {
+            self.driver.failure = Some(GuidanceFailure::Route(
+                "no safe bank found, trying to surface",
+            ));
+            return Some(rise);
+        };
+        let guide = self
+            .approach(&ground, bank, 0.5, None, None)
+            .unwrap_or_default();
+        if self.driver.failure.is_some() || guide.as_ref().is_some_and(|g| !g.advance) {
+            if let Some(banks) = &mut self.driver.banks {
+                banks.index = (banks.index + 1) % banks.exits.get()?.len();
+            }
+            return Some(rise);
+        }
+        guide.or(Some(rise))
     }
 
     /// Follow a previously authorized actor, checking its identity, life and
@@ -488,11 +605,29 @@ impl<'a> Step<'a> {
         );
         // Beside an actor at a ledge or afloat, a lower floor is no reason
         // to leave its level.
-        let actor = if ground.reached(soles, desired_range) {
+        let actor = if ground.reached(soles, desired_range)
+            || ground
+                .collision
+                .in_swimmable_water(soles, self.frame.body.height)
+        {
             soles
         } else {
             floor_below(&ground.collision, soles, reach)
         };
+        // A leader moving underwater must not restart a refused search
+        // on every position update. A return to land permits an immediate try.
+        if !ground.reached(actor, desired_range)
+            && self
+                .driver
+                .retry
+                .as_ref()
+                .is_some_and(|retry| self.frame.now < retry.after)
+            && ground
+                .collision
+                .in_swimmable_water(actor, self.frame.body.height)
+        {
+            return None;
+        }
         self.driver.track_actor(actor, desired_range);
         // Close to melee range on the near side before circling. A long
         // pursuit must never aim through the target at a rear waypoint.
@@ -545,7 +680,7 @@ impl<'a> Step<'a> {
             .unwrap_or_default()
     }
 
-    /// Walk to an EQ point on a verified floor shared by all walker sizes.
+    /// Walk to a supported EQ point or swim to a permitted water destination.
     pub fn navigate(&mut self, x: f32, y: f32, z: f32, stop_radius: f32) -> Option<Guidance> {
         let point = Vec3::from_array(render_position(WorldPosition {
             x,
@@ -562,7 +697,13 @@ impl<'a> Step<'a> {
             self.driver.clear();
             return None;
         }
-        let Some(floor) = point_floor(&ground.collision, point) else {
+        let Some(floor) = point_floor(&ground.collision, point).or_else(|| {
+            self.frame.swims?;
+            ground
+                .collision
+                .in_swimmable_water(point, self.frame.body.height)
+                .then_some(point.y)
+        }) else {
             self.driver.failure = Some(GuidanceFailure::UnsupportedHeight);
             return None;
         };
@@ -581,6 +722,10 @@ impl<'a> Step<'a> {
         let within = if planned { stop.min(PLACE) } else { stop };
         (chase || !planned)
             && ground.feet.distance(goal) <= 200.
+            && ground
+                .collision
+                .water_entry(ground.feet, goal, self.frame.body.height)
+                .is_none()
             && ground.direct(goal, within).is_ok()
     }
 
@@ -616,6 +761,7 @@ impl<'a> Step<'a> {
                 heading: face.and_then(|actor| pursuit::direction(feet, actor).0),
                 advance: false,
                 remaining: 0.,
+                stroke: None,
             }));
         }
         // Inside the flat radius but on another floor or behind a wall,
@@ -645,6 +791,7 @@ impl<'a> Step<'a> {
                 return Ok(face
                     .filter(|_| self.driver.background.is_some())
                     .map(|actor| Guidance {
+                        stroke: None,
                         heading: pursuit::direction(feet, actor).0,
                         advance: false,
                         remaining: distance,
@@ -659,7 +806,15 @@ impl<'a> Step<'a> {
         {
             return Err(CutsAcross);
         }
-        Ok(Some(guide_toward(feet, toward, stop)))
+        let stroke = self
+            .driver
+            .route
+            .as_ref()
+            .and_then(|route| route.stroke(&ground.collision, feet, goal));
+        let mut guide = guide_toward(feet, toward, stop);
+        guide.stroke = stroke;
+        guide.advance |= stroke.is_some();
+        Ok(Some(guide))
     }
 
     fn waypoint(&mut self, ground: &Ground<'_>, goal: Vec3, range: f32) -> Option<Vec3> {
@@ -685,6 +840,7 @@ impl<'a> Step<'a> {
         {
             self.driver.route = None;
         }
+        let strict_breath = !self.driver.recovering();
         let background = &self.driver.background;
         let route = self.driver.route.get_or_insert_with(|| {
             let plan = Plan {
@@ -698,7 +854,8 @@ impl<'a> Step<'a> {
                     None,
                 ),
                 ducks: None,
-                swims: None,
+                swims: frame.swims,
+                strict_breath,
                 doors: Vec::new(),
                 ways: Ways::default(),
                 mesh: frame.mesh.clone(),
@@ -713,9 +870,26 @@ impl<'a> Step<'a> {
             )
             .0
         });
-        let next = ground.next(route, goal, edges, frame.now);
+        route.update_swim_budget(frame.swims);
+        let leg = ground.next(route, goal, edges, frame.now);
         let partial = route.partial();
-        match next {
+        // A partial route may lead to the water without a way out.
+        let leg = match leg {
+            Ok(Leg::Toward(_)) if partial && route.includes_swim() => {
+                Err("no complete route within swim budget")
+            }
+            Ok(Leg::Toward(to))
+                if (frame.swims.is_none() || !route.includes_swim())
+                    && ground
+                        .collision
+                        .water_entry(ground.feet, to, frame.body.height)
+                        .is_some() =>
+            {
+                Err("water crossing requires a safe swim route")
+            }
+            other => other,
+        };
+        match leg {
             Ok(Leg::Toward(point)) => {
                 // A partial way may end where the last one did. Only a way
                 // to the goal ends the growing waits between searches.
@@ -798,10 +972,76 @@ mod tests {
             body: BODY,
             collision,
             mesh: None,
+            swims: None,
             airborne: None,
             now: Duration::ZERO,
             instant: std::time::Instant::now(),
         }
+    }
+
+    #[test]
+    fn in_water_a_failed_bank_stays_skipped_when_air_drops() {
+        use eq_client_core::movement::navmesh::Settings;
+        let (session, _) = actor();
+        let triangles = crate::fixtures::solid_box([-60., -3., -60.].into(), [60., 0., 60.].into());
+        let collision = CollisionWorld::new(triangles.clone()).unwrap();
+        let mesh = Arc::new(
+            NavMesh::build_in(
+                &triangles,
+                Some(&collision),
+                &Settings::walker(BODY.height),
+                1,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap()
+            .0,
+        );
+        let mut driver = Driver::default();
+        let step = |budget| Frame {
+            swims: Some(budget),
+            mesh: Some(mesh.clone()),
+            ..frame(&session, &collision)
+        };
+        driver.frame(step(20.)).start(Destination::Shore).unwrap();
+        // The first exit cannot be reached. The second is on our island.
+        let exits = Arc::new(std::sync::OnceLock::from(vec![
+            Vec3::Y * 80.,
+            Vec3::X * 20.,
+        ]));
+        driver.banks = Some(Banks {
+            exits: exits.clone(),
+            index: 0,
+        });
+        for _ in 0..10 {
+            driver.frame(step(20.)).recover();
+            if driver.failure().is_some() {
+                break;
+            }
+        }
+        assert_eq!(driver.banks.as_ref().unwrap().index, 1);
+        let guide = driver.frame(step(15.)).recover().unwrap();
+        assert!(guide.heading.is_some() && guide.advance);
+        assert!(Arc::ptr_eq(&driver.banks.as_ref().unwrap().exits, &exits));
+    }
+
+    #[test]
+    fn in_water_face_an_attacker_in_reach() {
+        let (mut session, _) = actor();
+        let mut state = session.world.spawn(2).unwrap().state.clone();
+        state.kind = SpawnKind::Npc;
+        state.pet_owner = None;
+        state.position = at(4.);
+        session.spawn_entry(2, state);
+        let revision = session.world.spawn(2).unwrap().revision;
+        let pool = floor().with_liquids(crate::tests::Pool {
+            top: 4.,
+            liquid: eq_client_core::movement::Liquid::Water,
+        });
+        let guide = Driver::default()
+            .frame(frame(&session, &pool))
+            .stick(2, revision, 5., false)
+            .unwrap();
+        assert!(guide.heading.is_some() && !guide.advance);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use eq_network_game::combat::Consideration;
 use std::{collections::BTreeMap, time::Duration};
 
 mod chase;
+mod water;
 pub(crate) use chase::{Chases, fleeing};
 
 #[derive(Debug, Default, PartialEq, Eq)]

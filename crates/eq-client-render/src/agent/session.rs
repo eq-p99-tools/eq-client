@@ -381,6 +381,7 @@ impl Session {
                 ready: sender.readiness(world),
                 velocity: observation.velocity,
                 in_liquid: sample.in_liquid(world),
+                swimming: sample.swimming(world),
                 attack_on_assist: self.attack_on_assist,
             };
             let combat_ticks = crate::generations::dialect(world.generation()).combat_ticks_read;

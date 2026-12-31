@@ -18,6 +18,7 @@ use eq_client_core::world::ClientWorld;
 /// once into [`InputReads`] before its first phase, and no phase sees it.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct InputParams<'w, 's> {
+    breath: Option<Res<'w, crate::breath::State>>,
     clock: crate::real_clock::RealClock<'w>,
     meshes: Option<Res<'w, crate::zone_navmesh::ZoneNavMesh>>,
     keys: crate::keys::Keys<'w>,
@@ -146,6 +147,7 @@ fn reads<'a>(
     let qol = &params.options.options.qol;
     let spells = params.spells.as_deref();
     InputReads {
+        swim_distance: None,
         keys: key_facts(&params.keys, &params.navigation),
         delta: params.time.as_deref().map(Time::delta),
         online,
@@ -301,6 +303,14 @@ pub(crate) fn input(params: InputParams, mut changes: InputChanges) {
         input_trace: &mut changes.input_trace,
     };
     let output = if let Some(host) = changes.agent.as_deref_mut() {
+        if let (Some(air), Some(spells)) = (params.breath.as_deref(), params.spells.as_deref()) {
+            reads.swim_distance = air.air.swim_distance(
+                world,
+                spells,
+                state.controls,
+                params.online.placement_revision(),
+            );
+        }
         host.movement(
             &mut reads,
             &mut state,

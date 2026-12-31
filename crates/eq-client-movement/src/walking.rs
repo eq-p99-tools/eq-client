@@ -144,6 +144,8 @@ pub struct Plan {
     pub ducks: Option<Ducked>,
     /// Maximum underwater travel on a breath.
     pub swims: Option<f32>,
+    /// Enforce the measured air limit even when already submerged.
+    pub strict_breath: bool,
     /// Openable doors in the current scene.
     pub doors: Vec<u8>,
     /// Usable lifts and pads.
@@ -195,7 +197,11 @@ impl Plan {
         }
         route = route.with_ducking(self.ducks);
         if let Some(mesh) = self.mesh {
-            route = route.with_navigator(Box::new(MeshNavigator::new(mesh)));
+            let mut navigator = MeshNavigator::new(mesh);
+            if self.strict_breath {
+                navigator = navigator.with_strict_breath();
+            }
+            route = route.with_navigator(Box::new(navigator));
         }
         (route, standing)
     }
@@ -354,6 +360,7 @@ mod tests {
             ledges: Ledges::default(),
             ducks: None,
             swims: None,
+            strict_breath: false,
             doors: Vec::new(),
             ways: Ways::default(),
             mesh,

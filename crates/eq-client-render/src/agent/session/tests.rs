@@ -92,6 +92,7 @@ fn frame<'a>(
         ready: sender.readiness(world),
         velocity: [0.; 3],
         in_liquid: false,
+        swimming: false,
         attack_on_assist: false,
     };
     SimulationFrame {
@@ -107,6 +108,7 @@ fn frame<'a>(
             stuck: false,
             in_combat: false,
             assisted: None,
+            water: None,
             nav_target: None,
             nav_hint: NavHintObs {
                 navmesh_ready: true,
