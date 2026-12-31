@@ -1,0 +1,2 @@
+fixes:
+  - 'In a managed camp with a zone line, the group now gives you a minute after "run" to report "zoned", "across" or "im in", even if camp has already resumed.'

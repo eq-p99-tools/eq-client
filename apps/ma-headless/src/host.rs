@@ -404,13 +404,16 @@ impl Host {
     fn note_death(&mut self, update: &WorldUpdate) {
         if self.queue.group_managed
             && let Some(name) = self.retreat.death(&self.world, update)
-            && self
+        {
+            self.signals.forget_sighting(&name);
+            if self
                 .agents
                 .iter()
                 .enumerate()
                 .any(|(i, n)| i + 1 != self.slot as usize && n.eq_ignore_ascii_case(&name))
-        {
-            self.signals.await_ready(name);
+            {
+                self.signals.await_ready(name);
+            }
         }
     }
 

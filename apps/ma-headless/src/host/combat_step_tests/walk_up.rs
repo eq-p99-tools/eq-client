@@ -512,6 +512,30 @@ fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
 }
 
 #[test]
+fn stun_time_does_not_spend_the_walk_home_allowance() {
+    let mut party = Party::outbound();
+    party.walk_to(1, 20., 40.);
+    party.incoming(1, 45);
+    assert_eq!(party.tick(1), Phase::Return);
+    let stun = |revision, state| {
+        WorldEvent::ControlAnswer(Admitted {
+            session_id: 7,
+            event: ControlAnswer::Stun { revision, state },
+        })
+    };
+    party.event(0, 3, stun(1, StunState::Stunned));
+    assert_eq!(party.tick(3), Phase::Return);
+    party.incoming(7, 45);
+    assert_eq!(party.tick(7), Phase::Return);
+    party.event(0, 9, stun(2, StunState::Clear));
+    assert_eq!(party.tick(9), Phase::Return);
+    // Two mobile seconds before the stun, three after it.
+    party.incoming(11, 45);
+    assert_eq!(party.tick(11), Phase::Return);
+    assert_eq!(party.tick(12), Phase::Hold);
+}
+
+#[test]
 fn the_first_tag_announces_the_display_name_once_in_group() {
     use eq_network_game::chat::{ChatCommand, OutboundChat};
     let mut party = Party::near_patrol();
