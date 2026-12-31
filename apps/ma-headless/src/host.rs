@@ -388,7 +388,7 @@ impl Host {
         if self.queue.group_managed
             && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
         {
-            self.swings.record(&self.world, hit, now);
+            self.swings.record(&self.world, hit);
             self.sight.contact(&self.world, hit, now);
         }
     }

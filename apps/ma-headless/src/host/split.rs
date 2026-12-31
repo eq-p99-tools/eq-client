@@ -7,8 +7,9 @@ type Key = (u16, u64);
 
 pub(crate) const WAIT: Duration = Duration::from_secs(30);
 pub(crate) const STAND_GRACE: Duration = Duration::from_secs(3);
-// Inferred allowance for a blow already in flight when the monk presses.
-pub(crate) const HIT_GRACE: Duration = Duration::from_secs(1);
+// Only the monk sees the local press before the server handles it.
+// One second is an estimate for a blow already in flight.
+const HIT_GRACE: Duration = Duration::from_secs(1);
 
 #[derive(Default, PartialEq, Eq)]
 enum Attempt {
@@ -197,6 +198,7 @@ impl Host {
         self.split.attempt == Attempt::Stopping || self.split.waiting.is_some()
     }
 
+    /// The same local hold governs movement, standing and the return to camp.
     pub(crate) fn feigning(&self) -> bool {
         self.split.down
     }

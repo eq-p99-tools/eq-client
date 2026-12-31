@@ -626,9 +626,10 @@ release of the hold or death ends the wait.
 While the monk holds the feign, the pull stays active even below 30%
 health. Other members use the monk's visible lying posture. Each client
 pauses its five-second stall and 60-second return timers until the monk
-stands. Members time the first second from seeing the monk lie down.
-A later hit seen on the prone monk or 33 seconds without standing
-releases the pull. The extra three seconds allow for the stand update.
+stands. Only the monk ignores hits in the first second after pressing.
+Other members release the pull as soon as they see a hit on the prone
+monk. The hold ends after 33 seconds even without a stand update.
+The extra three seconds allow for that update.
 The group still defends itself and takes over enemies that reach camp.
 
 A timer and lying down do not prove success. The recording distinguishes
