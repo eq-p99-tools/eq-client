@@ -37,6 +37,8 @@ impl Members {
 struct Writer {
     tx: SyncSender<Value>,
     worker: JoinHandle<io::Result<()>>,
+    #[cfg(test)]
+    written: std::sync::mpsc::Receiver<()>,
 }
 
 impl Writer {
@@ -44,6 +46,8 @@ impl Writer {
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".slot-{slot}.class-actions-v1.jsonl"));
         let (tx, rx) = sync_channel::<Value>(256);
+        #[cfg(test)]
+        let (ack, written) = std::sync::mpsc::channel();
         let worker = thread::Builder::new()
             .name("class-actions".into())
             .spawn(move || {
@@ -53,10 +57,17 @@ impl Writer {
                     let mut bytes = serde_json::to_vec(&row)?;
                     bytes.push(b'\n');
                     out.write_all(&bytes)?;
+                    #[cfg(test)]
+                    let _ = ack.send(());
                 }
                 out.flush()
             })?;
-        Ok(Self { tx, worker })
+        Ok(Self {
+            tx,
+            worker,
+            #[cfg(test)]
+            written,
+        })
     }
 }
 
@@ -105,6 +116,16 @@ pub(super) fn purpose(data: &Definition) -> &'static str {
 }
 
 impl Journal {
+    #[cfg(test)]
+    pub(super) fn wait_for_prefix(&self) {
+        let written = &self.writer.as_ref().unwrap().written;
+        for _ in 0..self.rows {
+            written
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+        }
+    }
+
     fn row(&self, at_ms: u64, event: Value) -> Value {
         let mut row = json!({"slot":self.slot,"admission_id":self.admission,
             "tick_id":self.tick.map(|t|t.0),"tick_ms":self.tick.map(|t|t.1),

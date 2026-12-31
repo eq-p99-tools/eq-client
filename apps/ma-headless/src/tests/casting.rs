@@ -140,16 +140,9 @@ fn class_rows_bind_the_patient_and_separate_the_result() {
     let log = dir.path().join("run.eqtraj.slot-1.class-actions-v1.jsonl");
     let mut rig = heal_recording(Some(path.clone()));
     // A reader can recover complete rows before shutdown, without a footer.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let prefix = std::fs::read_to_string(&log).unwrap_or_default();
-        if prefix.contains("Landed") {
-            assert!(!prefix.contains("closed"));
-            break;
-        }
-        assert!(Instant::now() < deadline, "no landing written");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    rig.host.journal.wait_for_prefix();
+    let prefix = std::fs::read_to_string(&log).unwrap();
+    assert!(prefix.contains("Landed") && !prefix.contains("closed"));
     rig.host.finish_actions(rig.now).unwrap();
     let lines = std::fs::read_to_string(&log).unwrap();
     let rows: Vec<serde_json::Value> = lines
