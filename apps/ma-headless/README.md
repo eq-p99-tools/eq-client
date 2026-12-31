@@ -432,7 +432,9 @@ reports gets one, and the server remains responsible for HP changes.
 
 At logout an idle swimmer can still be sinking. The slot waits for the
 outstanding movement receipt, sends a stop at the confirmed position and
-waits for acceptance before sitting and camping. A fight still takes priority.
+waits for acceptance before sitting and camping. A refused stop gets a fresh
+attempt, up to three attempts in all. A fight still takes priority. Running
+out of air during the countdown can interrupt camp without starting a fight.
 
 ## Inference and steering
 

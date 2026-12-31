@@ -118,14 +118,37 @@ fn a_missing_swim_receipt_times_out_as_movement() {
 }
 
 #[test]
-fn a_refused_swim_stop_never_submits_camp() {
+fn a_refused_swim_stop_gets_a_fresh_attempt_before_camping() {
     let (mut rig, mut cache, drift, position) = sinking();
     answer(&mut rig, drift, position, None);
     frame(&mut rig, &mut cache);
-    let (stop, _) = step(&rig);
-    answer(&mut rig, stop, position, Some("refused".into()));
+    let (first, _) = step(&rig);
+    answer(&mut rig, first, position, Some("refused".into()));
     frame(&mut rig, &mut cache);
-    assert_eq!(rig.host.outcome(), Err("swim stop refused before camp"));
+    let (second, retry) = step(&rig);
+    assert!(second.created > first.created);
+    assert_eq!(retry.position, position);
+    assert!(rig.sent.try_recv().is_err());
+    answer(&mut rig, second, position, None);
+    frame(&mut rig, &mut cache);
+    check_camp(&rig.sent);
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn three_refused_swim_stops_never_submit_camp() {
+    let (mut rig, mut cache, drift, position) = sinking();
+    answer(&mut rig, drift, position, None);
+    for _ in 0..3 {
+        frame(&mut rig, &mut cache);
+        let (stop, _) = step(&rig);
+        answer(&mut rig, stop, position, Some("refused".into()));
+    }
+    frame(&mut rig, &mut cache);
+    assert_eq!(
+        rig.host.outcome(),
+        Err("three swim stops refused before camp")
+    );
     assert!(rig.sent.try_recv().is_err());
 }
 

@@ -65,6 +65,7 @@ pub(super) struct Motion {
     previous: Option<Instant>,
     /// A stationary swim sample sent while preparing to camp.
     swim_stop: Option<Instant>,
+    swim_stop_attempts: u8,
 }
 
 impl Motion {
@@ -92,8 +93,10 @@ impl Motion {
         if self.controls.waiting() {
             return Ok(());
         }
-        if self.swim_stop.is_some() {
-            return Err("swim stop refused before camp");
+        // No replay while a reply is outstanding. A refusal leaves the
+        // slot free for a fresh stamp and the latest accepted position.
+        if self.swim_stop_attempts >= 3 {
+            return Err("three swim stops refused before camp");
         }
         let Some((ground, player)) = self.ground.as_ref().zip(world.player()) else {
             return Ok(());
@@ -133,6 +136,7 @@ impl Motion {
             eq_client_movement::PendingKind::Move,
         );
         self.swim_stop = Some(stamp.created);
+        self.swim_stop_attempts += 1;
         Ok(())
     }
 
@@ -210,14 +214,20 @@ impl Motion {
         if let Some(moved) = changes.moved.as_ref() {
             self.controls
                 .answered(world.session_id(), moved, None, world.carriers());
-            if self.swim_stop == Some(moved.created) && moved.refused.is_none() {
+            if self.swim_stop == Some(moved.created) {
                 self.swim_stop = None;
-                self.controls.pause_prediction();
+                if moved.refused.is_none() {
+                    self.swim_stop_attempts = 0;
+                    self.controls.pause_prediction();
+                }
             }
         }
         for reply in &changes.replies {
             if let Reply::MotionRefused { created, reason } = reply {
                 self.controls.refuse_move(world, *created, reason);
+                if self.swim_stop == Some(*created) {
+                    self.swim_stop = None;
+                }
             }
         }
         if changes.placed.is_some()
@@ -225,6 +235,7 @@ impl Motion {
             || changes.underworld_return.is_some()
         {
             self.swim_stop = None;
+            self.swim_stop_attempts = 0;
             self.history = PositionHistory::default();
             self.frame_velocity = None;
             self.command_velocity = None;

@@ -10,7 +10,10 @@ use eq_client_core::{
 use zone::cache::tests::{entry, ready_zone};
 
 fn swimmer(reports: bool, buff: Option<u32>) -> Rig {
-    let mut rig = Rig::new(32, &[]);
+    swimmer_with(Rig::new(32, &[]), reports, buff)
+}
+
+fn swimmer_with(mut rig: Rig, reports: bool, buff: Option<u32>) -> Rig {
     rig.host.motion.spells = spells::Spells::test_spells(&[&[
         (16, "7"),
         (17, "10"),
@@ -171,5 +174,57 @@ fn a_head_in_air_with_feet_still_wet_refills_the_reserve() {
         frame(&mut rig, &mut cache, tick + 1);
     }
     assert_eq!(rig.host.air.air().unwrap().remaining, 9);
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn drowning_during_the_countdown_is_not_an_attacker() {
+    use eq_client_core::{
+        CampEnd, PostureState,
+        combat::{Damage, DamageOutcome},
+    };
+
+    let slot = Rig::new(
+        32,
+        &[
+            "--policy",
+            "heuristic",
+            "--eq-dir",
+            "fixture",
+            "--goal",
+            "idle",
+        ],
+    );
+    let mut rig = swimmer_with(slot, true, None);
+    let mut cache = ready_zone();
+    rig.host.until = Some(rig.now);
+    frame(&mut rig, &mut cache, 0);
+    check_camp(&rig.sent);
+    rig.receive(ClientEvent::World(WorldEvent::Camp(CampStatus::Preparing)));
+    for tick in 1..=11 {
+        frame(&mut rig, &mut cache, tick);
+    }
+    assert!(matches!(rig.sent.try_recv(), Ok(ClientCommand::Hazard(_))));
+    rig.now += Duration::from_millis(11_011);
+    for event in [
+        WorldEvent::Damage(Damage {
+            source_id: 0,
+            target_id: 9,
+            kind: 251,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(10),
+            push: None,
+        }),
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        },
+        WorldEvent::Camp(CampStatus::Abandoned { by: CampEnd::Other }),
+    ] {
+        rig.receive(ClientEvent::World(event));
+    }
+    frame(&mut rig, &mut cache, 0);
+    assert!(!rig.host.under_attack(rig.now));
+    assert!(!rig.host.defending());
     assert!(rig.sent.try_recv().is_err());
 }
