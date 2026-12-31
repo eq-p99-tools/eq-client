@@ -424,10 +424,10 @@ impl Host {
     }
 
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
+        let kill = crate::run::score::Scores::killing_blow(&self.world, update);
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
-        let kill = crate::run::score::Scores::killing_blow(&self.world, update);
         self.note_death(update);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
