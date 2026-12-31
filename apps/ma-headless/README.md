@@ -157,6 +157,11 @@ If a shot is already in flight, the puller waits out the original two
 seconds for confirmation. A confirmed tag still gets an incoming call
 and a trip home. Nobody replaces the tank.
 
+When a pull is withdrawn, the puller's log gives the slot, numeric target,
+stage (`out`, `tag` or `home`) and reason. For example, `unsupported height`
+means the destination had no usable support before route search. A stalled
+walk reports `no progress`. A normal handoff produces no withdrawal line.
+
 A person can also heal or pull. Set `healer_player` or `puller_player`
 to a distinct name in both lists. Leave the corresponding agent role
 out of `roles`. Nobody replaces a person who dies or leaves.

@@ -192,8 +192,13 @@ impl Motion {
         Ok(())
     }
 
-    pub(super) fn walk_failed(&self) -> bool {
-        self.driver.blocked() || self.driver.failure().is_some()
+    pub(super) fn walk_failure(&self) -> Option<&'static str> {
+        use eq_client_movement::driver::GuidanceFailure;
+        match self.driver.failure() {
+            Some(GuidanceFailure::UnsupportedHeight) => Some("unsupported height"),
+            Some(GuidanceFailure::Route(reason)) => Some(reason),
+            None => self.driver.blocked().then_some("blocked"),
+        }
     }
 
     pub(super) fn point_distance(&self, world: &ClientWorld, destination: [f32; 3]) -> Option<f32> {

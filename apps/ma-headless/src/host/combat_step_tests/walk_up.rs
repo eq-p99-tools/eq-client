@@ -223,7 +223,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
         }
         host.advance(now);
         jobs.run();
-        if host.walk_failed() {
+        if host.walk_failure().is_some() {
             break;
         }
     }
@@ -231,6 +231,10 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     assert_eq!(party.tick(1), Phase::Return);
     party.walk_to(2, 1., 2.);
     assert_eq!(party.tick(2), Phase::Hold);
+    let lines = &party.pull.tracks[0].withdrawals;
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("slot 1 withdrew pull target=42 stage=out reason="));
+    assert!(!lines[0].ends_with("no progress"));
     assert_eq!(party.retry(10), Phase::Hold);
     assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 0.]));
     // End the second walk without moving the clock for the first one.
@@ -265,6 +269,7 @@ fn a_successful_handover_does_not_defer_the_patrol() {
     party.swing(1, 7, 9, 42);
     party.tick(7);
     assert_eq!(party.pull.stage(), "done");
+    assert!(party.pull.tracks[0].withdrawals.is_empty());
     for slot in 0..3 {
         party.event(
             slot,
@@ -455,6 +460,10 @@ fn no_response_for_ten_seconds_ends_the_pull_even_if_already_home() {
     assert_eq!(party.pull.stage(), "home");
     party.tick(13);
     assert_eq!(party.pull.stage(), "done");
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=home reason=no response"]
+    );
     party.incoming(14, 42);
     party.tick(14);
     assert!(
@@ -506,6 +515,10 @@ fn another_players_first_swing_abandons_the_tag() {
     party.swing(0, 3, 46, 42);
     assert_eq!(party.tick(3), Phase::Return);
     assert_eq!(party.pull.stage(), "done");
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=tag reason=claimed"]
+    );
 }
 
 #[test]
@@ -546,13 +559,23 @@ fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
     party.walk_to(1, 20., 40.);
     assert!(matches!(party.tick(1), Phase::WalkOut(_)));
     assert_eq!(party.tick(6), Phase::Return);
+    party.tick(7);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=out reason=no progress"]
+    );
     let mut party = Party::near_patrol();
     assert_eq!(party.tick(12), Phase::Return);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=tag reason=tag timeout"]
+    );
     let mut party = Party::outbound();
     party.walk_to(1, 20., 40.);
     party.incoming(1, 45);
     assert_eq!(party.tick(1), Phase::Return);
     assert_eq!(party.pull.stage(), "home");
+    assert!(party.pull.tracks[0].withdrawals.is_empty());
 }
 
 #[test]
@@ -577,6 +600,10 @@ fn stun_time_does_not_spend_the_walk_home_allowance() {
     party.incoming(11, 45);
     assert_eq!(party.tick(11), Phase::Return);
     assert_eq!(party.tick(12), Phase::Hold);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=home reason=no progress"]
+    );
 }
 
 #[test]
