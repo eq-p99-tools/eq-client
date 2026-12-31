@@ -12,6 +12,10 @@ use eq_network::client::ClientEvent;
 use glam::Vec3;
 use std::time::Instant;
 
+fn resident(assets: Arc<ZoneAssets>) -> Scene {
+    Arc::new(OnceLock::from(Some(Resident(assets))))
+}
+
 fn wet_zone() -> Arc<ZoneAssets> {
     let zone = eq_client_assets::ZoneAsset {
         collision: vec![[[-120., 0., -120.], [0., 0., 120.], [120., 0., -120.]]],
@@ -39,6 +43,7 @@ fn zone_assets(zone: eq_client_assets::ZoneAsset) -> Arc<ZoneAssets> {
             },
         ),
         meshes: OnceLock::new(),
+        cancel_mesh: Arc::default(),
         parameters: String::new(),
         requests,
         definitions: Mutex::new(BTreeMap::from([(
@@ -120,10 +125,9 @@ pub(in crate::host) fn ready_zone() -> ZoneCache {
 
 fn cached_zone(assets: Arc<ZoneAssets>) -> ZoneCache {
     let mut cache = ZoneCache::new(PathBuf::new());
-    cache.zones.insert(
-        ("qeytoqrg".into(), false),
-        Arc::new(OnceLock::from(Some(assets))),
-    );
+    cache
+        .zones
+        .insert(("qeytoqrg".into(), false), resident(assets));
     cache
 }
 
@@ -162,10 +166,9 @@ fn six_sessions_share_the_zone_but_only_see_their_own_doors() {
     let now = Instant::now();
     let mut cache = ZoneCache::new(PathBuf::new());
     let assets = wet_zone();
-    cache.zones.insert(
-        ("qeytoqrg".into(), false),
-        Arc::new(OnceLock::from(Some(assets.clone()))),
-    );
+    cache
+        .zones
+        .insert(("qeytoqrg".into(), false), resident(assets.clone()));
     let mut zones: [Zone; 6] = std::array::from_fn(|_| Zone::default());
     for (i, zone) in zones.iter_mut().enumerate() {
         // Intentionally use the same session and spawn number in every worker.
@@ -217,6 +220,21 @@ fn a_second_zone_load_reuses_the_graphical_navmesh_cache() {
     let path = std::env::temp_dir().join(format!("ma-mesh-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&path).unwrap();
     let triangles = collision_triangles(&floor());
+    // Eviction while a builder holds the assets must leave neither
+    // a partial result nor a file for the next visit to pick up.
+    let old = zone_assets(floor());
+    let mut zones = cached_zone(old.clone());
+    zones.finish_frame(&[]);
+    for name in ["later", "latest"] {
+        zones
+            .zones
+            .insert((name.into(), false), resident(wet_zone()));
+        zones.finish_frame(&[]);
+    }
+    assert!(old.cancel_mesh.load(Ordering::Relaxed));
+    assert!(load_mesh(Some(&path), "arena", &triangles, &old).is_err());
+    assert!(old.meshes.get().is_none());
+    assert!(std::fs::read_dir(&path).unwrap().next().is_none());
     let first = zone_assets(floor());
     let second = zone_assets(floor());
     let built = load_mesh(Some(&path), "arena", &triangles, &first);
@@ -279,10 +297,9 @@ fn escape_waits_for_a_real_mesh_and_reuses_it_for_the_first_arrival() {
         load_mesh(None, "arena", &collision_triangles(&floor()), scene).unwrap();
     }
     let mut cache = cached_zone(normal.clone());
-    cache.zones.insert(
-        ("qeytoqrg".into(), true),
-        Arc::new(OnceLock::from(Some(reduced))),
-    );
+    cache
+        .zones
+        .insert(("qeytoqrg".into(), true), resident(reduced));
     cache.prepare_escape("Qeytoqrg").unwrap();
     let first = cache.get(&admission(Instant::now(), false)).unwrap();
     assert!(Arc::ptr_eq(&first, &normal));
@@ -301,6 +318,36 @@ fn pending_model_can_finish_without_a_collision_definition() {
     assert!(loading.set(None).is_ok());
     assert!(matches!(zone.resolve("TEST"), Model::Missing));
     assert!(matches!(zone.resolve("HUM"), Model::Ready(_)));
+}
+
+#[test]
+fn only_the_last_cache_reference_cancels_even_when_eviction_beats_publication() {
+    let assets = wet_zone();
+    let mut cache = ZoneCache::new(PathBuf::new());
+    let loading = Arc::new(OnceLock::new());
+    cache
+        .zones
+        .insert(("arrival".into(), false), loading.clone());
+    cache
+        .zones
+        .insert(("arrival".into(), true), loading.clone());
+    cache.zones.clear();
+    // The worker still owns its publication handle, then gives it up.
+    assert!(loading.set(Some(Resident(assets.clone()))).is_ok());
+    assert!(!assets.cancel_mesh.load(Ordering::Relaxed));
+    drop(loading);
+    assert!(assets.cancel_mesh.load(Ordering::Relaxed));
+
+    let replacement = wet_zone();
+    let normal = resident(replacement.clone());
+    cache
+        .zones
+        .insert(("arrival".into(), false), normal.clone());
+    cache.zones.insert(("arrival".into(), true), normal);
+    cache.zones.remove(&("arrival".into(), true));
+    assert!(!replacement.cancel_mesh.load(Ordering::Relaxed));
+    cache.zones.clear();
+    assert!(replacement.cancel_mesh.load(Ordering::Relaxed));
 }
 
 #[test]
@@ -325,7 +372,15 @@ fn repeated_crossings_reuse_scenes_and_bound_workers_even_with_unfinished_meshes
         }
         cache.get(world);
         cache.finish_frame(&sessions);
-        cache.zones.get(&(name.into(), false))?.wait().clone()
+        Some(
+            cache
+                .zones
+                .get(&(name.into(), false))?
+                .wait()
+                .as_ref()?
+                .0
+                .clone(),
+        )
     };
     // Keep two asset references as the mesh builders would. No frame can
     // wait for either worker, even when a new request must be deferred.
@@ -346,8 +401,13 @@ fn repeated_crossings_reuse_scenes_and_bound_workers_even_with_unfinished_meshes
     // frame can admit the deferred request without reloading a neighbour.
     for i in 0..48 {
         while held.len() >= cache.zones.len() + RETIRING_WORKERS {
-            drop(held.pop_front().unwrap());
+            // A real builder can now release its assets without finishing
+            // the map. Only the fixture joins the model worker.
+            let old = held.pop_front().unwrap();
+            let cancelled = old.cancel_mesh.clone();
+            drop(old);
             cache.workers.remove(0).join().unwrap();
+            assert!(cancelled.load(Ordering::Relaxed));
         }
         let name = if i == 0 {
             "f".into()
@@ -389,17 +449,13 @@ fn a_bind_stays_across_readmission_until_a_new_profile_replaces_it() {
             cache.finish_frame(std::slice::from_ref(slot));
         }
     };
-    cache
-        .zones
-        .insert(old.clone(), Arc::new(OnceLock::from(Some(wet_zone()))));
+    cache.zones.insert(old.clone(), resident(wet_zone()));
     slot.host.receive(entered(8), now, &mut output);
     assert!(slot.host.world.bound_in().is_none());
     churn(&mut cache, &slot, 0);
     assert!(cache.zones.contains_key(&old));
     slot.host.apply(&binding(2), now, &mut output);
-    cache
-        .zones
-        .insert(new.clone(), Arc::new(OnceLock::from(Some(wet_zone()))));
+    cache.zones.insert(new.clone(), resident(wet_zone()));
     churn(&mut cache, &slot, 4);
     assert!(!cache.zones.contains_key(&old));
     assert!(cache.zones.contains_key(&new));
@@ -440,10 +496,9 @@ fn frames_keep_each_slots_zone_transfer_and_bind_and_both_escape_scales() {
     for reduced in [false, true] {
         let assets = zone_assets(floor());
         load_mesh(None, "escape", &collision_triangles(&floor()), &assets).unwrap();
-        cache.zones.insert(
-            ("escape".into(), reduced),
-            Arc::new(OnceLock::from(Some(assets))),
-        );
+        cache
+            .zones
+            .insert(("escape".into(), reduced), resident(assets));
     }
     cache.prepare_escape("Escape").unwrap();
     let destination = eq_client_core::zones::short_name(2).unwrap();
@@ -451,7 +506,7 @@ fn frames_keep_each_slots_zone_transfer_and_bind_and_both_escape_scales() {
     cache
         .zones
         .insert((destination.into(), false), loading.clone());
-    let bound = Arc::new(OnceLock::from(Some(wet_zone())));
+    let bound = resident(wet_zone());
     cache.zones.insert(("qeynos".into(), false), bound.clone());
     let mut cache = Some(cache);
     let options = args(&[]);

@@ -400,7 +400,9 @@ Guard posts need no extra map.
 All slots share one in-memory zone cache. It keeps the prepared escape
 zone, each slot's current zone, pending destination and last reported
 bind zone, plus the two most recently unused zones for quick returns.
-Eviction closes the model queue when its last user lets go. If old
+Eviction cancels the zone's unfinished path map without waiting on the
+frame loop. A cancelled build leaves no partial map on disk. The model
+queue closes when its last user lets go. If old
 workers are still finishing, the host can defer a new load to a later
 frame while the other slots keep running.
 
