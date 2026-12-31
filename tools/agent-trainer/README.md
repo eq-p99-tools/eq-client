@@ -84,10 +84,14 @@ for a fixed best guess is
 uv run python -m eq_agent_trainer.train_ppo --init-checkpoint model.pt --run-dir runs/fixed --no-learn --deterministic --host-report runs/fixed/host.json
 ```
 
-Let the host finish first, then stop the trainer with Ctrl+C. The trainer
+Give the host a fresh path for `--run-report`. With `--host-report` the
+trainer exits once that file is published and all clients disconnect.
+Without it, stop the trainer with Ctrl+C. The trainer
 writes `report.json` in the run directory. A kept rollout has at least
 one valid transition. Dropped counts distinguish stale versions, fully
 masked segments and segments still waiting for an update at shutdown.
+The report counts mismatched terminal rows separately in
+`rollouts.mismatched_terminals`. Invalid host data includes a `host_error`.
 The reward sum covers all transitions evaluated for fallback, including
 masked ones. Model share is timely model decisions divided by completed
 host decisions, including the heuristic slots and fallback intervals.

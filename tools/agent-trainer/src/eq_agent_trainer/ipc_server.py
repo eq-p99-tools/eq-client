@@ -820,6 +820,11 @@ class AsyncIpcServer:
         self._batch_counter = 0
 
     @property
+    def has_clients(self) -> bool:
+        """Include connections that have not sent a tick yet."""
+        return bool(self._client_writers)
+
+    @property
     def bound_port(self) -> int:
         if self._server is None or not self._server.sockets:
             raise RuntimeError("Server is not started")
@@ -947,6 +952,20 @@ class AsyncIpcClient:
             self._reader = None
 
 
+def checkpoint_featurizer(
+    path: Path | str, saved: FeaturizerConfig | None, requested: FeaturizerConfig | None = None
+) -> FeaturizerConfig:
+    """Resolve embedded, sibling and legacy settings identically for serving and PPO."""
+    if saved is None:
+        sibling = Path(path).with_name("featurizer_config.json")
+        if sibling.is_file():
+            saved = FeaturizerConfig.load_json(sibling)
+    if requested is not None and saved is not None and saved != requested:
+        raise ValueError("Checkpoint featurizer_config does not match requested featurizer_config")
+    # Weights without any saved config predate mask_stuck.
+    return saved or requested or dataclasses.replace(DEFAULT_FEATURIZER_CONFIG, mask_stuck=False)
+
+
 def load_engine_from_checkpoint(
     checkpoint_path: Path | str | None,
     *,
@@ -976,23 +995,7 @@ def load_engine_from_checkpoint(
     else:
         raw = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=True)
         sd_raw, file_ver, file_fcfg = unpack_policy_checkpoint_metadata(raw)
-        if file_fcfg is None:
-            sibling_fcfg = Path(checkpoint_path).parent / "featurizer_config.json"
-            if sibling_fcfg.is_file():
-                file_fcfg = FeaturizerConfig.load_json(sibling_fcfg)
-        if (
-            featurizer_config is not None
-            and file_fcfg is not None
-            and file_fcfg != featurizer_config
-        ):
-            raise ValueError(
-                "Checkpoint featurizer_config does not match requested featurizer_config"
-            )
-        if file_fcfg is not None:
-            resolved_fcfg = file_fcfg
-        elif featurizer_config is None:
-            # Weights without any saved config also predate `mask_stuck`.
-            resolved_fcfg = dataclasses.replace(DEFAULT_FEATURIZER_CONFIG, mask_stuck=False)
+        resolved_fcfg = checkpoint_featurizer(checkpoint_path, file_fcfg, featurizer_config)
         validated = validate_policy_state_dict(model, sd_raw)
         model.load_state_dict(validated)
         version = file_ver if file_ver is not None else 1

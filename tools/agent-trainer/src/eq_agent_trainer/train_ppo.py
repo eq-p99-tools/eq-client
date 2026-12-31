@@ -52,6 +52,7 @@ from eq_agent_trainer.ipc_server import (
     PolicyServerEngine,
     StepInferenceRecord,
     TerminalStepRecord,
+    checkpoint_featurizer,
 )
 from eq_agent_trainer.model import (
     DEFAULT_STEER_STD,
@@ -701,6 +702,7 @@ class RolloutCollector:
             rollout_queue.put if isinstance(rollout_queue, queue.Queue) else rollout_queue
         )
         self.emitted = 0
+        self.mismatched_terminals = 0
         self.rollout_horizon = rollout_horizon
         self.gamma = gamma
         self._bufs: dict[tuple[int, int], _AgentRolloutBuf] = {}
@@ -887,6 +889,7 @@ class RolloutCollector:
             key = (term.conn_id, term.agent_id)
             buf = self._bufs.get(key)
             if buf is None or buf.last_record is None or buf.last_obs is None:
+                self.mismatched_terminals += 1
                 continue
             prev_rec = buf.last_record
             if (
@@ -895,6 +898,7 @@ class RolloutCollector:
                 or term.episode_id != prev_rec.episode_id
                 or term.tick_id != prev_rec.tick_id + 1
             ):
+                self.mismatched_terminals += 1
                 LOGGER.warning(
                     "Ignoring mismatched terminal row for (%d, %d): "
                     "got (session=%d, epoch=%d, episode=%d, tick=%d), "
@@ -996,6 +1000,20 @@ def drain_rollout_batch(
     return batch
 
 
+async def _serve_run(server: AsyncIpcServer, host_report: Path | None) -> None:
+    if host_report is None:
+        await server.serve_forever()
+        return
+    # The host publishes the final name atomically. Wait for disconnect
+    # callbacks to flush the last transitions even if publication wins.
+    await server.start()
+    try:
+        while server.has_clients or not host_report.is_file():
+            await asyncio.sleep(0.25)
+    finally:
+        await server.stop()
+
+
 async def run_ppo_server_and_learner(
     server: AsyncIpcServer,
     learner: AsyncPPOLearner,
@@ -1004,6 +1022,7 @@ async def run_ppo_server_and_learner(
     min_rollouts_per_update: int = 4,
     coalesce_s: float = 0.05,
     on_update: Any = None,
+    host_report: Path | None = None,
 ) -> None:
     """Run the async Actor IPC server alongside the background PPO learner thread.
 
@@ -1013,7 +1032,7 @@ async def run_ppo_server_and_learner(
     loop = asyncio.get_running_loop()
     stop_event = threading.Event()
     learner_error: list[BaseException] = []
-    server_task = asyncio.create_task(server.serve_forever())
+    server_task = asyncio.create_task(_serve_run(server, host_report))
 
     def _learner_loop() -> None:
         try:
@@ -1085,7 +1104,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Best guess instead of sampling (requires --no-learn).",
     )
     parser.add_argument(
-        "--host-report", type=Path, help="Read ma-headless --run-report JSON at shutdown."
+        "--host-report",
+        type=Path,
+        help="Exit after ma-headless publishes this new report and all clients disconnect.",
     )
     return parser
 
@@ -1107,7 +1128,7 @@ def main(argv: list[str] | None = None) -> None:
 
     raw = torch.load(Path(args.init_checkpoint), map_location="cpu", weights_only=True)
     _, init_ver, fcfg = unpack_policy_checkpoint_metadata(raw)
-    featurizer_cfg = fcfg or DEFAULT_FEATURIZER_CONFIG
+    featurizer_cfg = checkpoint_featurizer(args.init_checkpoint, fcfg)
     model = TacticalPolicyNet()
     load_policy_weights(model, args.init_checkpoint, map_location="cpu")
 
@@ -1179,13 +1200,14 @@ def main(argv: list[str] | None = None) -> None:
     server = AsyncIpcServer(actor_engine, host=args.host, port=args.port)
     try:
         if learner is None:
-            asyncio.run(server.serve_forever())
+            asyncio.run(_serve_run(server, args.host_report))
         else:
             asyncio.run(
                 run_ppo_server_and_learner(
                     server,
                     learner,
                     rollout_q,
+                    host_report=args.host_report,
                     min_rollouts_per_update=args.min_rollouts_per_update,
                     coalesce_s=max(0.0, float(args.coalesce_ms) / 1000.0),
                 )
@@ -1200,7 +1222,10 @@ def main(argv: list[str] | None = None) -> None:
             "learning": not args.no_learn,
             "deterministic": args.deterministic,
             "policy_version": version if learner is None else learner.policy_version,
-            "rollouts": counts.summary(collector.emitted),
+            "rollouts": {
+                **counts.summary(collector.emitted),
+                "mismatched_terminals": collector.mismatched_terminals,
+            },
             **host_summary(args.host_report),
         }
         (run_dir / "report.json").write_text(

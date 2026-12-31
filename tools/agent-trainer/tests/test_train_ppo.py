@@ -771,6 +771,7 @@ def test_on_terminal_rejects_mismatched_identity_or_tick_without_closing_buffer(
             collector.on_terminal([bad])
             assert q.empty()
             assert (1, 0) in collector._bufs
+    assert collector.mismatched_terminals == len(mismatches)
     assert sum("Ignoring mismatched terminal row" in r.message for r in caplog.records) == len(
         mismatches
     )
@@ -799,7 +800,8 @@ def test_frozen_run_scores_without_mutating_checkpoint_or_queueing(
     run = tmp_path / "run"
     host = tmp_path / "host.json"
 
-    async def play(server: AsyncIpcServer) -> None:
+    async def play(server: AsyncIpcServer, path: Path) -> None:
+        assert path == host
         engine = server.engine
         assert engine.deterministic is greedy
         assert engine._watch_path is None
@@ -855,7 +857,7 @@ def test_frozen_run_scores_without_mutating_checkpoint_or_queueing(
             encoding="utf-8",
         )
 
-    monkeypatch.setattr(AsyncIpcServer, "serve_forever", play)
+    monkeypatch.setattr(train_ppo, "_serve_run", play)
     train_ppo.main(
         [
             "--init-checkpoint",
@@ -875,6 +877,7 @@ def test_frozen_run_scores_without_mutating_checkpoint_or_queueing(
     report = json.loads((run / "report.json").read_text())
     assert not (run / "model_best.pt").exists()
     assert report["policy_version"] == 0
+    assert report["rollouts"]["mismatched_terminals"] == 0
     assert report["rollouts"]["kept"] == 2
     assert report["rollouts"]["dropped_by_reason"] == {"all_fallback": 1, "stale": 0, "shutdown": 0}
     assert report["rollouts"]["valid_steps"] == 4
@@ -916,6 +919,10 @@ def test_learning_rejects_best_guess_and_missing_experience_is_unknown(tmp_path:
     assert report["group_experience_per_hour"] is None
     assert report["model_share"] is None
     assert report["kills_per_hour"] == 3600
+    host.write_text(host.read_text().replace('"version": 1', '"version": true'))
+    invalid = host_summary(host)
+    assert invalid["host_status"] == "invalid"
+    assert invalid["host_error"]
 
 
 def test_one_hour_at_ten_hz_keeps_only_one_horizon_and_current_revisions() -> None:
@@ -964,3 +971,72 @@ def test_one_hour_at_ten_hz_keeps_only_one_horizon_and_current_revisions() -> No
     assert not collector._bufs
     assert counts.valid_steps == 36000
     assert counts.kept == math.ceil(36000 / 128)
+
+
+@pytest.mark.parametrize("sibling", [True, False])
+def test_greedy_uses_serving_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sibling: bool
+) -> None:
+    from eq_agent_trainer import train_ppo
+    from eq_agent_trainer.featurizer import FeaturizerConfig
+    from eq_agent_trainer.ipc_server import load_engine_from_checkpoint
+
+    ckpt = tmp_path / "old.pt"
+    save_policy_weights(TacticalPolicyNet(), ckpt)
+    if sibling:
+        FeaturizerConfig(allow_steer=False).save_json(tmp_path / "featurizer_config.json")
+    expected = load_engine_from_checkpoint(ckpt, device="cpu").featurizer_config
+
+    async def inspect(server: AsyncIpcServer) -> None:
+        assert server.engine.featurizer_config == expected
+        assert expected.allow_steer is not sibling
+        assert expected.mask_stuck is sibling
+
+    monkeypatch.setattr(AsyncIpcServer, "serve_forever", inspect)
+    train_ppo.main(
+        [
+            "--init-checkpoint",
+            str(ckpt),
+            "--run-dir",
+            str(tmp_path / "run"),
+            "--no-learn",
+            "--deterministic",
+            "--device",
+            "cpu",
+        ]
+    )
+
+
+def test_auto_exit_waits_for_publication_and_last_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eq_agent_trainer.train_ppo import _serve_run
+
+    report = tmp_path / "host.json"
+    server = AsyncIpcServer(PolicyServerEngine(device="cpu"), port=0, warmup_on_start=False)
+    checks = []
+    writer = None
+    original_sleep = asyncio.sleep
+
+    async def poll(_delay: float) -> None:
+        nonlocal writer
+        checks.append((report.exists(), server.has_clients))
+        if len(checks) == 1:
+            _, writer = await asyncio.open_connection(server.host, server.bound_port)
+            while not server.has_clients:
+                await original_sleep(0)
+            report.write_text('{"version": 1}')
+        else:
+            assert writer is not None
+            writer.close()
+            await writer.wait_closed()
+            while server.has_clients:
+                await original_sleep(0)
+
+    async def run() -> None:
+        monkeypatch.setattr(asyncio, "sleep", poll)
+        await asyncio.wait_for(_serve_run(server, report), timeout=5)
+        assert checks == [(False, False), (True, True)]
+        assert server._server is None
+
+    asyncio.run(run())

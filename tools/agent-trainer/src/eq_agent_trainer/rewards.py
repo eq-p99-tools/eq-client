@@ -156,9 +156,18 @@ class RewardEngine:
             return tr.ema_max_hp
         return level_hp_prior(actor.level, fallback_level=self_level)
 
-    def _register_actors(self, obs: AgentObservation) -> None:
+    def _register_actors(self, obs: AgentObservation, *, previous: bool = False) -> None:
         """Record newly observed actors' initial HP% and authorization without updating EMA."""
         for actor in _all_actors(obs):
+            # A victim can still be listed in the observation announcing
+            # its death. Do not recreate a tracker retired on the last tick.
+            if (
+                previous
+                and actor.spawn_id not in self._revisions
+                and any(e.kind == "ActorDied" and e.spawn_id == actor.spawn_id for e in obs.events)
+            ):
+                continue
+            self._revisions.setdefault(actor.spawn_id, actor.revision)
             key = (actor.spawn_id, actor.revision)
             if actor.goal_authorized:
                 self._authorized_keys.add(key)
@@ -209,9 +218,7 @@ class RewardEngine:
         is_moving_intent: bool = False,
     ) -> RewardBreakdown:
         """Compute shaped reward for transition `(prev_obs -> curr_obs)`."""
-        self._register_actors(prev_obs)
-        for actor in _all_actors(prev_obs):
-            self._revisions.setdefault(actor.spawn_id, actor.revision)
+        self._register_actors(prev_obs, previous=True)
 
         self_id = curr_obs.self_state.spawn_id
         self_level = curr_obs.self_state.level
@@ -374,14 +381,7 @@ class RewardEngine:
             smooth_r -= 0.005 * ds
         self._prev_steer = steer
 
-        # The previous revision can still be needed for this transition's
-        # death or damage. After scoring, only the new incarnation can recur.
-        for actor in _all_actors(curr_obs):
-            old = self._revisions.get(actor.spawn_id)
-            if old is not None and old != actor.revision:
-                self._target_hp.pop((actor.spawn_id, old), None)
-                self._authorized_keys.discard((actor.spawn_id, old))
-            self._revisions[actor.spawn_id] = actor.revision
+        self._prune(curr_obs)
 
         return RewardBreakdown(
             damage_dealt=dmg_dealt_r,
@@ -399,3 +399,25 @@ class RewardEngine:
             idle_move_penalty=idle_move_r,
             smoothness_penalty=smooth_r,
         )
+
+    def _prune(self, obs: AgentObservation) -> None:
+        """Only retire an incarnation after scoring its last damage and kill."""
+        dead = {e.spawn_id for e in obs.events if e.kind == "ActorDied"}
+        for actor in _all_actors(obs):
+            sid = actor.spawn_id
+            old = self._revisions.get(sid)
+            if old is not None and old != actor.revision:
+                self._target_hp.pop((sid, old), None)
+                self._authorized_keys.discard((sid, old))
+                if (sid, actor.revision) not in self._authorized_keys:
+                    self._authorized_spawns.discard(sid)
+                # A replacement may already be visible in the death tick.
+                dead.discard(sid)
+            self._revisions[sid] = actor.revision
+        for sid in dead:
+            if sid is not None:
+                revision = self._revisions.pop(sid, None)
+                if revision is not None:
+                    self._target_hp.pop((sid, revision), None)
+                    self._authorized_keys.discard((sid, revision))
+                self._authorized_spawns.discard(sid)

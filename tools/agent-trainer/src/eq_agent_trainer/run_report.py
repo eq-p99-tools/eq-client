@@ -54,7 +54,7 @@ def host_summary(path: Path | None) -> dict[str, Any]:
         return {**missing, "host_status": "missing", "experience_status": "missing"}
     try:
         host = json.loads(path.read_text(encoding="utf-8"))
-        if host["version"] != 1:
+        if type(host["version"]) is not int or host["version"] != 1:
             raise ValueError("unsupported report")
         slots = host["slots"]
         expected = _count(host["expected_slots"])
@@ -106,5 +106,10 @@ def host_summary(path: Path | None) -> dict[str, Any]:
             "experience_status": "ok" if complete else "missing",
             "group_experience_per_hour": xp * factor if complete else None,
         }
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
-        return {**missing, "host_status": "invalid", "experience_status": "missing"}
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        return {
+            **missing,
+            "host_status": "invalid",
+            "host_error": str(exc),
+            "experience_status": "missing",
+        }
