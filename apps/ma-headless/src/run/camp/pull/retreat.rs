@@ -119,19 +119,16 @@ impl Retreat {
 
     // Bind the death to a roster name before applying the corpse replacement.
     // A missing spawn alone does not mean a member died.
-    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate) {
+    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate) -> Option<String> {
         let WorldUpdate::Game(WorldEvent::Death(death)) = update else {
-            return;
+            return None;
         };
-        let Ok(id) = u16::try_from(death.spawn_id) else {
-            return;
-        };
-        if let Some(row) = observed_roster(world)
+        let id = u16::try_from(death.spawn_id).ok()?;
+        let row = observed_roster(world)
             .into_iter()
-            .find(|m| m.spawn_id == Some(id))
-        {
-            self.fallen.insert(row.name);
-        }
+            .find(|m| m.spawn_id == Some(id))?;
+        self.fallen.insert(row.name.clone());
+        Some(row.name)
     }
 
     // The world confirms our death once, whether the death packet or the

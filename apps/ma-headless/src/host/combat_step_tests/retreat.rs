@@ -1080,6 +1080,38 @@ fn a_person_can_report_crossing_after_camp_resumes() {
 }
 
 #[test]
+fn a_dead_persons_line_from_elsewhere_is_no_crossing() {
+    for resumed in [true, false] {
+        let mut party = distant_zone_line_party();
+        join_guest(&mut party);
+        line(&mut party, 0, "Guest", "run");
+        assert_eq!(party.tick(1), Phase::Defend([1., 2., 4.]));
+        party.event(
+            0,
+            2,
+            WorldEvent::Death(eq_client_core::Death {
+                spawn_id: 96,
+                killer_id: 42,
+                corpse_id: 96,
+                bind_zone_id: 0,
+                killing_blow: None,
+                corpse_name: None,
+            }),
+        );
+        party.step(2);
+        if resumed {
+            party.step(7);
+            assert!(!party.slots[0].host.retreat.called());
+        }
+        // They woke at their bind point and pass other zones on the way back.
+        let second = if resumed { 40 } else { 3 };
+        line_at(&mut party, 0, "Guest", "zoned", second);
+        assert!(!party.slots[0].host.heard_zoned(), "resumed={resumed}");
+        assert_ne!(party.tick(second), ESCAPE, "resumed={resumed}");
+    }
+}
+
+#[test]
 fn a_person_can_answer_the_listeners_own_run_call() {
     let mut party = zone_line_party();
     join_guest(&mut party);

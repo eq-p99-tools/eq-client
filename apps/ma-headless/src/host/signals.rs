@@ -290,6 +290,12 @@ impl Signals {
         }
     }
 
+    /// The dead wake at their bind point. That is no crossing from here, so
+    /// they count again only once they are back in sight.
+    pub(super) fn forget_sighting(&mut self, name: &str) {
+        self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
+    }
+
     pub(super) fn receive(
         &mut self,
         world: &ClientWorld,

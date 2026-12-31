@@ -399,8 +399,10 @@ impl Host {
     }
 
     fn note_death(&mut self, update: &WorldUpdate) {
-        if self.queue.group_managed {
-            self.retreat.death(&self.world, update);
+        if self.queue.group_managed
+            && let Some(name) = self.retreat.death(&self.world, update)
+        {
+            self.signals.forget_sighting(&name);
         }
     }
 
