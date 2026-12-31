@@ -65,6 +65,18 @@ impl Host {
             return false;
         };
         let roster = eq_client_agent::observed_roster(world);
+        if !approaching
+            && plan.roles.iter().enumerate().any(|(i, role)| {
+                *role == Role::Healer
+                    && plan.essential(i)
+                    && self
+                        .agents
+                        .get(i)
+                        .is_some_and(|name| self.waiting_for_spells(name))
+            })
+        {
+            return false;
+        }
         let present = |name: &str, may_sit: bool| {
             roster.iter().any(|m| {
                 m.name.eq_ignore_ascii_case(name)
@@ -103,6 +115,18 @@ impl Host {
         let slot = self.slot as usize - 1;
         let pulling = self.pull_slot(plan, now) == Some(slot);
         self.announce_roles(plan.roles[slot] == Role::MainTank, pulling);
+        // The healer may have finished at bind before becoming visible here.
+        if pulling
+            && plan.roles.iter().enumerate().any(|(i, role)| {
+                *role == Role::Healer
+                    && self
+                        .agents
+                        .get(i)
+                        .is_some_and(|name| self.waiting_for_spells(name))
+            })
+        {
+            self.ask_for_mana();
+        }
         self.group_line(now, walking)
     }
 }

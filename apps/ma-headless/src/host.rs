@@ -10,6 +10,7 @@ mod motion;
 mod queue;
 mod ranged;
 pub(crate) use ranged::Shot;
+mod recovery;
 mod shutdown;
 mod signals;
 mod spells;
@@ -112,6 +113,7 @@ pub(crate) struct Host {
     pub(crate) agents: Vec<String>,
     people: crate::group::People,
     signals: signals::Signals,
+    recovery: recovery::Recovery,
     healer: Option<healing::Healer>,
     terminal: Option<AgentStepInput>,
     started: Instant,
@@ -175,6 +177,7 @@ impl Host {
             agents: Vec::new(),
             people: crate::group::People::default(),
             signals: signals::Signals::default(),
+            recovery: recovery::Recovery::default(),
             healer: None,
             terminal: None,
             started: now,
@@ -399,17 +402,36 @@ impl Host {
     }
 
     fn note_death(&mut self, update: &WorldUpdate) {
-        if self.queue.group_managed {
-            self.retreat.death(&self.world, update);
+        if self.queue.group_managed
+            && let Some(name) = self.retreat.death(&self.world, update)
+            && self.agents.iter().any(|n| n.eq_ignore_ascii_case(&name))
+        {
+            self.signals.await_ready(name);
         }
+    }
+
+    fn apply_world(
+        &mut self,
+        update: &WorldUpdate,
+        now: Instant,
+    ) -> eq_client_core::world::Changes {
+        self.note_death(update);
+        let gems = self.world.gems();
+        let changes = self.world.apply(update, now, &self.motion.spells);
+        if self.queue.group_managed {
+            if changes.reset == Some(Reset::Died) {
+                self.recovery.died(self.slot, gems);
+            }
+            self.recovery.observe(update, changes.entered, now);
+        }
+        changes
     }
 
     fn apply(&mut self, update: &WorldUpdate, now: Instant, output: &mut Output) {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
-        self.note_death(update);
-        let changes = self.world.apply(update, now, &self.motion.spells);
+        let changes = self.apply_world(update, now);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
         self.shot_answer(update, now);
@@ -804,6 +826,7 @@ impl Host {
 
     pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {
         self.camp_rested(now)
+            && !self.recovery.pending()
             && self.goal_bound
             && self.camp_phase == Some(Phase::Hold)
             && self.gap.is_none()
@@ -975,7 +998,8 @@ impl Host {
         } else {
             self.bind(now, output, None);
         }
-        if self.healer.is_some() {
+        self.restore_gems(now);
+        if self.healer.is_some() && !self.recovery.pending() {
             self.heal(now);
         }
         let halt = self.options.policy.is_some()
@@ -1020,6 +1044,7 @@ impl Host {
         if self.done()
             || self.phase.waiting_for_reply()
             || !self.can_decide()
+            || (self.recovery.preparing() && !self.camp_due(now) && !self.retreat.called())
             || !self.world.in_world()
             || (self.defending() && reply.is_some())
         {
