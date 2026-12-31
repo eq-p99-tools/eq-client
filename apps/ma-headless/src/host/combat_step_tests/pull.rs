@@ -103,7 +103,14 @@ fn check_split_record(missing: bool) {
             .try_iter()
             .any(|c| matches!(c, ClientCommand::Skill(_)))
     );
-    p.event(0, 3, WorldEvent::FeignHeld(true));
+    p.event(
+        0,
+        3,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Lying,
+        },
+    );
     for (second, id) in [(4, 45), (5, 46)] {
         handover::put(&mut p, second, id, 110., 0.);
         let now = p.start + Duration::from_secs(second);
@@ -118,7 +125,16 @@ fn check_split_record(missing: bool) {
     if missing {
         p.event(0, 6, WorldEvent::Despawn(42));
     }
-    p.event(0, 6, WorldEvent::FeignHeld(false));
+    p.event(
+        0,
+        6,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        },
+    );
+    assert!(!p.slots[0].host.holding_still());
+    p.event(0, 6, WorldEvent::FeignHeld(false)); // No duplicate stood row.
     p.swing(0, 7, 42, 9);
     p.swing(0, 8, 42, 9);
     p.slots[0]
@@ -230,7 +246,7 @@ fn the_returning_monk_only_feigns_on_a_multiple_pull_and_stands_on_own_failure()
             .try_iter()
             .any(|c| matches!(c, ClientCommand::Skill(_)))
     );
-    p.event(0, 1, WorldEvent::FeignHeld(true));
+    // The named failure can arrive even before the posture update.
     let host = &mut p.slots[0].host;
     for name in ["Tavi", "Rin"] {
         host.apply(
@@ -543,6 +559,302 @@ fn an_attacked_helper_defends_immediately_and_the_tank_can_take_over() {
     party.swing(2, 1, 42, 9);
     party.swing(1, 1, 42, 90);
     assert_eq!(party.snapshot(1), [false, true, true]);
+}
+
+fn feigning_party(at: u16) -> Party {
+    let mut p = Party::with_plan(Some(&mut camp_floor()), planned(), &[1, 2], 7);
+    p.walk_to(0, 1., -70.);
+    p.pull.tracks[0].tag = Some((42, p.slots[0].host.world.spawn(42).unwrap().revision));
+    for slot in 0..3 {
+        let mut add = attacker();
+        add.spawn_id = 46;
+        p.event(slot, 0, WorldEvent::Spawns(vec![add]));
+    }
+    for id in [42, 45, 46] {
+        handover::put(&mut p, 0, id, -70., 0.);
+        p.incoming(0, id);
+    }
+    assert_eq!(p.snapshot(0), [false; 3]);
+    for step in (4..at).step_by(4) {
+        let second = u64::from(step);
+        p.walk_to(second, 1., -70. + f32::from(step / 2));
+        p.incoming(second, 42);
+        assert_eq!(p.snapshot(second), [false; 3]);
+    }
+    let at = u64::from(at);
+    // A blow earlier in the same beat preceded the feign.
+    hit_monk(&mut p, Duration::from_secs(at));
+    p.incoming(at, 45);
+    p.incoming(at, 46);
+    // Press strictly after the last movement tick. Shift subsequent events
+    // too so the blows at 999 ms and 1,000 ms still straddle the grace limit.
+    p.start += Duration::from_millis(1);
+    let now = p.start + Duration::from_secs(at);
+    p.slots[0].host.consider_split(true, true, now);
+    assert!(
+        p.sent[0]
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::Skill(_)))
+    );
+    p.event(
+        0,
+        at,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Lying,
+        },
+    );
+    p.relay(at, || WorldEvent::Posture {
+        spawn_id: 43,
+        posture: PostureState::Lying,
+    });
+    assert_eq!(p.snapshot(at), [false; 3]);
+    p
+}
+
+#[test]
+fn a_feigning_monk_and_the_camp_hold_three_attackers_even_at_low_health() {
+    let mut p = feigning_party(1);
+    p.event(
+        0,
+        2,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 29,
+        },
+    );
+    for second in [2, 6, 21, 33, 34] {
+        for id in [42, 45, 46] {
+            p.incoming(second, id);
+        }
+        assert_eq!(p.snapshot(second), [second == 34; 3], "at {second}");
+    }
+}
+
+fn hit_monk(p: &mut Party, elapsed: Duration) {
+    for (slot, target_id) in [(0, 9), (1, 43)] {
+        p.slots[slot].host.receive(
+            ClientEvent::World(WorldEvent::Damage(Damage {
+                source_id: 42,
+                target_id,
+                kind: 4,
+                spell_id: None,
+                outcome: DamageOutcome::Hit(1),
+                push: None,
+            })),
+            p.start + elapsed,
+            &mut p.output,
+        );
+    }
+}
+
+#[test]
+fn a_hit_during_feign_releases_the_pull_only_where_seen() {
+    let mut p = feigning_party(1);
+    p.incoming(2, 45);
+    // Exactly one second after the press, the monk counts the blow too.
+    hit_monk(&mut p, Duration::from_secs(2));
+    p.event(0, 2, WorldEvent::FeignHeld(false));
+    assert_eq!(p.snapshot(2), [true, true, false]);
+}
+
+fn spell_tick_on_monk(target_id: u16) -> WorldEvent {
+    WorldEvent::Damage(Damage {
+        source_id: 42,
+        target_id,
+        kind: 4,
+        spell_id: Some(73),
+        outcome: DamageOutcome::Hit(1),
+        push: None,
+    })
+}
+
+#[test]
+fn spell_ticks_do_not_make_the_monk_stand_or_abandon_the_pull() {
+    let mut p = feigning_party(1);
+    for second in [3, 9] {
+        p.incoming(second, 45);
+        p.event(0, second, spell_tick_on_monk(9));
+        p.slots[0]
+            .host
+            .split_tick(p.start + Duration::from_secs(second));
+        assert!(
+            !p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_)))
+        );
+        assert_eq!(p.snapshot(second), [false; 3]);
+    }
+}
+
+#[test]
+fn members_ignore_spell_ticks_on_the_prone_monk_but_release_on_a_blow() {
+    let mut p = feigning_party(1);
+    for second in [3, 9] {
+        p.incoming(second, 45);
+        p.relay(second, || spell_tick_on_monk(43));
+        assert_eq!(p.snapshot(second), [false; 3]);
+    }
+    p.incoming(10, 45);
+    hit_monk(&mut p, Duration::from_secs(10));
+    assert_eq!(p.snapshot(10), [true, true, false]);
+}
+
+#[test]
+fn only_the_monk_ignores_a_blow_in_the_first_second_after_pressing() {
+    let mut p = feigning_party(1);
+    // At 999 ms after the press only the monk still has grace. The tank
+    // has seen the lying posture from the server. The helper sees no hit.
+    hit_monk(&mut p, Duration::from_millis(1999));
+    p.event(
+        0,
+        2,
+        WorldEvent::Posture {
+            spawn_id: 44,
+            posture: PostureState::Standing,
+        },
+    );
+    for second in [2, 4, 21] {
+        p.incoming(second, 45);
+        assert_eq!(p.snapshot(second), [false, true, false]);
+        p.slots[0]
+            .host
+            .split_tick(p.start + Duration::from_secs(second));
+        assert!(p.slots[0].host.splitting());
+        assert!(p.slots[0].host.holding_still());
+        assert!(
+            !p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_)))
+        );
+    }
+    p.event(0, 22, WorldEvent::FeignHeld(true));
+    p.event(
+        0,
+        22,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        },
+    );
+    assert!(!p.slots[0].host.splitting());
+    assert!(!p.slots[0].host.holding_still());
+}
+
+#[test]
+fn death_clears_a_lying_monk_without_waiting_for_a_stand() {
+    let mut p = feigning_party(1);
+    p.event(0, 2, roles::death(9));
+    assert!(!p.slots[0].host.splitting());
+    assert!(!p.slots[0].host.holding_still());
+}
+
+#[test]
+fn standing_after_feign_resumes_the_return_with_the_remaining_attacker() {
+    let mut p = feigning_party(1);
+    for second in [6, 21] {
+        for id in [42, 45, 46] {
+            p.incoming(second, id);
+        }
+        assert_eq!(p.snapshot(second), [false; 3]);
+    }
+    p.step(21);
+    for slot in [1, 2] {
+        let step = handover::decision(&mut p, slot, 21);
+        let intent = HeuristicMeleePolicy::default().decide(&step);
+        assert_ne!(intent.combat.auto_attack, Some(true));
+        assert_eq!(intent.combat.ability, None);
+        assert!(!matches!(
+            intent.locomotion,
+            LocomotionIntent::StickTarget { .. }
+        ));
+    }
+    for slot in 0..3 {
+        for id in [45, 46] {
+            p.event(slot, 22, WorldEvent::Despawn(id));
+        }
+    }
+    p.event(0, 22, WorldEvent::FeignHeld(false));
+    p.relay(22, || WorldEvent::Posture {
+        spawn_id: 43,
+        posture: PostureState::Standing,
+    });
+    p.incoming(22, 42);
+    assert_eq!(p.snapshot(22), [false; 3]);
+    p.walk_to(23, 1., -40.);
+    p.incoming(23, 42);
+    assert_eq!(p.snapshot(23), [false; 3]);
+    p.arrive(24, 42);
+    assert_eq!(p.snapshot(24), [false, true, false]);
+}
+
+#[test]
+fn creatures_that_left_do_not_cut_the_next_pull_short() {
+    let mut p = feigning_party(1);
+    for id in [42, 45, 46] {
+        p.incoming(21, id);
+    }
+    assert_eq!(p.snapshot(21), [false; 3]);
+    for id in [45, 46] {
+        handover::put(&mut p, 22, id, -170., 0.);
+    }
+    p.event(0, 22, WorldEvent::FeignHeld(false));
+    p.relay(22, || WorldEvent::Posture {
+        spawn_id: 43,
+        posture: PostureState::Standing,
+    });
+    p.incoming(22, 42);
+    assert_eq!(p.snapshot(22), [false; 3]);
+    p.walk_to(28, 1., 2.);
+    p.arrive(28, 42);
+    p.incoming(28, 42);
+    assert_eq!(p.snapshot(28), [false, true, false]);
+    for slot in 0..3 {
+        p.event(slot, 40, WorldEvent::Despawn(42));
+    }
+    assert_eq!(p.snapshot(40), [false; 3]);
+    // The first pull's sixty seconds, plus the pause, would end at 81.
+    p.walk_to(50, 1., -150.);
+    p.pull.tracks[0].tag = Some((45, p.slots[0].host.world.spawn(45).unwrap().revision));
+    for step in 0..=35_u16 {
+        let second = 50 + u64::from(step);
+        let y = -150. + f32::from(step) * 3.;
+        p.walk_to(second, 1., y);
+        handover::put(&mut p, second, 45, y - 5., 0.);
+        p.incoming(second, 45);
+        assert_eq!(p.snapshot(second), [false; 3], "at {second}");
+    }
+}
+
+#[test]
+fn standing_after_feign_leaves_only_the_unused_stall_time() {
+    let mut p = feigning_party(3);
+    p.event(0, 23, WorldEvent::FeignHeld(false));
+    p.relay(23, || WorldEvent::Posture {
+        spawn_id: 43,
+        posture: PostureState::Standing,
+    });
+    for second in 23..=25 {
+        p.incoming(second, 42);
+        assert_eq!(p.snapshot(second), [second == 25; 3], "at {second}");
+    }
+}
+
+#[test]
+fn feign_pauses_but_does_not_restart_the_sixty_second_limit() {
+    let mut p = feigning_party(57);
+    p.incoming(77, 42);
+    assert_eq!(p.snapshot(77), [false; 3]);
+    p.event(0, 78, WorldEvent::FeignHeld(false));
+    p.relay(78, || WorldEvent::Posture {
+        spawn_id: 43,
+        posture: PostureState::Standing,
+    });
+    for second in 78..=81 {
+        p.walk_to(second, 1., if second < 80 { -38. } else { -34. });
+        p.incoming(second, 42);
+        assert_eq!(p.snapshot(second), [second == 81; 3], "at {second}");
+    }
 }
 
 #[test]

@@ -128,6 +128,9 @@ impl Clock {
 
 pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     let options = &launches.first().ok_or("no sessions")?.options;
+    if let Some(path) = &options.record_trajectories {
+        crate::host::journal::unused(path, launches.iter().map(|launch| launch.slot))?;
+    }
     let mut cache = args.eq_dir.clone().map(ZoneCache::new);
     if let Some(zone) = args.camp_plan.as_ref().and_then(camp::Plan::escape_zone) {
         cache

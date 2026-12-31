@@ -193,9 +193,63 @@ fn class_rows_bind_the_patient_and_separate_the_result() {
     assert_eq!(end["event"]["cast_id"], cast["cast_id"]);
     assert!(end["at_ms"].as_u64() > start["at_ms"].as_u64());
     assert!(!lines.contains("Guest") && !lines.contains("Example"));
-    let mut other = heal_recording(Some(path));
-    assert!(other.host.finish_actions(other.now).is_err());
+    // The next run says so before it signs in or creates its recording.
+    let mut other = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    other.host.options.record_trajectories = Some(path.clone());
+    other.receive(entered(7));
+    assert_eq!(other.host.outcome(), Err("cannot start class log"));
+    let args = args(&[
+        "--eq-dir",
+        "fixture",
+        "--record-trajectories",
+        path.to_str().unwrap(),
+    ]);
+    let clients = args.clients(field).unwrap();
+    assert_eq!(
+        crate::run::run(&args, clients).unwrap_err(),
+        "a class actions log already exists for this recording"
+    );
+    assert!(!path.exists());
     assert_eq!(std::fs::read_to_string(log).unwrap(), lines);
+}
+
+#[test]
+fn a_press_on_a_target_that_is_gone_keeps_the_rest_of_the_log() {
+    use eq_client_core::{abilities::SkillCommand, stamp::Stamp, targets::TargetState};
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = heal_recording(Some(dir.path().join("run")));
+    rig.host.queue.record_skills();
+    let press = SkillCommand::Use {
+        ability: eq_client_agent::Ability::Kick,
+        target: Some(TargetState {
+            spawn_id: Some(77),
+            revision: 1,
+            available: true,
+        }),
+        in_liquid: false,
+    };
+    let stamp = Stamp {
+        session_id: 7,
+        created: rig.now,
+    };
+    rig.host
+        .queue
+        .deliver(&rig.host.world, ClientCommand::Skill(stamp.on(press)))
+        .unwrap();
+    rig.tick(0);
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("run.slot-1.class-actions-v1.jsonl")).unwrap();
+    let press: serde_json::Value = lines
+        .lines()
+        .find(|line| line.contains("use_ability"))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .unwrap();
+    let target = &press["event"]["target"];
+    assert_eq!(target["spawn_id"], 77);
+    assert_eq!(target["source"], "unknown");
+    assert!(target["incarnation"].is_null() && target["member"].is_null());
+    assert!(lines.lines().last().unwrap().contains("closed"));
 }
 
 #[test]
@@ -286,7 +340,7 @@ fn heal_with_capabilities(path: Option<std::path::PathBuf>, can_stop: bool) -> R
     else {
         unreachable!()
     };
-    capabilities.push(Capability::Casting);
+    capabilities.extend([Capability::Casting, Capability::Abilities]);
     if can_stop {
         capabilities.push(Capability::StoppingCasts);
     }
@@ -363,6 +417,30 @@ fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
     let mut rig = buffed_party();
     rig.now += Duration::from_secs(65);
     assert!(rig.host.preparing_buffs(rig.now));
+}
+
+#[test]
+fn a_returning_guest_does_not_inherit_the_previous_lifes_buff_timer() {
+    let mut rig = buffed_party();
+    rig.receive(ClientEvent::World(WorldEvent::Death(eq_client_core::Death {
+        spawn_id: 42,
+        killer_id: 77,
+        corpse_id: 42,
+        bind_zone_id: 0,
+        killing_blow: None,
+        corpse_name: None,
+    })));
+    assert!(!rig.host.preparing_buffs(rig.now));
+    rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+    add_wounded_guest(&mut rig);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 100,
+    }));
+    assert!(rig.host.preparing_buffs(rig.now));
+    rig.host
+        .apply(&effect(9, 42, 75, 4), rig.now, &mut rig.output);
+    assert!(!rig.host.preparing_buffs(rig.now));
 }
 
 #[test]

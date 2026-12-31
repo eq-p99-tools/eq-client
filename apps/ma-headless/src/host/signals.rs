@@ -1,9 +1,10 @@
 //! Only displayed group speech from current members reaches the rules.
-//! Only a crossing report can come from a member outside this zone.
+//! Crossing reports and explicit pull holds or releases can cross zones.
 use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
 use crate::run::camp::Plan;
 use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
+use eq_client_core::group::GroupUpdate;
 use std::{collections::VecDeque, time::Duration};
 
 /// Urgent lines bypass ordinary spacing, but never their own repeat limit.
@@ -215,10 +216,22 @@ enum CrossingCall {
 }
 
 #[derive(Default)]
+enum AdmissionRoster {
+    #[default]
+    Awaiting,
+    Seen,
+}
+
+#[derive(Default)]
 pub(super) struct Signals {
     heard: Vec<Signal>,
     awaiting: Vec<String>,
     checked_cleric: Option<(u16, u64)>,
+    // An explicit request belongs to the person, even out of sight.
+    holds: Vec<(String, Instant)>,
+    roster: AdmissionRoster,
+    ask_hold: Option<Instant>,
+    asked_hold: Option<Instant>,
     restored: bool,
     speech: Vec<Speech>,
     ask_healer: Option<Instant>,
@@ -283,9 +296,11 @@ impl Signals {
 
     // Keep sightings across a bind in the same zone, and a known crossing:
     // a member who dies after it still has nobody to wait for at camp.
-    // Other chat and calls belong only to the admission that received them.
+    // A person's hold also survives the puller's own death or zone change.
     pub(super) fn reset_admission(&mut self) {
         *self = Self {
+            holds: std::mem::take(&mut self.holds),
+            asked_hold: self.asked_hold,
             awaiting: std::mem::take(&mut self.awaiting),
             seen: std::mem::take(&mut self.seen),
             zone: std::mem::take(&mut self.zone),
@@ -302,9 +317,12 @@ impl Signals {
             self.seen.clear();
             world.zone().clone_into(&mut self.zone);
         }
+        // After zoning, the roster can arrive later than the first spawns.
         let Some(group) = world.group() else { return };
-        self.seen
-            .retain(|n| group.members.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        self.roster = AdmissionRoster::Seen;
+        let listed = |name: &str| group.members.iter().any(|m| m.eq_ignore_ascii_case(name));
+        self.holds.retain(|(name, _)| listed(name));
+        self.seen.retain(|name| listed(name));
         for name in &group.members {
             if !self.seen.iter().any(|n| n.eq_ignore_ascii_case(name))
                 && world.group_member(name).is_some()
@@ -317,6 +335,7 @@ impl Signals {
     /// The dead wake at their bind point. That is no crossing from here, so
     /// they count again only once they are back in sight.
     pub(super) fn forget_sighting(&mut self, name: &str) {
+        self.holds.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
         self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
         self.checked_cleric = None;
         self.heard.retain(|s| s.kind != Kind::Ready);
@@ -329,6 +348,16 @@ impl Signals {
         now: Instant,
         agents: &[String],
     ) {
+        // An empty entry profile can report a disband before the roster
+        // arrives. Only a group seen in this admission can have ended.
+        if let WorldUpdate::Game(super::WorldEvent::Group(
+            GroupUpdate::Disbanded | GroupUpdate::Left { .. } | GroupUpdate::Members { .. },
+        )) = update
+            && matches!(self.roster, AdmissionRoster::Seen)
+            && world.group().is_none()
+        {
+            self.holds.clear();
+        }
         if matches!(
             update,
             WorldUpdate::Game(super::WorldEvent::Spawns(_) | super::WorldEvent::Group(_))
@@ -349,9 +378,18 @@ impl Signals {
             text,
         }) = eq_client_agent::displayed_chat(world, line)
         {
-            // A zone line removes the spawn, not the roster name. Never
-            // loosen spawn binding for any other call (including "run").
+            // A zone line removes the spawn but leaves the roster name.
             let words = text.trim().trim_end_matches(['!', '.', ',']);
+            let listed = || {
+                world.group().is_some_and(|group| {
+                    group
+                        .members
+                        .iter()
+                        .filter(|name| name.eq_ignore_ascii_case(&sender))
+                        .count()
+                        == 1
+                })
+            };
             if channel == ChatChannel::Group
                 && PHRASES
                     .iter()
@@ -367,20 +405,51 @@ impl Signals {
                     && (self.retreat_call != RetreatCall::Quiet
                         || self.person_crossing_until.is_some_and(|until| now < until)
                         || agents.iter().any(|n| n.eq_ignore_ascii_case(&sender)))
-                    && world.group().is_some_and(|group| {
-                        group
-                            .members
-                            .iter()
-                            .filter(|name| name.eq_ignore_ascii_case(&sender))
-                            .count()
-                            == 1
-                    })
+                    && listed()
                 {
                     self.crossing = CrossingCall::Heard;
                 }
                 return;
             }
             self.listen(&roster(world), channel, &sender, &text, now);
+            // Group chat reaches other zones. Only a person's explicit
+            // hold or release needs no visible speaker here.
+            if channel == ChatChannel::Group
+                && !agents.iter().any(|n| n.eq_ignore_ascii_case(&sender))
+                && listed()
+            {
+                self.pull_order(&sender, words, now);
+            }
+        }
+    }
+
+    // Inferred camp rule. A hold is independent of mana and AFK. Even
+    // an optional member can stop the next departure.
+    fn pull_order(&mut self, from: &str, words: &str, now: Instant) {
+        let index = self
+            .holds
+            .iter()
+            .position(|(n, _)| n.eq_ignore_ascii_case(from));
+        match words.to_ascii_lowercase().as_str() {
+            "hold" | "hold up" | "hold on" | "hold pulls" | "wait" | "not ready" | "one sec"
+            | "1 sec" | "sec" => {
+                if index.is_none() {
+                    self.holds.push((from.to_owned(), now));
+                }
+                self.heard
+                    .retain(|s| s.kind != Kind::Ready || !s.member.name.eq_ignore_ascii_case(from));
+                self.check = None;
+                self.asking = false;
+            }
+            answer @ ("ready" | "rdy" | "go" | "back" | "ok pull" | "yes" | "yep" | "y") => {
+                if let Some(i) = index
+                    && (!matches!(answer, "yes" | "yep" | "y")
+                        || self.asked_hold.is_some_and(|asked| asked > self.holds[i].1))
+                {
+                    self.holds.swap_remove(i);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -526,7 +595,10 @@ impl Signals {
         if let Some(role) = self.roles.pending {
             return Some(role);
         }
-        if (self.ask_tank.is_some() || self.ask_healer.is_some() || self.low_question.is_some())
+        if (self.ask_hold.is_some()
+            || self.ask_tank.is_some()
+            || self.ask_healer.is_some()
+            || self.low_question.is_some())
             && !pulling
         {
             return Some(Kind::ReadyCheck);
@@ -559,6 +631,9 @@ impl Signals {
             self.roles.said_pull |= kind == Kind::Pulling;
             self.roles.pending = None;
         } else if kind == Kind::ReadyCheck {
+            if self.ask_hold.take().is_some() {
+                self.asked_hold = Some(now);
+            }
             if !self.ask_mana.is_empty() {
                 self.asked_mana = std::mem::take(&mut self.ask_mana);
             }
@@ -900,6 +975,18 @@ impl Host {
             away: s.away,
             mana: s.mana,
         })
+    }
+
+    pub(crate) fn pulls_held(&mut self, now: Instant, pulling: bool) -> bool {
+        let s = &mut self.signals;
+        s.ask_hold = s.holds.iter().map(|&(_, since)| since).find(|&since| {
+            pulling
+                && now.saturating_duration_since(since) >= Duration::from_secs(90)
+                && s.asked_hold.is_none_or(|at| {
+                    at < since || now.saturating_duration_since(at) >= Duration::from_secs(180)
+                })
+        });
+        !s.holds.is_empty()
     }
 
     pub(crate) fn ask_after_low(

@@ -211,6 +211,24 @@ fn line(party: &mut Party, second: u64, text: &str) {
 }
 
 #[test]
+fn even_an_easy_pull_needs_fresh_cleric_readiness_after_a_group_death() {
+    let mut party = with_healer(false);
+    let ready = |p: &mut Party, second| {
+        let now = p.start + Duration::from_secs(second);
+        p.slots[0].host.mana_gate(&p.plan, false, now)
+    };
+    assert!(!ready(&mut party, 0));
+    line(&mut party, 1, "ready");
+    assert!(ready(&mut party, 1));
+    // The cleric is still alive and in view. Its earlier answer no longer
+    // covers the buffs needed after the tank's death.
+    party.event(0, 2, roles::death(44));
+    assert!(!ready(&mut party, 2));
+    line(&mut party, 3, "ready");
+    assert!(ready(&mut party, 3));
+}
+
+#[test]
 fn the_pullers_own_group_lines_gate_departure_but_never_cancel_an_approach() {
     let mut party = with_healer(false);
     line(&mut party, 0, "low mana, hold pulls");

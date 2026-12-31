@@ -1,9 +1,21 @@
 //! One attempt on the return leg. Only observed swings count as a return.
 use super::{Duration, Host, Instant, Sender, WorldEvent, WorldUpdate};
 use eq_client_agent::{Ability, CombatRequest, PostureChoice};
+use eq_client_core::combat::{Damage, DamageOutcome};
 use serde_json::json;
 
 type Key = (u16, u64);
+
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
+pub(crate) const STAND_GRACE: Duration = Duration::from_secs(3);
+// Only the monk sees the local press before the server handles it.
+// One second is an estimate for a blow already in flight.
+const HIT_GRACE: Duration = Duration::from_secs(1);
+
+// A spell already on the monk can keep ticking after the attacker turns away.
+pub(crate) fn is_blow(hit: &Damage) -> bool {
+    hit.spell_id.is_none() && matches!(hit.outcome, DamageOutcome::Hit(_))
+}
 
 #[derive(Default, PartialEq, Eq)]
 enum Attempt {
@@ -17,6 +29,7 @@ enum Attempt {
 pub(super) struct Split {
     attempt: Attempt,
     waiting: Option<Instant>,
+    down: bool,
     before: Vec<Key>,
     left: Vec<Key>,
     near: Vec<Key>,
@@ -117,12 +130,29 @@ impl Host {
     pub(super) fn split_event(&mut self, update: &WorldUpdate, now: Instant) {
         // EQEmu Client::Handle_OP_FeignDeath broadcasts STRING_FEIGNFAILED
         // with the monk's name. Lying or a skill timer alone proves no roll.
-        if self.split.waiting.is_some() {
+        // Ordinary headless play reports posture alone. Move while feigned
+        // also reports FeignHeld. Either ending report wins even if the
+        // other signal is stale. Death resets Split in Host::remember.
+        let down = match update {
+            WorldUpdate::Game(WorldEvent::FeignHeld(held)) => Some(*held),
+            WorldUpdate::Game(WorldEvent::Posture { spawn_id, posture })
+                if self.world.is_player(*spawn_id) =>
+            {
+                Some(*posture == eq_client_core::PostureState::Lying)
+            }
+            _ => None,
+        };
+        if let Some(held) = down {
+            self.split.down = held && (self.split.waiting.is_some() || self.split.down);
+        }
+        if let Some(start) = self.split.waiting {
             if let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
                 && self.world.is_player(hit.target_id)
-                && matches!(hit.outcome, eq_client_core::combat::DamageOutcome::Hit(_))
+                && is_blow(hit)
+                && now.saturating_duration_since(start) >= HIT_GRACE
             {
                 self.split.hit = true;
+                self.swings.own_feign_hit = true;
             }
             if let WorldUpdate::ServerMessage {
                 string_id: 1456,
@@ -138,7 +168,7 @@ impl Host {
                 self.split.failed = true;
                 self.action_row(json!({"feign":"failed","at_ms":self.ms(now),"source":"own"}));
             }
-            if matches!(update, WorldUpdate::Game(WorldEvent::FeignHeld(false))) {
+            if down == Some(false) {
                 self.split.waiting = None;
                 self.split.stood = Some(now);
                 let (stayed, unknown): (Vec<_>, Vec<_>) = self
@@ -174,9 +204,14 @@ impl Host {
         self.split.attempt == Attempt::Stopping || self.split.waiting.is_some()
     }
 
+    /// The same local hold governs movement, standing and the return to camp.
+    pub(crate) fn feigning(&self) -> bool {
+        self.split.down
+    }
+
     pub(super) fn holding_still(&self) -> bool {
         self.split.waiting.is_some()
-            || self.world.feign_held()
+            || self.feigning()
             || (self.split.attempt == Attempt::Stopping && self.motion.at_rest())
     }
 
@@ -185,7 +220,7 @@ impl Host {
             return;
         };
         let age = now.saturating_duration_since(start);
-        if !self.world.feign_held() {
+        if !self.feigning() && !self.split.failed {
             if age >= Duration::from_secs(2) {
                 self.action_row(
                     json!({"feign":"no_hold","at_ms":self.ms(now),"source":"estimate"}),
@@ -215,16 +250,13 @@ impl Host {
                 || self.split.hit
                 || self.retreat.called()
                 || self.camp_due(now)
-                || age >= Duration::from_secs(30))
+                || age >= WAIT)
             && self.split_command(CombatRequest::Posture(PostureChoice::Stand), now)
         {
             self.split.requested = Some(now);
         }
-        if now.saturating_duration_since(
-            self.split
-                .requested
-                .unwrap_or(start + Duration::from_secs(30)),
-        ) >= Duration::from_secs(3)
+        if now.saturating_duration_since(self.split.requested.unwrap_or(start + WAIT))
+            >= STAND_GRACE
         {
             self.split.waiting = None;
             self.action_row(
