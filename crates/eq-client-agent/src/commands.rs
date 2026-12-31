@@ -5,7 +5,7 @@
 
 use crate::{
     Ability, ChatChannel, CombatRequest, PostureChoice, RejectionReason as Why, SocialAction,
-    TargetAction, observed_abilities, observed_roster,
+    TargetAction, observed_roster,
 };
 use eq_client_core::{
     ClientCommand, Posture, PostureCommand, PostureState, SpawnKind,
@@ -159,9 +159,9 @@ impl CommandContext {
         ability: Ability,
         key: Option<Key>,
     ) -> Result<ClientCommand, Why> {
-        if !observed_abilities(world, self.stamp.created, self.velocity)
-            .iter()
-            .any(|slot| slot.ability == ability && slot.ready)
+        if !(crate::MELEE_ABILITIES.contains(&ability) || ability == Ability::FeignDeath)
+            || !crate::resources::skill_states(world, self.stamp.created, self.velocity)(ability)
+                .ready
         {
             return Err(Why::AbilityNotReady);
         }
@@ -257,6 +257,27 @@ fn visible(world: &ClientWorld, (id, revision): Key) -> Result<&Spawn, Why> {
                 && !matches!(s.state.kind, SpawnKind::Unknown(_))
         })
         .ok_or(Why::StaleRevision)
+}
+
+/// Recheck the bound recipient of a single-target agent spell. A hostile
+/// cast additionally needs current evidence that it is fighting the group.
+pub fn spell_recipient(
+    world: &ClientWorld,
+    key: Key,
+    beneficial: bool,
+    mut threats: impl Iterator<Item = (u16, u16)>,
+) -> bool {
+    if beneficial {
+        return if world.is_player(key.0) {
+            key.1 == 0 && !world.is_dead()
+        } else {
+            observed_roster(world).iter().any(|m| {
+                m.spawn_id == Some(key.0) && m.revision == Some(key.1) && m.hp_pct != Some(0)
+            }) && world.spawn(key.0).is_some_and(|s| !s.is_corpse())
+        };
+    }
+    combat_npc(world, key).is_ok_and(|s| s.state.hp_percent != Some(0))
+        && threats.any(|(enemy, _)| enemy == key.0)
 }
 
 fn combat_npc(world: &ClientWorld, key: Key) -> Result<&Spawn, Why> {
@@ -483,6 +504,62 @@ pub(crate) mod tests {
             attack_on_assist: false,
         };
         (w, context, key)
+    }
+
+    #[test]
+    fn feign_death_uses_the_skill_receipt_without_a_policy_slot() {
+        use eq_client_core::abilities::AbilityAnswer;
+        let skill = Ability::FeignDeath;
+        let mut w = crate::actors::tests::admitted_with(vec![Capability::Abilities], |me| {
+            me.class = Some(7);
+            let mut skills = vec![0; 80];
+            skills[usize::try_from(skill.skill()).unwrap()] = 50;
+            me.skills = Some(skills);
+        });
+        let (_, mut ctx, _) = scene();
+        ctx.stamp.session_id = 1;
+        let now = ctx.stamp.created;
+        let press = || CombatRequest::Ability(skill, None);
+        let command = ctx.command(&w, press()).unwrap();
+        assert!(
+            !crate::observed_abilities(&w, now, ctx.velocity)
+                .iter()
+                .any(|slot| slot.ability == skill)
+        );
+        let mut book = crate::ReceiptBook::new(1);
+        book.sent(&w, Some(10), &command);
+        let used = WorldUpdate::Game(WorldEvent::AbilityAnswer(Admitted {
+            session_id: 1,
+            event: AbilityAnswer::Used {
+                ability: skill,
+                ready_in: std::time::Duration::from_secs(9),
+                string_id: None,
+            },
+        }));
+        let changes = w.apply(&used, now, &NoSpells);
+        let receipt = book.observe(&w, &used, &changes, now).unwrap();
+        assert_eq!(receipt.seq, 10);
+        assert!(matches!(
+            receipt.event,
+            crate::ReceiptEvent::Evidence(crate::CommandEvidence::Ability(
+                Ability::FeignDeath,
+                None
+            ))
+        ));
+        assert_eq!(ctx.command(&w, press()), Err(Why::AbilityNotReady));
+    }
+
+    #[test]
+    fn spells_require_the_right_side_and_a_current_attacker() {
+        let (w, _, key) = scene();
+        let valid = |key, beneficial| spell_recipient(&w, key, beneficial, [(42, 9)].into_iter());
+        assert!(valid(key, false));
+        assert!(!valid(key, true));
+        assert!(!valid((42, key.1 + 1), false));
+        assert!(!spell_recipient(&w, key, false, std::iter::empty()));
+        let me = (w.player().unwrap().spawn_id, 0);
+        assert!(valid(me, true));
+        assert!(!valid(me, false));
     }
 
     #[test]
