@@ -1,0 +1,2 @@
+fixes:
+  - "The **Help** window keeps the surrounding text colour when a page gives an invalid hex colour."

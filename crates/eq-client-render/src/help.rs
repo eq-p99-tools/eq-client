@@ -19,7 +19,8 @@
 //! The pages use `<br>`, `<c "#RRGGBB">` colours, `<a href="file:///help/
 //! page.html">` links and the context tips' `<a WndNotify="1000,
 //! page.html">`. Any other tag the pages carry, such as a `<name>` in a
-//! command's syntax, is shown as text.
+//! command's syntax, is shown as text. Malformed colours keep the enclosing
+//! text colour, just as an unrecognised colour does.
 use crate::windows::{Shown, Stack, WindowId};
 use bevy::prelude::*;
 use eq_client_state::{ask, asks::Asks};
@@ -232,10 +233,12 @@ fn collapse(text: &str) -> String {
 
 /// The colour of a `<c "#RRGGBB">` or `<c #RRGGBB>`.
 fn color_of(attributes: &str) -> Option<[u8; 3]> {
-    let hex = attributes.trim().trim_matches('"').strip_prefix('#')?;
-    let value = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
-    let [_, r, g, b] = value.to_be_bytes();
-    Some([r, g, b])
+    let value = attributes.trim();
+    let value = match value.strip_prefix('"') {
+        Some(quoted) => quoted.strip_suffix('"')?,
+        None => value,
+    };
+    crate::dialogs::stml::hex_rgb(value.strip_prefix('#')?)
 }
 
 /// The page a link names: `href="file:///help/page.html"`, or the context

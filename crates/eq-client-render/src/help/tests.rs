@@ -38,6 +38,30 @@ fn a_page_reads_its_colours_links_and_breaks_and_shows_placeholders_as_text() {
 }
 
 #[test]
+fn malformed_colours_keep_the_enclosing_ink_and_its_closing_tag() {
+    for bad in [
+        "#11223344",
+        "#112233\"",
+        "\"#112233",
+        "\"#112233junk\"",
+        "#11223",
+        "#+12345",
+        "#11223é",
+        "red",
+    ] {
+        let page = format!("<c #aB12ef>A<c {bad}>B</c>C</c>D");
+        assert_eq!(
+            runs(&page),
+            [
+                ("ABC".into(), [0xab, 0x12, 0xef], None),
+                ("D".into(), INK, None)
+            ],
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn links_load_pages_and_back_steps_through_them() {
     let root = std::env::temp_dir().join(format!("eq-help-{}", std::process::id()));
     let folder = root.join("help");
