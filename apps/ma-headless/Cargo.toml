@@ -23,6 +23,7 @@ serde_json.workspace = true
 eq-network.workspace = true
 eq-network-game.workspace = true
 zeroize.workspace = true
+tempfile = { version = "3.27.0", default-features = false }
 
 [dev-dependencies]
 eq-client-assets = { workspace = true, features = ["testing"] }
