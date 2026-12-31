@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import logging
 import math
 import queue
@@ -241,6 +242,7 @@ def test_async_ppo_staleness_rejection_steer_std_init_and_atomic_checkpoint(
     assert learner.update_from_rollouts([stale_seg]) is None
     assert learner.policy_version == 5
     assert learner.dropped_stale_rollouts == 1
+    assert learner.counts.summary(1)["dropped_by_reason"]["stale"] == 1
 
     # Version 4 rollout (lag = 5 - 4 = 1 <= 1) MUST be accepted, incrementing version -> 6
     fresh_seg = _make_synthetic_segment(length=8, policy_version=4)
@@ -781,3 +783,184 @@ def test_on_terminal_rejects_mismatched_identity_or_tick_without_closing_buffer(
     assert bool(seg.done_terminal[-1]) is True
     assert bool(seg.done_truncated[-1]) is False
     assert seg.bootstrap_value == 0.0
+
+
+@pytest.mark.parametrize("greedy", [True, False])
+def test_frozen_run_scores_without_mutating_checkpoint_or_queueing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, greedy: bool
+) -> None:
+    from eq_agent_trainer import train_ppo
+
+    model = TacticalPolicyNet()
+    with torch.no_grad():
+        model.steer_log_std.fill_(-0.4)
+    ckpt = tmp_path / "initial.pt"
+    save_policy_weights(model, ckpt, policy_version=0)
+    run = tmp_path / "run"
+    host = tmp_path / "host.json"
+
+    async def play(server: AsyncIpcServer) -> None:
+        engine = server.engine
+        assert engine.deterministic is greedy
+        assert engine._watch_path is None
+        for t in range(8):
+            step = AgentStepInput(
+                agent_id=1,
+                session_id=1,
+                control_epoch=1,
+                episode_id=1,
+                tick_id=t,
+                episode_reset=t == 0,
+                recurrent_reset=t == 0,
+                prev_tick_fallback=t in (1, 2, 3),
+                obs=make_solo_obs(tick_ms=t * 100),
+            )
+            batch = TickBatch(
+                protocol_version=PROTOCOL_VERSION,
+                schema_version=OBS_SCHEMA_VERSION,
+                batch_tick_id=t,
+                steps=(step,),
+            )
+            assert engine.step_batch(1, batch).actions[0].policy_version == 0
+        for name, value in model.state_dict().items():
+            assert torch.equal(engine.model.state_dict()[name], value)
+        # Leave the last partial segment open. Shutdown must still score it.
+        host.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "duration_ms": 1800000,
+                    "expected_slots": 2,
+                    "wipes": 1,
+                    "slots": [
+                        {
+                            "slot": 1,
+                            "decisions": 10,
+                            "model_decisions": 8,
+                            "kills": 3,
+                            "experience_rises": 20,
+                            "deaths": [{"at_ms": 100, "next_blow_ms": 200}],
+                        },
+                        {
+                            "slot": 2,
+                            "decisions": 10,
+                            "model_decisions": 0,
+                            "kills": 2,
+                            "experience_rises": 12,
+                            "deaths": [{"at_ms": 200, "next_blow_ms": None}],
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(AsyncIpcServer, "serve_forever", play)
+    train_ppo.main(
+        [
+            "--init-checkpoint",
+            str(ckpt),
+            "--run-dir",
+            str(run),
+            "--no-learn",
+            "--device",
+            "cpu",
+            "--rollout-horizon",
+            "3",
+            "--host-report",
+            str(host),
+            *(["--deterministic"] if greedy else []),
+        ]
+    )
+    report = json.loads((run / "report.json").read_text())
+    assert not (run / "model_best.pt").exists()
+    assert report["policy_version"] == 0
+    assert report["rollouts"]["kept"] == 2
+    assert report["rollouts"]["dropped_by_reason"] == {"all_fallback": 1, "stale": 0, "shutdown": 0}
+    assert report["rollouts"]["valid_steps"] == 4
+    assert report["rollouts"]["fallback_steps"] == 3
+    assert report["rollouts"]["reward_sum"] != 0
+    assert report["model_share"] == 0.4
+    assert report["group_experience_per_hour"] == 64
+    assert report["deaths_per_hour"] == 4
+    assert report["wipes_per_hour"] == 2
+    assert report["kills_per_hour"] == 10
+    assert [d["next_blow_ms"] for d in report["recovery"]] == [200, None]
+
+
+def test_learning_rejects_best_guess_and_missing_experience_is_unknown(tmp_path: Path) -> None:
+    from eq_agent_trainer.run_report import host_summary
+    from eq_agent_trainer.train_ppo import main
+
+    with pytest.raises(SystemExit):
+        main(["--init-checkpoint", "unused", "--run-dir", "unused", "--deterministic"])
+    host = tmp_path / "score.json"
+    assert host_summary(host)["experience_status"] == "missing"
+    host.write_text("{}", encoding="utf-8")
+    assert host_summary(host)["host_status"] == "invalid"
+    host.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "duration_ms": 1000,
+                "expected_slots": 1,
+                "wipes": 0,
+                "slots": [
+                    {"slot": 1, "decisions": 0, "model_decisions": 0, "kills": 1, "deaths": []}
+                ],
+            }
+        )
+    )
+    report = host_summary(host)
+    assert report["experience_status"] == "missing"
+    assert report["group_experience_per_hour"] is None
+    assert report["model_share"] is None
+    assert report["kills_per_hour"] == 3600
+
+
+def test_one_hour_at_ten_hz_keeps_only_one_horizon_and_current_revisions() -> None:
+    from eq_agent_trainer.run_report import RolloutCounts
+    from eq_agent_trainer.train_ppo import _evaluate_segment
+
+    counts = RolloutCounts()
+    cfg = PPOConfig(rollout_horizon=128)
+    collector = RolloutCollector(
+        lambda seg: _evaluate_segment(seg, cfg, counts), rollout_horizon=cfg.rollout_horizon
+    )
+    engine = PolicyServerEngine(device="cpu", step_callback=collector.on_steps)
+    obs = make_solo_obs()
+    first = AgentStepInput(
+        agent_id=1,
+        session_id=1,
+        control_epoch=1,
+        episode_id=1,
+        tick_id=0,
+        episode_reset=True,
+        recurrent_reset=True,
+        prev_tick_fallback=False,
+        obs=obs,
+    )
+    engine.step_batch(
+        1,
+        TickBatch(
+            protocol_version=PROTOCOL_VERSION,
+            schema_version=OBS_SCHEMA_VERSION,
+            batch_tick_id=0,
+            steps=(first,),
+        ),
+    )
+    template = collector._bufs[1, 1].last_record
+    assert template is not None and obs.target is not None
+    for t in range(1, 36001):
+        target = dataclasses.replace(obs.target, revision=t + 3)
+        current = dataclasses.replace(obs, tick_ms=1000 + t * 100, target=target, nearby=(target,))
+        rec = dataclasses.replace(
+            template, obs=current, tick_id=t, episode_reset=False, recurrent_reset=False
+        )
+        collector.on_steps([rec])
+        assert len(collector._bufs[1, 1].records) < 128
+    assert len(collector._bufs[1, 1].reward_engine._target_hp) <= len(obs.nearby) + 1
+    collector.finish()
+    assert not collector._bufs
+    assert counts.valid_steps == 36000
+    assert counts.kept == math.ceil(36000 / 128)

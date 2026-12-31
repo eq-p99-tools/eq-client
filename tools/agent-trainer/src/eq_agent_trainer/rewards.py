@@ -135,6 +135,7 @@ class RewardEngine:
         self._target_hp: dict[tuple[int, int], _TargetHpTracker] = {}
         self._authorized_keys: set[tuple[int, int]] = set()
         self._authorized_spawns: set[int] = set()
+        self._revisions: dict[int, int] = {}
         self._move_to_arrived_goal: GoalDirective | None = None
         self._prev_steer: tuple[float, float, float] | None = None
 
@@ -143,6 +144,7 @@ class RewardEngine:
         self._target_hp.clear()
         self._authorized_keys.clear()
         self._authorized_spawns.clear()
+        self._revisions.clear()
         self._move_to_arrived_goal = None
         self._prev_steer = None
 
@@ -208,6 +210,8 @@ class RewardEngine:
     ) -> RewardBreakdown:
         """Compute shaped reward for transition `(prev_obs -> curr_obs)`."""
         self._register_actors(prev_obs)
+        for actor in _all_actors(prev_obs):
+            self._revisions.setdefault(actor.spawn_id, actor.revision)
 
         self_id = curr_obs.self_state.spawn_id
         self_level = curr_obs.self_state.level
@@ -369,6 +373,15 @@ class RewardEngine:
             )
             smooth_r -= 0.005 * ds
         self._prev_steer = steer
+
+        # The previous revision can still be needed for this transition's
+        # death or damage. After scoring, only the new incarnation can recur.
+        for actor in _all_actors(curr_obs):
+            old = self._revisions.get(actor.spawn_id)
+            if old is not None and old != actor.revision:
+                self._target_hp.pop((actor.spawn_id, old), None)
+                self._authorized_keys.discard((actor.spawn_id, old))
+            self._revisions[actor.spawn_id] = actor.revision
 
         return RewardBreakdown(
             damage_dealt=dmg_dealt_r,
