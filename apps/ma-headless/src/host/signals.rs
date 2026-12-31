@@ -796,6 +796,8 @@ impl Host {
             known
                 && !pulling
                 && self.ready_to_pull(now)
+                // An attacker on its way in still keeps the group busy.
+                && self.camp_threats(now).next().is_none()
                 && self.cast.is_none()
                 && !self.world.is_stunned()
                 && !self.world.is_unconscious(),
