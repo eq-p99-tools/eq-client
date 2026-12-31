@@ -717,6 +717,10 @@ impl Host {
             output.record(agent.gap());
         }
         self.attack_tick(now, true);
+        // Voluntary movement and posture are both blocked until waking.
+        if self.world.is_unconscious() {
+            return self.sit_refused(Refusal::Unconscious);
+        }
         let submerged = matches!(
             self.air.probe(),
             Some((Some(eq_client_assets::regions::Medium::Water), _))
@@ -741,25 +745,38 @@ impl Host {
         if self.camp_again.is_some_and(|at| now < at) {
             return Ok(());
         }
-        let stamp = self.queue.peek(&self.world).ok_or("camp unavailable")?;
-        let spawn_id = self.world.player().ok_or("camp unavailable")?.spawn_id;
-        let pair = [
-            ClientCommand::Posture(stamp.on(PostureCommand::Set {
-                spawn_id,
-                posture: Posture::Sitting,
-            })),
-            ClientCommand::Leave(stamp.on(LeaveCommand::Camp)),
-        ];
-        for command in &pair {
-            self.queue
-                .check_command(&self.world, command)
-                .map_err(|_| "camp unavailable")?;
+        let stamp = self
+            .queue
+            .peek(&self.world)
+            .ok_or("camp missing current admission stamp")?;
+        let spawn_id = self.world.player().ok_or("camp missing player")?.spawn_id;
+        let sit = ClientCommand::Posture(stamp.on(PostureCommand::Set {
+            spawn_id,
+            posture: Posture::Sitting,
+        }));
+        let camp = ClientCommand::Leave(stamp.on(LeaveCommand::Camp));
+        if let Err(reason) = self.queue.check_command(&self.world, &sit) {
+            return self.sit_refused(reason);
         }
-        for command in pair {
-            self.queue
-                .deliver(&self.world, command)
-                .map_err(|_| "camp submission interrupted")?;
+        self.queue
+            .check_command(&self.world, &camp)
+            .map_err(|reason| {
+                eprintln!(
+                    "slot {} camp command refused: {reason:?} ({reason})",
+                    self.slot
+                );
+                "camp command refused"
+            })?;
+        if let Err(reason) = self.queue.deliver(&self.world, sit) {
+            return self.sit_refused(reason);
         }
+        self.queue.deliver(&self.world, camp).map_err(|reason| {
+            eprintln!(
+                "slot {} camp command refused after sit: {reason:?} ({reason})",
+                self.slot
+            );
+            "camp submission interrupted after sit"
+        })?;
         self.world.camp_to(CampTo::Desktop);
         self.camps += 1;
         self.phase = CampPhase::Preparing;
@@ -1023,6 +1040,13 @@ impl Host {
         self.sample_gems(now);
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
+        // Charge waiting for a transfer to the original shutdown window,
+        // even if the run clock first expires between admissions.
+        if self.camp_due(now) && self.camp_deadline.is_none() {
+            let end = self.until.unwrap_or(now).min(now);
+            self.finish_until = Some(end + PURSUIT_LIMIT);
+            self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
+        }
         if let Some(reason) = self.shutdown_timeout(now) {
             return self.fail(reason);
         }
@@ -1032,16 +1056,6 @@ impl Host {
         }
         if self.until.is_none() && self.elapsed(now) >= ENTRY_TIMEOUT {
             return self.fail("world entry timed out");
-        }
-        // Charge waiting for a transfer to the original shutdown window,
-        // even if the run clock first expires between admissions.
-        if self.camp_due(now) && self.camp_deadline.is_none() {
-            let end = self.until.unwrap_or(now).min(now);
-            self.finish_until = Some(end + PURSUIT_LIMIT);
-            self.camp_deadline = Some(end + SHUTDOWN_LIMIT);
-            if let Some(reason) = self.shutdown_timeout(now) {
-                return self.fail(reason);
-            }
         }
         if !self.world.in_world() {
             if self.camp_due(now) && self.phase != CampPhase::Transferring {
@@ -1062,13 +1076,17 @@ impl Host {
                 return;
             }
             let group = fighting && self.ending_together(now);
-            if !self.defend(now, output, group) {
-                if group {
-                    return;
-                }
+            let defending = self.defend(now, output, group);
+            if !defending && !group {
                 if let Err(reason) = self.camp(cache, now, output) {
                     self.fail(reason);
                 }
+                return;
+            }
+            if matches!(self.phase, CampPhase::Blocked(_)) {
+                self.phase = CampPhase::Running;
+            }
+            if !defending {
                 return;
             }
         } else if self.group.is_some() {
