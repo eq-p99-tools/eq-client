@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::{SyncSender, sync_channel},
     thread::{self, JoinHandle},
@@ -34,6 +34,24 @@ impl Members {
     }
 }
 
+fn log_path(recording: &Path, slot: u32) -> PathBuf {
+    let mut name = recording.as_os_str().to_owned();
+    name.push(format!(".slot-{slot}.class-actions-v1.jsonl"));
+    name.into()
+}
+
+/// Asked before anyone signs in. A log left by an earlier run must not
+/// cost a whole recording.
+pub(crate) fn unused(recording: &Path, slots: impl IntoIterator<Item = u32>) -> crate::Outcome {
+    if slots
+        .into_iter()
+        .any(|slot| log_path(recording, slot).exists())
+    {
+        return Err("a class actions log already exists for this recording");
+    }
+    Ok(())
+}
+
 struct Writer {
     tx: SyncSender<Value>,
     worker: JoinHandle<io::Result<()>>,
@@ -43,8 +61,8 @@ struct Writer {
 
 impl Writer {
     fn open(path: &Path, slot: u32) -> io::Result<Self> {
-        let mut name = path.as_os_str().to_owned();
-        name.push(format!(".slot-{slot}.class-actions-v1.jsonl"));
+        // Never overwrites. Fails here, not at the end of the run.
+        let mut out = File::create_new(log_path(path, slot))?;
         let (tx, rx) = sync_channel::<Value>(256);
         #[cfg(test)]
         let (ack, written) = std::sync::mpsc::channel();
@@ -52,7 +70,6 @@ impl Writer {
             .name("class-actions".into())
             .spawn(move || {
                 // Write a complete line at once. No user-space buffer to lose on a crash.
-                let mut out = File::create_new(name)?;
                 for row in rx {
                     let mut bytes = serde_json::to_vec(&row)?;
                     bytes.push(b'\n');
@@ -401,14 +418,13 @@ impl Host {
             };
             let id = id.unwrap_or(me.spawn_id);
             let target = if id == me.spawn_id {
-                (id, 0)
+                self.identity((id, 0))
             } else if let Some(s) = self.world.spawn(id) {
-                (id, s.revision)
+                self.identity((id, s.revision))
             } else {
-                self.journal.lost = true;
-                continue;
+                // Gone since the press. The press still counts.
+                json!({"spawn_id":id,"incarnation":null,"member":null,"source":"unknown"})
             };
-            let target = self.identity(target);
             self.journal.push(self.ms(at),json!({"action":"use_ability","skill":skill.skill(),
                 "caster":self.identity((me.spawn_id,0)),"target":target,"place":0,"bindings":[target],
                 "list":if target["member"].is_number() {"member"} else {"actor"},"source":"own"}));

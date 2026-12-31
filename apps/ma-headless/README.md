@@ -629,8 +629,8 @@ and local readiness. Sources are `own` (own command or message), `seen`
 never proves an ending. The disappearance of a previously listed self buff
 records `worn_off`. Loss of sight or shutdown leaves the end unknown.
 
-A worker writes each line as it arrives. It never overwrites an existing
-log. A full queue, a write failure or exceeding 16,384 rows per slot fails
+A worker writes each line as it arrives. A log left by an earlier run is
+never overwritten: the next run stops before anyone signs in. A full queue, a write failure or exceeding 16,384 rows per slot fails
 the recording. Only a finished log ends with `closed: true`. After a crash
 use complete lines only. The last line and queued events may be missing.
 
