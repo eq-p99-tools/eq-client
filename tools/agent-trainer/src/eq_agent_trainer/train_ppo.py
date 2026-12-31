@@ -1123,6 +1123,8 @@ def main(argv: list[str] | None = None) -> None:
     run_dir = Path(args.run_dir)
     if args.host_report and args.host_report.resolve() == (run_dir / "report.json").resolve():
         parser.error("--host-report must be separate from the trainer's report.json")
+    if args.host_report and args.host_report.exists():
+        parser.error("--host-report already exists, choose a new path for this run")
     run_dir.mkdir(parents=True, exist_ok=True)
     live_ckpt = run_dir / "model_best.pt"
 

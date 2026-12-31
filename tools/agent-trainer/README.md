@@ -84,7 +84,8 @@ for a fixed best guess is
 uv run python -m eq_agent_trainer.train_ppo --init-checkpoint model.pt --run-dir runs/fixed --no-learn --deterministic --host-report runs/fixed/host.json
 ```
 
-Give the host a fresh path for `--run-report`. With `--host-report` the
+Give the host a fresh path for `--run-report`. The trainer refuses a
+pre-existing report. With `--host-report` the
 trainer exits once that file is published and all clients disconnect.
 Without it, stop the trainer with Ctrl+C. The trainer
 writes `report.json` in the run directory. A kept rollout has at least

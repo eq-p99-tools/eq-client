@@ -1040,3 +1040,29 @@ def test_auto_exit_waits_for_publication_and_last_connection(
         assert server._server is None
 
     asyncio.run(run())
+
+
+def test_refuse_old_host_report_before_creating_a_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from eq_agent_trainer.train_ppo import main
+
+    host = tmp_path / "host.json"
+    host.write_text('{"version":1}', encoding="utf-8")
+    run = tmp_path / "run"
+    with pytest.raises(SystemExit) as exc:
+        main(
+            [
+                "--init-checkpoint",
+                "unused",
+                "--run-dir",
+                str(run),
+                "--no-learn",
+                "--host-report",
+                str(host),
+            ]
+        )
+    assert exc.value.code == 2
+    assert "--host-report already exists" in capsys.readouterr().err
+    assert not run.exists()
+    assert host.read_text(encoding="utf-8") == '{"version":1}'
