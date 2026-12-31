@@ -413,6 +413,30 @@ fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
 }
 
 #[test]
+fn a_returning_guest_does_not_inherit_the_previous_lifes_buff_timer() {
+    let mut rig = buffed_party();
+    rig.receive(ClientEvent::World(WorldEvent::Death(eq_client_core::Death {
+        spawn_id: 42,
+        killer_id: 77,
+        corpse_id: 42,
+        bind_zone_id: 0,
+        killing_blow: None,
+        corpse_name: None,
+    })));
+    assert!(!rig.host.preparing_buffs(rig.now));
+    rig.receive(ClientEvent::World(WorldEvent::Despawn(42)));
+    add_wounded_guest(&mut rig);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 100,
+    }));
+    assert!(rig.host.preparing_buffs(rig.now));
+    rig.host
+        .apply(&effect(9, 42, 75, 4), rig.now, &mut rig.output);
+    assert!(!rig.host.preparing_buffs(rig.now));
+}
+
+#[test]
 fn the_cleric_renews_a_self_buff_after_seeing_it_disappear() {
     let mut rig = buffed_party();
     rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
