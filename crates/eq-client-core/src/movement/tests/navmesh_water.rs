@@ -229,6 +229,17 @@ fn one_already_under_water_is_led_out_however_far_it_is() {
 }
 
 #[test]
+fn a_planned_crossing_cannot_borrow_the_rescue_allowance() {
+    let (world, mesh) = pools(60.0);
+    let ends = (Vec3::new(0., -28., 0.), Vec3::new(-140., 0., 0.));
+    let strict = mesh.with_strict_breath();
+    let (short, _) = search(&strict, &world, ends, Some(5.));
+    assert!(!matches!(short, PathProgress::Found(_)), "{short:?}");
+    let (enough, _) = search(&strict, &world, ends, Some(150.));
+    assert!(matches!(enough, PathProgress::Found(_)), "{enough:?}");
+}
+
+#[test]
 fn a_place_under_water_is_swum_to_and_from() {
     let (world, mesh) = lake();
     let bank = Vec3::new(-80.0, 0.0, 0.0);

@@ -484,3 +484,214 @@ fn a_slow_swimmer_comes_up_at_the_near_place_and_not_at_a_far_one_in_line() {
     let under = longest_under(SLOW, 0.0, 0.1);
     assert!(under < 100.0, "{under} with the head under");
 }
+
+fn agent_water(ground: &Triangles) -> (CollisionWorld, Arc<NavMesh>) {
+    let world = with_body(CollisionWorld::new(ground.clone()).unwrap())
+        .with_body_regions(1.9, false)
+        .with_liquids(Pool {
+            top: SURFACE,
+            liquid: Liquid::Water,
+        })
+        .with_swim_origin(3.);
+    let mesh = Arc::new(
+        NavMesh::build_in(
+            ground,
+            Some(&world),
+            &Settings::walker(HEIGHT),
+            1,
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .0,
+    );
+    (world, mesh)
+}
+
+fn steer_agent(bench: &mut Bench, guide: Option<crate::driver::Guidance>) {
+    if let Some(g) = guide {
+        bench.script.faces = g.heading;
+        bench.viewing.look = g.stroke.unwrap_or_default();
+
+        let at = bench.online.world().player().unwrap().position.heading;
+        if g.advance
+            && g.heading
+                .is_none_or(|h| eq_client_core::movement::frame::arc(at, h).abs() <= 32.)
+        {
+            bench.hold(&[Act::Forward]);
+        } else {
+            bench.release();
+        }
+    } else {
+        bench.release();
+    }
+}
+
+/// Drive the agent through actual movement frames and acknowledge every
+/// proposal. The leader moves after the first request so a stale goal fails.
+fn agent_basin(follow: bool, offshore: Option<f32>) {
+    use crate::driver::{Driver, Frame};
+    use eq_client_assets::ui::InstalledClient;
+    use eq_client_core::{SpawnKind, WorldEvent, world_position};
+    let ground = if offshore.is_some() {
+        basin(&[(-240., -20.), (10., -20.), (50., 0.), (90., 0.)])
+    } else {
+        lake()
+    };
+    let (world, mesh) = agent_water(&ground);
+    let start = if let Some(distance) = offshore {
+        Vec3::new(50. - distance, -10., 0.)
+    } else if follow {
+        Vec3::new(-75., 0., 0.)
+    } else {
+        Vec3::new(-12., -10., 0.)
+    };
+    let mut bench = Bench::new(world, start + Vec3::Y * 3., 0.);
+    bench.controls.granted.speed = Some(FAST.0);
+    bench.controls.granted.swim = Some(SwimCalibration {
+        forward: FAST.1,
+        ..WET_SWIMMER
+    });
+    bench.controls.vertical.airborne = Some(AirborneController::default());
+    let mut leader = super::session::pet(72, 1);
+    leader.race = 1;
+    leader.gender = 0;
+    leader.kind = SpawnKind::Player;
+    leader.size = 6.;
+    leader.pet_owner = None;
+    leader.position = world_position([52., 3., 0.], 0.);
+    bench.online.spawn_entry(72, leader);
+    let rev = bench.online.world.spawn(72).unwrap().revision;
+    let mut driver = Driver::default();
+    let mut stroked = false;
+    let mut receipts = 0;
+    let mut last = None;
+    for tick in 0..3600 {
+        if tick == 120 && follow {
+            bench.news([WorldEvent::Position {
+                spawn_id: 72,
+                position: world_position([75., 3., 0.], 0.),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+        }
+        let feet = bench.origin() - Vec3::Y * 3.;
+        let wet = bench.collision.in_swimmable_water(feet, HEIGHT);
+        let arrived = if offshore.is_some() {
+            feet.x > 56.
+        } else if follow {
+            feet.x > 68.
+        } else {
+            feet.x < -38.
+        };
+        if stroked && !wet && arrived {
+            assert!(receipts > 1);
+            return;
+        }
+        let mut step = driver.frame(Frame {
+            world: bench.online.world(),
+            client: InstalledClient::Titanium,
+            body: bench.body,
+            collision: &bench.collision,
+            mesh: Some(mesh.clone()),
+            instant: bench.now,
+            swims: Some(BREATH),
+            airborne: bench.controls.vertical.airborne.as_ref(),
+            now: FRAME * tick,
+        });
+        let guide = if offshore.is_some() {
+            let goal = world_position([60., 0., 0.], 0.);
+            step.navigate(goal.x, goal.y, goal.z, 2.)
+        } else if follow {
+            step.stick(72, rev, 5., false)
+        } else {
+            step.recover()
+        };
+        stroked |= wet && guide.is_some_and(|g| g.stroke.is_some());
+        steer_agent(&mut bench, guide);
+        if driver.failure().is_some() {
+            last = driver.failure();
+        }
+        let commands = bench.frame(FRAME);
+        grant(&mut bench, &commands);
+        for request in commands.into_iter().filter_map(moved) {
+            if request.command.mode == eq_client_core::MovementMode::Swim {
+                receipts += 1;
+                if receipts == 1 && offshore.is_some() {
+                    bench.refuse(&request, "refused");
+                    continue;
+                }
+            }
+            bench.accept(&request);
+        }
+    }
+    panic!(
+        "at {:?}, stroke {stroked}, last failure {last:?}",
+        bench.origin()
+    );
+}
+
+#[test]
+fn agent_swims_after_a_moving_leader() {
+    agent_basin(true, None);
+}
+
+#[test]
+fn agent_recovers_to_the_nearer_bank() {
+    agent_basin(false, None);
+}
+
+#[test]
+fn agent_resumes_after_a_refused_stroke_and_walks_ashore() {
+    for distance in [32., 96., 195.] {
+        agent_basin(false, Some(distance));
+    }
+}
+
+#[test]
+fn agent_stays_ashore_when_the_tunnel_exceeds_the_budget() {
+    use crate::driver::{Driver, Frame};
+    use eq_client_core::world_position;
+    let ground = [
+        basin(&[
+            (-150., 0.),
+            (-110., 0.),
+            (-50., -30.),
+            (50., -30.),
+            (110., 0.),
+            (150., 0.),
+        ]),
+        roof(&[(-30., 20.), (-29.9, -20.), (29.9, -20.), (30., 20.)]),
+    ]
+    .concat();
+    let (world, mesh) = agent_water(&ground);
+    let bench = Bench::new(world, Vec3::new(-140., 3., 0.), 0.);
+    let goal = world_position([140., 0., 0.], 0.);
+    for swims in [None, Some(10.), Some(BREATH)] {
+        let mut driver = Driver::default();
+        for tick in 0..240 {
+            let result = driver
+                .frame(Frame {
+                    world: bench.online.world(),
+                    client: eq_client_assets::ui::InstalledClient::Titanium,
+                    body: bench.body,
+                    collision: &bench.collision,
+                    mesh: Some(mesh.clone()),
+                    instant: bench.now,
+                    swims,
+                    airborne: None,
+                    now: FRAME * tick,
+                })
+                .navigate(goal.x, goal.y, goal.z, 1.);
+            if result.is_some_and(|g| g.advance) {
+                assert_eq!(swims, Some(BREATH));
+                break;
+            }
+            if driver.failure().is_some() {
+                assert_ne!(swims, Some(BREATH));
+                break;
+            }
+            assert!(tick < 239);
+        }
+    }
+}

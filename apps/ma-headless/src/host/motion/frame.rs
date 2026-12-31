@@ -13,6 +13,19 @@ use eq_client_movement::{Attack, InputReads, KeyFacts, Online, StepState, Viewin
 use std::time::Instant;
 
 impl Motion {
+    pub(in crate::host) fn swim_distance(
+        &self,
+        world: &ClientWorld,
+        air: &eq_client_movement::breath::AirState,
+    ) -> Option<f32> {
+        air.swim_distance(
+            world,
+            &self.spells,
+            &self.controls,
+            self.placements.revision(),
+        )
+    }
+
     pub(in crate::host) fn advance(
         &mut self,
         world: &ClientWorld,
@@ -20,6 +33,7 @@ impl Motion {
         now: Instant,
         agent: &mut AgentController,
         slot: u32,
+        air: &eq_client_movement::breath::AirState,
     ) {
         if self.swim_stop.is_some() && self.controls.waiting() {
             return;
@@ -35,6 +49,7 @@ impl Motion {
             return;
         }
         let mut inputs = InputReads {
+            swim_distance: self.swim_distance(world, air),
             keys: KeyFacts {
                 board: Keyboard::default(),
                 scripted: ActSet::NONE,

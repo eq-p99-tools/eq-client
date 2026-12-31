@@ -99,6 +99,60 @@ fn frame(rig: &mut Rig, cache: &mut ZoneCache, tick: u64) -> Instant {
 }
 
 #[test]
+fn crossings_use_remaining_air_even_when_a_surface_hop_hides_the_gauge() {
+    use eq_client_core::movement::{SwimCalibration, water};
+    let budget = |rig: &Rig| {
+        rig.host
+            .motion
+            .swim_distance(&rig.host.world, &rig.host.air)
+    };
+    let mut cache = ready_zone();
+    for buff in [None, Some(73), Some(74)] {
+        let mut rig = swimmer(true, buff);
+        frame(&mut rig, &mut cache, 0);
+        assert_eq!(budget(&rig), None);
+        rig.host.motion.test_controls().granted.swim = Some(SwimCalibration {
+            forward: 1.7,
+            walk: 1.46,
+            strafe: 0.7,
+            backward: 0.,
+            set: water::LIQUID_5,
+            slower: water::LIQUID_6_TO_8,
+        });
+        if buff.is_some() {
+            assert_eq!(budget(&rig), (buff == Some(73)).then_some(f32::MAX));
+            continue;
+        }
+        let speed =
+            eq_client_movement::breath::swim_speed(rig.host.motion.test_controls()).unwrap();
+        assert_eq!(budget(&rig), Some(5. * speed));
+        for tick in 1..=10 {
+            frame(&mut rig, &mut cache, tick);
+            let left = 10 - u16::try_from(tick).unwrap();
+            assert_eq!(
+                budget(&rig),
+                (left > 0).then_some(f32::from(left) * speed * 0.5)
+            );
+        }
+        rig.receive(ClientEvent::World(WorldEvent::Position {
+            spawn_id: 9,
+            position: WorldPosition {
+                z: -1.,
+                ..WorldPosition::default()
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        }));
+        frame(&mut rig, &mut cache, 10);
+        assert!(rig.host.air.air().is_none());
+        assert_eq!(budget(&rig), None);
+        frame(&mut rig, &mut cache, 11);
+        assert_eq!(budget(&rig), Some(5. * speed));
+    }
+}
+
+#[test]
 fn a_submerged_host_reports_once_after_ten_ticks_without_changing_hp() {
     let mut rig = swimmer(true, None);
     let mut cache = ready_zone();

@@ -2996,6 +2996,8 @@ pub struct Attack {
 /// the frame.
 #[allow(clippy::struct_excessive_bools)] // Each is its own fact of the frame.
 pub struct InputReads<'a> {
+    /// Verified submerged distance for agent travel, including an air reserve.
+    pub swim_distance: Option<f32>,
     /// The keys.
     pub keys: KeyFacts,
     /// The frame's length by the engine's clock. None where no clock runs.

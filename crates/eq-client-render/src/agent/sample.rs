@@ -100,6 +100,7 @@ impl Sample<'_, '_> {
                 target_reachable: None,
                 clearance_rays: clearance(collision, axes::from_world(point), at.heading),
             },
+            water: Some(collision.clone()),
             nav_target: sight.map(|(key, _)| key),
         })
     }

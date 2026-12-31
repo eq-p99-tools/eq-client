@@ -38,7 +38,7 @@ use eq_client_core::{
 /// Admission-scoped adapter around the typed air counter.
 #[derive(Resource, Default)]
 pub(super) struct State {
-    air: AirState,
+    pub(super) air: AirState,
     heat: lava::Heat,
 }
 

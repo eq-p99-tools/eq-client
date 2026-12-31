@@ -79,6 +79,7 @@ impl Host {
                     target_los: None,
                     clearance_rays: [30.; 8],
                 },
+                water: None,
                 nav_target: None,
             },
             radius: &|_| Some(2.),

@@ -340,7 +340,20 @@ impl Pursuit<'_> {
         false
     }
 
-    pub(crate) fn assess(&mut self, actor: &mut ActorObs, facts: TargetEvidence) {
+    pub(crate) fn assess(
+        &mut self,
+        actor: &mut ActorObs,
+        facts: TargetEvidence,
+        water: Option<&eq_client_core::movement::CollisionWorld>,
+    ) {
+        let swimming = actor.kind == ActorKind::Npc
+            && water.is_some_and(|w| {
+                w.liquid_at(eq_client_core::render_vector(actor.pos).into())
+                    == Some(eq_client_core::movement::Liquid::Water)
+            });
+        if swimming {
+            actor.combat.goal_authorized = false;
+        }
         if let Some(filter) = self.tag_filter {
             actor.combat.goal_authorized &= filter.matches(actor);
         }
@@ -349,6 +362,10 @@ impl Pursuit<'_> {
             self.state.trails.remove(&key);
             return;
         }
+        self.assess_chase(actor, key, swimming);
+    }
+
+    fn assess_chase(&mut self, actor: &mut ActorObs, key: Key, swimming: bool) {
         let contact = self.victims.contact(key, self.me.spawn_id, self.group);
         let recent = contact.is_some_and(|hit| self.now.saturating_sub(hit) < STALL);
         // A chase given up for danger or distance ends with its contact.
@@ -391,6 +408,11 @@ impl Pursuit<'_> {
             self.state.trails.entry(key).or_insert(candidate)
         };
         trail.refresh(hit, actor.distance);
+        if swimming {
+            trail.abandoned = true;
+            trail.finishing = false;
+            return;
+        }
         if actor.combat.is_hitting_me || actor.combat.hitting_group_member.is_some() {
             trail.finishing = false;
             // Bridge the last swing to the first pursuit decision. The

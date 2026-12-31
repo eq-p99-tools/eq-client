@@ -113,11 +113,61 @@ pub struct AirState {
     drowning_records: Option<u32>,
 }
 
+/// Slower of the two granted horizontal stroke speeds, for both walking
+/// scripts and agent routes.
+#[must_use]
+pub fn swim_speed(controls: &crate::Controls) -> Option<f32> {
+    use eq_client_core::movement::water::WetCaps;
+    let swim = controls.granted.swim?;
+    let speed = [swim.set, swim.slower]
+        .map(|set| WetCaps::new(set, swim.forward, 0.).horizontal)
+        .into_iter()
+        .fold(f32::MAX, f32::min);
+    (speed.is_finite() && speed > 0.).then_some(speed)
+}
+
 impl AirState {
     /// The air meter, when the head is known to be submerged.
     #[must_use]
     pub const fn air(&self) -> Option<Air> {
         self.breath.air()
+    }
+
+    /// Distance an agent can plan to swim under water. Reserve half the
+    /// remaining air for turns and delays. On land the current sample only
+    /// says the head is in air, so check the actual underwater effects too.
+    pub fn swim_distance(
+        &self,
+        world: &ClientWorld,
+        spells: &impl SpellNames,
+        controls: &crate::Controls,
+        placement: u64,
+    ) -> Option<f32> {
+        let speed = swim_speed(controls)?;
+        let player = world.player()?;
+        if !world.can(Capability::Swimming)
+            || self.admission != Some((world.session_id()?, player.spawn_id))
+            || self.placement != placement
+            || self.drowning_records != Some(world.drowning_records())
+            || !matches!(
+                self.probe?,
+                (
+                    _,
+                    Ok(Sample::CanBreathe | Sample::Submerged(_))
+                        | Err(Unavailable::MovementPending)
+                )
+            )
+        {
+            return None;
+        }
+        match submerged(world, spells, player).ok()?.0 {
+            Sample::CanBreathe => Some(f32::MAX),
+            Sample::Submerged(capacity) => {
+                let left = u16::try_from(self.breath.available(capacity)).unwrap_or(u16::MAX);
+                (left > 0).then_some(f32::from(left) * speed * 0.5)
+            }
+            Sample::Unknown => None,
+        }
     }
 
     /// The latest observation or reason it could not be made.

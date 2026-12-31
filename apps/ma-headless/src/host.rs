@@ -1171,7 +1171,7 @@ impl Host {
         if let Some(agent) = &mut self.controller {
             self.queue.sample(&self.world, &self.motion, now);
             self.motion
-                .advance(&self.world, &self.queue, now, agent, self.slot);
+                .advance(&self.world, &self.queue, now, agent, self.slot, &self.air);
         }
     }
 }

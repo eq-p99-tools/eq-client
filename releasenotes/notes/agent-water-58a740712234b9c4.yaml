@@ -1,0 +1,3 @@
+---
+fixes:
+  - "Agents can swim after a group member or return to camp across water when they have enough air. If the route fails in water, they try to reach a nearby bank."

@@ -1203,6 +1203,13 @@ impl Route {
         }
     }
 
+    /// Whether the way ahead includes a planned swim. A bank approach
+    /// may enter the water a step before the first vertical stroke.
+    #[must_use]
+    pub fn includes_swim(&self) -> bool {
+        self.swum.is_some() || self.crossings.contains(&Some(Passage::Swim))
+    }
+
     /// How steeply a swimmer at `feet` looks up or down for the stretch of
     /// water they are on, in radians; None on foot. A stroke rises by the sine
     /// of the look at about twice the speed it goes across. Toward ground over

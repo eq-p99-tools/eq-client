@@ -17,7 +17,6 @@ use eq_client_core::{
         CollisionWorld, Ducked, GridNavigator, Leap, Ledges, Navigator, PathProgress,
         Scope as SearchScope, SearchRequest,
         navmesh::{MeshNavigator, NavMesh},
-        water::WetCaps,
     },
 };
 use std::sync::{
@@ -145,11 +144,7 @@ pub(super) fn swims(
     controls: &crate::motion::Controls,
     spells: Option<&crate::spellbook::SpellNames>,
 ) -> Option<f32> {
-    let swim = controls.granted.swim?;
-    let speed = [swim.set, swim.slower]
-        .map(|set| WetCaps::new(set, swim.forward, 0.0).horizontal)
-        .into_iter()
-        .fold(f32::MAX, f32::min);
+    let speed = eq_client_movement::breath::swim_speed(controls)?;
     Some(
         crate::breath::seconds(online.world(), spells?)
             .map_or(f32::MAX, |held| held * speed * BREATH),
@@ -516,6 +511,7 @@ pub(super) fn prepare(
         finish,
         ducks,
         swims,
+        strict_breath: false,
     };
     let (route, standing) = plan.build(
         world,

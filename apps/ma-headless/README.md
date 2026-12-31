@@ -432,6 +432,13 @@ including water breathing from race, equipment and active spells. Unknown
 modifiers withhold a report. Only a session that requests client drowning
 reports gets one, and the server remains responsible for HP changes.
 
+For a route to camp, a chosen point or a group member, the agent can
+plan a swim only with a swim grant and a known air supply. Each dive
+must fit within half the remaining air at the slower granted swim speed.
+A brief surface hop can hide the meter before the air has refilled.
+Confirmed water breathing removes the time limit. If a route fails in
+deep water, the agent aims up while looking for a way to a nearby bank.
+
 At logout an idle swimmer can still be sinking. The slot waits for the
 outstanding movement receipt, sends a stop at the confirmed position and
 waits for acceptance before sitting and camping. A refused stop gets a fresh

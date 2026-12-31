@@ -374,6 +374,7 @@ impl Motion {
                 target_reachable: None,
                 clearance_rays: clearance(&floor.collision, origin, at.heading),
             },
+            water: Some(floor.collision.clone()),
             nav_target: sight.map(|(key, _)| key),
         })
     }

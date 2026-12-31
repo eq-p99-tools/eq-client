@@ -316,6 +316,7 @@ mod tests {
             let now = Duration::from_millis(tick * 50);
             let guide = driver
                 .frame(Frame {
+                    swims: None,
                     world: &world,
                     client: client(),
                     body,

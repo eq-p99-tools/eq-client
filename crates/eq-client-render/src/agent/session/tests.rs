@@ -107,6 +107,7 @@ fn frame<'a>(
             stuck: false,
             in_combat: false,
             assisted: None,
+            water: None,
             nav_target: None,
             nav_hint: NavHintObs {
                 navmesh_ready: true,

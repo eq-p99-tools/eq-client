@@ -80,6 +80,7 @@ struct Steering {
     strafe: f32,
     heading: Option<f32>,
     direct: bool,
+    stroke: Option<f32>,
 }
 
 fn axis(value: f32) -> f32 {
@@ -130,6 +131,7 @@ impl Steering {
             strafe: axis(strafe),
             heading: (turn != 0.).then(|| (at - turn * TURN_RATE * span).rem_euclid(FULL_TURN)),
             direct: true,
+            stroke: None,
         }
     }
     fn guided(guide: Guidance, at: f32) -> Self {
@@ -139,6 +141,7 @@ impl Steering {
         Self {
             forward: f32::from(guide.advance && aligned),
             heading: guide.heading,
+            stroke: guide.stroke,
             ..Self::default()
         }
     }
@@ -277,7 +280,7 @@ impl AgentMovement {
 
     fn resolve(
         &mut self,
-        intent: &LocomotionIntent,
+        agent: &mut AgentController,
         reads: &InputReads<'_>,
         state: &StepState<'_>,
         mesh: Option<Arc<NavMesh>>,
@@ -286,17 +289,44 @@ impl AgentMovement {
         let world = reads.online.world();
         let player = world.player()?;
         let at = state.controls.steering_heading(player.position);
+        let intent = agent.motion(now).clone();
+        // Idle includes lost control leases and the stop before camp.
+        // Neither authorizes the driver to start a new stroke.
+        if intent == LocomotionIntent::Idle {
+            return None;
+        }
+        let crossing = agent.goal().permits_crossing(&intent);
+        let body = reads.spawned?.0;
+        let collision = reads.collision?;
+        let feet = glam::Vec3::from_array(eq_client_core::render_position(player.position))
+            - glam::Vec3::Y * body.feet_offset;
+        let wet = collision.in_swimmable_water(feet, body.height);
+        // During a surface hop the origin can briefly be in air. Finish
+        // the exit until there is ground under the swimmer.
+        let recovering = self.driver.recovering() && (wet || collision.support(feet).is_none());
+        let swims = reads
+            .swim_distance
+            .filter(|_| crossing || wet || recovering);
         let frame = Frame {
             world,
             client: reads.client,
-            body: reads.spawned?.0,
-            collision: reads.collision?,
+            body,
+            collision,
+            swims,
             mesh,
             airborne: state.controls.vertical.airborne.as_ref(),
             instant: now,
             now: now.saturating_duration_since(*self.start.get_or_insert(now)),
         };
-        let goal = match *intent {
+        if recovering || wet && (!crossing || self.driver.blocked() || swims.is_none()) {
+            return self
+                .driver
+                .frame(frame)
+                .recover()
+                .map(|g| Steering::guided(g, at));
+        }
+        let recovery = wet.then(|| frame.clone());
+        let goal = match intent {
             LocomotionIntent::Idle => return None,
             LocomotionIntent::Steer {
                 forward,
@@ -304,7 +334,18 @@ impl AgentMovement {
                 turn,
             } => {
                 self.driver.clear();
-                return Some(Steering::direct(forward, strafe, turn, at, reads.delta?));
+                let mut direct = Steering::direct(forward, strafe, turn, at, reads.delta?);
+                // Raw axes never authorize a swim, even for a travel goal.
+                let yaw = eq_client_core::render_heading(at) + std::f32::consts::PI;
+                let reach = state.controls.granted.speed.unwrap_or(0.) * reads.delta?.as_secs_f32()
+                    + body.size;
+                let end = feet
+                    + eq_client_movement::camera_relative_direction(strafe, forward, yaw) * reach;
+                if collision.water_entry(feet, end, body.height).is_some() {
+                    direct.forward = 0.;
+                    direct.strafe = 0.;
+                }
+                return Some(direct);
             }
             LocomotionIntent::FaceHeading(goal) => {
                 self.driver.clear();
@@ -332,6 +373,16 @@ impl AgentMovement {
                 stop_radius,
             } => self.driver.frame(frame).navigate(x, y, z, stop_radius),
         };
+        if let Some(frame) = recovery
+            && goal.is_none_or(|g| !g.advance)
+        {
+            let guide = if self.driver.searching() {
+                Some(Guidance::surface())
+            } else {
+                self.driver.frame(frame).recover()
+            };
+            return guide.map(|g| Steering::guided(g, at));
+        }
         Some(goal.map_or_else(Steering::default, |guide| Steering::guided(guide, at)))
     }
 
@@ -368,11 +419,15 @@ impl AgentMovement {
                 agent.release_steering();
                 return StepOutput::default();
             }
-            let intent = agent.motion(now);
-            let steering = self.resolve(intent, reads, state, mesh, now);
+            let steering = self.resolve(agent, reads, state, mesh, now);
             self.track_wait(now);
             if let Some(steer) = steering {
                 let owner = self.owner.get_or_insert_with(|| Arc::new(()));
+                if let Some(stroke) = steer.stroke
+                    && let Some(view) = &mut reads.viewing
+                {
+                    view.look = stroke;
+                }
                 reads.keys.script_active = true;
                 reads.keys.script_steers = true;
                 reads.keys.scripted = steer.acts();
@@ -387,7 +442,7 @@ impl AgentMovement {
                 }
             } else if self.owner.is_some()
                 || !self.driver.searching()
-                || *intent != LocomotionIntent::Idle
+                || *agent.motion(now) != LocomotionIntent::Idle
             {
                 // After a stall the next decision can be a beat away. A held
                 // search has no authority to move until it is requested again.
@@ -501,6 +556,7 @@ mod tests {
             (world, revision)
         };
         let hold = Guidance {
+            stroke: None,
             heading: None,
             advance: false,
             remaining: 0.,
@@ -568,6 +624,7 @@ mod tests {
     #[test]
     fn turn_before_advancing_and_hold_at_destination() {
         let guide = Guidance {
+            stroke: None,
             heading: Some(5.),
             advance: true,
             remaining: 10.,

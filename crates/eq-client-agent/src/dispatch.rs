@@ -438,6 +438,7 @@ pub(crate) mod tests {
                     target_los: None,
                     clearance_rays: [30.0; 8],
                 },
+                water: None,
                 nav_target: None,
             };
             self.owner

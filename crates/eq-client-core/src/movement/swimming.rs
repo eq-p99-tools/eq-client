@@ -190,7 +190,8 @@ impl CollisionWorld {
 
     /// Shortens an ordinary move to the first swimmable part of its path.
     /// The prefix test sees BSP leaves that an endpoint-only test could skip.
-    pub(super) fn water_entry(&self, from: Vec3, to: Vec3, height: f32) -> Option<Vec3> {
+    #[must_use]
+    pub fn water_entry(&self, from: Vec3, to: Vec3, height: f32) -> Option<Vec3> {
         let water = self.liquids.as_ref()?;
         if self.in_swimmable_water(from, height) {
             return Some(from);

@@ -29,6 +29,8 @@ pub struct ObservationInput {
     pub assisted: Option<AssistSelection>,
     /// Geometry measured from this snapshot's player position and heading.
     pub nav_hint: NavHintObs,
+    /// Current water regions for the host-only pursuit rule.
+    pub water: Option<eq_client_core::movement::CollisionWorld>,
     /// Spawn and revision checked by any target-specific navigation query.
     pub nav_target: Option<(u16, u64)>,
 }
@@ -107,7 +109,7 @@ pub fn observe<R: Into<crate::ModelRadius>>(
                     (goal, tick.assisted, hold),
                     &resources.group,
                     &radius,
-                    |actor, facts| pursuit.assess(actor, facts),
+                    |actor, facts| pursuit.assess(actor, facts, tick.water.as_ref()),
                 )
                 .ok_or(ObservationGap::Admission)
         };
@@ -270,6 +272,7 @@ mod tests {
                 stuck: false,
                 in_combat: false,
                 assisted: None,
+                water: None,
                 nav_target: None,
                 nav_hint: NavHintObs {
                     navmesh_ready: true,
@@ -1398,6 +1401,35 @@ mod tests {
             let frame = chase_at(&mut scene, 188., 2);
             assert_eq!(frame.target.unwrap().combat.goal_authorized, allowed);
         }
+    }
+
+    #[test]
+    fn water_ends_the_pursuit_until_fresh_contact() {
+        use eq_client_core::movement::{CollisionWorld, Liquid, Liquids};
+        struct Lake;
+        impl Liquids for Lake {
+            fn within(&self, _: glam::Vec3, _: glam::Vec3) -> Option<Box<dyn Liquids>> {
+                Some(Box::new(Lake))
+            }
+            fn liquid_at(&self, _: glam::Vec3) -> Option<Liquid> {
+                Some(Liquid::Water)
+            }
+            fn passes_through(&self, _: glam::Vec3, _: glam::Vec3, liquid: Liquid) -> bool {
+                liquid == Liquid::Water
+            }
+        }
+        let mut scene = moving_runner();
+        assert!(chase_at(&mut scene, 30., 1).goal_has_live_target);
+        let mut tick = scene.tick();
+        tick.elapsed = Duration::from_secs(2);
+        tick.water = Some(
+            CollisionWorld::new([[[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]])
+                .unwrap()
+                .with_liquids(Lake),
+        );
+        let wet = scene.frame(tick).unwrap();
+        assert!(!wet.goal_has_live_target);
+        assert!(!chase_at(&mut scene, 28., 3).goal_has_live_target);
     }
 
     #[test]
