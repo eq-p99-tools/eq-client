@@ -165,7 +165,22 @@ pub fn input(
     probe: Probe,
     allowed: bool,
 ) -> Result<Vec3, &'static str> {
-    forecast(collision, world, client, previous, probe, allowed).map(|forecast| forecast.next)
+    input_then(collision, world, client, previous, probe, None, allowed)
+}
+
+/// Take the proposed step under its actual physics. A hovering body may never
+/// touch down, so verify the landing if suspension ends just after that step.
+pub(crate) fn input_then(
+    collision: &CollisionWorld,
+    world: &ClientWorld,
+    client: InstalledClient,
+    previous: Option<&AirborneController>,
+    probe: Probe,
+    after: Option<VerticalPhysics>,
+    allowed: bool,
+) -> Result<Vec3, &'static str> {
+    forecast(collision, world, client, previous, probe, after, allowed)
+        .map(|forecast| forecast.next)
 }
 
 fn forecast(
@@ -174,6 +189,7 @@ fn forecast(
     client: InstalledClient,
     previous: Option<&AirborneController>,
     probe: Probe,
+    after: Option<VerticalPhysics>,
     allowed: bool,
 ) -> Result<Forecast, &'static str> {
     let Probe {
@@ -189,7 +205,7 @@ fn forecast(
     }
     let mut trial = previous.cloned().unwrap_or_default();
     let _ = trial.take_landing(); // A prior sample's report is not this forecast's contact.
-    let course = Course {
+    let mut course = Course {
         collision,
         world,
         client,
@@ -203,6 +219,10 @@ fn forecast(
     };
     let aloft = trial.clone();
     let next = course.step(&mut trial, feet, delta, seconds, jump);
+    if let Some(after) = after {
+        course.physics = after;
+        course.steering = Vec3::ZERO;
+    }
     let mut at = next;
     let mut before = None;
     let mut flight = Flight {
@@ -323,6 +343,7 @@ pub fn leg(
                 jump: None,
                 physics,
             },
+            None,
             allowed,
         )?;
         let next = next.landing.unwrap_or(next.next);
@@ -402,7 +423,7 @@ pub(crate) fn lands(
     /// How far from where it was to land a jump may end, for the route to take
     /// it as over.
     const ABOUT: f32 = 4.0;
-    forecast(collision, world, client, previous, probe, harm)
+    forecast(collision, world, client, previous, probe, None, harm)
         .ok()
         .and_then(|forecast| forecast.landing)
         .is_some_and(|landing| {
@@ -518,6 +539,33 @@ mod tests {
             jump: None,
             physics: physics(),
         }
+    }
+
+    #[test]
+    fn a_hovering_step_still_needs_a_safe_landing_if_suspension_ends() {
+        let probe = Probe {
+            physics: VerticalPhysics {
+                gravity: 0.0,
+                air_factor: 0.625,
+                steers_in_air: true,
+                ..physics()
+            },
+            ..leaving()
+        };
+        let check = |floor, allowed| {
+            input_then(
+                &platform(floor),
+                &ClientWorld::default(),
+                InstalledClient::Titanium,
+                None,
+                probe,
+                Some(physics()),
+                allowed,
+            )
+        };
+        assert_eq!(check(false, true), Err(UNKNOWN_LANDING));
+        assert_eq!(check(true, false), Err(TOO_HIGH));
+        assert!(check(true, true).is_ok());
     }
 
     #[test]

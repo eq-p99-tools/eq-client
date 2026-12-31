@@ -23,7 +23,7 @@ fn floor(y: f32, a: f32, b: f32) -> [[[f32; 3]; 3]; 2] {
 }
 
 /// Two floors 40 wide that meet at `x` 0 in a face `height` tall.
-fn ledge(height: f32) -> Vec<[[f32; 3]; 3]> {
+pub(super) fn ledge(height: f32) -> Vec<[[f32; 3]; 3]> {
     let mut ground = floor(0.0, -40.0, 0.0).to_vec();
     ground.extend(floor(height, 0.0, 40.0));
     ground.extend([
@@ -130,6 +130,13 @@ pub(super) fn followed(
         route.walks_as(bench.collision.body_sphere(), Vec::new());
         let airborne = bench.controls.vertical.airborne.as_ref();
         let falling = airborne.is_some_and(|flight| flight.peak().is_some());
+        if falling
+            && airborne.is_some_and(|flight| flight.velocity().abs() < 0.001)
+            && crate::levitation::active(client, &bench.online.world, bench.spells)
+            && crate::walking::reached(feet, goal, 2.0)
+        {
+            return Ok(feet);
+        }
         match route.next_with(&world, (feet, falling), goal, 4096, now) {
             RouteStep::Arrived if !route.partial() => return Ok(feet),
             RouteStep::Searching => bench.script.acts = ActSet::NONE,

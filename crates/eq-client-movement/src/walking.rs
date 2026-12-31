@@ -134,6 +134,19 @@ pub fn landing(world: &CollisionWorld, ways: &Ways, feet: Vec3, body: PlayerBody
         .map_or(feet, |floor| feet.with_y(floor))
 }
 
+/// How far a hovering walker hangs above the goal, right over its floor but
+/// higher than `range`. Walking on brings them no lower, so the walk is over.
+pub fn hangs_over(world: &CollisionWorld, feet: Vec3, goal: Vec3, range: f32) -> Option<f32> {
+    let above = feet.y - goal.y;
+    let near = (feet - goal).with_y(0.0).length() <= range;
+    let floor = || world.ground(feet, 0.0, above + MAX_GROUNDED_STEP);
+    (near && above > range.max(MAX_GROUNDED_STEP))
+        .then(floor)
+        .flatten()
+        .filter(|floor| (floor - goal.y).abs() <= range.min(MAX_GROUNDED_STEP))
+        .map(|_| above)
+}
+
 /// Constraints of a single route search, including any replans.
 pub struct Plan {
     /// The player's measured size and feet offset.
@@ -211,6 +224,18 @@ impl Plan {
 pub fn reached(feet: Vec3, goal: Vec3, range: f32) -> bool {
     let flat = Vec2::new(feet.x - goal.x, feet.z - goal.z).length();
     flat <= range && (feet.y - goal.y).abs() <= range.min(MAX_GROUNDED_STEP)
+}
+
+/// For arrival only, a hovering walker can be over the requested floor
+/// without touching it. Both the body and that floor must be in range.
+pub fn hover_footing(world: &CollisionWorld, feet: Vec3, goal: Vec3, range: f32) -> Vec3 {
+    let above = feet.y - goal.y;
+    if above <= MAX_GROUNDED_STEP || above > range || (feet - goal).with_y(0.0).length() > range {
+        return feet;
+    }
+    world
+        .ground(feet, 0.0, range)
+        .map_or(feet, |floor| feet.with_y(floor))
 }
 
 /// A frame of route following in the host's simulation clock.
@@ -444,6 +469,31 @@ mod tests {
             Vec3::Y * (MAX_GROUNDED_STEP + 0.1),
             12.
         ));
+    }
+
+    #[test]
+    fn hovering_near_a_goal_requires_both_range_and_the_right_floor() {
+        let world = floor();
+        let feet = Vec3::Y * 2.25;
+        let arrived = |goal, range| reached(hover_footing(&world, feet, goal, range), goal, range);
+        assert!(arrived(Vec3::X * 2.9, 3.0));
+        assert!(!arrived(Vec3::ZERO, 2.1));
+        assert!(!arrived(Vec3::X * 3.1, 3.0));
+        assert!(!arrived(Vec3::NEG_Y * 6.0, 20.0));
+        assert!(!arrived(Vec3::Y * 6.0, 20.0));
+    }
+
+    #[test]
+    fn hanging_too_high_right_over_the_goal_is_told_apart() {
+        let world = floor();
+        let feet = Vec3::Y * 10.0;
+        let above = |goal, range| hangs_over(&world, feet, goal, range);
+        assert_eq!(above(Vec3::X * 2.9, 3.0), Some(10.0));
+        // Near enough, not yet there, or over another floor than the goal's.
+        assert_eq!(above(Vec3::ZERO, 12.0), None);
+        assert_eq!(above(Vec3::X * 3.1, 3.0), None);
+        assert_eq!(above(Vec3::Y * 5.0, 3.0), None);
+        assert_eq!(above(Vec3::NEG_Y * 30.0, 3.0), None);
     }
 
     #[test]

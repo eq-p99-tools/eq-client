@@ -342,12 +342,25 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             let searching = route.is_searching();
             let call = std::time::Instant::now();
             // Off the ground, the fall brings the walker to its waypoint.
-            let falling = observed
-                .3
-                .vertical
-                .airborne
-                .as_ref()
-                .is_some_and(|airborne| airborne.peak().is_some());
+            let airborne = observed.3.vertical.airborne.as_ref();
+            let falling = airborne.is_some_and(|airborne| airborne.peak().is_some());
+            // A suspended body can finish over its floor without ever landing.
+            // Keep its real position for steering, collision and zone lines.
+            let suspended = falling
+                && place_range.is_some()
+                && eq_client_movement::levitation::active(
+                    client,
+                    online.world(),
+                    observed
+                        .7
+                        .as_deref()
+                        .map(|book| book as &dyn eq_client_core::world::SpellCatalog),
+                )
+                && !world.in_swimmable_water(feet, height);
+            let hovering = suspended && airborne.is_some_and(|body| body.velocity().abs() < 0.001);
+            let arrival_feet = place_range.filter(|_| hovering).map_or(feet, |range| {
+                eq_client_movement::walking::hover_footing(world, feet, goal, range)
+            });
             let walk = Walk {
                 feet,
                 goal,
@@ -356,9 +369,29 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 now,
             };
             let arrived = in_exit
-                || !falling
+                || (!falling || hovering)
                     && exit.is_none()
-                    && place_range.is_some_and(|range| reached(feet, goal, range));
+                    && place_range.is_some_and(|range| reached(arrival_feet, goal, range));
+            // Right over the place but out of its range, walking on only circles.
+            if let Some(range) = place_range.filter(|_| suspended && !arrived && exit.is_none())
+                && let Some(above) =
+                    eq_client_movement::walking::hangs_over(world, feet, goal, range)
+            {
+                if hovering {
+                    let reason = format!(
+                        "the character hovers {above:.0} above the place, higher than the walk's range of {range:.0}"
+                    );
+                    script.walk_failed(&mut *keys, &mut *mouse, &reason);
+                    return false;
+                }
+                // Still sinking, maybe into range.
+                route.pause_steering(now);
+                script.release_step(&mut *keys, &mut *mouse);
+                if elapsed >= *duration {
+                    script.walk_failed(&mut *keys, &mut *mouse, "walk ran out of time");
+                }
+                return false;
+            }
             let step = walk.next(route, world, arrived);
             let call = call.elapsed();
             if let RouteStep::Toward(toward) = step {
@@ -672,7 +705,13 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     Ok(false)
                 })
             } else if let Some(range) = place_range {
-                Some(walking::end(feet, goal, range, arrived, out_of_time))
+                Some(walking::end(
+                    arrival_feet,
+                    goal,
+                    range,
+                    arrived,
+                    out_of_time,
+                ))
             } else {
                 object_range.map(|range| object_walk_end(distance, range, arrived, out_of_time))
             };

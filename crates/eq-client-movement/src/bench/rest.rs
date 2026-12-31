@@ -715,3 +715,12 @@ fn a_jump_in_a_corner_goes_up_and_comes_down() {
         }
     }
 }
+
+pub(super) fn human(ground: CollisionWorld, height: f32) -> Bench {
+    walker(
+        ground.with_body_region_source(Dry),
+        Vec3::ZERO,
+        Shape::Human,
+        height,
+    )
+}
