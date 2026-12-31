@@ -41,6 +41,9 @@ pub(crate) struct Args {
     /// Write payload-free per-batch IPC timings to a new CSV file on shutdown.
     #[arg(long, value_name = "FILE", requires = "policy")]
     pub ipc_timings: Option<PathBuf>,
+    /// Write final per-slot and group scores to a new JSON file, even without recording.
+    #[arg(long, value_name = "FILE")]
+    pub run_report: Option<PathBuf>,
     /// Seconds from first admission or requested group formation until seated camp.
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub seconds: u64,

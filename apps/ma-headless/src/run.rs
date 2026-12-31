@@ -1,6 +1,7 @@
 //! One 20 Hz simulation and one 10 Hz batch. Only SDK workers and the
 //! trajectory writer can block on their own queues.
 pub(crate) mod camp;
+pub(crate) mod score;
 use crate::{
     Outcome,
     config::{Args, Launch},
@@ -22,6 +23,7 @@ const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Output {
+    pub(crate) scores: score::Scores,
     pub(crate) camps: crate::host::CampZones,
     writer: Option<TrajectoryWriter>,
     missed: u64,
@@ -54,6 +56,7 @@ impl Output {
 
     pub fn record(&mut self, frame: Option<TrajectoryFrame>) {
         let Some(frame) = frame else { return };
+        self.scores.decision(&frame);
         if self.healer == Some(frame.agent_id) || self.timed_out(frame.agent_id) {
             return;
         }
@@ -144,7 +147,14 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     } else {
         None
     };
+    let report = args
+        .run_report
+        .as_ref()
+        .map(|path| score::Report::new(path))
+        .transpose()
+        .map_err(|_| "cannot create run report")?;
     let mut output = Output::open(options)?;
+    output.scores = score::Scores::new(args.sessions);
     output.healer = args.camp_plan.as_ref().and_then(|plan| {
         launches
             .iter()
@@ -179,6 +189,12 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
             service
                 .write_timings(std::io::BufWriter::new(file))
                 .map_err(|_| "IPC timing log incomplete".into()),
+        );
+    }
+    if let Some(file) = report {
+        result = result.and(
+            file.publish(&output.scores)
+                .map_err(|_| "run report incomplete".to_owned()),
         );
     }
     result.and(output.finish().map_err(str::to_owned))

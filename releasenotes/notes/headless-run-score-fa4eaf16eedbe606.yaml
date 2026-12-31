@@ -1,0 +1,2 @@
+features:
+  - 'Use `--run-report FILE` with the headless host to see experience gains, deaths, time to the next blow, wipes, kills and model decisions for a run.'
