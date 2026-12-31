@@ -12,7 +12,7 @@ use eq_client_core::{
     qol::Settings,
     world::{Changes, ClientWorld, Reply, Spawn},
 };
-use eq_client_movement::{Controls, Placements, melee::InputTrace, speed, stance};
+use eq_client_movement::{Controls, Placements, breath, melee::InputTrace, speed, stance};
 use glam::Vec3;
 use std::time::{Duration, Instant};
 
@@ -63,6 +63,9 @@ pub(super) struct Motion {
     decisions: DecisionSpeed,
     start: Option<Instant>,
     previous: Option<Instant>,
+    /// A stationary swim sample sent while preparing to camp.
+    swim_stop: Option<Instant>,
+    swim_stop_attempts: u8,
 }
 
 impl Motion {
@@ -76,6 +79,65 @@ impl Motion {
 
     pub(super) fn at_rest(&self) -> bool {
         !self.controls.moving() && !self.controls.waiting()
+    }
+
+    /// A swimmer sinks even after all steering ends. The session counts
+    /// that vertical delta as travel. Submit one ordinary, checked stop
+    /// at its exact point and heading before the sit and camp pair.
+    pub(super) fn stop_drift(
+        &mut self,
+        world: &ClientWorld,
+        sender: &dyn Sender,
+    ) -> crate::Outcome {
+        use eq_client_core::{HeadingUpdate, MovementMode, MovementRequest, StepCommand};
+        if self.controls.waiting() {
+            return Ok(());
+        }
+        // No replay while a reply is outstanding. A refusal leaves the
+        // slot free for a fresh stamp and the latest accepted position.
+        if self.swim_stop_attempts >= 3 {
+            return Err("three swim stops refused before camp");
+        }
+        let Some((ground, player)) = self.ground.as_ref().zip(world.player()) else {
+            return Ok(());
+        };
+        let origin = Vec3::from_array(eq_client_core::render_position(player.position));
+        if !self.zone.matches(world)
+            || !self.granted(world)
+            || !world.can(eq_client_core::Capability::Swimming)
+            || !self
+                .controls
+                .wet_speed()
+                .is_some_and(|speed| speed <= 0.001)
+            || !ground.collision.in_swimmable_water(
+                origin - Vec3::Y * ground.body.feet_offset,
+                ground.body.height,
+            )
+        {
+            return Ok(());
+        }
+        let stamp = sender.peek(world).ok_or("swim stop unavailable")?;
+        let stop = StepCommand::Move(MovementRequest {
+            mode: MovementMode::Swim,
+            position: player.position,
+            heading: HeadingUpdate::Rate,
+            support: None,
+            vertical_speed: None,
+            history: None,
+            asked: false,
+            deflected: false,
+        });
+        sender
+            .deliver(world, ClientCommand::Step(stamp.on(stop)))
+            .map_err(|_| "swim stop submission failed")?;
+        self.controls.wait_for(
+            world.session_id(),
+            stamp.created,
+            eq_client_movement::PendingKind::Move,
+        );
+        self.swim_stop = Some(stamp.created);
+        self.swim_stop_attempts += 1;
+        Ok(())
     }
 
     pub(super) fn walk_failed(&self) -> bool {
@@ -152,16 +214,28 @@ impl Motion {
         if let Some(moved) = changes.moved.as_ref() {
             self.controls
                 .answered(world.session_id(), moved, None, world.carriers());
+            if self.swim_stop == Some(moved.created) {
+                self.swim_stop = None;
+                if moved.refused.is_none() {
+                    self.swim_stop_attempts = 0;
+                    self.controls.pause_prediction();
+                }
+            }
         }
         for reply in &changes.replies {
             if let Reply::MotionRefused { created, reason } = reply {
                 self.controls.refuse_move(world, *created, reason);
+                if self.swim_stop == Some(*created) {
+                    self.swim_stop = None;
+                }
             }
         }
         if changes.placed.is_some()
             || changes.same_zone_relocation
             || changes.underworld_return.is_some()
         {
+            self.swim_stop = None;
+            self.swim_stop_attempts = 0;
             self.history = PositionHistory::default();
             self.frame_velocity = None;
             self.command_velocity = None;
@@ -170,6 +244,36 @@ impl Motion {
             self.previous = None;
             self.start = Some(now);
             self.ground = None;
+        }
+    }
+
+    /// Use the latest receipt before the next frame can propose a move.
+    pub(super) fn breathe(
+        &self,
+        air: &mut breath::AirState,
+        cache: Option<&mut ZoneCache>,
+        world: &ClientWorld,
+        sender: &dyn Sender,
+        now: Instant,
+    ) {
+        if let Some(amount) = air.advance(
+            now,
+            world,
+            &self.settings,
+            self.placements.revision(),
+            self.controls.liquid_basis(world.session_id(), now),
+            |player| {
+                self.zone
+                    .observe_head(cache, self.ground.as_ref(), world, player, &self.spells)
+            },
+        ) {
+            breath::report(
+                sender,
+                world,
+                now,
+                eq_client_core::hazards::LiquidHazard::Drowning,
+                amount,
+            );
         }
     }
 

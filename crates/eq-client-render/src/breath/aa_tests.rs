@@ -9,6 +9,7 @@ use eq_client_core::{
     inventory::InventoryUpdate,
 };
 use eq_client_core::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
+use eq_client_movement::breath::testing as modifiers;
 use std::collections::BTreeMap;
 
 fn fixture() -> OnlineState {
@@ -553,13 +554,13 @@ fn selected_aa_stamina_depletes_air_then_proposes_the_next_empty_tick() {
         let mut state = AirState::default();
         let start = Instant::now();
         assert_eq!(selected_aa_air_tick(&mut state, &online, start, 0), None);
-        assert_eq!(state.breath.air().unwrap().remaining, capacity);
+        assert_eq!(state.air().unwrap().remaining, capacity);
         for seconds in 1..=capacity {
             assert_eq!(
                 selected_aa_air_tick(&mut state, &online, start, u64::from(seconds)),
                 None
             );
-            assert_eq!(state.breath.air().unwrap().remaining, capacity - seconds);
+            assert_eq!(state.air().unwrap().remaining, capacity - seconds);
         }
         assert_eq!(
             selected_aa_air_tick(&mut state, &online, start, u64::from(capacity) + 1),

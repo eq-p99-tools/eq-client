@@ -39,13 +39,13 @@ fn a_drowning_record_from_the_server_empties_air_while_the_head_is_under() {
         state.advance(at(0), online.world(), &qol, 1, observed, wet),
         None
     );
-    assert_eq!(state.breath.air().unwrap().remaining, 5);
+    assert_eq!(state.air().unwrap().remaining, 5);
     testing::news(&mut online, [record()]);
     assert_eq!(
         state.advance(at(500), online.world(), &qol, 1, observed, wet),
         None
     );
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     // The next tick under is an empty one.
     assert_eq!(
         state.advance(at(1_001), online.world(), &qol, 1, observed, wet),
@@ -62,7 +62,7 @@ fn a_drowning_record_from_the_server_empties_air_while_the_head_is_under() {
         state.advance(at(2_200), online.world(), &qol, 1, observed, wet),
         None
     );
-    assert_eq!(state.breath.air().unwrap().remaining, 5);
+    assert_eq!(state.air().unwrap().remaining, 5);
 }
 
 #[test]
@@ -97,14 +97,17 @@ fn pending_move_cannot_sample_the_old_projection_or_refill_spent_air() {
             None
         );
     }
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     assert_eq!(
         state.advance(at(2), online.world(), &qol, 1, LiquidBasis::Pending, |_| {
             panic!("the worker may already have moved beyond this projection")
         }),
         None
     );
-    assert_eq!(state.probe, Some((None, Err(Unavailable::MovementPending))));
+    assert_eq!(
+        state.probe(),
+        Some((None, Err(Unavailable::MovementPending)))
+    );
     assert_eq!(
         state.advance(
             at(3),
@@ -117,17 +120,17 @@ fn pending_move_cannot_sample_the_old_projection_or_refill_spent_air() {
         None
     );
     assert_eq!(
-        state.probe,
+        state.probe(),
         Some((None, Err(Unavailable::MovementUnconfirmed)))
     );
-    assert!(state.breath.air().is_none());
+    assert!(state.air().is_none());
     // An actual settled observation uses the still-due tick and spent
     // reserve. Neither pending interval manufactured air or damage.
     assert_eq!(
         state.advance(at(4), online.world(), &qol, 1, LiquidBasis::Observed, wet),
         Some(10)
     );
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     assert_eq!(
         state.advance(at(4), online.world(), &qol, 1, LiquidBasis::Observed, wet),
         None
@@ -146,7 +149,7 @@ fn missing_head_basis_is_reported_and_interrupts_air_without_damage() {
     let wet = Sample::Submerged(NonZeroU32::MIN);
     state.observe(now, (5, 7), 1, wet, Some(80));
     state.observe(now + Duration::from_millis(1_001), (5, 7), 1, wet, Some(80));
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
 
     let mut qol = Settings::default();
     qol.set(Fix::IgnoreEnvironmentalDamage, false);
@@ -160,9 +163,9 @@ fn missing_head_basis_is_reported_and_interrupts_air_without_damage() {
         |player| observe_head(&online, None, &spells, player),
     );
     assert_eq!(amount, None);
-    assert!(state.breath.air().is_none());
+    assert!(state.air().is_none());
     assert_eq!(
-        state.probe,
+        state.probe(),
         Some((None, Err(Unavailable::MissingHeadBasis)))
     );
 }
@@ -209,7 +212,7 @@ fn gills_is_inert_where_the_session_withholds_gameplay_departures() {
         wet,
     );
     // The counter ran: the setting changed nothing on this session.
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
 }
 
 #[test]
@@ -260,7 +263,7 @@ fn titanium_air_and_gills_work_without_a_liquid_wire_capability() {
             None
         );
     }
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     qol.set(Fix::GillsForDays, true);
     state.advance(
         start,
@@ -270,8 +273,8 @@ fn titanium_air_and_gills_work_without_a_liquid_wire_capability() {
         LiquidBasis::Observed,
         |_| panic!("gills must skip sampling"),
     );
-    assert!(state.breath.air().is_none());
-    assert_eq!(state.probe, Some((None, Err(Unavailable::Gills))));
+    assert!(state.air().is_none());
+    assert_eq!(state.probe(), Some((None, Err(Unavailable::Gills))));
 }
 
 #[test]
@@ -290,8 +293,7 @@ fn the_fallback_follows_air_without_duplicating_a_native_gauge() {
         app.world_mut()
             .resource_mut::<State>()
             .air
-            .breath
-            .sample(now, sample, None);
+            .observe(now, (1, 7), 1, sample, None);
         app.update();
     };
     let wet = Sample::Submerged(NonZeroU32::MIN);
@@ -323,12 +325,12 @@ fn placement_and_admission_changes_do_not_replay_drowning_ticks() {
     let admission = (1, 7);
     assert_eq!(state.observe(at(0), admission, 1, wet, Some(80)), None);
     assert_eq!(state.observe(at(1), admission, 1, wet, Some(80)), None);
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     assert_eq!(state.observe(at(10), admission, 2, wet, Some(80)), None);
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     assert_eq!(state.observe(at(11), admission, 2, wet, Some(80)), Some(10));
     assert_eq!(state.observe(at(13), (2, 7), 3, wet, Some(80)), None);
-    assert_eq!(state.breath.air().unwrap().remaining, 1);
+    assert_eq!(state.air().unwrap().remaining, 1);
 }
 
 /// A Project 1999 session lists falls, drowning and lava heat among
@@ -445,7 +447,7 @@ fn environmental_prevention_leaves_air_running_but_gills_skip_sampling() {
             None
         );
     }
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
     qol.set(Fix::IgnoreEnvironmentalDamage, false);
     assert_eq!(
         state.advance(at(3), online.world(), &qol, 1, LiquidBasis::Observed, wet),
@@ -464,13 +466,13 @@ fn environmental_prevention_leaves_air_running_but_gills_skip_sampling() {
         ),
         None
     );
-    assert!(state.breath.air().is_none());
+    assert!(state.air().is_none());
     testing::connect(&mut online, true);
     assert_eq!(
         state.advance(at(8), online.world(), &qol, 2, LiquidBasis::Observed, wet),
         None
     );
-    assert_eq!(state.breath.air().unwrap().remaining, 0);
+    assert_eq!(state.air().unwrap().remaining, 0);
 
     qol.set(Fix::GillsForDays, true);
     assert_eq!(
@@ -484,13 +486,13 @@ fn environmental_prevention_leaves_air_running_but_gills_skip_sampling() {
         ),
         None
     );
-    assert!(state.breath.air().is_none());
+    assert!(state.air().is_none());
     qol.set(Fix::GillsForDays, false);
     assert_eq!(
         state.advance(at(10), online.world(), &qol, 2, LiquidBasis::Observed, wet),
         None
     );
-    assert_eq!(state.breath.air().unwrap().remaining, 1);
+    assert_eq!(state.air().unwrap().remaining, 1);
 
     testing::news(
         &mut online,
@@ -503,5 +505,5 @@ fn environmental_prevention_leaves_air_running_but_gills_skip_sampling() {
         state.advance(at(20), online.world(), &qol, 1, LiquidBasis::Observed, wet),
         None
     );
-    assert!(state.breath.air().is_none());
+    assert!(state.air().is_none());
 }

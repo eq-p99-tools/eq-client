@@ -45,6 +45,8 @@ pub const fn water_read(client: InstalledClient) -> bool {
 pub(crate) struct Dialect {
     /// An initial position update can repeat the zone entry in eighths.
     pub(crate) packed_entry: bool,
+    /// The breath counter runs as the program's.
+    pub(crate) breath_read: bool,
     /// Key turning is applied per timed frame.
     pub(crate) frame_turns: bool,
     /// Ordinary ground frames follow the read velocity recurrence.
@@ -62,6 +64,7 @@ pub(crate) struct Dialect {
 /// Titanium's column.
 const DIALECT_TITANIUM: Dialect = Dialect {
     packed_entry: true,
+    breath_read: true,
     frame_turns: true,
     ground_frames_read: true,
     mac_melee_range: false,
@@ -72,6 +75,7 @@ const DIALECT_TITANIUM: Dialect = Dialect {
 /// The Mac-era client's column.
 const DIALECT_EQMAC: Dialect = Dialect {
     packed_entry: false,
+    breath_read: false,
     frame_turns: false,
     ground_frames_read: false,
     mac_melee_range: true,
@@ -82,6 +86,7 @@ const DIALECT_EQMAC: Dialect = Dialect {
 /// `RoF2`'s column.
 const DIALECT_ROF2: Dialect = Dialect {
     packed_entry: false,
+    breath_read: false,
     frame_turns: false,
     ground_frames_read: false,
     mac_melee_range: false,

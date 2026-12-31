@@ -16,6 +16,7 @@ use eq_client_core::{
 use eq_client_movement::{
     Drawn, PlayerBody,
     body_model::{Identity, NativeBody, Observation},
+    breath::{self, head::Basis},
     clearance,
 };
 use glam::{Quat, Vec3};
@@ -72,6 +73,7 @@ impl Ground {
 #[derive(Default)]
 pub(super) struct Zone {
     scope: Option<(String, u64)>,
+    head: std::sync::OnceLock<Option<Basis>>,
     obstacles: BTreeMap<u8, (Pose, Arc<CollisionMesh>)>,
 }
 
@@ -80,6 +82,39 @@ impl Zone {
         self.scope
             .as_ref()
             .is_some_and(|(name, id)| name == world.zone() && world.session_id() == Some(*id))
+    }
+
+    /// The regions and model metadata can be ready before the movement
+    /// body, or while the slot waits for the group or a camp reply.
+    pub(super) fn observe_head(
+        &self,
+        cache: Option<&mut ZoneCache>,
+        ground: Option<&Ground>,
+        world: &ClientWorld,
+        player: &eq_client_core::PlayerState,
+        spells: &super::spells::Spells,
+    ) -> breath::Observation {
+        let Some(assets) = ground
+            .filter(|_| self.matches(world))
+            .map(|g| g.assets.clone())
+            .or_else(|| cache.and_then(|c| c.get(world)))
+        else {
+            return (None, Err(breath::Unavailable::SceneLoading));
+        };
+        // As in the window client, a missing model supplies no reference.
+        // Retry while the worker is loading it. Motion resets on admission.
+        let Some(key) = eq_client_core::races::model(player.race, player.gender) else {
+            return (None, Err(breath::Unavailable::MissingHeadBasis));
+        };
+        if !eq_client_movement::water_read(assets.client)
+            || (self.head.get().is_none() && assets.definition(key).is_none())
+        {
+            return (None, Err(breath::Unavailable::MissingHeadBasis));
+        }
+        let basis = self
+            .head
+            .get_or_init(|| Basis::from_parameters(&assets.parameters, player, key));
+        breath::observe_head(world, Some(&assets.regions), *basis, spells, player)
     }
 
     pub(super) fn sample(

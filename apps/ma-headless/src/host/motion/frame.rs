@@ -21,6 +21,9 @@ impl Motion {
         agent: &mut AgentController,
         slot: u32,
     ) {
+        if self.swim_stop.is_some() && self.controls.waiting() {
+            return;
+        }
         let prior = self.previous.replace(now).unwrap_or(now);
         let delta = now.saturating_duration_since(prior);
         let Some((floor, player)) = self.ground.as_ref().zip(world.player()) else {

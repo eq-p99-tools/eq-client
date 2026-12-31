@@ -119,6 +119,14 @@ pub(in crate::host) fn meshed_zone(collision: Vec<[[f32; 3]; 3]>) -> ZoneCache {
     cached_zone(assets)
 }
 
+pub(in crate::host) fn deep_water() -> ZoneCache {
+    cached_zone(zone_assets(eq_client_assets::ZoneAsset {
+        collision: vec![[[-120., -60., -120.], [0., -60., 120.], [120., -60., -120.]]],
+        regions: ZoneRegions::test_liquid_surface(0., Liquid::Water),
+        ..Default::default()
+    }))
+}
+
 pub(in crate::host) fn ready_zone() -> ZoneCache {
     cached_zone(wet_zone())
 }

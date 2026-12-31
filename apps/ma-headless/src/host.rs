@@ -110,6 +110,7 @@ pub(crate) struct Host {
     bind_zone: Option<&'static str>,
     queue: Queue,
     motion: Motion,
+    air: eq_client_movement::breath::AirState,
     controller: Option<AgentController>,
     mana: mana::Mana,
     pub(crate) agents: Vec<String>,
@@ -175,6 +176,7 @@ impl Host {
             bind_zone: None,
             queue: Queue::new(commands, wake),
             motion: Motion::new(slot),
+            air: eq_client_movement::breath::AirState::default(),
             controller: None,
             mana: mana::Mana::default(),
             agents: Vec::new(),
@@ -695,10 +697,11 @@ impl Host {
         // The session waits for the stop before camping. Keep advancing
         // without steering until the last step has been acknowledged.
         if !self.motion.at_rest() {
+            self.phase = CampPhase::Stopping;
             if let Some(cache) = cache {
                 self.motion.prepare(cache, &self.world, &self.queue, now);
             }
-            return Ok(());
+            return self.motion.stop_drift(&self.world, &self.queue);
         }
         if self.camp_again.is_some_and(|at| now < at) {
             return Ok(());
@@ -948,7 +951,7 @@ impl Host {
     /// The deadline persists across transfers and respawns.
     pub fn prepare_ordered(
         &mut self,
-        cache: Option<&mut ZoneCache>,
+        mut cache: Option<&mut ZoneCache>,
         now: Instant,
         output: &mut Output,
         fighting: bool,
@@ -960,6 +963,14 @@ impl Host {
             return;
         }
         self.world.tick(now, &self.motion.spells);
+        self.queue.sample(&self.world, &self.motion, now);
+        self.motion.breathe(
+            &mut self.air,
+            cache.as_deref_mut(),
+            &self.world,
+            &self.queue,
+            now,
+        );
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
@@ -988,10 +999,9 @@ impl Host {
             }
             return;
         }
-        if self.phase == CampPhase::Transferring {
+        if matches!(self.phase, CampPhase::Transferring | CampPhase::Stopping) {
             self.phase = CampPhase::Running;
         }
-        self.queue.sample(&self.world, &self.motion, now);
         if let Some(agent) = &mut self.controller {
             agent.expire(now, RECEIPT_LIMIT);
         }

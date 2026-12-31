@@ -1,0 +1,2 @@
+fixes:
+  - "Headless agents now run the same air counter and drowning checks as the window client, including water breathing and resurfacing."

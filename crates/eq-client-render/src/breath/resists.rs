@@ -21,7 +21,7 @@
 //! program knows every contributor, so [`Total::left_out`] is
 //! labelled departure `unread-resist-left-out` in the amount, which the
 //! caller counts (checklist 6.632).
-use super::{Unavailable, modifiers::race};
+use super::{Unavailable, shown_race as race};
 use crate::{resources::Number, spellbook::SpellNames};
 use eq_client_core::{
     GameDialect, ItemBonuses, PlayerState, buffs::Carried, hazards::TitaniumEnvironment,

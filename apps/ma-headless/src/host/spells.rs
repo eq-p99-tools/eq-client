@@ -47,7 +47,7 @@ impl Spells {
     }
 
     #[cfg(test)]
-    fn test_spells(rows: &[&[(usize, &str)]]) -> Self {
+    pub(super) fn test_spells(rows: &[&[(usize, &str)]]) -> Self {
         let lines = rows
             .iter()
             .map(|&values| {
