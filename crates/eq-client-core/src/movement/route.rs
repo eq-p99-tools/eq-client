@@ -602,6 +602,14 @@ impl Route {
         self
     }
 
+    /// Refresh the allowance for a future replan without restarting the
+    /// current search or changing a dry route into a swim.
+    pub fn update_swim_budget(&mut self, breath: Option<f32>) {
+        if self.swims.is_some() {
+            self.swims = breath;
+        }
+    }
+
     /// Lets the route lead under what the walker can pass only ducked, for one
     /// who ducks there and stands up again.
     #[must_use]

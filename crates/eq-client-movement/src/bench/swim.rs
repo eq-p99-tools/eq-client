@@ -643,7 +643,8 @@ fn in_water_a_slow_dive_search_survives_air_ticks() {
     let jobs = Arc::new(HeldRoutes::default());
     let mut driver = Driver::with_background(jobs.clone());
     let goal = eq_client_core::world_position([10., -14., 0.], 0.);
-    for second in 0..=3 {
+    let mut replanned = false;
+    for second in 0..40 {
         let now = Duration::from_secs(second);
         let guide = driver
             .frame(Frame {
@@ -653,23 +654,36 @@ fn in_water_a_slow_dive_search_survives_air_ticks() {
                 collision: &bench.collision,
                 mesh: Some(mesh.clone()),
                 instant: bench.now + now,
-                swims: Some(BREATH - now.as_secs_f32() * 5.),
+                swims: Some(if second <= 3 {
+                    BREATH - now.as_secs_f32() * 5.
+                } else {
+                    0.
+                }),
                 airborne: None,
                 now,
             })
             .navigate(goal.x, goal.y, goal.z, 1.);
-        if second < 3 {
-            assert!(driver.searching());
-        } else {
-            assert!(
+        match second {
+            0 | 1 => assert!(driver.searching()),
+            2 => assert_eq!(jobs.run(), 1),
+            3 => assert!(
                 guide.is_some_and(|g| g.advance && g.stroke.is_some()),
                 "{guide:?}"
-            );
-        }
-        if second == 2 {
-            assert_eq!(jobs.run(), 1);
+            ),
+            _ => {
+                // Hold position until a stall triggers a fresh search. The
+                // swimmer no longer has enough air to repeat that dive.
+                if replanned {
+                    assert!(guide.is_none(), "reused the initial air supply: {guide:?}");
+                    if driver.failure().is_some() {
+                        return;
+                    }
+                }
+                replanned |= jobs.run() > 0;
+            }
         }
     }
+    panic!("expected the new search to refuse the dive");
 }
 
 #[test]

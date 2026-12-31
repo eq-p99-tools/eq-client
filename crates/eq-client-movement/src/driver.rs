@@ -870,6 +870,7 @@ impl<'a> Step<'a> {
             )
             .0
         });
+        route.update_swim_budget(frame.swims);
         let leg = ground.next(route, goal, edges, frame.now);
         let partial = route.partial();
         // A partial route may lead to the water without a way out.
