@@ -51,6 +51,63 @@ fn say(party: &mut Party, second: u64) -> Vec<String> {
 }
 
 #[test]
+fn only_a_person_can_ask_for_readiness_and_spacing_delays_the_answer() {
+    let mut p = party();
+    let reply = |p: &mut Party, seconds| {
+        p.slots[0]
+            .host
+            .group_line(p.start + Duration::from_secs(seconds), false);
+        roles::lines(p, 0)
+    };
+    for from in ["Tavi", "Nobody"] {
+        retreat::line(&mut p, 0, from, "ready?");
+        assert_eq!(reply(&mut p, 1), Vec::<String>::new());
+    }
+    retreat::line(&mut p, 0, "Guest", " Ready?! ");
+    assert_eq!(reply(&mut p, 1), ["ready"]);
+    retreat::line_at(&mut p, 0, "Guest", "ready?", 2);
+    assert_eq!(reply(&mut p, 10), Vec::<String>::new());
+    p.swing(0, 11, 42, 9);
+    assert_eq!(reply(&mut p, 11), ["not ready"]);
+    assert_eq!(reply(&mut p, 21), Vec::<String>::new());
+}
+
+#[test]
+fn a_caster_needs_known_mana_before_answering_ready() {
+    let mut p = with_puller(2);
+    for (at, percent, answer) in [
+        (1, None, "not ready"),
+        (11, Some(10), "low mana, hold pulls"),
+        (21, Some(100), "ready"),
+    ] {
+        retreat::line_at(&mut p, 0, "Guest", "ready?", at);
+        let host = &mut p.slots[0].host;
+        host.mana.percent = percent;
+        host.group_line(p.start + Duration::from_secs(at), false);
+        assert_eq!(roles::lines(&p, 0), [answer]);
+    }
+}
+
+#[test]
+fn a_helper_is_not_ready_while_a_creature_follows_the_puller_home() {
+    let mut p = party();
+    let answer = |p: &mut Party, seconds| {
+        retreat::line_at(p, 1, "Guest", "ready?", seconds);
+        p.slots[1]
+            .host
+            .group_line(p.start + Duration::from_secs(seconds), false);
+        roles::lines(p, 1)
+    };
+    assert!(matches!(p.tick(0), Phase::WalkOut(_)));
+    assert_eq!(answer(&mut p, 1), ["ready"]);
+    p.swing(1, 11, 42, 43);
+    p.step(11);
+    assert_eq!(answer(&mut p, 12), ["not ready"]);
+    p.event(1, 13, WorldEvent::Despawn(42));
+    assert_eq!(answer(&mut p, 23), ["ready"]);
+}
+
+#[test]
 fn only_a_current_known_healthy_tank_can_start_a_pull() {
     for hp in [None, Some(0), Some(10), Some(95)] {
         let mut party = party();

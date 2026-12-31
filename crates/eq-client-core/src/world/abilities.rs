@@ -169,15 +169,11 @@ impl ClientWorld {
             }
         }
         self.abilities.hide_origin = None;
-        if let Some(player) = self.player.as_mut() {
-            player
-                .appearance
-                .apply_update(&AppearanceChange::Sneaking(false));
-            if let Some(spawn) = self.zone.spawns.get_mut(&player.spawn_id) {
-                spawn
-                    .state
-                    .apply_appearance(&AppearanceChange::Sneaking(false));
-            }
+        if let Some(player) = &self.player {
+            self.update_actor(
+                player.spawn_id,
+                super::ActorUpdate::Appearance(&AppearanceChange::Sneaking(false)),
+            );
         }
     }
 
