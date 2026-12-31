@@ -638,6 +638,46 @@ fn a_hit_during_feign_releases_the_pull_only_where_seen() {
     assert_eq!(p.snapshot(2), [true, true, false]);
 }
 
+fn spell_tick_on_monk(target_id: u16) -> WorldEvent {
+    WorldEvent::Damage(Damage {
+        source_id: 42,
+        target_id,
+        kind: 4,
+        spell_id: Some(73),
+        outcome: DamageOutcome::Hit(1),
+        push: None,
+    })
+}
+
+#[test]
+fn spell_ticks_do_not_make_the_monk_stand_or_abandon_the_pull() {
+    let mut p = feigning_party(1);
+    for second in [3, 9] {
+        p.incoming(second, 45);
+        p.event(0, second, spell_tick_on_monk(9));
+        p.slots[0].host.split_tick(p.start + Duration::from_secs(second));
+        assert!(
+            !p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_)))
+        );
+        assert_eq!(p.snapshot(second), [false; 3]);
+    }
+}
+
+#[test]
+fn members_ignore_spell_ticks_on_the_prone_monk_but_release_on_a_blow() {
+    let mut p = feigning_party(1);
+    for second in [3, 9] {
+        p.incoming(second, 45);
+        p.relay(second, || spell_tick_on_monk(43));
+        assert_eq!(p.snapshot(second), [false; 3]);
+    }
+    p.incoming(10, 45);
+    hit_monk(&mut p, Duration::from_secs(10));
+    assert_eq!(p.snapshot(10), [true, true, false]);
+}
+
 #[test]
 fn only_the_monk_ignores_a_blow_in_the_first_second_after_pressing() {
     let mut p = feigning_party(1);

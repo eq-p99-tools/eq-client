@@ -1,6 +1,7 @@
 //! One attempt on the return leg. Only observed swings count as a return.
 use super::{Duration, Host, Instant, Sender, WorldEvent, WorldUpdate};
 use eq_client_agent::{Ability, CombatRequest, PostureChoice};
+use eq_client_core::combat::{Damage, DamageOutcome};
 use serde_json::json;
 
 type Key = (u16, u64);
@@ -10,6 +11,11 @@ pub(crate) const STAND_GRACE: Duration = Duration::from_secs(3);
 // Only the monk sees the local press before the server handles it.
 // One second is an estimate for a blow already in flight.
 const HIT_GRACE: Duration = Duration::from_secs(1);
+
+// A spell already on the monk can keep ticking after the attacker turns away.
+pub(crate) fn is_blow(hit: &Damage) -> bool {
+    hit.spell_id.is_none() && matches!(hit.outcome, DamageOutcome::Hit(_))
+}
 
 #[derive(Default, PartialEq, Eq)]
 enum Attempt {
@@ -142,7 +148,7 @@ impl Host {
         if let Some(start) = self.split.waiting {
             if let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
                 && self.world.is_player(hit.target_id)
-                && matches!(hit.outcome, eq_client_core::combat::DamageOutcome::Hit(_))
+                && is_blow(hit)
                 && now.saturating_duration_since(start) >= HIT_GRACE
             {
                 self.split.hit = true;

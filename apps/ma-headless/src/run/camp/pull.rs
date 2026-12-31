@@ -77,7 +77,7 @@ impl Swings {
         // Other members see the server's posture. Count a following hit
         // immediately, even if the monk stands before the next decision.
         let id = hit.target_id;
-        if matches!(hit.outcome, eq_client_core::combat::DamageOutcome::Hit(_))
+        if split::is_blow(hit)
             && !world.is_player(id)
             && lying_monk(world, id)
             && let Some(s) = world.spawn(id)
