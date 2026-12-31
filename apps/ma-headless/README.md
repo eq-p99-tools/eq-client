@@ -319,7 +319,8 @@ while the puller selects, considers and fires.
 The five-second progress check follows the planned route around obstacles
 and uses direct distance when there is no route. On a tagged return the
 puller's own check pauses while stunned, preserving time already spent
-walking. The health and 60-second limits still apply. Ordinary returns still
+walking. The health and 60-second limits still apply during a stun.
+Feign Death pauses all three checks as described below. Ordinary returns still
 defend against attackers. With a tag, the puller keeps walking home while
 the others wait for the opponent to reach camp. The tank goes first.
 Each helper watches the tank through its own roster. It starts assisting
@@ -615,6 +616,29 @@ A resist is distinct from a spell that did not take hold.
 The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
 enemy stopped pursuing the monk. The version-one ability list stays fixed.
+
+A monk returning outside the camp stops and tries Feign Death once when
+two or more enemies have been attacking that monk. It stays still for up
+to 30 seconds. It stands sooner if all but one move beyond 40 units, the
+monk takes a hit after the first second, its own feign fails or the group
+retreats. The first second allows for a blow already on its way. A named
+failure still counts immediately. After the press, either the monk's lying
+posture or a held-feign report confirms it is down. A different posture,
+release of the hold or death ends the wait.
+While the monk holds the feign, the pull stays active even below 30%
+health. Other members use the monk's visible lying posture. Each client
+pauses its five-second stall and 60-second return timers until the monk
+stands. Only the monk ignores hits in the first second after pressing.
+Other members release the pull as soon as they see a hit on the prone
+monk. The hold ends after 33 seconds even without a stand update.
+The extra three seconds allow for that update.
+The group still defends itself and takes over enemies that reach camp.
+
+A timer and lying down do not prove success. The recording distinguishes
+the monk's own failure message, movement out of range, standing and renewed
+attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
+separately from those whose departure or presence is unknown. An unconfirmed
+roll remains unknown.
 
 ### Recording class actions
 

@@ -63,6 +63,7 @@ pub(super) struct Motion {
     decisions: DecisionSpeed,
     start: Option<Instant>,
     previous: Option<Instant>,
+    last_step: Option<Instant>,
     /// A stationary swim sample sent while preparing to camp.
     swim_stop: Option<Instant>,
     swim_stop_attempts: u8,
@@ -82,6 +83,20 @@ impl Motion {
 
     pub(super) fn at_rest(&self) -> bool {
         !self.controls.moving() && !self.controls.waiting()
+    }
+
+    pub(super) fn pause(&mut self, now: Instant) {
+        self.previous = Some(now);
+        self.driver.clear();
+    }
+
+    pub(super) fn settled_for_feign(&self, now: Instant) -> bool {
+        // A motion answer acknowledges a local sample. The worker may hold
+        // even a zero sample until the next stationary update tick.
+        self.at_rest()
+            && self.last_step.is_none_or(|at| {
+                now.saturating_duration_since(at) > eq_network_game::movement::TITANIUM_UPDATE_TICK
+            })
     }
 
     pub(super) fn begin_frame(&mut self) {
@@ -249,6 +264,7 @@ impl Motion {
             self.controls.grant(grant, world.generation().root());
         }
         if let Some(moved) = changes.moved.as_ref() {
+            self.last_step = Some(now);
             self.controls
                 .answered(world.session_id(), moved, None, world.carriers());
             if self.swim_stop == Some(moved.created) {

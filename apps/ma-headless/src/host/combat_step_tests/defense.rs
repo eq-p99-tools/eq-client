@@ -4,12 +4,16 @@ use eq_network_game::movement::{
 };
 
 fn run_to_deadline(frame: Duration) -> (Rig, ZoneCache, MotionSession) {
+    run_as(frame, admitted)
+}
+
+fn run_as(frame: Duration, admit: impl FnOnce(&mut Rig)) -> (Rig, ZoneCache, MotionSession) {
     let mut rig = Rig::new(
         16,
         &["--policy", "ipc://127.0.0.1:5000", "--eq-dir", "fixture"],
     );
     let mut cache = ready_zone();
-    admitted(&mut rig);
+    admit(&mut rig);
     let mut session = MotionSession::new(7, 9, rig.host.world.player().unwrap().position, rig.now)
         .unwrap()
         .with_falls(true)
@@ -60,8 +64,13 @@ fn run_to_deadline(frame: Duration) -> (Rig, ZoneCache, MotionSession) {
 }
 
 fn answer_motion(rig: &mut Rig, session: &mut MotionSession) {
+    assert!(!answer_until_skill(rig, session));
+}
+
+fn answer_until_skill(rig: &mut Rig, session: &mut MotionSession) -> bool {
     while let Ok(command) = rig.sent.try_recv() {
         let step = match command {
+            ClientCommand::Skill(_) => return true,
             ClientCommand::Step(step) => step,
             ClientCommand::Combat(_) | ClientCommand::Motion(_) => continue,
             other => panic!("unexpected command in motion: {other:?}"),
@@ -86,6 +95,76 @@ fn answer_motion(rig: &mut Rig, session: &mut MotionSession) {
         })));
     }
     session.tick_sample(rig.now, |_| Ok(())).unwrap();
+    false
+}
+
+#[test]
+fn feign_in_full_stride_stops_before_the_skill_and_stays_still() {
+    for frame in [16, 50, 95].map(Duration::from_millis) {
+        let (mut rig, mut cache, mut session) = run_as(frame, |rig| {
+            admit_fight(rig, 0, |player, _| {
+                player.class = Some(7);
+                let mut skills = vec![0; 80];
+                skills[usize::try_from(eq_client_agent::Ability::FeignDeath.skill()).unwrap()] = 50;
+                player.skills = Some(skills);
+            });
+        });
+        let start = rig.now;
+        rig.host.until = Some(start + Duration::from_secs(90));
+        let mut add = attacker();
+        add.spawn_id = 45;
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![add])));
+        for source_id in [42, 45] {
+            rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+                source_id,
+                target_id: 9,
+                kind: 4,
+                spell_id: None,
+                outcome: DamageOutcome::Miss,
+                push: None,
+            })));
+        }
+        loop {
+            rig.now += frame;
+            assert!(
+                rig.now < start + Duration::from_secs(3),
+                "no feign at {frame:?}"
+            );
+            rig.host.motion.test_clock(rig.now);
+            rig.host.consider_split(true, true, rig.now);
+            rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+            rig.host.advance(rig.now);
+            if answer_until_skill(&mut rig, &mut session) {
+                assert!(!session.travel_pending(), "still running at {frame:?}");
+                assert!(rig.host.motion.at_rest());
+                break;
+            }
+        }
+        rig.receive(ClientEvent::World(WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Lying,
+        }));
+        for _ in 0..50 {
+            rig.now += frame;
+            rig.host.motion.test_clock(rig.now);
+            rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+            assert!(rig.host.decide(rig.now, None, &mut rig.output).is_none());
+            rig.host.advance(rig.now);
+            assert!(
+                !rig.sent
+                    .try_iter()
+                    .any(|cmd| matches!(cmd, ClientCommand::Step(_)))
+            );
+            session
+                .tick_sample(rig.now, |sample| {
+                    // Stationary heartbeats are still due.
+                    assert_eq!(sample.delta.map(f32::to_bits), [0; 3]);
+                    assert_eq!((sample.delta_heading, sample.animation), (0, 0));
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
 }
 
 #[test]
