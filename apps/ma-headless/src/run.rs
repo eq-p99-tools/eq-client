@@ -150,7 +150,7 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     let report = args
         .run_report
         .as_ref()
-        .map(std::fs::File::create_new)
+        .map(|path| score::Report::new(path))
         .transpose()
         .map_err(|_| "cannot create run report")?;
     let mut output = Output::open(options)?;
@@ -193,9 +193,7 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     }
     if let Some(file) = report {
         result = result.and(
-            output
-                .scores
-                .write(file)
+            file.publish(&output.scores)
                 .map_err(|_| "run report incomplete".to_owned()),
         );
     }

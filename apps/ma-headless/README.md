@@ -587,7 +587,8 @@ retreats with the camp before resuming casts. A retreat breaks off a cast.
 ### Run report
 
 Pass `--run-report FILE` to write a new JSON file at shutdown, with or
-without a trajectory. Scores cover the run clock, including every managed
+without a trajectory. The host publishes the finished file from a temporary
+file in the same directory and refuses to overwrite an existing report. Scores cover the run clock, including every managed
 slot and excluding setup and logout. Decisions count completed intervals,
 including heuristic and fallback decisions. Only model intervals with a
 timely reply count toward the model share. Death observations are excluded.
@@ -597,5 +598,6 @@ units. The first reading is a baseline. A reset lowers that baseline,
 never the running sum. With no comparable pair the sum is null. These
 measurements never enter observations. Each confirmed death records the
 time to that character's next damaging melee blow against an NPC, or null
-if none followed. A wipe means all launched slots (at least two) were dead
-at once before re-entry. Each NPC kill counts only for its observed killer.
+if none followed. A wipe means all launched slots (at least two) have died
+and none has landed another damaging blow, even after re-entry. Each
+subsequent wipe requires a fresh death from every slot. Each NPC kill counts only for its observed killer.

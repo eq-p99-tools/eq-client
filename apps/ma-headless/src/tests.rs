@@ -966,3 +966,55 @@ fn add_wounded_guest(rig: &mut Rig) {
         percent: 49,
     }));
 }
+
+#[test]
+fn run_report_counts_staggered_deaths_until_a_blow_and_never_reuses_one() {
+    use eq_client_core::{
+        ZoningAnswer,
+        combat::{Damage, DamageOutcome},
+        stamp::Admitted,
+    };
+    for recovered in [false, true] {
+        let mut output = Output::default();
+        output.scores = crate::run::score::Scores::new(3);
+        let mut rigs = [1, 2, 3]
+            .map(|id| Rig::for_slot(id, args(&[]).clients(field).unwrap().remove(0).options, 8));
+        let start = rigs[2].now;
+        for (i, slot) in [0, 1, 2, 2, 0, 1].into_iter().enumerate() {
+            let rig = &mut rigs[slot];
+            std::mem::swap(&mut output, &mut rig.output);
+            rig.now = start + Duration::from_secs(10 * i as u64);
+            if i < 3 {
+                rig.host.duration = Duration::from_secs(90);
+                rig.ready(7);
+            }
+            let session_id = rig.host.world.session_id().unwrap();
+            rig.receive(ClientEvent::World(WorldEvent::ZoningAnswer(Admitted {
+                session_id,
+                event: ZoningAnswer::DeathBind,
+            })));
+            rig.now += Duration::from_secs(2);
+            rig.ready(session_id + 1);
+            if i == 0 && recovered {
+                rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![attack::spawn(
+                    42,
+                )])));
+                rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+                    source_id: 9,
+                    target_id: 42,
+                    kind: 4,
+                    spell_id: None,
+                    outcome: DamageOutcome::Hit(1),
+                    push: None,
+                })));
+            }
+            std::mem::swap(&mut output, &mut rig.output);
+            let expected = if recovered {
+                u64::from(i >= 4)
+            } else {
+                u64::from(i >= 2) + u64::from(i == 5)
+            };
+            assert_eq!(output.scores.report()["wipes"], expected, "death {i}");
+        }
+    }
+}

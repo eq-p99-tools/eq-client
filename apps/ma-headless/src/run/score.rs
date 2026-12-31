@@ -23,6 +23,7 @@ struct Slot {
     rises: Option<u64>,
     deaths: Vec<(Instant, Option<u128>)>,
     dead: bool,
+    uncounted_death: bool,
     kills: u64,
     decisions: u64,
     model: u64,
@@ -55,6 +56,7 @@ impl Slot {
     }
 
     fn hit(&mut self, now: Instant) {
+        self.uncounted_death = false;
         for (at, delay) in self.deaths.iter_mut().rev() {
             if delay.is_some() {
                 break;
@@ -130,11 +132,17 @@ impl Scores {
         if changes.reset == Some(Reset::Died) {
             slot.deaths.push((now, None));
             slot.dead = true;
+            // Binding alone never returns a character to the fight. Consume
+            // each death once without closing its recovery measurement.
+            slot.uncounted_death = true;
             if self.expected > 1
                 && self.slots.len() == self.expected as usize
-                && self.slots.values().all(|s| s.dead)
+                && self.slots.values().all(|s| s.uncounted_death)
             {
                 self.wipes += 1;
+                for member in self.slots.values_mut() {
+                    member.uncounted_death = false;
+                }
             }
         } else if !slot.dead
             && changes.damage.iter().any(|hit| {
@@ -171,8 +179,47 @@ impl Scores {
         json!({"version":1,"duration_ms":duration,"expected_slots":self.expected,
             "wipes":self.wipes,"slots":slots})
     }
+}
 
-    pub(crate) fn write(&self, file: std::fs::File) -> serde_json::Result<()> {
-        serde_json::to_writer_pretty(file, &self.report())
+// The final name signals completion to the trainer. Never replace a
+// previous run, even if another writer wins the race at shutdown.
+pub(super) struct Report<'a> {
+    path: &'a std::path::Path,
+    temp: tempfile::NamedTempFile,
+}
+
+impl<'a> Report<'a> {
+    pub(super) fn new(path: &'a std::path::Path) -> std::io::Result<Self> {
+        if path.try_exists()? {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        Ok(Self {
+            path,
+            temp: tempfile::NamedTempFile::new_in(dir)?,
+        })
     }
+
+    pub(super) fn publish(mut self, scores: &Scores) -> std::io::Result<()> {
+        serde_json::to_writer_pretty(&mut self.temp, &scores.report())?;
+        self.temp.as_file().sync_all()?;
+        self.temp
+            .into_temp_path()
+            .persist_noclobber(self.path)
+            .map_err(|e| e.error)
+    }
+}
+
+#[test]
+fn run_report_only_appears_when_complete_and_cannot_replace_another_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.json");
+    let first = Report::new(&path).unwrap();
+    let second = Report::new(&path).unwrap();
+    assert!(!path.exists());
+    first.publish(&Scores::new(2)).unwrap();
+    assert!(second.publish(&Scores::new(3)).is_err());
+    assert!(Report::new(&path).is_err());
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(data, Scores::new(2).report());
 }
