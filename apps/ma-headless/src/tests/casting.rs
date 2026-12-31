@@ -299,7 +299,7 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
         (263, ResultOfCast::NoEffect),
         (268, ResultOfCast::NoEffect),
         (271, ResultOfCast::NoEffect),
-        (425, ResultOfCast::NoEffect),
+        (425, ResultOfCast::Resisted),
     ] {
         let mut rig = sent();
         let line = |string_id| WorldUpdate::ServerMessage {

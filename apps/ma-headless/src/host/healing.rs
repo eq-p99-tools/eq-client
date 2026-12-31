@@ -1,12 +1,11 @@
 //! The healer sees its own character, the group window and local spell landings.
 use super::{
-    ClientWorld, Duration, Host, Instant, Phase, WorldEvent, WorldUpdate,
-    casting::{Cast, Gem, ResultOfCast},
+    ClientWorld, Duration, Host, Instant, Phase, WorldEvent, WorldUpdate, casting::ResultOfCast,
     spells::Spells,
 };
 use eq_client_assets::spells::{BaseDuration, Definition};
 use eq_client_core::PostureState;
-use std::{collections::BTreeMap, num::NonZeroU16};
+use std::collections::BTreeMap;
 
 const BLIND: u32 = 20;
 pub(crate) const TANK_LIMIT: u8 = 70;
@@ -142,7 +141,10 @@ impl Healer {
         // Wait for fresh health after a landing. A bad target must not
         // starve somebody else who is within range.
         let seconds = match result {
-            ResultOfCast::NoLineOfSight | ResultOfCast::OutOfRange | ResultOfCast::NoEffect => 5,
+            ResultOfCast::Resisted
+            | ResultOfCast::NoLineOfSight
+            | ResultOfCast::OutOfRange
+            | ResultOfCast::NoEffect => 5,
             ResultOfCast::Refused(_) | ResultOfCast::TimedOut => 2,
             _ => 1,
         };
@@ -231,7 +233,7 @@ impl Host {
             .any(|spell| self.learned(spell, Care::Heal).is_some())
     }
 
-    fn gem_for(&self, patient: Patient, care: Care, now: Instant) -> Option<Gem> {
+    fn gem_for(&self, patient: Patient, care: Care, now: Instant) -> Option<u8> {
         let player = self.world.player()?;
         let available = self.world.vitals().mana?;
         player
@@ -253,14 +255,11 @@ impl Host {
                 {
                     return None;
                 }
-                Some(Gem {
-                    slot,
-                    target: NonZeroU16::new(patient.key.0),
-                })
+                Some(slot)
             })
     }
 
-    fn treatment(&self, now: Instant) -> Option<Gem> {
+    fn treatment(&self, now: Instant) -> Option<(Key, u8)> {
         let healer = self.healer.as_ref()?;
         if self.pull_world(now).is_none()
             || self.gap.is_some()
@@ -288,7 +287,7 @@ impl Host {
                 Some((urgency, patient.key, self.gem_for(patient, care, now)?))
             })
             .min_by_key(|(hp, key, _)| (*hp, *key))
-            .map(|(_, _, gem)| gem)
+            .map(|(_, key, gem)| (key, gem))
     }
 
     pub(super) fn heal(&mut self, now: Instant) {
@@ -315,15 +314,12 @@ impl Host {
         {
             return;
         }
-        let target = gem.target.map_or(player.spawn_id, NonZeroU16::get);
-        match self.press(gem, now) {
-            Ok(attempt) => self.cast = Some(Cast::Waiting(attempt)),
-            Err(reason) => {
-                if let Some(healer) = &mut self.healer {
-                    healer.completed(target, ResultOfCast::Refused(reason), now);
-                }
-                eprintln!("slot {} heal refused ({reason})", self.slot);
+        let (key, slot) = gem;
+        if let Err(reason) = self.cast_gem(slot, key, now) {
+            if let Some(healer) = &mut self.healer {
+                healer.completed(key.0, ResultOfCast::Refused(reason), now);
             }
+            eprintln!("slot {} heal refused ({reason})", self.slot);
         }
     }
 }
