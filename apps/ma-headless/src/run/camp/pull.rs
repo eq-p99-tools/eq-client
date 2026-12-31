@@ -317,7 +317,7 @@ impl Flight {
         };
         if flight.admission != admission
             || world.observed_player_health()? < 30
-            || flight.expired(plan, now, gap, route, failed)
+            || flight.expired(plan, now, gap, route, failed, world.is_stunned())
         {
             return None;
         }
@@ -334,6 +334,7 @@ impl Flight {
         gap: f32,
         route: Option<f32>,
         failed: bool,
+        stunned: bool,
     ) -> bool {
         if now.duration_since(self.tagged) >= Duration::from_secs(60) {
             return true;
@@ -342,7 +343,9 @@ impl Flight {
             self.progress = walk::Progress::new(now, gap, route);
             return false;
         }
-        failed || self.progress.stalled(now, gap, route)
+        // The policy sends Idle during a stun. Keep the time already
+        // spent walking, and leave the absolute flight limit running.
+        failed || self.progress.return_stalled(now, gap, route, stunned)
     }
 
     fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) -> bool {

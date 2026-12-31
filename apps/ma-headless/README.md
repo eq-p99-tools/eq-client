@@ -305,7 +305,9 @@ new one on return or when walking resumes. Other members keep recording
 while the puller selects, considers and fires.
 
 The five-second progress check follows the planned route around obstacles
-and uses direct distance when there is no route. Ordinary returns still
+and uses direct distance when there is no route. On a tagged return the
+puller's own check pauses while stunned, preserving time already spent
+walking. The health and 60-second limits still apply. Ordinary returns still
 defend against attackers. With a tag, the puller keeps walking home while
 the others wait for the opponent to reach camp. The tank goes first.
 Each helper watches the tank through its own roster. It starts assisting

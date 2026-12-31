@@ -140,6 +140,7 @@ pub(super) struct Progress {
     direct: f32,
     route: Option<f32>,
     since: Instant,
+    paused: Option<Instant>,
 }
 
 impl Progress {
@@ -148,7 +149,25 @@ impl Progress {
             direct,
             route,
             since: now,
+            paused: None,
         }
+    }
+
+    pub(super) fn return_stalled(
+        &mut self,
+        now: Instant,
+        direct: f32,
+        route: Option<f32>,
+        stunned: bool,
+    ) -> bool {
+        if stunned {
+            self.paused.get_or_insert(now);
+            return false;
+        }
+        if let Some(start) = self.paused.take() {
+            self.since += now.saturating_duration_since(start);
+        }
+        self.stalled(now, direct, route)
     }
 
     pub(super) fn stalled(&mut self, now: Instant, direct: f32, route: Option<f32>) -> bool {
