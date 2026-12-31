@@ -409,8 +409,16 @@ frame while the other slots keep running.
 Urgent group calls ("run", "zoned" and "inc <name>") can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
-"mana check?" ask for a mana check. "run?", "inc?" and "ready?" give
-no orders. Without a reachable escape the call brings members to
+"mana check?" ask for a mana check. "run?" and "inc?" give no orders.
+
+When a person asks "ready?" in group chat, each agent answers once.
+It says "ready" only when it can start a pull and has enough mana if it
+uses mana. Otherwise it says "low mana, hold pulls" or "not ready".
+Urgent calls come first. Ordinary chat spacing still applies, so it checks
+again at send time and drops unanswered questions after twelve seconds.
+An agent's own "ready?" asks people and gets no automatic reply.
+
+Without a reachable escape the call brings members to
 the anchor. After reaching guards or failing to make half a unit of progress
 for five seconds, members defend where they stand, including tank Taunt
 and pursuit relative to that spot. Hurt members sit and rest there once
