@@ -13,6 +13,17 @@ fn arrival_radius(radius: f32) -> f32 {
     (radius / 3.).max(3.)
 }
 
+struct CampOffset {
+    flat: f32,
+    height: f32,
+}
+
+impl CampOffset {
+    fn inside(&self, radius: f32) -> bool {
+        point_arrived(self.flat, self.height, radius, point_height_allowance())
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Plan {
@@ -293,16 +304,11 @@ impl Plan {
         Ok(orders)
     }
 
-    fn phase(&self, member: &Member<'_>, now: Instant) -> (Phase, Option<Progress>) {
-        // Hold can pursue a fleeing attacker after its last swing expires.
-        if member.fighting {
-            return (Phase::Hold, None);
-        }
+    // Use the walker's horizontal and height limits for members.
+    // Opponents still use the three-dimensional combat radius.
+    fn offset(&self, at: WorldPosition) -> CampOffset {
         let [x, y, z] = self.anchor;
-        let at = member.position;
-        // Use the same arrival test as the policy. An anchor can name
-        // the floor while the player reports a standing origin.
-        let (_, distance) = eq_client_movement::pursuit::guide(
+        let (_, flat) = eq_client_movement::pursuit::guide(
             eq_client_core::render_position(at).into(),
             WorldPosition {
                 x,
@@ -311,26 +317,49 @@ impl Plan {
                 heading: 0.,
             },
         );
-        let height = at.z - z;
-        let inside = |radius| point_arrived(distance, height, radius, point_height_allowance());
+        CampOffset {
+            flat,
+            height: at.z - z,
+        }
+    }
+
+    fn at_camp(&self, at: WorldPosition) -> bool {
+        self.offset(at).inside(self.radius)
+    }
+
+    fn sees_at_camp(&self, at: WorldPosition) -> bool {
+        // Only another member's last reported position can lag or round
+        // past the edge where that member stopped walking.
+        const REPORT_ALLOWANCE: f32 = 2.;
+        self.offset(at).inside(self.radius + REPORT_ALLOWANCE)
+    }
+
+    fn phase(&self, member: &Member<'_>, now: Instant) -> (Phase, Option<Progress>) {
+        // Hold can pursue a fleeing attacker after its last swing expires.
+        if member.fighting {
+            return (Phase::Hold, None);
+        }
+        let offset = self.offset(member.position);
         if member.phase != Some(Phase::Return) {
             // Leave a resting member alone until displaced beyond the full circle.
-            return if inside(self.radius) {
+            return if offset.inside(self.radius) {
                 (Phase::Hold, None)
             } else {
                 (Phase::Return, None)
             };
         }
-        if inside(arrival_radius(self.radius)) {
+        if offset.inside(arrival_radius(self.radius)) {
             return (Phase::Hold, None);
         }
         // Only count quiet time inside the full circle.
-        if !inside(self.radius) {
+        if !offset.inside(self.radius) {
             return (Phase::Return, None);
         }
         // Track the distance still limiting arrival. A change of floor
         // can bring us closer even if the horizontal gap stays the same.
-        let gap = distance.max(height.abs() - point_height_allowance());
+        let gap = offset
+            .flat
+            .max(offset.height.abs() - point_height_allowance());
         let progress = match member.progress {
             Some(previous) if gap + 0.5 > previous.best => previous,
             _ => Progress {

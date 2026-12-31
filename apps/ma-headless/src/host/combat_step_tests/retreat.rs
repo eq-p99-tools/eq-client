@@ -620,7 +620,7 @@ fn a_quiet_group_rests_then_returns_and_can_pull_again() {
     line(&mut party, 0, "Tarin", "run");
     assert_eq!(party.tick(1), ESCAPE);
     party.walk_to(2, 8., -25.);
-    // The helper is a person to this member: it only sees them.
+    // The helper is a managed agent. Its visible rest still delays the return.
     let seen = |party: &mut Party, second, percent, posture| {
         for event in [
             WorldEvent::HealthPercent {

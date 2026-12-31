@@ -1,5 +1,133 @@
 use super::*;
 
+// Keep the fixture's patrol and walkable ground. Translate both views
+// of the tank from the reported camp to the fixture's anchor.
+fn edge_party(floor: &mut ZoneCache, own: [f32; 3], seen: [f32; 3]) -> Party {
+    let mut args = planned();
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["radius"] = serde_json::json!(45);
+    args.camp_plan = Some(serde_json::from_value(plan).unwrap());
+    let mut party = Party::with_plan(Some(floor), args, &[2], 1);
+    let translate = |[x, y, z]: [f32; 3]| WorldPosition {
+        x: x - 60. + 1.,
+        y: y - 3320. + 2.,
+        z: z - 1. + 4.,
+        heading: 0.,
+    };
+    party.event(
+        1,
+        0,
+        motion(MotionAnswer::Sent {
+            created: party.start,
+            position: translate(own),
+            refused: None,
+        }),
+    );
+    party.event(
+        0,
+        0,
+        WorldEvent::Position {
+            spawn_id: 44,
+            position: translate(seen),
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    party
+}
+
+fn expect_departure(mut party: Party) {
+    for second in [0, 1, 6, 15] {
+        let phase = party.retry(second);
+        assert_eq!(party.slots[1].host.camp_phase, Some(Phase::Hold));
+        if matches!(phase, Phase::WalkOut(_)) {
+            return;
+        }
+        assert_eq!(phase, Phase::Hold);
+    }
+    panic!("healthy group still waiting despite fresh patrol sightings");
+}
+
+#[test]
+fn camp_edge_rounded_tank_does_not_block_the_patrol() {
+    expect_departure(edge_party(
+        &mut camp_floor(),
+        [15.02, 3319.41, -0.84],
+        [15., 3319.375, -0.875],
+    ));
+}
+
+#[test]
+fn camp_edge_tank_on_a_slope_does_not_block_the_patrol() {
+    let uphill = [18., 3320., 26.];
+    expect_departure(edge_party(&mut camp_floor(), uphill, uphill));
+}
+
+#[test]
+fn camp_edge_puller_can_leave_from_a_slope() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.event(
+        0,
+        0,
+        motion(MotionAnswer::Sent {
+            created: party.start,
+            position: WorldPosition {
+                x: -27.,
+                y: 2.,
+                z: 20.,
+                heading: 0.,
+            },
+            refused: None,
+        }),
+    );
+    expect_departure(party);
+}
+
+#[test]
+fn camp_edge_reunion_after_bind_checks_both_views() {
+    let mut party = edge_party(&mut camp_floor(), [15.1, 3320., 21.], [14., 3320., 21.]);
+    for slot in [0, 1] {
+        let host = &mut party.slots[slot].host;
+        host.retreat.own_death(&host.world);
+    }
+    party.step(0);
+    assert!(!party.slots[0].host.retreat.bound());
+    assert!(!party.slots[1].host.retreat.bound());
+}
+
+#[test]
+fn camp_edge_allowance_is_limited_to_observers_and_respects_height() {
+    let anchor = [60., 3320., 1.];
+    let mut floor = camp_floor();
+    for far in [[12.9, 3320., 1.], [60., 3320., 55.]] {
+        let mut party = edge_party(&mut floor, anchor, far);
+        assert_eq!(party.tick(0), Phase::Hold);
+    }
+    let mut party = edge_party(&mut floor, [14., 3320., 1.], [13., 3320., 1.]);
+    assert!(matches!(party.tick(0), Phase::WalkOut(_)));
+    assert_eq!(party.slots[1].host.camp_phase, Some(Phase::Return));
+}
+
+#[test]
+fn camp_edge_rounding_and_delayed_positions_do_not_strand_healthy_groups() {
+    let mut seed = 0x96d3_u32;
+    let mut sample = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f32::from(u16::try_from(seed >> 16).unwrap()) / f32::from(u16::MAX)
+    };
+    let mut floor = camp_floor();
+    for _ in 0..96 {
+        let (sin, cos) = (sample() * std::f32::consts::TAU).sin_cos();
+        let r = 45. - sample() * 3.;
+        let own = [60. + r * cos, 3320. + r * sin, 1. + (sample() - 0.5) * 100.];
+        // With rounding, at most 1.375 per axis, under two units horizontally.
+        let reported = own.map(|v| (v + sample() * 1.75 - 0.875).round());
+        expect_departure(edge_party(&mut floor, own, reported));
+    }
+}
+
 #[test]
 fn only_visible_fighting_and_position_block_the_pull() {
     let mut party = Party::setup(Some(&mut camp_floor()));

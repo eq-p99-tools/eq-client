@@ -383,6 +383,71 @@ fn watch_expires_without_sending_the_tank_out() {
 }
 
 #[test]
+fn a_seated_healer_can_recover_after_retreat_without_standing() {
+    let mut p = retreat_with_seated_healer();
+    hp(&mut p, 0, 8, 91, 49);
+    assert!(matches!(p.tick(8), Phase::Defend(_)));
+    hp(&mut p, 0, 9, 91, 50);
+    assert_eq!(p.tick(9), Phase::Return);
+    p.walk_to(10, 1., 2.);
+    assert_eq!(p.tick(10), Phase::Hold);
+    assert!(matches!(p.retry(11), Phase::WalkOut(_)));
+}
+
+#[test]
+fn a_seated_healers_wait_survives_retreat_until_they_say_ready() {
+    let mut p = retreat_with_seated_healer();
+    line_at(&mut p, 0, "Guest", "wait", 7);
+    assert_eq!(p.tick(8), Phase::Return);
+    p.walk_to(9, 1., 2.);
+    assert_eq!(p.tick(9), Phase::Hold);
+    assert_eq!(p.retry(10), Phase::Hold);
+    line_at(&mut p, 0, "Guest", "ready", 11);
+    assert!(matches!(p.retry(11), Phase::WalkOut(_)));
+}
+
+#[test]
+fn only_an_essential_person_low_on_health_delays_the_return() {
+    for essential in [true, false] {
+        let mut p = retreat_with_seated_healer();
+        if !essential {
+            p.plan.healer_player = None;
+            p.plan.essential_players.clear();
+        }
+        // Away from the keyboard, they never recover.
+        for second in [8, 60, 600] {
+            hp(&mut p, 0, second, 91, 10);
+            let phase = p.tick(second);
+            if !essential {
+                assert_eq!(phase, Phase::Return);
+                break;
+            }
+            assert!(matches!(phase, Phase::Defend(_)));
+        }
+    }
+}
+
+fn retreat_with_seated_healer() -> Party {
+    let mut p = group(false, false);
+    line_at(&mut p, 0, "Tarin", "run", 1);
+    assert!(matches!(p.tick(1), Phase::Escape(_)));
+    // Stop within three units of the guards but outside the camp circle.
+    p.walk_to(2, 8., -28.);
+    p.event(
+        0,
+        2,
+        WorldEvent::Posture {
+            spawn_id: 91,
+            posture: PostureState::Sitting,
+        },
+    );
+    for second in [2, 3, 7] {
+        assert!(matches!(p.tick(second), Phase::Defend(_)));
+    }
+    p
+}
+
+#[test]
 fn a_low_or_absent_healer_prevents_departure_but_sitting_does_not() {
     let mut p = group(false, false);
     hp(&mut p, 0, 0, 91, 10);
