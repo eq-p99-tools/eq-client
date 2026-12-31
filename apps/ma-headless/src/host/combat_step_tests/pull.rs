@@ -713,6 +713,44 @@ fn standing_after_feign_resumes_the_return_with_the_remaining_attacker() {
 }
 
 #[test]
+fn creatures_that_left_do_not_cut_the_next_pull_short() {
+    let mut p = feigning_party(1);
+    for id in [42, 45, 46] {
+        p.incoming(21, id);
+    }
+    assert_eq!(p.snapshot(21), [false; 3]);
+    for id in [45, 46] {
+        handover::put(&mut p, 22, id, -170., 0.);
+    }
+    p.event(0, 22, WorldEvent::FeignHeld(false));
+    p.relay(22, || WorldEvent::Posture {
+        spawn_id: 43,
+        posture: PostureState::Standing,
+    });
+    p.incoming(22, 42);
+    assert_eq!(p.snapshot(22), [false; 3]);
+    p.walk_to(28, 1., 2.);
+    p.arrive(28, 42);
+    p.incoming(28, 42);
+    assert_eq!(p.snapshot(28), [false, true, false]);
+    for slot in 0..3 {
+        p.event(slot, 40, WorldEvent::Despawn(42));
+    }
+    assert_eq!(p.snapshot(40), [false; 3]);
+    // The first pull's sixty seconds, plus the pause, would end at 81.
+    p.walk_to(50, 1., -150.);
+    p.pull.tracks[0].tag = Some((45, p.slots[0].host.world.spawn(45).unwrap().revision));
+    for step in 0..=35_u16 {
+        let second = 50 + u64::from(step);
+        let y = -150. + f32::from(step) * 3.;
+        p.walk_to(second, 1., y);
+        handover::put(&mut p, second, 45, y - 5., 0.);
+        p.incoming(second, 45);
+        assert_eq!(p.snapshot(second), [false; 3], "at {second}");
+    }
+}
+
+#[test]
 fn standing_after_feign_leaves_only_the_unused_stall_time() {
     let mut p = feigning_party(3);
     p.event(0, 23, WorldEvent::FeignHeld(false));

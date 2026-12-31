@@ -138,6 +138,8 @@ struct Flight {
 
 #[derive(Default)]
 struct Creature {
+    /// The last swing at the puller. Used by the other members only.
+    swung: Option<Instant>,
     defending: bool,
     arrived: Option<Instant>,
     released: bool,
@@ -160,6 +162,8 @@ struct Observer {
 
 const JUST_OUTSIDE: Duration = Duration::from_secs(5);
 const FOUGHT: Duration = Duration::from_secs(30);
+// Without a swing for this long, a creature outside camp has gone back.
+const GAVE_UP: Duration = Duration::from_secs(10);
 
 struct View<'a> {
     role: &'a Role,
@@ -571,10 +575,25 @@ impl Observer {
                 arrived: home.then_some(now),
                 ..Creature::default()
             });
+            creature.swung = Some(now);
             // A person can stop just inside the edge while the attacker
             // is still outside. This swing proves it reached the camp.
             if home && plan.puller_player.is_some() {
                 creature.arrived.get_or_insert(now);
+            }
+        }
+        // A creature that gave up the chase must not carry this pull's clock
+        // into the next one. Forget it, so that a late arrival is held again.
+        if gap <= plan.radius
+            && let Some(flight) = &mut self.active
+        {
+            flight.creatures.retain(|key, c| {
+                c.arrived.is_some()
+                    || !self.outside.contains_key(key)
+                    || c.swung.is_none_or(|at| now.duration_since(at) < GAVE_UP)
+            });
+            if flight.creatures.is_empty() {
+                self.active = None;
             }
         }
         let Some(flight) = &mut self.active else {
