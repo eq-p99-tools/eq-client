@@ -308,7 +308,7 @@ impl Host {
             }
             entries
         } else {
-            self.camp_threats(now)
+            self.spell_enemies(now)
                 .filter_map(|(id, _)| {
                     self.world
                         .spawn(id)

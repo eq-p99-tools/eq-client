@@ -214,6 +214,7 @@ impl Pull {
     pub fn apply(&mut self, plan: &Plan, sessions: &mut [Session], now: Instant) {
         for session in &mut *sessions {
             let host = &mut session.host;
+            host.update_roots(now);
             let index = host.slot as usize - 1;
             let role = &plan.roles[index];
             let track = &mut self.tracks[index];

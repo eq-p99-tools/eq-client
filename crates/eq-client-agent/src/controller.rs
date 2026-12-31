@@ -304,6 +304,12 @@ impl AgentController {
         }
     }
 
+    /// A fleeing enemy admitted by the current pursuit and contact checks.
+    #[must_use]
+    pub fn runner(&self, world: &ClientWorld, now: Duration) -> Option<(u16, u64)> {
+        self.goals.chases.running_enemy(world, now)
+    }
+
     /// A current fight that also interrupts automatic rest, including
     /// pursuit in the gap after the last swing.
     #[must_use]

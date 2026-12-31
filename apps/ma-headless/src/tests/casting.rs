@@ -387,6 +387,37 @@ fn the_cleric_renews_a_self_buff_after_seeing_it_disappear() {
 }
 
 #[test]
+fn root_waits_for_a_second_attacker_and_only_a_landing_parks_it() {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = root_cleric();
+    for id in [47, 48] {
+        let mut npc = attack::spawn(id);
+        npc.class = Some(1);
+        npc.level = 20;
+        npc.hp_percent = Some(100);
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![npc])));
+        rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+            source_id: id,
+            target_id: 9,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Miss,
+            push: None,
+        })));
+        assert_eq!(rig.host.root_add(rig.now).is_some(), id == 48);
+    }
+    rig.tick(0);
+    assert!(rig.sent.try_iter().any(|c|matches!(c,ClientCommand::Casting(cmd) if matches!(cmd.command,CastCommand::Spell{target_id:48,spell_id:75,..}))));
+    for flag in [0, 4] {
+        rig.host
+            .apply(&effect(9, 48, 75, flag), rig.now, &mut rig.output);
+        assert_eq!(rig.host.roots.0.len(), usize::from(flag == 4));
+    }
+    rig.host.update_roots(rig.now + Duration::from_secs(65));
+    assert_eq!(rig.host.roots.0.len(), 0);
+}
+
+#[test]
 fn a_healer_cures_a_group_member_only_after_a_visible_landing() {
     use eq_client_core::combat::{Damage, DamageOutcome, SPELL_DAMAGE_KIND};
     let mut rig = after_heal();
@@ -1035,4 +1066,138 @@ fn recovery_keeps_a_heal_when_only_the_cure_was_refused() {
     assert!(!rig.host.lost_heal());
     rig.host.mana.percent = Some(100);
     assert!(rig.host.group_line(rig.now, false));
+}
+
+fn root_cleric() -> Rig {
+    let mut rig = Rig::new(
+        32,
+        &[
+            "--eq-dir",
+            "fixture",
+            "--policy",
+            "heuristic",
+            "--goal",
+            "hold-camp:0,0,4,30,melee-dps",
+        ],
+    );
+
+    rig.host.motion.spells = spells::Spells::test_spells(&[
+        &[(9, "100"), (19, "5"), (20, "25"), (83, "1"), (105, "1")],
+        &[
+            (0, "75"),
+            (9, "100"),
+            (16, "3"),
+            (17, "10"),
+            (19, "10"),
+            (86, "99"),
+            (105, "1"),
+        ],
+    ]);
+    for mut update in zone::cache::tests::entry() {
+        if let WorldUpdate::Game(WorldEvent::Entered {
+            player,
+            capabilities,
+            ..
+        }) = &mut update
+        {
+            capabilities.extend([Capability::Casting, Capability::StoppingCasts]);
+            player.class = Some(2);
+            player.mana = 100;
+            player.memorized_spells[1] = Some(73);
+            player.memorized_spells[2] = Some(75);
+        }
+        rig.host.apply(&update, rig.now, &mut rig.output);
+    }
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 95,
+    }));
+    rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+        session_id: 7,
+        event: eq_client_core::control::ControlAnswer::Stun {
+            revision: 0,
+            state: eq_client_core::control::StunState::Clear,
+        },
+    })));
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.host.configure_healer(vec![60], None);
+    rig.host.bind(rig.now, &mut rig.output, Some(Phase::Hold));
+    rig
+}
+
+#[test]
+fn root_tracks_a_runner_after_the_last_swing_but_never_a_passer_by() {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = root_cleric();
+    let dir = tempfile::tempdir().unwrap();
+    rig.host.options.record_trajectories = Some(dir.path().join("root"));
+    rig.host
+        .open_actions(rig.now, 7, &rig.output.members)
+        .unwrap();
+    let mut cache = zone::cache::tests::ready_zone();
+    for id in [47, 48] {
+        let mut mob = attack::spawn(id);
+        mob.class = Some(1);
+        mob.level = 1;
+        mob.size = 6.;
+        mob.posture = Some(eq_client_core::PostureState::Standing);
+        mob.hp_percent = Some(15);
+        mob.position.y = 5.;
+        mob.position.z = 3.75;
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![mob])));
+    }
+    rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+        source_id: 47,
+        target_id: 9,
+        kind: 4,
+        spell_id: None,
+        outcome: DamageOutcome::Miss,
+        push: None,
+    })));
+    let key = |rig: &Rig, id| (id, rig.host.world.spawn(id).unwrap().revision);
+    let runner = key(&rig, 47);
+    assert!(rig.host.camp_threats(rig.now).any(|(id, _)| id == 47));
+    assert!(rig.host.root_add(rig.now).is_none());
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    for step in [50, 6050] {
+        rig.now = rig.host.started + Duration::from_millis(step);
+        for id in [47, 48] {
+            rig.receive(ClientEvent::World(WorldEvent::Position {
+                spawn_id: id,
+                position: WorldPosition {
+                    y: if step == 50 { 6. } else { 18. },
+                    z: 3.75,
+                    ..WorldPosition::default()
+                },
+                velocity: [0., 2., 0.],
+                forward: 0.,
+                turn: 0.,
+            }));
+        }
+        rig.host.motion.test_clock(rig.now);
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        rig.host.decide(rig.now, None, &mut rig.output);
+    }
+    assert!(rig.host.camp_threats(rig.now).next().is_none());
+    assert_eq!(rig.host.root_add(rig.now), Some((runner, 2)));
+    assert_eq!(
+        rig.host.cast_gem(2, key(&rig, 48), rig.now),
+        Err("invalid recipient")
+    );
+    rig.now += Duration::from_millis(100);
+    rig.tick(0);
+    assert!(rig.sent.try_iter().any(|c|matches!(c,ClientCommand::Casting(cmd) if matches!(cmd.command,CastCommand::Spell{target_id:47,spell_id:75,..}))));
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("root.slot-1.class-actions-v1.jsonl")).unwrap();
+    let row = lines
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|row| row["event"]["action"] == "cast_gem")
+        .unwrap();
+    let cast = &row["event"];
+    assert_eq!(cast["list"], "actor");
+    assert_eq!(cast["target"]["spawn_id"], 47);
+    assert_eq!(cast["place"], 0);
+    assert_eq!(cast["bindings"], serde_json::json!([cast["target"]]));
 }

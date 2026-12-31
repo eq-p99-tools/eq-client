@@ -625,6 +625,15 @@ Before the first pull and after a death, the puller waits for the essential
 cleric agent to answer a mana check. It cannot see the cleric's private
 spell list. A cleric with outstanding buffs withholds its ready reply.
 
+At camp, after heals and cures, a cleric can use a single-target Root
+without direct damage. It keeps two heals in reserve. A fleeing enemy
+still being chased takes priority. Otherwise the cleric sorts current
+attackers by spawn ID and chooses the second. Each agent that sees Root
+land avoids that enemy even if it just hit them. Protection ends on death,
+replacement, a new admission, movement of at least three horizontal units
+or the estimated end of the spell. An unseen early break can leave an
+unmoving enemy protected until that estimate expires.
+
 ### Recording class actions
 
 The **class actions log, version 1** accompanies a headless recording.

@@ -1,0 +1,4 @@
+features:
+  - "A camp cleric can root a fleeing enemy or a second attacker. Agents that see the spell land leave that enemy alone."
+fixes:
+  - "Agents stop harmful casts when the target becomes a player's pet. A resist naming another spell no longer ends the current cast."

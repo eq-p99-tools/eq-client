@@ -146,6 +146,7 @@ pub(crate) struct Chases {
     approaches: BTreeMap<Key, Approach>,
     trails: BTreeMap<Key, Trail>,
     pub(crate) active: bool,
+    pub(crate) runner: Option<Key>,
     engaged: std::collections::BTreeSet<Key>,
     // Headings to runners that may be struck beyond the walking limit, but
     // not followed. Each observation decides anew.
@@ -198,6 +199,21 @@ impl Chases {
             span: previous.saturating_add(span),
             route,
         });
+    }
+
+    pub(crate) fn running_enemy(
+        &self,
+        world: &eq_client_core::world::ClientWorld,
+        now: Duration,
+    ) -> Option<Key> {
+        let key = self.runner?;
+        let spawn = world.spawn(key.0)?;
+        (self.engaged.contains(&key)
+            && self.admission == world.session_id()
+            && spawn.revision == key.1
+            && !spawn.is_corpse()
+            && now.saturating_sub(self.trails.get(&key)?.progress) < STALL)
+            .then_some(key)
     }
 
     pub(crate) fn permits(&self, actor: &ActorObs) -> bool {
@@ -261,6 +277,7 @@ impl GoalSource {
         });
         state.active = false;
         state.engaged.clear();
+        state.runner = None;
         state.in_reach.clear();
         state
             .trails
@@ -468,6 +485,9 @@ impl Pursuit<'_> {
         }
         if !held {
             self.state.engaged.insert(key);
+            if running && !outside {
+                self.state.runner = Some(key);
+            }
             self.state.active = true;
         }
         actor.attackable = true;

@@ -156,7 +156,7 @@ impl Host {
                 &self.world,
                 key,
                 beneficial,
-                self.camp_threats(now),
+                self.spell_enemies(now),
             )
         {
             return Err("invalid recipient");
