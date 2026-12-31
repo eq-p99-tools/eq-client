@@ -590,11 +590,14 @@ slot failed.
 
 ### Pausing pulls
 
-Anyone in the group other than an agent can say `hold`, `hold up`, `hold pulls`,
-`wait`, `not ready` or `one sec` on a line of its own. The puller finishes the
+Anyone in the group other than an agent can say `hold`, `hold up`, `hold on`,
+`hold pulls`, `wait`, `not ready`, `one sec`, `1 sec` or `sec` on a line of
+its own. The puller finishes the
 current pull and waits for each caller to say `ready`, `rdy`, `go`, `back` or
 `ok pull`, leave the group or die. It asks `ready?` after 90 seconds and every
-three minutes thereafter. You can pause or resume pulls from another zone.
+three minutes thereafter. Once the puller has asked about your hold,
+you can also answer `yes`, `yep` or `y` to release it.
+You can pause or resume pulls from another zone.
 Your hold survives the puller's death or zone change. Movement and silence
 never cancel the request. Mana and absence checks still apply.
 

@@ -311,6 +311,9 @@ fn explicit_holds_override_ready_until_the_same_person_releases() {
         ("wait", "back"),
         ("not ready", "ok pull"),
         ("one sec", "Ready."),
+        ("hold on", "go"),
+        ("1 sec", "ready"),
+        ("sec", "back"),
     ] {
         let mut p = party();
         retreat::line_at(&mut p, 0, "Guest", "ready", 0);
@@ -329,6 +332,36 @@ fn explicit_holds_override_ready_until_the_same_person_releases() {
         }
         retreat::line_at(&mut p, 0, "Guest", resume, 401);
         assert!(matches!(p.retry(401), Phase::WalkOut(_)), "{resume}");
+    }
+}
+
+#[test]
+fn yes_before_the_pullers_hold_question_does_not_release() {
+    for answer in ["yes", "yep", "y"] {
+        let mut p = party();
+        retreat::line_at(&mut p, 0, "Guest", "hold", 0);
+        assert_eq!(p.tick(0), Phase::Hold);
+        assert_eq!(say(&mut p, 0), ["pulling"]);
+        assert_eq!(p.retry(90), Phase::Hold);
+        retreat::line_at(&mut p, 0, "Guest", answer, 90);
+        assert_eq!(p.retry(91), Phase::Hold, "{answer}");
+        assert_eq!(say(&mut p, 91), ["ready?"]);
+    }
+}
+
+#[test]
+fn yes_releases_only_the_callers_hold_after_the_question() {
+    for answer in ["Yes!", "yep", "y"] {
+        let mut p = party();
+        retreat::line_at(&mut p, 0, "Guest", "hold", 0);
+        assert_eq!(p.tick(0), Phase::Hold);
+        assert_eq!(say(&mut p, 0), ["pulling"]);
+        assert_eq!(p.retry(90), Phase::Hold);
+        assert_eq!(say(&mut p, 90), ["ready?"]);
+        retreat::line_at(&mut p, 0, "Tavi", answer, 91);
+        assert_eq!(p.retry(91), Phase::Hold);
+        retreat::line_at(&mut p, 0, "Guest", answer, 92);
+        assert!(matches!(p.retry(92), Phase::WalkOut(_)), "{answer}");
     }
 }
 

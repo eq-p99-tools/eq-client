@@ -418,7 +418,8 @@ impl Signals {
             .iter()
             .position(|(n, _)| n.eq_ignore_ascii_case(from));
         match words.to_ascii_lowercase().as_str() {
-            "hold" | "hold up" | "hold pulls" | "wait" | "not ready" | "one sec" => {
+            "hold" | "hold up" | "hold on" | "hold pulls" | "wait" | "not ready" | "one sec"
+            | "1 sec" | "sec" => {
                 if index.is_none() {
                     self.holds.push((from.to_owned(), now));
                 }
@@ -427,8 +428,11 @@ impl Signals {
                 self.check = None;
                 self.asking = false;
             }
-            "ready" | "rdy" | "go" | "back" | "ok pull" => {
-                if let Some(i) = index {
+            answer @ ("ready" | "rdy" | "go" | "back" | "ok pull" | "yes" | "yep" | "y") => {
+                if let Some(i) = index
+                    && (!matches!(answer, "yes" | "yep" | "y")
+                        || self.asked_hold.is_some_and(|asked| asked > self.holds[i].1))
+                {
                     self.holds.swap_remove(i);
                 }
             }
