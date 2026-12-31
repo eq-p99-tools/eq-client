@@ -263,6 +263,7 @@ class PreparedEpisode:
     target_legacy_kept_switch: np.ndarray | None = None  # bool[L]
     target_outside_tie_set: np.ndarray | None = None  # bool[L]
     target_outside_entity_list: np.ndarray | None = None  # bool[L]
+    target_post_gap_focus_uncertain: np.ndarray | None = None  # bool[L]
     target_present_keeps: np.ndarray | None = None  # bool[L]
     target_in_fight: np.ndarray | None = None  # bool[L]
     target_tick_dt_ms: np.ndarray | None = None  # int64[L]
@@ -639,6 +640,7 @@ def prepare_episode(
     target_legacy_kept_switch = np.zeros(n, dtype=np.bool_)
     target_outside_tie_set = np.zeros(n, dtype=np.bool_)
     target_outside_entity_list = np.zeros(n, dtype=np.bool_)
+    target_post_gap_focus_uncertain = np.zeros(n, dtype=np.bool_)
     target_present_keeps = np.zeros(n, dtype=np.bool_)
     target_in_fight = np.zeros(n, dtype=np.bool_)
     target_tick_dt_ms = np.zeros(n, dtype=np.int64)
@@ -762,6 +764,7 @@ def prepare_episode(
         target_legacy_kept_switch[t] = sup.legacy_switch_from_kept
         target_outside_tie_set[t] = sup.outside_tie_set
         target_outside_entity_list[t] = sup.outside_entity_list
+        target_post_gap_focus_uncertain[t] = sup.post_gap_focus_uncertain
         target_present_keeps[t] = sup.tie_set.present_target_keeps
         target_in_fight[t] = is_in_fight(frame.obs, feat.ordered_entities)
         target_helper_sees_fight[t] = helper_sees_fight(frame.obs, feat.ordered_entities)
@@ -849,6 +852,7 @@ def prepare_episode(
         target_legacy_kept_switch=target_legacy_kept_switch,
         target_outside_tie_set=target_outside_tie_set,
         target_outside_entity_list=target_outside_entity_list,
+        target_post_gap_focus_uncertain=target_post_gap_focus_uncertain,
         target_present_keeps=target_present_keeps,
         target_in_fight=target_in_fight,
         target_tick_dt_ms=target_tick_dt_ms,
