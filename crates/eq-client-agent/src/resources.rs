@@ -187,6 +187,16 @@ pub fn observed_abilities(
     now: Instant,
     velocity: [f32; 3],
 ) -> Vec<AbilityState> {
+    let state = skill_states(world, now, velocity);
+    MELEE_ABILITIES.into_iter().map(state).collect()
+}
+
+// The fixed rules may use a skill with no version-one action label.
+pub(crate) fn skill_states(
+    world: &ClientWorld,
+    now: Instant,
+    velocity: [f32; 3],
+) -> impl Fn(Ability) -> AbilityState + '_ {
     let known = world.abilities();
     let stationary = velocity.into_iter().all(|axis| axis == 0.0);
     let usable = world.in_world()
@@ -196,24 +206,21 @@ pub fn observed_abilities(
         && !world.ability_reply_pending()
         && !world.casting().holds_actions()
         && posture(world) == Some(PostureKind::Standing);
-    MELEE_ABILITIES
-        .into_iter()
-        .map(|ability| {
-            let has_skill = known.contains(&ability);
-            let wait = world.ability_wait(ability, now).unwrap_or_default();
-            let ready = has_skill
-                && usable
-                && wait.is_zero()
-                && world.ability_offered(ability)
-                && prerequisites(world, ability, stationary);
-            AbilityState {
-                ability,
-                has_skill,
-                ready,
-                remaining_ms: milliseconds(wait),
-            }
-        })
-        .collect()
+    move |ability| {
+        let has_skill = known.contains(&ability);
+        let wait = world.ability_wait(ability, now).unwrap_or_default();
+        let ready = has_skill
+            && usable
+            && wait.is_zero()
+            && world.ability_offered(ability)
+            && prerequisites(world, ability, stationary);
+        AbilityState {
+            ability,
+            has_skill,
+            ready,
+            remaining_ms: milliseconds(wait),
+        }
+    }
 }
 
 fn buffs(world: &ClientWorld, now: Instant) -> (Vec<(u32, u32)>, bool) {

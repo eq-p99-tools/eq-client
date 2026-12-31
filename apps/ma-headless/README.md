@@ -580,6 +580,19 @@ A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.
 
+### Class actions
+
+Camp rules press one of the eight memorized gems for the current recipient.
+Beneficial single-target spells require self or a living group member. Harmful
+ones require a visible enemy currently fighting the group. A reused spawn ID
+invalidates the choice. The manual `--cast-gem` probe remains separate.
+A queued spell is pending until a matching landing, failure or timeout.
+A resist is distinct from a spell that did not take hold.
+
+The Rust skill command also accepts a trained, available Feign Death.
+Its receipt confirms the skill was used. It cannot establish whether an
+enemy stopped pursuing the monk. The version-one ability list stays fixed.
+
 ### Mana before a pull
 
 A camp plan can set `"essential_roles": ["healer"]` (the default), and

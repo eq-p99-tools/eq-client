@@ -1,4 +1,4 @@
-//! One explicit, unrecorded gem press. No target selection or healing policy.
+//! Fixed agent actions and the separate manual gem probe share the SDK press.
 use super::Host;
 use eq_client_core::{
     CastAnswer, CastProducerKey, CastProducerOutcome, SpellUpdate, WorldEvent, WorldUpdate,
@@ -44,6 +44,7 @@ impl FromStr for Gem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultOfCast {
     Landed,
+    Resisted,
     Fizzled,
     Interrupted,
     NoMana,
@@ -106,6 +107,56 @@ impl Host {
             Ok(attempt) => self.cast = Some(Cast::Waiting(attempt)),
             Err(reason) => self.end_cast(ResultOfCast::Refused(reason)),
         }
+    }
+
+    // The explicit command-line probe is separate from agent control.
+    // Rules supply the recipient they observed, including its revision.
+    pub(super) fn cast_gem(
+        &mut self,
+        slot: u8,
+        key: (u16, u64),
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        if self.cast.is_some()
+            || self.camp_due(now)
+            || self.recovery.pending()
+            || self.gap.is_some()
+            || !self
+                .controller
+                .as_ref()
+                .is_some_and(eq_client_agent::AgentController::armed)
+        {
+            return Err("control unavailable");
+        }
+        let player = self.world.player().ok_or("no player")?;
+        let spell = *player
+            .memorized_spells
+            .get(usize::from(slot))
+            .filter(|_| slot < 8)
+            .ok_or("invalid gem")?;
+        let data = self
+            .motion
+            .spells
+            .definition(spell.ok_or("empty gem")?)
+            .ok_or("unknown spell")?;
+        let beneficial = data.beneficial.ok_or("unknown purpose")?;
+        if data.target_type != Some(5)
+            || !eq_client_agent::spell_recipient(
+                &self.world,
+                key,
+                beneficial,
+                self.camp_threats(now),
+            )
+        {
+            return Err("invalid recipient");
+        }
+        let gem = Gem {
+            slot,
+            target: Some(NonZeroU16::new(key.0).ok_or("invalid recipient")?),
+        };
+        self.queue.sample(&self.world, &self.motion, now);
+        self.cast = Some(Cast::Waiting(self.press(gem, now)?));
+        Ok(())
     }
 
     pub(super) fn press(&mut self, gem: Gem, now: Instant) -> Result<Attempt, &'static str> {
@@ -324,9 +375,9 @@ fn message(id: u32) -> Option<ResultOfCast> {
         // A Bard misses a note instead.
         173 | 180 => Fizzled,
         199 => NoMana,
-        // Did not take hold, looks unaffected, would not have taken hold,
-        // resisted.
-        263 | 268 | 271 | 425 => NoEffect,
+        // Did not take hold, looks unaffected, would not have taken hold.
+        263 | 268 | 271 => NoEffect,
+        425 => ResultOfCast::Resisted,
         439 => Interrupted,
         207 | 214 | 234 | 236 | 237 | 240 | 243 | 251 | 4045 | 9190 | 9191 | 12_441 | 12_442 => {
             Refused("server")
