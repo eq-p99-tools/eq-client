@@ -103,10 +103,14 @@ fn check_split_record(missing: bool) {
             .try_iter()
             .any(|c| matches!(c, ClientCommand::Skill(_)))
     );
-    p.event(0, 3, WorldEvent::Posture {
-        spawn_id: 9,
-        posture: PostureState::Lying,
-    });
+    p.event(
+        0,
+        3,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Lying,
+        },
+    );
     for (second, id) in [(4, 45), (5, 46)] {
         handover::put(&mut p, second, id, 110., 0.);
         let now = p.start + Duration::from_secs(second);
@@ -121,10 +125,14 @@ fn check_split_record(missing: bool) {
     if missing {
         p.event(0, 6, WorldEvent::Despawn(42));
     }
-    p.event(0, 6, WorldEvent::Posture {
-        spawn_id: 9,
-        posture: PostureState::Standing,
-    });
+    p.event(
+        0,
+        6,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        },
+    );
     assert!(!p.slots[0].host.holding_still());
     p.event(0, 6, WorldEvent::FeignHeld(false)); // No duplicate stood row.
     p.swing(0, 7, 42, 9);
@@ -580,11 +588,19 @@ fn feigning_party(at: u16) -> Party {
     p.incoming(at, 46);
     let now = p.start + Duration::from_secs(at);
     p.slots[0].host.consider_split(true, true, now);
-    assert!(p.sent[0].try_iter().any(|c| matches!(c, ClientCommand::Skill(_))));
-    p.event(0, at, WorldEvent::Posture {
-        spawn_id: 9,
-        posture: PostureState::Lying,
-    });
+    assert!(
+        p.sent[0]
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::Skill(_)))
+    );
+    p.event(
+        0,
+        at,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Lying,
+        },
+    );
     p.relay(at, || WorldEvent::Posture {
         spawn_id: 43,
         posture: PostureState::Lying,
@@ -655,7 +671,9 @@ fn spell_ticks_do_not_make_the_monk_stand_or_abandon_the_pull() {
     for second in [3, 9] {
         p.incoming(second, 45);
         p.event(0, second, spell_tick_on_monk(9));
-        p.slots[0].host.split_tick(p.start + Duration::from_secs(second));
+        p.slots[0]
+            .host
+            .split_tick(p.start + Duration::from_secs(second));
         assert!(
             !p.sent[0]
                 .try_iter()
@@ -684,23 +702,37 @@ fn only_the_monk_ignores_a_blow_in_the_first_second_after_pressing() {
     // The monk and tank see the hit 999 ms after the press. The tank has
     // already seen the lying posture from the server. The helper sees no hit.
     hit_monk(&mut p, Duration::from_millis(1999));
-    p.event(0, 2, WorldEvent::Posture {
-        spawn_id: 44,
-        posture: PostureState::Standing,
-    });
+    p.event(
+        0,
+        2,
+        WorldEvent::Posture {
+            spawn_id: 44,
+            posture: PostureState::Standing,
+        },
+    );
     for second in [2, 4, 21] {
         p.incoming(second, 45);
         assert_eq!(p.snapshot(second), [false, true, false]);
-        p.slots[0].host.split_tick(p.start + Duration::from_secs(second));
+        p.slots[0]
+            .host
+            .split_tick(p.start + Duration::from_secs(second));
         assert!(p.slots[0].host.splitting());
         assert!(p.slots[0].host.holding_still());
-        assert!(!p.sent[0].try_iter().any(|c| matches!(c, ClientCommand::Posture(_))));
+        assert!(
+            !p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_)))
+        );
     }
     p.event(0, 22, WorldEvent::FeignHeld(true));
-    p.event(0, 22, WorldEvent::Posture {
-        spawn_id: 9,
-        posture: PostureState::Standing,
-    });
+    p.event(
+        0,
+        22,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        },
+    );
     assert!(!p.slots[0].host.splitting());
     assert!(!p.slots[0].host.holding_still());
 }
