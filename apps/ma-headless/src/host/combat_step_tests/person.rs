@@ -89,6 +89,25 @@ fn a_caster_needs_known_mana_before_answering_ready() {
 }
 
 #[test]
+fn a_helper_is_not_ready_while_a_creature_follows_the_puller_home() {
+    let mut p = party();
+    let answer = |p: &mut Party, seconds| {
+        retreat::line_at(p, 1, "Guest", "ready?", seconds);
+        p.slots[1]
+            .host
+            .group_line(p.start + Duration::from_secs(seconds), false);
+        roles::lines(p, 1)
+    };
+    assert!(matches!(p.tick(0), Phase::WalkOut(_)));
+    assert_eq!(answer(&mut p, 1), ["ready"]);
+    p.swing(1, 11, 42, 43);
+    p.step(11);
+    assert_eq!(answer(&mut p, 12), ["not ready"]);
+    p.event(1, 13, WorldEvent::Despawn(42));
+    assert_eq!(answer(&mut p, 23), ["ready"]);
+}
+
+#[test]
 fn only_a_current_known_healthy_tank_can_start_a_pull() {
     for hp in [None, Some(0), Some(10), Some(95)] {
         let mut party = party();
