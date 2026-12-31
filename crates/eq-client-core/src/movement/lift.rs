@@ -210,11 +210,28 @@ impl Lifts {
 
     /// How a walker gets to `goal` where it lies on a lift's floor at one end
     /// of its travel, whether or not the lift stands there now.
-    pub(super) fn onto(&self, world: &CollisionWorld, goal: Vec3, height: f32) -> Option<Onto> {
+    pub(super) fn onto(
+        &self,
+        world: &CollisionWorld,
+        goal: Vec3,
+        height: f32,
+        goal_height: Option<f32>,
+    ) -> Option<(Onto, Vec3)> {
+        let tolerance = goal_height.unwrap_or(AT_END);
         self.all.iter().find_map(|lift| {
             let ends = [0.0, lift.travel];
-            let at = ends.map(|rise| lift.floor_near(goal.xz(), goal.y - rise));
-            if at == [false, false] {
+            // A requested height can be rounded. Choose the actual deck
+            // within the walk's floor tolerance, then check the stride to
+            // that deck as strictly as every other step on the lift.
+            let at = ends.map(|rise| {
+                lift.floors()
+                    .filter_map(|face| height_on(face, goal.xz()))
+                    .map(|y| y + rise)
+                    .filter(|y| (y - goal.y).abs() <= tolerance)
+                    .min_by(|a, b| (a - goal.y).abs().total_cmp(&(b - goal.y).abs()))
+                    .map(|y| goal.with_y(y))
+            });
+            if at.iter().all(Option::is_none) {
                 return None;
             }
             let worlds = lift.worlds(world, ends)?;
@@ -222,8 +239,8 @@ impl Lifts {
                 .into_iter()
                 .zip(at)
                 .zip(worlds)
-                .filter_map(|((open, at), world)| at.then_some((open, world)))
-                .find_map(|(open, world)| {
+                .find_map(|((open, at), world)| {
+                    let goal = at?;
                     let end = LiftEnd { id: lift.id, open };
                     self.rides()
                         .filter(|ride| ride.from == end)
@@ -233,11 +250,16 @@ impl Lifts {
                             to(a).total_cmp(&to(b))
                         })
                         .map(|ride| (ride.wait, ride.board))
-                        .map(|(wait, board)| Onto {
-                            end,
-                            wait,
-                            board,
-                            world,
+                        .map(|(wait, board)| {
+                            (
+                                Onto {
+                                    end,
+                                    wait,
+                                    board,
+                                    world,
+                                },
+                                goal,
+                            )
                         })
                 })
         })
@@ -246,8 +268,8 @@ impl Lifts {
     /// Whether `goal` lies on a lift's floor at an end of its travel where a
     /// ride can take a walker, whether or not the lift stands there now.
     #[must_use]
-    pub fn reach(&self, world: &CollisionWorld, goal: Vec3, height: f32) -> bool {
-        self.onto(world, goal, height).is_some()
+    pub fn reach(&self, world: &CollisionWorld, goal: Vec3, height: f32, tolerance: f32) -> bool {
+        self.onto(world, goal, height, Some(tolerance)).is_some()
     }
 
     /// The lifts that leave where they stand by themselves.

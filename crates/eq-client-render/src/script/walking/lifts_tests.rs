@@ -464,6 +464,15 @@ fn a_walk_goes_to_a_place_on_a_lift_that_is_away() {
 }
 
 #[test]
+fn a_rounded_destination_on_the_absent_deck_still_calls_the_lift() {
+    let mut trip = Trip::new(false, GROUND, Vec3::new(14.0, TRAVEL, -5.0));
+    trip.finish();
+    assert_eq!(trip.uses, [LOW]);
+    assert!(trip.aboard());
+    assert!((trip.feet.y - (TRAVEL + LIP)).abs() < 0.1);
+}
+
+#[test]
 fn a_walk_that_starts_on_a_lift_takes_it_or_gets_off() {
     // On the deck where it rests, with the way on by the lift and without.
     let deck = |y| Vec3::new(14.0, y + LIP, -5.0);

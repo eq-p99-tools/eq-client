@@ -1,0 +1,2 @@
+fixes:
+  - "Walks to a lift can now reach the deck when the destination height is rounded and the deck is within the requested range."

@@ -468,6 +468,23 @@ fn a_goal_on_a_lift_is_got_to_where_the_lift_takes_its_floor() {
 }
 
 #[test]
+fn a_deck_within_the_requested_height_is_reached_on_its_actual_floor() {
+    let scene = Scene::new();
+    let lifts = scene.lifts();
+    let deck = Vec3::new(43.0, TRAVEL + LIP, -7.0);
+    for offset in [-0.5, 0.5] {
+        let goal = deck + Vec3::Y * offset;
+        assert!(lifts.reach(&scene.world, goal, HEIGHT, 0.5));
+        assert!(!lifts.reach(&scene.world, goal, HEIGHT, 0.49));
+        let mut route = scene.route(GROUND, goal).with_exact_height();
+        let (step, feet, calls) = ride(&scene, &mut route, (GROUND, goal), answering(0.0));
+        assert_eq!(step, RouteStep::Arrived);
+        assert_eq!(calls, [LiftEnd { id: ID, open: true }]);
+        assert!((feet.y - deck.y).abs() < 0.1, "{feet:?}");
+    }
+}
+
+#[test]
 fn a_lift_refused_is_no_way_any_more() {
     let scene = Scene::new();
     let mut route = scene.route(GROUND, PLATFORM);
