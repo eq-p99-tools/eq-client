@@ -8,7 +8,10 @@ impl Party {
             .filter(|a| matches!(&obs.goal, GoalDirective::HoldCamp { filter, .. } if filter.permits_pull(a)))
             .map(|a| (a.spawn_id, a.revision))
             .collect();
-        self.slots[0].host.sight.sample(obs, &keys, self.start + Duration::from_secs(second));
+        self.slots[0]
+            .host
+            .sight
+            .sample(obs, &keys, self.start + Duration::from_secs(second));
         self.tick(second)
     }
 

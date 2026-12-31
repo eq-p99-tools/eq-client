@@ -625,8 +625,8 @@ impl AgentController {
             &mut Vec::new(),
         );
         let pulls = self.goals.pull_candidates.take();
-        let mut obs = projected
-            .inspect_err(|_| self.timeline.interrupt(&mut Release(&mut self.motion)))?;
+        let mut obs =
+            projected.inspect_err(|_| self.timeline.interrupt(&mut Release(&mut self.motion)))?;
         if let Some(defense) = &self.after_defense {
             // The base directive supplies the original leash, never a
             // fresh pull. Setup without a roster permits only self defense.

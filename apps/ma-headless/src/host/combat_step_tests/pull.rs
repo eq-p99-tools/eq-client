@@ -341,7 +341,9 @@ impl Party {
                 if rig.host.slot == 1 {
                     rig.host.sight.watch();
                     if !extra.is_empty() {
-                        rig.receive(ClientEvent::World(WorldEvent::Spawns(std::mem::take(&mut extra))));
+                        rig.receive(ClientEvent::World(WorldEvent::Spawns(std::mem::take(
+                            &mut extra,
+                        ))));
                     }
                 }
                 let step = sample(args.camp_plan.as_ref().unwrap(), rig, cache, 0);

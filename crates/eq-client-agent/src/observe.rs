@@ -146,9 +146,8 @@ pub fn observe<R: Into<crate::ModelRadius>>(
             ..ObservedActors::default()
         }
     } else {
-        let project = |source: &mut GoalSource| {
-            tick.project(world, source, evidence, &resources, &radius)
-        };
+        let project =
+            |source: &mut GoalSource| tick.project(world, source, evidence, &resources, &radius);
         let seen = project(goals)?;
         let resting = matches!(goals.active(), GoalDirective::Rest { .. });
         let blocked = tick.in_combat
