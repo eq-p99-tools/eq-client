@@ -11,6 +11,7 @@ pub(super) struct Recovery {
     request: Option<(usize, Instant)>,
     retry: Option<Instant>,
     refusals: [u8; 8],
+    lost_heal: bool,
 }
 
 impl Recovery {
@@ -62,8 +63,22 @@ impl Recovery {
 }
 
 impl Host {
+    pub(crate) fn lost_heal(&self) -> bool {
+        self.recovery.lost_heal
+    }
+
     pub(crate) fn restoring_spells(&self) -> bool {
         self.recovery.pending()
+    }
+
+    fn finish_recovery(&mut self) {
+        self.recovery = Recovery::default();
+        if self.healer.is_some() && !self.has_heal() {
+            self.recovery.lost_heal = true;
+            return;
+        }
+        self.signals.restored();
+        eprintln!("slot {} spells restored after bind", self.slot);
     }
 
     pub(super) fn restore_gems(&mut self, now: Instant) {
@@ -106,9 +121,7 @@ impl Host {
             let spell = recovery.wanted[i]?;
             (recovery.refusals[i] < MAX_ATTEMPTS && gems[i] != Some(spell)).then_some((gem, spell))
         }) else {
-            *recovery = Recovery::default();
-            self.signals.restored();
-            eprintln!("slot {} spells restored after bind", self.slot);
+            self.finish_recovery();
             return;
         };
         if recovery.retry.is_some_and(|at| now < at)

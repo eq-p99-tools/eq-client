@@ -215,9 +215,24 @@ impl Host {
         patients
     }
 
-    fn gem_for(&self, patient: Patient, care: Care, now: Instant) -> Option<Gem> {
+    fn learned(&self, spell: u32, care: Care) -> Option<&Definition> {
         let player = self.world.player()?;
         let class = usize::try_from(player.class?.checked_sub(1)?).ok()?;
+        let data = self.motion.spells.definition(spell)?;
+        (suitable(data, care) && (*data.class_levels.get(class)?)? <= player.level).then_some(data)
+    }
+
+    // Mana and recast waits are temporary. Neither rules out a restored heal.
+    pub(super) fn has_heal(&self) -> bool {
+        self.world
+            .gems()
+            .into_iter()
+            .flatten()
+            .any(|spell| self.learned(spell, Care::Heal).is_some())
+    }
+
+    fn gem_for(&self, patient: Patient, care: Care, now: Instant) -> Option<Gem> {
+        let player = self.world.player()?;
         let available = self.world.vitals().mana?;
         player
             .memorized_spells
@@ -227,10 +242,8 @@ impl Host {
             .find_map(|(slot, id)| {
                 let spell = (*id)?;
                 let slot = u8::try_from(slot).ok()?;
-                let data = self.motion.spells.definition(spell)?;
-                if !suitable(data, care)
-                    || data.mana? > available
-                    || (*data.class_levels.get(class)?)? > player.level
+                let data = self.learned(spell, care)?;
+                if data.mana? > available
                     || patient.distance > data.range?
                     || !self
                         .world

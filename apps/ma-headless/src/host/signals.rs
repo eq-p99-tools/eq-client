@@ -735,7 +735,7 @@ impl Host {
             return self.signals.retreat_call == RetreatCall::Pending
                 && self.send_signal(Kind::Run, now);
         }
-        if self.recovery.pending() {
+        if self.recovery.pending() || self.lost_heal() {
             return false;
         }
         let band = (self.options.rest_below(), self.options.rest_until());

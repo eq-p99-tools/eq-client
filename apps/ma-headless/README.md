@@ -583,7 +583,10 @@ readiness. It never overwrites an occupied gem. A conflict or a silent
 request after 45 seconds ends that slot's run. A level refusal skips that gem immediately.
 Other refusals or interruptions retry after five seconds, up to three
 attempts per gem. Skipped gems are logged. Healing and `ready` resume
-once the remaining gems return. An observer who saw the agent healer die
+once the remaining gems return. If the healer has no direct heal available
+at its new level, it withholds `ready` and the group ends the run through
+normal shutdown. Low mana and recast delays do not trigger this.
+An observer who saw the agent healer die
 waits for its group `ready` even across the observer's own death.
 
 ### Rule-based camp healer

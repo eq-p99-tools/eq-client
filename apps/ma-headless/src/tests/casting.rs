@@ -594,5 +594,54 @@ fn recovery_skips_a_level_refusal_and_bounds_other_refusals() {
         })));
         rig.tick(attempts * 5);
         assert!(!rig.host.restoring_spells());
+        // Spell 75 cures blindness. It cannot replace the lost direct heal.
+        rig.host.mana.percent = Some(100);
+        assert!(!rig.host.group_line(rig.now, false));
+        let mut plan: serde_json::Value =
+            serde_json::from_str(include_str!("../../examples/camp.json")).unwrap();
+        plan["roles"] = serde_json::json!(["healer", "main-tank", "puller"]);
+        let mut settings = args(&[]);
+        settings.camp_plan = Some(serde_json::from_value(plan).unwrap());
+        let now = rig.now + Duration::from_secs(16);
+        let options = args(&[]).clients(field).unwrap().remove(0).options;
+        let mut puller = Rig::for_slot(3, options, 4);
+        puller.ready(9);
+        puller.host.until = rig.host.until;
+        let mut sessions = vec![
+            crate::session::Session::offline(puller.host),
+            crate::session::Session::offline(rig.host),
+        ];
+        assert!(sessions.iter().all(|s| !s.host.camp_due(now)));
+        let error = crate::run::prepare_frame(
+            &mut sessions,
+            &settings,
+            &mut crate::run::camp::Pull::default(),
+            &mut None,
+            &mut rig.output,
+            now,
+        )
+        .unwrap_err();
+        assert!(error.contains("no usable heal"));
+        assert!(sessions.iter().all(|s| s.host.camp_due(now)));
     }
+}
+
+#[test]
+fn recovery_keeps_a_heal_when_only_the_cure_was_refused() {
+    let mut rig = rebound();
+    rig.tick(0);
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
+        slot: 1,
+        spell_id: 73,
+        mode: 1,
+    })));
+    rig.tick(0);
+    rig.receive(ClientEvent::World(WorldEvent::BookAction(
+        eq_client_core::BookActionStatus::Rejected("server line 12048 (10)".into()),
+    )));
+    rig.tick(1);
+    assert!(!rig.host.restoring_spells());
+    assert!(!rig.host.lost_heal());
+    rig.host.mana.percent = Some(100);
+    assert!(rig.host.group_line(rig.now, false));
 }
