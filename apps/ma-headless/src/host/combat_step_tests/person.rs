@@ -444,6 +444,10 @@ fn a_hold_preserves_the_return_after_contact_even_between_swings() {
         p.walk_to(3, 1., 2.);
         p.arrive(3, if source == 45 { 45 } else { 42 });
         p.tick(3);
+        // The tank takes over, and no new pull starts afterwards.
+        for second in 4..20 {
+            assert!(!matches!(p.retry(second), Phase::WalkOut(_)));
+        }
         assert_eq!(p.retry(20), Phase::Hold);
     }
 }
