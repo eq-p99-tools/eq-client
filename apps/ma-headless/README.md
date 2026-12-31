@@ -426,8 +426,9 @@ the anchor. After reaching guards or failing to make half a unit of progress
 for five seconds, members defend where they stand, including tank Taunt
 and pursuit relative to that spot. Hurt members sit and rest there once
 the fight ends. Each agent goes back to camp after five quiet seconds
-once it has rested, no living group member it sees is low on health and
-no agent it sees is still sitting. People can stay seated. Saying `wait`
+once it has rested, no living agent or essential person it sees is low
+on health and no agent it sees is still sitting. As before a pull, other
+people don't hold the group up, and anyone can stay seated. Saying `wait`
 in group chat pauses the next pull and still lets the group return to camp.
 
 Recording reports now carry observation revision 4. Train revision 3

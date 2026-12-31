@@ -364,17 +364,18 @@ impl Host {
             })
     }
 
-    fn recovered(&self, now: Instant) -> bool {
+    fn recovered(&self, plan: &Plan, now: Instant) -> bool {
         self.retreat
             .quiet
             .is_some_and(|t| now.saturating_duration_since(t) >= QUIET)
             && self.camp_rested(now)
-            && self.group_recovered(now)
+            && self.group_recovered(plan, now)
     }
 
     // As before a pull, agents stand after resting. A person can stay
     // seated through the whole camp and ask for a hold in group chat.
-    fn group_recovered(&self, now: Instant) -> bool {
+    // Only people the plan needs are waited for while low on health.
+    fn group_recovered(&self, plan: &Plan, now: Instant) -> bool {
         self.pull_world(now).is_some_and(|world| {
             let sits = |id| world.posture(id) == Some(PostureState::Sitting);
             !world.player().is_some_and(|me| sits(me.spawn_id))
@@ -382,12 +383,12 @@ impl Host {
                     if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
                         return true;
                     }
-                    let resting_agent = row.spawn_id.is_some_and(sits)
-                        && self
-                            .agents
-                            .iter()
-                            .any(|name| name.eq_ignore_ascii_case(&row.name));
-                    !resting_agent && row.hp_pct.is_none_or(|hp| hp >= self.rest_below())
+                    let named =
+                        |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(&row.name));
+                    let agent = named(&self.agents);
+                    let low = row.hp_pct.is_some_and(|hp| hp < self.rest_below());
+                    !(agent && row.spawn_id.is_some_and(sits)
+                        || low && (agent || named(&plan.essential_players)))
                 })
         })
     }
@@ -397,7 +398,7 @@ impl Host {
     fn regroup(&mut self, plan: &Plan, now: Instant, crossed: bool) {
         let rested = match self.retreat.phase {
             None => crossed && self.camp_rested(now),
-            Some(Phase::Defend(_)) => self.recovered(now),
+            Some(Phase::Defend(_)) => self.recovered(plan, now),
             _ => false,
         };
         if !rested || self.retreat.bound() {

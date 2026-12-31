@@ -406,6 +406,27 @@ fn a_seated_healers_wait_survives_retreat_until_they_say_ready() {
     assert!(matches!(p.retry(11), Phase::WalkOut(_)));
 }
 
+#[test]
+fn only_an_essential_person_low_on_health_delays_the_return() {
+    for essential in [true, false] {
+        let mut p = retreat_with_seated_healer();
+        if !essential {
+            p.plan.healer_player = None;
+            p.plan.essential_players.clear();
+        }
+        // Away from the keyboard, they never recover.
+        for second in [8, 60, 600] {
+            hp(&mut p, 0, second, 91, 10);
+            let phase = p.tick(second);
+            if !essential {
+                assert_eq!(phase, Phase::Return);
+                break;
+            }
+            assert!(matches!(phase, Phase::Defend(_)));
+        }
+    }
+}
+
 fn retreat_with_seated_healer() -> Party {
     let mut p = group(false, false);
     line_at(&mut p, 0, "Tarin", "run", 1);
