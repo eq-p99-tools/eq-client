@@ -218,50 +218,57 @@ impl Lifts {
         goal_height: Option<f32>,
     ) -> Option<(Onto, Vec3)> {
         let tolerance = goal_height.unwrap_or(AT_END);
-        self.all.iter().find_map(|lift| {
-            let ends = [0.0, lift.travel];
-            // A requested height can be rounded. Choose the actual deck
-            // within the walk's floor tolerance, then check the stride to
-            // that deck as strictly as every other step on the lift.
-            let at = ends.map(|rise| {
-                lift.floors()
-                    .filter_map(|face| height_on(face, goal.xz()))
-                    .map(|y| y + rise)
-                    .filter(|y| (y - goal.y).abs() <= tolerance)
-                    .min_by(|a, b| (a - goal.y).abs().total_cmp(&(b - goal.y).abs()))
-                    .map(|y| goal.with_y(y))
-            });
-            if at.iter().all(Option::is_none) {
+        let off = |y: f32| (y - goal.y).abs();
+        // A requested height can be rounded. Choose the actual deck
+        // within the walk's floor tolerance, then check the stride to
+        // that deck as strictly as every other step on the lift.
+        let mut decks: Vec<(&Lift, bool, f32)> = self
+            .all
+            .iter()
+            .flat_map(|lift| {
+                [(false, 0.0), (true, lift.travel)]
+                    .into_iter()
+                    .filter_map(move |(open, rise)| {
+                        lift.floors()
+                            .filter_map(|face| height_on(face, goal.xz()))
+                            .map(|y| y + rise)
+                            .filter(|y| off(*y) <= tolerance)
+                            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+                            .map(|y| (lift, open, y))
+                    })
+            })
+            .collect();
+        // Heights that both lie in the tolerance: the nearer one is meant.
+        decks.sort_by(|(.., a), (.., b)| off(*a).total_cmp(&off(*b)));
+        decks.into_iter().find_map(|(lift, open, y)| {
+            // A floor of the zone's own can be the nearer one just as well,
+            // such as the rim of a platform, which the mesh leaves out.
+            let own = world
+                .without_doors(&[lift.id])
+                .nearest_ground(goal, tolerance, tolerance);
+            if own.is_some_and(|own| off(own) < off(y)) {
                 return None;
             }
-            let worlds = lift.worlds(world, ends)?;
-            [false, true]
-                .into_iter()
-                .zip(at)
-                .zip(worlds)
-                .find_map(|((open, at), world)| {
-                    let goal = at?;
-                    let end = LiftEnd { id: lift.id, open };
-                    self.rides()
-                        .filter(|ride| ride.from == end)
-                        .filter(|ride| walks(&world, ride.board, goal, height))
-                        .min_by(|a, b| {
-                            let to = |ride: &LiftLink| ride.board.distance_squared(goal);
-                            to(a).total_cmp(&to(b))
-                        })
-                        .map(|ride| (ride.wait, ride.board))
-                        .map(|(wait, board)| {
-                            (
-                                Onto {
-                                    end,
-                                    wait,
-                                    board,
-                                    world,
-                                },
-                                goal,
-                            )
-                        })
+            let [base, top] = lift.worlds(world, [0.0, lift.travel])?;
+            let world = if open { top } else { base };
+            let goal = goal.with_y(y);
+            let end = LiftEnd { id: lift.id, open };
+            let (wait, board) = self
+                .rides()
+                .filter(|ride| ride.from == end)
+                .filter(|ride| walks(&world, ride.board, goal, height))
+                .min_by(|a, b| {
+                    let to = |ride: &LiftLink| ride.board.distance_squared(goal);
+                    to(a).total_cmp(&to(b))
                 })
+                .map(|ride| (ride.wait, ride.board))?;
+            let onto = Onto {
+                end,
+                wait,
+                board,
+                world,
+            };
+            Some((onto, goal))
         })
     }
 

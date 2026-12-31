@@ -196,8 +196,9 @@ would turn them back toward the ramp. A ride counts as a
 longer detour than a pad. A place on a lift's own floor, as it lies at either
 end, is walked to as well. A coordinate rounded to a nearby height uses the
 deck's actual floor when it is within both the requested range and one
-grounded step. The walk gets on there once the lift has come. Neither
-the grid search nor a chase takes one.
+grounded step. Where more floors are that near, the nearest counts, be it either
+end of the lift or a floor of the zone, which needs no lift. The walk gets on
+there once the lift has come. Neither the grid search nor a chase takes one.
 
 Ducking lowers the movement collision top to the program's ducked room:
 S + 1.5 on Titanium, S + 0.5 on Mac, where S is the model's stand height

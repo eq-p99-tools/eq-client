@@ -484,6 +484,44 @@ fn a_deck_within_the_requested_height_is_reached_on_its_actual_floor() {
     }
 }
 
+/// A scene whose lift goes this far, beside a platform that starts here.
+fn beside(travel: f32, from: f32) -> Scene {
+    let mut triangles = floor(0.0, -100.0, 100.0);
+    triangles.extend(slab([from, 101.0], travel, [-20.0, 20.0]));
+    Scene {
+        world: CollisionWorld::new(triangles.clone()).unwrap(),
+        mesh: Arc::new(build(&triangles).0),
+        lift: Lift::new(ID, Vec3::ZERO, lift_triangles(DECK, 0.0), travel).unwrap(),
+        deck: DECK,
+    }
+}
+
+#[test]
+fn a_height_between_both_ends_of_a_short_lift_means_the_nearer() {
+    let travel = 3.0;
+    let scene = beside(travel, 61.0);
+    let lifts = scene.lifts();
+    for (part, open) in [(0.4, false), (0.6, true)] {
+        let goal = Vec3::new(43.0, LIP + travel * part, -7.0);
+        let (onto, deck) = lifts.onto(&scene.world, goal, HEIGHT, Some(2.0)).unwrap();
+        assert_eq!(onto.end, LiftEnd { id: ID, open });
+        assert_eq!(deck.y, LIP + if open { travel } else { 0.0 });
+    }
+}
+
+#[test]
+fn a_rim_the_mesh_leaves_out_is_walked_to_without_the_lift_over_it() {
+    // The platform reaches under the raised deck.
+    let scene = beside(TRAVEL, 57.0);
+    let rim = Vec3::new(57.3, TRAVEL, 3.0);
+    assert!(scene.mesh.locate(rim).is_none());
+    let mut route = scene.route(PLATFORM, rim).with_exact_height();
+    let (step, feet, calls) = ride(&scene, &mut route, (PLATFORM, rim), answering(0.0));
+    assert_eq!(step, RouteStep::Arrived);
+    assert_eq!(calls, []);
+    assert!((feet.y - TRAVEL).abs() < 0.1, "{feet:?}");
+}
+
 #[test]
 fn a_lift_refused_is_no_way_any_more() {
     let scene = Scene::new();
