@@ -27,6 +27,7 @@ from eq_agent_trainer.contract import (
     TrajectorySource,
 )
 from eq_agent_trainer.dataset import (
+    RecordingGap,
     RecordingReport,
     read_recording_report,
     recording_report_path,
@@ -43,7 +44,9 @@ from eq_agent_trainer.featurizer import (
 from eq_agent_trainer.model import TacticalPolicyNet
 from eq_agent_trainer.targeting import (
     DEFAULT_TARGET_QUALITY_BARS,
+    TankFocus,
     TargetQualityBars,
+    build_tank_focus_snapshots,
     build_tank_target_timeline,
     build_target_training_supervision,
     compute_gameplay_target_metrics,
@@ -54,6 +57,7 @@ from eq_agent_trainer.targeting import (
     opponent_priority_rank,
     rule_picks_outside_entities,
     tank_choice_from_obs,
+    validate_target_tie_rule_version,
 )
 from eq_agent_trainer.train_bc import (
     BCTrainConfig,
@@ -64,6 +68,7 @@ from eq_agent_trainer.train_bc import (
     collate_windows,
     compute_bc_chunk_loss,
     format_action_metrics_comparison,
+    load_episodes_from_paths,
     prepare_episode,
     train_bc,
 )
@@ -1688,3 +1693,483 @@ def test_a_recorded_switch_to_a_runner_is_missed_by_clear_assist_or_another_crea
         assert (rep.all.graded_switches, rep.all.missed_switches) == (1, missed), pick
         assert rep.bars_passed is not None
         assert rep.bars_passed["missed_switches"] is (missed == 0)
+
+
+def _helper_member(roster_index: int, spawn_id: int, revision: int = 3) -> GroupMemberObs:
+    return GroupMemberObs(
+        roster_index=roster_index,
+        name="",
+        class_id=7,
+        spawn_id=spawn_id,
+        revision=revision,
+        hp_pct=100,
+        distance=5.0,
+        pos=(10.0 + float(roster_index), 20.0, 0.0),
+        is_leader=False,
+    )
+
+
+def _tank_focus_obs(
+    *,
+    tick_ms: int,
+    target: ActorObs | None,
+    nearby: tuple[ActorObs, ...],
+    events: tuple[AgentEvent, ...] = (),
+    group: tuple[GroupMemberObs, ...] | None = None,
+    role: str = "MainTank",
+) -> AgentObservation:
+    raw = make_solo_obs(tick_ms=tick_ms)
+    default_group = (_helper_member(0, 107, 3), _helper_member(1, 108, 3))
+    return dataclasses.replace(
+        raw,
+        goal=GoalDirective(
+            kind="HoldCamp",
+            x=10.0,
+            y=20.0,
+            z=0.0,
+            radius=50.0,
+            role=role,  # type: ignore[arg-type]
+            camp_filter=CampFilter(allow_neutral=False),
+        ),
+        self_state=dataclasses.replace(
+            raw.self_state,
+            spawn_id=20,
+            pos=(10.0, 20.0, 0.0),
+            vel=(0.0, 0.0, 0.0),
+            auto_attack_on=True,
+        ),
+        target=target,
+        nearby=nearby,
+        group=default_group if group is None else group,
+        events=events,
+    )
+
+
+def _melee_hit(attacker_id: int, defender_id: int, *, damage: int = 1) -> AgentEvent:
+    return AgentEvent(
+        kind="CombatHit",
+        attacker_id=attacker_id,
+        defender_id=defender_id,
+        damage=damage,
+        is_melee=True,
+    )
+
+
+def test_version_2_tank_rejoin_quiet_window_and_five_second_swing_memory() -> None:
+    """Version 2 lets MainTank rejoin a helper's weaker enemy after 2 s quiet (5 s swings)."""
+    mob_tank = make_actor(
+        spawn_id=91, revision=12, distance=4.0, hp_pct=80, in_melee_range=True, is_hitting_me=True
+    )
+    mob_help = make_actor(
+        spawn_id=92, revision=12, distance=6.0, hp_pct=40, in_melee_range=False, is_hitting_me=True
+    )
+    mob_add_on_helper = dataclasses.replace(mob_tank, is_hitting_me=False, hitting_group_member=108)
+
+    focus = TankFocus()
+    # Tick 0 (t=1000): add hits helper 108 while helper 107 swings at 92; tank is on 91.
+    obs0 = _tank_focus_obs(
+        tick_ms=1_000,
+        target=mob_add_on_helper,
+        nearby=(mob_add_on_helper, mob_help),
+        events=(_melee_hit(91, 108, damage=10), _melee_hit(107, 92, damage=5)),
+    )
+    focus.observe(obs0)
+    tie0 = compute_target_tie_set(
+        obs0, (mob_add_on_helper, mob_help), target_tie_rule_version=2, tank_focus=focus
+    )
+    assert tie0.present_target_keeps  # Protecting helper (rank 0) stays on 91.
+
+    # Tick 1 (t=2999): add now hits tank, but only 1999 ms elapsed since hit on helper -> stays!
+    obs1 = _tank_focus_obs(tick_ms=2_999, target=mob_tank, nearby=(mob_tank, mob_help))
+    focus.observe(obs1)
+    tie1 = compute_target_tie_set(
+        obs1, (mob_tank, mob_help), target_tie_rule_version=2, tank_focus=focus
+    )
+    assert tie1.present_target_keeps
+
+    # Tick 2 (t=3000): exactly 2000 ms quiet, swing from t=1000 still < 5000 ms -> rejoin 92!
+    # Note mob_help is NOT in melee reach, yet Version 2 still picks it (no melee-reach filter).
+    obs2 = _tank_focus_obs(tick_ms=3_000, target=mob_tank, nearby=(mob_tank, mob_help))
+    focus.observe(obs2)
+    tie2 = compute_target_tie_set(
+        obs2, (mob_tank, mob_help), target_tie_rule_version=2, tank_focus=focus
+    )
+    assert not tie2.present_target_keeps
+    assert tie2.tie_slots == (1,)
+    assert tie2.anchor_slot == 1
+
+    # Same exact observation under Version 1 (and None) MUST still keep 91!
+    tie2_v1 = compute_target_tie_set(
+        obs2, (mob_tank, mob_help), target_tie_rule_version=1, tank_focus=focus
+    )
+    tie2_none = compute_target_tie_set(
+        obs2, (mob_tank, mob_help), target_tie_rule_version=None, tank_focus=focus
+    )
+    assert tie2_v1.present_target_keeps
+    assert tie2_none.present_target_keeps
+
+    # Helper 108 swings at tank's current target 91 -> keeps tank on 91 for 4999 ms, then expires.
+    focus_hold = TankFocus()
+    obs_h0 = _tank_focus_obs(
+        tick_ms=1_000,
+        target=mob_tank,
+        nearby=(mob_tank, mob_help),
+        events=(_melee_hit(108, 91),),
+    )
+    focus_hold.observe(obs_h0)
+    assert compute_target_tie_set(
+        obs_h0, (mob_tank, mob_help), target_tie_rule_version=2, tank_focus=focus_hold
+    ).present_target_keeps
+
+    obs_h1 = _tank_focus_obs(
+        tick_ms=5_999,
+        target=mob_tank,
+        nearby=(mob_tank, mob_help),
+        events=(_melee_hit(107, 92),),
+    )
+    focus_hold.observe(obs_h1)
+    assert compute_target_tie_set(
+        obs_h1, (mob_tank, mob_help), target_tie_rule_version=2, tank_focus=focus_hold
+    ).present_target_keeps
+
+    obs_h2 = _tank_focus_obs(tick_ms=6_000, target=mob_tank, nearby=(mob_tank, mob_help))
+    focus_hold.observe(obs_h2)
+    tie_h2 = compute_target_tie_set(
+        obs_h2, (mob_tank, mob_help), target_tie_rule_version=2, tank_focus=focus_hold
+    )
+    assert not tie_h2.present_target_keeps
+    assert tie_h2.tie_slots == (1,)
+
+
+def test_version_2_health_threshold_split_helpers_miss_and_resets() -> None:
+    """Verify >5 HP gap, split-helper tie set, 0-dmg miss, departed attacker, and overflow."""
+    for cur_hp, other_hp, should_switch in (
+        (80, 74, True),
+        (80, 75, False),
+        (80, 90, False),
+        (80, None, False),
+        (None, 40, False),
+    ):
+        cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=cur_hp, is_hitting_me=True)
+        oth = make_actor(
+            spawn_id=92, revision=12, distance=6.0, hp_pct=other_hp, is_hitting_me=True
+        )
+        obs = _tank_focus_obs(
+            tick_ms=1_000, target=cur, nearby=(cur, oth), events=(_melee_hit(108, 92, damage=0),)
+        )
+        focus = TankFocus()
+        focus.observe(obs)
+        tie = compute_target_tie_set(obs, (cur, oth), target_tie_rule_version=2, tank_focus=focus)
+        assert (not tie.present_target_keeps) is should_switch, (cur_hp, other_hp)
+
+    # Split helpers: 92 (40 HP, 4.0u, out of reach) vs 93 (45 HP, 5.5u, in reach) -> within +5 HP
+    # and +2.0u, so BOTH belong to the Version 2 tie set with lowest ID 92 as anchor.
+    # A 93 at 46 HP (>+5 HP) loses to 92 alone even when closer and in melee reach!
+    cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
+    h92 = make_actor(
+        spawn_id=92, revision=12, distance=4.0, hp_pct=40, in_melee_range=False, is_hitting_me=True
+    )
+    h93_tied = make_actor(
+        spawn_id=93, revision=12, distance=5.5, hp_pct=45, in_melee_range=True, is_hitting_me=True
+    )
+    obs_split = _tank_focus_obs(
+        tick_ms=1_000,
+        target=cur,
+        nearby=(cur, h92, h93_tied),
+        events=(_melee_hit(108, 92), _melee_hit(107, 93)),
+    )
+    f_split = TankFocus()
+    f_split.observe(obs_split)
+    tie_split = compute_target_tie_set(
+        obs_split, (cur, h92, h93_tied), target_tie_rule_version=2, tank_focus=f_split
+    )
+    assert not tie_split.present_target_keeps
+    assert tie_split.tie_slots == (1, 2)
+    assert tie_split.anchor_slot == 1
+
+    h93_higher = dataclasses.replace(h93_tied, hp_pct=46, distance=1.0)
+    obs_clear = _tank_focus_obs(
+        tick_ms=1_000,
+        target=cur,
+        nearby=(cur, h92, h93_higher),
+        events=(_melee_hit(108, 92), _melee_hit(107, 93)),
+    )
+    f_clear = TankFocus()
+    f_clear.observe(obs_clear)
+    tie_clear = compute_target_tie_set(
+        obs_clear, (cur, h92, h93_higher), target_tie_rule_version=2, tank_focus=f_clear
+    )
+    assert not tie_clear.present_target_keeps
+    assert tie_clear.tie_slots == (1,)
+    assert tie_clear.anchor_slot == 1
+
+    # Departed attacker clears `attacks` immediately; switch to unseen target clears old swing.
+    h93_att = make_actor(spawn_id=93, revision=12, distance=5.0, hp_pct=90, is_hitting_me=True)
+    f_dep = TankFocus()
+    obs_d0 = _tank_focus_obs(
+        tick_ms=1_000,
+        target=cur,
+        nearby=(cur, h92, h93_att),
+        events=(_melee_hit(108, 92), _melee_hit(93, 107, damage=5)),
+    )
+    f_dep.observe(obs_d0)
+    assert compute_target_tie_set(
+        obs_d0, (cur, h92, h93_att), target_tie_rule_version=2, tank_focus=f_dep
+    ).present_target_keeps
+    obs_d1 = _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, h92))
+    f_dep.observe(obs_d1)
+    assert not compute_target_tie_set(
+        obs_d1, (cur, h92), target_tie_rule_version=2, tank_focus=f_dep
+    ).present_target_keeps
+    # Helper 108 swings at an unseen NPC 999 -> supersedes previous swing on 92!
+    obs_d2 = _tank_focus_obs(
+        tick_ms=1_200, target=cur, nearby=(cur, h92), events=(_melee_hit(108, 999),)
+    )
+    f_dep.observe(obs_d2)
+    assert compute_target_tie_set(
+        obs_d2, (cur, h92), target_tie_rule_version=2, tank_focus=f_dep
+    ).present_target_keeps
+
+    # Unobservable helper target beyond the visible entity slice sets `outside_entity_list=True`.
+    obs_overflow = _tank_focus_obs(
+        tick_ms=1_000, target=cur, nearby=(cur, h92), events=(_melee_hit(108, 92),)
+    )
+    f_ov = TankFocus()
+    f_ov.observe(obs_overflow)
+    assert rule_picks_outside_entities(
+        obs_overflow, (cur,), target_tie_rule_version=2, tank_focus=f_ov
+    )
+    assert not rule_picks_outside_entities(
+        obs_overflow, (cur,), target_tie_rule_version=1, tank_focus=f_ov
+    )
+
+
+def test_version_2_grading_and_training_supervision_rewards_rejoin_and_keeps_v1_identical(
+    tmp_path: Path,
+) -> None:
+    """Version 2 grades the tank rejoin move as required; Version 1 grades identically as before."""
+    cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
+    oth = make_actor(spawn_id=92, revision=12, distance=6.0, hp_pct=40, is_hitting_me=True)
+
+    # Tick 0: helper 108 hits 92 while tank is on 91; tank does not switch yet (or switches on t=1).
+    # Tick 1 (100 ms later): tank executes the v2 rejoin `Select(92)`.
+    # Tick 2: tank is now on 92 and stays (`NoChange`).
+    f0 = _frame(
+        _tank_focus_obs(
+            tick_ms=1_000, target=cur, nearby=(cur, oth), events=(_melee_hit(108, 92),)
+        ),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=0,
+        target_action=None,
+    )
+    f1 = _frame(
+        _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, oth)),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=1,
+        target_action=TargetAction(kind="Select", spawn_id=92, revision=12),
+    )
+    f2 = _frame(
+        _tank_focus_obs(tick_ms=1_200, target=oth, nearby=(oth, cur)),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=2,
+        target_action=None,
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=3, device="cpu", use_bf16=False)
+
+    # 1. Under Version 2: tick 1 Select(92) is NOT suppressed, taught positively, graded as clear!
+    ep_v2 = prepare_episode((1, 7, 1), [f0, f1, f2], cfg, target_tie_rule_version=2)
+    assert ep_v2.target_loss_suppressed is not None
+    assert ep_v2.target_legacy_kept_switch is not None
+    assert ep_v2.target_present_keeps is not None
+    assert not bool(ep_v2.target_loss_suppressed[1])
+    assert not bool(ep_v2.target_legacy_kept_switch[1])
+    assert not bool(ep_v2.target_present_keeps[1])
+    assert ep_v2.target_rule_ptr is not None
+    assert int(ep_v2.target_rule_ptr[1]) == int(ep_v2.target_ptr[1])
+
+    # Model making the rejoin move -> 0 missed switches, 0 needless switches, clear_choice_tp=1!
+    preds_good = EpisodeActionPredictions.empty(3)
+    preds_good.ptr_valid[:] = True
+    preds_good.ptr_pred[1] = int(ep_v2.target_ptr[1])
+    rep_good = compute_gameplay_target_metrics([ep_v2], [preds_good])
+    assert rep_good.main_tank.clear_choice_tp == 1
+    assert rep_good.main_tank.clear_choice_support == 1
+    assert rep_good.main_tank.graded_switches == 1
+    assert rep_good.main_tank.missed_switches == 0
+    assert rep_good.main_tank.needless_switches == 0
+
+    # Model staying on 91 -> misses the v2 rejoin switch!
+    preds_stay = EpisodeActionPredictions.empty(3)
+    preds_stay.ptr_valid[:] = True
+    rep_stay = compute_gameplay_target_metrics([ep_v2], [preds_stay])
+    assert rep_stay.main_tank.clear_choice_tp == 0
+    assert rep_stay.main_tank.clear_choice_support == 1
+    assert rep_stay.main_tank.missed_switches == 1
+
+    # 2. Under Version 1 (and None): tick 1 Select(92) IS suppressed as legacy_kept_switch, and
+    #    a model switching away is counted as a needless_switch (exact old v1 behavior)!
+    ep_v1 = prepare_episode((1, 7, 1), [f0, f1, f2], cfg, target_tie_rule_version=1)
+    ep_none = prepare_episode((1, 7, 1), [f0, f1, f2], cfg, target_tie_rule_version=None)
+    assert ep_v1.target_legacy_kept_switch is not None
+    assert bool(ep_v1.target_legacy_kept_switch[1])
+    assert bool(ep_v1.target_loss_suppressed[1])  # type: ignore[index]
+    rep_v1 = compute_gameplay_target_metrics([ep_v1], [preds_good])
+    rep_none = compute_gameplay_target_metrics([ep_none], [preds_good])
+    assert rep_v1.to_dict() == rep_none.to_dict()
+    assert rep_v1.main_tank.needless_switches == 1
+    assert rep_v1.main_tank.graded_switches == 0
+
+    # 3. End-to-end via `.eqtraj` + `.report.json` (`load_episodes_from_paths`), including a gap
+    #    that resets `TankFocus` history cleanly!
+    hdr = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    v2_path = tmp_path / "tank_v2.eqtraj"
+    write_eqtraj(v2_path, hdr, [f0, f1, f2])
+    write_recording_report(
+        v2_path,
+        RecordingReport(
+            frames=3,
+            bytes=v2_path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=False,
+            target_tie_rule_version=2,
+            assists_requested=0,
+        ),
+    )
+    loaded_v2 = load_episodes_from_paths([v2_path], cfg)
+    assert len(loaded_v2) == 1
+    assert loaded_v2[0].target_tie_rule_version == 2
+    assert loaded_v2[0].target_present_keeps is not None
+    assert not bool(loaded_v2[0].target_present_keeps[1])
+
+    # A gap between f0 and f1 clears remembered swings so f1 does NOT rejoin!
+    gap_path = tmp_path / "tank_v2_gap.eqtraj"
+    write_eqtraj(gap_path, hdr, [f0, f1, f2])
+    write_recording_report(
+        gap_path,
+        RecordingReport(
+            frames=3,
+            bytes=gap_path.stat().st_size,
+            lost=1,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=False,
+            target_tie_rule_version=2,
+            assists_requested=0,
+            gaps=(RecordingGap(after_frames=1, lost=1),),
+        ),
+    )
+    loaded_gap = load_episodes_from_paths([gap_path], cfg)
+    assert len(loaded_gap) == 2
+    assert loaded_gap[1].target_present_keeps is not None
+    assert bool(loaded_gap[1].target_present_keeps[0])
+
+
+def test_unknown_target_tie_rule_version_is_refused(tmp_path: Path) -> None:
+    """Any unsupported `target_tie_rule_version` raises a clear ValueError at every entry point."""
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+        validate_target_tie_rule_version(3)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=0"):
+        validate_target_tie_rule_version(0)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=True"):
+        validate_target_tie_rule_version(True)
+
+    cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
+    obs = _tank_focus_obs(tick_ms=1_000, target=cur, nearby=(cur,))
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+        compute_target_tie_set(obs, (cur,), target_tie_rule_version=3)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+        build_target_training_supervision(
+            obs, (cur,), TARGET_PTR_NO_CHANGE, target_tie_rule_version=3
+        )
+
+    f0 = _frame(obs, agent_id=1, session_id=9, episode_id=1, tick_id=0)
+    cfg = BCTrainConfig(burn_in=0, train_len=1, device="cpu", use_bf16=False)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+        prepare_episode((1, 9, 1), [f0], cfg, target_tie_rule_version=3)
+
+    # Also refused by `load_episodes_from_paths` (even with `allow_legacy_recordings=True`)!
+    bad_path = tmp_path / "tank_v3.eqtraj"
+    hdr = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    write_eqtraj(bad_path, hdr, [f0])
+    write_recording_report(
+        bad_path,
+        RecordingReport(
+            frames=1,
+            bytes=bad_path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=False,
+            target_tie_rule_version=3,
+            assists_requested=0,
+        ),
+    )
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Unsupported target_tie_rule_version=3 in tank_v3\.eqtraj; "
+            r"supported versions are \[1, 2\]"
+        ),
+    ):
+        load_episodes_from_paths([bad_path], cfg)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+        load_episodes_from_paths(
+            [bad_path],
+            BCTrainConfig(burn_in=0, train_len=1, device="cpu", allow_legacy_recordings=True),
+        )
+
+
+def test_build_tank_focus_snapshots_resets_on_session_revision_and_role_change() -> None:
+    """Session/admission/epoch/reset changes and helper or NPC revision changes clear focus."""
+    cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
+    oth = make_actor(spawn_id=92, revision=12, distance=6.0, hp_pct=40, is_hitting_me=True)
+    obs0 = _tank_focus_obs(
+        tick_ms=1_000, target=cur, nearby=(cur, oth), events=(_melee_hit(108, 92),)
+    )
+    obs1_ok = _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, oth))
+    f0 = _frame(obs0, agent_id=1, session_id=1, episode_id=1, tick_id=0)
+    f1_new_session = _frame(obs1_ok, agent_id=1, session_id=2, episode_id=1, tick_id=1)
+    snaps_sess = build_tank_focus_snapshots([f0, f1_new_session])
+    assert snaps_sess[0].helped((92, 12))
+    assert not snaps_sess[1].helped((92, 12))
+
+    # Helper revision changes from 3 -> 4 -> drops old swing!
+    new_group = (_helper_member(0, 107, 3), _helper_member(1, 108, 4))
+    obs_rev = _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, oth), group=new_group)
+    f1_rev = _frame(obs_rev, agent_id=1, session_id=1, episode_id=1, tick_id=1)
+    snaps_rev = build_tank_focus_snapshots([f0, f1_rev])
+    assert not snaps_rev[1].helped((92, 12))
+
+    # NPC revision changes from 12 -> 13 -> drops old swing!
+    oth_rev = dataclasses.replace(oth, revision=13)
+    obs_npc_rev = _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, oth_rev))
+    f1_npc = _frame(obs_npc_rev, agent_id=1, session_id=1, episode_id=1, tick_id=1)
+    snaps_npc = build_tank_focus_snapshots([f0, f1_npc])
+    assert not snaps_npc[1].helped((92, 12))
+    assert not snaps_npc[1].helped((92, 13))
+
+    # Switching away from MainTank clears focus history immediately.
+    obs_solo = _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, oth), role="Solo")
+    f1_solo = _frame(obs_solo, agent_id=1, session_id=1, episode_id=1, tick_id=1)
+    snaps_solo = build_tank_focus_snapshots([f0, f1_solo])
+    assert not snaps_solo[1].helped((92, 12))

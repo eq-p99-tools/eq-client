@@ -35,6 +35,11 @@ TARGET_TIE_HP_EPS: int = 5
 DEFAULT_TARGET_SWITCH_TOLERANCE_TICKS: int = 5
 MIN_NEEDLESS_SWITCH_FIGHTING_SECONDS: float = 1800.0
 
+# Version 2 tank-focus windows, mirroring `crates/eq-client-agent/src/heuristic/focus.rs`.
+TANK_FOCUS_QUIET_MS: int = 2_000
+TANK_FOCUS_SWING_MS: int = 5_000
+SUPPORTED_TARGET_TIE_RULE_VERSIONS: frozenset[int] = frozenset({1, 2})
+
 # Maximum shared-clock skew (ms) when pairing a helper frame with the simultaneous MainTank target.
 TANK_TARGET_SYNC_MAX_DELTA_MS: int = 150
 
@@ -151,6 +156,226 @@ class TargetGameplayReport:
             "bars": self.bars.to_dict(),
             "bars_passed": None if self.bars_passed is None else dict(self.bars_passed),
         }
+
+
+def validate_target_tie_rule_version(
+    version: int | None,
+    *,
+    source: str | None = None,
+) -> int:
+    """Validate an optional recording `target_tie_rule_version` (`None` defaults to `1`).
+
+    Refuses any unknown version with a clear `ValueError` so recordings generated under a
+    newer heuristic rule are never silently graded with an older rule.
+    """
+    if version is None:
+        return 1
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in SUPPORTED_TARGET_TIE_RULE_VERSIONS
+    ):
+        where = "" if source is None else f" in {source}"
+        supported = sorted(SUPPORTED_TARGET_TIE_RULE_VERSIONS)
+        raise ValueError(
+            f"Unsupported target_tie_rule_version={version!r}{where}; "
+            f"supported versions are {supported}"
+        )
+    return int(version)
+
+
+def _iter_actors(obs: AgentObservation) -> list[ActorObs]:
+    """Return `obs.target` followed by `obs.nearby` deduplicated by `spawn_id`.
+
+    Matches `crates/eq-client-agent/src/heuristic.rs::actors`.
+    """
+    out: list[ActorObs] = []
+    target_id = None if obs.target is None else obs.target.spawn_id
+    if obs.target is not None:
+        out.append(obs.target)
+    for actor in obs.nearby:
+        if target_id is None or actor.spawn_id != target_id:
+            out.append(actor)
+    return out
+
+
+def _is_living(actor: ActorObs) -> bool:
+    """Return True when `actor` is not dead, matching `arbitrate.rs::living`."""
+    return actor.posture != "Dead"
+
+
+def _actor_in(obs: AgentObservation, key: tuple[int, int]) -> ActorObs | None:
+    """Resolve `key = (spawn_id, revision)` unambiguously, matching `arbitrate.rs::actor_in`."""
+    if key[0] == 0 or key[1] == 0:
+        return None
+    selected = obs.target if (obs.target is not None and obs.target.spawn_id == key[0]) else None
+    nearby_matches = [a for a in obs.nearby if a.spawn_id == key[0]]
+    first = nearby_matches[0] if nearby_matches else None
+    actor = selected if selected is not None else first
+    if actor is None or (actor.spawn_id, actor.revision) != key or len(nearby_matches) > 1:
+        return None
+    if first is not None and ((first.spawn_id, first.revision) != key or first.kind != actor.kind):
+        return None
+    return actor
+
+
+def _is_valid_group_member(obs: AgentObservation, key: tuple[int, int]) -> bool:
+    """Return True if `key` uniquely identifies a living group member (`arbitrate.rs::member`)."""
+    matching = [m for m in obs.group if m.spawn_id == key[0]]
+    if len(matching) != 1:
+        return False
+    entry = matching[0]
+    if key[0] == 0 or key[1] == 0 or key[0] == obs.self_state.spawn_id:
+        return False
+    if entry.revision != key[1]:
+        return False
+    if sum(1 for m in obs.group if m.roster_index == entry.roster_index) != 1:
+        return False
+    present_by_spawn = (obs.target is not None and obs.target.spawn_id == key[0]) or any(
+        a.spawn_id == key[0] for a in obs.nearby
+    )
+    if not present_by_spawn:
+        return True
+    actor = _actor_in(obs, key)
+    return actor is not None and actor.kind == "Player" and _is_living(actor)
+
+
+class TankFocus:
+    """Recent helper swings and helper-attack history seen by the main tank.
+
+    Mirrors `crates/eq-client-agent/src/heuristic/focus.rs::TankFocus` for Version 2
+    target-tie grading and supervision.
+    """
+
+    __slots__ = ("attacks", "swings")
+
+    def __init__(
+        self,
+        *,
+        swings: dict[tuple[int, int], tuple[tuple[int, int], int]] | None = None,
+        attacks: dict[tuple[int, int], int] | None = None,
+    ) -> None:
+        self.swings: dict[tuple[int, int], tuple[tuple[int, int], int]] = (
+            {} if swings is None else dict(swings)
+        )
+        self.attacks: dict[tuple[int, int], int] = {} if attacks is None else dict(attacks)
+
+    def reset(self) -> None:
+        """Clear remembered helper swings and recent attacks on group members."""
+        self.swings.clear()
+        self.attacks.clear()
+
+    def copy(self) -> TankFocus:
+        """Return an independent snapshot of the current focus history."""
+        return TankFocus(swings=self.swings, attacks=self.attacks)
+
+    def observe(self, obs: AgentObservation) -> None:
+        """Advance focus memory with one observation, matching `focus.rs::TankFocus::observe`."""
+        if current_role(obs) != "MainTank":
+            self.reset()
+            return
+        now = int(obs.tick_ms)
+        all_actors = _iter_actors(obs)
+
+        def _npc(spawn_id: int) -> tuple[int, int] | None:
+            for actor in all_actors:
+                if actor.spawn_id == spawn_id and actor.kind == "Npc" and _is_living(actor):
+                    return (int(actor.spawn_id), int(actor.revision))
+            return None
+
+        def _helper(spawn_id: int) -> tuple[int, int] | None:
+            for entry in obs.group:
+                if entry.spawn_id == spawn_id:
+                    if entry.revision is None:
+                        return None
+                    who = (int(spawn_id), int(entry.revision))
+                    return who if _is_valid_group_member(obs, who) else None
+            return None
+
+        self.swings = {
+            who: (target, at)
+            for who, (target, at) in self.swings.items()
+            if max(0, now - at) < TANK_FOCUS_SWING_MS
+            and _helper(who[0]) == who
+            and _npc(target[0]) == target
+        }
+        self.attacks = {
+            enemy: at
+            for enemy, at in self.attacks.items()
+            if max(0, now - at) < TANK_FOCUS_QUIET_MS and _npc(enemy[0]) == enemy
+        }
+
+        for ev in obs.events:
+            if ev.kind != "CombatHit" or ev.attacker_id is None:
+                continue
+            attacker_id = int(ev.attacker_id)
+            defender_id = None if ev.defender_id is None else int(ev.defender_id)
+            if ev.is_melee:
+                who = _helper(attacker_id)
+                if who is not None:
+                    target = None if defender_id is None else _npc(defender_id)
+                    if target is not None:
+                        self.swings[who] = (target, now)
+                    else:
+                        self.swings.pop(who, None)
+            if ev.damage > 0 and defender_id is not None and _helper(defender_id) is not None:
+                enemy = _npc(attacker_id)
+                if enemy is not None:
+                    self.attacks[enemy] = now
+
+    def helped(self, target: tuple[int, int]) -> bool:
+        """Return True if any remembered helper melee swing targeted `target`."""
+        return any(enemy == target for enemy, _ in self.swings.values())
+
+    def can_rejoin(self, obs: AgentObservation, current: tuple[int, int]) -> bool:
+        """Return True when the tank is fighting alone after 2 s without a helper being hit."""
+        return (
+            bool(self.swings)
+            and not self.helped(current)
+            and not self.attacks
+            and not any(
+                _is_living(actor) and actor.hitting_group_member is not None
+                for actor in _iter_actors(obs)
+            )
+        )
+
+
+def build_tank_focus_snapshots(
+    frames: Sequence[TrajectoryFrame],
+    gap_offsets: tuple[int, ...] = (),
+) -> list[TankFocus]:
+    """Compute per-frame `TankFocus` snapshots respecting gaps, scopes, and reset boundaries.
+
+    Mirrors `HeuristicMeleePolicy::decide` (`crates/eq-client-agent/src/heuristic.rs`): each
+    agent's focus history resets on gaps, scope changes `(agent_id, session_id, admission_id,
+    episode_id, control_epoch)`, or `episode_reset`/`recurrent_reset`, and ignores non-increasing
+    `tick_id` within an active scope.
+    """
+    snapshots: list[TankFocus] = []
+    start = 0
+    for end in (*gap_offsets, len(frames)):
+        by_agent: dict[int, tuple[tuple[int, int, int, int, int], int, TankFocus]] = {}
+        for frame in frames[start:end]:
+            scope = (
+                int(frame.agent_id),
+                int(frame.session_id),
+                int(frame.obs.admission_id),
+                int(frame.episode_id),
+                int(frame.control_epoch),
+            )
+            prev = by_agent.get(frame.agent_id)
+            if prev is not None and prev[0] == scope and int(frame.tick_id) <= prev[1]:
+                snapshots.append(prev[2].copy())
+                continue
+            if prev is None or prev[0] != scope or frame.episode_reset or frame.recurrent_reset:
+                focus = TankFocus()
+            else:
+                focus = prev[2]
+            focus.observe(frame.obs)
+            by_agent[frame.agent_id] = (scope, int(frame.tick_id), focus)
+            snapshots.append(focus.copy())
+        start = end
+    return snapshots
 
 
 def _group_member_present(obs: AgentObservation, member_key: tuple[int, int]) -> bool:
@@ -308,6 +533,50 @@ def distance_within_tie(
     return abs(float(candidate_dist) - float(anchor_dist)) <= dist_eps
 
 
+def _narrow_by_health_and_distance(
+    ordered_entities: Sequence[ActorObs],
+    cands: list[int],
+    *,
+    hp_eps: int,
+    dist_eps: float,
+    require_finite_distance: bool = False,
+) -> tuple[int, tuple[int, ...]] | None:
+    """Apply HP (+hp_eps), finite distance (+dist_eps), and lowest `(spawn_id, revision)`."""
+    if not cands:
+        return None
+    known_hps = [
+        int(ordered_entities[j].hp_pct) for j in cands if ordered_entities[j].hp_pct is not None
+    ]
+    if known_hps:
+        min_hp = min(known_hps)
+        cands = [
+            j
+            for j in cands
+            if ordered_entities[j].hp_pct is not None
+            and int(ordered_entities[j].hp_pct) <= min_hp + hp_eps
+        ]
+    finite_dists = [
+        float(ordered_entities[j].distance)
+        for j in cands
+        if math.isfinite(ordered_entities[j].distance)
+    ]
+    if finite_dists:
+        min_dist = min(finite_dists)
+        cands = [
+            j
+            for j in cands
+            if math.isfinite(ordered_entities[j].distance)
+            and float(ordered_entities[j].distance) <= min_dist + dist_eps
+        ]
+    elif require_finite_distance:
+        return None
+    anchor_slot = min(
+        cands,
+        key=lambda j: (ordered_entities[j].spawn_id, ordered_entities[j].revision),
+    )
+    return anchor_slot, tuple(cands)
+
+
 def compute_target_tie_set(
     obs: AgentObservation,
     ordered_entities: Sequence[ActorObs],
@@ -315,12 +584,25 @@ def compute_target_tie_set(
     tank_target_spawn_id: int | None = None,
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
+    target_tie_rule_version: int | None = None,
+    tank_focus: TankFocus | None = None,
 ) -> TargetTieSet:
     """Build the order-independent tie set for choosing a new target at `best_rank`.
 
-    When a permitted present target already has `best_rank`, `present_target_keeps=True`
-    (keeping it is the only right answer regardless of distance or health). For choosing a
-    new target among `best_rank` candidates, narrow sequentially so list order never matters:
+    Under Version 1 (and `None` for legacy recordings), any permitted present target at
+    `best_rank` sets `present_target_keeps=True` (keeping it is the only right answer
+    regardless of distance or health).
+
+    Under Version 2 (`crates/eq-client-agent/src/heuristic.rs::opponent` and `focus.rs`),
+    the `MainTank` makes one exception when `tank_focus` is supplied: if no other group member
+    is being hit (and none took damage for 2 s), no helper is hitting the tank's current
+    target, and one or more eligible `best_rank` opponents with remembered helper swings (< 5 s)
+    have known HP more than `hp_eps` points below the tank's current target's known HP, then
+    `present_target_keeps=False` and those helper opponents are narrowed by HP (+hp_eps),
+    distance (+dist_eps), and lowest `(spawn_id, revision)` (without the melee-reach filter).
+
+    For choosing a new target among `best_rank` candidates, narrow sequentially so list order
+    never matters:
       1. Tank's creature (`tank_target_spawn_id`, if present among `best_rank`, else keep all).
       2. Creatures in melee reach (`in_melee_range == True`, if any, else keep all).
       3. Lowest known `hp_pct`: keep all within `min_hp + hp_eps` inclusive (unknown drops if
@@ -329,6 +611,7 @@ def compute_target_tie_set(
       5. Lowest `(spawn_id, revision)` picks `anchor_slot`; `tie_slots` is all candidates left
          before step 5.
     """
+    rule_ver = validate_target_tie_rule_version(target_tie_rule_version)
     # Note: `heuristic.rs`'s `Rank::Committed` branch for a confirmed assist (`AssistSelection`)
     # is intentionally not modeled in Python because no camp plan produces a confirmed assist
     # so far.
@@ -376,6 +659,48 @@ def compute_target_tie_set(
     present_keeps = cur_slot is not None and eligible_ranks.get(cur_slot) == best_rank
     cands = [j for j, rank in eligible_ranks.items() if rank == best_rank]
 
+    # Version 2 MainTank rejoin: leave a kept best-rank target when fighting alone and a helper's
+    # same-rank opponent has known health strictly more than `hp_eps` points lower.
+    if (
+        rule_ver == 2
+        and role == "MainTank"
+        and tank_focus is not None
+        and present_keeps
+        and cur_slot is not None
+    ):
+        cur_actor = ordered_entities[cur_slot]
+        cur_hp = cur_actor.hp_pct
+        if cur_hp is not None and tank_focus.can_rejoin(
+            obs, (int(cur_actor.spawn_id), int(cur_actor.revision))
+        ):
+            rejoin_cands = [
+                j
+                for j in cands
+                if tank_focus.helped(
+                    (int(ordered_entities[j].spawn_id), int(ordered_entities[j].revision))
+                )
+                and ordered_entities[j].hp_pct is not None
+                and int(ordered_entities[j].hp_pct) + hp_eps < int(cur_hp)
+            ]
+            narrowed_rejoin = _narrow_by_health_and_distance(
+                ordered_entities,
+                rejoin_cands,
+                hp_eps=hp_eps,
+                dist_eps=dist_eps,
+                require_finite_distance=True,
+            )
+            if narrowed_rejoin is not None:
+                anchor_slot, tie_slots = narrowed_rejoin
+                return TargetTieSet(
+                    role=role,
+                    best_rank=best_rank,
+                    anchor_slot=anchor_slot,
+                    tie_slots=tie_slots,
+                    current_target_slot=cur_slot,
+                    present_target_keeps=False,
+                    eligible_ranks=eligible_ranks,
+                )
+
     # Step 1: Tank's creature (explicit override or helper-observable `tank_choice_from_obs`).
     eff_tank_id = (
         tank_target_spawn_id
@@ -392,45 +717,21 @@ def compute_target_tie_set(
     if in_reach:
         cands = in_reach
 
-    # Step 3: Lowest known HP within +hp_eps inclusive (unknown loses to known; all unknown stays).
-    known_hps = [
-        int(ordered_entities[j].hp_pct) for j in cands if ordered_entities[j].hp_pct is not None
-    ]
-    if known_hps:
-        min_hp = min(known_hps)
-        cands = [
-            j
-            for j in cands
-            if ordered_entities[j].hp_pct is not None
-            and int(ordered_entities[j].hp_pct) <= min_hp + hp_eps
-        ]
-
-    # Step 4: Nearest finite distance within +dist_eps inclusive.
-    finite_dists = [
-        float(ordered_entities[j].distance)
-        for j in cands
-        if math.isfinite(ordered_entities[j].distance)
-    ]
-    if finite_dists:
-        min_dist = min(finite_dists)
-        cands = [
-            j
-            for j in cands
-            if math.isfinite(ordered_entities[j].distance)
-            and float(ordered_entities[j].distance) <= min_dist + dist_eps
-        ]
-
-    # Step 5: Lowest (spawn_id, revision) selects the deterministic anchor; tie_slots is all
-    # candidates still left before step 5.
-    anchor_slot = min(
+    # Steps 3–5: Lowest known HP (+hp_eps), nearest finite distance (+dist_eps), lowest ID.
+    narrowed = _narrow_by_health_and_distance(
+        ordered_entities,
         cands,
-        key=lambda j: (ordered_entities[j].spawn_id, ordered_entities[j].revision),
+        hp_eps=hp_eps,
+        dist_eps=dist_eps,
+        require_finite_distance=False,
     )
+    assert narrowed is not None
+    anchor_slot, tie_slots = narrowed
     return TargetTieSet(
         role=role,
         best_rank=best_rank,
         anchor_slot=anchor_slot,
-        tie_slots=tuple(cands),
+        tie_slots=tie_slots,
         current_target_slot=cur_slot,
         present_target_keeps=present_keeps,
         eligible_ranks=eligible_ranks,
@@ -474,6 +775,8 @@ def rule_picks_outside_entities(
     tank_target_spawn_id: int | None = None,
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
+    target_tie_rule_version: int | None = None,
+    tank_focus: TankFocus | None = None,
 ) -> bool:
     """Return True if `heuristic.rs` over full `obs.nearby` picks beyond `ordered_entities`.
 
@@ -481,6 +784,7 @@ def rule_picks_outside_entities(
     cause `heuristic.rs::opponent` to select an opponent the model cannot observe. Such ticks
     must be omitted from target loss and targeting grading.
     """
+    rule_ver = validate_target_tie_rule_version(target_tie_rule_version)
     visible_keys = {(a.spawn_id, a.revision) for a in ordered_entities}
     seen = set(visible_keys)
     extras: list[ActorObs] = []
@@ -507,6 +811,8 @@ def rule_picks_outside_entities(
             tank_target_spawn_id=tank_target_spawn_id,
             dist_eps=dist_eps,
             hp_eps=hp_eps,
+            target_tie_rule_version=rule_ver,
+            tank_focus=tank_focus,
         )
     )
     full_actors = [*ordered_entities, *extras]
@@ -516,6 +822,8 @@ def rule_picks_outside_entities(
         tank_target_spawn_id=tank_target_spawn_id,
         dist_eps=dist_eps,
         hp_eps=hp_eps,
+        target_tie_rule_version=rule_ver,
+        tank_focus=tank_focus,
     )
     if full_tie.present_target_keeps:
         return full_tie.current_target_slot is None or full_tie.current_target_slot >= vis_count
@@ -568,13 +876,16 @@ def build_target_training_supervision(
     tank_target_spawn_id: int | None = None,
     dist_eps: float = TARGET_TIE_DISTANCE_EPS,
     hp_eps: int = TARGET_TIE_HP_EPS,
+    target_tie_rule_version: int | None = None,
+    tank_focus: TankFocus | None = None,
 ) -> TargetSupervision:
     """Compute multi-positive target supervision mask, suppression flags, and stay diagnostics.
 
     - Recorded labels are never rewritten: `gt_ptr` is always preserved inside `positive_mask`
       when valid.
     - Keeping a permitted present target of `best_rank` (`NoChange`) is supervised and graded
-      normally as the only right answer regardless of distance or HP.
+      normally as the only right answer regardless of distance or HP (except under Version 2
+      when `TankFocus` allows the `MainTank` to rejoin a helper on a weaker same-rank target).
     - When choosing a new target (`gt_ptr` selects an opponent in `tie_set.tie_slots` while no
       present target of `best_rank` is kept), every opponent in `tie_slots` is marked positive
       so training never forces memorization of arbitrary lowest-ID tie-breaks.
@@ -589,12 +900,15 @@ def build_target_training_supervision(
       creature (`outside_entity_list=True`), target loss is suppressed and the tick is omitted
       from grading.
     """
+    rule_ver = validate_target_tie_rule_version(target_tie_rule_version)
     tie_set = compute_target_tie_set(
         obs,
         ordered_entities,
         tank_target_spawn_id=tank_target_spawn_id,
         dist_eps=dist_eps,
         hp_eps=hp_eps,
+        target_tie_rule_version=rule_ver,
+        tank_focus=tank_focus,
     )
     outside_list = rule_picks_outside_entities(
         obs,
@@ -603,6 +917,8 @@ def build_target_training_supervision(
         tank_target_spawn_id=tank_target_spawn_id,
         dist_eps=dist_eps,
         hp_eps=hp_eps,
+        target_tie_rule_version=rule_ver,
+        tank_focus=tank_focus,
     )
     pos = np.zeros(TARGET_PTR_DIM, dtype=np.bool_)
     if gt_ptr < 0 or gt_ptr >= TARGET_PTR_DIM:

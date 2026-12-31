@@ -110,9 +110,11 @@ from eq_agent_trainer.model import (
     validate_policy_state_dict,
 )
 from eq_agent_trainer.targeting import (
+    TankFocus,
     TargetGameplayReport,
     assist_goal_group_slot,
     build_rule_target_predictions,
+    build_tank_focus_snapshots,
     build_tank_target_timeline,
     build_target_training_supervision,
     compute_gameplay_target_metrics,
@@ -124,6 +126,7 @@ from eq_agent_trainer.targeting import (
     resolve_tank_entity_slot,
     role_to_code,
     tank_choice_from_obs,
+    validate_target_tie_rule_version,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -252,6 +255,7 @@ class PreparedEpisode:
     is_group: bool = False
     split_unit: tuple[Any, ...] | None = None
     observation_revision: int | None = None
+    target_tie_rule_version: int | None = None
     # Tie-set target supervision and gameplay-graded targeting evaluation metadata.
     target_positive_mask: np.ndarray | None = None  # bool[L, 32]
     target_loss_suppressed: np.ndarray | None = None  # bool[L]
@@ -406,13 +410,16 @@ def predict_simple_baseline_tick(
     pre_barrier_masks: ActionMasks,
     *,
     allow_steer: bool = True,
+    target_tie_rule_version: int | None = None,
+    tank_focus: TankFocus | None = None,
 ) -> BaselineTickPrediction:
     """Compute a strictly causal simple-rule baseline guess from `obs` and pre-barrier masks.
 
     Never reads recorded intents or future ticks, and applies the same target-mutation barrier
     as live serving:
-    - Target: keep a living permitted target; otherwise assist on `AssistMember`, select the
-      goal target on `EngageTarget`, or pick the nearest permitted living NPC (attacking me first).
+    - Target: keep a living permitted target (except Version 2 MainTank rejoin to a helper's
+      weaker same-rank opponent); otherwise assist on `AssistMember`, select the goal target
+      on `EngageTarget`, or pick the nearest permitted living NPC (attacking me first).
     - Auto-attack: turn on when a living permitted target is selected and unmasked; turn off when
       unmasked without a valid permitted target or during `Rest`.
     - Ability: `Taunt` if unmasked, role is `MainTank`, and current target is hitting a
@@ -430,7 +437,12 @@ def predict_simple_baseline_tick(
     # Uses `compute_target_tie_set` (matching `heuristic.rs` priority ranks and narrowing),
     # keeping the `AssistMember` assist fallback when no target is selected, no runner is present,
     # and the helper cannot yet observe the tank's creature.
-    tie_set = compute_target_tie_set(obs, entities_tuple)
+    tie_set = compute_target_tie_set(
+        obs,
+        entities_tuple,
+        target_tie_rule_version=target_tie_rule_version,
+        tank_focus=tank_focus,
+    )
     ptr = predict_rule_target_ptr(tie_set, pre_barrier_masks.target_ptr)
     if (
         not has_valid_target
@@ -564,14 +576,28 @@ def prepare_episode(
     split_unit: tuple[Any, ...] | None = None,
     observation_revision: int | None = None,
     tank_target_spawn_ids: Sequence[int | None] | None = None,
+    target_tie_rule_version: int | None = None,
+    tank_focus_states: Sequence[TankFocus] | None = None,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
     if n == 0:
         raise ValueError(f"Episode {key} has zero frames")
+    resolved_tie_rule_version = validate_target_tie_rule_version(target_tie_rule_version)
     if tank_target_spawn_ids is not None and len(tank_target_spawn_ids) != n:
         raise ValueError(
             f"tank_target_spawn_ids length ({len(tank_target_spawn_ids)}) must match frames ({n})"
+        )
+    if tank_focus_states is not None and len(tank_focus_states) != n:
+        raise ValueError(
+            f"tank_focus_states length ({len(tank_focus_states)}) must match frames ({n})"
+        )
+    resolved_focus_states: Sequence[TankFocus] | None = None
+    if resolved_tie_rule_version == 2:
+        resolved_focus_states = (
+            tank_focus_states
+            if tank_focus_states is not None
+            else build_tank_focus_snapshots(frames)
         )
     validate_episode_continuity(key, frames)
     for frame in frames:
@@ -679,12 +705,15 @@ def prepare_episode(
         multi_target_choice[t] = (
             sum(1 for actor in feat.ordered_entities if is_permitted_opponent(actor)) >= 2
         )
+        frame_focus = None if resolved_focus_states is None else resolved_focus_states[t]
         base_pred = predict_simple_baseline_tick(
             frame.obs,
             feat.ordered_entities,
             feat.ordered_group,
             feat.masks,
             allow_steer=featurizer_config.allow_steer,
+            target_tie_rule_version=resolved_tie_rule_version,
+            tank_focus=frame_focus,
         )
         baseline_preds.filled[t] = True
         baseline_preds.mode_pred[t] = base_pred.locomotion_mode
@@ -724,6 +753,8 @@ def prepare_episode(
             frame.obs,
             feat.ordered_entities,
             labels.target_ptr,
+            target_tie_rule_version=resolved_tie_rule_version,
+            tank_focus=frame_focus,
         )
         target_positive_mask[t] = sup.positive_mask
         target_loss_suppressed[t] = sup.suppress_target_loss
@@ -811,6 +842,7 @@ def prepare_episode(
         is_group=is_group,
         split_unit=split_unit,
         observation_revision=observation_revision,
+        target_tie_rule_version=target_tie_rule_version,
         target_positive_mask=target_positive_mask,
         target_loss_suppressed=target_loss_suppressed,
         target_equal_flip=target_equal_flip,
@@ -2142,7 +2174,15 @@ def load_episodes_from_paths(
         select_by_file, test_by_file = resolve_split_manifest_recordings(manifest, resolved)
 
     all_entries: list[
-        tuple[EpisodeSegment, bool, tuple[Any, ...], int | None, tuple[int | None, ...] | None]
+        tuple[
+            EpisodeSegment,
+            bool,
+            tuple[Any, ...],
+            int | None,
+            tuple[int | None, ...] | None,
+            int | None,
+            tuple[TankFocus, ...] | None,
+        ]
     ] = []
     seen_episode_keys: set[EpisodeKey] = set()
     disallowed_human_sessions: set[SessionKey] = set()
@@ -2169,6 +2209,10 @@ def load_episodes_from_paths(
         integrity = check_recording_integrity(file_path, res)
         gap_offsets = integrity.gap_offsets
         file_obs_rev = None if integrity.report is None else integrity.report.observation_revision
+        file_tie_ver = (
+            None if integrity.report is None else integrity.report.target_tie_rule_version
+        )
+        resolved_tie_ver = validate_target_tie_rule_version(file_tie_ver, source=file_path.name)
         if not cfg.allow_legacy_recordings:
             validate_recording_observation_revision(
                 integrity,
@@ -2270,6 +2314,9 @@ def load_episodes_from_paths(
         if file_is_group and file_obs_rev is not None:
             group_file_revisions.add(file_obs_rev)
         tank_targets = _tank_targets_by_frame(res.frames, gap_offsets) if file_is_group else []
+        tank_focus_snaps = (
+            build_tank_focus_snapshots(res.frames, gap_offsets) if resolved_tie_ver == 2 else []
+        )
 
         def _seg_tank_targets(
             seg: EpisodeSegment,
@@ -2278,6 +2325,14 @@ def load_episodes_from_paths(
             if not t_targets:
                 return None
             return tuple(t_targets[i] for i in seg.frame_indices)
+
+        def _seg_tank_focus(
+            seg: EpisodeSegment,
+            t_focus: list[TankFocus] = tank_focus_snaps,
+        ) -> tuple[TankFocus, ...] | None:
+            if not t_focus:
+                return None
+            return tuple(t_focus[i] for i in seg.frame_indices)
 
         if manifest is not None:
             tr_segs, sel_segs, tst_segs = partition_segments_by_split_stretches(
@@ -2296,6 +2351,8 @@ def load_episodes_from_paths(
                             ("fixed_split", role, file_idx),
                             file_obs_rev,
                             _seg_tank_targets(seg),
+                            file_tie_ver,
+                            _seg_tank_focus(seg),
                         )
                     )
         elif file_is_group and cfg.group_split_mode == "stretch":
@@ -2310,12 +2367,22 @@ def load_episodes_from_paths(
                         ("group_stretch", file_idx, bucket),
                         file_obs_rev,
                         _seg_tank_targets(sub_seg),
+                        file_tie_ver,
+                        _seg_tank_focus(sub_seg),
                     )
                 )
         elif file_is_group and cfg.group_split_mode == "file":
             for seg in applied.segments:
                 all_entries.append(
-                    (seg, True, ("group_file", file_idx), file_obs_rev, _seg_tank_targets(seg))
+                    (
+                        seg,
+                        True,
+                        ("group_file", file_idx),
+                        file_obs_rev,
+                        _seg_tank_targets(seg),
+                        file_tie_ver,
+                        _seg_tank_focus(seg),
+                    )
                 )
         else:
             for seg in applied.segments:
@@ -2326,6 +2393,8 @@ def load_episodes_from_paths(
                         ("episode", seg.key[0], seg.key[1], seg.key[2]),
                         file_obs_rev,
                         _seg_tank_targets(seg),
+                        file_tie_ver,
+                        _seg_tank_focus(seg),
                     )
                 )
 
@@ -2345,7 +2414,7 @@ def load_episodes_from_paths(
 
     all_entries.sort(key=lambda item: (item[0].key, item[0].segment_index))
     prepared: list[PreparedEpisode] = []
-    for seg, is_group, split_unit, obs_rev, tank_spawn_ids in all_entries:
+    for seg, is_group, split_unit, obs_rev, tank_spawn_ids, tie_ver, focus_snaps in all_entries:
         skey = (seg.key[0], seg.key[1])
         allow_human = skey not in disallowed_human_sessions
         # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
@@ -2369,6 +2438,8 @@ def load_episodes_from_paths(
                 split_unit=split_unit,
                 observation_revision=obs_rev,
                 tank_target_spawn_ids=tank_spawn_ids,
+                target_tie_rule_version=tie_ver,
+                tank_focus_states=focus_snaps,
             )
         )
     return prepared
