@@ -1,0 +1,2 @@
+fixes:
+  - "A group member's `hold` now turns the puller back before contact. After `not ready`, a later `yes` counts only after the puller asks again."

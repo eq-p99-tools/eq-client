@@ -595,6 +595,15 @@ fn only_our_own_melee_swing_delays_both_kinds_of_projectile() {
 
 #[test]
 fn losing_the_tank_during_a_shot_waits_for_proof_or_the_original_deadline() {
+    interrupted_shot(|party| party.event(0, 3, WorldEvent::Despawn(91)));
+}
+
+#[test]
+fn a_hold_during_a_shot_waits_for_proof_without_firing_again() {
+    interrupted_shot(|party| retreat::line_at(party, 0, "Guest", "hold", 3));
+}
+
+fn interrupted_shot(interrupt: impl Fn(&mut Party)) {
     let kind = RangedKind::Throwing;
     for lands in [true, false] {
         let mut party = person::party();
@@ -603,7 +612,7 @@ fn losing_the_tank_during_a_shot_waits_for_proof_or_the_original_deadline() {
         consider(&mut party, 7);
         decide(&mut party, 0, 2);
         assert_eq!(shots(&party), [kind]);
-        party.event(0, 3, WorldEvent::Despawn(91));
+        interrupt(&mut party);
         assert!(matches!(party.tick(3), Phase::Aim(42, _)));
         decide(&mut party, 0, 3);
         assert_eq!(shots(&party), []);
