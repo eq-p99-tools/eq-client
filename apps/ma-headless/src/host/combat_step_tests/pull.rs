@@ -90,8 +90,21 @@ fn check_split_record(missing: bool) {
     }
     p.tick(2);
     assert!(p.slots[0].host.splitting());
-    p.event(0, 2, WorldEvent::FeignHeld(true));
-    for (second, id) in [(3, 45), (4, 46)] {
+    // The last step was answered at second one. Wait through the
+    // stationary update before the session can report a held feign.
+    assert!(
+        !p.sent[0]
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::Skill(_)))
+    );
+    p.tick(3);
+    assert!(
+        p.sent[0]
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::Skill(_)))
+    );
+    p.event(0, 3, WorldEvent::FeignHeld(true));
+    for (second, id) in [(4, 45), (5, 46)] {
         handover::put(&mut p, second, id, 110., 0.);
         let now = p.start + Duration::from_secs(second);
         p.slots[0].host.split_tick(now);
@@ -99,18 +112,18 @@ fn check_split_record(missing: bool) {
             p.sent[0]
                 .try_iter()
                 .any(|c| matches!(c, ClientCommand::Posture(_))),
-            second == 4
+            second == 5
         );
     }
     if missing {
-        p.event(0, 5, WorldEvent::Despawn(42));
+        p.event(0, 6, WorldEvent::Despawn(42));
     }
-    p.event(0, 5, WorldEvent::FeignHeld(false));
-    p.swing(0, 6, 42, 9);
+    p.event(0, 6, WorldEvent::FeignHeld(false));
     p.swing(0, 7, 42, 9);
+    p.swing(0, 8, 42, 9);
     p.slots[0]
         .host
-        .finish_actions(p.start + Duration::from_secs(8))
+        .finish_actions(p.start + Duration::from_secs(9))
         .unwrap();
     let lines =
         std::fs::read_to_string(dir.path().join("split.slot-1.class-actions-v1.jsonl")).unwrap();
@@ -135,6 +148,69 @@ fn check_split_record(missing: bool) {
     assert_eq!(events[3]["event"]["stayed"][0][0], 42);
     assert_eq!(events[4]["event"]["feign"], "attacked_again");
     assert_eq!(events[4]["event"]["actor"][0], 42);
+}
+
+#[test]
+fn feign_waits_for_six_attackers_for_up_to_thirty_seconds() {
+    let mut p = person::with_puller(7);
+    for id in 46..=49 {
+        let mut add = attacker();
+        add.spawn_id = id;
+        p.event(0, 1, WorldEvent::Spawns(vec![add]));
+    }
+    for id in [42, 45, 46, 47, 48, 49] {
+        p.swing(0, 1, id, 9);
+    }
+    let now = p.start + Duration::from_secs(1);
+    p.slots[0].host.consider_split(true, true, now);
+    assert!(
+        p.sent[0]
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::Skill(_)))
+    );
+    p.event(0, 1, WorldEvent::FeignHeld(true));
+    p.swing(0, 2, 42, 9); // A miss does not break the wait.
+    for age in [1, 6, 9, 29, 30] {
+        p.slots[0].host.split_tick(now + Duration::from_secs(age));
+        assert_eq!(
+            p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_))),
+            age == 30
+        );
+    }
+}
+
+#[test]
+fn feign_ends_on_a_hit_to_the_monk() {
+    let mut p = person::with_puller(7);
+    for id in [42, 45] {
+        p.swing(0, 1, id, 9);
+    }
+    let now = p.start + Duration::from_secs(1);
+    p.slots[0].host.consider_split(true, true, now);
+    p.event(0, 1, WorldEvent::FeignHeld(true));
+    for target_id in [44, 9] {
+        p.event(
+            0,
+            2,
+            WorldEvent::Damage(Damage {
+                source_id: 42,
+                target_id,
+                kind: 4,
+                spell_id: None,
+                outcome: DamageOutcome::Hit(1),
+                push: None,
+            }),
+        );
+        p.slots[0].host.split_tick(now + Duration::from_secs(1));
+        assert_eq!(
+            p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_))),
+            target_id == 9
+        );
+    }
 }
 
 #[test]

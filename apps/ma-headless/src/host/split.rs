@@ -4,16 +4,26 @@ use eq_client_agent::{Ability, CombatRequest, PostureChoice};
 use serde_json::json;
 
 type Key = (u16, u64);
+
+#[derive(Default, PartialEq, Eq)]
+enum Attempt {
+    #[default]
+    Ready,
+    Stopping,
+    Tried,
+}
+
 #[derive(Default)]
 pub(super) struct Split {
-    tried: bool,
+    attempt: Attempt,
     waiting: Option<Instant>,
     before: Vec<Key>,
     left: Vec<Key>,
     near: Vec<Key>,
     stood: Option<Instant>,
     failed: bool,
-    requested: bool,
+    hit: bool,
+    requested: Option<Instant>,
 }
 
 impl Host {
@@ -29,10 +39,13 @@ impl Host {
 
     pub(crate) fn consider_split(&mut self, home: bool, outside: bool, now: Instant) {
         if !home {
-            self.split.tried = false;
+            self.split.attempt = Attempt::Ready;
             return;
         }
-        if self.split.tried
+        if self.split.attempt == Attempt::Stopping {
+            self.split.attempt = Attempt::Ready;
+        }
+        if self.split.attempt == Attempt::Tried
             || self.split.waiting.is_some()
             || !outside
             || self.retreat.called()
@@ -54,7 +67,7 @@ impl Host {
             .collect();
         before.sort_unstable();
         before.dedup();
-        if !(2..=3).contains(&before.len())
+        if before.len() < 2
             || !self.split_command(CombatRequest::Ability(Ability::FeignDeath, None), now)
         {
             return;
@@ -69,7 +82,7 @@ impl Host {
             .collect();
         self.split = Split {
             near,
-            tried: true,
+            attempt: Attempt::Tried,
             waiting: Some(now),
             before,
             ..Split::default()
@@ -83,6 +96,14 @@ impl Host {
         let Ok(cmd) = ctx.command(&self.world, request) else {
             return false;
         };
+        // Release steering only for a usable skill. Keep stepping until the
+        // last stop is acknowledged, then recheck the pull and skill.
+        if matches!(cmd, eq_client_core::ClientCommand::Skill(_))
+            && !self.motion.settled_for_feign(now)
+        {
+            self.split.attempt = Attempt::Stopping;
+            return false;
+        }
         self.queue.sample(&self.world, &self.motion, now);
         if self.queue.deliver(&self.world, cmd.clone()).is_err() {
             return false;
@@ -97,6 +118,12 @@ impl Host {
         // EQEmu Client::Handle_OP_FeignDeath broadcasts STRING_FEIGNFAILED
         // with the monk's name. Lying or a skill timer alone proves no roll.
         if self.split.waiting.is_some() {
+            if let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
+                && self.world.is_player(hit.target_id)
+                && matches!(hit.outcome, eq_client_core::combat::DamageOutcome::Hit(_))
+            {
+                self.split.hit = true;
+            }
             if let WorldUpdate::ServerMessage {
                 string_id: 1456,
                 arguments,
@@ -144,7 +171,13 @@ impl Host {
     }
 
     pub(super) fn splitting(&self) -> bool {
+        self.split.attempt == Attempt::Stopping || self.split.waiting.is_some()
+    }
+
+    pub(super) fn holding_still(&self) -> bool {
         self.split.waiting.is_some()
+            || self.world.feign_held()
+            || (self.split.attempt == Attempt::Stopping && self.motion.at_rest())
     }
 
     pub(super) fn split_tick(&mut self, now: Instant) {
@@ -176,17 +209,23 @@ impl Host {
             }
         }
         let enough = self.split.left.len() + 1 >= self.split.before.len();
-        if !self.split.requested
+        if self.split.requested.is_none()
             && (enough
                 || self.split.failed
+                || self.split.hit
                 || self.retreat.called()
                 || self.camp_due(now)
-                || age >= Duration::from_secs(6))
+                || age >= Duration::from_secs(30))
+            && self.split_command(CombatRequest::Posture(PostureChoice::Stand), now)
         {
-            self.split.requested =
-                self.split_command(CombatRequest::Posture(PostureChoice::Stand), now);
+            self.split.requested = Some(now);
         }
-        if age >= Duration::from_secs(9) {
+        if now.saturating_duration_since(
+            self.split
+                .requested
+                .unwrap_or(start + Duration::from_secs(30)),
+        ) >= Duration::from_secs(3)
+        {
             self.split.waiting = None;
             self.action_row(
                 json!({"feign":"stand_unconfirmed","at_ms":self.ms(now),"source":"unknown"}),

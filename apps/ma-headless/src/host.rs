@@ -1211,6 +1211,10 @@ impl Host {
         if self.done() || self.phase.waiting_for_reply() || !self.world.in_world() {
             return;
         }
+        if self.holding_still() {
+            self.motion.pause(now);
+            return;
+        }
         if let Some(agent) = &mut self.controller {
             self.queue.sample(&self.world, &self.motion, now);
             self.motion
