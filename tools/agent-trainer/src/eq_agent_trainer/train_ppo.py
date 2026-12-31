@@ -24,7 +24,7 @@ import math
 import queue
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,7 @@ from eq_agent_trainer.ipc_server import (
     PolicyServerEngine,
     StepInferenceRecord,
     TerminalStepRecord,
+    checkpoint_featurizer,
 )
 from eq_agent_trainer.model import (
     DEFAULT_STEER_STD,
@@ -63,6 +64,7 @@ from eq_agent_trainer.model import (
     unpack_policy_checkpoint_metadata,
 )
 from eq_agent_trainer.rewards import GAMMA_DEFAULT, RewardEngine
+from eq_agent_trainer.run_report import RolloutCounts, host_summary
 
 LOGGER = logging.getLogger(__name__)
 
@@ -197,6 +199,33 @@ def compute_gae_with_fallback_mask(
         returns[t] = float(gae + float(values[t]))
 
     return advantages, returns, loss_mask
+
+
+def _evaluate_segment(
+    seg: RolloutSegment, cfg: PPOConfig, counts: RolloutCounts | None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Use the very same transition and fallback checks with or without updates."""
+    result = compute_gae_with_fallback_mask(
+        rewards=seg.rewards,
+        values=seg.values,
+        prev_tick_fallback=seg.prev_tick_fallback,
+        done_terminal=seg.done_terminal,
+        done_truncated=seg.done_truncated,
+        bootstrap_value=seg.bootstrap_value,
+        terminal_prev_tick_fallback=seg.terminal_prev_tick_fallback,
+        gamma=cfg.gamma,
+        gae_lambda=cfg.gae_lambda,
+    )
+    if counts is not None:
+        valid = int(result[2].sum())
+        counts.valid_steps += valid
+        counts.fallback_steps += len(seg.rewards) - valid
+        counts.reward_sum += float(seg.rewards.sum(dtype=np.float64))
+        if valid:
+            counts.kept += 1
+        else:
+            counts.all_fallback += 1
+    return result
 
 
 def _evaluate_factored_policy(
@@ -342,6 +371,7 @@ class AsyncPPOLearner:
         self._policy_version = int(initial_policy_version)
         self._update_count = 0
         self.dropped_stale_rollouts = 0
+        self.counts = RolloutCounts()
         self.checkpoint_path = None if checkpoint_path is None else Path(checkpoint_path)
         self.run_dir = None if run_dir is None else Path(run_dir)
         self._writer: SummaryWriter | None = None
@@ -369,7 +399,7 @@ class AsyncPPOLearner:
             self._writer = None
 
     def _slice_into_chunks(
-        self, segments: Sequence[RolloutSegment]
+        self, segments: Sequence[RolloutSegment], counts: RolloutCounts | None = None
     ) -> tuple[dict[str, np.ndarray], int, int]:
         chunk_len = self.cfg.chunk_len
         chunks: list[dict[str, np.ndarray]] = []
@@ -377,17 +407,7 @@ class AsyncPPOLearner:
         masked_total = 0
 
         for seg in segments:
-            adv, ret, loss_mask = compute_gae_with_fallback_mask(
-                rewards=seg.rewards,
-                values=seg.values,
-                prev_tick_fallback=seg.prev_tick_fallback,
-                done_terminal=seg.done_terminal,
-                done_truncated=seg.done_truncated,
-                bootstrap_value=seg.bootstrap_value,
-                terminal_prev_tick_fallback=seg.terminal_prev_tick_fallback,
-                gamma=self.cfg.gamma,
-                gae_lambda=self.cfg.gae_lambda,
-            )
+            adv, ret, loss_mask = _evaluate_segment(seg, self.cfg, counts)
             valid_total += int(loss_mask.sum())
             masked_total += int((~loss_mask).sum())
 
@@ -478,11 +498,12 @@ class AsyncPPOLearner:
             else:
                 dropped_here += 1
                 self.dropped_stale_rollouts += 1
+                self.counts.stale += 1
 
         if not fresh:
             return None
 
-        stacked, valid_total, masked_total = self._slice_into_chunks(fresh)
+        stacked, valid_total, masked_total = self._slice_into_chunks(fresh, self.counts)
         if not stacked or valid_total == 0:
             return None
 
@@ -672,12 +693,16 @@ class RolloutCollector:
 
     def __init__(
         self,
-        rollout_queue: queue.Queue[RolloutSegment],
+        rollout_queue: queue.Queue[RolloutSegment] | Callable[[RolloutSegment], None],
         *,
         rollout_horizon: int = 512,
         gamma: float = GAMMA_DEFAULT,
     ) -> None:
-        self.rollout_queue = rollout_queue
+        self._consume = (
+            rollout_queue.put if isinstance(rollout_queue, queue.Queue) else rollout_queue
+        )
+        self.emitted = 0
+        self.mismatched_terminals = 0
         self.rollout_horizon = rollout_horizon
         self.gamma = gamma
         self._bufs: dict[tuple[int, int], _AgentRolloutBuf] = {}
@@ -750,7 +775,13 @@ class RolloutCollector:
             bootstrap_value=float(bootstrap_value),
             terminal_prev_tick_fallback=bool(terminal_prev_tick_fallback),
         )
-        self.rollout_queue.put(seg)
+        self._consume(seg)
+        self.emitted += 1
+
+    def finish(self) -> None:
+        """Close any live connections left by server cancellation."""
+        for conn in {key[0] for key in self._bufs}:
+            self.on_disconnect(conn)
 
     def on_steps(self, records: list[StepInferenceRecord]) -> None:
         """Ingest live action steps and emit completed segments at boundaries or `T = 512`."""
@@ -858,6 +889,7 @@ class RolloutCollector:
             key = (term.conn_id, term.agent_id)
             buf = self._bufs.get(key)
             if buf is None or buf.last_record is None or buf.last_obs is None:
+                self.mismatched_terminals += 1
                 continue
             prev_rec = buf.last_record
             if (
@@ -866,6 +898,7 @@ class RolloutCollector:
                 or term.episode_id != prev_rec.episode_id
                 or term.tick_id != prev_rec.tick_id + 1
             ):
+                self.mismatched_terminals += 1
                 LOGGER.warning(
                     "Ignoring mismatched terminal row for (%d, %d): "
                     "got (session=%d, epoch=%d, episode=%d, tick=%d), "
@@ -967,6 +1000,20 @@ def drain_rollout_batch(
     return batch
 
 
+async def _serve_run(server: AsyncIpcServer, host_report: Path | None) -> None:
+    if host_report is None:
+        await server.serve_forever()
+        return
+    # The host publishes the final name atomically. Wait for disconnect
+    # callbacks to flush the last transitions even if publication wins.
+    await server.start()
+    try:
+        while server.has_clients or not host_report.is_file():
+            await asyncio.sleep(0.25)
+    finally:
+        await server.stop()
+
+
 async def run_ppo_server_and_learner(
     server: AsyncIpcServer,
     learner: AsyncPPOLearner,
@@ -975,6 +1022,7 @@ async def run_ppo_server_and_learner(
     min_rollouts_per_update: int = 4,
     coalesce_s: float = 0.05,
     on_update: Any = None,
+    host_report: Path | None = None,
 ) -> None:
     """Run the async Actor IPC server alongside the background PPO learner thread.
 
@@ -984,7 +1032,7 @@ async def run_ppo_server_and_learner(
     loop = asyncio.get_running_loop()
     stop_event = threading.Event()
     learner_error: list[BaseException] = []
-    server_task = asyncio.create_task(server.serve_forever())
+    server_task = asyncio.create_task(_serve_run(server, host_report))
 
     def _learner_loop() -> None:
         try:
@@ -1028,7 +1076,7 @@ async def run_ppo_server_and_learner(
     finally:
         stop_event.set()
         await server.stop()
-        worker.join(timeout=5.0)
+        worker.join()
 
     if learner_error:
         raise learner_error[0]
@@ -1047,6 +1095,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--coalesce-ms", type=float, default=50.0)
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--no-learn", action="store_true", help="Score play with fixed weights and version."
+    )
+    parser.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="Best guess instead of sampling (requires --no-learn).",
+    )
+    parser.add_argument(
+        "--host-report",
+        type=Path,
+        help="Exit after ma-headless publishes this new report and all clients disconnect.",
+    )
     return parser
 
 
@@ -1055,14 +1116,21 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.deterministic and not args.no_learn:
+        parser.error("--deterministic requires --no-learn; PPO learning samples actions")
     run_dir = Path(args.run_dir)
+    if args.host_report and args.host_report.resolve() == (run_dir / "report.json").resolve():
+        parser.error("--host-report must be separate from the trainer's report.json")
+    if args.host_report and args.host_report.exists():
+        parser.error("--host-report already exists, choose a new path for this run")
     run_dir.mkdir(parents=True, exist_ok=True)
     live_ckpt = run_dir / "model_best.pt"
 
     raw = torch.load(Path(args.init_checkpoint), map_location="cpu", weights_only=True)
     _, init_ver, fcfg = unpack_policy_checkpoint_metadata(raw)
-    featurizer_cfg = fcfg or DEFAULT_FEATURIZER_CONFIG
+    featurizer_cfg = checkpoint_featurizer(args.init_checkpoint, fcfg)
     model = TacticalPolicyNet()
     load_policy_weights(model, args.init_checkpoint, map_location="cpu")
 
@@ -1072,36 +1140,59 @@ def main(argv: list[str] | None = None) -> None:
         seed=args.seed,
     )
     (run_dir / "config.json").write_text(
-        json.dumps({"model": ModelConfig().to_dict(), "ppo": ppo_cfg.to_dict()}, indent=2) + "\n",
+        json.dumps(
+            {
+                "model": ModelConfig().to_dict(),
+                "ppo": ppo_cfg.to_dict(),
+                "learning": not args.no_learn,
+                "deterministic": args.deterministic,
+            },
+            indent=2,
+        )
+        + "\n",
         encoding="utf-8",
     )
 
-    learner = AsyncPPOLearner(
-        model,
-        ppo_cfg,
-        featurizer_config=featurizer_cfg,
-        initial_policy_version=(init_ver or 1),
-        checkpoint_path=live_ckpt,
-        run_dir=run_dir,
-    )
-    save_policy_weights(
-        learner.policy,
-        live_ckpt,
-        policy_version=learner.policy_version,
-        featurizer_config=featurizer_cfg,
-    )
+    version = init_ver if args.no_learn and init_ver is not None else (init_ver or 1)
+    learner = None
+    if args.no_learn:
+        # Do not initialize PPO exploration weights or watch a changing checkpoint.
+        counts = RolloutCounts()
 
-    rollout_q: queue.Queue[RolloutSegment] = queue.Queue()
-    collector = RolloutCollector(
-        rollout_q, rollout_horizon=ppo_cfg.rollout_horizon, gamma=ppo_cfg.gamma
-    )
+        def score(segment: RolloutSegment) -> None:
+            if segment.policy_version != version:
+                counts.stale += 1
+            else:
+                _evaluate_segment(segment, ppo_cfg, counts)
+
+        # Consume at each boundary, so there can be no backlog of tensors.
+        sink = score
+    else:
+        rollout_q: queue.Queue[RolloutSegment] = queue.Queue()
+        learner = AsyncPPOLearner(
+            model,
+            ppo_cfg,
+            featurizer_config=featurizer_cfg,
+            initial_policy_version=version,
+            checkpoint_path=live_ckpt,
+            run_dir=run_dir,
+        )
+        counts = learner.counts
+        save_policy_weights(
+            learner.policy,
+            live_ckpt,
+            policy_version=version,
+            featurizer_config=featurizer_cfg,
+        )
+        sink = rollout_q.put
+    collector = RolloutCollector(sink, rollout_horizon=ppo_cfg.rollout_horizon, gamma=ppo_cfg.gamma)
     actor_engine = PolicyServerEngine(
-        learner.policy,
+        model if learner is None else learner.policy,
         device=args.device,
-        deterministic=False,
-        policy_version=learner.policy_version,
+        deterministic=args.deterministic,
+        policy_version=version,
         rollout_horizon=ppo_cfg.rollout_horizon,
-        watch_checkpoint=live_ckpt,
+        watch_checkpoint=None if learner is None else live_ckpt,
         featurizer_config=featurizer_cfg,
         step_callback=collector.on_steps,
         terminal_callback=collector.on_terminal,
@@ -1110,19 +1201,38 @@ def main(argv: list[str] | None = None) -> None:
 
     server = AsyncIpcServer(actor_engine, host=args.host, port=args.port)
     try:
-        asyncio.run(
-            run_ppo_server_and_learner(
-                server,
-                learner,
-                rollout_q,
-                min_rollouts_per_update=args.min_rollouts_per_update,
-                coalesce_s=max(0.0, float(args.coalesce_ms) / 1000.0),
+        if learner is None:
+            asyncio.run(_serve_run(server, args.host_report))
+        else:
+            asyncio.run(
+                run_ppo_server_and_learner(
+                    server,
+                    learner,
+                    rollout_q,
+                    host_report=args.host_report,
+                    min_rollouts_per_update=args.min_rollouts_per_update,
+                    coalesce_s=max(0.0, float(args.coalesce_ms) / 1000.0),
+                )
             )
-        )
     except KeyboardInterrupt:
         pass
     finally:
-        learner.close()
+        collector.finish()
+        if learner is not None:
+            learner.close()
+        summary = {
+            "learning": not args.no_learn,
+            "deterministic": args.deterministic,
+            "policy_version": version if learner is None else learner.policy_version,
+            "rollouts": {
+                **counts.summary(collector.emitted),
+                "mismatched_terminals": collector.mismatched_terminals,
+            },
+            **host_summary(args.host_report),
+        }
+        (run_dir / "report.json").write_text(
+            json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

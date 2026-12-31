@@ -374,3 +374,59 @@ def test_follow_member_losing_and_regaining_sight_gives_zero_goal_shaping() -> N
     r_regained = engine.step(obs_lost, obs_regained)
     assert r_lost.goal_shaping == pytest.approx(0.0, abs=1e-6)
     assert r_regained.goal_shaping == pytest.approx(0.0, abs=1e-6)
+
+
+def test_death_cleanup_preserves_every_reward_through_kill_and_reuse() -> None:
+    class Unpruned(RewardEngine):
+        def _prune(self, obs: AgentObservation) -> None:
+            pass
+
+    old, new = Unpruned(), RewardEngine()
+    base = dataclasses.replace(
+        make_solo_obs(), target=None, nearby=(), events=(), action_outcomes=()
+    )
+    prev = base
+    for i in range(256):
+        # Reuse the first number, then exercise a stream of distinct victims.
+        sid = 300 + max(0, i - 1)
+        mob = make_actor(spawn_id=sid, revision=i + 1, hp_pct=100, goal_authorized=True)
+        live = dataclasses.replace(base, target=mob, nearby=(mob,))
+        hit = AgentEvent(
+            kind="CombatHit", attacker_id=base.self_state.spawn_id, defender_id=sid, damage=10
+        )
+        hurt = dataclasses.replace(mob, hp_pct=50)
+        middle = dataclasses.replace(live, target=hurt, nearby=(hurt,), events=(hit,))
+        dead = dataclasses.replace(
+            base, events=(hit, AgentEvent(kind="ActorDied", spawn_id=sid, was_target=True))
+        )
+        for curr in (live, middle, dead):
+            result = new.step(prev, curr)
+            assert result == old.step(prev, curr)
+            prev = curr
+        assert result.kill_bonus == 2
+        assert not new._target_hp and not new._revisions
+        assert not new._authorized_keys and not new._authorized_spawns
+
+
+def test_reused_number_does_not_inherit_kill_authorization() -> None:
+    engine = RewardEngine()
+    base = make_solo_obs()
+    first = make_actor(spawn_id=300, revision=1, goal_authorized=True)
+    other = dataclasses.replace(first, revision=2, goal_authorized=False)
+    prev = dataclasses.replace(base, target=first, nearby=(first,), events=())
+    curr = dataclasses.replace(prev, target=other, nearby=(other,))
+    engine.step(prev, curr)
+    assert 300 not in engine._authorized_spawns
+
+
+def test_death_with_victim_still_listed_does_not_recreate_tracker() -> None:
+    engine = RewardEngine()
+    mob = make_actor()
+    live = dataclasses.replace(make_solo_obs(), target=mob, nearby=(mob,), events=())
+    death = AgentEvent(kind="ActorDied", spawn_id=mob.spawn_id, was_target=True)
+    dead = dataclasses.replace(live, events=(death,))
+    empty = dataclasses.replace(live, target=None, nearby=())
+    assert engine.step(live, dead).kill_bonus == 2
+    engine.step(dead, empty)
+    assert not engine._target_hp and not engine._revisions
+    assert not engine._authorized_keys and not engine._authorized_spawns
