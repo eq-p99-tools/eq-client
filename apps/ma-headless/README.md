@@ -593,24 +593,37 @@ The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
 enemy stopped pursuing the monk. The version-one ability list stays fixed.
 
-### Recording class actions
+### Class actions log, version 1
 
-With `--record-trajectories PATH`, the headless runner also creates
-`PATH.classes-v2.jsonl`. It never appends to an existing file. Version one
-stays unchanged. Each new row includes a slot and a version. Times are
-milliseconds from that slot starting. The companion contains no names or chat.
-Rows are buffered per slot until shutdown, up to 16,384 each. Overflow or a
-write error makes the recording incomplete.
+With `--record-trajectories PATH`, each admitted slot also writes
+`PATH.slot-N.class-actions-v1.jsonl`. This log is temporary. Once trajectory
+v2 exists, a converter will fold these records into it and the client will
+stop writing separate logs. The v1 trajectory format stays unchanged.
 
-Read each slot in order. Changes to the eight gem inputs give purpose,
-mana cost, cast time, range and local readiness before choosing a recipient.
-A cast or skill points at a zero-based place in the supplied binding list.
-For spells the member list starts with self, followed by group window slots.
-The actor list holds current attackers. A skill supplies just its recipient.
-Cast request IDs join starts and results. Mana is the last report at each
-boundary. A landing starts a lasting effect with an estimated base duration.
-Death and recasting can close it. Loss of sight and shutdown leave its end
-unknown. A skill receipt says whether the press went through.
+The first event identifies the trajectory by file name, with the client
+commit, observation revision and log version. Every line carries the slot,
+admission ID, most recent observation's `tick_id` and `tick_ms`, elapsed
+milliseconds on that client (`at_ms`) and sequence number. Null means
+unknown, including the tick before the first observation of an admission.
+An admission change resets the tick reference.
+
+A cast or ability press identifies the caster and target by spawn ID and
+incarnation (the admission for self, spawn revision for others). A member
+number stays with the same person across slots and group changes for the run.
+The zero-based `place` indexes the accompanying member or actor bindings.
+No character names or chat are copied. A run-wide `cast_id` joins each cast
+to its result and later effects. A skill receipt confirms only the press.
+
+Changes to the eight gems give spell, purpose, mana cost, cast time, range
+and local readiness. Sources are `own` (own command or message), `seen`
+(observed state), `guessed` (inference) or `unknown`. A duration estimate
+never proves an ending. The disappearance of a previously listed self buff
+records `worn_off`. Loss of sight or shutdown leaves the end unknown.
+
+A worker writes each line as it arrives. It never overwrites an existing
+log. A full queue, a write failure or exceeding 16,384 rows per slot fails
+the recording. Only a finished log ends with `closed: true`. After a crash
+use complete lines only. The last line and queued events may be missing.
 
 ### Mana before a pull
 

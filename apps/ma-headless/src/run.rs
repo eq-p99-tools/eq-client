@@ -25,6 +25,7 @@ const MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) struct Output {
     pub(crate) scores: score::Scores,
     pub(crate) camps: crate::host::CampZones,
+    pub(crate) members: crate::host::journal::Members,
     writer: Option<TrajectoryWriter>,
     missed: u64,
     spoken: bool,
@@ -153,16 +154,6 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
         .map(|path| score::Report::new(path))
         .transpose()
         .map_err(|_| "cannot create run report")?;
-    let mut actions = options
-        .record_trajectories
-        .as_ref()
-        .map(|path| {
-            let mut name = path.as_os_str().to_owned();
-            name.push(".classes-v2.jsonl");
-            std::fs::File::create_new(name).map(std::io::BufWriter::new)
-        })
-        .transpose()
-        .map_err(|_| "cannot create class recording")?;
     let mut output = Output::open(options)?;
     output.scores = score::Scores::new(args.sessions);
     output.healer = args.camp_plan.as_ref().and_then(|plan| {
@@ -182,16 +173,11 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     );
     for session in &mut sessions {
         session.stop();
-        if let Some(file) = &mut actions
-            && session.host.write_actions(file).is_err()
-        {
+    }
+    for session in &mut sessions {
+        if session.host.finish_actions(Instant::now()).is_err() {
             result = result.and(Err("incomplete class recording".into()));
         }
-    }
-    if let Some(mut file) = actions
-        && std::io::Write::flush(&mut file).is_err()
-    {
-        result = result.and(Err("class recording flush failed".into()));
     }
     for session in sessions {
         let id = session.host.slot;

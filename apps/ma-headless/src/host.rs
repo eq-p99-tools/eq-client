@@ -1,7 +1,7 @@
 //! A single character and its ordered SDK stream. Session identities stay
 //! distinct even when different workers assign the same admission number.
 mod casting;
-mod journal;
+pub(crate) mod journal;
 pub(crate) use casting::Gem;
 mod defense;
 mod healing;
@@ -312,6 +312,7 @@ impl Host {
             eprintln!("{line}");
         }
         self.admission = Some(admission);
+        self.open_actions(now, admission, &output.members)?;
         self.goal_bound = false;
         self.end_defense(now, output);
         if let Some(agent) = &mut self.controller {
@@ -493,6 +494,7 @@ impl Host {
         {
             return self.fail(reason);
         }
+        self.sample_gems(now);
         self.start_clock(now, output);
         self.await_admission(changes.reset);
         let collision = if changes.reset == Some(Reset::Died) {
@@ -530,6 +532,7 @@ impl Host {
                     if !output.timed_out(self.slot) {
                         match agent.terminal(&self.world, collision.as_ref(), now, elapsed) {
                             Ok(record) => {
+                                self.journal.tick = Some((record.tick_id, record.obs.tick_ms));
                                 if let Some(step) = agent.terminal_input(&record) {
                                     self.terminal = Some(step);
                                 }
@@ -990,6 +993,7 @@ impl Host {
             return;
         }
         self.world.tick(now, &self.motion.spells);
+        self.check_effects(false, now);
         self.queue.sample(&self.world, &self.motion, now);
         self.motion.begin_frame();
         self.motion.breathe(
@@ -1169,6 +1173,8 @@ impl Host {
                         self.slot
                     );
                 }
+                self.journal.tick = Some((beat.tick_id, beat.tick_ms));
+                self.skill_events(None, now);
                 self.crowded = overflow > 0;
                 self.end_pause(now);
                 output.record(beat.completed);
