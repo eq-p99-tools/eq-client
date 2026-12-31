@@ -39,9 +39,8 @@ impl TankFocus {
                 && helper(who.0) == Some(who)
                 && npc(target.0) == Some(*target)
         });
-        self.attacks.retain(|&enemy, at| {
-            now.saturating_sub(*at) < QUIET_MS && npc(enemy.0) == Some(enemy)
-        });
+        self.attacks
+            .retain(|&enemy, at| now.saturating_sub(*at) < QUIET_MS && npc(enemy.0) == Some(enemy));
         for event in &obs.events {
             let AgentEvent::CombatHit {
                 attacker_id: Some(from),
@@ -52,9 +51,7 @@ impl TankFocus {
             else {
                 continue;
             };
-            if is_melee
-                && let Some(who) = helper(from)
-            {
+            if is_melee && let Some(who) = helper(from) {
                 // Even a miss identifies the helper's choice. A switch
                 // to an unseen opponent supersedes the previous choice.
                 if let Some(target) = defender_id.and_then(npc) {
