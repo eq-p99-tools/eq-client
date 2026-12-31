@@ -205,3 +205,29 @@ fn routed_forward_can_cross_a_safe_floor_while_suspended() {
         assert_eq!(bench.origin(), stopped);
     }
 }
+
+#[test]
+fn one_hanging_at_rest_is_told_why_no_step_may_be_taken() {
+    // High over the ground, or over ground that is near.
+    for (depth, told) in [(74.0, true), (14.0, false)] {
+        let world = CollisionWorld::new(floor(-depth)).unwrap();
+        let mut bench = suspended(FlyMode::Flying, 0.0, world);
+        run(&mut bench, 6);
+        // Off the ground since some step, as after a ledge.
+        let feet = bench.origin().y - 3.0;
+        let airborne = bench.controls.vertical.airborne.as_mut().unwrap();
+        airborne.carry_from_water(0.0, Vec3::ZERO, feet);
+        let start = bench.origin();
+        bench.script.active = true;
+        bench.script.acts = crate::ActSet::of(&[Act::Forward]);
+        bench.script.walk = super::ScriptWalk::Routed;
+        bench.script.drops = Some((std::sync::Arc::default(), false));
+        run(&mut bench, 6);
+        let refused = bench.controls.sample.script_drop_refused.as_ref();
+        assert_eq!(
+            refused.map(|(.., why)| *why),
+            told.then_some(crate::drops::TOO_HIGH)
+        );
+        assert_eq!(bench.origin() == start, told);
+    }
+}

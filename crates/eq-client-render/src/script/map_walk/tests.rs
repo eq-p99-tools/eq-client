@@ -22,9 +22,14 @@ use bevy::prelude::*;
 use eq_client_core::{
     ClientCommand, PostureState, WorldEvent,
     chat::ChatTab,
-    movement::navmesh::{NavMesh, Settings},
+    movement::{
+        AirborneController,
+        navmesh::{NavMesh, Settings},
+    },
+    outfit::FlyMode,
     qol::Fix,
 };
+use eq_network_game::appearance::AppearanceChange;
 use std::{sync::atomic::AtomicBool, time::Instant};
 
 /// A zone with a built mesh, where the player at its middle has turned the
@@ -115,11 +120,16 @@ impl Walker {
 
     /// Puts the player's feet at this map point.
     fn stand_at(&mut self, at: Vec2) {
+        self.put_at(at, 0.0);
+    }
+
+    /// Puts the player's feet this far above this map point.
+    fn put_at(&mut self, at: Vec2, above: f32) {
         let world = self.app.world_mut();
         let position = eq_client_core::WorldPosition {
             x: -at.x,
             y: -at.y,
-            z: 3.75,
+            z: 3.75 + above,
             heading: 0.0,
         };
         world
@@ -414,6 +424,45 @@ fn a_map_walk_explains_a_damaging_drop_without_script_instructions() {
     let status = walker.app.world().resource::<RunStatus>();
     assert_eq!(status.phase(), Phase::Failed);
     assert_eq!(status.events().back().unwrap().message, refusal);
+}
+
+#[test]
+fn a_hovering_map_walk_ends_over_the_spot_and_says_when_it_is_too_high() {
+    for (above, vertical, says) in [
+        (3.0, 0.0, "You reach the spot you picked."),
+        (
+            10.0,
+            0.0,
+            "You stop walking to the spot you picked: the character hovers 10 above the place, higher than the walk's range of 4.",
+        ),
+        // One who still sinks may yet come into range.
+        (
+            10.0,
+            -2.0,
+            "You start walking to the spot you picked. Move to stop.",
+        ),
+    ] {
+        let mut walker = Walker::new();
+        testing::news(
+            &mut walker.app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Appearance {
+                spawn_id: 7,
+                change: AppearanceChange::FlyMode(FlyMode::Levitating),
+            }],
+        );
+        walker.ask(Goal::Spot(SPOT));
+        walker.until(|walker| !walker.map().points().is_empty());
+        walker.put_at(SPOT, above);
+        let mut airborne = AirborneController::default();
+        airborne.carry_from_water(vertical, Vec3::ZERO, above);
+        let world = walker.app.world_mut();
+        world.resource_mut::<Controls>().vertical.airborne = Some(airborne);
+        for _ in 0..5 {
+            walker.frame();
+        }
+        assert_eq!(walker.last_said(), says);
+        assert_eq!(walker.map().active(), vertical < 0.0);
+    }
 }
 
 #[test]

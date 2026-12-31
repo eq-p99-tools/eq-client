@@ -469,7 +469,14 @@ fn consent(
         return Some(pace);
     }
     // One who runs down a slope first comes to stand: a step from there may do.
-    if !falling && let Some((identity, _)) = script_drop_policy {
+    // One who hangs in the air at rest has come to theirs.
+    let hangs = after_suspension.is_some()
+        && previous_airborne
+            .as_ref()
+            .is_some_and(|flight| flight.velocity().abs() < 0.001);
+    if (!falling || hangs)
+        && let Some((identity, _)) = script_drop_policy
+    {
         controls.sample.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
     }
     None

@@ -346,9 +346,8 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             let falling = airborne.is_some_and(|airborne| airborne.peak().is_some());
             // A suspended body can finish over its floor without ever landing.
             // Keep its real position for steering, collision and zone lines.
-            let hovering = falling
+            let suspended = falling
                 && place_range.is_some()
-                && airborne.is_some_and(|body| body.velocity().abs() < 0.001)
                 && eq_client_movement::levitation::active(
                     client,
                     online.world(),
@@ -358,6 +357,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         .map(|book| book as &dyn eq_client_core::world::SpellCatalog),
                 )
                 && !world.in_swimmable_water(feet, height);
+            let hovering = suspended && airborne.is_some_and(|body| body.velocity().abs() < 0.001);
             let arrival_feet = place_range.filter(|_| hovering).map_or(feet, |range| {
                 eq_client_movement::walking::hover_footing(world, feet, goal, range)
             });
@@ -372,6 +372,26 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 || (!falling || hovering)
                     && exit.is_none()
                     && place_range.is_some_and(|range| reached(arrival_feet, goal, range));
+            // Right over the place but out of its range, walking on only circles.
+            if let Some(range) = place_range.filter(|_| suspended && !arrived && exit.is_none())
+                && let Some(above) =
+                    eq_client_movement::walking::hangs_over(world, feet, goal, range)
+            {
+                if hovering {
+                    let reason = format!(
+                        "the character hovers {above:.0} above the place, higher than the walk's range of {range:.0}"
+                    );
+                    script.walk_failed(&mut *keys, &mut *mouse, &reason);
+                    return false;
+                }
+                // Still sinking, maybe into range.
+                route.pause_steering(now);
+                script.release_step(&mut *keys, &mut *mouse);
+                if elapsed >= *duration {
+                    script.walk_failed(&mut *keys, &mut *mouse, "walk ran out of time");
+                }
+                return false;
+            }
             let step = walk.next(route, world, arrived);
             let call = call.elapsed();
             if let RouteStep::Toward(toward) = step {

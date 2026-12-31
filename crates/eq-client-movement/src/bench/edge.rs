@@ -92,7 +92,7 @@ pub(super) fn routed(
 /// looked by then, as before the client takes the session's news.
 pub(super) fn followed(
     mut bench: Bench,
-    (mesh, scene): (impl Into<Option<NavMesh>>, &CollisionWorld),
+    (mesh, scene): (NavMesh, &CollisionWorld),
     goal: Vec3,
     length: Duration,
     leap: impl FnOnce(Leap) -> Leap,
@@ -119,11 +119,10 @@ pub(super) fn followed(
             .map(leap),
         ..crate::ledges(client, seen, body, down)
     };
-    let mut route = Route::new(start, goal, 2.0, bench.body.height);
-    if let Some(mesh) = mesh.into() {
-        route = route.with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))));
-    }
-    let mut route = route.with_exact_height().with_ledges(ledges);
+    let mut route = Route::new(start, goal, 2.0, bench.body.height)
+        .with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))))
+        .with_exact_height()
+        .with_ledges(ledges);
     let mut now = Duration::ZERO;
     for _ in 0..4_000 {
         let feet = bench.origin() - Vec3::Y * 3.0;
