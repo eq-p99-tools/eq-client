@@ -3,11 +3,14 @@ use super::{ClientCommand, Host, Instant, Sender, WorldEvent, WorldUpdate};
 use eq_client_core::{BookActionStatus, MemorizationInputs, SpellbookCommand};
 use std::time::Duration;
 
+const MAX_ATTEMPTS: u8 = 3;
+
 #[derive(Default)]
 pub(super) struct Recovery {
     wanted: [Option<u32>; 8],
     request: Option<(usize, Instant)>,
     retry: Option<Instant>,
+    refusals: [u8; 8],
 }
 
 impl Recovery {
@@ -29,20 +32,31 @@ impl Recovery {
         }
     }
 
-    pub(super) fn observe(&mut self, update: &WorldUpdate, entered: bool, now: Instant) {
+    pub(super) fn observe(&mut self, slot: u32, update: &WorldUpdate, entered: bool, now: Instant) {
         if entered {
             self.request = None;
             self.retry = None;
-        } else if self.preparing()
+            self.refusals.fill(0);
+        } else if let Some((index, _)) = self.request
+            && let WorldUpdate::Game(WorldEvent::BookAction(status)) = update
             && matches!(
-                update,
-                WorldUpdate::Game(WorldEvent::BookAction(
-                    BookActionStatus::Cancelled(_) | BookActionStatus::Rejected(_)
-                ))
+                status,
+                BookActionStatus::Cancelled(_) | BookActionStatus::Rejected(_)
             )
         {
             self.request = None;
-            self.retry = Some(now + Duration::from_secs(5));
+            // eq-network's spellbook::refused identifies a level loss by
+            // the server string number, independent of the displayed text.
+            let level = matches!(status, BookActionStatus::Rejected(reason)
+                if reason.starts_with(&format!("server line {} (", eq_network_game::spells::LEVEL_REFUSAL)));
+            self.refusals[index] += 1;
+            if level || self.refusals[index] >= MAX_ATTEMPTS {
+                self.refusals[index] = MAX_ATTEMPTS;
+                self.retry = None;
+                eprintln!("slot {slot} skipping gem {} after {status:?}", index + 1);
+            } else {
+                self.retry = Some(now + Duration::from_secs(5));
+            }
         }
     }
 }
@@ -90,7 +104,7 @@ impl Host {
         let Some((gem, spell_id)) = (0u8..8).find_map(|gem| {
             let i = usize::from(gem);
             let spell = recovery.wanted[i]?;
-            (gems[i] != Some(spell)).then_some((gem, spell))
+            (recovery.refusals[i] < MAX_ATTEMPTS && gems[i] != Some(spell)).then_some((gem, spell))
         }) else {
             *recovery = Recovery::default();
             self.signals.restored();

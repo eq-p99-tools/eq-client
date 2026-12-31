@@ -404,7 +404,11 @@ impl Host {
     fn note_death(&mut self, update: &WorldUpdate) {
         if self.queue.group_managed
             && let Some(name) = self.retreat.death(&self.world, update)
-            && self.agents.iter().any(|n| n.eq_ignore_ascii_case(&name))
+            && self
+                .agents
+                .iter()
+                .enumerate()
+                .any(|(i, n)| i + 1 != self.slot as usize && n.eq_ignore_ascii_case(&name))
         {
             self.signals.await_ready(name);
         }
@@ -422,7 +426,8 @@ impl Host {
             if changes.reset == Some(Reset::Died) {
                 self.recovery.died(self.slot, gems);
             }
-            self.recovery.observe(update, changes.entered, now);
+            self.recovery
+                .observe(self.slot, update, changes.entered, now);
         }
         changes
     }

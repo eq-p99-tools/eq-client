@@ -272,6 +272,7 @@ impl Signals {
     // Other chat and calls belong only to the admission that received them.
     pub(super) fn reset_admission(&mut self) {
         *self = Self {
+            awaiting: std::mem::take(&mut self.awaiting),
             seen: std::mem::take(&mut self.seen),
             zone: std::mem::take(&mut self.zone),
             crossing: std::mem::take(&mut self.crossing),

@@ -565,3 +565,34 @@ fn interrupted_preparation_retries_but_a_silent_request_is_not_repeated() {
     assert!(rig.sent.try_recv().is_err());
     assert!(rig.host.camp_due(rig.now + Duration::from_secs(50)));
 }
+
+#[test]
+fn recovery_skips_a_level_refusal_and_bounds_other_refusals() {
+    use eq_client_core::{BookActionStatus, SpellbookCommand};
+    for (reason, attempts) in [("server line 12048 (10)", 1), ("Busy", 3)] {
+        let mut rig = rebound();
+        rig.host.until = Some(rig.now + Duration::from_secs(100));
+        for i in 0..attempts {
+            rig.tick(i * 5);
+            assert!(
+                matches!(rig.sent.try_recv(), Ok(ClientCommand::Spellbook(cmd))
+                if matches!(cmd.command, SpellbookCommand::Memorize { gem: 1, .. }))
+            );
+            rig.receive(ClientEvent::World(WorldEvent::BookAction(
+                BookActionStatus::Rejected(reason.into()),
+            )));
+        }
+        rig.tick((attempts - 1) * 5);
+        assert!(
+            matches!(rig.sent.try_recv(), Ok(ClientCommand::Spellbook(cmd))
+            if matches!(cmd.command, SpellbookCommand::Memorize { gem: 2, spell_id: 75, .. }))
+        );
+        rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
+            slot: 2,
+            spell_id: 75,
+            mode: 1,
+        })));
+        rig.tick(attempts * 5);
+        assert!(!rig.host.restoring_spells());
+    }
+}

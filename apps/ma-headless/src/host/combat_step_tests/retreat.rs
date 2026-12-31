@@ -1397,3 +1397,51 @@ fn only_the_dead_are_not_waited_for_at_the_gathering_point() {
         assert_eq!(party.slots[0].host.camp_due(now), dead);
     }
 }
+
+#[test]
+fn recovery_after_both_deaths_holds_the_pull_until_the_healer_is_ready() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"] = serde_json::json!(["puller", "main-tank", "healer"]);
+    plan["essential_roles"] = serde_json::json!(["main-tank", "healer"]);
+    party.plan = serde_json::from_value(plan).unwrap();
+    party.event(0, 1, roles::death(90));
+    party.event(0, 2, roles::death(9));
+    respawn(&mut party, 0, 3, 2.);
+    roster(&mut party, 0, 3);
+    party.event(
+        0,
+        3,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 100,
+        },
+    );
+    for (id, name) in [(44, "Tarin"), (91, "Tavi")] {
+        let mut member = attacker();
+        member.spawn_id = id;
+        member.kind = SpawnKind::Player;
+        member.name = name.into();
+        party.event(0, 3, WorldEvent::Spawns(vec![member]));
+    }
+    let mut patrol = attacker();
+    patrol.name = "a_patrol001".into();
+    patrol.position.x = 30.;
+    patrol.position.y = 60.;
+    party.event(0, 3, WorldEvent::Spawns(vec![patrol]));
+    assert!(!party.slots[0].host.waiting_for_spells("Rin"));
+    party.step(3);
+    let host = &party.slots[0].host;
+    let obs = party.sighting.as_mut().unwrap();
+    obs.admission_id = host.world.session_id().unwrap();
+    for actor in obs.nearby.iter_mut().chain(&mut obs.target) {
+        if actor.spawn_id == 42 {
+            actor.revision = host.world.spawn(42).unwrap().revision;
+        }
+    }
+    assert!(host.ready_to_pull(party.start + Duration::from_secs(4)));
+    assert_eq!(party.retry(4), Phase::Hold);
+    line_at(&mut party, 0, "Tavi", "ready", 5);
+    assert!(matches!(party.retry(5), Phase::WalkOut(_)));
+}

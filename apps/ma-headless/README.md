@@ -567,10 +567,11 @@ During a managed run each caster remembers its eight gem positions across
 death. At bind it uses the new spellbook to memorize missing spells in
 order, waiting for each gem update. It logs requests, confirmations and
 readiness. It never overwrites an occupied gem. A conflict or a silent
-request after 45 seconds ends that slot's run. A refused or interrupted
-preparation can retry after five seconds. No healing or `ready` reply
-until the gems return. An observer who saw the agent healer die waits
-for its group `ready` before counting it as support again.
+request after 45 seconds ends that slot's run. A level refusal skips that gem immediately.
+Other refusals or interruptions retry after five seconds, up to three
+attempts per gem. Skipped gems are logged. Healing and `ready` resume
+once the remaining gems return. An observer who saw the agent healer die
+waits for its group `ready` even across the observer's own death.
 
 ### Rule-based camp healer
 
