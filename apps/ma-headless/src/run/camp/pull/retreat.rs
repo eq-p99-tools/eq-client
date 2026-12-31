@@ -369,20 +369,25 @@ impl Host {
             .quiet
             .is_some_and(|t| now.saturating_duration_since(t) >= QUIET)
             && self.camp_rested(now)
-            && self.everyone_up(now)
+            && self.group_recovered(now)
     }
 
-    // Each member sees who is low and who still sits, itself and a person
-    // included. Sitting can mean a rest for mana. Nobody waits for the dead.
-    fn everyone_up(&self, now: Instant) -> bool {
+    // As before a pull, agents stand after resting. A person can stay
+    // seated through the whole camp and ask for a hold in group chat.
+    fn group_recovered(&self, now: Instant) -> bool {
         self.pull_world(now).is_some_and(|world| {
             let sits = |id| world.posture(id) == Some(PostureState::Sitting);
             !world.player().is_some_and(|me| sits(me.spawn_id))
                 && observed_roster(world).iter().all(|row| {
-                    self.retreat.fell(&row.name)
-                        || row.hp_pct == Some(0)
-                        || !row.spawn_id.is_some_and(sits)
-                            && row.hp_pct.is_none_or(|hp| hp >= self.rest_below())
+                    if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
+                        return true;
+                    }
+                    let resting_agent = row.spawn_id.is_some_and(sits)
+                        && self
+                            .agents
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(&row.name));
+                    !resting_agent && row.hp_pct.is_none_or(|hp| hp >= self.rest_below())
                 })
         })
     }
