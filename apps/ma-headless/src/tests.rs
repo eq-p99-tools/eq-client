@@ -4,6 +4,8 @@ mod combat_step;
 
 #[path = "tests/attack.rs"]
 mod attack;
+#[path = "tests/breath.rs"]
+mod breath;
 #[path = "tests/casting.rs"]
 mod cast_tests;
 #[path = "tests/events_tests.rs"]

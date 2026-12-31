@@ -3,16 +3,25 @@
 mod aa_tests;
 pub(super) use eq_client_world::breath::head;
 mod lava;
+#[cfg(test)]
 mod modifiers;
 #[cfg(test)]
 mod motion_tests;
 pub(crate) mod resists;
 
-pub(crate) use modifiers::race as shown_race;
+#[cfg(test)]
+use eq_client_assets::regions::Medium;
+#[cfg(test)]
+use eq_client_core::{Capability, ClientCommand, qol::Fix};
+#[cfg(test)]
+use eq_client_movement::LiquidBasis;
+pub(crate) use eq_client_movement::breath::race as shown_race;
+use eq_client_movement::breath::{self, AirState, Observation, Probe, submerged};
+#[cfg(test)]
+use std::time::Instant;
 
 use crate::{
     Player,
-    motion::LiquidBasis,
     online::OnlineState,
     options::OptionsState,
     outbox::Outbox,
@@ -20,15 +29,11 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use bevy::prelude::*;
-use eq_client_assets::regions::Medium;
-use eq_client_core::hazards::HazardCommand;
 use eq_client_core::{
-    Capability, ClientCommand, PlayerState,
-    breath::{Air, Breath, Sample, titanium_capacity, water_breathing_race},
-    hazards::{LiquidHazard, LiquidObservation},
-    qol::Fix,
+    PlayerState,
+    breath::{Air, Sample},
+    hazards::LiquidHazard,
 };
-use std::time::Instant;
 
 /// Admission-scoped adapter around the typed air counter.
 #[derive(Resource, Default)]
@@ -39,149 +44,14 @@ pub(super) struct State {
 
 pub(super) use eq_client_world::breath::Unavailable;
 
-type Probe = (Option<Medium>, Result<Sample, Unavailable>);
-type Observation = (Option<Medium>, Result<(Sample, Option<u32>), Unavailable>);
-
 impl State {
     pub(super) const fn air(&self) -> Option<Air> {
-        self.air.breath.air()
+        self.air.air()
     }
 
     pub(super) const fn probe(&self) -> Option<Probe> {
-        self.air.probe
+        self.air.probe()
     }
-}
-
-#[derive(Default)]
-struct AirState {
-    admission: Option<(u64, u16)>,
-    placement: u64,
-    breath: Breath,
-    probe: Option<Probe>,
-    /// The world's drowning records count as last seen
-    /// ([`eq_client_core::world::ClientWorld::drowning_records`]).
-    drowning_records: Option<u32>,
-}
-
-impl AirState {
-    /// Runs only in an eligible admission. Reporting policy gates damage
-    /// amounts independently of the air counter.
-    fn advance(
-        &mut self,
-        now: Instant,
-        world: &eq_client_core::world::ClientWorld,
-        qol: &eq_client_core::qol::Settings,
-        placement: u64,
-        movement: LiquidBasis,
-        sample: impl FnOnce(&PlayerState) -> Observation,
-    ) -> Option<u32> {
-        let scope = world.session_id().zip(world.player()).filter(|_| {
-            !world.ended()
-                && !world.is_dead()
-                && crate::generations::dialect(world.generation()).breath_read
-        });
-        // Skipping the counter withholds the drowning reports every Titanium
-        // session takes, so the departure gate applies as it does elsewhere.
-        let gills = qol.on(Fix::GillsForDays) && world.can(Capability::GameplayDepartures);
-        let Some((admission, player)) = scope.filter(|_| !gills) else {
-            *self = Self {
-                probe: Some((
-                    None,
-                    Err(if scope.is_some() {
-                        Unavailable::Gills
-                    } else {
-                        Unavailable::OutsideAdmission
-                    }),
-                )),
-                ..Self::default()
-            };
-            return None;
-        };
-        if !world.in_world() {
-            self.breath.interrupt();
-            self.probe = Some((None, Err(Unavailable::OutOfWorld)));
-            return None;
-        }
-        let can_report = !qol.on(Fix::IgnoreEnvironmentalDamage) && world.can(Capability::Drowning);
-        let scope = (admission, player.spawn_id);
-        if movement == LiquidBasis::Unconfirmed {
-            self.set_scope(scope, placement);
-            self.breath.hide_air();
-            self.probe = Some((None, Err(Unavailable::MovementUnconfirmed)));
-            return None;
-        }
-        if movement == LiquidBasis::Pending {
-            // The worker may already have moved while its result is in flight.
-            // Keep the tick due so it can use the next observed position.
-            self.set_scope(scope, placement);
-            self.probe = Some((None, Err(Unavailable::MovementPending)));
-            return None;
-        }
-        self.set_scope(scope, placement);
-        let records = world.drowning_records();
-        if self
-            .drowning_records
-            .replace(records)
-            .is_some_and(|seen| seen != records)
-        {
-            // A drowning record the server sent empties the counter while
-            // the head is under, as the program's does (read R49-3b).
-            self.breath.empty();
-        }
-        let (medium, result) = sample(player);
-        let (sample, maximum) = result.unwrap_or((Sample::Unknown, None));
-        let amount = self.observe(
-            now,
-            scope,
-            placement,
-            sample,
-            maximum.filter(|_| can_report),
-        );
-        self.probe = Some((medium, result.map(|(sample, _)| sample)));
-        amount
-    }
-
-    fn observe(
-        &mut self,
-        now: Instant,
-        admission: (u64, u16),
-        placement: u64,
-        sample: Sample,
-        maximum_hp: Option<u32>,
-    ) -> Option<u32> {
-        self.set_scope(admission, placement);
-        self.breath.sample(now, sample, maximum_hp)
-    }
-
-    fn set_scope(&mut self, admission: (u64, u16), placement: u64) {
-        if self.admission != Some(admission) {
-            *self = Self {
-                admission: Some(admission),
-                placement,
-                ..default()
-            };
-        } else if self.placement != placement {
-            self.placement = placement;
-            self.breath.interrupt();
-        }
-    }
-}
-
-fn head_medium(
-    online: &OnlineState,
-    basis: Option<head::Basis>,
-    player: &PlayerState,
-) -> Result<Medium, Unavailable> {
-    if online.scene_loading() {
-        return Err(Unavailable::SceneLoading);
-    }
-    let basis = basis.ok_or(Unavailable::MissingHeadBasis)?;
-    let mut head = eq_client_core::render_position(player.position);
-    head[1] += basis.for_player(online.world(), player)?;
-    online
-        .regions
-        .medium_at(head)
-        .ok_or(Unavailable::UnresolvedMedium)
 }
 
 fn observe_head(
@@ -190,26 +60,13 @@ fn observe_head(
     spells: &SpellNames,
     player: &PlayerState,
 ) -> Observation {
-    let medium = match head_medium(online, basis, player) {
-        Ok(medium) => medium,
-        Err(reason) => return (None, Err(reason)),
-    };
-    // In a zone with no breathable air a head out of water doesn't breathe
-    // either: only a water-breathing race or effect 14 does (0x41a753 /
-    // 0x5f6c40, zone flag 0x4000; read R41 d).
-    let airless = online
-        .world()
-        .generation()
-        .water()
-        .zip(online.world().zone_number())
-        .is_some_and(|(water, zone)| water.airless(zone));
-    let sample = match medium {
-        Medium::Air if !airless => Ok((Sample::CanBreathe, None)),
-        Medium::Air | Medium::Water | Medium::Lava | Medium::OtherSubmerging => {
-            submerged(online.world(), spells, player)
-        }
-    };
-    (Some(medium), sample)
+    breath::observe_head(
+        online.world(),
+        (!online.scene_loading()).then_some(&online.regions),
+        basis,
+        spells,
+        player,
+    )
 }
 
 pub(super) fn update(
@@ -229,22 +86,6 @@ pub(super) fn update(
     let now = real.now();
     let qol = &options.options.qol;
     let movement = motion.liquid_basis(world.session_id(), now);
-    let report = |hazard, amount| {
-        let Some((revision, player)) = world.liquid_hazard_revision().zip(world.player()) else {
-            return;
-        };
-        let _ = outbox.post(world, |stamp| {
-            ClientCommand::Hazard(stamp.on(HazardCommand::Liquid {
-                hazard,
-                amount,
-                observation: LiquidObservation {
-                    revision,
-                    position: player.position,
-                    sampled_at: now,
-                },
-            }))
-        });
-    };
     if let Some(amount) = state.air.advance(
         now,
         world,
@@ -253,45 +94,16 @@ pub(super) fn update(
         movement,
         |player| observe_head(&online, body.single().ok().copied(), &spells, player),
     ) {
-        report(LiquidHazard::Drowning, amount);
+        breath::report(&*outbox, world, now, LiquidHazard::Drowning, amount);
     }
     if let Some((hazard, amount)) = state.heat.advance(now, &online, qol, &spells, movement) {
-        report(hazard, amount);
+        breath::report(&*outbox, world, now, hazard, amount);
     }
     match (state.air().is_some(), shown.is_open(WindowId::Breath)) {
         (true, false) => shown.open(WindowId::Breath),
         (false, true) => shown.close(WindowId::Breath),
         _ => (),
     }
-}
-
-/// Only resolved inventory, spell and HP inputs can produce damage.
-fn submerged(
-    world: &eq_client_core::world::ClientWorld,
-    spells: &SpellNames,
-    player: &PlayerState,
-) -> Result<(Sample, Option<u32>), Unavailable> {
-    let race = modifiers::race(world, player);
-    if water_breathing_race(race) {
-        return Ok((Sample::CanBreathe, None));
-    }
-    if world.can(Capability::Drowning)
-        && modifiers::read(world, spells, player, modifiers::Need::Breathing)?.water_breathing
-    {
-        return Ok((Sample::CanBreathe, None));
-    }
-    let inputs = modifiers::read(world, spells, player, modifiers::Need::Air)?;
-    if inputs.water_breathing {
-        return Ok((Sample::CanBreathe, None));
-    }
-    let capacity = titanium_capacity(race, inputs.stamina, inputs.breath_level)
-        .ok_or(Unavailable::Capacity)?;
-    let maximum_hp = if inputs.invulnerable {
-        None
-    } else {
-        inputs.maximum_hp(world)
-    };
-    Ok((Sample::Submerged(capacity), maximum_hp))
 }
 
 /// How many seconds a full breath lasts the player under water; None for one

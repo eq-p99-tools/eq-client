@@ -12,7 +12,7 @@ use eq_client_core::{
     qol::Settings,
     world::{Changes, ClientWorld, Reply, Spawn},
 };
-use eq_client_movement::{Controls, Placements, melee::InputTrace, speed, stance};
+use eq_client_movement::{Controls, Placements, breath, melee::InputTrace, speed, stance};
 use glam::Vec3;
 use std::time::{Duration, Instant};
 
@@ -170,6 +170,36 @@ impl Motion {
             self.previous = None;
             self.start = Some(now);
             self.ground = None;
+        }
+    }
+
+    /// Use the latest receipt before the next frame can propose a move.
+    pub(super) fn breathe(
+        &self,
+        air: &mut breath::AirState,
+        cache: Option<&mut ZoneCache>,
+        world: &ClientWorld,
+        sender: &dyn Sender,
+        now: Instant,
+    ) {
+        if let Some(amount) = air.advance(
+            now,
+            world,
+            &self.settings,
+            self.placements.revision(),
+            self.controls.liquid_basis(world.session_id(), now),
+            |player| {
+                self.zone
+                    .observe_head(cache, self.ground.as_ref(), world, player, &self.spells)
+            },
+        ) {
+            breath::report(
+                sender,
+                world,
+                now,
+                eq_client_core::hazards::LiquidHazard::Drowning,
+                amount,
+            );
         }
     }
 

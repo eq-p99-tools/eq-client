@@ -110,6 +110,7 @@ pub(crate) struct Host {
     bind_zone: Option<&'static str>,
     queue: Queue,
     motion: Motion,
+    air: eq_client_movement::breath::AirState,
     controller: Option<AgentController>,
     mana: mana::Mana,
     pub(crate) agents: Vec<String>,
@@ -175,6 +176,7 @@ impl Host {
             bind_zone: None,
             queue: Queue::new(commands, wake),
             motion: Motion::new(slot),
+            air: eq_client_movement::breath::AirState::default(),
             controller: None,
             mana: mana::Mana::default(),
             agents: Vec::new(),
@@ -948,7 +950,7 @@ impl Host {
     /// The deadline persists across transfers and respawns.
     pub fn prepare_ordered(
         &mut self,
-        cache: Option<&mut ZoneCache>,
+        mut cache: Option<&mut ZoneCache>,
         now: Instant,
         output: &mut Output,
         fighting: bool,
@@ -960,6 +962,14 @@ impl Host {
             return;
         }
         self.world.tick(now, &self.motion.spells);
+        self.queue.sample(&self.world, &self.motion, now);
+        self.motion.breathe(
+            &mut self.air,
+            cache.as_deref_mut(),
+            &self.world,
+            &self.queue,
+            now,
+        );
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
@@ -991,7 +1001,6 @@ impl Host {
         if self.phase == CampPhase::Transferring {
             self.phase = CampPhase::Running;
         }
-        self.queue.sample(&self.world, &self.motion, now);
         if let Some(agent) = &mut self.controller {
             agent.expire(now, RECEIPT_LIMIT);
         }

@@ -97,8 +97,6 @@ pub struct Dialect {
     pub book_takes_any_cursor_item: bool,
     /// The breath departure option is offered.
     pub breath_departure: bool,
-    /// The breath counter runs as the program's.
-    pub breath_read: bool,
     /// Casting gauges count down from the program's remaining time.
     pub cast_gauge_counts_down: bool,
     /// A door click sends the clicked point; elsewhere the door opens by distance.
@@ -199,7 +197,6 @@ const DIALECT_TITANIUM: Dialect = Dialect {
     book_seat_cadence: true,
     book_takes_any_cursor_item: true,
     breath_departure: true,
-    breath_read: true,
     cast_gauge_counts_down: true,
     clicks_door_point: true,
     combat_sounds: true,
@@ -251,7 +248,6 @@ const DIALECT_EQMAC: Dialect = Dialect {
     book_seat_cadence: false,
     book_takes_any_cursor_item: false,
     breath_departure: false,
-    breath_read: false,
     cast_gauge_counts_down: false,
     clicks_door_point: false,
     combat_sounds: false,
@@ -303,7 +299,6 @@ const DIALECT_ROF2: Dialect = Dialect {
     book_seat_cadence: false,
     book_takes_any_cursor_item: true,
     breath_departure: false,
-    breath_read: false,
     cast_gauge_counts_down: false,
     clicks_door_point: true,
     combat_sounds: false,

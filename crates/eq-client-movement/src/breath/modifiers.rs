@@ -1,0 +1,281 @@
+//! Read breath modifiers from the current inventory and active effects.
+//!
+//! Effect 40 is checked at 0x41c905. How one effect's amount is worked out is
+//! [`Carried`]'s, as for every other total; refusing an instrument's boost as
+//! well is a conservative limit of this projection (recording checklist
+//! 6.393). The renderer handles resist totals separately.
+use super::Unavailable;
+use crate::attributes::SpellNames;
+use eq_client_assets::spells::Effect;
+use eq_client_core::{
+    GameDialect, ItemHitPoints, PlayerState,
+    breath::{SET_BREATH_LEVEL, WATER_BREATHING},
+    buffs::Carried,
+    resources::{eqemu_equipped_modifiers, eqemu_item_hit_points},
+    world::ClientWorld,
+};
+
+#[derive(Clone, Copy, Default)]
+struct Effects {
+    stamina: i64,
+    breath_level: i64,
+    water_breathing: i64,
+    invulnerable: bool,
+}
+
+impl Effects {
+    fn add(&mut self, other: Self) {
+        self.stamina += other.stamina;
+        self.breath_level += other.breath_level;
+        self.water_breathing += other.water_breathing;
+        self.invulnerable |= other.invulnerable;
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+/// Which part of the air calculation needs these inputs.
+pub enum Need {
+    /// Effect 14's signed aggregate, independently of reserve capacity.
+    Breathing,
+    /// Reserve and damage, including stamina and immunity.
+    Air,
+}
+
+fn project(
+    effects: &[Effect],
+    carried: &Carried,
+    dialect: GameDialect,
+    need: Need,
+) -> Option<Effects> {
+    let mut result = Effects::default();
+    for effect in effects {
+        if effect.id == 40 {
+            // Divine Aura can suppress the native environmental send. What it
+            // does in a record that counts another way is unread.
+            if need != Need::Breathing {
+                if !carried.as_written() {
+                    return None;
+                }
+                result.invulnerable = true;
+            }
+            continue;
+        }
+        let affects = match need {
+            Need::Breathing => effect.id == WATER_BREATHING,
+            Need::Air => matches!(effect.id, 7 | 159 | WATER_BREATHING | SET_BREATH_LEVEL),
+        };
+        if !affects {
+            continue;
+        }
+        if !carried.plain() {
+            return None;
+        }
+        // Only how a record counts can turn an amount round: a spell that
+        // takes breathing away by itself is unread.
+        let value = carried.amount(dialect, effect.id, effect.formula, |level| {
+            effect
+                .base_magnitude(level)
+                .filter(|value| effect.id != WATER_BREATHING || *value >= 0)
+        })?;
+        match effect.id {
+            7 | 159 => result.stamina += value,
+            WATER_BREATHING => result.water_breathing += value,
+            SET_BREATH_LEVEL => result.breath_level += value,
+            _ => return None,
+        }
+    }
+    Some(result)
+}
+
+/// Current modifiers for the air counter.
+pub struct Inputs {
+    /// Effective stamina when the base is known.
+    pub stamina: Option<i64>,
+    pub(super) breath_level: i64,
+    pub(super) water_breathing: bool,
+    pub(super) invulnerable: bool,
+    item_hp: i64,
+}
+
+impl Inputs {
+    /// Use received maximum HP and add known direct item HP when the
+    /// report leaves it out. A display estimate is insufficient for damage.
+    #[must_use]
+    pub fn maximum_hp(&self, world: &ClientWorld) -> Option<u32> {
+        let report = world.vitals().reported_hp?;
+        if report.maximum <= 0 {
+            return None;
+        }
+        let maximum = i64::from(report.maximum)
+            + if report.items == ItemHitPoints::LeftOut {
+                self.item_hp
+            } else {
+                0
+            };
+        u32::try_from(maximum.min(10_000_000)).ok()
+    }
+}
+
+/// Projects the supported selected AA effects without guessing capacity inputs.
+fn aa_effects(
+    world: &ClientWorld,
+    class: u32,
+    level: u8,
+    need: Need,
+) -> Result<Effects, Unavailable> {
+    let effects = world
+        .alternate_advancement()
+        .effects(class, level)
+        .ok_or(Unavailable::AlternateAdvancement)?;
+    let mut combined = Effects::default();
+    for effect in effects {
+        match (need, effect.id) {
+            (_, WATER_BREATHING) => combined.water_breathing += i64::from(effect.value),
+            (Need::Air, SET_BREATH_LEVEL) => combined.breath_level += i64::from(effect.value),
+            (Need::Air, 7 | 159) => combined.stamina += i64::from(effect.value),
+            // Cap modifiers and invulnerability still need separate handling.
+            // They never obstruct a resolved breathing predicate, but cannot
+            // silently disappear from capacity or damage.
+            (Need::Air, 262 | 40) if effect.value != 0 => {
+                return Err(Unavailable::AlternateAdvancement);
+            }
+            _ => (),
+        }
+    }
+    Ok(combined)
+}
+
+/// Evaluates a carried spell known to the installed spell data.
+fn spell(
+    spells: &impl SpellNames,
+    carried: &Carried,
+    dialect: GameDialect,
+    need: Need,
+) -> Result<Effects, Unavailable> {
+    let mechanics = spells
+        .mechanics(carried.spell())
+        .ok_or(Unavailable::Effects)?;
+    project(&mechanics.effects, carried, dialect, need).ok_or(Unavailable::Effects)
+}
+
+/// The race the player is shown as now.
+#[must_use]
+pub fn race(world: &ClientWorld, player: &PlayerState) -> u32 {
+    world
+        .spawn(player.spawn_id)
+        .map_or(player.race, |spawn| spawn.state.race)
+}
+
+/// Read the profile, equipment and effects for this sample.
+///
+/// # Errors
+/// Returns the first unresolved input.
+pub fn read(
+    world: &ClientWorld,
+    spells: &impl SpellNames,
+    player: &PlayerState,
+    need: Need,
+) -> Result<Inputs, Unavailable> {
+    let profile = player
+        .titanium_environment
+        .ok_or(Unavailable::MissingProfile)?;
+    let local_air = world.can(eq_client_core::Capability::Drowning);
+    if !local_air && profile.has_alternate_advancement {
+        return Err(Unavailable::AlternateAdvancement);
+    }
+    let dialect = world.generation();
+    let inventory = world.worker_inventory();
+    let level = u16::from(player.level);
+    let class = player.class.ok_or(Unavailable::Equipment)?;
+    let equipment = eqemu_equipped_modifiers(inventory, class, player.race, level)
+        .map_err(|_| Unavailable::Equipment)?;
+    let item_hp = eqemu_item_hit_points(&equipment);
+    let stamina =
+        crate::speed::known_food(inventory, level, |item| item.stamina).ok_or(Unavailable::Food)?;
+    let mut combined = Effects {
+        stamina,
+        ..Effects::default()
+    };
+    if local_air {
+        combined.add(aa_effects(world, class, player.level, need)?);
+    }
+    for (_, item) in equipment {
+        combined.stamina += i64::from(item.bonuses.stamina);
+        if let Some(worn) = item.worn {
+            let worn = Carried::worn(&worn, level).ok_or(Unavailable::Effects)?;
+            combined.add(spell(spells, &worn, dialect, need)?);
+        }
+    }
+    let buffs = world.buffs();
+    let pvp = world.pvp_rule();
+    for buff in buffs.carried().ok_or(Unavailable::BuffSlots)? {
+        combined.add(spell(spells, &buff.under_pvp_rule(pvp), dialect, need)?);
+    }
+    for landing in buffs.landings().filter(|landing| !landing.slotted) {
+        // A known native slot model preserves the old record on a refused
+        // refresh and supplies the native constant instrument modifier. An
+        // unresolved replacement cannot be added to the old total.
+        let carried = if local_air {
+            landing.modelled.ok_or(Unavailable::UnslottedModifier)?
+        } else {
+            landing.received
+        };
+        let effect = spell(spells, &carried.under_pvp_rule(pvp), dialect, need)?;
+        // A landing without a slot may replace a contributor. Additive
+        // capacity cannot be established until the slot report settles.
+        if effect.stamina != 0 || effect.breath_level != 0 {
+            return Err(Unavailable::UnslottedModifier);
+        }
+        combined.add(effect);
+    }
+    Ok(Inputs {
+        stamina: player
+            .base_attributes
+            .filter(|base| base.stamina > 0)
+            .map(|base| i64::from(base.stamina) + combined.stamina),
+        breath_level: combined.breath_level,
+        water_breathing: combined.water_breathing > 0,
+        invulnerable: combined.invulnerable,
+        item_hp,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spell_projection_distinguishes_breathing_and_capacity_effects() {
+        let effect = |id, base| Effect {
+            id,
+            base,
+            limit: 0,
+            maximum: 0,
+            formula: 100,
+        };
+        let project = |effects: &[Effect], level, instrument, need| {
+            let carried = Carried::record(&eq_client_core::Buff {
+                spell_id: 42,
+                caster_level: level,
+                effect_type: 2,
+                bard_modifier: instrument,
+                duration_ticks: 10,
+                counters: 0,
+                caster_id: 7,
+            });
+            super::project(effects, &carried, GameDialect::Titanium, need)
+        };
+        let read = project(
+            &[effect(7, 5), effect(14, 1), effect(246, 150)],
+            0,
+            10,
+            Need::Air,
+        )
+        .unwrap();
+        assert_eq!(read.stamina, 5);
+        assert_eq!(read.breath_level, 150);
+        assert_eq!(read.water_breathing, 1);
+        assert!(project(&[effect(14, -1)], 0, 10, Need::Air).is_none());
+        assert!(project(&[effect(246, 150)], 60, 12, Need::Air).is_none());
+    }
+}
