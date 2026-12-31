@@ -1,5 +1,5 @@
 //! Changes shared by the character and the zone entry for the same actor.
-use super::{ClientWorld, MotionReport, PlayerState, Spawn, SpawnSource, zone::still_if_corpse};
+use super::{ClientWorld, MotionReport, PlayerState, Spawn, zone::still_if_corpse};
 use crate::{
     WorldPosition,
     outfit::{Features, TextureSlot, WearChange},
@@ -7,6 +7,25 @@ use crate::{
 };
 use eq_network_game::appearance::AppearanceChange;
 use std::time::Instant;
+
+// The admitted character and its zone record can have different base
+// models. Only fields changed by an illusion or size report are shared.
+#[derive(Clone, Copy, Default)]
+pub(super) struct FormChanges {
+    race: Option<u32>,
+    gender: Option<u32>,
+    size: Option<f32>,
+}
+
+impl FormChanges {
+    pub(super) fn apply_to(self, (race, gender, size): (u32, u32, f32)) -> (u32, u32, f32) {
+        (
+            self.race.unwrap_or(race),
+            self.gender.unwrap_or(gender),
+            self.size.unwrap_or(size),
+        )
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum ActorUpdate<'a> {
@@ -111,25 +130,21 @@ impl ClientWorld {
             return;
         };
         player.appearance.apply_update(change);
-        let old = self
-            .zone
-            .player_form
-            .unwrap_or((player.race, player.gender, player.size));
-        let form = match change {
-            AppearanceChange::Size(size) => (old.0, old.1, *size),
-            AppearanceChange::Illusion(look) => (
-                look.race,
-                if keep_gender {
-                    old.1
-                } else {
-                    u32::from(look.gender)
-                },
-                look.size,
-            ),
+        let base = (player.race, player.gender, player.size);
+        let form = &mut self.zone.player_form;
+        let old = form.apply_to(base);
+        match change {
+            AppearanceChange::Size(size) => form.size = Some(*size),
+            AppearanceChange::Illusion(look) => {
+                form.race = Some(look.race);
+                if !keep_gender {
+                    form.gender = Some(u32::from(look.gender));
+                }
+                form.size = Some(look.size);
+            }
             _ => return,
-        };
-        self.liquid_hazards.own_model_changed |= form != old;
-        self.zone.player_form = Some(form);
+        }
+        self.liquid_hazards.own_model_changed |= form.apply_to(base) != old;
     }
 }
 
@@ -148,32 +163,16 @@ impl Spawn {
         self.carry_cache = None;
     }
 
-    /// Whether the received and current models both agree with the
-    /// character's head reference. Joining the copies can mask a mismatch.
-    #[must_use]
-    pub fn matches_player_model(&self, player: &PlayerState) -> bool {
-        let model = &self.state;
-        !matches!(
-            self.source,
-            SpawnSource::LocalPlayer {
-                model_mismatch: true
-            }
-        ) && (model.race, model.gender, model.size.to_bits())
-            == (player.race, player.gender, player.size.to_bits())
-    }
-
     // A late or replacement record must not rewind the player's movement
     // or discard updates received since admission. Keep its own velocity.
-    fn join_player(&mut self, player: &PlayerState, form: Option<(u32, u32, f32)>) {
-        self.source = SpawnSource::LocalPlayer {
-            model_mismatch: !self.matches_player_model(player),
-        };
+    fn join_player(&mut self, player: &PlayerState, form: FormChanges) {
+        self.local_player = true;
         self.state.position = player.position;
         self.motion_report.position = player.position;
         self.state.walk_speed = player.walk_speed;
         self.state.run_speed = player.run_speed;
         (self.state.race, self.state.gender, self.state.size) =
-            form.unwrap_or((player.race, player.gender, player.size));
+            form.apply_to((self.state.race, self.state.gender, self.state.size));
         self.state.appearance = player.appearance;
         if let Some(value) = player.appearance.titanium_invisibility {
             self.state.invisible = value != 0;
@@ -182,11 +181,11 @@ impl Spawn {
     }
 
     #[cfg(debug_assertions)]
-    pub(super) fn check_player(&self, player: &PlayerState, form: Option<(u32, u32, f32)>) {
+    pub(super) fn check_player(&self, player: &PlayerState, form: FormChanges) {
         if self.is_corpse() {
             return;
         }
-        debug_assert!(matches!(self.source, SpawnSource::LocalPlayer { .. }));
+        debug_assert!(self.local_player);
         let state = &self.state;
         let report = self.motion_report;
         if !self.corpse_position {
@@ -206,7 +205,7 @@ impl Spawn {
         );
         debug_assert_eq!(
             (state.race, state.gender, state.size),
-            form.unwrap_or((player.race, player.gender, player.size)),
+            form.apply_to((state.race, state.gender, state.size)),
             "own form"
         );
         debug_assert_eq!(

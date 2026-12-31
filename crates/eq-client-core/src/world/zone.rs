@@ -88,7 +88,7 @@ pub(super) struct Zone {
     /// Outstanding Begging and Pick Pockets replies reported by this admission.
     pub(super) pending_asks: u32,
     /// Received form of the local model. The profile retains the player's character race.
-    pub(super) player_form: Option<(u32, u32, f32)>,
+    pub(super) player_form: super::actor::FormChanges,
     pub(super) entry_stage: EntryStage,
     pub(super) player_health_source: PlayerHealthSource,
     /// The titles and suffixes the latest list in this zone offered.
@@ -179,7 +179,7 @@ impl Zone {
             self.spawns.insert(
                 spawn.spawn_id,
                 Spawn {
-                    source: super::SpawnSource::Remote,
+                    local_player: false,
                     motion_report: MotionReport::new(&state, now),
                     corpse_position: false,
                     carry_cache: None,
@@ -756,7 +756,7 @@ impl super::ClientWorld {
     pub fn player_form(&self) -> Option<(u32, u32, f32)> {
         self.player
             .as_ref()
-            .map(|p| self.zone.player_form.unwrap_or((p.race, p.gender, p.size)))
+            .map(|p| self.zone.player_form.apply_to((p.race, p.gender, p.size)))
     }
 
     /// The server's word on a door the player used.

@@ -123,6 +123,34 @@ fn death_before_corpse_placement_keeps_the_last_receipt() {
 }
 
 #[test]
+fn a_size_update_keeps_the_race_reported_by_each_zone_entry() {
+    let mut world = admitted();
+    for race in [128, 330] {
+        game(
+            &mut world,
+            WorldEvent::Spawns(vec![SpawnState {
+                kind: SpawnKind::Player,
+                race,
+                ..spawn(9)
+            }]),
+        );
+        world.tick_spawns(Instant::now());
+        assert_eq!(world.spawn(9).unwrap().state.race, race);
+        game(
+            &mut world,
+            WorldEvent::Appearance {
+                spawn_id: 9,
+                change: AppearanceChange::Size(7.),
+            },
+        );
+        world.tick_spawns(Instant::now());
+        let own = &world.spawn(9).unwrap().state;
+        assert_eq!((own.race, own.size), (race, 7.));
+        assert_eq!(world.player_form(), Some((1, 0, 7.)));
+    }
+}
+
+#[test]
 fn the_live_spawn_joins_the_current_player_even_after_an_illusion() {
     let mut world = admitted();
     world.carry_as(crate::GameDialect::Titanium);

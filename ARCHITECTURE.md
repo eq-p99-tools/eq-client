@@ -109,13 +109,14 @@ position even when it also appears in the spawn list.
 
 `ClientWorld::update_actor` in `world/actor.rs` updates the player and any
 matching zone entry together. A new live entry takes the player's current
-position, walk and run speeds, visible form and appearance, including gear.
-The entry remembers whether its received model matched the admitted one so
-the breath probe can still reject a conflicting head reference. An illusion
-leaves the character's original race and gender alone. Movement receipts
-carry no new velocity or forward input. Both stay available on the report,
-but `Spawn::carried` and `Spawn::carried_since` keep the player's position
-fixed, including when placing a corpse or chasing a selected target.
+position, walk and run speeds, features and visible gear. The zone record's
+base model can differ from the admitted character's. The breath probe uses
+the reported race and checks the head reference against that model. Size and
+illusion updates override only the fields they change on both models.
+Movement receipts carry no new velocity or forward input. Both stay
+available on the report, but `Spawn::carried` and `Spawn::carried_since`
+keep the player's position fixed, including when placing a corpse or
+chasing a selected target.
 Debug builds check the copies on every spawn tick and compare velocity and
 forward input with the spawn's motion report. A corpse can keep the player's
 ID and can receive its own position even before the death report.
