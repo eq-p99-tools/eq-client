@@ -607,6 +607,98 @@ fn late_ipc_reply_is_reported_as_dropped_even_with_matching_ids() {
 }
 
 #[test]
+fn run_report_follows_levels_and_death_until_an_outgoing_hit() {
+    use eq_client_core::{
+        ZoningAnswer,
+        combat::{Damage, DamageOutcome},
+        stamp::Admitted,
+    };
+    let mut rig = Rig::new(8, &[]);
+    rig.ready(7);
+    for event in [
+        WorldEvent::Experience(320),
+        WorldEvent::Level {
+            current: 2,
+            previous: 1,
+            experience: 4,
+        },
+        WorldEvent::Experience(4),
+        WorldEvent::Level {
+            current: 1,
+            previous: 2,
+            experience: 100,
+        },
+        WorldEvent::Experience(105),
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 7,
+            event: ZoningAnswer::DeathBind,
+        }),
+    ] {
+        rig.receive(ClientEvent::World(event));
+    }
+    rig.now += Duration::from_secs(3);
+    rig.ready(8);
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![attack::spawn(
+        42,
+    )])));
+    for (source_id, target_id, outcome) in [
+        (42, 9, DamageOutcome::Hit(1)),
+        (9, 42, DamageOutcome::Miss),
+        (9, 42, DamageOutcome::Hit(8)),
+    ] {
+        rig.now += Duration::from_secs(1);
+        rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+            source_id,
+            target_id,
+            kind: 4,
+            spell_id: None,
+            outcome,
+            push: None,
+        })));
+    }
+    rig.receive(ClientEvent::World(WorldEvent::Death(
+        eq_client_core::Death {
+            spawn_id: 42,
+            killer_id: 9,
+            corpse_id: 42,
+            bind_zone_id: 0,
+            killing_blow: None,
+            corpse_name: None,
+        },
+    )));
+    rig.host.close(rig.now, &mut rig.output);
+    let report = rig.output.scores.report();
+    assert_eq!(report["duration_ms"], 6000);
+    let slot = &report["slots"][0];
+    assert_eq!(slot["kills"], 1);
+    assert_eq!(slot["experience_rises"], 19);
+    assert_eq!(slot["deaths"][0]["next_blow_ms"], 6000);
+}
+
+#[test]
+fn run_report_counts_every_slot_once_in_a_wipe_and_leaves_missing_data_unknown() {
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
+    let mut output = Output::default();
+    output.scores = crate::run::score::Scores::new(2);
+    for id in [1, 2] {
+        let mut rig = Rig::for_slot(id, args(&[]).clients(field).unwrap().remove(0).options, 4);
+        std::mem::swap(&mut output, &mut rig.output);
+        rig.ready(7);
+        rig.receive(ClientEvent::World(WorldEvent::ZoningAnswer(Admitted {
+            session_id: 7,
+            event: ZoningAnswer::DeathBind,
+        })));
+        std::mem::swap(&mut output, &mut rig.output);
+    }
+    let report = output.scores.report();
+    assert_eq!(report["wipes"], 1);
+    for slot in report["slots"].as_array().unwrap() {
+        assert!(slot["experience_rises"].is_null());
+        assert!(slot["deaths"][0]["next_blow_ms"].is_null());
+    }
+}
+
+#[test]
 fn one_ipc_decision_is_bound_to_the_observed_session_and_consumed_once() {
     use eq_client_agent::{AgentIntent, PostureChoice};
     let (mut peers, rows) = ipc_peers();
@@ -629,6 +721,12 @@ fn one_ipc_decision_is_bound_to_the_observed_session_and_consumed_once() {
                 rig.host.slot == step.agent_id && attempt == 0
             );
         }
+    }
+    for (index, rig) in peers.iter_mut().enumerate() {
+        rig.host.close(rig.now, &mut rig.output);
+        let scores = rig.output.scores.report();
+        assert_eq!(scores["slots"][0]["decisions"], 1);
+        assert_eq!(scores["slots"][0]["model_decisions"], index);
     }
     assert!(peers[0].sent.try_recv().is_err());
     let ClientCommand::Posture(sit) = peers[1].sent.try_recv().unwrap() else {

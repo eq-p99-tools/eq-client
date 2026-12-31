@@ -257,6 +257,7 @@ impl Host {
                 self.slot,
                 self.controller.as_mut().and_then(AgentController::close),
             );
+            output.scores.stop(self.slot, self.until.unwrap_or(now));
             eprintln!("slot {} reached its time limit", self.slot);
         }
     }
@@ -266,6 +267,7 @@ impl Host {
         if let Some(mut agent) = self.controller.take() {
             output.record(agent.close());
         }
+        output.scores.stop(self.slot, now);
     }
 
     fn elapsed(&self, now: Instant) -> Duration {
@@ -398,6 +400,23 @@ impl Host {
         }
     }
 
+    fn start_clock(&mut self, now: Instant, output: &mut Output) {
+        // Entered and Ready can arrive separately. Start the clock once both hold.
+        if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
+            let limit = self
+                .group
+                .as_ref()
+                .map_or(self.duration, |g| g.people.timeout(ENTRY_TIMEOUT));
+            self.until = Some(now + limit);
+            if self.group.is_none() {
+                output.scores.start(self.slot, now);
+            }
+            if self.outage.is_some() {
+                self.outage = Some(now);
+            }
+        }
+    }
+
     fn note_death(&mut self, update: &WorldUpdate) {
         if self.queue.group_managed {
             self.retreat.death(&self.world, update);
@@ -408,12 +427,16 @@ impl Host {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
+        let kill = crate::run::score::Scores::killing_blow(&self.world, update);
         self.note_death(update);
         let changes = self.world.apply(update, now, &self.motion.spells);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
         self.shot_answer(update, now);
         self.note_strike(update, now);
+        output
+            .scores
+            .observe(self.slot, &self.world, update, &changes, now, kill);
         if changes.reset.is_some() {
             self.end_pause(now);
         }
@@ -422,17 +445,7 @@ impl Host {
         {
             return self.fail(reason);
         }
-        // Entered and Ready can arrive separately. Start the clock once both hold.
-        if self.until.is_none() && self.admission.is_some() && self.world.in_world() {
-            let limit = self
-                .group
-                .as_ref()
-                .map_or(self.duration, |g| g.people.timeout(ENTRY_TIMEOUT));
-            self.until = Some(now + limit);
-            if self.outage.is_some() {
-                self.outage = Some(now);
-            }
-        }
+        self.start_clock(now, output);
         self.await_admission(changes.reset);
         let collision = if changes.reset == Some(Reset::Died) {
             self.motion.terminal_collision(&self.world)
@@ -723,6 +736,7 @@ impl Host {
         self.signals = signals::Signals::default();
         self.signals.observe(&self.world);
         self.queue.group_managed = true;
+        output.scores.start(self.slot, now);
         self.until = Some(now + self.duration);
     }
 
