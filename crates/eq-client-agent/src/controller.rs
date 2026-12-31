@@ -600,17 +600,32 @@ impl AgentController {
         frame: SimulationFrame<'_, R>,
         observe: impl FnOnce(&crate::AgentObservation),
     ) -> Result<Beat, ObservationGap> {
+        self.beat_watching_pulls(frame, false, |obs, _| observe(obs))
+    }
+
+    /// When watching camp, also share eligible spawn identities from the
+    /// complete projection. These never enter the policy or recording.
+    ///
+    /// # Errors
+    /// Returns the same observation gaps as [`Self::beat`].
+    pub fn beat_watching_pulls<R: Into<crate::ModelRadius>>(
+        &mut self,
+        frame: SimulationFrame<'_, R>,
+        watching: bool,
+        observe: impl FnOnce(&crate::AgentObservation, &[(u16, u64)]),
+    ) -> Result<Beat, ObservationGap> {
+        self.goals.pull_candidates = watching.then(Vec::new);
         let now = frame.observation.now;
         let world = frame.world;
-        let mut obs = self
-            .evidence
-            .beat(
-                world,
-                &mut self.goals,
-                frame.observation,
-                frame.radius,
-                &mut Vec::new(),
-            )
+        let projected = self.evidence.beat(
+            world,
+            &mut self.goals,
+            frame.observation,
+            frame.radius,
+            &mut Vec::new(),
+        );
+        let pulls = self.goals.pull_candidates.take();
+        let mut obs = projected
             .inspect_err(|_| self.timeline.interrupt(&mut Release(&mut self.motion)))?;
         if let Some(defense) = &self.after_defense {
             // The base directive supplies the original leash, never a
@@ -641,7 +656,7 @@ impl AgentController {
                 obs.goal = GoalDirective::Idle;
             }
         }
-        observe(&obs);
+        observe(&obs, pulls.as_deref().unwrap_or_default());
         self.rear.observe(&obs);
         self.navigation = Some(NavigationScope::from_observation(&obs));
         let mut beat = self.timeline.beat(now, obs);

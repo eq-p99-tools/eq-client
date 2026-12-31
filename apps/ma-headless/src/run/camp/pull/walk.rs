@@ -6,7 +6,7 @@ use crate::{
     host::{Host, Shot},
     session::Session,
 };
-use eq_client_agent::{ActorKind, AgentObservation, GoalDirective, Hostility};
+use eq_client_agent::{AgentObservation, GoalDirective};
 use eq_client_core::{WorldPosition, combat::Damage, world::ClientWorld};
 use std::{
     collections::BTreeMap,
@@ -32,12 +32,16 @@ impl Sight {
         self.watching = true;
     }
 
-    pub(crate) fn sample(&mut self, obs: &AgentObservation, now: Instant) {
+    pub(crate) fn watching(&self) -> bool {
+        self.watching
+    }
+
+    pub(crate) fn sample(&mut self, obs: &AgentObservation, keys: &[Key], now: Instant) {
         if !self.watching {
             return;
         }
         self.candidates.clear();
-        let GoalDirective::HoldCamp { filter, .. } = &obs.goal else {
+        let GoalDirective::HoldCamp { .. } = &obs.goal else {
             return;
         };
         // Only current sightings on a quiet decision can start a pull.
@@ -45,21 +49,10 @@ impl Sight {
             return;
         }
         self.sampled = Some(now);
-        for actor in obs.nearby.iter().chain(&obs.target) {
-            if actor.kind == ActorKind::Npc
-                && !actor.is_group_member
-                && actor.hostility != Hostility::Friendly
-                && !actor.combat.is_hitting_me
-                && actor.combat.hitting_group_member.is_none()
-                && filter.permits_name(&actor.name)
-                && (!actor.con_known || actor.attackable && filter.matches(actor))
-            {
-                self.candidates.push(Target {
-                    key: (actor.spawn_id, actor.revision),
-                    admission: obs.admission_id,
-                });
-            }
-        }
+        self.candidates.extend(keys.iter().map(|&key| Target {
+            key,
+            admission: obs.admission_id,
+        }));
     }
 
     pub(crate) fn contact(&mut self, world: &ClientWorld, hit: &Damage, now: Instant) {

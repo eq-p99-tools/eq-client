@@ -75,6 +75,16 @@ impl Party {
         trained: &[u32],
         puller_class: u8,
     ) -> Self {
+        Self::with_scene(cache, args, trained, puller_class, Vec::new())
+    }
+
+    fn with_scene(
+        cache: Option<&mut ZoneCache>,
+        args: Args,
+        trained: &[u32],
+        puller_class: u8,
+        mut extra: Vec<SpawnState>,
+    ) -> Self {
         let walking = cache.is_some();
         let mut rigs = Vec::new();
         for launch in args.clients(group::roster_field).unwrap() {
@@ -116,6 +126,9 @@ impl Party {
                 rig.host.start_group_run(start, &mut rig.output);
                 if rig.host.slot == 1 {
                     rig.host.sight.watch();
+                    if !extra.is_empty() {
+                        rig.receive(ClientEvent::World(WorldEvent::Spawns(std::mem::take(&mut extra))));
+                    }
                 }
                 let step = sample(args.camp_plan.as_ref().unwrap(), rig, cache, 0);
                 if rig.host.slot == 1 {
