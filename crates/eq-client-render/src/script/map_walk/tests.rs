@@ -310,7 +310,10 @@ fn no_walk_begins_with_the_option_off_or_while_a_script_runs() {
 fn posture(walker: &mut Walker, posture: PostureState) {
     testing::news(
         &mut walker.app.world_mut().resource_mut::<OnlineState>(),
-        [WorldEvent::Posture { spawn_id: 7, posture }],
+        [WorldEvent::Posture {
+            spawn_id: 7,
+            posture,
+        }],
     );
 }
 
