@@ -12,6 +12,7 @@ mod queue;
 mod ranged;
 pub(crate) use ranged::Shot;
 mod recovery;
+mod roots;
 mod shutdown;
 mod signals;
 mod spells;
@@ -136,6 +137,7 @@ pub(crate) struct Host {
     cast: Option<casting::Cast>,
     journal: journal::Journal,
     split: split::Split,
+    roots: roots::Roots,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -208,6 +210,7 @@ impl Host {
             cast: None,
             journal: journal::Journal::default(),
             split: split::Split::default(),
+            roots: roots::Roots::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -404,6 +407,7 @@ impl Host {
         }
         if afresh {
             self.split = split::Split::default();
+            self.roots = roots::Roots::default();
             self.swings.clear();
             self.melee_ready = None;
             self.shot = Shot::Ready;
@@ -485,6 +489,7 @@ impl Host {
         self.check_effects(changes.entered || changes.reset.is_some(), now);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
+        self.see_root(update, now);
         self.split_event(update, now);
         self.shot_answer(update, now);
         self.note_strike(update, now);

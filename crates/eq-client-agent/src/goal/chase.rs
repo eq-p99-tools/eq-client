@@ -46,13 +46,18 @@ impl Approach {
     }
 }
 
+/// Weak enough to run. A rooted one can't show it by moving.
+pub(crate) fn weak(actor: &ActorObs) -> bool {
+    actor.hp_pct.is_some_and(|hp| hp <= 25)
+}
+
 // Use the NPC's velocity, not the rate at which the gap changes. A faster
 // pursuer still wants to finish an opponent it is catching up with.
 pub(crate) fn fleeing(actor: &ActorObs, from: [f32; 3]) -> bool {
     let [dx, dy] = [actor.pos[0] - from[0], actor.pos[1] - from[1]];
     actor.kind == ActorKind::Npc
         && actor.posture != PostureKind::Dead
-        && actor.hp_pct.is_some_and(|hp| hp <= 25)
+        && weak(actor)
         && !actor.combat.is_hitting_me
         && actor.combat.hitting_group_member.is_none()
         && dx * actor.vel[0] + dy * actor.vel[1] > 0.
@@ -146,6 +151,7 @@ pub(crate) struct Chases {
     approaches: BTreeMap<Key, Approach>,
     trails: BTreeMap<Key, Trail>,
     pub(crate) active: bool,
+    pub(crate) runner: Option<Key>,
     engaged: std::collections::BTreeSet<Key>,
     // Headings to runners that may be struck beyond the walking limit, but
     // not followed. Each observation decides anew.
@@ -198,6 +204,26 @@ impl Chases {
             span: previous.saturating_add(span),
             route,
         });
+    }
+
+    pub(crate) fn running_enemy(
+        &self,
+        world: &eq_client_core::world::ClientWorld,
+        now: Duration,
+    ) -> Option<Key> {
+        let key = self.runner?;
+        self.chasing(world, now, key).then_some(key)
+    }
+
+    fn chasing(&self, world: &eq_client_core::world::ClientWorld, now: Duration, key: Key) -> bool {
+        self.engaged.contains(&key)
+            && self.admission == world.session_id()
+            && world
+                .spawn(key.0)
+                .is_some_and(|s| s.revision == key.1 && !s.is_corpse())
+            && self.trails.get(&key).is_some_and(|trail| {
+                trail.chasing && !trail.abandoned && now.saturating_sub(trail.progress) < STALL
+            })
     }
 
     pub(crate) fn permits(&self, actor: &ActorObs) -> bool {
@@ -261,6 +287,7 @@ impl GoalSource {
         });
         state.active = false;
         state.engaged.clear();
+        state.runner = None;
         state.in_reach.clear();
         state
             .trails
@@ -468,6 +495,9 @@ impl Pursuit<'_> {
         }
         if !held {
             self.state.engaged.insert(key);
+            if running && !outside {
+                self.state.runner = Some(key);
+            }
             self.state.active = true;
         }
         actor.attackable = true;

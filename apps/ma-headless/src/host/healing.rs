@@ -49,7 +49,7 @@ pub(super) struct Healer {
     tank_player: Option<String>,
     blind: BTreeMap<Key, Instant>,
     buffed: BTreeMap<Key, (u32, Instant)>,
-    retry: BTreeMap<u16, Instant>,
+    pub(super) retry: BTreeMap<u16, Instant>,
     next: Option<Instant>,
     up: Option<Instant>,
 }
@@ -318,7 +318,7 @@ impl Host {
     }
 
     // Keep enough for two casts of the cheapest memorized direct heal.
-    fn heal_reserve(&self) -> Option<u32> {
+    pub(super) fn heal_reserve(&self) -> Option<u32> {
         self.world
             .gems()
             .into_iter()
@@ -424,6 +424,7 @@ impl Host {
             })
             .min_by_key(|(hp, key, _)| (*hp, *key))
             .map(|(_, key, gem)| (key, gem))
+            .or_else(|| self.root_add(now))
             .or_else(|| self.buff(now))
     }
 

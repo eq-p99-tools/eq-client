@@ -325,6 +325,10 @@ fn a_self_buff_must_be_seen_before_its_absence_proves_wear_off() {
 }
 
 fn heal_recording(path: Option<std::path::PathBuf>) -> Rig {
+    heal_with_capabilities(path, true)
+}
+
+fn heal_with_capabilities(path: Option<std::path::PathBuf>, can_stop: bool) -> Rig {
     let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
     rig.host.options.record_trajectories = path;
     let mut event = entered(7);
@@ -337,6 +341,9 @@ fn heal_recording(path: Option<std::path::PathBuf>) -> Rig {
         unreachable!()
     };
     capabilities.extend([Capability::Casting, Capability::Abilities]);
+    if can_stop {
+        capabilities.push(Capability::StoppingCasts);
+    }
     player.class = Some(2);
     player.mana = 100;
     player.posture = Some(eq_client_core::PostureState::Standing);
@@ -457,6 +464,79 @@ fn the_cleric_renews_a_self_buff_after_seeing_it_disappear() {
     assert!(!rig.host.preparing_buffs(rig.now));
     rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
     assert!(rig.host.preparing_buffs(rig.now));
+}
+
+#[test]
+fn root_waits_for_a_second_attacker_and_only_a_landing_parks_it() {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = root_cleric();
+    for id in [47, 48] {
+        let mut npc = attack::spawn(id);
+        npc.class = Some(1);
+        npc.level = 20;
+        npc.hp_percent = Some(100);
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![npc])));
+        rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+            source_id: id,
+            target_id: 9,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Miss,
+            push: None,
+        })));
+        assert_eq!(rig.host.root_add(rig.now).is_some(), id == 48);
+    }
+    rig.tick(0);
+    assert!(rig.sent.try_iter().any(|c|matches!(c,ClientCommand::Casting(cmd) if matches!(cmd.command,CastCommand::Spell{target_id:48,spell_id:75,..}))));
+    for flag in [0, 4] {
+        rig.host
+            .apply(&effect(9, 48, 75, flag), rig.now, &mut rig.output);
+        assert_eq!(rig.host.roots.active.len(), usize::from(flag == 4));
+    }
+    rig.host.update_roots(rig.now + Duration::from_secs(65));
+    assert_eq!(rig.host.roots.active.len(), 0);
+}
+
+#[test]
+fn a_swing_after_root_ends_protection_even_if_the_spell_is_still_active() {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = root_cleric();
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![attack::spawn(
+        47,
+    )])));
+    let swing = |target_id| {
+        ClientEvent::World(WorldEvent::Damage(Damage {
+            source_id: 47,
+            target_id,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Miss,
+            push: None,
+        }))
+    };
+    rig.receive(swing(9));
+    rig.host
+        .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
+    assert_eq!(rig.host.roots.quiet().count(), 1);
+    rig.receive(swing(9));
+    for seconds in [0, 20] {
+        rig.host
+            .update_roots(rig.now + Duration::from_secs(seconds));
+        assert_eq!(rig.host.roots.quiet().count(), 0);
+        assert_eq!(rig.host.roots.active.len(), 1);
+    }
+}
+
+#[test]
+fn a_root_on_a_player_does_not_use_up_the_clerics_root() {
+    let mut rig = root_cleric();
+    let mut player = attack::spawn(47);
+    player.kind = eq_client_core::SpawnKind::Player;
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![player])));
+    assert!(rig.host.world.spawn(47).is_some());
+    rig.host
+        .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
+    assert!(rig.host.roots.active.is_empty());
 }
 
 #[test]
@@ -599,7 +679,6 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
         (263, ResultOfCast::NoEffect),
         (268, ResultOfCast::NoEffect),
         (271, ResultOfCast::NoEffect),
-        (425, ResultOfCast::Resisted),
     ] {
         let mut rig = sent();
         let line = |string_id| WorldUpdate::ServerMessage {
@@ -611,6 +690,174 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
         assert_eq!(rig.host.cast_update(Some(&line(id)), rig.now), Some(result));
         assert_eq!(rig.host.cast_update(Some(&line(id)), rig.now), None);
     }
+}
+
+#[test]
+fn only_a_resist_naming_our_spell_ends_the_cast() {
+    let mut rig = sent();
+    let line = |name: Option<&str>| WorldUpdate::ServerMessage {
+        string_id: 425,
+        arguments: name.into_iter().map(Into::into).collect(),
+        message_type: None,
+    };
+    let now = rig.now;
+    for name in [None, Some(""), Some("Weapon Proc")] {
+        assert_eq!(rig.host.cast_update(Some(&line(name)), now), None);
+    }
+    let ours = line(Some("Example"));
+    assert_eq!(
+        rig.host.cast_update(Some(&ours), now),
+        Some(ResultOfCast::Resisted)
+    );
+    assert_eq!(rig.host.cast_update(Some(&ours), now), None);
+}
+
+fn under_attack(can_stop: bool) -> Rig {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = heal_with_capabilities(None, can_stop);
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
+        slot: 3,
+        spell_id: 74,
+        mode: 1,
+    })));
+    rig.now += Duration::from_secs(4);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 100,
+    }));
+    rig.tick(0);
+    let mut enemy = attack::spawn(47);
+    enemy.class = Some(1);
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![enemy])));
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    assert_eq!(
+        rig.host.cast_gem(3, enemy, rig.now),
+        Err("invalid recipient")
+    );
+    let swing = ClientEvent::World(WorldEvent::Damage(Damage {
+        source_id: 47,
+        target_id: 42,
+        kind: 1,
+        spell_id: None,
+        outcome: DamageOutcome::Hit(5),
+        push: None,
+    }));
+    rig.receive(swing);
+    rig
+}
+
+#[test]
+fn a_harmful_gem_only_goes_to_a_current_attacker() {
+    use eq_client_core::control::Charm;
+    let mut rig = under_attack(true);
+    let key = |id| (id, rig.host.world.spawn(id).unwrap().revision);
+    let (enemy, guest) = (key(47), key(42));
+    let refused = Err("invalid recipient");
+    for wrong in [guest, (9, 0), (47, enemy.1 + 1)] {
+        assert_eq!(rig.host.cast_gem(3, wrong, rig.now), refused);
+    }
+    // The heal may not go to the attacker either.
+    assert_eq!(rig.host.cast_gem(1, enemy, rig.now), refused);
+    for (charmed, result) in [(true, refused), (false, Ok(()))] {
+        rig.receive(ClientEvent::World(WorldEvent::Charm(Charm {
+            owner_id: Some(42),
+            pet_id: 47,
+            charmed,
+        })));
+        assert_eq!(rig.host.cast_gem(3, enemy, rig.now), result);
+    }
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().unwrap() else {
+        panic!("no gem press")
+    };
+    assert!(matches!(
+        cmd.command,
+        CastCommand::Spell {
+            gem: 3,
+            spell_id: 74,
+            target_id: 47,
+            ..
+        }
+    ));
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn harmful_group_casts_need_a_way_to_stop() {
+    let mut rig = under_attack(false);
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    assert_eq!(
+        rig.host.cast_gem(3, enemy, rig.now),
+        Err("cannot stop cast")
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn a_charm_before_the_gem_leaves_a_full_queue_still_stops_it() {
+    let mut rig = under_attack(true);
+    let (tx, sent) = mpsc::sync_channel(1);
+    rig.host.queue = queue::Queue::new(tx, Wake::new());
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    rig.host.cast_gem(3, enemy, rig.now).unwrap();
+    rig.receive(ClientEvent::World(WorldEvent::Charm(
+        eq_client_core::control::Charm {
+            owner_id: Some(42),
+            pet_id: 47,
+            charmed: true,
+        },
+    )));
+    assert!(matches!(sent.try_recv(), Ok(ClientCommand::Casting(cmd))
+        if matches!(cmd.command, CastCommand::Spell { .. })));
+    assert_eq!(rig.host.cast_update(None, rig.now), None);
+    assert!(matches!(sent.try_recv(), Ok(ClientCommand::Casting(cmd))
+        if matches!(cmd.command, CastCommand::Stop)));
+}
+
+#[test]
+fn charming_the_target_stops_a_harmful_cast_once_and_waits_for_confirmation() {
+    use eq_client_core::control::Charm;
+    let mut rig = under_attack(true);
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    rig.host.cast_gem(3, enemy, rig.now).unwrap();
+    assert!(matches!(rig.sent.try_recv(), Ok(ClientCommand::Casting(_))));
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::Pending {
+            spell_id: Some(74),
+            gem: Some(3),
+        },
+    })));
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Began {
+        caster_id: 9,
+        spell_id: 74,
+        duration_ms: 1000,
+    })));
+    let charm = |pet_id, charmed| {
+        ClientEvent::World(WorldEvent::Charm(Charm {
+            owner_id: Some(42),
+            pet_id,
+            charmed,
+        }))
+    };
+    rig.receive(charm(48, true));
+    rig.receive(charm(47, false));
+    assert!(rig.sent.try_recv().is_err());
+    rig.receive(charm(47, true));
+    assert!(
+        matches!(rig.sent.try_recv(), Ok(ClientCommand::Casting(cmd))
+        if cmd.stamp.session_id == 7 && matches!(cmd.command, CastCommand::Stop))
+    );
+    rig.receive(charm(47, true));
+    assert!(rig.sent.try_recv().is_err());
+    let interrupt = WorldUpdate::Game(WorldEvent::Spell(SpellUpdate::Interrupted {
+        caster_id: 9,
+        message_id: 439,
+        caster_name: None,
+    }));
+    assert_eq!(
+        rig.host.cast_update(Some(&interrupt), rig.now),
+        Some(ResultOfCast::Interrupted)
+    );
 }
 
 #[test]
@@ -944,6 +1191,155 @@ fn recovery_keeps_a_heal_when_only_the_cure_was_refused() {
     assert!(!rig.host.lost_heal());
     rig.host.mana.percent = Some(100);
     assert!(rig.host.group_line(rig.now, false));
+}
+
+fn root_cleric() -> Rig {
+    let mut rig = Rig::new(
+        32,
+        &[
+            "--eq-dir",
+            "fixture",
+            "--policy",
+            "heuristic",
+            "--goal",
+            "hold-camp:0,0,4,30,melee-dps",
+        ],
+    );
+
+    rig.host.motion.spells = spells::Spells::test_spells(&[
+        &[(9, "100"), (19, "5"), (20, "25"), (83, "1"), (105, "1")],
+        &[
+            (0, "75"),
+            (9, "100"),
+            (16, "3"),
+            (17, "10"),
+            (19, "10"),
+            (86, "99"),
+            (105, "1"),
+        ],
+    ]);
+    for mut update in zone::cache::tests::entry() {
+        if let WorldUpdate::Game(WorldEvent::Entered {
+            player,
+            capabilities,
+            ..
+        }) = &mut update
+        {
+            capabilities.extend([Capability::Casting, Capability::StoppingCasts]);
+            player.class = Some(2);
+            player.mana = 100;
+            player.memorized_spells[1] = Some(73);
+            player.memorized_spells[2] = Some(75);
+        }
+        rig.host.apply(&update, rig.now, &mut rig.output);
+    }
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 95,
+    }));
+    rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+        session_id: 7,
+        event: eq_client_core::control::ControlAnswer::Stun {
+            revision: 0,
+            state: eq_client_core::control::StunState::Clear,
+        },
+    })));
+    rig.host.start_group_run(rig.now, &mut rig.output);
+    rig.host.configure_healer(vec![60], None);
+    rig.host.bind(rig.now, &mut rig.output, Some(Phase::Hold));
+    rig
+}
+
+#[test]
+fn root_tracks_a_runner_after_the_last_swing_but_never_a_passer_by() {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = root_cleric();
+    let dir = tempfile::tempdir().unwrap();
+    rig.host.options.record_trajectories = Some(dir.path().join("root"));
+    rig.host
+        .open_actions(rig.now, 7, &rig.output.members)
+        .unwrap();
+    let mut cache = zone::cache::tests::ready_zone();
+    for id in [47, 48] {
+        let mut mob = attack::spawn(id);
+        mob.class = Some(1);
+        mob.level = 1;
+        mob.size = 6.;
+        mob.posture = Some(eq_client_core::PostureState::Standing);
+        mob.hp_percent = Some(15);
+        mob.position.y = 5.;
+        mob.position.z = 3.75;
+        rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![mob])));
+    }
+    rig.receive(ClientEvent::World(WorldEvent::Damage(Damage {
+        source_id: 47,
+        target_id: 9,
+        kind: 4,
+        spell_id: None,
+        outcome: DamageOutcome::Miss,
+        push: None,
+    })));
+    let key = |rig: &Rig, id| (id, rig.host.world.spawn(id).unwrap().revision);
+    let runner = key(&rig, 47);
+    assert!(rig.host.camp_threats(rig.now).any(|(id, _)| id == 47));
+    assert!(rig.host.root_add(rig.now).is_none());
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    for step in [50, 6050] {
+        rig.now = rig.host.started + Duration::from_millis(step);
+        for id in [47, 48] {
+            rig.receive(ClientEvent::World(WorldEvent::Position {
+                spawn_id: id,
+                position: WorldPosition {
+                    y: if step == 50 { 6. } else { 18. },
+                    z: 3.75,
+                    ..WorldPosition::default()
+                },
+                velocity: [0., 2., 0.],
+                forward: 0.,
+                turn: 0.,
+            }));
+        }
+        rig.host.motion.test_clock(rig.now);
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        rig.host.decide(rig.now, None, &mut rig.output);
+    }
+    assert!(rig.host.camp_threats(rig.now).next().is_none());
+    assert_eq!(rig.host.root_add(rig.now), Some((runner, 2)));
+    assert_eq!(
+        rig.host.cast_gem(2, key(&rig, 48), rig.now),
+        Err("invalid recipient")
+    );
+    rig.now += Duration::from_millis(100);
+    rig.tick(0);
+    assert!(rig.sent.try_iter().any(|c|matches!(c,ClientCommand::Casting(cmd) if matches!(cmd.command,CastCommand::Spell{target_id:47,spell_id:75,..}))));
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("root.slot-1.class-actions-v1.jsonl")).unwrap();
+    let row = lines
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|row| row["event"]["action"] == "cast_gem")
+        .unwrap();
+    let cast = &row["event"];
+    assert_eq!(cast["list"], "actor");
+    assert_eq!(cast["target"]["spawn_id"], 47);
+    assert_eq!(cast["place"], 0);
+    assert_eq!(cast["bindings"], serde_json::json!([cast["target"]]));
+    // The position report can beat the spell landing to this observer.
+    rig.now += Duration::from_millis(100);
+    rig.receive(ClientEvent::World(WorldEvent::Position {
+        spawn_id: 47,
+        position: rig.host.world.spawn(47).unwrap().state.position,
+        velocity: [0.; 3],
+        forward: 0.,
+        turn: 0.,
+    }));
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.decide(rig.now, None, &mut rig.output);
+    rig.host
+        .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
+    assert_eq!(rig.host.roots.quiet().next(), Some(runner));
 }
 
 fn buff_costing(cost: &str) -> spells::Spells {

@@ -609,7 +609,10 @@ Beneficial single-target spells require self or a living group member. Harmful
 ones require a visible enemy currently fighting the group. A reused spawn ID
 invalidates the choice. The manual `--cast-gem` probe remains separate.
 A queued spell is pending until a matching landing, failure or timeout.
-A resist is distinct from a spell that did not take hold.
+A resist counts only when it names the spell being cast. A resist is
+distinct from a spell that did not take hold. An agent starts a harmful
+cast only if the session can stop it. If the target is charmed, the agent
+requests a stop and waits for the server's result.
 
 The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
@@ -653,6 +656,22 @@ buff again.
 Before the first pull and after a death, the puller waits for the essential
 cleric agent to answer a mana check. It cannot see the cleric's private
 spell list. A cleric with outstanding buffs withholds its ready reply.
+
+At camp, after heals and cures, a cleric can use a single-target Root
+without direct damage. It keeps two heals in reserve. A fleeing enemy
+still being chased takes priority. Otherwise the cleric needs at least
+two attackers. It skips the tank's opponent and any opponent a majority
+of the other swinging members are hitting, using each member's last swing
+in the past five seconds. It chooses the lowest remaining spawn ID, or the
+second ID when no focus is known.
+
+Only a landing on an NPC counts. The built-in policy leaves a rooted
+opponent alone only while another opponent fights the group, and only
+until the rooted opponent swings again, even if it misses. One at 25% health
+or less is finished like a runner. Root never restricts a model reply.
+The cleric waits to cast another Root until death, replacement, a new
+admission, movement of at least three horizontal units or the estimated
+end of the spell. An unseen early break can delay the next cast.
 
 ### Recording class actions
 

@@ -1,7 +1,9 @@
 //! Fixed agent actions and the separate manual gem probe share the SDK press.
 use super::Host;
 use eq_client_core::{
-    CastAnswer, CastProducerKey, CastProducerOutcome, SpellUpdate, WorldEvent, WorldUpdate,
+    Capability, CastAnswer, CastCommand, CastProducerKey, CastProducerOutcome, ClientCommand,
+    SpellUpdate, WorldEvent, WorldUpdate,
+    outbox::{Refusal, Sender},
     world::{ClientWorld, SpellAim},
 };
 use std::{
@@ -71,6 +73,13 @@ enum Stage {
 }
 
 #[derive(Debug)]
+enum CharmGuard {
+    Inactive,
+    Watching,
+    StopDue,
+}
+
+#[derive(Debug)]
 pub(super) struct Attempt {
     session: u64,
     request: u64,
@@ -79,6 +88,8 @@ pub(super) struct Attempt {
     revision: Option<u64>,
     gem: u8,
     spell: u32,
+    name: Option<String>,
+    charm: CharmGuard,
     stage: Stage,
     deadline: Instant,
 }
@@ -145,10 +156,13 @@ impl Host {
                 &self.world,
                 key,
                 beneficial,
-                self.camp_threats(now),
+                self.spell_enemies(now),
             )
         {
             return Err("invalid recipient");
+        }
+        if !beneficial && !self.world.can(Capability::StoppingCasts) {
+            return Err("cannot stop cast");
         }
         let gem = Gem {
             slot,
@@ -173,6 +187,7 @@ impl Host {
             .spells
             .definition(spell)
             .ok_or("unknown spell")?;
+        let name = data.name.clone();
         let duration = Duration::from_millis(u64::from(data.cast_ms.ok_or("unknown cast time")?));
         let level = player
             .class
@@ -238,6 +253,12 @@ impl Host {
             revision,
             gem: gem.slot,
             spell,
+            name,
+            charm: if data.beneficial == Some(false) {
+                CharmGuard::Watching
+            } else {
+                CharmGuard::Inactive
+            },
             stage: Stage::Queued,
             deadline: now + duration + GRACE,
         })
@@ -251,7 +272,27 @@ impl Host {
         let Cast::Waiting(attempt) = self.cast.as_mut()? else {
             return None;
         };
-        let result = attempt.observe(&self.world, update, now)?;
+        let Some(result) = attempt.observe(&self.world, update, now) else {
+            if matches!(attempt.charm, CharmGuard::Watching)
+                && let Some(WorldUpdate::Game(WorldEvent::Charm(charm))) = update
+                && charm.charmed
+                && charm.pet_id == attempt.target
+            {
+                attempt.charm = CharmGuard::StopDue;
+            }
+            if matches!(attempt.charm, CharmGuard::StopDue) {
+                // Retry only a full queue. A posted stop still needs the
+                // server's answer before we know how the cast ended.
+                self.queue.sample(&self.world, &self.motion, now);
+                let stop = (&self.queue as &dyn Sender).try_post(&self.world, |stamp| {
+                    ClientCommand::Casting(stamp.on(CastCommand::Stop))
+                });
+                if stop != Err(Refusal::Busy) {
+                    attempt.charm = CharmGuard::Inactive;
+                }
+            }
+            return None;
+        };
         if let Some(healer) = &mut self.healer {
             healer.completed(attempt.target, result, now);
         }
@@ -386,6 +427,15 @@ impl Attempt {
             {
                 return Some(Landed);
             }
+            // A weapon or shield can also trigger a resist during our cast.
+            WorldUpdate::ServerMessage {
+                string_id: 425,
+                arguments,
+                ..
+            } => {
+                let name = self.name.as_deref().filter(|name| !name.is_empty())?;
+                return (arguments.first()?.text == name).then_some(ResultOfCast::Resisted);
+            }
             WorldUpdate::ServerMessage { string_id, .. } => return message(*string_id),
             _ => {}
         }
@@ -411,7 +461,6 @@ fn message(id: u32) -> Option<ResultOfCast> {
         199 => NoMana,
         // Did not take hold, looks unaffected, would not have taken hold.
         263 | 268 | 271 => NoEffect,
-        425 => ResultOfCast::Resisted,
         439 => Interrupted,
         207 | 214 | 234 | 236 | 237 | 240 | 243 | 251 | 4045 | 9190 | 9191 | 12_441 | 12_442 => {
             Refused("server")

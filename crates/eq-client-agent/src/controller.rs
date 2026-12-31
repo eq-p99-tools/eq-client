@@ -304,6 +304,18 @@ impl AgentController {
         }
     }
 
+    /// Only the built-in policy uses these local sightings.
+    pub fn set_quiet_roots(&mut self, roots: impl Iterator<Item = (u16, u64)>) {
+        self.heuristic.roots.clear();
+        self.heuristic.roots.extend(roots);
+    }
+
+    /// A fleeing enemy admitted by the current pursuit and contact checks.
+    #[must_use]
+    pub fn runner(&self, world: &ClientWorld, now: Duration) -> Option<(u16, u64)> {
+        self.goals.chases.running_enemy(world, now)
+    }
+
     /// A current fight that also interrupts automatic rest, including
     /// pursuit in the gap after the last swing.
     #[must_use]
