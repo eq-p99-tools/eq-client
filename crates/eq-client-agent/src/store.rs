@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 1, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
+                "observation_revision": 5, "target_tie_rule_version": 2, "assists_requested": 1, "group_lines_spoken": false, "frames": 1, "bytes": fs::metadata(&path.0).unwrap().len(),
                 "lost": 0, "error": null
             })
         );
@@ -479,7 +479,7 @@ mod tests {
             assert_eq!(
                 path.report(),
                 serde_json::json!({
-                    "observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 2, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
+                    "observation_revision": 5, "target_tie_rule_version": 2, "assists_requested": 2, "group_lines_spoken": false, "frames": 2, "bytes": report.bytes, "lost": 1, "error": null
                 })
             );
             let (recorded, rest) = TrajectoryFileHeader::decode_prefix(&bytes).unwrap();
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(
             path.report(),
             serde_json::json!({
-                "observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 1, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
+                "observation_revision": 5, "target_tie_rule_version": 2, "assists_requested": 1, "group_lines_spoken": false, "frames": 1, "bytes": cap, "lost": 1, "error": "limit"
             })
         );
         assert!(
@@ -571,7 +571,7 @@ mod tests {
         assert!(fs::metadata(&path.0).unwrap().len() > 0);
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 0, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
+            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 2, "assists_requested": 0, "group_lines_spoken": false, "frames": 0, "bytes": 0, "lost": 1, "error": "worker"})
         );
     }
 
@@ -596,7 +596,7 @@ mod tests {
         assert_eq!((report.frames, report.lost, report.bytes), (0, 1, bytes));
         assert_eq!(
             path.report(),
-            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 1, "assists_requested": 0, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
+            serde_json::json!({"observation_revision": 5, "target_tie_rule_version": 2, "assists_requested": 0, "group_lines_spoken": false, "frames": 0, "bytes": bytes, "lost": 1, "error": "io"})
         );
         assert_eq!(fs::read(&path.0).unwrap(), partial);
     }
