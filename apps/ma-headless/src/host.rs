@@ -847,7 +847,7 @@ impl Host {
 
     pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {
         if let Some(agent) = &mut self.controller {
-            agent.set_pull_hold(hold.protect_roots(self.roots.0.keys().copied()));
+            agent.set_pull_hold(hold);
         }
     }
 

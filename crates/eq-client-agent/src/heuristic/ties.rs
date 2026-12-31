@@ -16,7 +16,7 @@ fn choice(obs: &Obs) -> u16 {
 }
 
 fn ranked(obs: &Obs, role: Role) -> u16 {
-    opponent(obs, role, None, &TankFocus::default())
+    opponent(obs, role, None, &HeuristicMeleePolicy::default())
         .unwrap()
         .spawn_id
 }
@@ -223,6 +223,57 @@ fn a_runner_outranks_a_confirmed_assist() {
     npc.pos = [0., 4., 0.];
     npc.vel = [0., 2., 0.];
     obs.nearby.push(npc);
-    let chosen = opponent(&obs, Role::MeleeDps, Some(assist), &TankFocus::default()).unwrap();
+    let chosen = opponent(
+        &obs,
+        Role::MeleeDps,
+        Some(assist),
+        &HeuristicMeleePolicy::default(),
+    )
+    .unwrap();
     assert_eq!(chosen.spawn_id, 92);
+}
+
+#[test]
+fn a_quiet_root_only_changes_the_builtin_choice_during_another_fight() {
+    let (mut obs, mut other) = scene();
+    let caught = key(&other);
+    obs.target = Some(other.clone());
+    other.spawn_id = 92;
+    obs.nearby.push(other);
+    let mut policy = HeuristicMeleePolicy::default();
+    policy.roots.insert(caught, false);
+    let choose = |policy: &HeuristicMeleePolicy, obs: &Obs| {
+        opponent(obs, Role::MeleeDps, None, policy)
+            .unwrap()
+            .spawn_id
+    };
+    assert_eq!(choose(&policy, &obs), 92);
+    assert!(eligible(&obs, obs.target.as_ref().unwrap()));
+    assert!(matches!(
+        policy.pick(&obs, &obs.nearby[0]),
+        Target::Select { spawn_id: 92, .. }
+    ));
+    obs.nearby[0].combat.is_hitting_me = false;
+    assert_eq!(choose(&policy, &obs), 91);
+    obs.nearby.clear();
+    assert_eq!(choose(&policy, &obs), 91);
+}
+
+#[test]
+fn a_runner_caught_by_root_is_still_finished_before_the_other_attacker() {
+    let (mut obs, mut runner) = scene();
+    obs.target = Some(runner.clone());
+    runner.spawn_id = 92;
+    runner.combat.is_hitting_me = false;
+    runner.hp_pct = Some(15);
+    runner.vel = [0.; 3];
+    let mut policy = HeuristicMeleePolicy::default();
+    policy.roots.insert(key(&runner), true);
+    obs.nearby.push(runner);
+    assert_eq!(
+        opponent(&obs, Role::MeleeDps, None, &policy)
+            .unwrap()
+            .spawn_id,
+        92
+    );
 }

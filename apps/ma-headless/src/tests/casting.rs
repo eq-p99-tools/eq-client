@@ -491,10 +491,52 @@ fn root_waits_for_a_second_attacker_and_only_a_landing_parks_it() {
     for flag in [0, 4] {
         rig.host
             .apply(&effect(9, 48, 75, flag), rig.now, &mut rig.output);
-        assert_eq!(rig.host.roots.0.len(), usize::from(flag == 4));
+        assert_eq!(rig.host.roots.active.len(), usize::from(flag == 4));
     }
     rig.host.update_roots(rig.now + Duration::from_secs(65));
-    assert_eq!(rig.host.roots.0.len(), 0);
+    assert_eq!(rig.host.roots.active.len(), 0);
+}
+
+#[test]
+fn a_swing_after_root_ends_protection_even_if_the_spell_is_still_active() {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = root_cleric();
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![attack::spawn(
+        47,
+    )])));
+    let swing = |target_id| {
+        ClientEvent::World(WorldEvent::Damage(Damage {
+            source_id: 47,
+            target_id,
+            kind: 4,
+            spell_id: None,
+            outcome: DamageOutcome::Miss,
+            push: None,
+        }))
+    };
+    rig.receive(swing(9));
+    rig.host
+        .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
+    assert_eq!(rig.host.roots.quiet().count(), 1);
+    rig.receive(swing(9));
+    for seconds in [0, 20] {
+        rig.host
+            .update_roots(rig.now + Duration::from_secs(seconds));
+        assert_eq!(rig.host.roots.quiet().count(), 0);
+        assert_eq!(rig.host.roots.active.len(), 1);
+    }
+}
+
+#[test]
+fn a_root_on_a_player_does_not_use_up_the_clerics_root() {
+    let mut rig = root_cleric();
+    let mut player = attack::spawn(47);
+    player.kind = eq_client_core::SpawnKind::Player;
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![player])));
+    assert!(rig.host.world.spawn(47).is_some());
+    rig.host
+        .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
+    assert!(rig.host.roots.active.is_empty());
 }
 
 #[test]
@@ -1283,6 +1325,21 @@ fn root_tracks_a_runner_after_the_last_swing_but_never_a_passer_by() {
     assert_eq!(cast["target"]["spawn_id"], 47);
     assert_eq!(cast["place"], 0);
     assert_eq!(cast["bindings"], serde_json::json!([cast["target"]]));
+    // The position report can beat the spell landing to this observer.
+    rig.now += Duration::from_millis(100);
+    rig.receive(ClientEvent::World(WorldEvent::Position {
+        spawn_id: 47,
+        position: rig.host.world.spawn(47).unwrap().state.position,
+        velocity: [0.; 3],
+        forward: 0.,
+        turn: 0.,
+    }));
+    rig.host.motion.test_clock(rig.now);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.decide(rig.now, None, &mut rig.output);
+    rig.host
+        .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
+    assert_eq!(rig.host.roots.quiet().next(), Some((runner, true)));
 }
 
 fn buff_costing(cost: &str) -> spells::Spells {

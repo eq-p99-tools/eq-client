@@ -207,13 +207,23 @@ impl Chases {
         now: Duration,
     ) -> Option<Key> {
         let key = self.runner?;
-        let spawn = world.spawn(key.0)?;
-        (self.engaged.contains(&key)
+        self.chasing(world, now, key).then_some(key)
+    }
+
+    pub(crate) fn chasing(
+        &self,
+        world: &eq_client_core::world::ClientWorld,
+        now: Duration,
+        key: Key,
+    ) -> bool {
+        self.engaged.contains(&key)
             && self.admission == world.session_id()
-            && spawn.revision == key.1
-            && !spawn.is_corpse()
-            && now.saturating_sub(self.trails.get(&key)?.progress) < STALL)
-            .then_some(key)
+            && world
+                .spawn(key.0)
+                .is_some_and(|s| s.revision == key.1 && !s.is_corpse())
+            && self.trails.get(&key).is_some_and(|trail| {
+                trail.chasing && !trail.abandoned && now.saturating_sub(trail.progress) < STALL
+            })
     }
 
     pub(crate) fn permits(&self, actor: &ActorObs) -> bool {

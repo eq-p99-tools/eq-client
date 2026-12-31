@@ -53,6 +53,8 @@ pub struct HeuristicMeleePolicy {
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
     focus: TankFocus,
+    // Quiet since landing, keyed by local spawn. True for a caught runner.
+    pub(crate) roots: std::collections::BTreeMap<Key, bool>,
     rear: crate::steering::RearGuard,
     consider: AutoConsider,
 }
@@ -176,14 +178,15 @@ fn opponent<'a>(
     obs: &'a Obs,
     role: Role,
     confirmed: Option<AssistSelection>,
-    focus: &TankFocus,
+    policy: &HeuristicMeleePolicy,
 ) -> Option<&'a ActorObs> {
+    let focus = &policy.focus;
     let selected = obs.target.as_ref().map(key);
     let solo_fight = role == Role::Solo
         && matches!(obs.goal, Goal::HoldCamp { .. })
         && obs.self_state.auto_attack_on;
     let rank = |actor: &ActorObs| {
-        let runner = crate::goal::fleeing(actor, obs.self_state.pos);
+        let runner = policy.runner(obs, actor);
         let priority = if role != Role::MainTank && runner {
             Rank::Runner
         } else if confirmed.is_some_and(|a| a.target == key(actor))
@@ -201,13 +204,15 @@ fn opponent<'a>(
         };
         (priority, role == Role::MainTank && !runner)
     };
-    let candidates = || actors(obs).filter(|a| eligible(obs, a));
+    let park = policy.can_park(obs);
+    let available = |a: &ActorObs| eligible(obs, a) && (!park || !policy.parked(obs, a));
+    let candidates = || actors(obs).filter(|a| available(a));
     let best = candidates().map(rank).min()?;
     let peers = || candidates().filter(|a| rank(a) == best);
     if let Some(current) = obs
         .target
         .as_ref()
-        .filter(|a| eligible(obs, a) && rank(a) == best)
+        .filter(|a| available(a) && rank(a) == best)
     {
         if role == Role::MainTank
             && let Some(hp) = current.hp_pct
@@ -499,6 +504,7 @@ impl HeuristicMeleePolicy {
                 scope: Some(scope),
                 mana_rest: self.mana_rest,
                 healer: self.healer,
+                roots: std::mem::take(&mut self.roots),
                 ..Self::default()
             };
         }
@@ -588,10 +594,31 @@ impl HeuristicMeleePolicy {
         }
     }
 
+    fn runner(&self, obs: &Obs, actor: &ActorObs) -> bool {
+        self.roots.get(&key(actor)) == Some(&true)
+            || crate::goal::fleeing(actor, obs.self_state.pos)
+    }
+
+    fn parked(&self, obs: &Obs, actor: &ActorObs) -> bool {
+        self.roots.contains_key(&key(actor)) && !self.runner(obs, actor)
+    }
+
+    // Do not leave the last opponent alone, or let two quiet roots
+    // exclude each other. An idle bystander is no reason to wait.
+    fn can_park(&self, obs: &Obs) -> bool {
+        !self.roots.is_empty()
+            && actors(obs).any(|a| eligible(obs, a) && self.parked(obs, a))
+            && actors(obs).any(|a| {
+                eligible(obs, a)
+                    && !self.parked(obs, a)
+                    && (threatened_by(a) || self.runner(obs, a))
+            })
+    }
+
     fn remember_opponent(&mut self, obs: &Obs, actor: &ActorObs) {
         if matches!(obs.goal, Goal::AssistMember { .. }) {
             // After a direct switch the old assist receipt is no longer useful.
-            if crate::goal::fleeing(actor, obs.self_state.pos) {
+            if self.runner(obs, actor) {
                 self.assisted = None;
             }
             self.last_opponent = Some(key(actor));
@@ -606,7 +633,8 @@ impl HeuristicMeleePolicy {
                 member_spawn_id,
                 member_revision,
                 role: Role::MeleeDps,
-            } if !crate::goal::fleeing(actor, obs.self_state.pos)
+            } if !self.runner(obs, actor)
+                && !self.can_park(obs)
                 && self.may_ask(obs, (member_spawn_id, member_revision))
                 && actors(obs).filter(|a| eligible(obs, a)).nth(1).is_some() =>
             {
@@ -669,7 +697,7 @@ impl HeuristicMeleePolicy {
         let Some(role) = current_role(obs) else {
             return idle;
         };
-        let chosen = opponent(obs, role, self.confirmed, &self.focus);
+        let chosen = opponent(obs, role, self.confirmed, self);
         if !matches!(obs.goal, Goal::AssistMember { .. }) {
             self.assisted = None;
             self.last_opponent = None;

@@ -659,12 +659,19 @@ spell list. A cleric with outstanding buffs withholds its ready reply.
 
 At camp, after heals and cures, a cleric can use a single-target Root
 without direct damage. It keeps two heals in reserve. A fleeing enemy
-still being chased takes priority. Otherwise the cleric sorts current
-attackers by spawn ID and chooses the second. Each agent that sees Root
-land avoids that enemy even if it just hit them. Protection ends on death,
-replacement, a new admission, movement of at least three horizontal units
-or the estimated end of the spell. An unseen early break can leave an
-unmoving enemy protected until that estimate expires.
+still being chased takes priority. Otherwise the cleric needs at least
+two attackers. It skips the tank's opponent and any opponent a majority
+of the other swinging members are hitting, using each member's last swing
+in the past five seconds. It chooses the lowest remaining spawn ID, or the
+second ID when no focus is known.
+
+Only a landing on an NPC counts. The built-in policy leaves a rooted
+opponent alone only while another opponent fights the group, and only
+until the rooted opponent swings again, even if it misses. A caught runner
+remains a finishing target. Root never restricts a model reply.
+The cleric waits to cast another Root until death, replacement, a new
+admission, movement of at least three horizontal units or the estimated
+end of the spell. An unseen early break can delay the next cast.
 
 ### Recording class actions
 

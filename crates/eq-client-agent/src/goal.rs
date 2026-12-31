@@ -28,17 +28,7 @@ enum PullMode {
 pub struct PullHold {
     mode: PullMode,
     held: std::collections::BTreeSet<(u16, u64)>,
-    rooted: std::collections::BTreeSet<(u16, u64)>,
     follows_tank: bool,
-}
-
-#[test]
-fn a_root_also_protects_a_recent_personal_attacker() {
-    let hold = PullHold::new(false, [(41, 1)]).protect_roots([(42, 2)]);
-    assert!(hold.veto(42, 2, true));
-    assert!(hold.veto(42, 2, false));
-    assert!(!hold.veto(42, 3, true));
-    assert!(!hold.veto(41, 1, true));
 }
 
 impl PullHold {
@@ -51,7 +41,6 @@ impl PullHold {
                 PullMode::Camp
             },
             held: held.into_iter().collect(),
-            rooted: std::collections::BTreeSet::new(),
             follows_tank: false,
         }
     }
@@ -81,22 +70,14 @@ impl PullHold {
         self
     }
 
-    /// Leave a controlled opponent alone even if its last swing hit us.
-    #[must_use]
-    pub fn protect_roots(mut self, keys: impl IntoIterator<Item = (u16, u64)>) -> Self {
-        self.rooted.extend(keys);
-        self
-    }
-
     pub(crate) fn veto(&self, id: u16, revision: u64, hitting_me: bool) -> bool {
         self.mode == PullMode::Retreat
-            || self.rooted.contains(&(id, revision))
             || (self.mode == PullMode::Returning || !hitting_me)
                 && self.held.contains(&(id, revision))
     }
 
     pub(crate) fn lists(&self, key: (u16, u64)) -> bool {
-        self.mode == PullMode::Retreat || self.held.contains(&key) || self.rooted.contains(&key)
+        self.mode == PullMode::Retreat || self.held.contains(&key)
     }
 
     pub(crate) fn holds(&self, actor: &ActorObs) -> bool {

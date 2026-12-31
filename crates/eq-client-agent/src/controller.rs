@@ -304,6 +304,19 @@ impl AgentController {
         }
     }
 
+    /// Only the built-in policy uses these local sightings. A rooted
+    /// runner remains a finishing target even after it stops moving.
+    pub fn set_quiet_roots(&mut self, roots: impl Iterator<Item = ((u16, u64), bool)>) {
+        self.heuristic.roots.clear();
+        self.heuristic.roots.extend(roots);
+    }
+
+    /// A pursued runner may stop moving before the spell landing arrives.
+    #[must_use]
+    pub fn chasing(&self, world: &ClientWorld, now: Duration, key: (u16, u64)) -> bool {
+        self.goals.chases.chasing(world, now, key)
+    }
+
     /// A fleeing enemy admitted by the current pursuit and contact checks.
     #[must_use]
     pub fn runner(&self, world: &ClientWorld, now: Duration) -> Option<(u16, u64)> {

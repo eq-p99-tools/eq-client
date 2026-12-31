@@ -69,7 +69,7 @@ pub(crate) struct Swings {
     incoming: BTreeSet<Key>,
     outgoing: BTreeSet<Key>,
     // Preserve receipt order so a target switch within one beat is visible.
-    seen: Vec<(Key, Key)>,
+    pub(crate) seen: Vec<(Key, Key)>,
 }
 
 impl Swings {
@@ -325,8 +325,10 @@ impl Pull {
             if !host.retreat.bound() {
                 track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
             }
-            let follows = host.retreat.bound()
-                || *role != Role::MainTank && view.member(plan, &Role::MainTank).is_some();
+            let tank = view.member(plan, &Role::MainTank);
+            let follows = host.retreat.bound() || *role != Role::MainTank && tank.is_some();
+            let roster = view.roster;
+            host.observe_root_focus(tank, &roster, now);
             host.finish_pull_calls(arrived, help_until);
             host.set_hold(
                 PullHold::new(own && !held.is_empty(), held)
