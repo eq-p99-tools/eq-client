@@ -60,6 +60,47 @@ fn add_party(rig: &mut Rig, slot: u32, walking: bool, puller_class: u8) {
     }
 }
 
+#[test]
+fn the_returning_monk_only_feigns_on_a_multiple_pull_and_stands_on_own_failure() {
+    let mut p = person::with_puller(7);
+    let now = p.start + Duration::from_secs(1);
+    p.swing(0, 1, 42, 9);
+    p.slots[0].host.consider_split(true, true, now);
+    assert!(!p.slots[0].host.splitting());
+    p.swing(0, 1, 45, 9);
+    p.slots[0].host.consider_split(true, false, now);
+    assert!(!p.slots[0].host.splitting());
+    p.slots[0].host.consider_split(true, true, now);
+    assert!(p.slots[0].host.splitting());
+    assert!(
+        p.sent[0]
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::Skill(_)))
+    );
+    p.event(0, 1, WorldEvent::FeignHeld(true));
+    let host = &mut p.slots[0].host;
+    for name in ["Tavi", "Rin"] {
+        host.apply(
+            &WorldUpdate::ServerMessage {
+                string_id: 1456,
+                arguments: vec![name.into()],
+                message_type: None,
+            },
+            now,
+            &mut p.output,
+        );
+        host.split_tick(now);
+        assert_eq!(
+            p.sent[0]
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Posture(_))),
+            name == "Rin"
+        );
+    }
+    p.event(0, 2, WorldEvent::FeignHeld(false));
+    assert!(!p.slots[0].host.splitting());
+}
+
 impl Party {
     fn tagged() -> Self {
         Self::setup(None)
@@ -89,6 +130,10 @@ impl Party {
                 if trained.contains(&launch.slot) {
                     let mut skills = vec![0; 80];
                     skills[usize::try_from(eq_client_agent::Ability::Taunt.skill()).unwrap()] = 50;
+                    if me.class == Some(7) {
+                        skills[usize::try_from(eq_client_agent::Ability::FeignDeath.skill())
+                            .unwrap()] = 50;
+                    }
                     me.skills = Some(skills);
                 }
                 me.position.x = 1.;

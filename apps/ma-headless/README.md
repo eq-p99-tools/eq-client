@@ -593,6 +593,13 @@ The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
 enemy stopped pursuing the monk. The version-one ability list stays fixed.
 
+A monk returning outside the camp tries Feign Death once when two or
+three enemies have been attacking that monk. It stands when all but one
+have moved beyond 40 units, after six seconds, or on failure or retreat.
+A timer and lying down do not prove success. The recording distinguishes
+the monk's own failure message, movement out of range, standing and renewed
+attacks for fifteen seconds. An unconfirmed roll remains unknown.
+
 ### Recording class actions
 
 With `--record-trajectories PATH`, the headless runner also creates

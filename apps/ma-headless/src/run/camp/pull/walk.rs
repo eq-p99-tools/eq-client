@@ -296,6 +296,10 @@ impl Pull {
                 && track.watch.ready(host, now);
             host.sight.watch();
             directives[index] = track.step(plan, host, now, ready);
+            let outside = host
+                .camp_member(now)
+                .is_some_and(|m| distance(plan, m.position) > plan.radius);
+            host.consider_split(matches!(track.walk, Walk::Home { .. }), outside, now);
             if matches!(track.walk, Walk::Done(_)) {
                 track.tag = None;
                 track.active = None;
