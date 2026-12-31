@@ -424,15 +424,14 @@ impl Attempt {
             {
                 return Some(Landed);
             }
-            // A resist names its spell, which can be a weapon's or a shield's.
+            // A weapon or shield can also trigger a resist during our cast.
             WorldUpdate::ServerMessage {
                 string_id: 425,
                 arguments,
                 ..
-            } if self
-                .name
-                .as_ref()
-                .is_some_and(|name| arguments.first().is_some_and(|spell| spell.text != *name)) => {
+            } => {
+                let name = self.name.as_deref().filter(|name| !name.is_empty())?;
+                return (arguments.first()?.text == name).then_some(ResultOfCast::Resisted);
             }
             WorldUpdate::ServerMessage { string_id, .. } => return message(*string_id),
             _ => {}
@@ -459,7 +458,6 @@ fn message(id: u32) -> Option<ResultOfCast> {
         199 => NoMana,
         // Did not take hold, looks unaffected, would not have taken hold.
         263 | 268 | 271 => NoEffect,
-        425 => ResultOfCast::Resisted,
         439 => Interrupted,
         207 | 214 | 234 | 236 | 237 | 240 | 243 | 251 | 4045 | 9190 | 9191 | 12_441 | 12_442 => {
             Refused("server")

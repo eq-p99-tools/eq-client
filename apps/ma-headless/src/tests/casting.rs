@@ -635,7 +635,6 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
         (263, ResultOfCast::NoEffect),
         (268, ResultOfCast::NoEffect),
         (271, ResultOfCast::NoEffect),
-        (425, ResultOfCast::Resisted),
     ] {
         let mut rig = sent();
         let line = |string_id| WorldUpdate::ServerMessage {
@@ -650,19 +649,23 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
 }
 
 #[test]
-fn a_resist_of_another_spell_does_not_end_the_cast() {
+fn only_a_resist_naming_our_spell_ends_the_cast() {
     let mut rig = sent();
-    let line = |name: &str| WorldUpdate::ServerMessage {
+    let line = |name: Option<&str>| WorldUpdate::ServerMessage {
         string_id: 425,
-        arguments: vec![name.into()],
+        arguments: name.into_iter().map(Into::into).collect(),
         message_type: None,
     };
     let now = rig.now;
-    assert_eq!(rig.host.cast_update(Some(&line("Weapon Proc")), now), None);
+    for name in [None, Some(""), Some("Weapon Proc")] {
+        assert_eq!(rig.host.cast_update(Some(&line(name)), now), None);
+    }
+    let ours = line(Some("Example"));
     assert_eq!(
-        rig.host.cast_update(Some(&line("Example")), now),
+        rig.host.cast_update(Some(&ours), now),
         Some(ResultOfCast::Resisted)
     );
+    assert_eq!(rig.host.cast_update(Some(&ours), now), None);
 }
 
 fn under_attack(can_stop: bool) -> Rig {

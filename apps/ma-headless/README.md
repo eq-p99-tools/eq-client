@@ -609,7 +609,7 @@ Beneficial single-target spells require self or a living group member. Harmful
 ones require a visible enemy currently fighting the group. A reused spawn ID
 invalidates the choice. The manual `--cast-gem` probe remains separate.
 A queued spell is pending until a matching landing, failure or timeout.
-A resist naming a different spell leaves the cast pending. A resist is
+A resist counts only when it names the spell being cast. A resist is
 distinct from a spell that did not take hold. An agent starts a harmful
 cast only if the session can stop it. If the target is charmed, the agent
 requests a stop and waits for the server's result.
