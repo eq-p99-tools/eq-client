@@ -604,9 +604,10 @@ The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
 enemy stopped pursuing the monk. The version-one ability list stays fixed.
 
-A monk returning outside the camp tries Feign Death once when two or
-three enemies have been attacking that monk. It stands when all but one
-have moved beyond 40 units, after six seconds, or on failure or retreat.
+A monk returning outside the camp stops and tries Feign Death once when
+two or more enemies have been attacking that monk. It stays still for up
+to 30 seconds. It stands sooner if all but one move beyond 40 units, the
+monk takes a hit, its own feign fails or the group retreats.
 A timer and lying down do not prove success. The recording distinguishes
 the monk's own failure message, movement out of range, standing and renewed
 attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
