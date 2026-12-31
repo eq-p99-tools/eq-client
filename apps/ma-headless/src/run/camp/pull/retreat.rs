@@ -210,10 +210,9 @@ impl Host {
         {
             return false;
         }
-        self.camp_member(now)
-            .is_some_and(|me| !me.fighting && distance(plan, me.position) <= plan.radius)
-            && self.camp_threats(now).next().is_none()
-            && world.group().is_some()
+        self.camp_member(now).is_some_and(|me| {
+            !self.camp_fighting(&me, now) && distance(plan, me.position) <= plan.radius
+        }) && world.group().is_some()
             && roster.iter().all(|row| {
                 match row.spawn_id.and_then(|id| world.spawn(id)) {
                     Some(member) => {
@@ -281,7 +280,7 @@ impl Host {
         };
         let at = member.position;
         let here = [at.x, at.y, at.z];
-        let fighting = member.fighting || self.camp_threats(now).next().is_some();
+        let fighting = self.camp_fighting(&member, now);
         if !self.retreat.called() {
             if self.retreat.bound() {
                 // A call meant for the others must not outlive the reunion.

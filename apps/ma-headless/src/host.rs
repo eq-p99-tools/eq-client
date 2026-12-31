@@ -802,6 +802,11 @@ impl Host {
             .flat_map(move |agent| agent.group_threats(&self.world, self.elapsed(now)))
     }
 
+    /// An attacker left to another group member still keeps the camp busy.
+    pub(crate) fn camp_fighting(&self, member: &Member<'_>, now: Instant) -> bool {
+        member.fighting || self.camp_threats(now).next().is_some()
+    }
+
     pub(crate) fn set_hold(&mut self, hold: eq_client_agent::PullHold) {
         if let Some(agent) = &mut self.controller {
             agent.set_pull_hold(hold);

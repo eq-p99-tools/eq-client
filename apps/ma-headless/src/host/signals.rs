@@ -738,6 +738,15 @@ impl Host {
         if self.recovery.pending() || self.lost_heal() {
             return false;
         }
+        // A fight can start while the question waits for chat spacing.
+        // Reconsider it after combat in case the healer says ready meanwhile.
+        if self.signals.asking
+            && self
+                .camp_member(now)
+                .is_some_and(|me| self.camp_fighting(&me, now))
+        {
+            self.signals.asking = false;
+        }
         let band = (self.options.rest_below(), self.options.rest_until());
         let Some(kind) = self.signals.outgoing(now, self.mana.percent, band, pulling) else {
             return false;

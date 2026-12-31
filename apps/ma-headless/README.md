@@ -597,6 +597,8 @@ at its new level, it withholds `ready` and the group ends the run through
 normal shutdown. Low mana and recast delays do not trigger this.
 An observer who saw the agent healer die
 waits for its group `ready` even across the observer's own death.
+If the healer returns to sight during a fight, the puller waits until
+the fight ends to ask for mana. A `ready` during the fight still counts.
 
 ### Rule-based camp healer
 
