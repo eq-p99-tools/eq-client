@@ -128,6 +128,10 @@ ma-headless --eq-dir <installation> --sessions 3 --group --policy heuristic --ca
 ```
 
 Use a zone short name and finite world coordinates in `[x, y, z]` order.
+When a zone lacks a creature's model, the host uses the same Human
+stand-in as the renderer. Invisible markers remain excluded. A loading
+model waits for its own measurements.
+
 The anchor radius must be at least 3 units. List one role per slot in
 order, with one `puller` and one to four `melee-dps`. Give one agent
 `main-tank` unless a person will tank.
