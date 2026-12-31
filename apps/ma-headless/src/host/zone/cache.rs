@@ -85,6 +85,9 @@ impl ZoneAssets {
     }
 }
 type Scene = Arc<OnceLock<Option<Arc<ZoneAssets>>>>;
+type Loader = fn(&Path, &str, bool) -> Option<(Arc<ZoneAssets>, Receiver<ModelRequest>)>;
+const KEEP_UNUSED: usize = 2;
+const RETIRING_WORKERS: usize = 2;
 
 /// Shared by all sessions using this installation. Only the loading worker
 /// reads archives. A second entrant joins the same pending load.
@@ -92,6 +95,10 @@ pub(crate) struct ZoneCache {
     pub(in crate::host) spells: crate::host::spells::Spells,
     path: PathBuf,
     zones: BTreeMap<(String, bool), Scene>,
+    escape: Option<String>,
+    unused: Vec<String>,
+    workers: Vec<thread::JoinHandle<()>>,
+    loader: Loader,
 }
 
 impl ZoneCache {
@@ -100,6 +107,10 @@ impl ZoneCache {
             spells: crate::host::spells::Spells::read(&path),
             path,
             zones: BTreeMap::new(),
+            escape: None,
+            unused: Vec::new(),
+            workers: Vec::new(),
+            loader: load,
         }
     }
 
@@ -111,13 +122,57 @@ impl ZoneCache {
         if key.0.is_empty() || !world.in_world() {
             return None;
         }
+        // A mesh in progress holds the model sender, so its zone worker
+        // stays alive too. Retry on the next frame if old loads are draining.
+        if !self.zones.contains_key(&key) {
+            self.workers.retain(|worker| !worker.is_finished());
+            if self.workers.len() >= self.zones.len() + RETIRING_WORKERS {
+                return None;
+            }
+        }
         self.scene(key).get()?.clone()
+    }
+
+    // All slots have advanced. Keep both scales until the arrival header
+    // tells us which one applies. A refused transfer still needs its origin.
+    pub(crate) fn finish_frame(&mut self, sessions: &[crate::session::Session]) {
+        let needed = |name: &str| {
+            self.escape.as_deref() == Some(name)
+                || sessions.iter().any(|session| {
+                    let host = &session.host;
+                    let world = &host.world;
+                    world.zone().eq_ignore_ascii_case(name)
+                        || host
+                            .bind_zone
+                            .is_some_and(|bind| bind.eq_ignore_ascii_case(name))
+                        || world
+                            .pending_transfer()
+                            .and_then(|offer| {
+                                eq_client_core::zones::short_name(u32::from(offer.zone_id))
+                            })
+                            .is_some_and(|next| next.eq_ignore_ascii_case(name))
+                })
+        };
+        self.unused.retain(|name| !needed(name));
+        for (name, _) in self.zones.keys() {
+            if !self.unused.contains(name) && !needed(name) {
+                self.unused.push(name.clone());
+            }
+        }
+        // Dropping the last scene closes its model queue. Never join here.
+        let excess = self.unused.len().saturating_sub(KEEP_UNUSED);
+        if excess > 0 {
+            self.zones
+                .retain(|(name, _), _| !self.unused[..excess].contains(name));
+            self.unused.drain(..excess);
+        }
     }
 
     // The destination's scale flag first arrives during zone-in. Prepare
     // both possibilities before login, sharing equal clearance profiles.
     pub(crate) fn prepare_escape(&mut self, zone: &str) -> Result<(), &'static str> {
         let zone = zone.to_ascii_lowercase();
+        self.escape = Some(zone.clone());
         let normal = self.scene((zone.clone(), false)).clone();
         let assets = ready(&normal)?;
         let reduced = clearance::settings(
@@ -136,6 +191,7 @@ impl ZoneCache {
 
     fn scene(&mut self, key: (String, bool)) -> &Scene {
         self.zones.entry(key.clone()).or_insert_with(|| {
+            let loader = self.loader;
             let done = Arc::new(OnceLock::new());
             let result = done.clone();
             let path = self.path.clone();
@@ -143,7 +199,7 @@ impl ZoneCache {
                 .name("agent-zone".into())
                 .spawn(move || {
                     let Ok(Some((assets, rx))) =
-                        std::panic::catch_unwind(|| load(&path, &key.0, key.1))
+                        std::panic::catch_unwind(|| loader(&path, &key.0, key.1))
                     else {
                         eprintln!("navmesh failed (zone assets unavailable)");
                         let _ = result.set(None);
@@ -159,7 +215,9 @@ impl ZoneCache {
                         let _ = out.set(radius);
                     }
                 });
-            if started.is_err() {
+            if let Ok(worker) = started {
+                self.workers.push(worker);
+            } else {
                 eprintln!("navmesh failed (could not start zone worker)");
                 let _ = done.set(None);
             }

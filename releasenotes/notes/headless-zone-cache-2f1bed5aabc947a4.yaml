@@ -1,0 +1,2 @@
+fixes:
+  - "Long headless runs now release old zones and their loading workers while keeping recently visited zones ready for a quick return."
