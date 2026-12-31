@@ -198,6 +198,39 @@ impl SceneLights {
         }
     }
 
+    /// CPU copies held for lighting, in bytes and counts, for memory
+    /// measurements.
+    #[must_use]
+    pub fn memory_bytes(&self) -> serde_json::Value {
+        let lit: usize = self
+            .meshes
+            .iter()
+            .map(|mesh| {
+                mesh.light.capacity() * size_of::<[u8; 4]>()
+                    + mesh.faces.capacity() * size_of::<u32>()
+                    + mesh.placed_at.as_ref().map_or(0, |(positions, normals)| {
+                        positions.capacity() * size_of::<[f32; 3]>()
+                            + normals.capacity() * size_of::<[f32; 3]>()
+                    })
+            })
+            .sum();
+        let worked: usize = self
+            .worked
+            .iter()
+            .map(|worked| {
+                worked.base.capacity() * size_of::<[f32; 3]>()
+                    + worked.placed.capacity() * size_of::<PassLight>()
+                    + worked.assigned.capacity() * size_of::<PassLight>()
+            })
+            .sum();
+        serde_json::json!({
+            "lit_meshes": self.meshes.len(),
+            "lit_cpu_bytes": lit,
+            "plain_meshes": self.plain.len(),
+            "worked_bytes": worked,
+        })
+    }
+
     /// The zone's own lights.
     fn lamps(&self) -> impl Iterator<Item = PassLight> {
         self.placed.iter().map(|light| PassLight {

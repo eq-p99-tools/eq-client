@@ -153,6 +153,17 @@ impl StoreNames<'_> {
 }
 
 impl Staged {
+    /// Asset counts waiting to install: images, meshes, materials, bind poses.
+    #[must_use]
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        (
+            self.images.made.len(),
+            self.meshes.made.len(),
+            self.materials.made.len(),
+            self.bindposes.made.len(),
+        )
+    }
+
     /// Stores everything the job made, on the frame thread. The stores are
     /// those the stage was opened for.
     pub fn install(self, (images, meshes, materials, bindposes): Stores<'_>) {

@@ -316,6 +316,14 @@ struct Terrain {
 pub struct ZoneTerrain(Option<Arc<Terrain>>);
 
 impl ZoneTerrain {
+    /// Bytes of the retained terrain triangle mesh, counted by Parry.
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        self.0
+            .as_ref()
+            .map_or(0, |terrain| terrain.mesh.total_memory_size())
+    }
+
     /// Indexes the zone's own solid triangles for player movement.
     ///
     /// # Errors
@@ -369,6 +377,14 @@ pub struct CollisionWorld {
 }
 
 impl CollisionWorld {
+    /// Bytes of the terrain triangle mesh and BVH, counted by Parry.
+    #[must_use]
+    pub fn terrain_memory_bytes(&self) -> usize {
+        self.terrain
+            .as_ref()
+            .map_or(0, |terrain| terrain.mesh.total_memory_size())
+    }
+
     /// Builds the immutable part of a collision world.
     ///
     /// # Errors

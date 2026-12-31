@@ -357,6 +357,36 @@ pub struct PreparedCharacter {
 }
 
 impl PreparedCharacter {
+    /// CPU bytes of the retained character asset (decoded textures and
+    /// primitive arrays).
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        let asset = &*self.asset;
+        let textures: usize = asset
+            .textures
+            .iter()
+            .map(|texture| {
+                texture.rgba8.capacity()
+                    + texture
+                        .compressed
+                        .as_ref()
+                        .map_or(0, |blocks| blocks.blocks.capacity())
+            })
+            .sum();
+        let primitives: usize = asset
+            .primitives
+            .iter()
+            .map(|primitive| {
+                primitive.positions.capacity() * size_of::<[f32; 3]>()
+                    + primitive.normals.capacity() * size_of::<[f32; 3]>()
+                    + primitive.texture_coordinates.capacity() * size_of::<[f32; 2]>()
+                    + primitive.indices.capacity() * size_of::<u32>()
+                    + primitive.light.capacity() * size_of::<[u8; 4]>()
+            })
+            .sum();
+        textures + primitives
+    }
+
     /// The model's collision definition radius, where it has one.
     #[must_use]
     pub fn collision_definition(&self) -> Option<eq_client_assets::body::DefinitionRadius> {

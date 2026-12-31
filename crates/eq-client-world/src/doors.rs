@@ -19,6 +19,24 @@ pub type Primitives = Vec<(Handle<Mesh>, Handle<StandardMaterial>)>;
 #[derive(Resource, Default)]
 pub struct Models(pub BTreeMap<String, Model>);
 
+impl Models {
+    /// CPU geometry bytes kept for every door model (collision and pick
+    /// meshes), and the number of models.
+    #[must_use]
+    pub fn memory_bytes(&self) -> (usize, usize) {
+        let bytes = self
+            .0
+            .iter()
+            .map(|(name, model)| {
+                name.capacity()
+                    + model.collision.capacity() * size_of::<[[f32; 3]; 3]>()
+                    + model.pick.iter().map(PickMesh::memory_bytes).sum::<usize>()
+            })
+            .sum();
+        (bytes, self.0.len())
+    }
+}
+
 /// One door model's shared drawing, collision and pick meshes.
 pub struct Model {
     /// What is drawn.
@@ -69,6 +87,13 @@ pub struct PickMesh {
 }
 
 impl PickMesh {
+    /// CPU bytes of the kept positions and indices.
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        self.positions.capacity() * size_of::<[f32; 3]>()
+            + self.indices.capacity() * size_of::<u32>()
+    }
+
     /// The pick meshes of a zone model's drawn parts.
     #[must_use]
     pub fn from_model(model: &eq_client_assets::ZoneModel) -> Vec<Self> {

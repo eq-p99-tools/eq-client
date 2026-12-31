@@ -2729,6 +2729,7 @@ dependencies = [
  "image",
  "libeq",
  "serde_json",
+ "sysinfo",
  "texpresso",
 ]
 
