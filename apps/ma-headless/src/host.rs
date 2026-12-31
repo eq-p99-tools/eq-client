@@ -1,6 +1,7 @@
 //! A single character and its ordered SDK stream. Session identities stay
 //! distinct even when different workers assign the same admission number.
 mod casting;
+pub(crate) mod journal;
 pub(crate) use casting::Gem;
 mod defense;
 mod healing;
@@ -132,6 +133,7 @@ pub(crate) struct Host {
     shot: Shot,
     melee_ready: Option<Instant>,
     cast: Option<casting::Cast>,
+    journal: journal::Journal,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -167,6 +169,10 @@ impl Host {
         wake: Wake,
         now: Instant,
     ) -> Self {
+        let mut queue = Queue::new(commands, wake);
+        if options.record_trajectories.is_some() {
+            queue.record_skills();
+        }
         let outage = matches!(options.policy, Some(PolicyChoice::Ipc(_))).then_some(now);
         Self {
             slot,
@@ -174,7 +180,7 @@ impl Host {
             options,
             world: ClientWorld::default(),
             bind_zone: None,
-            queue: Queue::new(commands, wake),
+            queue,
             motion: Motion::new(slot),
             air: eq_client_movement::breath::AirState::default(),
             controller: None,
@@ -198,6 +204,7 @@ impl Host {
             shot: Shot::default(),
             melee_ready: None,
             cast: None,
+            journal: journal::Journal::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -305,6 +312,7 @@ impl Host {
             eprintln!("{line}");
         }
         self.admission = Some(admission);
+        self.open_actions(now, admission, &output.members)?;
         self.goal_bound = false;
         self.end_defense(now, output);
         if let Some(agent) = &mut self.controller {
@@ -468,7 +476,9 @@ impl Host {
         if let Err(reason) = self.camp_update(update, now) {
             return self.fail(reason);
         }
+        self.skill_events(Some(update), now);
         let changes = self.apply_world(update, now);
+        self.check_effects(changes.entered || changes.reset.is_some(), now);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
         self.shot_answer(update, now);
@@ -484,6 +494,7 @@ impl Host {
         {
             return self.fail(reason);
         }
+        self.sample_gems(now);
         self.start_clock(now, output);
         self.await_admission(changes.reset);
         let collision = if changes.reset == Some(Reset::Died) {
@@ -521,6 +532,7 @@ impl Host {
                     if !output.timed_out(self.slot) {
                         match agent.terminal(&self.world, collision.as_ref(), now, elapsed) {
                             Ok(record) => {
+                                self.journal.tick = Some((record.tick_id, record.obs.tick_ms));
                                 if let Some(step) = agent.terminal_input(&record) {
                                     self.terminal = Some(step);
                                 }
@@ -981,6 +993,7 @@ impl Host {
             return;
         }
         self.world.tick(now, &self.motion.spells);
+        self.check_effects(false, now);
         self.queue.sample(&self.world, &self.motion, now);
         self.motion.begin_frame();
         self.motion.breathe(
@@ -990,6 +1003,8 @@ impl Host {
             &self.queue,
             now,
         );
+        self.skill_events(None, now);
+        self.sample_gems(now);
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
         if let Some(reason) = self.shutdown_timeout(now) {
@@ -1160,6 +1175,8 @@ impl Host {
                         self.slot
                     );
                 }
+                self.journal.tick = Some((beat.tick_id, beat.tick_ms));
+                self.skill_events(None, now);
                 self.crowded = overflow > 0;
                 self.end_pause(now);
                 output.record(beat.completed);

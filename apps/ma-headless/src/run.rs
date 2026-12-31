@@ -25,6 +25,7 @@ const MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) struct Output {
     pub(crate) scores: score::Scores,
     pub(crate) camps: crate::host::CampZones,
+    pub(crate) members: crate::host::journal::Members,
     writer: Option<TrajectoryWriter>,
     missed: u64,
     spoken: bool,
@@ -127,6 +128,9 @@ impl Clock {
 
 pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     let options = &launches.first().ok_or("no sessions")?.options;
+    if let Some(path) = &options.record_trajectories {
+        crate::host::journal::unused(path, launches.iter().map(|launch| launch.slot))?;
+    }
     let mut cache = args.eq_dir.clone().map(ZoneCache::new);
     if let Some(zone) = args.camp_plan.as_ref().and_then(camp::Plan::escape_zone) {
         cache
@@ -172,6 +176,11 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
     );
     for session in &mut sessions {
         session.stop();
+    }
+    for session in &mut sessions {
+        if session.host.finish_actions(Instant::now()).is_err() {
+            result = result.and(Err("incomplete class recording".into()));
+        }
     }
     for session in sessions {
         let id = session.host.slot;

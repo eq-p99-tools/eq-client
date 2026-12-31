@@ -130,7 +130,203 @@ fn land_heal(rig: &mut Rig) {
 }
 
 fn after_heal() -> Rig {
+    heal_recording(None)
+}
+
+#[test]
+fn class_rows_bind_the_patient_and_separate_the_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run.eqtraj");
+    let log = dir.path().join("run.eqtraj.slot-1.class-actions-v1.jsonl");
+    let mut rig = heal_recording(Some(path.clone()));
+    // A reader can recover complete rows before shutdown, without a footer.
+    rig.host.journal.wait_for_prefix();
+    let prefix = std::fs::read_to_string(&log).unwrap();
+    assert!(prefix.contains("Landed") && !prefix.contains("closed"));
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines = std::fs::read_to_string(&log).unwrap();
+    let rows: Vec<serde_json::Value> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let header = &rows[0]["event"];
+    assert_eq!(header["recording"], "run.eqtraj");
+    assert_eq!(header["header"], "class actions log");
+    assert_eq!(header["version"], 1);
+    assert_eq!(header["client_commit"], env!("CLASS_LOG_COMMIT"));
+    assert_eq!(
+        header["observation_revision"],
+        eq_client_agent::OBSERVATION_REVISION
+    );
+    assert_eq!(rows.last().unwrap()["event"]["closed"], true);
+    for (i, r) in rows.iter().enumerate() {
+        assert_eq!(r["slot"], 1);
+        assert_eq!(r["admission_id"], 7);
+        assert_eq!(r["sequence"], i + 1);
+        assert!(r.get("tick_ms").is_some() && r.get("tick_id").is_some() && r["at_ms"].is_number());
+        assert!(r["event"]["source"].is_string());
+    }
+    let inputs = rows
+        .iter()
+        .find_map(|r| r["event"]["gems"].as_array())
+        .unwrap();
+    assert_eq!(inputs.len(), 8);
+    assert_eq!(inputs[1]["purpose"], "heal");
+    let start = rows
+        .iter()
+        .find(|r| r["event"]["action"] == "cast_gem")
+        .unwrap();
+    let cast = &start["event"];
+    assert_eq!(cast["caster"]["spawn_id"], 9);
+    assert_eq!(cast["caster"]["incarnation"], 7);
+    assert_eq!(cast["target"]["spawn_id"], 42);
+    assert_eq!(cast["list"], "member");
+    let place = usize::try_from(cast["place"].as_u64().unwrap()).unwrap();
+    assert_eq!(cast["bindings"][place], cast["target"]);
+    assert!(cast["target"]["incarnation"].is_number());
+    assert!(cast["target"]["member"].is_number());
+    assert_ne!(cast["target"]["member"], cast["caster"]["member"]);
+    let end = rows
+        .iter()
+        .find(|r| r["event"]["cast_result"] == "Landed")
+        .unwrap();
+    assert_eq!(end["event"]["cast_id"], cast["cast_id"]);
+    assert!(end["at_ms"].as_u64() > start["at_ms"].as_u64());
+    assert!(!lines.contains("Guest") && !lines.contains("Example"));
+    // The next run says so before it signs in or creates its recording.
+    let mut other = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    other.host.options.record_trajectories = Some(path.clone());
+    other.receive(entered(7));
+    assert_eq!(other.host.outcome(), Err("cannot start class log"));
+    let args = args(&[
+        "--eq-dir",
+        "fixture",
+        "--record-trajectories",
+        path.to_str().unwrap(),
+    ]);
+    let clients = args.clients(field).unwrap();
+    assert_eq!(
+        crate::run::run(&args, clients).unwrap_err(),
+        "a class actions log already exists for this recording"
+    );
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_to_string(log).unwrap(), lines);
+}
+
+#[test]
+fn a_press_on_a_target_that_is_gone_keeps_the_rest_of_the_log() {
+    use eq_client_core::{abilities::SkillCommand, stamp::Stamp, targets::TargetState};
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = heal_recording(Some(dir.path().join("run")));
+    rig.host.queue.record_skills();
+    let press = SkillCommand::Use {
+        ability: eq_client_agent::Ability::Kick,
+        target: Some(TargetState {
+            spawn_id: Some(77),
+            revision: 1,
+            available: true,
+        }),
+        in_liquid: false,
+    };
+    let stamp = Stamp {
+        session_id: 7,
+        created: rig.now,
+    };
+    rig.host
+        .queue
+        .deliver(&rig.host.world, ClientCommand::Skill(stamp.on(press)))
+        .unwrap();
+    rig.tick(0);
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("run.slot-1.class-actions-v1.jsonl")).unwrap();
+    let press: serde_json::Value = lines
+        .lines()
+        .find(|line| line.contains("use_ability"))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .unwrap();
+    let target = &press["event"]["target"];
+    assert_eq!(target["spawn_id"], 77);
+    assert_eq!(target["source"], "unknown");
+    assert!(target["incarnation"].is_null() && target["member"].is_null());
+    assert!(lines.lines().last().unwrap().contains("closed"));
+}
+
+#[test]
+fn a_self_buff_must_be_seen_before_its_absence_proves_wear_off() {
+    let dir = tempfile::tempdir().unwrap();
     let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    rig.host.options.record_trajectories = Some(dir.path().join("run"));
+    rig.host.motion.spells = spells::Spells::heal();
+    let mut cache = zone::cache::tests::ready_zone();
+    for update in zone::cache::tests::entry() {
+        rig.host.apply(&update, rig.now, &mut rig.output);
+    }
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 9,
+        percent: 95,
+    }));
+    rig.receive(ClientEvent::World(WorldEvent::ControlAnswer(Admitted {
+        session_id: 7,
+        event: eq_client_core::control::ControlAnswer::Stun {
+            revision: 0,
+            state: eq_client_core::control::StunState::Clear,
+        },
+    })));
+    let me = (9, 0);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.now += Duration::from_millis(50);
+    rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+    rig.host.decide(rig.now, None, &mut rig.output);
+    let tick = rig.host.journal.tick.unwrap();
+    assert_eq!(tick, (1, 50));
+    rig.host.record_start(88, 2, 74, me, rig.now);
+    rig.host.landed(me, 74, rig.now);
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(vec![Some(
+        eq_client_core::Buff {
+            spell_id: 74,
+            caster_level: 1,
+            effect_type: 2,
+            bard_modifier: 10,
+            duration_ticks: 5,
+            counters: 0,
+            caster_id: 9,
+        },
+    )])));
+    rig.now += Duration::from_secs(2);
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
+    rig.host.record_start(89, 2, 74, me, rig.now);
+    rig.host.landed(me, 74, rig.now);
+    rig.host.finish_actions(rig.now).unwrap();
+    let lines =
+        std::fs::read_to_string(dir.path().join("run.slot-1.class-actions-v1.jsonl")).unwrap();
+    let rows: Vec<serde_json::Value> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let ends: Vec<_> = rows
+        .iter()
+        .filter(|r| r["event"]["effect_end"].is_string())
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0]["event"]["effect_end"], "worn_off");
+    assert_eq!(ends[0]["event"]["source"], "seen");
+    assert_eq!(ends[0]["event"]["end_ms"], 2050);
+    assert_eq!(ends[0]["tick_id"], tick.0);
+    assert_eq!(ends[0]["tick_ms"], tick.1);
+    assert_eq!(ends[1]["event"]["effect_end"], "unknown");
+    assert!(ends[1]["event"]["end_ms"].is_null());
+    assert_ne!(ends[0]["event"]["cast_id"], ends[1]["event"]["cast_id"]);
+    for end in ends {
+        assert!(rows.iter().any(|r| r["event"]["effect_start"] == true
+            && r["event"]["cast_id"] == end["event"]["cast_id"]));
+    }
+}
+
+fn heal_recording(path: Option<std::path::PathBuf>) -> Rig {
+    let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+    rig.host.options.record_trajectories = path;
     let mut event = entered(7);
     let ClientEvent::World(WorldEvent::Entered {
         player,
@@ -140,7 +336,7 @@ fn after_heal() -> Rig {
     else {
         unreachable!()
     };
-    capabilities.push(Capability::Casting);
+    capabilities.extend([Capability::Casting, Capability::Abilities]);
     player.class = Some(2);
     player.mana = 100;
     player.posture = Some(eq_client_core::PostureState::Standing);

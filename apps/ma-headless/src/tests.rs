@@ -756,11 +756,14 @@ fn recording_alone_does_not_arm_a_controller() {
         2,
         &["--record-trajectories", "unused", "--eq-dir", "fixture"],
     );
+    let dir = tempfile::tempdir().unwrap();
+    rig.host.options.record_trajectories = Some(dir.path().join("solo.eqtraj"));
     rig.ready(7);
     rig.tick(0);
     assert!(rig.host.goal_bound);
     assert!(!rig.host.controller.as_ref().unwrap().armed());
     assert!(rig.sent.try_recv().is_err());
+    rig.host.finish_actions(rig.now).unwrap();
 }
 
 #[test]

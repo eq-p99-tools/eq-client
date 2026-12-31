@@ -155,7 +155,10 @@ impl Host {
             target: Some(NonZeroU16::new(key.0).ok_or("invalid recipient")?),
         };
         self.queue.sample(&self.world, &self.motion, now);
-        self.cast = Some(Cast::Waiting(self.press(gem, now)?));
+        let attempt = self.press(gem, now)?;
+        self.record_start(attempt.request, slot, attempt.spell, key, now);
+        self.sample_gems(now);
+        self.cast = Some(Cast::Waiting(attempt));
         Ok(())
     }
 
@@ -252,11 +255,39 @@ impl Host {
         if let Some(healer) = &mut self.healer {
             healer.completed(attempt.target, result, now);
         }
+        self.record_result(result, now);
         self.end_cast(result);
         Some(result)
     }
 
+    fn record_result(&mut self, result: ResultOfCast, now: Instant) {
+        if self.options.record_trajectories.is_none() {
+            return;
+        }
+        let Some(Cast::Waiting(a)) = &self.cast else {
+            return;
+        };
+        let (key, spell) = ((a.target, a.revision.unwrap_or(0)), a.spell);
+        let mana = (Some(a.session) == self.world.session_id())
+            .then_some(self.world.vitals().mana)
+            .flatten();
+        let source = if matches!(result, ResultOfCast::TimedOut) {
+            "guessed"
+        } else if self.world.session_id() != Some(a.session) || a.replaced(&self.world) {
+            "seen"
+        } else {
+            "own"
+        };
+        self.record_cast_result(now, &format!("{result:?}"), mana, source);
+        if result == ResultOfCast::Landed {
+            self.landed(key, spell, now);
+        }
+    }
+
     pub(crate) fn finish_cast(&mut self) {
+        let now = Instant::now();
+        self.skill_events(None, now);
+        self.record_result(ResultOfCast::TimedOut, now);
         self.end_cast(ResultOfCast::TimedOut);
     }
 
