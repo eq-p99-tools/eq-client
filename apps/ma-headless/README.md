@@ -281,7 +281,9 @@ The puller checks its own rest, combat and position, and waits if it
 sees a group member under attack. It uses the group window and chat
 to check support. A helper's private goal, connection and rest settings
 cannot block departure. The puller picks the nearest visible NPC matching
-a planned name and spawn area outside camp. A fresh sighting after a fight
+a planned name and spawn area outside camp. It checks every visible candidate
+before the policy's nearby list is limited to 24 actors. The policy and
+recording still receive the same limited list. A fresh sighting after a fight
 can include a creature that appeared during the fight. A kill never rules
 out a visible replacement or a second creature in the same area.
 
