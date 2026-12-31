@@ -27,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::AtomicBool,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread,
@@ -45,6 +45,7 @@ pub(super) struct ZoneAssets {
     pub(super) models: BTreeMap<String, Triangles>,
     pub(super) settings: Settings,
     pub(super) meshes: OnceLock<Option<SizedMeshes>>,
+    cancel_mesh: Arc<AtomicBool>,
     pub(super) parameters: String,
     requests: SyncSender<ModelRequest>,
     definitions: Mutex<Models>,
@@ -84,7 +85,20 @@ impl ZoneAssets {
         Model::Pending
     }
 }
-type Scene = Arc<OnceLock<Option<Arc<ZoneAssets>>>>;
+
+/// The cache owns the build. The builder itself holds the assets and
+/// therefore cannot use their last reference as the cancellation signal.
+/// Both escape scales can share this cell. If eviction beats publication,
+/// the loader drops the last cell reference as soon as it publishes.
+struct Resident(Arc<ZoneAssets>);
+
+impl Drop for Resident {
+    fn drop(&mut self) {
+        self.0.cancel_mesh.store(true, Ordering::Relaxed);
+    }
+}
+
+type Scene = Arc<OnceLock<Option<Resident>>>;
 type Loader = fn(&Path, &str, bool) -> Option<(Arc<ZoneAssets>, Receiver<ModelRequest>)>;
 const KEEP_UNUSED: usize = 2;
 const RETIRING_WORKERS: usize = 2;
@@ -130,7 +144,7 @@ impl ZoneCache {
                 return None;
             }
         }
-        self.scene(key).get()?.clone()
+        Some(self.scene(key).get()?.as_ref()?.0.clone())
     }
 
     // All slots have advanced. Keep both scales until the arrival header
@@ -159,7 +173,8 @@ impl ZoneCache {
                 self.unused.push(name.clone());
             }
         }
-        // Dropping the last scene closes its model queue. Never join here.
+        // The last scene cancels its mesh. Dropping the last asset
+        // reference then closes the model queue. Never join here.
         let excess = self.unused.len().saturating_sub(KEEP_UNUSED);
         if excess > 0 {
             self.zones
@@ -205,7 +220,7 @@ impl ZoneCache {
                         let _ = result.set(None);
                         return;
                     };
-                    let _ = result.set(Some(assets));
+                    let _ = result.set(Some(Resident(assets)));
                     drop(result);
                     let archives = CharacterArchives::default();
                     while let Ok((name, out)) = rx.recv() {
@@ -230,6 +245,7 @@ fn ready(scene: &Scene) -> Result<&ZoneAssets, &'static str> {
     let assets = scene
         .wait()
         .as_ref()
+        .map(|resident| resident.0.as_ref())
         .ok_or("escape zone assets unavailable")?;
     assets
         .meshes
@@ -269,6 +285,7 @@ fn load(
         regions: asset.regions,
         settings,
         meshes: OnceLock::new(),
+        cancel_mesh: Arc::default(),
         parameters,
         requests,
         definitions: Mutex::default(),
@@ -287,6 +304,7 @@ fn load(
             .unwrap_or(Err("worker panicked"));
             match loaded {
                 Ok(source) => eprintln!("navmesh ready for {name} ({source})"),
+                Err(_) if building.cancel_mesh.load(Ordering::Relaxed) => {}
                 Err(reason) => {
                     let _ = building.meshes.set(None);
                     eprintln!("navmesh failed for {name} ({reason})");
@@ -313,9 +331,14 @@ fn load_mesh(
         Some(&assets.collision),
         &assets.settings,
         2,
-        &AtomicBool::new(false),
+        &assets.cancel_mesh,
     )
     .ok_or("build failed or was cancelled")?;
+    // A complete cache hit can win the race with eviction. Do not
+    // spend more time splitting a mesh no resident will use.
+    if assets.cancel_mesh.load(Ordering::Relaxed) {
+        return Err("zone released");
+    }
     if loaded.mesh.polygon_count() == 0 {
         return Err("no walkable polygons");
     }

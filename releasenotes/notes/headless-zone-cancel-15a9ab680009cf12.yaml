@@ -1,0 +1,2 @@
+fixes:
+  - "Headless agents cancel unfinished navigation maps for evicted zones, freeing workers for new zones sooner."
