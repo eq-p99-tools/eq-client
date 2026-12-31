@@ -161,8 +161,9 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   puller checks readiness as for a player tank.
 - Before leaving for a hard spawn or a group of at least three visible
   creatures within 30 units (including the target), the puller needs
-  `ready` from the healer in the last two minutes. It asks `ready?` at
-  most once every five minutes for this check. `yes`, `yep`, `y` and
+  `ready` from the healer in the last two minutes. Once that answer expires, the
+  puller asks again when it needs the check. Unanswered questions
+  repeat at most once every five minutes. `yes`, `yep`, `y` and
   `rdy` also answer the puller's question.
 - If a planned healer dies or leaves, the retreat health threshold
   rises from 30% to 50%. The attacker count and two-death rule still
@@ -174,7 +175,8 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   The tank responds when the creature arrives or strikes the puller
   inside the circle, even from just outside it.
 - Members go to the puller on `help` in group chat or below 30% health
-  within 150 units of camp. On reaching the caller, each member stays
+  within 150 units of camp. A low-health rescue continues until 60%
+  health or the puller returns or leaves that area. On reaching the caller, each member stays
   with them for up to ten seconds to see an attacker strike. The call
   ends when that member can fight the attacker, when the puller returns
   to camp, dies or leaves, or 60 seconds after the call, whichever comes first.
@@ -363,8 +365,9 @@ others across even beyond the distance limit. The listener must have seen
 the speaker in this zone during the run and lost sight of them. Someone
 who died counts again only after they are back in sight. A planned
 agent can reach someone who missed "run". Other members can report a
-crossing throughout the retreat. If camp resumes within 60 seconds of
-the listener calling or hearing "run", the rest of that minute still counts.
+crossing throughout the retreat and for the longer of 60 seconds from
+the call or ten seconds after camp resumes. Stun time does not count
+against the five seconds allowed without progress during an escape.
 If time runs out during a transfer, the agent waits for the next ready
 admission within the original shutdown deadline.
 A member who had to stop and fight first waits for five quiet seconds

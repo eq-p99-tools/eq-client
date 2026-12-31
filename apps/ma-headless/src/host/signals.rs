@@ -629,15 +629,17 @@ impl Host {
     }
 
     pub(crate) fn clear_run(&mut self) {
-        self.finish_retreat_calls();
         self.signals.person_crossing_until = None;
-    }
-
-    /// Retire the orders without restarting the clock for a person's reply.
-    pub(crate) fn finish_retreat_calls(&mut self) {
         self.signals.retreat_call = RetreatCall::Quiet;
         self.signals.crossing = CrossingCall::Quiet;
         self.signals.incoming = None;
+    }
+
+    /// Keep the original minute and allow a late report just after a long fight.
+    pub(crate) fn finish_retreat_calls(&mut self, now: Instant) {
+        let until = self.signals.person_crossing_until;
+        self.clear_run();
+        self.signals.person_crossing_until = until.map(|at| at.max(now + Duration::from_secs(10)));
     }
 
     pub(crate) fn announce_run(&mut self, now: Instant) {
@@ -807,6 +809,10 @@ impl Host {
         });
         self.signals.ask_mana.extend(question.map(|(key, _)| key));
         self.signals.ask_healer = question.map(|_| now);
+    }
+
+    pub(crate) fn healer_answered(&mut self) {
+        self.signals.asked_healer = None;
     }
 
     pub(crate) fn tank_answered(&mut self) {

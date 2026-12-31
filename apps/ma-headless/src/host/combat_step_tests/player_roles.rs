@@ -506,3 +506,39 @@ fn losing_an_agent_healer_also_raises_the_limit_but_no_planned_healer_does_not()
         assert_eq!(matches!(p.tick(2), Phase::Escape(_)), planned_healer);
     }
 }
+
+#[test]
+fn regroup_asks_again_for_a_wanted_hard_pull_after_an_answer_expires() {
+    let mut p = group(false, true);
+    p.tick(0);
+    say(&mut p, 0);
+    p.retry(10);
+    assert_eq!(say(&mut p, 10), ["ready?"]);
+    line_at(&mut p, 0, "Guest", "ready", 11);
+    // No candidate yet. The clock alone does not start a question.
+    p.tick(11);
+    p.tick(132);
+    assert_eq!(say(&mut p, 132), Vec::<String>::new());
+    assert_eq!(p.retry(133), Phase::Hold);
+    assert_eq!(say(&mut p, 133), ["ready?"]);
+    p.retry(145);
+    assert_eq!(say(&mut p, 145), Vec::<String>::new());
+    line_at(&mut p, 0, "Guest", "yep", 146);
+    assert!(matches!(p.retry(146), Phase::WalkOut(_)));
+}
+
+#[test]
+fn regroup_stays_with_a_rescued_puller_until_sixty_percent() {
+    let mut p = far(100., 30);
+    for (t, percent, help) in [
+        (0, 30, false),
+        (1, 29, true),
+        (2, 37, true),
+        (3, 59, true),
+        (4, 60, false),
+        (5, 37, false),
+    ] {
+        hp(&mut p, 0, t, 91, percent);
+        assert_eq!(matches!(p.tick(t), Phase::WalkOut(_)), help, "hp {percent}");
+    }
+}

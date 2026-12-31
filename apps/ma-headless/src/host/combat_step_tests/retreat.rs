@@ -1550,3 +1550,45 @@ fn only_the_dead_are_not_waited_for_at_the_gathering_point() {
         assert_eq!(party.slots[0].host.camp_due(now), dead);
     }
 }
+
+#[test]
+fn regroup_still_hears_a_first_crossing_after_a_long_fight() {
+    for (after, follow) in [(1, true), (9, true), (10, false)] {
+        let mut party = distant_zone_line_party();
+        join_guest(&mut party);
+        line_at(&mut party, 0, "Guest", "run", 1);
+        assert!(matches!(party.tick(1), Phase::Defend(_)));
+        for t in 2..=70 {
+            party.swing(0, t, 42, 9);
+            party.step(t);
+        }
+        party.event(0, 71, WorldEvent::Despawn(42));
+        party.step(71);
+        party.step(76);
+        assert!(!party.slots[0].host.retreat.called());
+        let at = 76 + after;
+        party.event(0, at, WorldEvent::Despawn(96));
+        line_at(&mut party, 0, "Guest", "im in", at);
+        assert_eq!(party.tick(at) == ESCAPE, follow);
+    }
+}
+
+#[test]
+fn regroup_retreat_only_charges_time_free_to_move() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    line(&mut party, 0, "Tarin", "run");
+    assert_eq!(party.tick(1), ESCAPE);
+    let stun = |revision, state| {
+        WorldEvent::ControlAnswer(Admitted {
+            session_id: 7,
+            event: ControlAnswer::Stun { revision, state },
+        })
+    };
+    party.event(0, 3, stun(1, StunState::Stunned));
+    assert_eq!(party.tick(3), ESCAPE);
+    assert_eq!(party.tick(8), ESCAPE);
+    party.event(0, 9, stun(2, StunState::Clear));
+    assert_eq!(party.tick(9), ESCAPE);
+    assert_eq!(party.tick(11), ESCAPE);
+    assert!(matches!(party.tick(12), Phase::Defend(_)));
+}

@@ -347,7 +347,7 @@ fn rescue(plan: &Plan, host: &Host, observer: &Observer, now: Instant) -> Option
     if away <= plan.radius
         || row.hp_pct == Some(0)
         || actor.is_corpse()
-        || !(caring || host.pull_calls(key, now).1 || super::needs_help(row.hp_pct, away))
+        || !(caring || host.pull_calls(key, now).1 || observer.rescuing)
     {
         return None;
     }

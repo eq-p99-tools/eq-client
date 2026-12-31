@@ -19,12 +19,9 @@ pub(crate) use walk::Sight;
 // Rescue limits for a person pulling, measured from the camp anchor.
 const RESCUE_RADIUS: f32 = 150.;
 const RESCUE_BELOW: u8 = 30;
+const RESCUE_UNTIL: u8 = 60;
 const RESCUE_REACH: f32 = 5.;
 const RESCUE_WAIT: Duration = Duration::from_secs(10);
-
-fn needs_help(hp: Option<u8>, gap: f32) -> bool {
-    gap <= RESCUE_RADIUS && hp.is_some_and(|v| v > 0 && v < RESCUE_BELOW)
-}
 
 type Key = (u16, u64);
 
@@ -98,6 +95,7 @@ struct Creature {
 /// Never transfer an identity or a hold across admissions or between clients.
 #[derive(Default)]
 struct Observer {
+    rescuing: bool,
     binding: Option<(u64, Key)>,
     movement: Option<(WorldPosition, Instant)>,
     active: Option<Flight>,
@@ -461,6 +459,17 @@ impl Observer {
             .iter()
             .find(|m| m.spawn_id == Some(puller.0))
             .and_then(|m| m.hp_pct);
+        // A partial heal must not send helpers back to camp. The binding
+        // above resets this decision if the person leaves or is replaced.
+        let threshold = if self.rescuing {
+            RESCUE_UNTIL
+        } else {
+            RESCUE_BELOW
+        };
+        let needs_help = plan.puller_player.is_some()
+            && gap <= RESCUE_RADIUS
+            && health.is_some_and(|hp| hp > 0 && hp < threshold);
+        self.rescuing = needs_help && gap > plan.radius;
         self.remember(view, plan, puller, now);
         for &(key, victim) in &view.swings.seen {
             if victim != puller || local(view.world, key.0) != Some(key) {
@@ -502,7 +511,7 @@ impl Observer {
             *since = now;
         }
         let expired = if plan.puller_player.is_some() {
-            distress || needs_help(health, gap)
+            distress || needs_help
         } else {
             health.is_some_and(|hp| hp < 30)
                 || now.duration_since(flight.tagged) >= Duration::from_secs(60)
