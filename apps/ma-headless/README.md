@@ -715,6 +715,14 @@ They also include `target_tie_rule_version` for the recorder's
 `assists_requested` for the number of assist requests in complete recorded
 frames, whether or not they received an answer.
 
+With target tie rule version 2, the main tank can return to the helpers'
+opponent after a taunt. Protecting another member still comes first.
+After two seconds without a hit on another member, the tank can switch
+if it is fighting alone and a helper's opponent of the same rank has
+over five percentage points less health. The tank remembers each helper's
+last melee swing for five seconds. Helpers keep their existing targets
+as before.
+
 ### Spell recovery after death
 
 During a managed run each caster remembers its eight gem positions across
