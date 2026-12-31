@@ -118,35 +118,37 @@ fn thirty_closer_guards_do_not_hide_a_planned_goblin_from_the_puller() {
 
 #[test]
 fn a_hanging_patrol_gets_a_walkable_destination_without_changing_the_spawn() {
-    let mut party = Party::setup(Some(&mut camp_floor()));
-    party.event(
-        0,
-        0,
-        WorldEvent::Position {
-            spawn_id: 42,
-            position: WorldPosition {
-                x: 30.,
-                y: 60.,
-                z: 6.75,
-                heading: 0.,
+    for height in [6.75, 10.125] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        party.event(
+            0,
+            0,
+            WorldEvent::Position {
+                spawn_id: 42,
+                position: WorldPosition {
+                    x: 30.,
+                    y: 60.,
+                    z: height,
+                    heading: 0.,
+                },
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
             },
-            velocity: [0.; 3],
-            forward: 0.,
-            turn: 0.,
-        },
-    );
-    assert!(matches!(party.tick(0), Phase::WalkOut([30., 60., z]) if z.abs() < 0.001));
-    assert_eq!(
-        party.slots[0]
-            .host
-            .world
-            .spawn(42)
-            .unwrap()
-            .state
-            .position
-            .z,
-        6.75
-    );
+        );
+        assert!(matches!(party.tick(0), Phase::WalkOut([30., 60., z]) if z.abs() < 0.001));
+        assert_eq!(
+            party.slots[0]
+                .host
+                .world
+                .spawn(42)
+                .unwrap()
+                .state
+                .position
+                .z,
+            height
+        );
+    }
 }
 
 #[test]

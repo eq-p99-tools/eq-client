@@ -157,6 +157,10 @@ If a shot is already in flight, the puller waits out the original two
 seconds for confirmation. A confirmed tag still gets an incoming call
 and a trip home. Nobody replaces the tank.
 
+For a creature suspended above its usual footing the puller tries the first
+surface below the sighting. Route and progress checks still apply. This
+doesn't change the height check for a camp or a fixed waypoint.
+
 When a pull is withdrawn, the puller's log gives the slot, numeric target,
 stage (`out`, `tag` or `home`) and reason. For example, `unsupported height`
 means the destination had no usable support before route search. A stalled
