@@ -633,6 +633,46 @@ fn agent_basin(follow: bool, offshore: Option<f32>) {
 }
 
 #[test]
+fn in_water_a_slow_dive_search_survives_air_ticks() {
+    use crate::{
+        driver::{Driver, Frame},
+        fixtures::HeldRoutes,
+    };
+    let (world, mesh) = agent_water(&lake());
+    let bench = Bench::new(world, Vec3::new(-8., -9., 0.), 0.);
+    let jobs = Arc::new(HeldRoutes::default());
+    let mut driver = Driver::with_background(jobs.clone());
+    let goal = eq_client_core::world_position([10., -14., 0.], 0.);
+    for second in 0..=3 {
+        let now = Duration::from_secs(second);
+        let guide = driver
+            .frame(Frame {
+                world: bench.online.world(),
+                client: eq_client_assets::ui::InstalledClient::Titanium,
+                body: bench.body,
+                collision: &bench.collision,
+                mesh: Some(mesh.clone()),
+                instant: bench.now + now,
+                swims: Some(BREATH - now.as_secs_f32() * 5.),
+                airborne: None,
+                now,
+            })
+            .navigate(goal.x, goal.y, goal.z, 1.);
+        if second < 3 {
+            assert!(driver.searching());
+        } else {
+            assert!(
+                guide.is_some_and(|g| g.advance && g.stroke.is_some()),
+                "{guide:?}"
+            );
+        }
+        if second == 2 {
+            assert_eq!(jobs.run(), 1);
+        }
+    }
+}
+
+#[test]
 fn agent_swims_after_a_moving_leader() {
     agent_basin(true, None);
 }

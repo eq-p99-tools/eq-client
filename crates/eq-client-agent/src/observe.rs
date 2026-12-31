@@ -30,9 +30,19 @@ pub struct ObservationInput {
     /// Geometry measured from this snapshot's player position and heading.
     pub nav_hint: NavHintObs,
     /// Current water regions for the host-only pursuit rule.
-    pub water: Option<eq_client_core::movement::CollisionWorld>,
+    pub water: Option<eq_client_movement::driver::SwimCheck>,
     /// Spawn and revision checked by any target-specific navigation query.
     pub nav_target: Option<(u16, u64)>,
+}
+
+impl ObservationInput {
+    fn requires_swim(&self, world: &ClientWorld, actor: &crate::ActorObs) -> bool {
+        actor.kind == crate::ActorKind::Npc
+            && self
+                .water
+                .as_ref()
+                .is_some_and(|water| water.at_actor(world, actor.spawn_id, self.now))
+    }
 }
 
 /// Why the host must withhold a decision and seek fresh evidence.
@@ -109,7 +119,9 @@ pub fn observe<R: Into<crate::ModelRadius>>(
                     (goal, tick.assisted, hold),
                     &resources.group,
                     &radius,
-                    |actor, facts| pursuit.assess(actor, facts, tick.water.as_ref()),
+                    |actor, facts| {
+                        pursuit.assess(actor, facts, tick.requires_swim(world, actor));
+                    },
                 )
                 .ok_or(ObservationGap::Admission)
         };
@@ -1302,7 +1314,7 @@ mod tests {
         assert_eq!(intent.combat.auto_attack, Some(true));
         scene.goals.chases.constrain(&mut intent.locomotion);
         let crate::LocomotionIntent::FaceHeading(heading) = intent.locomotion else {
-            panic!("must face the runner without closing the gap");
+            panic!("must face the opponent without closing the gap");
         };
         assert!((heading - 384.).abs() < 0.001);
     }
@@ -1403,30 +1415,64 @@ mod tests {
         }
     }
 
+    fn water_at(top: f32) -> eq_client_movement::driver::SwimCheck {
+        use eq_client_movement::fixtures::{Pool, client, solid_box};
+        let floor = solid_box([-30., -21., -30.].into(), [30., -20., 30.].into());
+        eq_client_movement::driver::SwimCheck {
+            client: client(),
+            height: 10.,
+            collision: eq_client_core::movement::CollisionWorld::new(floor)
+                .unwrap()
+                .with_liquids(Pool {
+                    top,
+                    liquid: eq_client_core::movement::Liquid::Water,
+                }),
+        }
+    }
+
+    #[test]
+    fn in_water_keep_defending_self_and_group() {
+        for victim in [7, 22] {
+            let mut scene = before_contact();
+            scene.hit(8, victim);
+            let mut tick = scene.tick();
+            tick.water = Some(water_at(10.));
+            let frame = scene.frame(tick).unwrap();
+            let actor = frame.target.as_ref().unwrap();
+            assert!(actor.combat.is_hitting_me || actor.combat.hitting_group_member == Some(22));
+            strikes_in_place(&scene, frame);
+        }
+    }
+
+    #[test]
+    fn in_water_a_wading_target_is_still_available() {
+        for (level, height, allowed) in [(0.1, 10., true), (0.1, 6., false), (10., 10., false)] {
+            let mut scene = before_contact();
+            let mut tick = scene.tick();
+            tick.water = Some(eq_client_movement::driver::SwimCheck {
+                height,
+                ..water_at(level)
+            });
+            assert_eq!(
+                scene
+                    .frame(tick)
+                    .unwrap()
+                    .target
+                    .unwrap()
+                    .combat
+                    .goal_authorized,
+                allowed
+            );
+        }
+    }
+
     #[test]
     fn water_ends_the_pursuit_until_fresh_contact() {
-        use eq_client_core::movement::{CollisionWorld, Liquid, Liquids};
-        struct Lake;
-        impl Liquids for Lake {
-            fn within(&self, _: glam::Vec3, _: glam::Vec3) -> Option<Box<dyn Liquids>> {
-                Some(Box::new(Lake))
-            }
-            fn liquid_at(&self, _: glam::Vec3) -> Option<Liquid> {
-                Some(Liquid::Water)
-            }
-            fn passes_through(&self, _: glam::Vec3, _: glam::Vec3, liquid: Liquid) -> bool {
-                liquid == Liquid::Water
-            }
-        }
         let mut scene = moving_runner();
         assert!(chase_at(&mut scene, 30., 1).goal_has_live_target);
         let mut tick = scene.tick();
         tick.elapsed = Duration::from_secs(2);
-        tick.water = Some(
-            CollisionWorld::new([[[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]])
-                .unwrap()
-                .with_liquids(Lake),
-        );
+        tick.water = Some(water_at(10.));
         let wet = scene.frame(tick).unwrap();
         assert!(!wet.goal_has_live_target);
         assert!(!chase_at(&mut scene, 28., 3).goal_has_live_target);

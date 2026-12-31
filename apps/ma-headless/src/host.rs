@@ -291,6 +291,7 @@ impl Host {
             ready: queue::READY,
             velocity: self.motion.velocity(),
             in_liquid: self.motion.in_liquid(&self.world),
+            swimming: self.motion.swimming(&self.world),
             attack_on_assist: false,
         })
     }

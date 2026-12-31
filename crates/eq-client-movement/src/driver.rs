@@ -88,7 +88,8 @@ struct Scope {
     moves: Moves,
     body: [f32; 3],
     destination: Destination,
-    swims: Option<f32>,
+    // Air ticks change the next search budget, not the identity of this route.
+    can_swim: bool,
 }
 
 // Half a movement sample, like a route's last waypoint. A mesh endpoint
@@ -347,6 +348,32 @@ pub fn spawn_waypoint(
     }
 }
 
+/// The local swimmer and the scene used to check an opponent's footing.
+pub struct SwimCheck {
+    /// Current zone with the player's swim origin.
+    pub collision: CollisionWorld,
+    /// Model scale used to place the opponent's feet.
+    pub client: InstalledClient,
+    /// The local player's collision height.
+    pub height: f32,
+}
+
+impl SwimCheck {
+    /// Would the player need to swim to stand at this actor's feet?
+    pub fn at_actor(&self, world: &ClientWorld, id: u16, now: std::time::Instant) -> bool {
+        world.spawn(id).is_some_and(|spawn| {
+            let (feet, _) = actor_soles(
+                world,
+                self.client,
+                &self.collision,
+                &spawn.state,
+                spawn.carried(world.generation(), now),
+            );
+            self.collision.in_swimmable_water(feet, self.height)
+        })
+    }
+}
+
 // The inferred soles, and how far below them the actor's floor may lie.
 fn actor_soles(
     world: &ClientWorld,
@@ -470,7 +497,7 @@ impl<'a> Step<'a> {
             moves: Moves::of(world),
             body: dimensions,
             destination,
-            swims: self.frame.swims,
+            can_swim: self.frame.swims.is_some(),
         };
         let same_mesh = match (&self.driver.mesh, &self.frame.mesh) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -576,15 +603,6 @@ impl<'a> Step<'a> {
             &target.state,
             carried,
         );
-        if target.state.kind == SpawnKind::Npc
-            && ground
-                .collision
-                .liquid_at(Vec3::from_array(render_position(carried)))
-                == Some(eq_client_core::movement::Liquid::Water)
-        {
-            self.driver.clear();
-            return None;
-        }
         // Beside an actor at a ledge or afloat, a lower floor is no reason
         // to leave its level.
         let actor = if ground.reached(soles, desired_range)
@@ -598,11 +616,12 @@ impl<'a> Step<'a> {
         };
         // A leader moving underwater must not restart a refused search
         // on every position update. A return to land permits an immediate try.
-        if self
-            .driver
-            .retry
-            .as_ref()
-            .is_some_and(|retry| self.frame.now < retry.after)
+        if !ground.reached(actor, desired_range)
+            && self
+                .driver
+                .retry
+                .as_ref()
+                .is_some_and(|retry| self.frame.now < retry.after)
             && ground
                 .collision
                 .in_swimmable_water(actor, self.frame.body.height)
@@ -957,6 +976,71 @@ mod tests {
             now: Duration::ZERO,
             instant: std::time::Instant::now(),
         }
+    }
+
+    #[test]
+    fn in_water_a_failed_bank_stays_skipped_when_air_drops() {
+        use eq_client_core::movement::navmesh::Settings;
+        let (session, _) = actor();
+        let triangles = crate::fixtures::solid_box([-60., -3., -60.].into(), [60., 0., 60.].into());
+        let collision = CollisionWorld::new(triangles.clone()).unwrap();
+        let mesh = Arc::new(
+            NavMesh::build_in(
+                &triangles,
+                Some(&collision),
+                &Settings::walker(BODY.height),
+                1,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap()
+            .0,
+        );
+        let mut driver = Driver::default();
+        let step = |budget| Frame {
+            swims: Some(budget),
+            mesh: Some(mesh.clone()),
+            ..frame(&session, &collision)
+        };
+        driver.frame(step(20.)).start(Destination::Shore).unwrap();
+        // The first exit cannot be reached. The second is on our island.
+        let exits = Arc::new(std::sync::OnceLock::from(vec![
+            Vec3::Y * 80.,
+            Vec3::X * 20.,
+        ]));
+        driver.banks = Some(Banks {
+            exits: exits.clone(),
+            index: 0,
+        });
+        for _ in 0..10 {
+            driver.frame(step(20.)).recover();
+            if driver.failure().is_some() {
+                break;
+            }
+        }
+        assert_eq!(driver.banks.as_ref().unwrap().index, 1);
+        let guide = driver.frame(step(15.)).recover().unwrap();
+        assert!(guide.heading.is_some() && guide.advance);
+        assert!(Arc::ptr_eq(&driver.banks.as_ref().unwrap().exits, &exits));
+    }
+
+    #[test]
+    fn in_water_face_an_attacker_in_reach() {
+        let (mut session, _) = actor();
+        let mut state = session.world.spawn(2).unwrap().state.clone();
+        state.kind = SpawnKind::Npc;
+        state.pet_owner = None;
+        state.position = at(4.);
+        session.spawn_entry(2, state);
+        let revision = session.world.spawn(2).unwrap().revision;
+        let pool = floor().with_liquids(crate::tests::Pool {
+            top: 4.,
+            liquid: eq_client_core::movement::Liquid::Water,
+        });
+        let guide = Driver::default()
+            .frame(frame(&session, &pool))
+            .stick(2, revision, 5., false)
+            .unwrap();
+        assert!(guide.heading.is_some() && !guide.advance);
     }
 
     #[test]

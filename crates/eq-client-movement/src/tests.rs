@@ -3172,43 +3172,7 @@ fn past_climb(
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct Pool {
-    pub(crate) top: f32,
-    pub(crate) liquid: Liquid,
-}
-
-impl Liquids for Pool {
-    fn body_region(&self, origin: Vec3) -> Option<u8> {
-        Some(if self.liquid_at(origin).is_some() {
-            5
-        } else {
-            0
-        })
-    }
-    fn liquid_at(&self, point: Vec3) -> Option<Liquid> {
-        (point.y <= self.top).then_some(self.liquid)
-    }
-    fn passes_through(&self, from: Vec3, to: Vec3, liquid: Liquid) -> bool {
-        liquid == self.liquid && from.y.min(to.y) <= self.top
-    }
-    fn first_outside(&self, from: Vec3, to: Vec3, liquid: Liquid) -> Option<std::ops::Range<f64>> {
-        if liquid != self.liquid || from.y > self.top {
-            return Some(0.0..1.0);
-        }
-        let (from, to, top) = (f64::from(from.y), f64::from(to.y), f64::from(self.top));
-        (to > top).then_some(((from - top) / (from - to))..1.0)
-    }
-    fn water_surface_exit(&self, from: Vec3, to: Vec3) -> bool {
-        self.liquid == Liquid::Water && from.y <= self.top && to.y > self.top
-    }
-    fn liquid_surface(&self, top: Vec3, bottom: f32) -> Option<(f32, Liquid)> {
-        (top.y > self.top && bottom < self.top).then_some((self.top, self.liquid))
-    }
-    fn within(&self, low: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
-        (low.y <= self.top).then(|| Box::new(self.clone()) as _)
-    }
-}
+pub(crate) use crate::fixtures::Pool;
 
 /// Water below 0 on the near side of a rim at x = 0, as a zone's pool
 /// region stops at its wall, and as far as this from it.

@@ -413,7 +413,11 @@ impl Motion {
                 target_reachable: None,
                 clearance_rays: clearance(&floor.collision, origin, at.heading),
             },
-            water: Some(floor.collision.clone()),
+            water: Some(eq_client_movement::driver::SwimCheck {
+                collision: floor.collision.clone(),
+                client: floor.client,
+                height: floor.body.height,
+            }),
             nav_target: sight.map(|(key, _)| key),
         })
     }
@@ -449,6 +453,13 @@ impl Motion {
     pub(super) fn velocity(&self) -> [f32; 3] {
         self.command_velocity.unwrap_or([0.; 3])
     }
+    pub(super) fn swimming(&self, world: &ClientWorld) -> bool {
+        self.ground
+            .as_ref()
+            .zip(world.player())
+            .is_some_and(|(g, p)| g.body.swimming(&g.collision, p.position))
+    }
+
     pub(super) fn in_liquid(&self, world: &ClientWorld) -> bool {
         self.ground
             .as_ref()

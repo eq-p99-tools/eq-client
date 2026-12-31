@@ -39,6 +39,8 @@ pub struct CommandContext {
     pub velocity: [f32; 3],
     /// Liquid state supplied to the ordinary skill command.
     pub in_liquid: bool,
+    /// Whether the local body would swim at this position.
+    pub swimming: bool,
     /// Whether an assist reply could automatically enable attack. An agent
     /// may only assist while that behavior is disabled for its replies.
     pub attack_on_assist: bool,
@@ -91,7 +93,7 @@ impl CommandContext {
                 let posture = match choice {
                     PostureChoice::Stand => Posture::Standing,
                     PostureChoice::Sit if world.attack().on() => return Err(Why::InCombat),
-                    PostureChoice::Sit if self.in_liquid => return Err(Why::PostureConflict),
+                    PostureChoice::Sit if self.swimming => return Err(Why::PostureConflict),
                     PostureChoice::Sit => Posture::Sitting,
                 };
                 ClientCommand::Posture(stamp.on(PostureCommand::Set {
@@ -477,6 +479,7 @@ pub(crate) mod tests {
             },
             velocity: [0.0; 3],
             in_liquid: false,
+            swimming: false,
             attack_on_assist: false,
         };
         (w, context, key)
@@ -488,6 +491,8 @@ pub(crate) mod tests {
         let sit = || CombatRequest::Posture(PostureChoice::Sit);
         assert!(ctx.command(&w, sit()).is_ok());
         ctx.in_liquid = true;
+        assert!(ctx.command(&w, sit()).is_ok());
+        ctx.swimming = true;
         assert_eq!(ctx.command(&w, sit()), Err(Why::PostureConflict));
     }
 

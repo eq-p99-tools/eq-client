@@ -440,6 +440,11 @@ Confirmed water breathing removes the time limit. A surface route that
 keeps the head in air can use a known empty counter. If a route fails in
 deep water, the agent aims up while looking for a way to a nearby bank.
 
+A swimmer who reaches a leader or waypoint stays there while the
+travel request remains active. Agents can sit in shallow water. They
+defend themselves and the group against attackers in water but do not
+swim after opponents.
+
 At logout a submerged swimmer first tries to swim straight up. If the
 confirmed height fails to rise by half a unit in two seconds, the slot
 camps in place. A drifting swimmer waits for the outstanding movement

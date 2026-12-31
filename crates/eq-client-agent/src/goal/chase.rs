@@ -340,19 +340,16 @@ impl Pursuit<'_> {
         false
     }
 
-    pub(crate) fn assess(
-        &mut self,
-        actor: &mut ActorObs,
-        facts: TargetEvidence,
-        water: Option<&eq_client_core::movement::CollisionWorld>,
-    ) {
-        let swimming = actor.kind == ActorKind::Npc
-            && water.is_some_and(|w| {
-                w.liquid_at(eq_client_core::render_vector(actor.pos).into())
-                    == Some(eq_client_core::movement::Liquid::Water)
-            });
+    pub(crate) fn assess(&mut self, actor: &mut ActorObs, facts: TargetEvidence, swimming: bool) {
+        // Water ends pursuit, but never revokes an existing right to defend.
         if swimming {
-            actor.combat.goal_authorized = false;
+            if !actor.combat.is_hitting_me && actor.combat.hitting_group_member.is_none() {
+                actor.combat.goal_authorized = false;
+            } else if actor.combat.in_melee_range {
+                self.state
+                    .in_reach
+                    .insert((actor.spawn_id, actor.revision), heading_to(self.me, actor));
+            }
         }
         if let Some(filter) = self.tag_filter {
             actor.combat.goal_authorized &= filter.matches(actor);

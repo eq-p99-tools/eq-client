@@ -85,6 +85,23 @@ fn sinking_at(z: f32) -> (Rig, ZoneCache, Stamp, WorldPosition) {
 }
 
 #[test]
+fn in_water_sitting_depends_on_swimming_not_wet_feet() {
+    use eq_client_agent::{CombatRequest, PostureChoice};
+    for (z, can_sit) in [(3., true), (-1., false)] {
+        let mut rig = Rig::new(24, &["--policy", "heuristic", "--eq-dir", "fixture"]);
+        let mut cache = zone::cache::tests::deep_water();
+        admit_with(&mut rig, &[Capability::Swimming], |player, _| {
+            player.position.z = z;
+        });
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        let ctx = rig.host.commands(rig.now).unwrap();
+        assert!(ctx.in_liquid);
+        let result = ctx.command(&rig.host.world, CombatRequest::Posture(PostureChoice::Sit));
+        assert_eq!(result.is_ok(), can_sit, "{result:?}");
+    }
+}
+
+#[test]
 fn a_submerged_swimmer_surfaces_before_camping() {
     let (mut rig, mut cache, drift, mut position) = sinking_at(-10.);
     answer(&mut rig, drift, position, None);

@@ -15,6 +15,17 @@ pub struct PlayerBody {
 }
 
 impl PlayerBody {
+    /// Sample swim depth at the accepted player position, even on frames
+    /// where no movement step ran.
+    pub fn swimming(
+        &self,
+        collision: &eq_client_core::movement::CollisionWorld,
+        position: eq_client_core::WorldPosition,
+    ) -> bool {
+        let origin = glam::Vec3::from_array(eq_client_core::render_position(position));
+        collision.in_swimmable_water(origin - glam::Vec3::Y * self.feet_offset, self.height)
+    }
+
     /// The walker size the player plans on the navigation mesh by: its
     /// drawn size, but never shorter than its collision height, so the mesh
     /// offers no way its body's own checks would refuse. Its size alone

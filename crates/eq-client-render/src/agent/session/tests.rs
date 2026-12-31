@@ -92,6 +92,7 @@ fn frame<'a>(
         ready: sender.readiness(world),
         velocity: [0.; 3],
         in_liquid: false,
+        swimming: false,
         attack_on_assist: false,
     };
     SimulationFrame {
