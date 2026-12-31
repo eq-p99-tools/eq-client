@@ -9,6 +9,8 @@ use eq_network_game::appearance::AppearanceChange;
 use glam::Vec3;
 use std::time::Duration;
 
+mod routes;
+
 fn run(bench: &mut Bench, frames: usize) {
     for _ in 0..frames {
         for request in bench
@@ -119,6 +121,11 @@ fn suspended(mode: FlyMode, height: f32, ground: CollisionWorld) -> Bench {
     bench.controls.granted.speed = Some(29.87);
     bench.controls.granted.strafe_speed = Some(27.0);
     bench.controls.granted.backward_speed = Some(12.0);
+    suspend(&mut bench, mode);
+    bench
+}
+
+fn suspend(bench: &mut Bench, mode: FlyMode) {
     if mode == FlyMode::Off {
         bench.spells = Some(&Levitate);
         bench.news([WorldEvent::SpellEffect(eq_client_core::SpellEffect {
@@ -142,7 +149,6 @@ fn suspended(mode: FlyMode, height: f32, ground: CollisionWorld) -> Bench {
         &bench.online.world,
         bench.spells
     ));
-    bench
 }
 
 #[test]
@@ -161,10 +167,10 @@ fn suspension_keeps_the_granted_pace_on_ground_over_a_drop_and_in_the_air() {
                 run(&mut bench, 6);
                 let start = bench.origin();
                 bench.hold(&[act]);
-                run(&mut bench, 40);
+                run(&mut bench, 100);
                 let distance = (bench.origin() - start).with_y(0.0).length();
                 assert!(
-                    (distance - speed * 2.0).abs() < 0.2,
+                    (distance - speed * 5.0).abs() < 0.2,
                     "{mode:?} {height} {act:?} {distance}"
                 );
             }

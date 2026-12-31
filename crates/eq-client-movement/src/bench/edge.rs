@@ -23,7 +23,7 @@ fn floor(y: f32, a: f32, b: f32) -> [[[f32; 3]; 3]; 2] {
 }
 
 /// Two floors 40 wide that meet at `x` 0 in a face `height` tall.
-fn ledge(height: f32) -> Vec<[[f32; 3]; 3]> {
+pub(super) fn ledge(height: f32) -> Vec<[[f32; 3]; 3]> {
     let mut ground = floor(0.0, -40.0, 0.0).to_vec();
     ground.extend(floor(height, 0.0, 40.0));
     ground.extend([
@@ -92,7 +92,7 @@ pub(super) fn routed(
 /// looked by then, as before the client takes the session's news.
 pub(super) fn followed(
     mut bench: Bench,
-    (mesh, scene): (NavMesh, &CollisionWorld),
+    (mesh, scene): (impl Into<Option<NavMesh>>, &CollisionWorld),
     goal: Vec3,
     length: Duration,
     leap: impl FnOnce(Leap) -> Leap,
@@ -119,10 +119,11 @@ pub(super) fn followed(
             .map(leap),
         ..crate::ledges(client, seen, body, down)
     };
-    let mut route = Route::new(start, goal, 2.0, bench.body.height)
-        .with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))))
-        .with_exact_height()
-        .with_ledges(ledges);
+    let mut route = Route::new(start, goal, 2.0, bench.body.height);
+    if let Some(mesh) = mesh.into() {
+        route = route.with_navigator(Box::new(MeshNavigator::new(Arc::new(mesh))));
+    }
+    let mut route = route.with_exact_height().with_ledges(ledges);
     let mut now = Duration::ZERO;
     for _ in 0..4_000 {
         let feet = bench.origin() - Vec3::Y * 3.0;
@@ -130,6 +131,13 @@ pub(super) fn followed(
         route.walks_as(bench.collision.body_sphere(), Vec::new());
         let airborne = bench.controls.vertical.airborne.as_ref();
         let falling = airborne.is_some_and(|flight| flight.peak().is_some());
+        if falling
+            && airborne.is_some_and(|flight| flight.velocity().abs() < 0.001)
+            && crate::levitation::active(client, &bench.online.world, bench.spells)
+            && crate::walking::reached(feet, goal, 2.0)
+        {
+            return Ok(feet);
+        }
         match route.next_with(&world, (feet, falling), goal, 4096, now) {
             RouteStep::Arrived if !route.partial() => return Ok(feet),
             RouteStep::Searching => bench.script.acts = ActSet::NONE,
