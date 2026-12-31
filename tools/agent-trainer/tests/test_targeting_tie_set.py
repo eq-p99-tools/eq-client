@@ -1756,6 +1756,37 @@ def _melee_hit(attacker_id: int, defender_id: int, *, damage: int = 1) -> AgentE
     )
 
 
+@pytest.mark.parametrize("restart", [None, "melee", "spell"])
+def test_shield_returns_do_not_restart_tank_quiet_time(restart: str | None) -> None:
+    tank = make_actor(spawn_id=91, hp_pct=80, is_hitting_me=True)
+    other = make_actor(spawn_id=92, hp_pct=40, is_hitting_me=True)
+    swing = _melee_hit(107, 92)
+    spell = dataclasses.replace(_melee_hit(92, 107, damage=3), is_melee=False)
+    plain = spell.to_wire()
+    assert isinstance(plain, dict) and "is_damage_shield" not in plain["CombatHit"]
+    raw = {"CombatHit": {**plain["CombatHit"], "is_damage_shield": True}}
+    shield = AgentEvent.from_wire(raw)
+    focus = TankFocus()
+
+    def stays(ms: int, *events: AgentEvent) -> bool:
+        obs = _tank_focus_obs(tick_ms=ms, target=tank, nearby=(tank, other), events=events)
+        focus.observe(obs)
+        tie = compute_target_tie_set(
+            obs, (tank, other), target_tie_rule_version=3, tank_focus=focus
+        )
+        return tie.present_target_keeps
+
+    assert stays(0, _melee_hit(91, 107), swing, shield)
+    extra = () if restart is None else (spell if restart == "spell" else _melee_hit(92, 107),)
+    assert stays(1_999, swing, shield, *extra)
+    assert stays(2_000, swing, shield) == (restart is not None)
+    if restart:
+        assert stays(3_998, swing, shield)
+        assert not stays(3_999, swing, shield)
+    assert shield.to_wire() == raw
+    assert AgentEvent.from_wire(plain) == spell
+
+
 def test_version_2_tank_rejoin_quiet_window_and_five_second_swing_memory() -> None:
     """Version 2 lets MainTank rejoin a helper's weaker enemy after 2 s quiet (5 s swings)."""
     mob_tank = make_actor(
@@ -2079,10 +2110,64 @@ def test_version_2_grading_and_training_supervision_rewards_rejoin_and_keeps_v1_
     assert bool(loaded_gap[1].target_present_keeps[0])
 
 
+@pytest.mark.parametrize("marked", [False, True])
+def test_recording_rule_selects_shield_behavior(tmp_path: Path, marked: bool) -> None:
+    """Read the same events under both rules, including a rule 3 file with no marks."""
+    cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
+    oth = make_actor(spawn_id=92, revision=12, distance=6.0, hp_pct=40, is_hitting_me=True)
+    hit = dataclasses.replace(
+        _melee_hit(92, 108, damage=3), is_melee=False, is_damage_shield=marked
+    )
+    obs = _tank_focus_obs(
+        tick_ms=1_000, target=cur, nearby=(cur, oth), events=(_melee_hit(108, 92), hit)
+    )
+    hdr = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=1, device="cpu", use_bf16=False)
+    paths = []
+    for version in (2, 3):
+        frame = _frame(
+            obs,
+            agent_id=1,
+            session_id=version,
+            episode_id=1,
+            tick_id=0,
+            target_action=TargetAction(kind="Select", spawn_id=92, revision=12),
+        )
+        path = tmp_path / f"tank_v{version}.eqtraj"
+        write_eqtraj(path, hdr, [frame])
+        write_recording_report(
+            path,
+            RecordingReport(
+                frames=1,
+                bytes=path.stat().st_size,
+                lost=0,
+                error=None,
+                observation_revision=5,
+                target_tie_rule_version=version,
+            ),
+        )
+        paths.append(path)
+    episodes = load_episodes_from_paths(paths, cfg)
+    assert len(episodes) == 2
+    assert {ep.target_tie_rule_version for ep in episodes} == {2, 3}
+    for ep in episodes:
+        stays = ep.target_tie_rule_version == 2 or not marked
+        assert ep.target_present_keeps is not None
+        assert bool(ep.target_present_keeps[0]) == stays
+        assert ep.target_loss_suppressed is not None
+        assert bool(ep.target_loss_suppressed[0]) == stays
+
+
 def test_unknown_target_tie_rule_version_is_refused(tmp_path: Path) -> None:
     """Any unsupported `target_tie_rule_version` raises a clear ValueError at every entry point."""
-    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
-        validate_target_tie_rule_version(3)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=4"):
+        validate_target_tie_rule_version(4)
     with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=0"):
         validate_target_tie_rule_version(0)
     with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=True"):
@@ -2090,20 +2175,20 @@ def test_unknown_target_tie_rule_version_is_refused(tmp_path: Path) -> None:
 
     cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
     obs = _tank_focus_obs(tick_ms=1_000, target=cur, nearby=(cur,))
-    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
-        compute_target_tie_set(obs, (cur,), target_tie_rule_version=3)
-    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=4"):
+        compute_target_tie_set(obs, (cur,), target_tie_rule_version=4)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=4"):
         build_target_training_supervision(
-            obs, (cur,), TARGET_PTR_NO_CHANGE, target_tie_rule_version=3
+            obs, (cur,), TARGET_PTR_NO_CHANGE, target_tie_rule_version=4
         )
 
     f0 = _frame(obs, agent_id=1, session_id=9, episode_id=1, tick_id=0)
     cfg = BCTrainConfig(burn_in=0, train_len=1, device="cpu", use_bf16=False)
-    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
-        prepare_episode((1, 9, 1), [f0], cfg, target_tie_rule_version=3)
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=4"):
+        prepare_episode((1, 9, 1), [f0], cfg, target_tie_rule_version=4)
 
     # Also refused by `load_episodes_from_paths` (even with `allow_legacy_recordings=True`)!
-    bad_path = tmp_path / "tank_v3.eqtraj"
+    bad_path = tmp_path / "tank_v4.eqtraj"
     hdr = TrajectoryFileHeader(
         schema_version=OBS_SCHEMA_VERSION,
         created_unix_ms=1_766_800_000_000,
@@ -2121,19 +2206,19 @@ def test_unknown_target_tie_rule_version_is_refused(tmp_path: Path) -> None:
             error=None,
             observation_revision=OBSERVATION_REVISION,
             group_lines_spoken=False,
-            target_tie_rule_version=3,
+            target_tie_rule_version=4,
             assists_requested=0,
         ),
     )
     with pytest.raises(
         ValueError,
         match=(
-            r"Unsupported target_tie_rule_version=3 in tank_v3\.eqtraj; "
-            r"supported versions are \[1, 2\]"
+            r"Unsupported target_tie_rule_version=4 in tank_v4\.eqtraj; "
+            r"supported versions are \[1, 2, 3\]"
         ),
     ):
         load_episodes_from_paths([bad_path], cfg)
-    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=3"):
+    with pytest.raises(ValueError, match="Unsupported target_tie_rule_version=4"):
         load_episodes_from_paths(
             [bad_path],
             BCTrainConfig(burn_in=0, train_len=1, device="cpu", allow_legacy_recordings=True),
@@ -2176,16 +2261,18 @@ def test_build_tank_focus_snapshots_resets_on_session_revision_and_role_change()
     assert not snaps_solo[1].helped((92, 12))
 
 
-def test_version_2_omits_five_seconds_after_gap_from_target_grading_and_loss(
+@pytest.mark.parametrize("version", [2, 3])
+def test_tank_omits_five_seconds_after_gap_from_target_grading_and_loss(
     tmp_path: Path,
+    version: int,
 ) -> None:
-    """After a gap without an explicit reset, Version 2 omits 5 s of MainTank target grading."""
+    """After a gap without an explicit reset, both rules omit 5 s of tank grading."""
     cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
     oth = make_actor(spawn_id=92, revision=12, distance=6.0, hp_pct=40, is_hitting_me=True)
 
     # f0 before gap: helper swings at 92. Gap drops frames.
     # f1 (1100 ms, +0 ms) & f2 (6099 ms, +4999 ms): inside 5 s post-gap warmup -> omitted!
-    # f3 (6100 ms, +5000 ms): warmup expired -> normal Version 2 grading resumes!
+    # f3 (6100 ms, +5000 ms): warmup expired -> normal grading resumes!
     f0 = _frame(
         _tank_focus_obs(
             tick_ms=1_000, target=cur, nearby=(cur, oth), events=(_melee_hit(108, 92),)
@@ -2226,7 +2313,7 @@ def test_version_2_omits_five_seconds_after_gap_from_target_grading_and_loss(
         debug_text_included=False,
         host_kind="Headless",
     )
-    gap_path = tmp_path / "tank_v2_gap_5s.eqtraj"
+    gap_path = tmp_path / f"tank_v{version}_gap_5s.eqtraj"
     write_eqtraj(gap_path, hdr, [f0, f1, f2, f3])
     write_recording_report(
         gap_path,
@@ -2237,7 +2324,7 @@ def test_version_2_omits_five_seconds_after_gap_from_target_grading_and_loss(
             error=None,
             observation_revision=OBSERVATION_REVISION,
             group_lines_spoken=False,
-            target_tie_rule_version=2,
+            target_tie_rule_version=version,
             assists_requested=0,
             gaps=(RecordingGap(after_frames=1, lost=1),),
         ),

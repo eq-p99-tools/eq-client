@@ -418,7 +418,7 @@ def predict_simple_baseline_tick(
 
     Never reads recorded intents or future ticks, and applies the same target-mutation barrier
     as live serving:
-    - Target: keep a living permitted target (except Version 2 MainTank rejoin to a helper's
+    - Target: keep a living permitted target (except versions 2 and 3 MainTank rejoin to a helper's
       weaker same-rank opponent); otherwise assist on `AssistMember`, select the goal target
       on `EngageTarget`, or pick the nearest permitted living NPC (attacking me first).
     - Auto-attack: turn on when a living permitted target is selected and unmasked; turn off when
@@ -594,7 +594,7 @@ def prepare_episode(
             f"tank_focus_states length ({len(tank_focus_states)}) must match frames ({n})"
         )
     resolved_focus_states: Sequence[TankFocus] | None = None
-    if resolved_tie_rule_version == 2:
+    if resolved_tie_rule_version >= 2:
         resolved_focus_states = (
             tank_focus_states
             if tank_focus_states is not None
@@ -2319,7 +2319,7 @@ def load_episodes_from_paths(
             group_file_revisions.add(file_obs_rev)
         tank_targets = _tank_targets_by_frame(res.frames, gap_offsets) if file_is_group else []
         tank_focus_snaps = (
-            build_tank_focus_snapshots(res.frames, gap_offsets) if resolved_tie_ver == 2 else []
+            build_tank_focus_snapshots(res.frames, gap_offsets) if resolved_tie_ver >= 2 else []
         )
 
         def _seg_tank_targets(

@@ -31,6 +31,7 @@ fn hit(from: u16, to: u16) -> AgentEvent {
         defender_id: Some(to),
         damage: 1,
         is_melee: true,
+        is_damage_shield: false,
     }
 }
 
@@ -92,6 +93,41 @@ fn tank_taunts_the_add_and_rejoins_the_helpers_once_after_each_attack() {
         confirm(&mut step);
         assert_eq!(tank.decide(&step).combat.target, None);
         advance(&mut step, 100);
+    }
+}
+
+#[test]
+fn shield_damage_does_not_postpone_rejoining_but_a_new_attack_does() {
+    let shield: AgentEvent = serde_json::from_value(serde_json::json!({
+        "CombatHit": {"attacker_id": 92, "defender_id": 8, "damage": 3,
+                      "is_melee": false, "is_damage_shield": true}
+    }))
+    .unwrap();
+    let spell: AgentEvent = serde_json::from_value(serde_json::json!({
+        "CombatHit": {"attacker_id": 92, "defender_id": 8, "damage": 3, "is_melee": false}
+    }))
+    .unwrap();
+    for attack in [None, Some(hit(92, 8)), Some(spell)] {
+        let mut step = pair();
+        let mut tank = HeuristicMeleePolicy::default();
+        step.obs
+            .events
+            .extend([hit(91, 8), hit(8, 92), shield.clone()]);
+        assert_eq!(tank.decide(&step).combat.target, None);
+        advance(&mut step, 1_999);
+        step.obs.events.extend([hit(8, 92), shield.clone()]);
+        let restarted = attack.is_some();
+        step.obs.events.extend(attack);
+        assert_eq!(tank.decide(&step).combat.target, None);
+        advance(&mut step, 1);
+        if restarted {
+            assert_eq!(tank.decide(&step).combat.target, None);
+            advance(&mut step, 1_998);
+            assert_eq!(tank.decide(&step).combat.target, None);
+            advance(&mut step, 1);
+        }
+        step.obs.events.extend([hit(8, 92), shield.clone()]);
+        assert_eq!(tank.decide(&step).combat.target, Some(select(92)));
     }
 }
 
@@ -179,6 +215,7 @@ fn only_each_helpers_latest_swing_counts_even_if_it_misses() {
         defender_id: Some(92),
         damage: 0,
         is_melee: true,
+        is_damage_shield: false,
     };
     step.obs.events.extend([hit(8, 91), miss]);
     let intent = HeuristicMeleePolicy::default().decide(&step);

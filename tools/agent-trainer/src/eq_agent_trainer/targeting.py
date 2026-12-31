@@ -35,10 +35,10 @@ TARGET_TIE_HP_EPS: int = 5
 DEFAULT_TARGET_SWITCH_TOLERANCE_TICKS: int = 5
 MIN_NEEDLESS_SWITCH_FIGHTING_SECONDS: float = 1800.0
 
-# Version 2 tank-focus windows, mirroring `crates/eq-client-agent/src/heuristic/focus.rs`.
+# Versions 2 and 3 tank-focus windows, mirroring `crates/eq-client-agent/src/heuristic/focus.rs`.
 TANK_FOCUS_QUIET_MS: int = 2_000
 TANK_FOCUS_SWING_MS: int = 5_000
-SUPPORTED_TARGET_TIE_RULE_VERSIONS: frozenset[int] = frozenset({1, 2})
+SUPPORTED_TARGET_TIE_RULE_VERSIONS: frozenset[int] = frozenset({1, 2, 3})
 
 # Maximum shared-clock skew (ms) when pairing a helper frame with the simultaneous MainTank target.
 TANK_TARGET_SYNC_MAX_DELTA_MS: int = 150
@@ -244,29 +244,32 @@ def _is_valid_group_member(obs: AgentObservation, key: tuple[int, int]) -> bool:
 class TankFocus:
     """Recent helper swings and helper-attack history seen by the main tank.
 
-    Mirrors `crates/eq-client-agent/src/heuristic/focus.rs::TankFocus` for Version 2
-    target-tie grading and supervision.
+    Mirrors `crates/eq-client-agent/src/heuristic/focus.rs::TankFocus` for target rules 2 and 3.
+    Keep shield returns separate so each rule can grade the same snapshot.
     """
 
-    __slots__ = ("attacks", "swings", "uncertain_until_ms")
+    __slots__ = ("attacks", "shield_returns", "swings", "uncertain_until_ms")
 
     def __init__(
         self,
         *,
         swings: dict[tuple[int, int], tuple[tuple[int, int], int]] | None = None,
         attacks: dict[tuple[int, int], int] | None = None,
+        shield_returns: dict[tuple[int, int], int] | None = None,
         uncertain_until_ms: int | None = None,
     ) -> None:
         self.swings: dict[tuple[int, int], tuple[tuple[int, int], int]] = (
             {} if swings is None else dict(swings)
         )
         self.attacks: dict[tuple[int, int], int] = {} if attacks is None else dict(attacks)
+        self.shield_returns = {} if shield_returns is None else dict(shield_returns)
         self.uncertain_until_ms: int | None = uncertain_until_ms
 
     def reset(self) -> None:
         """Clear remembered helper swings, recent attacks on group members, and gap warmup."""
         self.swings.clear()
         self.attacks.clear()
+        self.shield_returns.clear()
         self.uncertain_until_ms = None
 
     def copy(self) -> TankFocus:
@@ -274,6 +277,7 @@ class TankFocus:
         return TankFocus(
             swings=self.swings,
             attacks=self.attacks,
+            shield_returns=self.shield_returns,
             uncertain_until_ms=self.uncertain_until_ms,
         )
 
@@ -321,11 +325,11 @@ class TankFocus:
             and _helper(who[0]) == who
             and _npc(target[0]) == target
         }
-        self.attacks = {
-            enemy: at
-            for enemy, at in self.attacks.items()
-            if max(0, now - at) < TANK_FOCUS_QUIET_MS and _npc(enemy[0]) == enemy
-        }
+
+        for history in (self.attacks, self.shield_returns):
+            for enemy, at in list(history.items()):
+                if now - at >= TANK_FOCUS_QUIET_MS or _npc(enemy[0]) != enemy:
+                    del history[enemy]
 
         for ev in obs.events:
             if ev.kind != "CombatHit" or ev.attacker_id is None:
@@ -343,18 +347,22 @@ class TankFocus:
             if ev.damage > 0 and defender_id is not None and _helper(defender_id) is not None:
                 enemy = _npc(attacker_id)
                 if enemy is not None:
-                    self.attacks[enemy] = now
+                    history = self.shield_returns if ev.is_damage_shield else self.attacks
+                    history[enemy] = now
 
     def helped(self, target: tuple[int, int]) -> bool:
         """Return True if any remembered helper melee swing targeted `target`."""
         return any(enemy == target for enemy, _ in self.swings.values())
 
-    def can_rejoin(self, obs: AgentObservation, current: tuple[int, int]) -> bool:
+    def can_rejoin(
+        self, obs: AgentObservation, current: tuple[int, int], *, count_shields: bool = True
+    ) -> bool:
         """Return True when the tank is fighting alone after 2 s without a helper being hit."""
         return (
             bool(self.swings)
             and not self.helped(current)
             and not self.attacks
+            and not (count_shields and self.shield_returns)
             and not any(
                 _is_living(actor) and actor.hitting_group_member is not None
                 for actor in _iter_actors(obs)
@@ -621,9 +629,9 @@ def compute_target_tie_set(
     `best_rank` sets `present_target_keeps=True` (keeping it is the only right answer
     regardless of distance or health).
 
-    Under Version 2 (`crates/eq-client-agent/src/heuristic.rs::opponent` and `focus.rs`),
+    Under versions 2 and 3 (`crates/eq-client-agent/src/heuristic.rs::opponent` and `focus.rs`),
     the `MainTank` makes one exception when `tank_focus` is supplied: if no other group member
-    is being hit (and none took damage for 2 s), no helper is hitting the tank's current
+    is being hit (2 s quiet, ignoring shield returns only in version 3), no helper hits the current
     target, and one or more eligible `best_rank` opponents with remembered helper swings (< 5 s)
     have known HP more than `hp_eps` points below the tank's current target's known HP, then
     `present_target_keeps=False` and those helper opponents are narrowed by HP (+hp_eps),
@@ -687,10 +695,10 @@ def compute_target_tie_set(
     present_keeps = cur_slot is not None and eligible_ranks.get(cur_slot) == best_rank
     cands = [j for j, rank in eligible_ranks.items() if rank == best_rank]
 
-    # Version 2 MainTank rejoin: leave a kept best-rank target when fighting alone and a helper's
+    # MainTank rejoin: leave a kept best-rank target when fighting alone and a helper's
     # same-rank opponent has known health strictly more than `hp_eps` points lower.
     if (
-        rule_ver == 2
+        rule_ver >= 2
         and role == "MainTank"
         and tank_focus is not None
         and present_keeps
@@ -699,7 +707,7 @@ def compute_target_tie_set(
         cur_actor = ordered_entities[cur_slot]
         cur_hp = cur_actor.hp_pct
         if cur_hp is not None and tank_focus.can_rejoin(
-            obs, (int(cur_actor.spawn_id), int(cur_actor.revision))
+            obs, (int(cur_actor.spawn_id), int(cur_actor.revision)), count_shields=rule_ver == 2
         ):
             rejoin_cands = [
                 j
@@ -912,7 +920,7 @@ def build_target_training_supervision(
     - Recorded labels are never rewritten: `gt_ptr` is always preserved inside `positive_mask`
       when valid.
     - Keeping a permitted present target of `best_rank` (`NoChange`) is supervised and graded
-      normally as the only right answer regardless of distance or HP (except under Version 2
+      normally as the only right answer regardless of distance or HP (except under versions 2 and 3
       when `TankFocus` allows the `MainTank` to rejoin a helper on a weaker same-rank target).
     - When choosing a new target (`gt_ptr` selects an opponent in `tie_set.tie_slots` while no
       present target of `best_rank` is kept), every opponent in `tie_slots` is marked positive
@@ -949,7 +957,7 @@ def build_target_training_supervision(
         tank_focus=tank_focus,
     )
     post_gap_uncertain = (
-        rule_ver == 2 and tank_focus is not None and tank_focus.is_post_gap_uncertain(obs)
+        rule_ver >= 2 and tank_focus is not None and tank_focus.is_post_gap_uncertain(obs)
     )
     ungradable = outside_list or post_gap_uncertain
     pos = np.zeros(TARGET_PTR_DIM, dtype=np.bool_)

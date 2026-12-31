@@ -46,6 +46,7 @@ impl TankFocus {
                 attacker_id: Some(from),
                 defender_id,
                 is_melee,
+                is_damage_shield,
                 damage,
             } = *event
             else {
@@ -60,7 +61,10 @@ impl TankFocus {
                     self.swings.remove(&who);
                 }
             }
+            // A shield hurts the helper on the helper's own swing. It
+            // tells us nothing about whom the creature is attacking.
             if damage > 0
+                && !is_damage_shield
                 && defender_id.and_then(helper).is_some()
                 && let Some(enemy) = npc(from)
             {
