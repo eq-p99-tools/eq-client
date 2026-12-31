@@ -593,8 +593,9 @@ The Rust skill command also accepts a trained, available Feign Death.
 Its receipt confirms the skill was used. It cannot establish whether an
 enemy stopped pursuing the monk. The version-one ability list stays fixed.
 
-### Class actions log, version 1
+### Recording class actions
 
+The **class actions log, version 1** accompanies a headless recording.
 With `--record-trajectories PATH`, each admitted slot also writes
 `PATH.slot-N.class-actions-v1.jsonl`. This log is temporary. Once trajectory
 v2 exists, a converter will fold these records into it and the client will

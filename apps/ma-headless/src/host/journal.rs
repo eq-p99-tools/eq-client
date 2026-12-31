@@ -305,6 +305,23 @@ impl Host {
             "target_level":level,"source":"own","levels_source":"seen","mana_source":"seen"}));
     }
 
+    // Class rules stamp their own events at the point of observation.
+    // Move that time into the same envelope as the worker receipts.
+    pub(super) fn action_row(&mut self, mut event: Value) {
+        let Some(fields) = event.as_object_mut() else {
+            self.journal.lost = true;
+            return;
+        };
+        let Some(at) = fields.remove("at_ms").and_then(|v| v.as_u64()) else {
+            self.journal.lost = true;
+            return;
+        };
+        if event["source"] == "estimate" {
+            event["source"] = json!("guessed");
+        }
+        self.journal.push(at, event);
+    }
+
     pub(super) fn record_cast_result(
         &mut self,
         now: Instant,
@@ -312,11 +329,11 @@ impl Host {
         mana: Option<u32>,
         source: &str,
     ) {
-        self.journal.push(
-            self.ms(now),
-            json!({"cast_result":result,"cast_id":self.journal.cast_id,
-            "mana_after":mana,"mana_source":"seen","source":source}),
-        );
+        self.action_row(json!({
+            "at_ms": self.ms(now), "cast_result": result,
+            "cast_id": self.journal.cast_id, "mana_after": mana,
+            "mana_source": "seen", "source": source
+        }));
     }
 
     pub(super) fn landed(&mut self, key: Key, spell: u32, now: Instant) {
@@ -385,7 +402,8 @@ impl Host {
             };
             self.journal.push(
                 self.ms(now),
-                json!({"ability_result":result,"skill":skill,"source":"own"}),
+                json!({"ability_result":result,"skill":skill,"source":"own",
+                    "caster":self.world.player().map(|me| self.identity((me.spawn_id,0)))}),
             );
         }
     }
