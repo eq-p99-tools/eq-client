@@ -179,6 +179,7 @@ impl Zone {
             self.spawns.insert(
                 spawn.spawn_id,
                 Spawn {
+                    source: super::SpawnSource::Remote,
                     motion_report: MotionReport::new(&state, now),
                     corpse_position: false,
                     carry_cache: None,

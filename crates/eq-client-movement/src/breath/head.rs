@@ -57,11 +57,10 @@ impl Basis {
         if world.own_model_changed() {
             return Err(Unavailable::ModelChanged);
         }
-        if world.spawn(player.spawn_id).is_some_and(|spawn| {
-            let model = &spawn.state;
-            (model.race, model.gender, model.size.to_bits())
-                != (player.race, player.gender, player.size.to_bits())
-        }) {
+        if world
+            .spawn(player.spawn_id)
+            .is_some_and(|spawn| !spawn.matches_player_model(player))
+        {
             return Err(Unavailable::ModelMismatch);
         }
         let flag = world

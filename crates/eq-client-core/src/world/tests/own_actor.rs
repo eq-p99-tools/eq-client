@@ -1,6 +1,7 @@
 use super::*;
 use crate::outfit::{Features, TextureSlot, WearChange};
 use eq_network_game::appearance::{AppearanceChange, Illusion};
+use std::time::Duration;
 
 pub(super) fn place_player(world: &mut ClientWorld, position: WorldPosition) {
     game(
@@ -53,6 +54,16 @@ fn a_receipt_updates_both_places_without_a_server_placement() {
         assert_eq!(world.player().unwrap().position, position);
         assert_eq!(own.state.position, position);
         assert_eq!(own.reported_position(), position);
+        // Scripted chase samples an interval, death samples a clock time.
+        let later = Duration::from_secs(1);
+        assert_eq!(
+            own.carried_since(world.generation(), later).position,
+            position
+        );
+        assert_eq!(
+            own.carried(world.generation(), Instant::now() + later),
+            position
+        );
         assert_eq!(own.state.velocity, [1., 2., 3.]);
         assert_eq!(own.state.forward.to_bits(), 4_f32.to_bits());
         assert_eq!(
@@ -60,6 +71,55 @@ fn a_receipt_updates_both_places_without_a_server_placement() {
             WorldPosition::default()
         );
     }
+}
+
+#[test]
+fn death_before_corpse_placement_keeps_the_last_receipt() {
+    let mut world = admitted();
+    arrive(&mut world);
+    place_player(&mut world, WorldPosition::default());
+    let created = Instant::now();
+    let position = WorldPosition {
+        x: 32.,
+        ..WorldPosition::default()
+    };
+    game(
+        &mut world,
+        WorldEvent::MotionAnswer(Admitted {
+            session_id: 1,
+            event: MotionAnswer::Sent {
+                created,
+                position,
+                refused: None,
+            },
+        }),
+    );
+    let death = WorldEvent::Death(Death {
+        spawn_id: 9,
+        killer_id: 5,
+        corpse_id: 9,
+        bind_zone_id: 0,
+        killing_blow: None,
+        corpse_name: None,
+    });
+    let died = created + Duration::from_secs(1);
+    world.apply(&WorldUpdate::Game(death), died, &NoSpells);
+    let corpse = world.spawn(9).unwrap();
+    assert!(corpse.is_corpse());
+    assert_eq!(corpse.state.position, position);
+    world.apply(
+        &WorldUpdate::Game(WorldEvent::BecameCorpse {
+            spawn_id: 9,
+            position: [40., 0., 0.],
+        }),
+        died + Duration::from_millis(50),
+        &NoSpells,
+    );
+    assert_eq!(
+        world.spawn(9).unwrap().state.position,
+        WorldPosition { x: 40., ..position }
+    );
+    assert_eq!(world.player().unwrap().position, position);
 }
 
 #[test]

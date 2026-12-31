@@ -211,6 +211,14 @@ impl MotionReport {
     }
 }
 
+/// The player supplies its own positions. Keep whether its original
+/// zone record agreed with the admitted model before joining the copies.
+#[derive(Clone, Copy, Debug)]
+enum SpawnSource {
+    Remote,
+    LocalPlayer { model_mismatch: bool },
+}
+
 /// One spawn in the zone and what is known about it.
 #[derive(Clone, Debug)]
 pub struct Spawn {
@@ -227,6 +235,7 @@ pub struct Spawn {
     /// Local identity assigned on appearance, retained when this same actor
     /// becomes a corpse. A replacement using its ID gets a new identity.
     pub incarnation: u64,
+    source: SpawnSource,
     motion_report: MotionReport,
     // A corpse placement can precede Death. Until then its position
     // already belongs to the corpse, even while its kind is still Player.
@@ -267,13 +276,18 @@ impl Spawn {
         self.motion_report.position
     }
 
-    /// Motion after a specified interval from the report.
+    /// Motion after a specified interval from the report. The local player
+    /// already moved to the reported place. Never advance it a second time.
     #[must_use]
     pub fn carried_since(
         &self,
         dialect: crate::GameDialect,
         elapsed: std::time::Duration,
     ) -> crate::movement::Carried {
+        let elapsed = match self.source {
+            SpawnSource::Remote => elapsed,
+            SpawnSource::LocalPlayer { .. } => std::time::Duration::ZERO,
+        };
         self.motion_report
             .carried_since(dialect, &self.state, elapsed)
     }

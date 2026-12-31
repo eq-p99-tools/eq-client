@@ -1,5 +1,5 @@
 //! Changes shared by the character and the zone entry for the same actor.
-use super::{ClientWorld, MotionReport, PlayerState, Spawn, zone::still_if_corpse};
+use super::{ClientWorld, MotionReport, PlayerState, Spawn, SpawnSource, zone::still_if_corpse};
 use crate::{
     WorldPosition,
     outfit::{Features, TextureSlot, WearChange},
@@ -148,9 +148,26 @@ impl Spawn {
         self.carry_cache = None;
     }
 
+    /// Whether the received and current models both agree with the
+    /// character's head reference. Joining the copies can mask a mismatch.
+    #[must_use]
+    pub fn matches_player_model(&self, player: &PlayerState) -> bool {
+        let model = &self.state;
+        !matches!(
+            self.source,
+            SpawnSource::LocalPlayer {
+                model_mismatch: true
+            }
+        ) && (model.race, model.gender, model.size.to_bits())
+            == (player.race, player.gender, player.size.to_bits())
+    }
+
     // A late or replacement record must not rewind the player's movement
     // or discard updates received since admission. Keep its own velocity.
     fn join_player(&mut self, player: &PlayerState, form: Option<(u32, u32, f32)>) {
+        self.source = SpawnSource::LocalPlayer {
+            model_mismatch: !self.matches_player_model(player),
+        };
         self.state.position = player.position;
         self.motion_report.position = player.position;
         self.state.walk_speed = player.walk_speed;
@@ -169,6 +186,7 @@ impl Spawn {
         if self.is_corpse() {
             return;
         }
+        debug_assert!(matches!(self.source, SpawnSource::LocalPlayer { .. }));
         let state = &self.state;
         let report = self.motion_report;
         if !self.corpse_position {
