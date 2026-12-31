@@ -64,7 +64,7 @@ fn lying_monk(world: &ClientWorld, id: u16) -> bool {
 /// Keep misses, and never consume the policy's event stream.
 #[derive(Default)]
 pub(crate) struct Swings {
-    hit_while_down: BTreeMap<Key, Instant>,
+    hit_while_down: BTreeSet<Key>,
     pub(crate) own_feign_hit: bool,
     incoming: BTreeSet<Key>,
     outgoing: BTreeSet<Key>,
@@ -73,16 +73,16 @@ pub(crate) struct Swings {
 }
 
 impl Swings {
-    pub fn record(&mut self, world: &ClientWorld, hit: &Damage, now: Instant) {
-        // Check posture at receipt. A hit before the monk lay down in
-        // this same beat must not break the hold.
+    pub fn record(&mut self, world: &ClientWorld, hit: &Damage) {
+        // Other members see the server's posture. Count a following hit
+        // immediately, even if the monk stands before the next decision.
         let id = hit.target_id;
         if matches!(hit.outcome, eq_client_core::combat::DamageOutcome::Hit(_))
             && !world.is_player(id)
             && lying_monk(world, id)
             && let Some(s) = world.spawn(id)
         {
-            self.hit_while_down.insert((id, s.revision), now);
+            self.hit_while_down.insert((id, s.revision));
         }
         if eq_client_agent::observed_melee(world, hit)
             && let (Some(from), Some(to)) = (world.spawn(hit.source_id), world.spawn(hit.target_id))
@@ -401,15 +401,13 @@ impl Flight {
         now: Instant,
         stalled: impl FnOnce(&mut walk::Progress, Instant) -> bool,
     ) -> bool {
-        // Only the monk knows the press time. Observers allow one second
-        // from first seeing the monk prone, using the blow's receipt time.
         let (down, hit) = if view.own {
             (view.feigning, view.swings.own_feign_hit)
         } else {
-            let hit = view.world.spawn(id)
-                .and_then(|s| view.swings.hit_while_down.get(&(id, s.revision)))
-                .zip(self.lying_since)
-                .is_some_and(|(at, start)| at.saturating_duration_since(start) >= split::HIT_GRACE);
+            let hit = view
+                .world
+                .spawn(id)
+                .is_some_and(|s| view.swings.hit_while_down.contains(&(id, s.revision)));
             (lying_monk(view.world, id), hit)
         };
         if hit {

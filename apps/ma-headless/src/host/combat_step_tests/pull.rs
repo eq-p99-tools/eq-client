@@ -639,8 +639,10 @@ fn a_hit_during_feign_releases_the_pull_only_where_seen() {
 }
 
 #[test]
-fn a_blow_in_flight_does_not_break_the_ordinary_lying_posture() {
+fn only_the_monk_ignores_a_blow_in_the_first_second_after_pressing() {
     let mut p = feigning_party(1);
+    // The monk and tank see the hit 999 ms after the press. The tank has
+    // already seen the lying posture from the server. The helper sees no hit.
     hit_monk(&mut p, Duration::from_millis(1999));
     p.event(0, 2, WorldEvent::Posture {
         spawn_id: 44,
@@ -648,7 +650,7 @@ fn a_blow_in_flight_does_not_break_the_ordinary_lying_posture() {
     });
     for second in [2, 4, 21] {
         p.incoming(second, 45);
-        assert_eq!(p.snapshot(second), [false; 3]);
+        assert_eq!(p.snapshot(second), [false, true, false]);
         p.slots[0].host.split_tick(p.start + Duration::from_secs(second));
         assert!(p.slots[0].host.splitting());
         assert!(p.slots[0].host.holding_still());
