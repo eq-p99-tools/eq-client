@@ -88,8 +88,7 @@ impl Host {
                         (may_sit
                             || world.posture(id) != Some(eq_client_core::PostureState::Sitting))
                             && world.spawn(id).is_some_and(|s| {
-                                !s.is_corpse()
-                                    && super::distance(plan, s.state.position) <= plan.radius
+                                !s.is_corpse() && plan.sees_at_camp(s.state.position)
                             })
                     })
             })

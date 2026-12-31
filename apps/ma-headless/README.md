@@ -277,6 +277,12 @@ configured health thresholds for rest. Healthy Warriors can stay standing.
 A push starts another return only if it takes the member outside the
 full circle.
 
+For returns, pull readiness and regrouping after a death, measure the
+horizontal distance to the anchor. Check height separately against the
+radius plus the walker's allowance for standing above the floor. When
+checking another member, allow two extra units on both limits for rounding
+and delayed updates. Combat and target selection keep their 3D ranges.
+
 The puller checks its own rest, combat and position, and waits if it
 sees a group member under attack. It uses the group window and chat
 to check support. A helper's private goal, connection and rest settings
@@ -425,9 +431,11 @@ Without a reachable escape the call brings members to
 the anchor. After reaching guards or failing to make half a unit of progress
 for five seconds, members defend where they stand, including tank Taunt
 and pursuit relative to that spot. Hurt members sit and rest there once
-the fight ends. Each member goes back to camp by itself after five quiet
-seconds, once it is rested and nobody it sees in the group, itself
-included, is low or still sitting. Then the group can pull again.
+the fight ends. Each agent goes back to camp after five quiet seconds
+once it has rested, no living agent or essential person it sees is low
+on health and no agent it sees is still sitting. As before a pull, other
+people don't hold the group up, and anyone can stay seated. Saying `wait`
+in group chat pauses the next pull and still lets the group return to camp.
 
 Recording reports now carry observation revision 4. Train revision 3
 and revision 4 recordings separately. The v1 wire format is unchanged.

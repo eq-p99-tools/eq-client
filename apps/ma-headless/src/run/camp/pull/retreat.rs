@@ -1,7 +1,7 @@
 //! Each member acts on its own roster, combat evidence and group chat.
 //! A stopped flight becomes a local defensive camp. Only a transfer ends the run.
 use super::super::{Exit, Phase, point_arrived, point_height_allowance};
-use super::{Plan, Role, distance, walk::Progress};
+use super::{Plan, Role, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
@@ -210,14 +210,13 @@ impl Host {
         {
             return false;
         }
-        self.camp_member(now).is_some_and(|me| {
-            !self.camp_fighting(&me, now) && distance(plan, me.position) <= plan.radius
-        }) && world.group().is_some()
+        self.camp_member(now)
+            .is_some_and(|me| !self.camp_fighting(&me, now) && plan.at_camp(me.position))
+            && world.group().is_some()
             && roster.iter().all(|row| {
                 match row.spawn_id.and_then(|id| world.spawn(id)) {
                     Some(member) => {
-                        row.hp_pct != Some(0)
-                            && distance(plan, member.state.position) <= plan.radius
+                        row.hp_pct != Some(0) && plan.sees_at_camp(member.state.position)
                     }
                     // Someone in another zone is only waited for after a death.
                     None => !self.retreat.fell(&row.name),
@@ -364,25 +363,31 @@ impl Host {
             })
     }
 
-    fn recovered(&self, now: Instant) -> bool {
+    fn recovered(&self, plan: &Plan, now: Instant) -> bool {
         self.retreat
             .quiet
             .is_some_and(|t| now.saturating_duration_since(t) >= QUIET)
             && self.camp_rested(now)
-            && self.everyone_up(now)
+            && self.group_recovered(plan, now)
     }
 
-    // Each member sees who is low and who still sits, itself and a person
-    // included. Sitting can mean a rest for mana. Nobody waits for the dead.
-    fn everyone_up(&self, now: Instant) -> bool {
+    // As before a pull, agents stand after resting. A person can stay
+    // seated through the whole camp and ask for a hold in group chat.
+    // Only people the plan needs are waited for while low on health.
+    fn group_recovered(&self, plan: &Plan, now: Instant) -> bool {
         self.pull_world(now).is_some_and(|world| {
             let sits = |id| world.posture(id) == Some(PostureState::Sitting);
             !world.player().is_some_and(|me| sits(me.spawn_id))
                 && observed_roster(world).iter().all(|row| {
-                    self.retreat.fell(&row.name)
-                        || row.hp_pct == Some(0)
-                        || !row.spawn_id.is_some_and(sits)
-                            && row.hp_pct.is_none_or(|hp| hp >= self.rest_below())
+                    if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
+                        return true;
+                    }
+                    let named =
+                        |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(&row.name));
+                    let agent = named(&self.agents);
+                    let low = row.hp_pct.is_some_and(|hp| hp < self.rest_below());
+                    !(agent && row.spawn_id.is_some_and(sits)
+                        || low && (agent || named(&plan.essential_players)))
                 })
         })
     }
@@ -392,7 +397,7 @@ impl Host {
     fn regroup(&mut self, plan: &Plan, now: Instant, crossed: bool) {
         let rested = match self.retreat.phase {
             None => crossed && self.camp_rested(now),
-            Some(Phase::Defend(_)) => self.recovered(now),
+            Some(Phase::Defend(_)) => self.recovered(plan, now),
             _ => false,
         };
         if !rested || self.retreat.bound() {

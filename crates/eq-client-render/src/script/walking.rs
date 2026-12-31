@@ -490,7 +490,7 @@ pub(super) fn prepare(
         ) && world.in_swimmable_water(goal, body.height);
         if world.ground(goal, tolerance, tolerance).is_none()
             && !water_goal
-            && !ways.lifts.reach(world, goal, body.height)
+            && !ways.lifts.reach(world, goal, body.height, tolerance)
         {
             return Err("walk destination has no supported floor at the requested height".into());
         }
