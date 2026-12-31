@@ -79,6 +79,7 @@ pub(super) struct Attempt {
     revision: Option<u64>,
     gem: u8,
     spell: u32,
+    name: Option<String>,
     stage: Stage,
     deadline: Instant,
 }
@@ -172,6 +173,7 @@ impl Host {
             .spells
             .definition(spell)
             .ok_or("unknown spell")?;
+        let name = data.name.clone();
         let duration = Duration::from_millis(u64::from(data.cast_ms.ok_or("unknown cast time")?));
         let level = player
             .class
@@ -237,6 +239,7 @@ impl Host {
             revision,
             gem: gem.slot,
             spell,
+            name,
             stage: Stage::Queued,
             deadline: now + duration + GRACE,
         })
@@ -381,6 +384,16 @@ impl Attempt {
                         == Some(effect.effect_flag) =>
             {
                 return Some(Landed);
+            }
+            // A resist names its spell, which can be a weapon's or a shield's.
+            WorldUpdate::ServerMessage {
+                string_id: 425,
+                arguments,
+                ..
+            } if self
+                .name
+                .as_ref()
+                .is_some_and(|name| arguments.first().is_some_and(|spell| spell.text != *name)) => {
             }
             WorldUpdate::ServerMessage { string_id, .. } => return message(*string_id),
             _ => {}

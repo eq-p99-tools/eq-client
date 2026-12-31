@@ -401,6 +401,84 @@ fn caster_lines_distinguish_failure_reasons_and_ignore_other_casters() {
 }
 
 #[test]
+fn a_resist_of_another_spell_does_not_end_the_cast() {
+    let mut rig = sent();
+    let line = |name: &str| WorldUpdate::ServerMessage {
+        string_id: 425,
+        arguments: vec![name.into()],
+        message_type: None,
+    };
+    let now = rig.now;
+    assert_eq!(rig.host.cast_update(Some(&line("Weapon Proc")), now), None);
+    assert_eq!(
+        rig.host.cast_update(Some(&line("Example")), now),
+        Some(ResultOfCast::Resisted)
+    );
+}
+
+#[test]
+fn a_harmful_gem_only_goes_to_a_current_attacker() {
+    use eq_client_core::{
+        combat::{Damage, DamageOutcome},
+        control::Charm,
+    };
+    let mut rig = after_heal();
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
+        slot: 3,
+        spell_id: 74,
+        mode: 1,
+    })));
+    rig.now += Duration::from_secs(4);
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 100,
+    }));
+    rig.tick(0);
+    let mut enemy = attack::spawn(47);
+    enemy.class = Some(1);
+    rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![enemy])));
+    let key = |rig: &Rig, id| (id, rig.host.world.spawn(id).unwrap().revision);
+    let (enemy, guest) = (key(&rig, 47), key(&rig, 42));
+    let refused = Err("invalid recipient");
+    assert_eq!(rig.host.cast_gem(3, enemy, rig.now), refused);
+    let swing = ClientEvent::World(WorldEvent::Damage(Damage {
+        source_id: 47,
+        target_id: 42,
+        kind: 1,
+        spell_id: None,
+        outcome: DamageOutcome::Hit(5),
+        push: None,
+    }));
+    rig.receive(swing);
+    for wrong in [guest, (9, 0), (47, enemy.1 + 1)] {
+        assert_eq!(rig.host.cast_gem(3, wrong, rig.now), refused);
+    }
+    // The heal may not go to the attacker either.
+    assert_eq!(rig.host.cast_gem(1, enemy, rig.now), refused);
+    for (charmed, result) in [(true, refused), (false, Ok(()))] {
+        rig.receive(ClientEvent::World(WorldEvent::Charm(Charm {
+            owner_id: Some(42),
+            pet_id: 47,
+            charmed,
+        })));
+        assert_eq!(rig.host.cast_gem(3, enemy, rig.now), result);
+    }
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().unwrap() else {
+        panic!("no gem press")
+    };
+    assert!(matches!(
+        cmd.command,
+        CastCommand::Spell {
+            gem: 3,
+            spell_id: 74,
+            target_id: 47,
+            ..
+        }
+    ));
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
 fn a_begin_is_not_a_landing_and_only_our_interrupt_counts() {
     let mut rig = sent();
     rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Began {
