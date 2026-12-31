@@ -213,6 +213,7 @@ pub(crate) struct AutoPosture {
 pub(crate) struct Bench {
     /// What the session has told the client.
     pub online: Session,
+    pub spells: Option<&'static dyn eq_client_core::world::SpellCatalog>,
     /// The zone's collision.
     pub collision: CollisionWorld,
     /// The fixes and conveniences chosen.
@@ -292,6 +293,7 @@ impl Bench {
                 size: 6.0,
             },
             model: None,
+            spells: None,
             drawn: Drawn {
                 translation: origin,
                 rotation: Quat::from_rotation_y(eq_client_core::render_heading(heading)),
@@ -503,7 +505,7 @@ impl Bench {
             look: self.look,
             aim: self.aim,
             mounted: false,
-            levitating: crate::levitation::active(self.client, &self.online.world, None),
+            levitating: crate::levitation::active(self.client, &self.online.world, self.spells),
             rooted: false,
         };
         let StepOutput { said, applied } = step(

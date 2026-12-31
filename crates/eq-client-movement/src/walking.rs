@@ -213,6 +213,18 @@ pub fn reached(feet: Vec3, goal: Vec3, range: f32) -> bool {
     flat <= range && (feet.y - goal.y).abs() <= range.min(MAX_GROUNDED_STEP)
 }
 
+/// For arrival only, a hovering walker can be over the requested floor
+/// without touching it. Both the body and that floor must be in range.
+pub fn hover_footing(world: &CollisionWorld, feet: Vec3, goal: Vec3, range: f32) -> Vec3 {
+    let above = feet.y - goal.y;
+    if above <= MAX_GROUNDED_STEP || above > range || (feet - goal).with_y(0.0).length() > range {
+        return feet;
+    }
+    world
+        .ground(feet, 0.0, range)
+        .map_or(feet, |floor| feet.with_y(floor))
+}
+
 /// A frame of route following in the host's simulation clock.
 #[derive(Clone, Copy)]
 pub struct Walk {
@@ -444,6 +456,18 @@ mod tests {
             Vec3::Y * (MAX_GROUNDED_STEP + 0.1),
             12.
         ));
+    }
+
+    #[test]
+    fn hovering_near_a_goal_requires_both_range_and_the_right_floor() {
+        let world = floor();
+        let feet = Vec3::Y * 2.25;
+        let arrived = |goal, range| reached(hover_footing(&world, feet, goal, range), goal, range);
+        assert!(arrived(Vec3::X * 2.9, 3.0));
+        assert!(!arrived(Vec3::ZERO, 2.1));
+        assert!(!arrived(Vec3::X * 3.1, 3.0));
+        assert!(!arrived(Vec3::NEG_Y * 6.0, 20.0));
+        assert!(!arrived(Vec3::Y * 6.0, 20.0));
     }
 
     #[test]

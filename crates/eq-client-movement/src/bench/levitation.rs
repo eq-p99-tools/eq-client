@@ -96,3 +96,106 @@ fn another_players_flight_does_not_suspend_our_fall() {
     run(&mut bench, 20);
     assert!(bench.origin().y < 50.);
 }
+
+struct Levitate;
+
+impl eq_client_core::world::SpellCatalog for Levitate {
+    fn timing(&self, _: u32) -> Option<eq_client_core::world::SpellTiming> {
+        None
+    }
+    fn instant_effect(&self, _: u32) -> bool {
+        false
+    }
+    fn feigns(&self, _: u32) -> bool {
+        false
+    }
+    fn effect_ids(&self, spell: u32) -> Option<[u32; 12]> {
+        (spell == 261).then_some([57; 12])
+    }
+}
+
+fn suspended(mode: FlyMode, height: f32, ground: CollisionWorld) -> Bench {
+    let mut bench = super::rest::human(ground, height);
+    bench.controls.granted.speed = Some(29.87);
+    bench.controls.granted.strafe_speed = Some(27.0);
+    bench.controls.granted.backward_speed = Some(12.0);
+    if mode == FlyMode::Off {
+        bench.spells = Some(&Levitate);
+        bench.news([WorldEvent::SpellEffect(eq_client_core::SpellEffect {
+            caster_id: 99,
+            target_id: PLAYER,
+            spell_id: 261,
+            caster_level: 55,
+            effect_flag: 4,
+            spell_level: 1,
+            instrument_modifier: 10,
+            push: None,
+        })]);
+    } else {
+        bench.news([WorldEvent::Appearance {
+            spawn_id: PLAYER,
+            change: AppearanceChange::FlyMode(mode),
+        }]);
+    }
+    assert!(crate::levitation::active(
+        bench.client,
+        &bench.online.world,
+        bench.spells
+    ));
+    bench
+}
+
+#[test]
+fn suspension_keeps_the_granted_pace_on_ground_over_a_drop_and_in_the_air() {
+    for mode in [FlyMode::Off, FlyMode::Levitating, FlyMode::Flying] {
+        for height in [0.0, 2.25, 21.0, 74.0] {
+            for (act, speed) in [
+                (Act::Forward, 29.87),
+                (Act::Back, 12.0),
+                (Act::StrafeLeft, 27.0),
+                (Act::StrafeRight, 27.0),
+            ] {
+                let mut ground = floor(-8.0).to_vec();
+                ground.extend(floor(0.0).map(|face| face.map(|[x, y, z]| [x * 0.01, y, z * 0.01])));
+                let mut bench = suspended(mode, height, CollisionWorld::new(ground).unwrap());
+                run(&mut bench, 6);
+                let start = bench.origin();
+                bench.hold(&[act]);
+                run(&mut bench, 40);
+                let distance = (bench.origin() - start).with_y(0.0).length();
+                assert!(
+                    (distance - speed * 2.0).abs() < 0.2,
+                    "{mode:?} {height} {act:?} {distance}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn routed_forward_can_cross_a_safe_floor_while_suspended() {
+    for mode in [FlyMode::Off, FlyMode::Levitating, FlyMode::Flying] {
+        let mut bench = suspended(mode, 2.25, CollisionWorld::new(floor(0.0)).unwrap());
+        run(&mut bench, 6);
+        let start = bench.origin();
+        bench.script.active = true;
+        bench.script.acts = crate::ActSet::of(&[Act::Forward]);
+        bench.script.walk = super::ScriptWalk::Routed;
+        bench.script.drops = Some((std::sync::Arc::default(), false));
+        run(&mut bench, 40);
+        let delta = bench.origin() - start;
+        assert!(
+            (delta.x - 59.74).abs() < 0.2 && delta.y.abs() < 0.01,
+            "{mode:?} {delta:?}"
+        );
+        let accepted = bench.origin();
+        let next = bench.frames_to_move(Duration::from_millis(33), 10);
+        bench.refuse(&next, "test");
+        assert_eq!(bench.origin(), accepted);
+        bench.script.acts = crate::ActSet::of(&[]);
+        run(&mut bench, 10);
+        let stopped = bench.origin();
+        run(&mut bench, 10);
+        assert_eq!(bench.origin(), stopped);
+    }
+}

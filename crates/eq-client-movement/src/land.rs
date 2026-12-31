@@ -149,7 +149,7 @@ fn diagonal(
     // A combined proposal may reach an edge the cardinal fallback
     // does not. It must satisfy the same consent before selection.
     if let Some((_, allowed)) = keys.script_drop_policy()
-        && super::drops::input(
+        && super::drops::input_then(
             world,
             online.world(),
             client,
@@ -162,6 +162,7 @@ fn diagonal(
                 jump: None,
                 physics,
             },
+            moving.after_suspension,
             allowed,
         )
         .is_err()

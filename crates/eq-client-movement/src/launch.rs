@@ -153,6 +153,7 @@ pub(crate) fn launch(
         &Trial {
             world,
             physics,
+            after_suspension: moving.after_suspension,
             previous_airborne: &previous_airborne,
             delta,
             jump,
@@ -359,6 +360,7 @@ fn stance(
 /// The step a script's consent is asked for.
 #[derive(Clone, Copy)]
 struct Trial<'a> {
+    after_suspension: Option<VerticalPhysics>,
     world: &'a CollisionWorld,
     physics: VerticalPhysics,
     previous_airborne: &'a Option<AirborneController>,
@@ -383,6 +385,7 @@ fn consent(
     let Trial {
         world,
         physics,
+        after_suspension,
         previous_airborne,
         delta,
         jump,
@@ -442,12 +445,13 @@ fn consent(
                     delta: delta * pace,
                     ..probe
                 };
-                super::drops::input(
+                super::drops::input_then(
                     world,
                     online.world(),
                     client,
                     previous_airborne.as_ref(),
                     probe,
+                    after_suspension,
                     allowed,
                 )
                 .map(|_| ())

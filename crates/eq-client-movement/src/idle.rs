@@ -22,6 +22,8 @@ pub(crate) struct Moving {
     pub raised: bool,
     /// The walk's physics for this sample.
     pub physics: VerticalPhysics,
+    /// Physics to resume if suspension ends after this sample.
+    pub after_suspension: Option<VerticalPhysics>,
     /// A jump or fall is under way, or the body's own step brings it down
     /// onto its floor.
     pub airborne: bool,
@@ -53,7 +55,8 @@ pub(crate) fn idle(
     let world = before.placed.world();
     let InputWrites { controls, .. } = writes;
     let (raised, physics) = vertical(reads, controls, before);
-    let physics = if reads.levitating && !swimming && !flying {
+    let after_suspension = (reads.levitating && !swimming && !flying).then_some(physics);
+    let physics = if let Some(physics) = after_suspension {
         let origin = feet + Vec3::Y * before.placed.body.feet_offset;
         super::levitation::physics(
             physics,
@@ -117,6 +120,7 @@ pub(crate) fn idle(
     Some(Moving {
         raised,
         physics,
+        after_suspension,
         airborne,
     })
 }
