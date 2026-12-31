@@ -1,0 +1,2 @@
+fixes:
+  - "Headless agents can fight back when an attacker belongs to a race the client has no model name for."
