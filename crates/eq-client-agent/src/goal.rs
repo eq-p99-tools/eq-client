@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 mod chase;
 mod water;
-pub(crate) use chase::{Chases, fleeing};
+pub(crate) use chase::{Chases, fleeing, weak};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 enum PullMode {

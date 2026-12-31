@@ -46,13 +46,18 @@ impl Approach {
     }
 }
 
+/// Weak enough to run. A rooted one can't show it by moving.
+pub(crate) fn weak(actor: &ActorObs) -> bool {
+    actor.hp_pct.is_some_and(|hp| hp <= 25)
+}
+
 // Use the NPC's velocity, not the rate at which the gap changes. A faster
 // pursuer still wants to finish an opponent it is catching up with.
 pub(crate) fn fleeing(actor: &ActorObs, from: [f32; 3]) -> bool {
     let [dx, dy] = [actor.pos[0] - from[0], actor.pos[1] - from[1]];
     actor.kind == ActorKind::Npc
         && actor.posture != PostureKind::Dead
-        && actor.hp_pct.is_some_and(|hp| hp <= 25)
+        && weak(actor)
         && !actor.combat.is_hitting_me
         && actor.combat.hitting_group_member.is_none()
         && dx * actor.vel[0] + dy * actor.vel[1] > 0.
@@ -210,12 +215,7 @@ impl Chases {
         self.chasing(world, now, key).then_some(key)
     }
 
-    pub(crate) fn chasing(
-        &self,
-        world: &eq_client_core::world::ClientWorld,
-        now: Duration,
-        key: Key,
-    ) -> bool {
+    fn chasing(&self, world: &eq_client_core::world::ClientWorld, now: Duration, key: Key) -> bool {
         self.engaged.contains(&key)
             && self.admission == world.session_id()
             && world

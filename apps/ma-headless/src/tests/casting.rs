@@ -1339,7 +1339,7 @@ fn root_tracks_a_runner_after_the_last_swing_but_never_a_passer_by() {
     rig.host.decide(rig.now, None, &mut rig.output);
     rig.host
         .apply(&effect(9, 47, 75, 4), rig.now, &mut rig.output);
-    assert_eq!(rig.host.roots.quiet().next(), Some((runner, true)));
+    assert_eq!(rig.host.roots.quiet().next(), Some(runner));
 }
 
 fn buff_costing(cost: &str) -> spells::Spells {

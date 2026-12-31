@@ -12,7 +12,6 @@ pub(super) struct Root {
     until: Instant,
     at: WorldPosition,
     quiet: bool,
-    runner: bool,
 }
 
 #[derive(Default)]
@@ -52,11 +51,11 @@ impl Roots {
             .find(|&a| Some(a) != tank && Some(a) != majority)
     }
 
-    pub(super) fn quiet(&self) -> impl Iterator<Item = (Key, bool)> + '_ {
+    pub(super) fn quiet(&self) -> impl Iterator<Item = Key> + '_ {
         self.active
             .iter()
             .filter(|(_, root)| root.quiet)
-            .map(|(&key, root)| (key, root.runner))
+            .map(|(&key, _)| key)
     }
 }
 
@@ -155,18 +154,12 @@ impl Host {
             && let Some(BaseDuration::Ticks(ticks)) =
                 data.mechanics.as_ref().and_then(|m| m.base_duration(level))
         {
-            let key = (target, s.revision);
-            let runner = self
-                .controller
-                .as_ref()
-                .is_some_and(|agent| agent.chasing(&self.world, self.elapsed(now), key));
             self.roots.active.insert(
-                key,
+                (target, s.revision),
                 Root {
                     until: now + Duration::from_secs(u64::from(ticks) * 6),
                     at: s.state.position,
                     quiet: true,
-                    runner,
                 },
             );
         }

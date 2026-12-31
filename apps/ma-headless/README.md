@@ -667,8 +667,8 @@ second ID when no focus is known.
 
 Only a landing on an NPC counts. The built-in policy leaves a rooted
 opponent alone only while another opponent fights the group, and only
-until the rooted opponent swings again, even if it misses. A caught runner
-remains a finishing target. Root never restricts a model reply.
+until the rooted opponent swings again, even if it misses. One at 25% health
+or less is finished like a runner. Root never restricts a model reply.
 The cleric waits to cast another Root until death, replacement, a new
 admission, movement of at least three horizontal units or the estimated
 end of the spell. An unseen early break can delay the next cast.

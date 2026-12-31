@@ -241,7 +241,7 @@ fn a_quiet_root_only_changes_the_builtin_choice_during_another_fight() {
     other.spawn_id = 92;
     obs.nearby.push(other);
     let mut policy = HeuristicMeleePolicy::default();
-    policy.roots.insert(caught, false);
+    policy.roots.insert(caught);
     let choose = |policy: &HeuristicMeleePolicy, obs: &Obs| {
         opponent(obs, Role::MeleeDps, None, policy)
             .unwrap()
@@ -265,15 +265,18 @@ fn a_runner_caught_by_root_is_still_finished_before_the_other_attacker() {
     obs.target = Some(runner.clone());
     runner.spawn_id = 92;
     runner.combat.is_hitting_me = false;
-    runner.hp_pct = Some(15);
     runner.vel = [0.; 3];
     let mut policy = HeuristicMeleePolicy::default();
-    policy.roots.insert(key(&runner), true);
+    policy.roots.insert(key(&runner));
     obs.nearby.push(runner);
-    assert_eq!(
-        opponent(&obs, Role::MeleeDps, None, &policy)
-            .unwrap()
-            .spawn_id,
-        92
-    );
+    // It was healthy when the root landed, and can't show that it would run.
+    for (hp, chosen) in [(26, 91), (25, 92)] {
+        obs.nearby[0].hp_pct = Some(hp);
+        assert_eq!(
+            opponent(&obs, Role::MeleeDps, None, &policy)
+                .unwrap()
+                .spawn_id,
+            chosen
+        );
+    }
 }

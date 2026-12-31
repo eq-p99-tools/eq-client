@@ -53,8 +53,8 @@ pub struct HeuristicMeleePolicy {
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
     focus: TankFocus,
-    // Quiet since landing, keyed by local spawn. True for a caught runner.
-    pub(crate) roots: std::collections::BTreeMap<Key, bool>,
+    // Rooted in this client's sight, and no swing since.
+    pub(crate) roots: std::collections::BTreeSet<Key>,
     rear: crate::steering::RearGuard,
     consider: AutoConsider,
 }
@@ -595,12 +595,12 @@ impl HeuristicMeleePolicy {
     }
 
     fn runner(&self, obs: &Obs, actor: &ActorObs) -> bool {
-        self.roots.get(&key(actor)) == Some(&true)
+        (self.roots.contains(&key(actor)) && crate::goal::weak(actor))
             || crate::goal::fleeing(actor, obs.self_state.pos)
     }
 
     fn parked(&self, obs: &Obs, actor: &ActorObs) -> bool {
-        self.roots.contains_key(&key(actor)) && !self.runner(obs, actor)
+        self.roots.contains(&key(actor)) && !self.runner(obs, actor)
     }
 
     // Do not leave the last opponent alone, or let two quiet roots
