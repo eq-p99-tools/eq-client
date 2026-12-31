@@ -88,6 +88,8 @@ impl PullHold {
 /// A player-selected objective and an optional automatic recovery period.
 #[derive(Debug)]
 pub struct GoalSource {
+    // Populated only for a puller's camp decision, never sent to the policy.
+    pub(crate) pull_candidates: Option<Vec<(u16, u64)>>,
     tag_filter: Option<CampFilter>,
     pub(crate) hold: PullHold,
     pub(crate) overflow: usize,
@@ -114,6 +116,7 @@ impl GoalSource {
     /// Start with a resolved directive. Automatic rest defaults to 50% and 90%.
     pub fn new(base: GoalDirective) -> Self {
         Self {
+            pull_candidates: None,
             tag_filter: None,
             hold: PullHold::default(),
             base,
@@ -209,6 +212,18 @@ impl GoalSource {
 }
 
 impl CampFilter {
+    /// A puller may walk out to consider an unknown NPC. A known
+    /// consideration must already meet the camp's restrictions.
+    pub fn permits_pull(&self, actor: &ActorObs) -> bool {
+        actor.kind == ActorKind::Npc
+            && !actor.is_group_member
+            && actor.hostility != Hostility::Friendly
+            && !actor.combat.is_hitting_me
+            && actor.combat.hitting_group_member.is_none()
+            && self.permits_name(&actor.name)
+            && (!actor.con_known || actor.attackable && self.matches(actor))
+    }
+
     /// Check the name before walking out to consider a prospective pull.
     pub fn permits_name(&self, name: &str) -> bool {
         let named = |candidate: &String| candidate.eq_ignore_ascii_case(name);

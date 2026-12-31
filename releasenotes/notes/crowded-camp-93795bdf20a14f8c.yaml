@@ -1,0 +1,2 @@
+fixes:
+  - "A camp puller can now find a planned creature even when 24 or more other characters are closer."

@@ -6,7 +6,10 @@ mod roles;
 mod tank;
 mod walk;
 use super::{Plan, Role};
-use crate::{host::Host, session::Session};
+use crate::{
+    host::{Host, split},
+    session::Session,
+};
 use eq_client_agent::PullHold;
 use eq_client_core::{SpawnKind, WorldPosition, combat::Damage, world::ClientWorld};
 pub(crate) use retreat::Retreat;
@@ -52,10 +55,17 @@ impl Rescue {
 
 type Key = (u16, u64);
 
-/// Melee seen by this slot since its previous decision.
+fn lying_monk(world: &ClientWorld, id: u16) -> bool {
+    world.posture(id) == Some(eq_client_core::PostureState::Lying)
+        && world.spawn(id).is_some_and(|s| s.state.class == Some(7))
+}
+
+/// Melee and hits on a feigning puller seen since the previous decision.
 /// Keep misses, and never consume the policy's event stream.
 #[derive(Default)]
 pub(crate) struct Swings {
+    hit_while_down: BTreeSet<Key>,
+    pub(crate) own_feign_hit: bool,
     incoming: BTreeSet<Key>,
     outgoing: BTreeSet<Key>,
     // Preserve receipt order so a target switch within one beat is visible.
@@ -64,6 +74,16 @@ pub(crate) struct Swings {
 
 impl Swings {
     pub fn record(&mut self, world: &ClientWorld, hit: &Damage) {
+        // Other members see the server's posture. Count a following hit
+        // immediately, even if the monk stands before the next decision.
+        let id = hit.target_id;
+        if matches!(hit.outcome, eq_client_core::combat::DamageOutcome::Hit(_))
+            && !world.is_player(id)
+            && lying_monk(world, id)
+            && let Some(s) = world.spawn(id)
+        {
+            self.hit_while_down.insert((id, s.revision));
+        }
         if eq_client_agent::observed_melee(world, hit)
             && let (Some(from), Some(to)) = (world.spawn(hit.source_id), world.spawn(hit.target_id))
         {
@@ -80,6 +100,8 @@ impl Swings {
     }
 
     pub fn clear(&mut self) {
+        self.hit_while_down.clear();
+        self.own_feign_hit = false;
         self.incoming.clear();
         self.outgoing.clear();
         self.seen.clear();
@@ -108,6 +130,8 @@ pub(crate) struct Track {
 struct Flight {
     admission: u64,
     tagged: Instant,
+    lying_since: Option<Instant>,
+    paused: Duration,
     progress: walk::Progress,
     creatures: BTreeMap<Key, Creature>,
 }
@@ -141,6 +165,7 @@ struct View<'a> {
     role: &'a Role,
     puller: Option<usize>,
     own: bool,
+    feigning: bool,
     world: &'a ClientWorld,
     swings: &'a Swings,
     roster: Vec<eq_client_agent::GroupMemberObs>,
@@ -238,6 +263,7 @@ impl Pull {
             let view = View {
                 role,
                 own,
+                feigning: host.feigning(),
                 puller,
                 world,
                 swings: &host.swings,
@@ -314,6 +340,8 @@ impl Flight {
         Self {
             admission,
             tagged: now,
+            lying_since: None,
+            paused: Duration::ZERO,
             progress: walk::Progress::new(now, gap, route),
             creatures: BTreeMap::new(),
         }
@@ -330,7 +358,8 @@ impl Flight {
     ) -> Option<Self> {
         let world = view.world;
         let admission = world.session_id()?;
-        let gap = distance(plan, world.player()?.position);
+        let me = world.player()?;
+        let gap = distance(plan, me.position);
         let mut flight = if let Some(key) = tag {
             if local(world, key.0) != Some(key) {
                 return None;
@@ -342,8 +371,19 @@ impl Flight {
             previous?
         };
         if flight.admission != admission
-            || world.observed_player_health()? < 30
-            || flight.expired(plan, now, gap, route, failed, world.is_stunned())
+            || flight.expired(
+                view,
+                me.spawn_id,
+                Some(world.observed_player_health()?),
+                now,
+                |progress, time| {
+                    if gap <= plan.radius {
+                        *progress = walk::Progress::new(time, gap, route);
+                        return false;
+                    }
+                    failed || progress.return_stalled(time, gap, route, world.is_stunned())
+                },
+            )
         {
             return None;
         }
@@ -355,23 +395,38 @@ impl Flight {
 
     fn expired(
         &mut self,
-        plan: &Plan,
+        view: &View<'_>,
+        id: u16,
+        health: Option<u8>,
         now: Instant,
-        gap: f32,
-        route: Option<f32>,
-        failed: bool,
-        stunned: bool,
+        stalled: impl FnOnce(&mut walk::Progress, Instant) -> bool,
     ) -> bool {
-        if now.duration_since(self.tagged) >= Duration::from_secs(60) {
+        let (down, hit) = if view.own {
+            (view.feigning, view.swings.own_feign_hit)
+        } else {
+            let hit = view
+                .world
+                .spawn(id)
+                .is_some_and(|s| view.swings.hit_while_down.contains(&(id, s.revision)));
+            (lying_monk(view.world, id), hit)
+        };
+        if hit {
             return true;
         }
-        if gap <= plan.radius {
-            self.progress = walk::Progress::new(now, gap, route);
-            return false;
+        // Both clients count only time spent returning. Bound the pause
+        // even if the standing update never reaches this client.
+        if down {
+            let start = *self.lying_since.get_or_insert(now);
+            return self.paused + now.duration_since(start) >= split::WAIT + split::STAND_GRACE;
         }
-        // The policy sends Idle during a stun. Keep the time already
-        // spent walking, and leave the absolute flight limit running.
-        failed || self.progress.return_stalled(now, gap, route, stunned)
+        if let Some(start) = self.lying_since.take() {
+            self.paused += now.duration_since(start);
+        }
+        let elapsed = now.duration_since(self.tagged).saturating_sub(self.paused);
+        self.paused >= split::WAIT + split::STAND_GRACE
+            || health.is_some_and(|hp| hp < 30)
+            || elapsed >= Duration::from_secs(60)
+            || stalled(&mut self.progress, self.tagged + elapsed)
     }
 
     fn observe(&mut self, view: &View<'_>, plan: &Plan, now: Instant, held: &mut Vec<Key>) -> bool {
@@ -525,23 +580,22 @@ impl Observer {
         let Some(flight) = &mut self.active else {
             return;
         };
-        // A detour can take the puller farther from camp. Only its own client
-        // knows the route. Observe displacement since the last substantial move.
-        let at = actor.state.position;
-        let (previous, since) = self.movement.get_or_insert((at, now));
-        let moved = (at.x - previous.x)
-            .hypot(at.y - previous.y)
-            .hypot(at.z - previous.z);
-        if gap <= plan.radius || moved >= 2. {
-            *previous = at;
-            *since = now;
-        }
         let expired = if plan.puller_player.is_some() {
             distress || needs_help
         } else {
-            health.is_some_and(|hp| hp < 30)
-                || now.duration_since(flight.tagged) >= Duration::from_secs(60)
-                || now.duration_since(*since) >= Duration::from_secs(5)
+            flight.expired(view, puller.0, health, now, |_, time| {
+                // Only the puller knows its route. A detour can take it farther from camp.
+                let at = actor.state.position;
+                let (previous, since) = self.movement.get_or_insert((at, time));
+                let moved = (at.x - previous.x)
+                    .hypot(at.y - previous.y)
+                    .hypot(at.z - previous.z);
+                if gap <= plan.radius || moved >= 2. {
+                    *previous = at;
+                    *since = time;
+                }
+                time.duration_since(*since) >= Duration::from_secs(5)
+            })
         };
         let done = expired || !flight.observe(view, plan, now, held);
         for (&key, c) in &flight.creatures {

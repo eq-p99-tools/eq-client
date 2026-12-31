@@ -36,6 +36,49 @@ pub struct ObservationInput {
 }
 
 impl ObservationInput {
+    fn project<R: Into<crate::ModelRadius>>(
+        &self,
+        world: &ClientWorld,
+        source: &mut GoalSource,
+        evidence: &ActorEvidence,
+        resources: &crate::ObservedResources,
+        radius: impl Fn(&Spawn) -> R,
+    ) -> Result<ObservedActors, ObservationGap> {
+        // A rest transition projects twice. Keep only the final pass.
+        let mut pulls = source.pull_candidates.take();
+        if let Some(keys) = &mut pulls {
+            keys.clear();
+        }
+        let (goal, mut pursuit) = source.pursuit(
+            self.elapsed,
+            &resources.self_state,
+            &resources.group,
+            &evidence.victims,
+            world,
+        );
+        let hold = pursuit.hold;
+        let seen = evidence.actors_with_roster(
+            world,
+            (self.now, self.elapsed),
+            (goal, self.assisted, hold),
+            &resources.group,
+            radius,
+            |actor, facts| {
+                pursuit.assess(actor, facts, self.requires_swim(world, actor));
+                // The same visible actors supply both decisions. Only the
+                // model's list is truncated after this callback.
+                if let Some(keys) = &mut pulls
+                    && let GoalDirective::HoldCamp { filter, .. } = goal
+                    && filter.permits_pull(actor)
+                {
+                    keys.push((actor.spawn_id, actor.revision));
+                }
+            },
+        );
+        source.pull_candidates = pulls;
+        seen.ok_or(ObservationGap::Admission)
+    }
+
     fn requires_swim(&self, world: &ClientWorld, actor: &crate::ActorObs) -> bool {
         actor.kind == crate::ActorKind::Npc
             && self
@@ -104,26 +147,7 @@ pub fn observe<R: Into<crate::ModelRadius>>(
         }
     } else {
         let project = |source: &mut GoalSource| {
-            let (goal, mut pursuit) = source.pursuit(
-                tick.elapsed,
-                &resources.self_state,
-                &resources.group,
-                &evidence.victims,
-                world,
-            );
-            let hold = pursuit.hold;
-            evidence
-                .actors_with_roster(
-                    world,
-                    (tick.now, tick.elapsed),
-                    (goal, tick.assisted, hold),
-                    &resources.group,
-                    &radius,
-                    |actor, facts| {
-                        pursuit.assess(actor, facts, tick.requires_swim(world, actor));
-                    },
-                )
-                .ok_or(ObservationGap::Admission)
+            tick.project(world, source, evidence, &resources, &radius)
         };
         let seen = project(goals)?;
         let resting = matches!(goals.active(), GoalDirective::Rest { .. });
