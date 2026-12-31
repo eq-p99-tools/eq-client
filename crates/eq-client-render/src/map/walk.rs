@@ -27,7 +27,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{
-    Capability, WorldPosition, atlas,
+    Capability, PostureState, WorldPosition, atlas,
     movement::{CollisionWorld, MAX_GROUNDED_STEP},
     qol::Fix,
     world::ClientWorld,
@@ -270,11 +270,18 @@ fn destination(
     }
 }
 
-fn standing_up(world: &ClientWorld) -> bool {
-    world
+fn posture_refusal(world: &ClientWorld, auto_stand: bool) -> Option<&'static str> {
+    match world
         .player()
         .and_then(|player| world.posture(player.spawn_id))
-        .is_none_or(|posture| posture == eq_client_core::PostureState::Standing)
+    {
+        None | Some(PostureState::Standing) => None,
+        // The walk itself requests Stand and waits before taking a step.
+        Some(PostureState::Sitting) => {
+            (!auto_stand).then_some("You are sitting and Allow Auto-Stand is off.")
+        }
+        Some(_) => Some("You must be standing to walk there."),
+    }
 }
 
 // A script's own click extends its run. A player's click needs a new one.
@@ -357,11 +364,11 @@ pub(crate) fn update(
     let Some(goal) = map.asked.take() else {
         return;
     };
-    if !standing_up(online.world()) {
-        chat.refuse("You must be standing to walk there.");
+    let world = online.world();
+    if let Some(reason) = posture_refusal(world, options.options.allow_auto_stand) {
+        chat.refuse(reason);
         return;
     }
-    let world = online.world();
     let (Some(admission), Some((_, body))) = (world.session_id(), player) else {
         return;
     };

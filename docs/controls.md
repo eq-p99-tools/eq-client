@@ -445,9 +445,12 @@ zone. A trip to another zone continues with a fresh route when you arrive.
 Chat, windows, the camera and switching to another application don't stop the
 walk. Hold the right mouse button to look around you as you walk;
 let go and the view comes back behind you. Both mouse buttons together run your
-character along the view, so they end the walk too. Chat says when you arrive, or why you stopped. You must be
-standing to begin, and a running script must end first. A script can walk from
-the map too; see [Map controls](scripts/targets.md#map-controls). Nothing fights, casts
+character along the view, so they end the walk too. Chat says when you arrive, or why you stopped.
+
+If you are sitting with **Allow Auto-Stand** on, your character stands up
+before walking. With it off, chat explains why the walk cannot start.
+End any running script before starting a walk yourself. A script can also
+walk from the map (see [Map controls](scripts/targets.md#map-controls)). Nothing fights, casts
 or avoids enemies for you.
 
 Your character turns at the pace of the turn keys on the way. If something is

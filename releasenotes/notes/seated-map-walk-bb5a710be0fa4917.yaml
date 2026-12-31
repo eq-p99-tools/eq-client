@@ -1,0 +1,2 @@
+fixes:
+  - "Starting a walk from the map while sitting now stands your character up first when **Allow Auto-Stand** is on. With it off, chat explains why the walk cannot start."
