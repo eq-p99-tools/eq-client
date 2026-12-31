@@ -103,7 +103,10 @@ fn check_split_record(missing: bool) {
             .try_iter()
             .any(|c| matches!(c, ClientCommand::Skill(_)))
     );
-    p.event(0, 3, WorldEvent::FeignHeld(true));
+    p.event(0, 3, WorldEvent::Posture {
+        spawn_id: 9,
+        posture: PostureState::Lying,
+    });
     for (second, id) in [(4, 45), (5, 46)] {
         handover::put(&mut p, second, id, 110., 0.);
         let now = p.start + Duration::from_secs(second);
@@ -118,7 +121,12 @@ fn check_split_record(missing: bool) {
     if missing {
         p.event(0, 6, WorldEvent::Despawn(42));
     }
-    p.event(0, 6, WorldEvent::FeignHeld(false));
+    p.event(0, 6, WorldEvent::Posture {
+        spawn_id: 9,
+        posture: PostureState::Standing,
+    });
+    assert!(!p.slots[0].host.holding_still());
+    p.event(0, 6, WorldEvent::FeignHeld(false)); // No duplicate stood row.
     p.swing(0, 7, 42, 9);
     p.swing(0, 8, 42, 9);
     p.slots[0]
@@ -230,7 +238,7 @@ fn the_returning_monk_only_feigns_on_a_multiple_pull_and_stands_on_own_failure()
             .try_iter()
             .any(|c| matches!(c, ClientCommand::Skill(_)))
     );
-    p.event(0, 1, WorldEvent::FeignHeld(true));
+    // The named failure can arrive even before the posture update.
     let host = &mut p.slots[0].host;
     for name in ["Tavi", "Rin"] {
         host.apply(
@@ -567,8 +575,16 @@ fn feigning_party(at: u16) -> Party {
     }
     let at = u64::from(at);
     // A blow earlier in the same beat preceded the feign.
-    hit_monk(&mut p, at);
-    p.event(0, at, WorldEvent::FeignHeld(true));
+    hit_monk(&mut p, Duration::from_secs(at));
+    p.incoming(at, 45);
+    p.incoming(at, 46);
+    let now = p.start + Duration::from_secs(at);
+    p.slots[0].host.consider_split(true, true, now);
+    assert!(p.sent[0].try_iter().any(|c| matches!(c, ClientCommand::Skill(_))));
+    p.event(0, at, WorldEvent::Posture {
+        spawn_id: 9,
+        posture: PostureState::Lying,
+    });
     p.relay(at, || WorldEvent::Posture {
         spawn_id: 43,
         posture: PostureState::Lying,
@@ -596,19 +612,19 @@ fn a_feigning_monk_and_the_camp_hold_three_attackers_even_at_low_health() {
     }
 }
 
-fn hit_monk(p: &mut Party, second: u64) {
+fn hit_monk(p: &mut Party, elapsed: Duration) {
     for (slot, target_id) in [(0, 9), (1, 43)] {
-        p.event(
-            slot,
-            second,
-            WorldEvent::Damage(Damage {
+        p.slots[slot].host.receive(
+            ClientEvent::World(WorldEvent::Damage(Damage {
                 source_id: 42,
                 target_id,
                 kind: 4,
                 spell_id: None,
                 outcome: DamageOutcome::Hit(1),
                 push: None,
-            }),
+            })),
+            p.start + elapsed,
+            &mut p.output,
         );
     }
 }
@@ -617,9 +633,42 @@ fn hit_monk(p: &mut Party, second: u64) {
 fn a_hit_during_feign_releases_the_pull_only_where_seen() {
     let mut p = feigning_party(1);
     p.incoming(2, 45);
-    hit_monk(&mut p, 2);
+    hit_monk(&mut p, Duration::from_secs(2));
     p.event(0, 2, WorldEvent::FeignHeld(false));
     assert_eq!(p.snapshot(2), [true, true, false]);
+}
+
+#[test]
+fn a_blow_in_flight_does_not_break_the_ordinary_lying_posture() {
+    let mut p = feigning_party(1);
+    hit_monk(&mut p, Duration::from_millis(1999));
+    p.event(0, 2, WorldEvent::Posture {
+        spawn_id: 44,
+        posture: PostureState::Standing,
+    });
+    for second in [2, 4, 21] {
+        p.incoming(second, 45);
+        assert_eq!(p.snapshot(second), [false; 3]);
+        p.slots[0].host.split_tick(p.start + Duration::from_secs(second));
+        assert!(p.slots[0].host.splitting());
+        assert!(p.slots[0].host.holding_still());
+        assert!(!p.sent[0].try_iter().any(|c| matches!(c, ClientCommand::Posture(_))));
+    }
+    p.event(0, 22, WorldEvent::FeignHeld(true));
+    p.event(0, 22, WorldEvent::Posture {
+        spawn_id: 9,
+        posture: PostureState::Standing,
+    });
+    assert!(!p.slots[0].host.splitting());
+    assert!(!p.slots[0].host.holding_still());
+}
+
+#[test]
+fn death_clears_a_lying_monk_without_waiting_for_a_stand() {
+    let mut p = feigning_party(1);
+    p.event(0, 2, roles::death(9));
+    assert!(!p.slots[0].host.splitting());
+    assert!(!p.slots[0].host.holding_still());
 }
 
 #[test]

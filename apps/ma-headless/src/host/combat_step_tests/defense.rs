@@ -140,7 +140,10 @@ fn feign_in_full_stride_stops_before_the_skill_and_stays_still() {
                 break;
             }
         }
-        rig.receive(ClientEvent::World(WorldEvent::FeignHeld(true)));
+        rig.receive(ClientEvent::World(WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Lying,
+        }));
         for _ in 0..50 {
             rig.now += frame;
             rig.host.motion.test_clock(rig.now);

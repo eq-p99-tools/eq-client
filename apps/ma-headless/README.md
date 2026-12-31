@@ -618,11 +618,16 @@ enemy stopped pursuing the monk. The version-one ability list stays fixed.
 A monk returning outside the camp stops and tries Feign Death once when
 two or more enemies have been attacking that monk. It stays still for up
 to 30 seconds. It stands sooner if all but one move beyond 40 units, the
-monk takes a hit, its own feign fails or the group retreats.
+monk takes a hit after the first second, its own feign fails or the group
+retreats. The first second allows for a blow already on its way. A named
+failure still counts immediately. After the press, either the monk's lying
+posture or a held-feign report confirms it is down. A different posture,
+release of the hold or death ends the wait.
 While the monk holds the feign, the pull stays active even below 30%
 health. Other members use the monk's visible lying posture. Each client
 pauses its five-second stall and 60-second return timers until the monk
-stands. A hit seen on the prone monk or 33 seconds without standing
+stands. Members time the first second from seeing the monk lie down.
+A later hit seen on the prone monk or 33 seconds without standing
 releases the pull. The extra three seconds allow for the stand update.
 The group still defends itself and takes over enemies that reach camp.
 
