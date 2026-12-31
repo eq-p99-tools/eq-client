@@ -694,14 +694,26 @@ impl Host {
             output.record(agent.gap());
         }
         self.attack_tick(now, true);
-        // The session waits for the stop before camping. Keep advancing
-        // without steering until the last step has been acknowledged.
-        if !self.motion.at_rest() {
-            self.phase = CampPhase::Stopping;
+        let submerged = matches!(
+            self.air.probe(),
+            Some((Some(eq_client_assets::regions::Medium::Water), _))
+        );
+        if !self.motion.at_rest() || submerged {
             if let Some(cache) = cache {
                 self.motion.prepare(cache, &self.world, &self.queue, now);
             }
-            return self.motion.stop_drift(&self.world, &self.queue);
+            if submerged
+                && self.controller.is_some()
+                && self.motion.surface_for_camp(&self.world, now)
+            {
+                self.phase = CampPhase::Stopping;
+                return Ok(());
+            }
+            // The session waits for the stop before camping.
+            if !self.motion.at_rest() {
+                self.phase = CampPhase::Stopping;
+                return self.motion.stop_drift(&self.world, &self.queue);
+            }
         }
         if self.camp_again.is_some_and(|at| now < at) {
             return Ok(());
@@ -969,6 +981,7 @@ impl Host {
         }
         self.world.tick(now, &self.motion.spells);
         self.queue.sample(&self.world, &self.motion, now);
+        self.motion.begin_frame();
         self.motion.breathe(
             &mut self.air,
             cache.as_deref_mut(),

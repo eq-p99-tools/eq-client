@@ -596,6 +596,19 @@ impl<'a> Step<'a> {
         } else {
             floor_below(&ground.collision, soles, reach)
         };
+        // A leader moving underwater must not restart a refused search
+        // on every position update. A return to land permits an immediate try.
+        if self
+            .driver
+            .retry
+            .as_ref()
+            .is_some_and(|retry| self.frame.now < retry.after)
+            && ground
+                .collision
+                .in_swimmable_water(actor, self.frame.body.height)
+        {
+            return None;
+        }
         self.driver.track_actor(actor, desired_range);
         // Close to melee range on the near side before circling. A long
         // pursuit must never aim through the target at a rear waypoint.
@@ -779,18 +792,6 @@ impl<'a> Step<'a> {
             .route
             .as_ref()
             .and_then(|route| route.stroke(&ground.collision, feet, goal));
-        if (self.frame.swims.is_none()
-            || !self.driver.route.as_ref().is_some_and(Route::includes_swim))
-            && ground
-                .collision
-                .water_entry(feet, toward, self.frame.body.height)
-                .is_some()
-        {
-            self.driver.failure = Some(GuidanceFailure::Route(
-                "water crossing requires a safe swim route",
-            ));
-            return Ok(None);
-        }
         let mut guide = guide_toward(feet, toward, stop);
         guide.stroke = stroke;
         guide.advance |= stroke.is_some();
@@ -853,10 +854,20 @@ impl<'a> Step<'a> {
         let leg = ground.next(route, goal, edges, frame.now);
         let partial = route.partial();
         // A partial route may lead to the water without a way out.
-        let leg = if partial && matches!(leg, Ok(Leg::Toward(_))) && route.includes_swim() {
-            Err("no complete route within swim budget")
-        } else {
-            leg
+        let leg = match leg {
+            Ok(Leg::Toward(_)) if partial && route.includes_swim() => {
+                Err("no complete route within swim budget")
+            }
+            Ok(Leg::Toward(to))
+                if (frame.swims.is_none() || !route.includes_swim())
+                    && ground
+                        .collision
+                        .water_entry(ground.feet, to, frame.body.height)
+                        .is_some() =>
+            {
+                Err("water crossing requires a safe swim route")
+            }
+            other => other,
         };
         match leg {
             Ok(Leg::Toward(point)) => {

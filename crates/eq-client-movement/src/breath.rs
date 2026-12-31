@@ -164,7 +164,8 @@ impl AirState {
             Sample::CanBreathe => Some(f32::MAX),
             Sample::Submerged(capacity) => {
                 let left = u16::try_from(self.breath.available(capacity)).unwrap_or(u16::MAX);
-                (left > 0).then_some(f32::from(left) * speed * 0.5)
+                // A known empty supply still permits a surface-only route.
+                Some(f32::from(left) * speed * 0.5)
             }
             Sample::Unknown => None,
         }

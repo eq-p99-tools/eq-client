@@ -104,6 +104,10 @@ impl Motion {
             ),
             rooted: false,
         };
+        if std::mem::take(&mut self.surface) {
+            aim_up(&mut inputs);
+            self.controls.set_steering(1., 0.);
+        }
         self.driver.step(
             agent,
             &mut inputs,
@@ -131,5 +135,17 @@ impl Motion {
         if let Some(message) = self.driver.warning(now) {
             eprintln!("slot {slot} {message}");
         }
+    }
+}
+
+fn aim_up(inputs: &mut InputReads<'_>) {
+    inputs.keys.script_active = true;
+    inputs.keys.script_steers = true;
+    inputs
+        .keys
+        .scripted
+        .insert(eq_client_core::movement::keys::Act::Forward);
+    if let Some(view) = &mut inputs.viewing {
+        view.look = std::f32::consts::FRAC_PI_2;
     }
 }

@@ -595,7 +595,8 @@ fn agent_basin(follow: bool, offshore: Option<f32>) {
             collision: &bench.collision,
             mesh: Some(mesh.clone()),
             instant: bench.now,
-            swims: Some(BREATH),
+            // The leader crosses on the surface. No dive is affordable.
+            swims: Some(if follow { 0. } else { BREATH }),
             airborne: bench.controls.vertical.airborne.as_ref(),
             now: FRAME * tick,
         });
@@ -694,4 +695,62 @@ fn agent_stays_ashore_when_the_tunnel_exceeds_the_budget() {
             assert!(tick < 239);
         }
     }
+}
+
+#[test]
+fn agent_waits_on_land_when_a_diving_leader_moves_beyond_its_air() {
+    use crate::{
+        driver::{Driver, Frame},
+        fixtures::HeldRoutes,
+    };
+    use eq_client_core::{SpawnKind, WorldEvent, world_position};
+    let (world, mesh) = agent_water(&lake());
+    let mut bench = Bench::new(world, Vec3::new(-75., 3., 0.), 0.);
+    let mut leader = super::session::pet(72, 1);
+    leader.kind = SpawnKind::Player;
+    leader.race = 1;
+    leader.size = 6.;
+    leader.pet_owner = None;
+    leader.position = world_position([0., -13., 0.], 0.);
+    bench.online.spawn_entry(72, leader);
+    let rev = bench.online.world.spawn(72).unwrap().revision;
+    let jobs = Arc::new(HeldRoutes::default());
+    let mut driver = Driver::with_background(jobs.clone());
+    let mut blocked = false;
+    let mut waits = 0;
+    for tick in 0..50 {
+        if blocked {
+            waits += 1;
+            bench.news([WorldEvent::Position {
+                spawn_id: 72,
+                position: world_position([if waits % 2 == 1 { 5. } else { 0. }, -13., 0.], 0.),
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
+            }]);
+        }
+        let guide = driver
+            .frame(Frame {
+                world: bench.online.world(),
+                client: eq_client_assets::ui::InstalledClient::Titanium,
+                body: bench.body,
+                collision: &bench.collision,
+                mesh: Some(mesh.clone()),
+                instant: bench.now,
+                swims: Some(0.),
+                airborne: None,
+                now: FRAME * tick,
+            })
+            .stick(72, rev, 2., false);
+        assert!(guide.is_none_or(|g| !g.advance));
+        let work = jobs.run();
+        if blocked {
+            assert_eq!(work, 0, "restarted a refused crossing");
+            if waits == 5 {
+                return;
+            }
+        }
+        blocked = driver.blocked();
+    }
+    panic!("the follower never waited on its bank");
 }

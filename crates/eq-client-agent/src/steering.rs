@@ -307,12 +307,17 @@ impl AgentMovement {
         let swims = reads
             .swim_distance
             .filter(|_| crossing || wet || recovering);
+        // Unknown air cannot start a crossing. An already stranded swimmer
+        // may still reach the first air and follow a surface route to land.
+        let rescue = (wet || recovering)
+            && state.controls.granted.swim.is_some()
+            && world.can(eq_client_core::Capability::Swimming);
         let frame = Frame {
             world,
             client: reads.client,
             body,
             collision,
-            swims,
+            swims: swims.or_else(|| rescue.then_some(0.)),
             mesh,
             airborne: state.controls.vertical.airborne.as_ref(),
             instant: now,

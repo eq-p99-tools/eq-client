@@ -129,10 +129,7 @@ fn crossings_use_remaining_air_even_when_a_surface_hop_hides_the_gauge() {
         for tick in 1..=10 {
             frame(&mut rig, &mut cache, tick);
             let left = 10 - u16::try_from(tick).unwrap();
-            assert_eq!(
-                budget(&rig),
-                (left > 0).then_some(f32::from(left) * speed * 0.5)
-            );
+            assert_eq!(budget(&rig), Some(f32::from(left) * speed * 0.5));
         }
         rig.receive(ClientEvent::World(WorldEvent::Position {
             spawn_id: 9,
@@ -146,7 +143,7 @@ fn crossings_use_remaining_air_even_when_a_surface_hop_hides_the_gauge() {
         }));
         frame(&mut rig, &mut cache, 10);
         assert!(rig.host.air.air().is_none());
-        assert_eq!(budget(&rig), None);
+        assert_eq!(budget(&rig), Some(0.));
         frame(&mut rig, &mut cache, 11);
         assert_eq!(budget(&rig), Some(5. * speed));
     }

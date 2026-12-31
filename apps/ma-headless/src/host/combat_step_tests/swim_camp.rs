@@ -23,7 +23,6 @@ fn step(rig: &Rig) -> (Stamp, MovementRequest) {
         panic!("unexpected movement");
     };
     assert_eq!(request.mode, MovementMode::Swim);
-    assert!(!request.asked);
     (step.stamp, request)
 }
 
@@ -36,6 +35,10 @@ fn answer(rig: &mut Rig, stamp: Stamp, position: WorldPosition, refused: Option<
 }
 
 fn sinking() -> (Rig, ZoneCache, Stamp, WorldPosition) {
+    sinking_at(-1.)
+}
+
+fn sinking_at(z: f32) -> (Rig, ZoneCache, Stamp, WorldPosition) {
     let mut rig = Rig::new(
         24,
         &[
@@ -49,7 +52,7 @@ fn sinking() -> (Rig, ZoneCache, Stamp, WorldPosition) {
     );
     let mut cache = zone::cache::tests::deep_water();
     admit_with(&mut rig, &[Capability::Swimming], |player, _| {
-        player.position.z = -10.;
+        player.position.z = z;
     });
     rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
     rig.host.advance(rig.now);
@@ -70,7 +73,8 @@ fn sinking() -> (Rig, ZoneCache, Stamp, WorldPosition) {
         frame(&mut rig, &mut cache);
         if rig.host.motion.test_controls().waiting() {
             let (stamp, drift) = step(&rig);
-            if drift.position.z < -10. {
+            assert!(!drift.asked);
+            if drift.position.z < z {
                 rig.host.until = Some(rig.now);
                 return (rig, cache, stamp, drift.position);
             }
@@ -81,6 +85,53 @@ fn sinking() -> (Rig, ZoneCache, Stamp, WorldPosition) {
 }
 
 #[test]
+fn a_submerged_swimmer_surfaces_before_camping() {
+    let (mut rig, mut cache, drift, mut position) = sinking_at(-10.);
+    answer(&mut rig, drift, position, None);
+    for _ in 0..200 {
+        frame(&mut rig, &mut cache);
+        if rig.host.phase == CampPhase::Preparing {
+            assert!(position.z > -5., "{position:?}");
+            check_camp(&rig.sent);
+            return;
+        }
+        if rig.host.motion.test_controls().waiting() {
+            let (stamp, request) = step(&rig);
+            assert!(
+                request.position.z > position.z || position.z > -5.,
+                "{request:?} {:?}",
+                rig.host.air.probe()
+            );
+            position = request.position;
+            answer(&mut rig, stamp, position, None);
+        }
+    }
+    panic!("never camped at {position:?}");
+}
+
+#[test]
+fn a_swimmer_who_cannot_rise_still_stops_and_camps() {
+    let (mut rig, mut cache, drift, position) = sinking_at(-10.);
+    answer(&mut rig, drift, position, None);
+    let mut rose = false;
+    for _ in 0..150 {
+        frame(&mut rig, &mut cache);
+        if rig.host.phase == CampPhase::Preparing {
+            assert!(rose);
+            check_camp(&rig.sent);
+            return;
+        }
+        if rig.host.motion.test_controls().waiting() {
+            let (stamp, request) = step(&rig);
+            rose |= request.position.z > position.z;
+            // The accepted position stays below an obstruction.
+            answer(&mut rig, stamp, position, None);
+        }
+    }
+    panic!("camp never followed the blocked ascent");
+}
+
+#[test]
 fn camp_waits_for_drift_then_its_stationary_receipt_and_leaves_once() {
     let (mut rig, mut cache, drift, position) = sinking();
     frame(&mut rig, &mut cache);
@@ -88,6 +139,7 @@ fn camp_waits_for_drift_then_its_stationary_receipt_and_leaves_once() {
     answer(&mut rig, drift, position, None);
     frame(&mut rig, &mut cache);
     let (stop, request) = step(&rig);
+    assert!(!request.asked);
     assert_eq!(request.position, position);
     assert!(stop.created > drift.created);
     frame(&mut rig, &mut cache);
