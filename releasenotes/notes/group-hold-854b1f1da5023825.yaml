@@ -1,0 +1,2 @@
+features:
+  - "Say `hold` or `not ready` in group chat to pause new camp pulls, even after saying `ready`. Say `ready` again to resume."

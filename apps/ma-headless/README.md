@@ -317,7 +317,8 @@ while the puller selects, considers and fires.
 The five-second progress check follows the planned route around obstacles
 and uses direct distance when there is no route. On a tagged return the
 puller's own check pauses while stunned, preserving time already spent
-walking. The health and 60-second limits still apply. Ordinary returns still
+walking. The health and 60-second limits still apply during a stun.
+Feign Death pauses all three checks as described below. Ordinary returns still
 defend against attackers. With a tag, the puller keeps walking home while
 the others wait for the opponent to reach camp. The tank goes first.
 Each helper watches the tank through its own roster. It starts assisting
@@ -588,6 +589,19 @@ A failed game connection or unconfirmed camp fails that slot without stopping
 its peers. Game workers do not reconnect. The process reports failure if any
 slot failed.
 
+### Pausing pulls
+
+Anyone in the group other than an agent can say `hold`, `hold up`, `hold on`,
+`hold pulls`, `wait`, `not ready`, `one sec`, `1 sec` or `sec` on a line of
+its own. The puller finishes the
+current pull and waits for each caller to say `ready`, `rdy`, `go`, `back` or
+`ok pull`, leave the group or die. It asks `ready?` after 90 seconds and every
+three minutes thereafter. Once the puller has asked about your hold,
+you can also answer `yes`, `yep` or `y` to release it.
+You can pause or resume pulls from another zone.
+Your hold survives the puller's death or zone change. Movement and silence
+never cancel the request. Mana and absence checks still apply.
+
 ### Class actions
 
 Camp rules press one of the eight memorized gems for the current recipient.
@@ -604,7 +618,19 @@ enemy stopped pursuing the monk. The version-one ability list stays fixed.
 A monk returning outside the camp stops and tries Feign Death once when
 two or more enemies have been attacking that monk. It stays still for up
 to 30 seconds. It stands sooner if all but one move beyond 40 units, the
-monk takes a hit, its own feign fails or the group retreats.
+monk takes a hit after the first second, its own feign fails or the group
+retreats. The first second allows for a blow already on its way. A named
+failure still counts immediately. After the press, either the monk's lying
+posture or a held-feign report confirms it is down. A different posture,
+release of the hold or death ends the wait.
+While the monk holds the feign, the pull stays active even below 30%
+health. Other members use the monk's visible lying posture. Each client
+pauses its five-second stall and 60-second return timers until the monk
+stands. Members time the first second from seeing the monk lie down.
+A later hit seen on the prone monk or 33 seconds without standing
+releases the pull. The extra three seconds allow for the stand update.
+The group still defends itself and takes over enemies that reach camp.
+
 A timer and lying down do not prove success. The recording distinguishes
 the monk's own failure message, movement out of range, standing and renewed
 attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
@@ -651,8 +677,8 @@ and local readiness. Sources are `own` (own command or message), `seen`
 never proves an ending. The disappearance of a previously listed self buff
 records `worn_off`. Loss of sight or shutdown leaves the end unknown.
 
-A worker writes each line as it arrives. It never overwrites an existing
-log. A full queue, a write failure or exceeding 16,384 rows per slot fails
+A worker writes each line as it arrives. A log left by an earlier run is
+never overwritten: the next run stops before anyone signs in. A full queue, a write failure or exceeding 16,384 rows per slot fails
 the recording. Only a finished log ends with `closed: true`. After a crash
 use complete lines only. The last line and queued events may be missing.
 
@@ -681,7 +707,7 @@ Warrior never owes a mana reply. The mana check ignores "low mana" and
 A missing essential member blocks the pull. Ordinary lines wait ten seconds
 after the character last spoke. The puller can call "inc <name>" immediately
 after a mana check, once per pull. Only whole group lines from current
-in-zone players count.
+in-zone players count for mana checks.
 
 The v1 frame format stays unchanged. Revision 5 reports include
 `group_lines_spoken` for rule-driven group lines submitted during the run.

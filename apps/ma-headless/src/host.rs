@@ -15,7 +15,7 @@ mod recovery;
 mod shutdown;
 mod signals;
 mod spells;
-mod split;
+pub(crate) mod split;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
@@ -388,7 +388,7 @@ impl Host {
         if self.queue.group_managed
             && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
         {
-            self.swings.record(&self.world, hit);
+            self.swings.record(&self.world, hit, now);
             self.sight.contact(&self.world, hit, now);
         }
     }

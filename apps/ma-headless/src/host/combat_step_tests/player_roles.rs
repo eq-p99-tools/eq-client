@@ -58,6 +58,111 @@ fn say(p: &mut Party, t: u64) -> Vec<String> {
 }
 
 #[test]
+fn optional_members_hold_until_departure_even_when_out_of_sight() {
+    let mut p = group(false, false);
+    p.plan.healer_player = None;
+    p.plan.essential_players.clear();
+    line_at(&mut p, 0, "Guest", "hold", 0);
+    assert_eq!(p.tick(0), Phase::Hold);
+    p.event(0, 1, WorldEvent::Despawn(91));
+    assert!(p.slots[0].host.pulls_held(p.start, false));
+    assert_eq!(p.retry(1), Phase::Hold);
+    roster(&mut p, 0, 2, false);
+    assert!(matches!(p.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
+fn a_hold_survives_the_gap_before_the_pullers_roster_returns() {
+    let mut p = group(false, false);
+    line_at(&mut p, 0, "Guest", "hold", 0);
+    let arrival = p.start + Duration::from_secs(1);
+    retreat::enter_destination(&mut p, 0, arrival);
+    assert!(p.slots[0].host.world.group().is_none());
+    roster(&mut p, 0, 2, true);
+    let now = p.start + Duration::from_secs(2);
+    assert!(p.slots[0].host.pulls_held(now, false));
+}
+
+#[test]
+fn another_member_leaving_before_the_roster_returns_keeps_the_hold() {
+    check_hold_on_entry(&eq_client_core::group::GroupUpdate::Left {
+        member: "Visitor".into(),
+    });
+}
+
+#[test]
+fn a_disband_on_entry_before_the_roster_returns_keeps_the_hold() {
+    check_hold_on_entry(&eq_client_core::group::GroupUpdate::Disbanded);
+}
+
+#[test]
+fn an_empty_list_on_entry_before_the_roster_returns_keeps_the_hold() {
+    check_hold_on_entry(&eq_client_core::group::GroupUpdate::Members {
+        leader: String::new(),
+        members: vec![],
+    });
+}
+
+fn check_hold_on_entry(update: &eq_client_core::group::GroupUpdate) {
+    for present in [true, false] {
+        let mut p = group(false, false);
+        line_at(&mut p, 0, "Guest", "hold", 0);
+        let arrival = p.start + Duration::from_secs(1);
+        retreat::enter_destination(&mut p, 0, arrival);
+        p.event(0, 2, WorldEvent::Group(update.clone()));
+        assert!(p.slots[0].host.world.group().is_none());
+        roster(&mut p, 0, 3, present);
+        let now = p.start + Duration::from_secs(3);
+        assert_eq!(p.slots[0].host.pulls_held(now, false), present);
+    }
+}
+
+#[test]
+fn disbanding_clears_holds_even_if_the_same_people_regroup() {
+    use eq_client_core::group::GroupUpdate;
+    for end in [
+        GroupUpdate::Disbanded,
+        GroupUpdate::Left {
+            member: "Rin".into(),
+        },
+        GroupUpdate::Members {
+            leader: String::new(),
+            members: vec![],
+        },
+    ] {
+        let mut p = group(false, false);
+        line_at(&mut p, 0, "Guest", "hold", 0);
+        p.event(0, 1, WorldEvent::Group(end));
+        roster(&mut p, 0, 2, true);
+        let now = p.start + Duration::from_secs(2);
+        assert!(!p.slots[0].host.pulls_held(now, false));
+    }
+}
+
+#[test]
+fn a_person_out_of_sight_can_hold_and_release_pulls() {
+    let mut p = group(false, false);
+    p.plan.healer_player = None;
+    p.plan.essential_players.clear();
+    p.event(0, 1, WorldEvent::Despawn(91));
+    line_at(&mut p, 0, "guest", "hold", 2);
+    let now = p.start + Duration::from_secs(2);
+    assert!(p.slots[0].host.pulls_held(now, false));
+    assert_eq!(p.retry(2), Phase::Hold);
+    line_at(&mut p, 0, "Guest", "go", 3);
+    assert!(matches!(p.retry(3), Phase::WalkOut(_)));
+}
+
+#[test]
+fn death_cancels_an_explicit_hold() {
+    let mut p = group(false, false);
+    line_at(&mut p, 0, "Guest", "wait", 0);
+    assert!(p.slots[0].host.pulls_held(p.start, false));
+    p.event(0, 1, roles::death(91));
+    assert!(!p.slots[0].host.pulls_held(p.start, false));
+}
+
+#[test]
 fn only_ready_ends_low_mana_and_only_the_puller_prompts() {
     let mut p = group(false, false);
     for i in 0..3 {
