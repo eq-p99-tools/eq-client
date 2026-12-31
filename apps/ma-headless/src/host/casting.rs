@@ -1,7 +1,9 @@
 //! Fixed agent actions and the separate manual gem probe share the SDK press.
 use super::Host;
 use eq_client_core::{
-    CastAnswer, CastProducerKey, CastProducerOutcome, SpellUpdate, WorldEvent, WorldUpdate,
+    Capability, CastAnswer, CastCommand, CastProducerKey, CastProducerOutcome, ClientCommand,
+    SpellUpdate, WorldEvent, WorldUpdate,
+    outbox::{Refusal, Sender},
     world::{ClientWorld, SpellAim},
 };
 use std::{
@@ -71,6 +73,13 @@ enum Stage {
 }
 
 #[derive(Debug)]
+enum CharmGuard {
+    Inactive,
+    Watching,
+    StopDue,
+}
+
+#[derive(Debug)]
 pub(super) struct Attempt {
     session: u64,
     request: u64,
@@ -80,6 +89,7 @@ pub(super) struct Attempt {
     gem: u8,
     spell: u32,
     name: Option<String>,
+    charm: CharmGuard,
     stage: Stage,
     deadline: Instant,
 }
@@ -150,6 +160,9 @@ impl Host {
             )
         {
             return Err("invalid recipient");
+        }
+        if !beneficial && !self.world.can(Capability::StoppingCasts) {
+            return Err("cannot stop cast");
         }
         let gem = Gem {
             slot,
@@ -240,6 +253,11 @@ impl Host {
             gem: gem.slot,
             spell,
             name,
+            charm: if data.beneficial == Some(false) {
+                CharmGuard::Watching
+            } else {
+                CharmGuard::Inactive
+            },
             stage: Stage::Queued,
             deadline: now + duration + GRACE,
         })
@@ -253,7 +271,27 @@ impl Host {
         let Cast::Waiting(attempt) = self.cast.as_mut()? else {
             return None;
         };
-        let result = attempt.observe(&self.world, update, now)?;
+        let Some(result) = attempt.observe(&self.world, update, now) else {
+            if matches!(attempt.charm, CharmGuard::Watching)
+                && let Some(WorldUpdate::Game(WorldEvent::Charm(charm))) = update
+                && charm.charmed
+                && charm.pet_id == attempt.target
+            {
+                attempt.charm = CharmGuard::StopDue;
+            }
+            if matches!(attempt.charm, CharmGuard::StopDue) {
+                // Retry only a full queue. A posted stop still needs the
+                // server's answer before we know how the cast ended.
+                self.queue.sample(&self.world, &self.motion, now);
+                let stop = (&self.queue as &dyn Sender).try_post(&self.world, |stamp| {
+                    ClientCommand::Casting(stamp.on(CastCommand::Stop))
+                });
+                if stop != Err(Refusal::Busy) {
+                    attempt.charm = CharmGuard::Inactive;
+                }
+            }
+            return None;
+        };
         if let Some(healer) = &mut self.healer {
             healer.completed(attempt.target, result, now);
         }

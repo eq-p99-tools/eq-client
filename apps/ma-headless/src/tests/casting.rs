@@ -162,6 +162,10 @@ fn class_rows_bind_the_patient_and_separate_the_result() {
 }
 
 fn heal_recording(record: bool) -> Rig {
+    heal_with_capabilities(record, true)
+}
+
+fn heal_with_capabilities(record: bool, can_stop: bool) -> Rig {
     let mut rig = Rig::new(8, &["--policy", "heuristic", "--eq-dir", "fixture"]);
     if record {
         rig.host.options.record_trajectories = Some("unused.eqtraj".into());
@@ -176,6 +180,9 @@ fn heal_recording(record: bool) -> Rig {
         unreachable!()
     };
     capabilities.push(Capability::Casting);
+    if can_stop {
+        capabilities.push(Capability::StoppingCasts);
+    }
     player.class = Some(2);
     player.mana = 100;
     player.posture = Some(eq_client_core::PostureState::Standing);
@@ -416,13 +423,9 @@ fn a_resist_of_another_spell_does_not_end_the_cast() {
     );
 }
 
-#[test]
-fn a_harmful_gem_only_goes_to_a_current_attacker() {
-    use eq_client_core::{
-        combat::{Damage, DamageOutcome},
-        control::Charm,
-    };
-    let mut rig = after_heal();
+fn under_attack(can_stop: bool) -> Rig {
+    use eq_client_core::combat::{Damage, DamageOutcome};
+    let mut rig = heal_with_capabilities(false, can_stop);
     rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Slot {
         slot: 3,
         spell_id: 74,
@@ -437,10 +440,11 @@ fn a_harmful_gem_only_goes_to_a_current_attacker() {
     let mut enemy = attack::spawn(47);
     enemy.class = Some(1);
     rig.receive(ClientEvent::World(WorldEvent::Spawns(vec![enemy])));
-    let key = |rig: &Rig, id| (id, rig.host.world.spawn(id).unwrap().revision);
-    let (enemy, guest) = (key(&rig, 47), key(&rig, 42));
-    let refused = Err("invalid recipient");
-    assert_eq!(rig.host.cast_gem(3, enemy, rig.now), refused);
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    assert_eq!(
+        rig.host.cast_gem(3, enemy, rig.now),
+        Err("invalid recipient")
+    );
     let swing = ClientEvent::World(WorldEvent::Damage(Damage {
         source_id: 47,
         target_id: 42,
@@ -450,6 +454,16 @@ fn a_harmful_gem_only_goes_to_a_current_attacker() {
         push: None,
     }));
     rig.receive(swing);
+    rig
+}
+
+#[test]
+fn a_harmful_gem_only_goes_to_a_current_attacker() {
+    use eq_client_core::control::Charm;
+    let mut rig = under_attack(true);
+    let key = |id| (id, rig.host.world.spawn(id).unwrap().revision);
+    let (enemy, guest) = (key(47), key(42));
+    let refused = Err("invalid recipient");
     for wrong in [guest, (9, 0), (47, enemy.1 + 1)] {
         assert_eq!(rig.host.cast_gem(3, wrong, rig.now), refused);
     }
@@ -476,6 +490,85 @@ fn a_harmful_gem_only_goes_to_a_current_attacker() {
         }
     ));
     assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn harmful_group_casts_need_a_way_to_stop() {
+    let mut rig = under_attack(false);
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    assert_eq!(
+        rig.host.cast_gem(3, enemy, rig.now),
+        Err("cannot stop cast")
+    );
+    assert!(rig.sent.try_recv().is_err());
+}
+
+#[test]
+fn a_charm_before_the_gem_leaves_a_full_queue_still_stops_it() {
+    let mut rig = under_attack(true);
+    let (tx, sent) = mpsc::sync_channel(1);
+    rig.host.queue = queue::Queue::new(tx, Wake::new());
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    rig.host.cast_gem(3, enemy, rig.now).unwrap();
+    rig.receive(ClientEvent::World(WorldEvent::Charm(
+        eq_client_core::control::Charm {
+            owner_id: Some(42),
+            pet_id: 47,
+            charmed: true,
+        },
+    )));
+    assert!(matches!(sent.try_recv(), Ok(ClientCommand::Casting(cmd))
+        if matches!(cmd.command, CastCommand::Spell { .. })));
+    assert_eq!(rig.host.cast_update(None, rig.now), None);
+    assert!(matches!(sent.try_recv(), Ok(ClientCommand::Casting(cmd))
+        if matches!(cmd.command, CastCommand::Stop)));
+}
+
+#[test]
+fn charming_the_target_stops_a_harmful_cast_once_and_waits_for_confirmation() {
+    use eq_client_core::control::Charm;
+    let mut rig = under_attack(true);
+    let enemy = (47, rig.host.world.spawn(47).unwrap().revision);
+    rig.host.cast_gem(3, enemy, rig.now).unwrap();
+    assert!(matches!(rig.sent.try_recv(), Ok(ClientCommand::Casting(_))));
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::Pending {
+            spell_id: Some(74),
+            gem: Some(3),
+        },
+    })));
+    rig.receive(ClientEvent::World(WorldEvent::Spell(SpellUpdate::Began {
+        caster_id: 9,
+        spell_id: 74,
+        duration_ms: 1000,
+    })));
+    let charm = |pet_id, charmed| {
+        ClientEvent::World(WorldEvent::Charm(Charm {
+            owner_id: Some(42),
+            pet_id,
+            charmed,
+        }))
+    };
+    rig.receive(charm(48, true));
+    rig.receive(charm(47, false));
+    assert!(rig.sent.try_recv().is_err());
+    rig.receive(charm(47, true));
+    assert!(
+        matches!(rig.sent.try_recv(), Ok(ClientCommand::Casting(cmd))
+        if cmd.stamp.session_id == 7 && matches!(cmd.command, CastCommand::Stop))
+    );
+    rig.receive(charm(47, true));
+    assert!(rig.sent.try_recv().is_err());
+    let interrupt = WorldUpdate::Game(WorldEvent::Spell(SpellUpdate::Interrupted {
+        caster_id: 9,
+        message_id: 439,
+        caster_name: None,
+    }));
+    assert_eq!(
+        rig.host.cast_update(Some(&interrupt), rig.now),
+        Some(ResultOfCast::Interrupted)
+    );
 }
 
 #[test]
