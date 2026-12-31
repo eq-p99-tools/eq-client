@@ -241,7 +241,6 @@ fn head_medium(
 }
 
 /// Sample the player's head at the committed position, never the camera.
-#[must_use]
 pub fn observe_head(
     world: &ClientWorld,
     regions: Option<&ZoneRegions>,

@@ -19,9 +19,8 @@ fn step(rig: &Rig) -> (Stamp, MovementRequest) {
     let ClientCommand::Step(step) = command else {
         panic!("expected a step, got {command:?}");
     };
-    let request = match step.command {
-        StepCommand::Move(request) | StepCommand::Swim { request, .. } => request,
-        _ => panic!("unexpected movement"),
+    let (StepCommand::Move(request) | StepCommand::Swim { request, .. }) = step.command else {
+        panic!("unexpected movement");
     };
     assert_eq!(request.mode, MovementMode::Swim);
     assert!(!request.asked);
@@ -50,7 +49,7 @@ fn sinking() -> (Rig, ZoneCache, Stamp, WorldPosition) {
     );
     let mut cache = zone::cache::tests::deep_water();
     admit_with(&mut rig, &[Capability::Swimming], |player, _| {
-        player.position.z = -10.
+        player.position.z = -10.;
     });
     rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
     rig.host.advance(rig.now);
