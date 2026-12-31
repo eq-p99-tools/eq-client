@@ -16,6 +16,7 @@ mod guild_status;
 mod levels;
 mod loot_requests;
 mod merchant_limits;
+mod own_actor;
 mod own_stun;
 mod own_unconscious;
 mod p99_gems;
@@ -761,6 +762,9 @@ fn corpse_placement_stops_the_actor_before_or_after_the_death() {
             heading: 64.0,
             ..WorldPosition::default()
         };
+        if world.is_player(id) {
+            own_actor::place_player(&mut world, old);
+        }
         let placed = WorldPosition {
             x: -12.0,
             y: 33.0,
@@ -797,6 +801,19 @@ fn corpse_placement_stops_the_actor_before_or_after_the_death() {
         };
         world.apply(&WorldUpdate::Game(first), start, &NoSpells);
         if placement_first {
+            world.tick_spawns(start);
+            assert_eq!(world.player().unwrap().position, old);
+            game(
+                &mut world,
+                WorldEvent::MotionAnswer(Admitted {
+                    session_id: 1,
+                    event: MotionAnswer::Sent {
+                        created: start,
+                        position: old,
+                        refused: None,
+                    },
+                }),
+            );
             let actor = world.spawn(id).unwrap();
             assert_eq!(actor.state.kind, SpawnKind::Player);
             assert_eq!(actor.state.position, placed);
@@ -7767,6 +7784,7 @@ fn spawn_ticks_match_a_single_carry_across_uneven_frames() {
         let mut own = actor.clone();
         own.spawn_id = 9;
         own.kind = SpawnKind::Player;
+        own_actor::place_player(&mut world, own.position);
         let start = Instant::now();
         world.apply(
             &WorldUpdate::Game(WorldEvent::Spawns(vec![actor.clone(), own.clone()])),
