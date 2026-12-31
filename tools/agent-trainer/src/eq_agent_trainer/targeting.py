@@ -99,6 +99,7 @@ class TargetSupervision:
     stay_best_rank_outside_tie: bool
     stay_worse_rank: bool
     tie_set: TargetTieSet
+    post_gap_focus_uncertain: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,27 +248,46 @@ class TankFocus:
     target-tie grading and supervision.
     """
 
-    __slots__ = ("attacks", "swings")
+    __slots__ = ("attacks", "swings", "uncertain_until_ms")
 
     def __init__(
         self,
         *,
         swings: dict[tuple[int, int], tuple[tuple[int, int], int]] | None = None,
         attacks: dict[tuple[int, int], int] | None = None,
+        uncertain_until_ms: int | None = None,
     ) -> None:
         self.swings: dict[tuple[int, int], tuple[tuple[int, int], int]] = (
             {} if swings is None else dict(swings)
         )
         self.attacks: dict[tuple[int, int], int] = {} if attacks is None else dict(attacks)
+        self.uncertain_until_ms: int | None = uncertain_until_ms
 
     def reset(self) -> None:
-        """Clear remembered helper swings and recent attacks on group members."""
+        """Clear remembered helper swings, recent attacks on group members, and gap warmup."""
         self.swings.clear()
         self.attacks.clear()
+        self.uncertain_until_ms = None
 
     def copy(self) -> TankFocus:
         """Return an independent snapshot of the current focus history."""
-        return TankFocus(swings=self.swings, attacks=self.attacks)
+        return TankFocus(
+            swings=self.swings,
+            attacks=self.attacks,
+            uncertain_until_ms=self.uncertain_until_ms,
+        )
+
+    def mark_post_gap_uncertain(self, tick_ms: int) -> None:
+        """Mark tank focus memory incomplete for `TANK_FOCUS_SWING_MS` (5 s) after a gap."""
+        self.uncertain_until_ms = int(tick_ms) + TANK_FOCUS_SWING_MS
+
+    def is_post_gap_uncertain(self, obs: AgentObservation) -> bool:
+        """Return True while post-gap `MainTank` focus history is still within the 5 s warmup."""
+        return (
+            self.uncertain_until_ms is not None
+            and current_role(obs) == "MainTank"
+            and int(obs.tick_ms) < self.uncertain_until_ms
+        )
 
     def observe(self, obs: AgentObservation) -> None:
         """Advance focus memory with one observation, matching `focus.rs::TankFocus::observe`."""
@@ -275,6 +295,8 @@ class TankFocus:
             self.reset()
             return
         now = int(obs.tick_ms)
+        if self.uncertain_until_ms is not None and now >= self.uncertain_until_ms:
+            self.uncertain_until_ms = None
         all_actors = _iter_actors(obs)
 
         def _npc(spawn_id: int) -> tuple[int, int] | None:
@@ -349,11 +371,14 @@ def build_tank_focus_snapshots(
     Mirrors `HeuristicMeleePolicy::decide` (`crates/eq-client-agent/src/heuristic.rs`): each
     agent's focus history resets on gaps, scope changes `(agent_id, session_id, admission_id,
     episode_id, control_epoch)`, or `episode_reset`/`recurrent_reset`, and ignores non-increasing
-    `tick_id` within an active scope.
+    `tick_id` within an active scope. After a recording gap, `MainTank` focus memory is marked
+    uncertain for `TANK_FOCUS_SWING_MS` (5 s) unless the frame itself carries an explicit
+    `episode_reset` or `recurrent_reset`.
     """
     snapshots: list[TankFocus] = []
     start = 0
     for end in (*gap_offsets, len(frames)):
+        after_gap = start > 0
         by_agent: dict[int, tuple[tuple[int, int, int, int, int], int, TankFocus]] = {}
         for frame in frames[start:end]:
             scope = (
@@ -369,6 +394,13 @@ def build_tank_focus_snapshots(
                 continue
             if prev is None or prev[0] != scope or frame.episode_reset or frame.recurrent_reset:
                 focus = TankFocus()
+                if (
+                    after_gap
+                    and prev is None
+                    and not (frame.episode_reset or frame.recurrent_reset)
+                    and current_role(frame.obs) == "MainTank"
+                ):
+                    focus.mark_post_gap_uncertain(int(frame.obs.tick_ms))
             else:
                 focus = prev[2]
             focus.observe(frame.obs)
@@ -378,23 +410,19 @@ def build_tank_focus_snapshots(
     return snapshots
 
 
-def _group_member_present(obs: AgentObservation, member_key: tuple[int, int]) -> bool:
-    return any(m.spawn_id == member_key[0] and m.revision == member_key[1] for m in obs.group)
-
-
 def current_role(obs: AgentObservation) -> str | None:
     """Return the active combat role for `obs`, matching `heuristic.rs::current_role`."""
     goal = obs.goal
     if goal.kind == "AssistMember":
         if goal.member_spawn_id is None or goal.member_revision is None:
             return None
-        if not _group_member_present(obs, (goal.member_spawn_id, goal.member_revision)):
+        if not _is_valid_group_member(obs, (goal.member_spawn_id, goal.member_revision)):
             return None
         return goal.role
     if goal.kind == "FollowMember":
         if goal.member_spawn_id is None or goal.member_revision is None:
             return None
-        if not _group_member_present(obs, (goal.member_spawn_id, goal.member_revision)):
+        if not _is_valid_group_member(obs, (goal.member_spawn_id, goal.member_revision)):
             return None
         return "Solo"
     if goal.kind in ("HoldCamp", "EngageTarget"):
@@ -486,7 +514,7 @@ def tank_choice_from_obs(
     ):
         return None
     tank_key = (goal.member_spawn_id, goal.member_revision)
-    if not _group_member_present(obs, tank_key):
+    if not _is_valid_group_member(obs, tank_key):
         return None
     tank_id = goal.member_spawn_id
     living_npcs = [a for a in ordered_entities if a.kind == "Npc" and a.posture != "Dead"]
@@ -920,11 +948,15 @@ def build_target_training_supervision(
         target_tie_rule_version=rule_ver,
         tank_focus=tank_focus,
     )
+    post_gap_uncertain = (
+        rule_ver == 2 and tank_focus is not None and tank_focus.is_post_gap_uncertain(obs)
+    )
+    ungradable = outside_list or post_gap_uncertain
     pos = np.zeros(TARGET_PTR_DIM, dtype=np.bool_)
     if gt_ptr < 0 or gt_ptr >= TARGET_PTR_DIM:
         return TargetSupervision(
             positive_mask=pos,
-            suppress_target_loss=outside_list,
+            suppress_target_loss=ungradable,
             flipped_between_equals=False,
             legacy_switch_from_kept=False,
             outside_tie_set=False,
@@ -932,6 +964,7 @@ def build_target_training_supervision(
             stay_best_rank_outside_tie=False,
             stay_worse_rank=False,
             tie_set=tie_set,
+            post_gap_focus_uncertain=post_gap_uncertain,
         )
 
     if gt_ptr < TARGET_PTR_ENTITY_OFFSET:
@@ -939,9 +972,9 @@ def build_target_training_supervision(
         cur_slot = tie_set.current_target_slot
         cur_rank = None if cur_slot is None else tie_set.eligible_ranks.get(cur_slot)
         is_assist = TARGET_PTR_ASSIST_OFFSET <= gt_ptr < TARGET_PTR_ENTITY_OFFSET
-        legacy_assist_from_kept = (not outside_list) and is_assist and tie_set.present_target_keeps
+        legacy_assist_from_kept = (not ungradable) and is_assist and tie_set.present_target_keeps
         stay_best_outside = (
-            (not outside_list)
+            (not ungradable)
             and gt_ptr == TARGET_PTR_NO_CHANGE
             and cur_slot is not None
             and tie_set.best_rank is not None
@@ -949,7 +982,7 @@ def build_target_training_supervision(
             and cur_slot not in tie_set.tie_slots
         )
         stay_worse = (
-            (not outside_list)
+            (not ungradable)
             and gt_ptr == TARGET_PTR_NO_CHANGE
             and cur_slot is not None
             and tie_set.best_rank is not None
@@ -957,7 +990,7 @@ def build_target_training_supervision(
         )
         return TargetSupervision(
             positive_mask=pos,
-            suppress_target_loss=outside_list or legacy_assist_from_kept,
+            suppress_target_loss=ungradable or legacy_assist_from_kept,
             flipped_between_equals=False,
             legacy_switch_from_kept=legacy_assist_from_kept,
             outside_tie_set=False,
@@ -965,6 +998,7 @@ def build_target_training_supervision(
             stay_best_rank_outside_tie=stay_best_outside,
             stay_worse_rank=stay_worse,
             tie_set=tie_set,
+            post_gap_focus_uncertain=post_gap_uncertain,
         )
 
     gt_slot = gt_ptr - TARGET_PTR_ENTITY_OFFSET
@@ -977,16 +1011,16 @@ def build_target_training_supervision(
         for slot in tie_set.tie_slots:
             pos[TARGET_PTR_ENTITY_OFFSET + slot] = True
         flipped_between_equals = (
-            (not outside_list)
+            (not ungradable)
             and switching_from_kept
             and tie_set.current_target_slot in tie_set.tie_slots
         )
         legacy_switch_from_kept = (
-            (not outside_list) and switching_from_kept and not flipped_between_equals
+            (not ungradable) and switching_from_kept and not flipped_between_equals
         )
         return TargetSupervision(
             positive_mask=pos,
-            suppress_target_loss=outside_list or switching_from_kept,
+            suppress_target_loss=ungradable or switching_from_kept,
             flipped_between_equals=flipped_between_equals,
             legacy_switch_from_kept=legacy_switch_from_kept,
             outside_tie_set=False,
@@ -994,11 +1028,12 @@ def build_target_training_supervision(
             stay_best_rank_outside_tie=False,
             stay_worse_rank=False,
             tie_set=tie_set,
+            post_gap_focus_uncertain=post_gap_uncertain,
         )
 
     pos[gt_ptr] = True
-    outside_tie = (not outside_list) and (not switching_from_kept)
-    legacy_kept = (not outside_list) and switching_from_kept
+    outside_tie = (not ungradable) and (not switching_from_kept)
+    legacy_kept = (not ungradable) and switching_from_kept
     return TargetSupervision(
         positive_mask=pos,
         suppress_target_loss=True,
@@ -1009,6 +1044,7 @@ def build_target_training_supervision(
         stay_best_rank_outside_tie=False,
         stay_worse_rank=False,
         tie_set=tie_set,
+        post_gap_focus_uncertain=post_gap_uncertain,
     )
 
 
@@ -1234,6 +1270,10 @@ def _compute_slice_metrics(
                     ep.target_outside_entity_list[t]
                 ):
                     unobservable_ticks += 1
+                    continue
+                if ep.target_post_gap_focus_uncertain is not None and bool(
+                    ep.target_post_gap_focus_uncertain[t]
+                ):
                     continue
 
                 if ep.target_stay_best_outside_tie is not None and bool(

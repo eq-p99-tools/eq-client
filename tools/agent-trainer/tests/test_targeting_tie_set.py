@@ -51,6 +51,7 @@ from eq_agent_trainer.targeting import (
     build_target_training_supervision,
     compute_gameplay_target_metrics,
     compute_target_tie_set,
+    current_role,
     evaluate_target_quality_bars,
     hp_within_tie,
     lookup_tank_target_spawn_id,
@@ -2173,3 +2174,146 @@ def test_build_tank_focus_snapshots_resets_on_session_revision_and_role_change()
     f1_solo = _frame(obs_solo, agent_id=1, session_id=1, episode_id=1, tick_id=1)
     snaps_solo = build_tank_focus_snapshots([f0, f1_solo])
     assert not snaps_solo[1].helped((92, 12))
+
+
+def test_version_2_omits_five_seconds_after_gap_from_target_grading_and_loss(
+    tmp_path: Path,
+) -> None:
+    """After a gap without an explicit reset, Version 2 omits 5 s of MainTank target grading."""
+    cur = make_actor(spawn_id=91, revision=12, distance=4.0, hp_pct=80, is_hitting_me=True)
+    oth = make_actor(spawn_id=92, revision=12, distance=6.0, hp_pct=40, is_hitting_me=True)
+
+    # f0 before gap: helper swings at 92. Gap drops frames.
+    # f1 (1100 ms, +0 ms) & f2 (6099 ms, +4999 ms): inside 5 s post-gap warmup -> omitted!
+    # f3 (6100 ms, +5000 ms): warmup expired -> normal Version 2 grading resumes!
+    f0 = _frame(
+        _tank_focus_obs(
+            tick_ms=1_000, target=cur, nearby=(cur, oth), events=(_melee_hit(108, 92),)
+        ),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=0,
+    )
+    f1 = _frame(
+        _tank_focus_obs(tick_ms=1_100, target=cur, nearby=(cur, oth)),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=1,
+        target_action=TargetAction(kind="Select", spawn_id=92, revision=12),
+    )
+    f2 = _frame(
+        _tank_focus_obs(tick_ms=6_099, target=cur, nearby=(cur, oth)),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=2,
+        target_action=TargetAction(kind="Select", spawn_id=92, revision=12),
+    )
+    f3 = _frame(
+        _tank_focus_obs(tick_ms=6_100, target=cur, nearby=(cur, oth)),
+        agent_id=1,
+        session_id=7,
+        episode_id=1,
+        tick_id=3,
+        target_action=TargetAction(kind="Select", spawn_id=92, revision=12),
+    )
+    hdr = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    gap_path = tmp_path / "tank_v2_gap_5s.eqtraj"
+    write_eqtraj(gap_path, hdr, [f0, f1, f2, f3])
+    write_recording_report(
+        gap_path,
+        RecordingReport(
+            frames=4,
+            bytes=gap_path.stat().st_size,
+            lost=1,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=False,
+            target_tie_rule_version=2,
+            assists_requested=0,
+            gaps=(RecordingGap(after_frames=1, lost=1),),
+        ),
+    )
+    cfg = BCTrainConfig(burn_in=0, train_len=4, device="cpu", use_bf16=False)
+    loaded = load_episodes_from_paths([gap_path], cfg)
+    assert len(loaded) == 2
+    post = loaded[1]
+    assert post.target_post_gap_focus_uncertain is not None
+    assert post.target_loss_suppressed is not None
+    assert post.target_legacy_kept_switch is not None
+    assert list(post.target_post_gap_focus_uncertain) == [True, True, False]
+    assert list(post.target_loss_suppressed) == [True, True, True]
+    assert list(post.target_legacy_kept_switch) == [False, False, True]
+
+    # Model switching to 92 on all 3 post-gap ticks: ticks 0..1 are omitted (0 needless switches),
+    # only tick 2 (+5000 ms) is graded and counted as 1 needless switch!
+    preds = EpisodeActionPredictions.empty(post.length)
+    preds.ptr_valid[:] = True
+    preds.ptr_pred[:] = post.target_ptr
+    rep = compute_gameplay_target_metrics([post], [preds])
+    assert rep.main_tank.wrong_rank_graded == 1
+    assert rep.main_tank.needless_switches == 1
+    assert rep.main_tank.suppressed_legacy_kept_switches == 1
+
+    # Explicit episode_reset right after the gap clears live focus too, so warmup is not needed.
+    f1_reset = dataclasses.replace(f1, episode_reset=True)
+    snaps_reset = build_tank_focus_snapshots([f0, f1_reset], gap_offsets=(1,))
+    assert not snaps_reset[1].is_post_gap_uncertain(f1_reset.obs)
+
+
+def test_current_role_and_tank_choice_match_rust_member_checks() -> None:
+    """`current_role` and `tank_choice_from_obs` refuse dead, NPC, self, or duplicate members."""
+    raw = make_group_obs(tick_ms=2_000)
+    mob = make_actor(spawn_id=501, revision=1, distance=8.0, hitting_group_member=101)
+    obs_distant = dataclasses.replace(raw, nearby=(mob,), events=())
+    assert current_role(obs_distant) == "MeleeDps"
+    assert tank_choice_from_obs(obs_distant, (mob,)) == 501
+
+    # Living player actor for the assisted tank -> valid.
+    tank_alive = make_actor(
+        spawn_id=101,
+        revision=2,
+        kind="Player",
+        attackable=False,
+        goal_authorized=False,
+        posture="Standing",
+        is_group_member=True,
+    )
+    obs_alive = dataclasses.replace(obs_distant, nearby=(mob, tank_alive))
+    assert current_role(obs_alive) == "MeleeDps"
+    assert tank_choice_from_obs(obs_alive, (mob, tank_alive)) == 501
+
+    # Dead assisted member -> refused (matches `arbitrate.rs::member`).
+    tank_dead = dataclasses.replace(tank_alive, posture="Dead")
+    obs_dead = dataclasses.replace(obs_distant, nearby=(mob, tank_dead))
+    assert current_role(obs_dead) is None
+    assert tank_choice_from_obs(obs_dead, (mob, tank_dead)) is None
+
+    # FollowMember with dead leader -> refused.
+    obs_follow_dead = dataclasses.replace(
+        obs_dead,
+        goal=GoalDirective(
+            kind="FollowMember", member_spawn_id=101, member_revision=2, distance=10.0
+        ),
+    )
+    assert current_role(obs_follow_dead) is None
+
+    # Non-player actor sharing the member spawn_id -> refused.
+    tank_npc = dataclasses.replace(tank_alive, kind="Npc")
+    assert current_role(dataclasses.replace(obs_distant, nearby=(mob, tank_npc))) is None
+
+    # Self spawn_id or duplicate roster entry -> refused.
+    obs_self = dataclasses.replace(
+        obs_distant, self_state=dataclasses.replace(obs_distant.self_state, spawn_id=101)
+    )
+    assert current_role(obs_self) is None
+    dup_group = (obs_distant.group[0], obs_distant.group[0])
+    assert current_role(dataclasses.replace(obs_distant, group=dup_group)) is None
