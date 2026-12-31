@@ -51,6 +51,44 @@ fn say(party: &mut Party, second: u64) -> Vec<String> {
 }
 
 #[test]
+fn only_a_person_can_ask_for_readiness_and_spacing_delays_the_answer() {
+    let mut p = party();
+    let reply = |p: &mut Party, seconds| {
+        p.slots[0]
+            .host
+            .group_line(p.start + Duration::from_secs(seconds), false);
+        roles::lines(p, 0)
+    };
+    for from in ["Tavi", "Nobody"] {
+        retreat::line(&mut p, 0, from, "ready?");
+        assert!(reply(&mut p, 1).is_empty());
+    }
+    retreat::line(&mut p, 0, "Guest", " Ready?! ");
+    assert_eq!(reply(&mut p, 1), ["ready"]);
+    retreat::line_at(&mut p, 0, "Guest", "ready?", 2);
+    assert!(reply(&mut p, 10).is_empty());
+    p.swing(0, 11, 42, 9);
+    assert_eq!(reply(&mut p, 11), ["not ready"]);
+    assert!(reply(&mut p, 21).is_empty());
+}
+
+#[test]
+fn a_caster_needs_known_mana_before_answering_ready() {
+    let mut p = with_puller(2);
+    for (at, percent, answer) in [
+        (1, None, "not ready"),
+        (11, Some(10), "low mana, hold pulls"),
+        (21, Some(100), "ready"),
+    ] {
+        retreat::line_at(&mut p, 0, "Guest", "ready?", at);
+        let host = &mut p.slots[0].host;
+        host.mana.percent = percent;
+        host.group_line(p.start + Duration::from_secs(at), false);
+        assert_eq!(roles::lines(&mut p, 0), [answer]);
+    }
+}
+
+#[test]
 fn only_a_current_known_healthy_tank_can_start_a_pull() {
     for hp in [None, Some(0), Some(10), Some(95)] {
         let mut party = party();
