@@ -440,8 +440,8 @@ Confirmed water breathing removes the time limit. A surface route that
 keeps the head in air can use a known empty counter. If a route fails in
 deep water, the agent aims up while looking for a way to a nearby bank.
 
-A swimmer who reaches a leader or waypoint stays there while the
-travel request remains active. Agents can sit in shallow water. They
+A swimmer who reaches a leader or waypoint stays near it and strokes up
+whenever the head goes under. Agents can sit in shallow water. They
 defend themselves and the group against attackers in water but do not
 swim after opponents.
 

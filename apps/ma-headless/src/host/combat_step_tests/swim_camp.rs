@@ -38,7 +38,7 @@ fn sinking() -> (Rig, ZoneCache, Stamp, WorldPosition) {
     sinking_at(-1.)
 }
 
-fn sinking_at(z: f32) -> (Rig, ZoneCache, Stamp, WorldPosition) {
+fn swimmer(z: f32, goal: &str) -> (Rig, ZoneCache) {
     let mut rig = Rig::new(
         24,
         &[
@@ -47,7 +47,7 @@ fn sinking_at(z: f32) -> (Rig, ZoneCache, Stamp, WorldPosition) {
             "--eq-dir",
             "fixture",
             "--goal",
-            "idle",
+            goal,
         ],
     );
     let mut cache = zone::cache::tests::deep_water();
@@ -69,6 +69,11 @@ fn sinking_at(z: f32) -> (Rig, ZoneCache, Stamp, WorldPosition) {
             slower: water::LIQUID_6_TO_8,
         }),
     );
+    (rig, cache)
+}
+
+fn sinking_at(z: f32) -> (Rig, ZoneCache, Stamp, WorldPosition) {
+    let (mut rig, mut cache) = swimmer(z, "idle");
     for _ in 0..12 {
         frame(&mut rig, &mut cache);
         if rig.host.motion.test_controls().waiting() {
@@ -99,6 +104,40 @@ fn in_water_sitting_depends_on_swimming_not_wet_feet() {
         let result = ctx.command(&rig.host.world, CombatRequest::Posture(PostureChoice::Sit));
         assert_eq!(result.is_ok(), can_sit, "{result:?}");
     }
+}
+
+#[test]
+fn an_arrived_swimmer_comes_up_for_air_instead_of_sinking() {
+    // Within the radius the policy asks for no motion.
+    let (mut rig, mut cache) = swimmer(-1., "move-to:0,0,-10,30");
+    rig.host.duration = Duration::from_secs(90);
+    let (mut lowest, mut highest) = (-1.0_f32, -1.0_f32);
+    for _ in 0..600 {
+        frame(&mut rig, &mut cache);
+        if rig.host.motion.test_controls().waiting() {
+            let (stamp, request) = step(&rig);
+            lowest = lowest.min(request.position.z);
+            highest = highest.max(request.position.z);
+            answer(&mut rig, stamp, request.position, None);
+        }
+    }
+    // Thirty seconds of sinking end about 18 units down.
+    assert!(lowest > -6., "sank to {lowest}");
+    assert!(highest > -1., "never came up: {highest}");
+    // Keeping afloat must not get in the way of the stop before camp.
+    rig.host.until = Some(rig.now);
+    for _ in 0..200 {
+        frame(&mut rig, &mut cache);
+        if rig.host.phase == CampPhase::Preparing {
+            check_camp(&rig.sent);
+            return;
+        }
+        if rig.host.motion.test_controls().waiting() {
+            let (stamp, request) = step(&rig);
+            answer(&mut rig, stamp, request.position, None);
+        }
+    }
+    panic!("never camped");
 }
 
 #[test]

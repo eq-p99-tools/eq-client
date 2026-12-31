@@ -4,6 +4,7 @@ use crate::{AgentController, LocomotionIntent};
 use eq_client_core::{
     FULL_TURN, SpawnKind,
     movement::{
+        SwimDepth,
         keys::{Act, ActSet},
         navmesh::NavMesh,
     },
@@ -290,16 +291,25 @@ impl AgentMovement {
         let player = world.player()?;
         let at = state.controls.steering_heading(player.position);
         let intent = agent.motion(now).clone();
-        // Idle includes lost control leases and the stop before camp.
-        // Neither authorizes the driver to start a new stroke.
-        if intent == LocomotionIntent::Idle {
-            return None;
-        }
-        let crossing = agent.goal().permits_crossing(&intent);
         let body = reads.spawned?.0;
         let collision = reads.collision?;
         let feet = glam::Vec3::from_array(eq_client_core::render_position(player.position))
             - glam::Vec3::Y * body.feet_offset;
+        // Rise only while the head is under. Strokes at the surface would
+        // throw the body out of the water again and again.
+        let float = (state.controls.granted.swim.is_some()
+            && world.can(eq_client_core::Capability::Swimming)
+            && collision.swim_depth(feet, body.height) == Some(SwimDepth::Submerged))
+        .then(Guidance::surface);
+        // A character who has arrived has no motion left, but sinks without
+        // a stroke and would drown there. The stop before camp has its own
+        // ascent, and without an objective nobody steers.
+        if intent == LocomotionIntent::Idle {
+            return float
+                .filter(|_| *agent.goal() != crate::GoalDirective::Idle)
+                .map(|guide| Steering::guided(guide, at));
+        }
+        let crossing = agent.goal().permits_crossing(&intent);
         let wet = collision.in_swimmable_water(feet, body.height);
         // During a surface hop the origin can briefly be in air. Finish
         // the exit until there is ground under the swimmer.
@@ -326,11 +336,7 @@ impl AgentMovement {
         // Facing a nearby attacker requires no horizontal pursuit.
         if let LocomotionIntent::FaceHeading(heading) = intent {
             self.driver.clear();
-            let hold = if wet && rescue {
-                Steering::guided(Guidance::surface(), at)
-            } else {
-                Steering::default()
-            };
+            let hold = float.map_or_else(Steering::default, |guide| Steering::guided(guide, at));
             return Some(Steering {
                 heading: Some(heading),
                 ..hold
