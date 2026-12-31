@@ -100,6 +100,11 @@ impl Sample<'_, '_> {
                 target_reachable: None,
                 clearance_rays: clearance(collision, axes::from_world(point), at.heading),
             },
+            water: Some(eq_client_movement::driver::SwimCheck {
+                collision: collision.clone(),
+                client: settings.installed_client,
+                height: body.height,
+            }),
             nav_target: sight.map(|(key, _)| key),
         })
     }
@@ -138,7 +143,15 @@ impl Sample<'_, '_> {
             .scaled(factor, root.scale.x)
             .map(ModelRadius::Known)
     }
-    /// Match the native posture control's feet test.
+    pub(super) fn swimming(&self, world: &ClientWorld) -> bool {
+        self.collision
+            .as_ref()
+            .and_then(|c| c.0.as_ref())
+            .zip(self.player.single().ok())
+            .zip(world.player())
+            .is_some_and(|((collision, body), player)| body.swimming(collision, player.position))
+    }
+
     pub(super) fn in_liquid(&self, world: &ClientWorld) -> bool {
         self.liquid.feet_in(world)
     }

@@ -66,6 +66,9 @@ pub(super) struct Motion {
     /// A stationary swim sample sent while preparing to camp.
     swim_stop: Option<Instant>,
     swim_stop_attempts: u8,
+    /// Only a quiet shutdown frame may ask for an upward stroke.
+    surface: bool,
+    surface_progress: Option<(f32, Instant)>,
 }
 
 impl Motion {
@@ -79,6 +82,40 @@ impl Motion {
 
     pub(super) fn at_rest(&self) -> bool {
         !self.controls.moving() && !self.controls.waiting()
+    }
+
+    pub(super) fn begin_frame(&mut self) {
+        self.surface = false;
+    }
+
+    /// Give a submerged swimmer a bounded opportunity to reach air. The
+    /// medium is known even when we cannot determine their air capacity.
+    /// A ceiling or refused strokes must still leave time for normal camp.
+    pub(super) fn surface_for_camp(&mut self, world: &ClientWorld, now: Instant) -> bool {
+        if self.swim_stop_attempts != 0
+            || self.controls.waiting()
+            || self.ground.is_none()
+            || !self.zone.matches(world)
+            || !world.can(eq_client_core::Capability::Swimming)
+            || !self.granted(world)
+            || self.controls.granted.swim.is_none()
+        {
+            return false;
+        }
+        let Some(player) = world.player() else {
+            return false;
+        };
+        let z = player.position.z;
+        let (highest, changed) = self.surface_progress.get_or_insert((z, now));
+        if z >= *highest + 0.5 {
+            *highest = z;
+            *changed = now;
+        }
+        if now.saturating_duration_since(*changed) >= Duration::from_secs(2) {
+            return false;
+        }
+        self.surface = true;
+        true
     }
 
     /// A swimmer sinks even after all steering ends. The session counts
@@ -236,6 +273,8 @@ impl Motion {
         {
             self.swim_stop = None;
             self.swim_stop_attempts = 0;
+            self.surface_progress = None;
+            self.surface = false;
             self.history = PositionHistory::default();
             self.frame_velocity = None;
             self.command_velocity = None;
@@ -374,6 +413,11 @@ impl Motion {
                 target_reachable: None,
                 clearance_rays: clearance(&floor.collision, origin, at.heading),
             },
+            water: Some(eq_client_movement::driver::SwimCheck {
+                collision: floor.collision.clone(),
+                client: floor.client,
+                height: floor.body.height,
+            }),
             nav_target: sight.map(|(key, _)| key),
         })
     }
@@ -409,6 +453,13 @@ impl Motion {
     pub(super) fn velocity(&self) -> [f32; 3] {
         self.command_velocity.unwrap_or([0.; 3])
     }
+    pub(super) fn swimming(&self, world: &ClientWorld) -> bool {
+        self.ground
+            .as_ref()
+            .zip(world.player())
+            .is_some_and(|(g, p)| g.body.swimming(&g.collision, p.position))
+    }
+
     pub(super) fn in_liquid(&self, world: &ClientWorld) -> bool {
         self.ground
             .as_ref()

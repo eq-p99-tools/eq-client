@@ -602,6 +602,14 @@ impl Route {
         self
     }
 
+    /// Refresh the allowance for a future replan without restarting the
+    /// current search or changing a dry route into a swim.
+    pub fn update_swim_budget(&mut self, breath: Option<f32>) {
+        if self.swims.is_some() {
+            self.swims = breath;
+        }
+    }
+
     /// Lets the route lead under what the walker can pass only ducked, for one
     /// who ducks there and stands up again.
     #[must_use]
@@ -1201,6 +1209,13 @@ impl Route {
                 step
             }
         }
+    }
+
+    /// Whether the way ahead includes a planned swim. A bank approach
+    /// may enter the water a step before the first vertical stroke.
+    #[must_use]
+    pub fn includes_swim(&self) -> bool {
+        self.swum.is_some() || self.crossings.contains(&Some(Passage::Swim))
     }
 
     /// How steeply a swimmer at `feet` looks up or down for the stretch of

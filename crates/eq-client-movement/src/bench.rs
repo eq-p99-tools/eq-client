@@ -462,6 +462,7 @@ impl Bench {
             ..self.body
         });
         let inputs = InputReads {
+            swim_distance: None,
             keys: KeyFacts {
                 board: self.keys.clone(),
                 scripted: self.script.acts,
@@ -628,7 +629,10 @@ pub(crate) fn moved(command: ClientCommand) -> Option<Stamped<MovementRequest>> 
     match command {
         ClientCommand::Step(Stamped {
             stamp,
-            command: StepCommand::Move(request) | StepCommand::Ground { request, .. },
+            command:
+                StepCommand::Move(request)
+                | StepCommand::Ground { request, .. }
+                | StepCommand::Swim { request, .. },
         }) => Some(stamp.on(request)),
         _ => None,
     }

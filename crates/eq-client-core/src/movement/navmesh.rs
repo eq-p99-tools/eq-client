@@ -921,6 +921,13 @@ impl NavMesh {
         off.chain(over).chain(shores)
     }
 
+    /// Banks that allow a swimmer to climb out, nearest first. Like a swim
+    /// search this can build the shore cache and belongs on a route worker.
+    #[must_use]
+    pub fn exits_from_water(&self, world: &CollisionWorld, height: f32, from: Vec3) -> Vec<Vec3> {
+        self.shores(world, height).exits(self, world, height, from)
+    }
+
     /// The shores for a body `height` tall in this mesh's zone.
     fn shores(&self, world: &CollisionWorld, height: f32) -> Arc<Shores> {
         let mut known = crate::locks::lock(&self.shores);

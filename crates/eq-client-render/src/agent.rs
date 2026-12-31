@@ -211,6 +211,7 @@ impl Runtime {
             // An update can only submit a validated assist selection.
             velocity: [0.; 3],
             in_liquid: false,
+            swimming: false,
             attack_on_assist: session.attack_on_assist,
         };
         let combat_ticks = crate::generations::dialect(world.generation()).combat_ticks_read;
