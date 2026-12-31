@@ -586,6 +586,9 @@ fn feigning_party(at: u16) -> Party {
     hit_monk(&mut p, Duration::from_secs(at));
     p.incoming(at, 45);
     p.incoming(at, 46);
+    // Press strictly after the last movement tick. Shift subsequent events
+    // too so the blows at 999 ms and 1,000 ms still straddle the grace limit.
+    p.start += Duration::from_millis(1);
     let now = p.start + Duration::from_secs(at);
     p.slots[0].host.consider_split(true, true, now);
     assert!(
@@ -649,6 +652,7 @@ fn hit_monk(p: &mut Party, elapsed: Duration) {
 fn a_hit_during_feign_releases_the_pull_only_where_seen() {
     let mut p = feigning_party(1);
     p.incoming(2, 45);
+    // Exactly one second after the press, the monk counts the blow too.
     hit_monk(&mut p, Duration::from_secs(2));
     p.event(0, 2, WorldEvent::FeignHeld(false));
     assert_eq!(p.snapshot(2), [true, true, false]);
@@ -699,8 +703,8 @@ fn members_ignore_spell_ticks_on_the_prone_monk_but_release_on_a_blow() {
 #[test]
 fn only_the_monk_ignores_a_blow_in_the_first_second_after_pressing() {
     let mut p = feigning_party(1);
-    // The monk and tank see the hit 999 ms after the press. The tank has
-    // already seen the lying posture from the server. The helper sees no hit.
+    // At 999 ms after the press only the monk still has grace. The tank
+    // has seen the lying posture from the server. The helper sees no hit.
     hit_monk(&mut p, Duration::from_millis(1999));
     p.event(
         0,
