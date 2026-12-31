@@ -48,7 +48,7 @@ pub(super) struct Healer {
     limits: Vec<u8>,
     tank_player: Option<String>,
     blind: BTreeMap<Key, Instant>,
-    buffed: BTreeMap<Key, Instant>,
+    buffed: BTreeMap<Key, (u32, Instant)>,
     retry: BTreeMap<u16, Instant>,
     next: Option<Instant>,
     up: Option<Instant>,
@@ -81,6 +81,17 @@ impl Healer {
     ) {
         use eq_client_core::combat::{DamageOutcome, SPELL_DAMAGE_KIND};
 
+        // A landing can precede the first slot report. Once the cleric
+        // sees the buff in a slot, the list replaces the estimate.
+        if let Some(me) = world.player()
+            && let Some(&(spell, _)) = self.buffed.get(&(me.spawn_id, 0))
+            && world
+                .buffs()
+                .slots()
+                .is_some_and(|slots| slots.values().any(|buff| buff.spell_id == spell))
+        {
+            self.buffed.remove(&(me.spawn_id, 0));
+        }
         // EQEmu Mob::SpellOnTarget sends the success action to the caster
         // and target. Bystanders get a spell damage record with zero damage.
         // The initial animation alone can still be resisted.
@@ -127,7 +138,10 @@ impl Healer {
         {
             self.buffed.insert(
                 (id, revision),
-                now + Duration::from_secs(u64::from(ticks) * 6),
+                (
+                    u32::from(spell_id),
+                    now + Duration::from_secs(u64::from(ticks) * 6),
+                ),
             );
         }
         if !data.effects.iter().any(|e| e.id == BLIND) {
@@ -289,21 +303,27 @@ impl Host {
         if me.class != Some(2) {
             return None;
         }
-        let (slot, cost, range) = me.memorized_spells.iter().enumerate().find_map(|(i, id)| {
-            let data = self.learned((*id)?, Care::Buff)?;
-            let BaseDuration::Ticks(1..) = data
-                .mechanics
-                .as_ref()?
-                .base_duration(u16::from(me.level))?
-            else {
-                return None;
-            };
-            Some((u8::try_from(i).ok()?, data.mana?, data.range?))
-        })?;
+        let (slot, spell, cost, range) =
+            me.memorized_spells.iter().enumerate().find_map(|(i, id)| {
+                let spell = (*id)?;
+                let data = self.learned(spell, Care::Buff)?;
+                let BaseDuration::Ticks(1..) = data
+                    .mechanics
+                    .as_ref()?
+                    .base_duration(u16::from(me.level))?
+                else {
+                    return None;
+                };
+                Some((u8::try_from(i).ok()?, spell, data.mana?, data.range?))
+            })?;
         let patient = self.patients(healer).into_iter().find(|p| {
             p.hp != Some(0)
                 && p.distance <= range
-                && healer.buffed.get(&p.key).is_none_or(|until| now >= *until)
+                && (p.key.0 != me.spawn_id || !self.world.buffs().spells().any(|id| id == spell))
+                && healer
+                    .buffed
+                    .get(&p.key)
+                    .is_none_or(|&(id, until)| id != spell || now >= until)
         })?;
         Some((patient, slot, cost))
     }
@@ -369,7 +389,7 @@ impl Host {
     pub(super) fn heal(&mut self, now: Instant) {
         if let Some(healer) = &mut self.healer {
             healer.retry.retain(|_, until| now < *until);
-            healer.buffed.retain(|&(id, rev), until| {
+            healer.buffed.retain(|&(id, rev), (_, until)| {
                 now < *until
                     && (self.world.is_player(id)
                         || self

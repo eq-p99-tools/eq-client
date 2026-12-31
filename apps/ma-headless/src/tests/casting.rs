@@ -301,8 +301,7 @@ fn heal_recording(path: Option<std::path::PathBuf>) -> Rig {
     rig
 }
 
-#[test]
-fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
+fn buffed_party() -> Rig {
     let mut rig = after_heal();
     rig.now += Duration::from_secs(5);
     for id in [9, 42] {
@@ -349,7 +348,34 @@ fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
             .apply(&effect(9, id, 75, 4), rig.now, &mut rig.output);
         assert_eq!(rig.host.preparing_buffs(rig.now), id == 9);
     }
+    rig
+}
+
+#[test]
+fn the_cleric_reserves_two_heals_and_moves_on_only_after_a_buff_lands() {
+    let mut rig = buffed_party();
     rig.now += Duration::from_secs(65);
+    assert!(rig.host.preparing_buffs(rig.now));
+}
+
+#[test]
+fn the_cleric_renews_a_self_buff_after_seeing_it_disappear() {
+    let mut rig = buffed_party();
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
+    assert!(!rig.host.preparing_buffs(rig.now));
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(vec![Some(
+        eq_client_core::Buff {
+            spell_id: 75,
+            caster_id: 9,
+            caster_level: 1,
+            effect_type: 2,
+            bard_modifier: 10,
+            duration_ticks: 10,
+            counters: 0,
+        },
+    )])));
+    assert!(!rig.host.preparing_buffs(rig.now));
+    rig.receive(ClientEvent::World(WorldEvent::BuffSnapshot(Vec::new())));
     assert!(rig.host.preparing_buffs(rig.now));
 }
 
