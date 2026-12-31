@@ -334,14 +334,13 @@ fn seated_walker(auto_stand: bool) -> (Walker, std::sync::mpsc::Receiver<ClientC
 }
 
 #[test]
-fn a_seated_map_walk_asks_once_and_waits_for_standing_before_routing() {
+fn a_seated_map_walk_asks_once_and_waits_for_standing_before_moving() {
     let (mut walker, sent) = seated_walker(true);
     walker.ask(Goal::Spot(SPOT));
     for _ in 0..5 {
         walker.frame();
         assert!(walker.map().active());
-        assert!(walker.map().points().is_empty());
-        assert!(walker.app.world().resource::<Script>().route.is_none());
+        assert_eq!(walker.map().points(), []);
     }
     assert!(matches!(
         sent.try_recv(),
