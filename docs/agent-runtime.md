@@ -103,6 +103,11 @@ comes after a runner and before ordinary choices. The answer expires
 when the target dies, disappears, loses permission or is replaced.
 Without an answer the helper uses the normal ranking and tie rule.
 
+The heuristic monk prefers the highest-level trained strike that is
+ready. Kick gives way to Round Kick at level 5, Tiger Claw at 10,
+Eagle Strike at 20, Dragon Punch (Tail Rake for Iksar) at 25 and Flying
+Kick at 30. All choices respect the client's recovery timers.
+
 For a camp or movement point the driver checks horizontal distance
 and height above or below the destination floor separately. Both must
 be within the requested radius. The heuristic sees standing positions

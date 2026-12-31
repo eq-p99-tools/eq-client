@@ -242,6 +242,21 @@ fn skill(me: &SelfObs, actor: &ActorObs, role: Role) -> Option<Ability> {
     if behind && ready(Ability::Backstab) {
         return Some(Ability::Backstab);
     }
+    if me.class_id == 7 {
+        // Monk training levels from the wiki's class table. Dragon Punch
+        // and the Iksar's Tail Rake use the same skill. The observation's
+        // fixed ability order is independent of this preference.
+        return [
+            (30, Ability::FlyingKick),
+            (25, Ability::DragonPunch),
+            (20, Ability::EagleStrike),
+            (10, Ability::TigerClaw),
+            (5, Ability::RoundKick),
+            (1, Ability::Kick),
+        ]
+        .into_iter()
+        .find_map(|(level, ability)| (me.level >= level && ready(ability)).then_some(ability));
+    }
     MELEE_ABILITIES.into_iter().find(|&ability| {
         !matches!(
             ability,
@@ -978,6 +993,59 @@ mod tests {
             intent.locomotion,
             Motion::StickTarget { spawn_id: 91, .. }
         ));
+    }
+
+    #[test]
+    fn monk_prefers_the_best_trained_ready_strike_for_its_level() {
+        use Ability::{DragonPunch, EagleStrike, FlyingKick, Kick, RoundKick, TigerClaw};
+        let mut step = input();
+        let me = &mut step.obs.self_state;
+        me.class_id = 7;
+        me.hp_pct = 100;
+        me.abilities.retain(|s| {
+            matches!(
+                s.ability,
+                Kick | RoundKick | TigerClaw | EagleStrike | DragonPunch | FlyingKick
+            )
+        });
+        for state in &mut me.abilities {
+            state.ready = true;
+            state.has_skill = true;
+            state.remaining_ms = 0;
+        }
+        let strike = |me: &SelfObs| skill(me, step.obs.target.as_ref().unwrap(), Role::MeleeDps);
+        for (level, expected) in [
+            (4, Kick),
+            (5, RoundKick),
+            (10, TigerClaw),
+            (20, EagleStrike),
+            (25, DragonPunch),
+            (30, FlyingKick),
+        ] {
+            me.level = level;
+            assert_eq!(strike(me), Some(expected), "level {level}");
+        }
+        for (blocked, next) in [
+            (FlyingKick, DragonPunch),
+            (DragonPunch, EagleStrike),
+            (EagleStrike, TigerClaw),
+            (TigerClaw, RoundKick),
+            (RoundKick, Kick),
+        ] {
+            let state = me
+                .abilities
+                .iter_mut()
+                .find(|s| s.ability == blocked)
+                .unwrap();
+            match blocked {
+                FlyingKick => state.has_skill = false,
+                DragonPunch => state.remaining_ms = 1,
+                _ => state.ready = false,
+            }
+            assert_eq!(strike(me), Some(next));
+        }
+        me.abilities.iter_mut().for_each(|s| s.ready = false);
+        assert_eq!(strike(me), None);
     }
 
     #[test]
