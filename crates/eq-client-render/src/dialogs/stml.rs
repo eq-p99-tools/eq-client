@@ -522,15 +522,20 @@ fn safe_name(name: &str) -> String {
         .collect()
 }
 
-fn color(value: &str) -> Option<Rgb> {
-    let value = value.to_ascii_lowercase();
-    if let Some(hex) = value.strip_prefix('#') {
-        if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
-        return Some([r, g, b]);
+/// The six digits after the hash in an STML colour.
+pub(crate) fn hex_rgb(hex: &str) -> Option<Rgb> {
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
     }
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn color(value: &str) -> Option<Rgb> {
+    if let Some(hex) = value.strip_prefix('#') {
+        return hex_rgb(hex);
+    }
+    let value = value.to_ascii_lowercase();
     Some(match value.as_str() {
         "black" => [0, 0, 0],
         "silver" => [192, 192, 192],
