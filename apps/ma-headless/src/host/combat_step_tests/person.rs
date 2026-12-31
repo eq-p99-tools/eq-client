@@ -61,15 +61,15 @@ fn only_a_person_can_ask_for_readiness_and_spacing_delays_the_answer() {
     };
     for from in ["Tavi", "Nobody"] {
         retreat::line(&mut p, 0, from, "ready?");
-        assert!(reply(&mut p, 1).is_empty());
+        assert_eq!(reply(&mut p, 1), Vec::<String>::new());
     }
     retreat::line(&mut p, 0, "Guest", " Ready?! ");
     assert_eq!(reply(&mut p, 1), ["ready"]);
     retreat::line_at(&mut p, 0, "Guest", "ready?", 2);
-    assert!(reply(&mut p, 10).is_empty());
+    assert_eq!(reply(&mut p, 10), Vec::<String>::new());
     p.swing(0, 11, 42, 9);
     assert_eq!(reply(&mut p, 11), ["not ready"]);
-    assert!(reply(&mut p, 21).is_empty());
+    assert_eq!(reply(&mut p, 21), Vec::<String>::new());
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn a_caster_needs_known_mana_before_answering_ready() {
         let host = &mut p.slots[0].host;
         host.mana.percent = percent;
         host.group_line(p.start + Duration::from_secs(at), false);
-        assert_eq!(roles::lines(&mut p, 0), [answer]);
+        assert_eq!(roles::lines(&p, 0), [answer]);
     }
 }
 
