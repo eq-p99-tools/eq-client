@@ -126,6 +126,13 @@ fn roster(world: &ClientWorld) -> Vec<Member> {
         .collect()
 }
 
+#[derive(Default)]
+pub(crate) struct PullCalls {
+    pub incoming: bool,
+    pub help: bool,
+    pub resumed: Option<Instant>,
+}
+
 pub(crate) struct Reply {
     pub caster: bool,
     pub away: Option<bool>,
@@ -649,15 +656,17 @@ impl Host {
     }
 
     pub(crate) fn clear_run(&mut self) {
-        self.finish_retreat_calls();
         self.signals.person_crossing_until = None;
-    }
-
-    /// Retire the orders without restarting the clock for a person's reply.
-    pub(crate) fn finish_retreat_calls(&mut self) {
         self.signals.retreat_call = RetreatCall::Quiet;
         self.signals.crossing = CrossingCall::Quiet;
         self.signals.incoming = None;
+    }
+
+    /// Keep the original minute and allow a late report just after a long fight.
+    pub(crate) fn finish_retreat_calls(&mut self, now: Instant) {
+        let until = self.signals.person_crossing_until;
+        self.clear_run();
+        self.signals.person_crossing_until = until.map(|at| at.max(now + Duration::from_secs(10)));
     }
 
     pub(crate) fn announce_run(&mut self, now: Instant) {
@@ -726,7 +735,7 @@ impl Host {
             return self.signals.retreat_call == RetreatCall::Pending
                 && self.send_signal(Kind::Run, now);
         }
-        if self.recovery.pending() {
+        if self.recovery.pending() || self.lost_heal() {
             return false;
         }
         let band = (self.options.rest_below(), self.options.rest_until());
@@ -800,13 +809,16 @@ impl Host {
         });
     }
 
-    pub(crate) fn pull_calls(&self, key: (u16, u64), now: Instant) -> (bool, bool) {
-        let mut calls = (false, false);
+    pub(crate) fn pull_calls(&self, key: (u16, u64), now: Instant) -> PullCalls {
+        let mut calls = PullCalls::default();
         for s in &self.signals.heard {
             if s.member.binding == key && now < s.expires {
                 match s.kind {
-                    Kind::Incoming => calls.0 = true,
-                    Kind::Help => calls.1 = true,
+                    Kind::Incoming | Kind::Ready => {
+                        calls.incoming |= s.kind == Kind::Incoming;
+                        calls.resumed = Some(s.heard);
+                    }
+                    Kind::Help => calls.help = true,
                     _ => {}
                 }
             }
@@ -856,6 +868,10 @@ impl Host {
         });
         self.signals.ask_mana.extend(question.map(|(key, _)| key));
         self.signals.ask_healer = question.map(|_| now);
+    }
+
+    pub(crate) fn healer_answered(&mut self) {
+        self.signals.asked_healer = None;
     }
 
     pub(crate) fn tank_answered(&mut self) {

@@ -63,12 +63,12 @@ enum Escape {
 }
 
 impl Escape {
-    fn hold(&mut self, now: Instant, gap: f32, route: Option<f32>) -> PullHold {
+    fn hold(&mut self, now: Instant, gap: f32, route: Option<f32>, stunned: bool) -> PullHold {
         if matches!(self, Self::Waiting) {
             *self = Self::Moving(Progress::new(now, gap, route));
         }
         if let Self::Moving(progress) = self {
-            if !progress.stalled(now, gap, route) {
+            if !progress.return_stalled(now, gap, route, stunned) {
                 return PullHold::retreat();
             }
             // Do not restart the veto on movement from a swing or a push.
@@ -316,7 +316,8 @@ impl Host {
                     !matches!(self.retreat.transfer, Transfer::Crossing) && arrived_at(here, goal);
                 if !arrived {
                     let route = self.route_left(goal);
-                    let hold = self.retreat.escape.hold(now, remaining, route);
+                    let stunned = self.pull_world(now).is_some_and(ClientWorld::is_stunned);
+                    let hold = self.retreat.escape.hold(now, remaining, route, stunned);
                     if !matches!(self.retreat.escape, Escape::Defending) {
                         self.set_hold(hold);
                         return;
@@ -407,13 +408,13 @@ impl Host {
             };
             self.set_hold(PullHold::retreat());
         } else {
-            self.resume_camp();
+            self.resume_camp(now);
         }
     }
 
-    fn resume_camp(&mut self) {
+    fn resume_camp(&mut self, now: Instant) {
         self.retreat = Retreat::default();
-        self.finish_retreat_calls();
+        self.finish_retreat_calls(now);
         self.set_hold(PullHold::default());
     }
 }

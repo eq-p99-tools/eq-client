@@ -1,0 +1,3 @@
+fixes:
+  - "If a healer can no longer prepare any direct heal after death, the headless group ends its run instead of starting another pull."
+  - "Headless groups ask again when a hard pull needs fresh confirmation and stay with an injured puller through partial recovery. A stun no longer uses up escape time, and crossing reports still count briefly after a long fight."

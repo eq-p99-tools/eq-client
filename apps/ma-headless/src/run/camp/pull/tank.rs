@@ -69,6 +69,11 @@ impl Person {
             } else {
                 self.low = None;
                 self.ready = Some(at);
+                // The five-minute limit is for unanswered prompts. A new
+                // hard pull may need a fresh answer after this one expires.
+                if healer {
+                    host.healer_answered();
+                }
                 self.rejoined = false;
             }
         }

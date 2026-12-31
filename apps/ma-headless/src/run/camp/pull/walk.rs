@@ -264,6 +264,14 @@ impl Pull {
         sessions: &mut [Session],
         now: Instant,
     ) -> Result<Orders, String> {
+        // A permanent loss cannot clear with a mana check. Use the plan's
+        // normal shutdown path before any member can start another pull.
+        if let Some(session) = sessions.iter().find(|s| s.host.lost_heal()) {
+            return Err(format!(
+                "slot {} has no usable heal after bind",
+                session.host.slot
+            ));
+        }
         let mut directives = [None; 6];
         for session in &mut *sessions {
             let host = &mut session.host;
@@ -347,7 +355,7 @@ fn rescue(plan: &Plan, host: &Host, observer: &Observer, now: Instant) -> Option
     if away <= plan.radius
         || row.hp_pct == Some(0)
         || actor.is_corpse()
-        || !(caring || host.pull_calls(key, now).1 || super::needs_help(row.hp_pct, away))
+        || !(caring || host.pull_calls(key, now).help || observer.rescue.is_some())
     {
         return None;
     }
