@@ -1073,11 +1073,16 @@ impl MeshSearch {
             .mesh
             .locate(goal)
             .is_some_and(|(_, floor)| (floor - goal.y).abs() <= MAX_GROUNDED_STEP);
-        if !on_mesh && let Some(onto) = self.request.lifts.onto(world, goal, height) {
+        if !on_mesh
+            && let Some((onto, deck)) =
+                self.request
+                    .lifts
+                    .onto(world, goal, height, self.request.goal_height)
+        {
             self.request.goal = onto.wait;
             self.request.reach = self.request.reach.min(REPAIR_REACH);
             self.request.goal_height = None;
-            self.onto = Some((onto, goal));
+            self.onto = Some((onto, deck));
         }
         // A gap at the start needn't send a dry walk looking for shores
         // or jumps. Try the mapped way on foot before any of those.
