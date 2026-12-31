@@ -13,8 +13,11 @@ fn frame(rig: &mut Rig, cache: &mut ZoneCache) {
 }
 
 fn step(rig: &Rig) -> (Stamp, MovementRequest) {
-    let ClientCommand::Step(step) = rig.sent.try_recv().expect("missing swim sample") else {
-        panic!("expected a step");
+    let command = rig.sent.try_iter().find(|command| {
+        !matches!(command, ClientCommand::Motion(m) if matches!(m.command, MotionCommand::ClimbReach { .. }))
+    }).expect("missing swim sample");
+    let ClientCommand::Step(step) = command else {
+        panic!("expected a step, got {command:?}");
     };
     let request = match step.command {
         StepCommand::Move(request) | StepCommand::Swim { request, .. } => request,
