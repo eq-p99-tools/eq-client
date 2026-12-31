@@ -13,6 +13,9 @@ use crate::arbitrate::{follow_position, living, member};
 use eq_client_core::{WorldPosition, render_vector};
 use eq_client_movement::{driver, pursuit};
 
+mod focus;
+use focus::TankFocus;
+
 type Key = (u16, u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,7 @@ pub struct HeuristicMeleePolicy {
     assisted: Option<(Key, u64)>,
     last_opponent: Option<Key>,
     confirmed: Option<AssistSelection>,
+    focus: TankFocus,
     rear: crate::steering::RearGuard,
     consider: AutoConsider,
 }
@@ -124,7 +128,8 @@ fn current_role(obs: &Obs) -> Option<Role> {
 }
 
 /// Version recorded alongside trajectories. The observation layout is unchanged.
-pub(crate) const TARGET_TIE_RULE_VERSION: u8 = 1;
+pub(crate) const TARGET_TIE_RULE_VERSION: u8 = 2;
+const HEALTH_BAND: u8 = 5;
 
 fn tank_choice(obs: &Obs) -> Option<Key> {
     let Goal::AssistMember {
@@ -155,9 +160,9 @@ enum Rank {
     Fresh,
 }
 
-/// Rank first, as on main. A permitted present target of the best rank stays,
-/// whatever its distance or health. Only without such a target do we choose
-/// among the best rank, in steps so ties cannot chain:
+/// Rank first. Only a tank fighting alone can leave a permitted current
+/// target of the best rank to rejoin a helper on a weaker opponent.
+/// For a new target, narrow the best rank in steps so ties cannot chain:
 /// 1. the tank's creature
 /// 2. creatures in melee reach before those out of reach, by the existing
 ///    `in_melee_range`. If none is in reach, everyone stays in
@@ -167,7 +172,12 @@ enum Rank {
 /// 5. lowest spawn ID
 ///
 /// For grading and loss, all remaining candidates before step 5 are equal.
-fn opponent(obs: &Obs, role: Role, confirmed: Option<AssistSelection>) -> Option<&ActorObs> {
+fn opponent<'a>(
+    obs: &'a Obs,
+    role: Role,
+    confirmed: Option<AssistSelection>,
+    focus: &TankFocus,
+) -> Option<&'a ActorObs> {
     let selected = obs.target.as_ref().map(key);
     let solo_fight = role == Role::Solo
         && matches!(obs.goal, Goal::HoldCamp { .. })
@@ -193,14 +203,25 @@ fn opponent(obs: &Obs, role: Role, confirmed: Option<AssistSelection>) -> Option
     };
     let candidates = || actors(obs).filter(|a| eligible(obs, a));
     let best = candidates().map(rank).min()?;
+    let peers = || candidates().filter(|a| rank(a) == best);
     if let Some(current) = obs
         .target
         .as_ref()
         .filter(|a| eligible(obs, a) && rank(a) == best)
     {
+        if role == Role::MainTank
+            && let Some(hp) = current.hp_pct
+            && focus.can_rejoin(obs, key(current))
+        {
+            let helpers = peers()
+                .filter(|a| focus.helped(key(a)))
+                .filter(|a| a.hp_pct.is_some_and(|h| h.saturating_add(HEALTH_BAND) < hp))
+                .collect();
+            return by_health_and_distance(helpers).or(Some(current));
+        }
         return Some(current);
     }
-    let mut choices: Vec<_> = candidates().filter(|a| rank(a) == best).collect();
+    let mut choices: Vec<_> = peers().collect();
     if let Some(tank) = tank_choice(obs)
         && let Some(&actor) = choices.iter().find(|a| key(a) == tank)
     {
@@ -209,8 +230,13 @@ fn opponent(obs: &Obs, role: Role, confirmed: Option<AssistSelection>) -> Option
     if choices.iter().any(|a| a.combat.in_melee_range) {
         choices.retain(|a| a.combat.in_melee_range);
     }
+    by_health_and_distance(choices)
+}
+
+fn by_health_and_distance(mut choices: Vec<&ActorObs>) -> Option<&ActorObs> {
     if let Some(lowest) = choices.iter().filter_map(|a| a.hp_pct).min() {
-        choices.retain(|a| a.hp_pct.is_some_and(|hp| hp <= lowest.saturating_add(5)));
+        let limit = lowest.saturating_add(HEALTH_BAND);
+        choices.retain(|a| a.hp_pct.is_some_and(|hp| hp <= limit));
     }
     let nearest = choices.iter().map(|a| a.distance).min_by(f32::total_cmp)?;
     choices
@@ -478,6 +504,7 @@ impl HeuristicMeleePolicy {
         }
         self.latest = Some(step.tick_id);
         self.rear.observe(obs);
+        self.focus.observe(obs);
         self.settle(obs);
         if self.confirmed.is_some_and(|a| {
             obs.target.as_ref().is_none_or(|actor| {
@@ -642,7 +669,7 @@ impl HeuristicMeleePolicy {
         let Some(role) = current_role(obs) else {
             return idle;
         };
-        let chosen = opponent(obs, role, self.confirmed);
+        let chosen = opponent(obs, role, self.confirmed, &self.focus);
         if !matches!(obs.goal, Goal::AssistMember { .. }) {
             self.assisted = None;
             self.last_opponent = None;
@@ -720,6 +747,8 @@ impl HeuristicMeleePolicy {
     }
 }
 
+#[cfg(test)]
+mod regroup;
 #[cfg(test)]
 mod ties;
 

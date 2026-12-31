@@ -12,7 +12,11 @@ fn scene() -> (Obs, ActorObs) {
 }
 
 fn choice(obs: &Obs) -> u16 {
-    opponent(obs, current_role(obs).unwrap(), None)
+    ranked(obs, current_role(obs).unwrap())
+}
+
+fn ranked(obs: &Obs, role: Role) -> u16 {
+    opponent(obs, role, None, &TankFocus::default())
         .unwrap()
         .spawn_id
 }
@@ -36,10 +40,10 @@ fn wounded_target(role: Role) {
     obs.nearby.push(fresh);
     for distance in [3.9, 1.] {
         obs.nearby[0].distance = distance;
-        assert_eq!(opponent(&obs, role, None).unwrap().spawn_id, 91);
+        assert_eq!(ranked(&obs, role), 91);
     }
     obs.target.as_mut().unwrap().combat.goal_authorized = false;
-    assert_eq!(opponent(&obs, role, None).unwrap().spawn_id, 92);
+    assert_eq!(ranked(&obs, role), 92);
 }
 
 #[test]
@@ -63,7 +67,7 @@ fn tank_leaves_a_wounded_opponent_to_protect_a_group_member() {
     add.combat.is_hitting_me = false;
     add.combat.hitting_group_member = Some(8);
     obs.nearby.push(add);
-    assert_eq!(opponent(&obs, Role::MainTank, None).unwrap().spawn_id, 92);
+    assert_eq!(ranked(&obs, Role::MainTank), 92);
 }
 
 #[test]
@@ -161,7 +165,7 @@ fn health_and_distance_limits_do_not_chain_or_cross_ranks() {
     assert_eq!(choice(&obs), 90);
     obs.nearby[1].combat.hitting_group_member = Some(8);
     obs.nearby[1].combat.is_hitting_me = false;
-    assert_eq!(opponent(&obs, Role::MainTank, None).unwrap().spawn_id, 89);
+    assert_eq!(ranked(&obs, Role::MainTank), 89);
 }
 
 #[test]
@@ -219,6 +223,6 @@ fn a_runner_outranks_a_confirmed_assist() {
     npc.pos = [0., 4., 0.];
     npc.vel = [0., 2., 0.];
     obs.nearby.push(npc);
-    let chosen = opponent(&obs, Role::MeleeDps, Some(assist)).unwrap();
+    let chosen = opponent(&obs, Role::MeleeDps, Some(assist), &TankFocus::default()).unwrap();
     assert_eq!(chosen.spawn_id, 92);
 }
