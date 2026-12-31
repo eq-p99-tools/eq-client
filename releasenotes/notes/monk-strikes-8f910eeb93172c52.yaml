@@ -1,0 +1,2 @@
+fixes:
+  - "Monk agents now use their best available trained strike for their level instead of always choosing Kick first."
