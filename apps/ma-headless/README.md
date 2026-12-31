@@ -629,10 +629,14 @@ While the monk holds the feign, the pull stays active even below 30%
 health. Other members use the monk's visible lying posture. Each client
 pauses its five-second stall and 60-second return timers until the monk
 stands. Only the monk ignores hits in the first second after pressing.
-Other members release the pull as soon as they see a hit on the prone
-monk. The hold ends after 33 seconds even without a stand update.
+Other members release the pull as soon as they see a blow land on the prone
+monk. Both the monk and the group ignore damage with a spell ID, including
+ticks of an earlier spell. The hold ends after 33 seconds even without a stand update.
 The extra three seconds allow for that update.
 The group still defends itself and takes over enemies that reach camp.
+Once the puller is home, members forget enemies that stayed outside camp
+and have not swung at the puller for ten seconds. This keeps an old pull's
+timer from cutting the next pull short.
 
 A timer and lying down do not prove success. The recording distinguishes
 the monk's own failure message, movement out of range, standing and renewed
