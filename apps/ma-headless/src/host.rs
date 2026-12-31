@@ -15,6 +15,7 @@ mod recovery;
 mod shutdown;
 mod signals;
 mod spells;
+pub(crate) mod split;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
@@ -134,6 +135,7 @@ pub(crate) struct Host {
     melee_ready: Option<Instant>,
     cast: Option<casting::Cast>,
     journal: journal::Journal,
+    split: split::Split,
     outage: Option<Instant>,
     // One clock across combat, withdrawal and retries. The last camp
     // submitted before it runs out keeps its own reply deadline.
@@ -205,6 +207,7 @@ impl Host {
             melee_ready: None,
             cast: None,
             journal: journal::Journal::default(),
+            split: split::Split::default(),
             outage,
             finish_until: None,
             camp_deadline: None,
@@ -400,6 +403,7 @@ impl Host {
             }
         }
         if afresh {
+            self.split = split::Split::default();
             self.swings.clear();
             self.melee_ready = None;
             self.shot = Shot::Ready;
@@ -481,6 +485,7 @@ impl Host {
         self.check_effects(changes.entered || changes.reset.is_some(), now);
         let _ = self.cast_update(Some(update), now);
         self.remember(update, changes.entered || changes.reset.is_some(), now);
+        self.split_event(update, now);
         self.shot_answer(update, now);
         self.note_strike(update, now);
         output
@@ -1004,6 +1009,12 @@ impl Host {
             now,
         );
         self.skill_events(None, now);
+        self.split_tick(now);
+        if self.splitting()
+            && let Some(agent) = &mut self.controller
+        {
+            output.record(agent.gap());
+        }
         self.sample_gems(now);
         let _ = self.cast_update(None, now);
         self.cut_off_recording(now, output);
@@ -1113,7 +1124,8 @@ impl Host {
                 None
             };
         }
-        if self.done()
+        if self.splitting()
+            || self.done()
             || self.phase.waiting_for_reply()
             || !self.can_decide()
             || (self.recovery.preparing() && !self.camp_due(now) && !self.retreat.called())
@@ -1197,6 +1209,10 @@ impl Host {
 
     pub fn advance(&mut self, now: Instant) {
         if self.done() || self.phase.waiting_for_reply() || !self.world.in_world() {
+            return;
+        }
+        if self.holding_still() {
+            self.motion.pause(now);
             return;
         }
         if let Some(agent) = &mut self.controller {
