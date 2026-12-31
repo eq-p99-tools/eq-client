@@ -15,7 +15,7 @@ mod recovery;
 mod shutdown;
 mod signals;
 mod spells;
-mod split;
+pub(crate) mod split;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

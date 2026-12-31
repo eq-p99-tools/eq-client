@@ -5,6 +5,9 @@ use serde_json::json;
 
 type Key = (u16, u64);
 
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
+pub(crate) const STAND_GRACE: Duration = Duration::from_secs(3);
+
 #[derive(Default, PartialEq, Eq)]
 enum Attempt {
     #[default]
@@ -215,16 +218,13 @@ impl Host {
                 || self.split.hit
                 || self.retreat.called()
                 || self.camp_due(now)
-                || age >= Duration::from_secs(30))
+                || age >= WAIT)
             && self.split_command(CombatRequest::Posture(PostureChoice::Stand), now)
         {
             self.split.requested = Some(now);
         }
-        if now.saturating_duration_since(
-            self.split
-                .requested
-                .unwrap_or(start + Duration::from_secs(30)),
-        ) >= Duration::from_secs(3)
+        if now.saturating_duration_since(self.split.requested.unwrap_or(start + WAIT))
+            >= STAND_GRACE
         {
             self.split.waiting = None;
             self.action_row(
