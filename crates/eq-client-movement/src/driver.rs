@@ -327,13 +327,14 @@ fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
 }
 
 /// The puller's destination for a stationary sighting. Prefer the actor's
-/// own footing. For a suspended target try the first support below it and
-/// leave route safety and progress to the usual walk.
+/// own footing. For a suspended target try the first place below it that
+/// holds a player of this `height`, floor or water, and leave route safety
+/// and progress to the usual walk.
 #[must_use]
 pub fn spawn_waypoint(
     world: &ClientWorld,
     client: InstalledClient,
-    collision: &CollisionWorld,
+    (collision, height): (&CollisionWorld, f32),
     target: &eq_client_core::SpawnState,
 ) -> WorldPosition {
     let position = target.position;
@@ -345,9 +346,13 @@ pub fn spawn_waypoint(
         // Start at the reported position so we cannot skip a bridge above
         // the inferred soles. With no surface, retain the ordinary point check.
         let reported = Vec3::from_array(render_position(position));
+        let floor = collision.ground(reported, FLOOR_MARGIN, 32_767.);
+        let below = reported.with_y(floor.unwrap_or(position.z));
+        // Water on the way down carries the puller: never dive for the bed.
         collision
-            .ground(reported, FLOOR_MARGIN, 32_767.)
-            .unwrap_or(position.z)
+            .water_entry(reported, below, height)
+            .unwrap_or(below)
+            .y
     };
     WorldPosition { z, ..position }
 }
@@ -1175,7 +1180,8 @@ mod tests {
         faces.extend(platform(0.));
         let both = CollisionWorld::new(faces).unwrap();
         let point = |floor: &CollisionWorld, actor: &eq_client_core::SpawnState| {
-            spawn_waypoint(&session.world, InstalledClient::Titanium, floor, actor)
+            let ground = (floor, BODY.height);
+            spawn_waypoint(&session.world, InstalledClient::Titanium, ground, actor)
         };
         let goal = point(&both, &orc);
         assert_eq!([goal.x, goal.y, goal.z], [292.1, -392.1, 0.]);
@@ -1185,20 +1191,45 @@ mod tests {
         assert!((point(&lower, &orc).z + 12.).abs() < 0.001);
         orc.position.z = -2.;
         assert!((point(&both, &orc).z + 12.).abs() < 0.001);
-        let pool = lower.with_liquids(crate::tests::Pool {
-            top: 30.,
-            liquid: eq_client_core::movement::Liquid::Water,
-        });
         let mut seed = 19_u32;
         for _ in 0..256 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             orc.position.z = 8. + f32::from((seed >> 24) as u8) / 8.;
             // The bridge beats the floor beneath it, even for a high flyer.
             assert!(point(&both, &orc).z.abs() < 0.001);
-            assert!((point(&pool, &orc).z + 12.).abs() < 0.001);
         }
         orc.position.x += 80.;
         assert_eq!(point(&both, &orc).z, orc.position.z);
+    }
+
+    #[test]
+    fn a_pull_over_deep_water_swims_at_the_surface_not_to_the_bed() {
+        let (session, _) = actor();
+        let mut fish = session.world.spawn(2).unwrap().state.clone();
+        fish.position = at(0.);
+        let bed = Vec3::from_array(render_position(fish.position)).with_y(-120.);
+        let faces = solid_box(bed - Vec3::new(40., 1., 40.), bed + Vec3::new(40., 0., 40.));
+        let lake = |liquid| {
+            CollisionWorld::new(faces.clone())
+                .unwrap()
+                .with_liquids(crate::tests::Pool { top: 0., liquid })
+        };
+        let water = lake(eq_client_core::movement::Liquid::Water);
+        let goal = |fish: &eq_client_core::SpawnState, lake: &CollisionWorld| {
+            let ground = (lake, BODY.height);
+            spawn_waypoint(&session.world, InstalledClient::Titanium, ground, fish).z
+        };
+        // A swimmer is met where it is, a flyer from the water under it.
+        fish.position.z = -30.;
+        assert_eq!(goal(&fish, &water), -30.);
+        for height in [-1., 3., 15., 90.] {
+            fish.position.z = height;
+            let feet = goal(&fish, &water);
+            assert!((-BODY.height..0.).contains(&feet), "{height}: {feet}");
+        }
+        // Only water carries a swimmer.
+        let lava = lake(eq_client_core::movement::Liquid::Lava);
+        assert!((goal(&fish, &lava) + 120.).abs() < 0.001);
     }
 
     #[test]

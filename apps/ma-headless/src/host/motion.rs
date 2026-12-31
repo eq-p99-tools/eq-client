@@ -233,7 +233,7 @@ impl Motion {
         Some(eq_client_movement::driver::spawn_waypoint(
             world,
             floor.client,
-            &floor.collision,
+            (&floor.collision, floor.body.height),
             &world.spawn(id)?.state,
         ))
     }

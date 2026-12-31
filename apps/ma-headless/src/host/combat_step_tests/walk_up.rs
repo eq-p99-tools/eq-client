@@ -151,6 +151,18 @@ fn a_hanging_patrol_gets_a_walkable_destination_without_changing_the_spawn() {
     }
 }
 
+fn plan_with_a_second_patrol() -> crate::run::camp::Plan {
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["spawns"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
+        }));
+    serde_json::from_value(plan).unwrap()
+}
+
 #[test]
 fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     // The wall spans the floor between camp and the patrol at y=60.
@@ -164,15 +176,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     .collect();
     let mut cache = zone::cache::tests::meshed_zone(faces);
     let mut party = Party::setup(Some(&mut cache));
-    let mut plan: serde_json::Value =
-        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
-    plan["spawns"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
-        }));
-    party.plan = serde_json::from_value(plan).unwrap();
+    party.plan = plan_with_a_second_patrol();
     let near = Phase::WalkOut([30., 60., 0.]);
     assert_eq!(party.tick(0), near);
     let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
@@ -271,7 +275,7 @@ fn a_successful_handover_does_not_defer_the_patrol() {
     party.swing(1, 7, 9, 42);
     party.tick(7);
     assert_eq!(party.pull.stage(), "done");
-    assert!(party.pull.tracks[0].withdrawals.is_empty());
+    assert_eq!(party.pull.tracks[0].withdrawals, [""; 0]);
     for slot in 0..3 {
         party.event(
             slot,
@@ -577,7 +581,7 @@ fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
     party.incoming(1, 45);
     assert_eq!(party.tick(1), Phase::Return);
     assert_eq!(party.pull.stage(), "home");
-    assert!(party.pull.tracks[0].withdrawals.is_empty());
+    assert_eq!(party.pull.tracks[0].withdrawals, [""; 0]);
 }
 
 #[test]
