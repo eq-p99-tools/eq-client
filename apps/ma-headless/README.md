@@ -642,6 +642,18 @@ attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
 separately from those whose departure or presence is unknown. An unconfirmed
 roll remains unknown.
 
+At a quiet camp, a cleric with a memorized direct heal uses the first
+single-target maximum-health buff it can cast. It checks itself and then
+nearby group members. Heals and cures come first. Each buff must leave
+enough mana for two casts of the cheapest learned direct heal in the gems.
+The cleric estimates duration from observed landings. Once its own buff
+is listed, the cleric follows that list and renews the buff if it fades early.
+Death, a replaced spawn or a new admission can make a member need the
+buff again.
+Before the first pull and after a death, the puller waits for the essential
+cleric agent to answer a mana check. It cannot see the cleric's private
+spell list. A cleric with outstanding buffs withholds its ready reply.
+
 ### Recording class actions
 
 The **class actions log, version 1** accompanies a headless recording.

@@ -41,6 +41,24 @@ fn the_healer_never_casts_an_offensive_blind_or_a_damage_spell() {
 }
 
 #[test]
+fn only_a_lasting_single_target_health_increase_counts_as_a_buff() {
+    let mut data = Definition {
+        beneficial: Some(true),
+        target_type: Some(5),
+        mechanics: Mechanics::from_fields(&["0"; 183]),
+        ..Definition::default()
+    };
+    let effect = &mut data.mechanics.as_mut().unwrap().effects[0];
+    effect.id = 69;
+    effect.base = 20;
+    assert!(!suitable(&data, Care::Buff));
+    data.mechanics.as_mut().unwrap().duration_formula = 3;
+    assert!(suitable(&data, Care::Buff));
+    data.target_type = Some(41);
+    assert!(!suitable(&data, Care::Buff));
+}
+
+#[test]
 fn a_blocked_member_does_not_hold_up_the_whole_group() {
     let mut healer = Healer::default();
     let now = Instant::now();
