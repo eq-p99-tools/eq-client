@@ -55,9 +55,10 @@ fn position(x: f32, y: f32, z: f32) -> WorldPosition {
 }
 
 fn place(world: &mut ClientWorld, id: u16, position: WorldPosition) {
-    world
-        .zone
-        .moved(id, (position, [0.0; 3], 0.0), Instant::now());
+    world.update_actor(
+        id,
+        ActorUpdate::Motion((position, [0.0; 3], 0.0), Instant::now()),
+    );
 }
 
 fn fixture() -> ClientWorld {
@@ -398,7 +399,7 @@ fn bystander_melee_uses_the_received_target_range_and_own_pet_filters() {
         assert!(hidden_locally(&hidden, GameDialect::Titanium, line));
         assert!(!hidden_locally(&hidden, GameDialect::EqMac, line));
     }
-    world.player.as_mut().unwrap().position = position(0.0, 0.0, 0.0);
+    place(&mut world, 9, position(0.0, 0.0, 0.0));
     for (xyz, expected) in [
         (position(50.0, 0.0, 25.0), 1),
         (position(50.0, 0.0, 26.0), 0),
@@ -556,7 +557,7 @@ fn fatal_hit_bystanders_use_horizontal_victim_range_for_melee_and_spells() {
     ] {
         for kind in [4, SPELL_DAMAGE_KIND] {
             let mut world = fixture();
-            world.player.as_mut().unwrap().position = WorldPosition::default();
+            place(&mut world, 9, WorldPosition::default());
             place(&mut world, 5, at);
             place(&mut world, 6, position(500.0, 0.0, 0.0));
             world.zone.spawns.get_mut(&6).unwrap().state.pet_owner = Some(9);
@@ -629,7 +630,7 @@ fn fatal_drowning_shows_the_record_without_spending_air_twice() {
 fn a_missing_attacker_does_not_turn_into_an_environmental_death_for_bystanders() {
     for (source, shown) in [(0, true), (77, false)] {
         let mut world = fixture();
-        world.player.as_mut().unwrap().position = WorldPosition::default();
+        place(&mut world, 9, WorldPosition::default());
         place(&mut world, 5, WorldPosition::default());
         let result = fatal_hit(&mut world, source, 5, 250);
         if shown {

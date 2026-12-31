@@ -10,6 +10,7 @@
 //! without one.
 
 mod abilities;
+mod actor;
 mod admission;
 mod answers;
 mod assist;
@@ -65,6 +66,7 @@ mod waits;
 mod who;
 mod zone;
 
+use actor::ActorUpdate;
 pub use attack::AutoAttack;
 pub use bazaar::{BazaarRequest, BazaarSearch, BazaarStatus};
 pub use buying::{Purchase, PurchaseEnd};
@@ -225,7 +227,11 @@ pub struct Spawn {
     /// Local identity assigned on appearance, retained when this same actor
     /// becomes a corpse. A replacement using its ID gets a new identity.
     pub incarnation: u64,
+    local_player: bool,
     motion_report: MotionReport,
+    // A corpse placement can precede Death. Until then its position
+    // already belongs to the corpse, even while its kind is still Player.
+    corpse_position: bool,
     carry_cache: Option<crate::entities::CarryCache>,
     /// Whether its head was last built with its helm shown. A flag that
     /// changes on its own (appearance kind 43) doesn't rebuild the head in
@@ -262,13 +268,19 @@ impl Spawn {
         self.motion_report.position
     }
 
-    /// Motion after a specified interval from the report.
+    /// Motion after a specified interval from the report. The local player
+    /// already moved to the reported place. Never advance it a second time.
     #[must_use]
     pub fn carried_since(
         &self,
         dialect: crate::GameDialect,
         elapsed: std::time::Duration,
     ) -> crate::movement::Carried {
+        let elapsed = if self.local_player {
+            std::time::Duration::ZERO
+        } else {
+            elapsed
+        };
         self.motion_report
             .carried_since(dialect, &self.state, elapsed)
     }
@@ -611,6 +623,10 @@ impl ClientWorld {
         let own = self.player.as_ref().map(|player| player.spawn_id);
         for (&id, spawn) in &mut self.zone.spawns {
             if Some(id) == own {
+                #[cfg(debug_assertions)]
+                if let Some(player) = &self.player {
+                    spawn.check_player(player, self.zone.player_form);
+                }
                 continue;
             }
             if let Some(carrier) = self.zone.carriers.latest(id) {
@@ -1220,7 +1236,11 @@ impl ClientWorld {
             WorldEvent::BoatAnswer(answer) => self.boat_answer(answer, news),
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
             WorldEvent::Spawns(spawns) => {
+                let mut own = None;
                 for spawn in spawns {
+                    if self.is_player(spawn.spawn_id) {
+                        own = Some(spawn.spawn_id);
+                    }
                     // A corpse can come before the news of the death. Inferred.
                     if self.corpse_of_target(spawn) {
                         self.target_gone(news);
@@ -1228,6 +1248,9 @@ impl ClientWorld {
                     self.clear_inspected_spawn(spawn.spawn_id);
                 }
                 self.zone.appear(spawns, &mut self.revision, now);
+                if let Some(id) = own {
+                    self.update_actor(id, ActorUpdate::Appeared);
+                }
                 self.reconcile_pet_buffs();
             }
             WorldEvent::Despawn(id) => {
@@ -1264,18 +1287,15 @@ impl ClientWorld {
             WorldEvent::Visibility {
                 spawn_id,
                 state,
-            } => self.zone.visibility(*spawn_id, *state),
+            } => self.update_actor(*spawn_id, ActorUpdate::Visibility(*state)),
             WorldEvent::HideAndSneakEnded => {
                 if self.displays_stealth() { self.end_stealth(news); }
                 else { news.unshown = Some("HideAndSneakEnded"); }
             }
             WorldEvent::SightAnswer(answer) => self.sight_answer(answer, news),
-            WorldEvent::Appearance { spawn_id, change } => self.apply_appearance(*spawn_id, change),
-            WorldEvent::FaceChanged { spawn_id, features, .. } => {
-                self.zone.features(*spawn_id, *features);
-                if let Some(player) = self.player.as_mut().filter(|p| Some(p.spawn_id) == *spawn_id) {
-                    player.appearance.set_features(*features);
-                }
+            WorldEvent::Appearance { spawn_id, change } => self.update_actor(*spawn_id, ActorUpdate::Appearance(change)),
+            WorldEvent::FaceChanged { spawn_id: Some(id), features, .. } => {
+                self.update_actor(*id, ActorUpdate::Features(*features));
             }
             WorldEvent::Renamed {
                 spawn_id, new_name, ..
@@ -1311,7 +1331,9 @@ impl ClientWorld {
             // The Options page shows the character's filters; the session
             // keeping them, or refusing a set this client fitted to the
             // generation first, is not news for the player.
-            WorldEvent::ServerFiltersKept { .. } | WorldEvent::ServerFiltersRefused { .. } => {}
+            WorldEvent::ServerFiltersKept { .. } | WorldEvent::ServerFiltersRefused { .. }
+            // No actor was identified for the face change.
+            | WorldEvent::FaceChanged { spawn_id: None, .. } => {}
             WorldEvent::ReportAnswer(answer) => self.report_answer(answer, news),
             WorldEvent::ChatAnswer(answer) => self.chat_answer(answer, news),
             WorldEvent::GuildNames(names) => self.guild.named(names),
@@ -1379,7 +1401,7 @@ impl ClientWorld {
                 // carrier report. [I] Other spawns keep the reported heading.
                 turn: _,
             } => self.position(*spawn_id, (*position, *velocity, *forward), now, news),
-            WorldEvent::WearChange(change) => self.wear(change),
+            WorldEvent::WearChange(change) => self.update_actor(change.spawn_id, ActorUpdate::Wear(change)),
             WorldEvent::Doors(update) => self.zone.doors.apply_for(update, now, self.generation),
             WorldEvent::DoorAnswer(answer) => self.door_answer(answer, news),
             WorldEvent::Objects(update) => self.objects_news(update, news),
