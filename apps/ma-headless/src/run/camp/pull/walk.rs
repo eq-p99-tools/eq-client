@@ -281,6 +281,7 @@ impl Pull {
             let pulling = host.pull_slot(plan, now) == Some(index);
             track.watch.observe(plan, host, now, pulling);
             if host.retreat.called() || !pulling {
+                host.consider_split(false, false, now);
                 track.walk = Walk::Waiting;
                 track.active = None;
                 track.tag = None;
