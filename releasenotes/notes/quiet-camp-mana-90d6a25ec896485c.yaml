@@ -1,0 +1,2 @@
+fixes:
+  - "Casters now sit between fights to recover mana until full. A ready caster can stay seated without delaying the next pull."

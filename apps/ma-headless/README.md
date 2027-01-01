@@ -298,9 +298,9 @@ it does not stop for a second check. The next pull still requires reunion.
 
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on
-health, or while one of the agents sits. A person may sit through the
-whole camp and says "low mana, hold pulls" to stop a pull. Each still
-checks its own readiness.
+health. A seated agent holds the pull unless its visible class uses
+mana. People may also sit between pulls. The puller learns of low
+mana through group chat. Each member still checks its own readiness.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. Pick a clear staging spot. Members can still pursue attackers
@@ -720,6 +720,13 @@ the monk's own failure message, movement out of range, standing and renewed
 attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
 separately from those whose departure or presence is unknown. An unconfirmed
 roll remains unknown.
+
+At a quiet camp, built-in casters sit whenever their mana is below full
+and they have nothing else to do. They keep watching for work and get
+up to cast, move or respond to a fight. This extra time sitting keeps
+the camp goal active, including the puller's search for targets.
+The usual low mana and ready thresholds still apply. A caster that has
+said ready can stay seated until full.
 
 Casters use the inventory gauge's calculated maximum mana when its
 inputs are known. A positive value unchanged through 30 seconds of

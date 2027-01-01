@@ -267,6 +267,18 @@ impl Pair {
 }
 
 #[test]
+fn a_partial_bar_above_the_low_mark_needs_no_low_call() {
+    let mut signals = Signals::default();
+    let now = Instant::now();
+    for mana in [50, 56, 75, 90, 99, 100] {
+        assert_eq!(
+            signals.outgoing(now, Some(mana), (50, 90), false, None),
+            None
+        );
+    }
+}
+
+#[test]
 fn a_caster_that_has_just_spoken_still_answers_the_check() {
     let mut pair = Pair::new();
     // Back over the limit at 60 s, it says so and is asked at once.

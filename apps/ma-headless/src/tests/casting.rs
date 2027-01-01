@@ -1432,7 +1432,7 @@ fn root_tracks_a_runner_after_the_last_swing_but_never_a_passer_by() {
     assert_eq!(rig.host.roots.quiet().next(), Some(runner));
 }
 
-fn buff_costing(cost: &str) -> spells::Spells {
+pub(super) fn buff_costing(cost: &str) -> spells::Spells {
     spells::Spells::test_spells(&[
         &[(9, "100"), (19, "5"), (20, "25"), (83, "1"), (105, "1")],
         &[

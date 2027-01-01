@@ -17,6 +17,7 @@ mod recovery;
 mod roots;
 mod shutdown;
 mod signals;
+pub(crate) use signals::has_mana;
 mod spells;
 pub(crate) mod split;
 #[cfg(test)]
@@ -1156,7 +1157,15 @@ impl Host {
         if reply.is_none() && !agent.setup_defending() {
             self.mana
                 .sample(self.slot, &self.world, &self.motion.spells, now);
-            agent.set_mana_percent(self.mana.percent);
+            let quiet = self.camp_phase == Some(Phase::Hold)
+                && self.mana.percent.is_some_and(|p| p < 100)
+                && self.cast.is_none()
+                && self.motion.at_rest()
+                && !self.world.attack_off_waits()
+                && !agent.under_attack(&self.world, elapsed)
+                && !agent.finishing_fight(&self.world, elapsed)
+                && agent.group_threats(&self.world, elapsed).next().is_none();
+            agent.set_camp_mana(self.mana.percent, quiet);
         }
         let frame = SimulationFrame {
             world: &mut self.world,

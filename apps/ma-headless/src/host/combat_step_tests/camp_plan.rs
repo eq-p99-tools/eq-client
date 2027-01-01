@@ -2,6 +2,8 @@ use super::*;
 use crate::run::camp::{Phase, Plan};
 use eq_client_agent::{CombatRole, GoalDirective, HeuristicMeleePolicy, PostureChoice};
 
+#[path = "meditate.rs"]
+mod meditate;
 #[path = "pull.rs"]
 mod pull;
 

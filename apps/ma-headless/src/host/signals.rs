@@ -107,7 +107,7 @@ struct Member {
     caster: bool,
 }
 
-fn has_mana(class: Option<u8>) -> bool {
+pub(crate) fn has_mana(class: Option<u8>) -> bool {
     use eq_client_core::resources::ManaAttribute;
     matches!(
         class.and_then(|id| ManaAttribute::for_class(u32::from(id))),
