@@ -3197,7 +3197,7 @@ fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Rea
     }
     let world = reads.online.world();
     let Some(player) = world.player() else { return };
-    let position = if let Some(stride) = &controls.stride {
+    let mut position = if let Some(stride) = &controls.stride {
         if !stride.stationary() {
             return;
         }
@@ -3213,9 +3213,9 @@ fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Rea
         }
         player.position
     };
-    if arc(controls.steering_heading(player.position), position.heading) != 0. {
-        return;
-    }
+    // A stationary body's local facing may differ from the last report.
+    // Let the worker compare it and diagnose a mismatch without turning.
+    position.heading = controls.steering_heading(player.position);
     let Some(session_id) = world.session_id() else {
         return;
     };
