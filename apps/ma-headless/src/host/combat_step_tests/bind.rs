@@ -513,6 +513,7 @@ fn a_person_who_is_not_essential_counts_in_the_fight_at_camp() {
         if beside {
             attack_at(&mut p, 4, (56, 43), 2.);
         }
+        p.step(4);
         // Two camp fighters release immediately. A lone guest gets help
         // as soon as the returning agents exchange readiness.
         if beside {
