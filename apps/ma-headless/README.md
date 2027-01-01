@@ -278,6 +278,8 @@ Each returning agent says `ready to return` on arrival without waiting
 for anyone else to speak. A living companion counts as gathered if the
 agent heard that call in the companion's current life or saw them on the
 same level within 15 units of its stopping point or current position.
+A sighting on the agent's own walk there counts too, so the last one to
+arrive follows companions who have already left.
 This covers lost calls and players who never speak. Mana and pull holds
 stay separate.
 

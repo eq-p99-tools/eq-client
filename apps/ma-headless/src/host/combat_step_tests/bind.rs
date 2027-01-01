@@ -30,7 +30,11 @@ fn hp(p: &mut Party, slot: usize, second: u64, spawn_id: u16, percent: u8) {
 // Include the zone header and collision view so the same direct-walk
 // probe used by the live walker decides when the agent stops.
 fn wake(p: &mut Party, slot: usize, y: f32) {
-    let now = p.start + Duration::from_secs(3);
+    wake_in(p, slot, y, 8, 3);
+}
+
+fn wake_in(p: &mut Party, slot: usize, y: f32, session: u64, second: u64) {
+    let now = p.start + Duration::from_secs(second);
     let host = &mut p.slots[slot].host;
     host.receive(
         ClientEvent::Progress(ConnectionStage::ConnectingZone),
@@ -48,7 +52,7 @@ fn wake(p: &mut Party, slot: usize, y: f32) {
             ..
         } = &mut event
         {
-            *session_id = 8;
+            *session_id = session;
             capabilities.extend([Capability::Moving, Capability::Talking, Capability::Combat]);
             player.name = ["Rin", "Tarin", "Tavi"][slot].into();
             player.position.x = 1.;
@@ -67,7 +71,7 @@ fn wake(p: &mut Party, slot: usize, y: f32) {
     ));
     host.motion
         .prepare(&mut cache, &host.world, &host.queue, now);
-    roster(p, slot, 3);
+    roster(p, slot, second);
 }
 
 fn bound() -> Party {
@@ -103,6 +107,11 @@ fn returning_to(survivor_y: f32) -> Party {
 
 // Feed the walker its accepted step and the other returnees the same position.
 fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
+    walk_back_in(p, slot, second, y, (8, RESPAWN[slot]));
+}
+
+fn walk_back_in(p: &mut Party, slot: usize, second: u64, y: f32, life: (u64, u16)) {
+    let (session_id, spawn_id) = life;
     let position = WorldPosition {
         x: 1.,
         y,
@@ -113,7 +122,7 @@ fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
         slot,
         second,
         WorldEvent::MotionAnswer(Admitted {
-            session_id: 8,
+            session_id,
             event: MotionAnswer::Sent {
                 created: p.start + Duration::from_secs(second),
                 position,
@@ -127,7 +136,7 @@ fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
                 other,
                 second,
                 WorldEvent::Position {
-                    spawn_id: RESPAWN[slot],
+                    spawn_id,
                     position,
                     velocity: [0.; 3],
                     forward: 0.,
@@ -206,7 +215,7 @@ fn announce_arrival(p: &mut Party, slot: usize, second: u64, lost: bool) {
     }
 }
 
-fn staggered_arrivals(order: [usize; 3], spread: bool, lost: bool) {
+fn staggered_arrivals(order: [usize; 3], spread: bool, unheard: bool) {
     let mut p = full_wipe();
     let [first, next, last] = order;
     // Translate the recorded stopping points onto the fixture's approach.
@@ -220,7 +229,7 @@ fn staggered_arrivals(order: [usize; 3], spread: bool, lost: bool) {
     for (slot, second) in [(first, 15), (next, 18)] {
         walk_back(&mut p, slot, second, points[slot]);
         p.step(second);
-        announce_arrival(&mut p, slot, second, lost && slot == next);
+        announce_arrival(&mut p, slot, second, unheard && slot == next);
         walk_back(&mut p, slot, second + 1, stops[slot]);
         p.step(second + 1);
     }
@@ -257,6 +266,51 @@ fn three_coasting_returnees_leave_in_every_order_even_with_a_lost_call() {
     }
 }
 
+// The last one entered the zone after both calls, and the others set off
+// as it came into view. What they do next must not hold it back.
+fn last_one_follows(ahead: f32) {
+    let mut p = full_wipe();
+    for session in &mut p.slots {
+        session.host.until = Some(p.start + Duration::from_secs(300));
+    }
+    for (slot, second) in [(0, 15), (1, 18)] {
+        walk_back(&mut p, slot, second, WATCH);
+        p.step(second);
+        announce_arrival(&mut p, slot, second, true);
+    }
+    line_at(&mut p, 0, "Tarin", "ready to return", 18);
+    line_at(&mut p, 1, "Rin", "ready to return", 18);
+    walk_back(&mut p, 2, 20, WATCH - 40.);
+    p.step(20);
+    walk_back(&mut p, 2, 21, WATCH - 14.);
+    p.step(21);
+    assert_returning(&p, 0);
+    assert_returning(&p, 1);
+    assert_eq!(p.slots[2].host.camp_phase, Some(Phase::Return));
+    for slot in [0, 1] {
+        walk_back(&mut p, slot, 22, ahead);
+    }
+    walk_back(&mut p, 2, 22, WATCH);
+    p.step(22);
+    announce_arrival(&mut p, 2, 22, false);
+    let mut left = None;
+    for second in 23..200 {
+        p.step(second);
+        if !p.slots[2].host.retreat.before_return() {
+            left = Some(second);
+            break;
+        }
+    }
+    assert!(left.is_some_and(|at| at <= 24), "{ahead}: {left:?}");
+}
+
+#[test]
+fn the_last_one_follows_those_who_left_when_it_came_into_view() {
+    for ahead in [WATCH + 30., -40.] {
+        last_one_follows(ahead);
+    }
+}
+
 #[test]
 fn a_dead_speakers_arrival_does_not_cover_their_next_life() {
     let mut p = full_wipe();
@@ -274,6 +328,74 @@ fn a_dead_speakers_arrival_does_not_cover_their_next_life() {
     line_at(&mut p, 0, "Tarin", "ready to return", 19);
     p.step(19);
     assert_returning(&p, 0);
+}
+
+#[test]
+fn a_call_that_arrives_after_its_speaker_died_counts_for_no_one() {
+    let mut p = full_wipe();
+    walk_back(&mut p, 2, 15, WATCH);
+    walk_back(&mut p, 0, 15, WATCH);
+    p.step(15);
+    announce_arrival(&mut p, 0, 15, false);
+    p.event(0, 16, roles::death(u32::from(RESPAWN[1])));
+    line_at(&mut p, 0, "Tarin", "ready to return", 16);
+    p.step(16);
+    show_as(&mut p, 0, 1, WATCH - 40., 244, 18);
+    hp(&mut p, 0, 18, 244, 100);
+    p.step(18);
+    assert!(p.slots[0].host.retreat.before_return());
+}
+
+#[test]
+fn a_second_full_wipe_starts_the_wait_from_nothing() {
+    const AGAIN: [u16; 3] = [243, 244, 290];
+    let mut p = full_wipe();
+    for session in &mut p.slots {
+        session.host.until = Some(p.start + Duration::from_secs(600));
+    }
+    for (slot, second) in [(0, 15), (1, 18), (2, 21)] {
+        walk_back(&mut p, slot, second, WATCH);
+        p.step(second);
+        announce_arrival(&mut p, slot, second, false);
+    }
+    p.step(22);
+    for slot in 0..3 {
+        assert_returning(&p, slot);
+    }
+    // All three die again before any of the calls has expired.
+    for slot in 0..3 {
+        for (other, id) in RESPAWN.into_iter().enumerate() {
+            let id = if other == slot { 9 } else { id };
+            p.event(slot, 30, roles::death(u32::from(id)));
+        }
+    }
+    for slot in 0..3 {
+        wake_in(&mut p, slot, -248., 9, 33);
+        for (other, id) in AGAIN.into_iter().enumerate() {
+            if slot != other {
+                show_as(&mut p, slot, other, -248., id, 33);
+                hp(&mut p, slot, 33, id, 100);
+            }
+        }
+    }
+    p.step(33);
+    for (slot, second) in [(0, 45), (1, 48)] {
+        walk_back_in(&mut p, slot, second, WATCH, (9, AGAIN[slot]));
+        p.step(second);
+        assert_eq!(p.slots[slot].host.camp_phase, Some(WAIT));
+        announce_arrival(&mut p, slot, second, false);
+    }
+    // The first death's limit ends at 181 s and must not release them.
+    for second in [60, 185, 209] {
+        p.step(second);
+        for slot in 0..2 {
+            assert_eq!(p.slots[slot].host.camp_phase, Some(WAIT), "{second}");
+        }
+    }
+    p.step(210);
+    for slot in 0..2 {
+        assert_returning(&p, slot);
+    }
 }
 
 #[test]

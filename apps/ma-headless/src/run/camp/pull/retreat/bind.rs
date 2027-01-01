@@ -28,6 +28,7 @@ struct Watch {
     quiet: Option<Instant>,
     members: BTreeMap<Key, Contact>,
     gathered: BTreeSet<Key>,
+    trails: BTreeMap<Key, Vec<[f32; 3]>>,
     announce: bool,
     wait: WaitLog,
 }
@@ -130,6 +131,7 @@ impl Departure {
     pub(super) fn lost(&mut self, name: &str, id: u16) {
         self.watch.forget_survivor(name);
         self.watch.gathered.retain(|&(spawn, _)| spawn != id);
+        self.watch.trails.retain(|&(spawn, _), _| spawn != id);
     }
 
     pub(super) fn defense(&self) -> Option<Phase> {
@@ -163,12 +165,17 @@ impl Departure {
             };
             if row.hp_pct == Some(0) {
                 self.watch.gathered.remove(&key);
-            } else if host.heard_at_watch(key, now) {
-                self.watch.gathered.insert(key);
-            } else {
+                self.watch.trails.remove(&key);
+                self.watch.forget_survivor(&row.name);
                 continue;
             }
-            self.watch.forget_survivor(&row.name);
+            if let Some(pos) = row.pos {
+                self.watch.passed(key, pos);
+            }
+            if host.heard_at_watch(key, now) {
+                self.watch.gathered.insert(key);
+                self.watch.forget_survivor(&row.name);
+            }
         }
         if world.is_stunned() || world.is_unconscious() {
             if self.point.is_some() {
@@ -314,6 +321,16 @@ impl Watch {
         self.before.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
     }
 
+    // Companions can leave the spot before this agent reaches it. Their
+    // way is kept because the spot is only known on arrival there.
+    fn passed(&mut self, key: Key, pos: [f32; 3]) {
+        let trail = self.trails.entry(key).or_default();
+        let apart = |last: &[f32; 3]| last.iter().zip(pos).any(|(a, b)| (a - b).abs() > 5.);
+        if trail.last().is_none_or(apart) {
+            trail.push(pos);
+        }
+    }
+
     fn can_leave(
         &mut self,
         host: &Host,
@@ -432,9 +449,10 @@ impl Watch {
                 continue;
             }
             // Either their own call or seeing them here is enough. They
-            // may already be moving when the last companion arrives.
+            // may already be gone when the last companion arrives.
             returning_agent |= matches!(companion, Companion::Slot(_));
-            if peer.pos.is_some_and(|p| spot.nearby(p)) {
+            let trail = self.trails.get(&key).into_iter().flatten();
+            if trail.copied().chain(peer.pos).any(|p| spot.nearby(p)) {
                 self.gathered.insert(key);
             }
             if !self.gathered.contains(&key) {
