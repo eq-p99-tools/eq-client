@@ -855,6 +855,7 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
     # No default bars are built in; verdict appears only when explicit bars are supplied.
     assert "bars" not in flk
     assert "bars_verdict" not in flk
+    assert "Flicker bars: no bar set" in format_inspection_report(rep)
     by_slot = {c["slot"]: c for c in flk["by_character"]}
     assert by_slot[1]["frames"] == 20
     assert by_slot[1]["playing_frames"] == 10
@@ -867,6 +868,8 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
     assert by_slot[2]["playing_sec"] == pytest.approx(2.0, abs=0.05)
     assert flk["main_tank"]["slots"] == [1]
     assert flk["helpers"]["slots"] == [2]
+    # One flicker in the three seconds that the two played, however short the tank lived.
+    assert flk["all"]["attack_per_hour"] == pytest.approx(1200.0, abs=1.0)
 
     def _synth(
         tank_atk: float,
@@ -907,10 +910,6 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
             attack=s1.attack + s2.attack,
             target=s1.target + s2.target,
             movement=s1.movement + s2.movement,
-            attack_per_hour=s1.attack_per_hour + s2.attack_per_hour,
-            target_per_hour=s1.target_per_hour + s2.target_per_hour,
-            movement_per_hour=s1.movement_per_hour + s2.movement_per_hour,
-            total_per_hour=s1.total_per_hour + s2.total_per_hour,
         )
         t_r = RoleFlickerStats(
             slots=(1,),
@@ -921,10 +920,6 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
             attack=s1.attack,
             target=s1.target,
             movement=s1.movement,
-            attack_per_hour=s1.attack_per_hour,
-            target_per_hour=s1.target_per_hour,
-            movement_per_hour=s1.movement_per_hour,
-            total_per_hour=s1.total_per_hour,
         )
         h_r = RoleFlickerStats(
             slots=(2,),
@@ -935,10 +930,6 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
             attack=s2.attack,
             target=s2.target,
             movement=s2.movement,
-            attack_per_hour=s2.attack_per_hour,
-            target_per_hour=s2.target_per_hour,
-            movement_per_hour=s2.movement_per_hour,
-            total_per_hour=s2.total_per_hour,
         )
         return RecordingFlickerSummary(
             window_ms=1000,
@@ -961,7 +952,7 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
     bars = FlickerQualityBars.from_baseline(
         baseline,
         target=FlickerBand(fine_up_to=3.0, too_much_above=6.0),
-        max_total_per_hour=200.0,
+        max_total_per_hour=100.0,
     )
 
     v_fine = evaluate_flicker_bars(_synth(50, 60, 3, 10, 20, 0), bars)
@@ -973,7 +964,8 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
     assert v_not["worst"] == "noticed"
     assert "main_tank:attack" in v_not["noticed"]
     assert "main_tank:target" in v_not["noticed"]
-    assert "all:target" in v_not["noticed"]
+    # Both characters' hours count for the group as a whole: four in two hours are fine.
+    assert "all:target" not in v_not["noticed"]
     assert v_not["too_much"] == []
 
     v_bad = evaluate_flicker_bars(_synth(85, 100, 7, 10, 58, 0), bars)
@@ -987,3 +979,12 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
     assert rep_with_bars["flicker"]["bars_verdict"]["worst"] == "too_much"
     rendered_bars = format_inspection_report(rep_with_bars)
     assert "Flicker bars: too much (check film):" in rendered_bars
+
+    nobody = dataclasses.replace(
+        b1, all=RoleFlickerStats(), main_tank=RoleFlickerStats(), helpers=RoleFlickerStats()
+    )
+    unmeasured = evaluate_flicker_bars(nobody, bars)
+    assert unmeasured["worst"] is None
+    assert unmeasured["total_cap"] is None
+    rep["flicker"]["bars_verdict"] = unmeasured
+    assert "Flicker bars: not measurable (nobody played)" in format_inspection_report(rep)

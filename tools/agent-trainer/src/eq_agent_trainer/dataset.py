@@ -2260,10 +2260,6 @@ class RoleFlickerStats:
     attack: int = 0
     target: int = 0
     movement: int = 0
-    attack_per_hour: float = 0.0
-    target_per_hour: float = 0.0
-    movement_per_hour: float = 0.0
-    total_per_hour: float = 0.0
 
     @property
     def total(self) -> int:
@@ -2272,6 +2268,25 @@ class RoleFlickerStats:
     @property
     def dead_or_return_sec(self) -> float:
         return max(0.0, self.duration_sec - self.playing_sec)
+
+    def _per_hour(self, count: int) -> float:
+        return count * 3600.0 / self.playing_sec if self.playing_sec > 0.0 else 0.0
+
+    @property
+    def attack_per_hour(self) -> float:
+        return self._per_hour(self.attack)
+
+    @property
+    def target_per_hour(self) -> float:
+        return self._per_hour(self.target)
+
+    @property
+    def movement_per_hour(self) -> float:
+        return self._per_hour(self.movement)
+
+    @property
+    def total_per_hour(self) -> float:
+        return self._per_hour(self.total)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -2293,7 +2308,11 @@ class RoleFlickerStats:
 
 
 def _aggregate_role_flicker(slots: Sequence[SlotFlickerStats]) -> RoleFlickerStats:
-    """Combine slot flicker stats; each slot's count divides by its own alive-playing hours."""
+    """All counts of these slots over all their alive-playing hours.
+
+    Adding up each slot's own rate would let one flicker of a character that played for a minute
+    weigh as much as sixty in an hour.
+    """
     return RoleFlickerStats(
         slots=tuple(c.slot for c in slots),
         frames=sum(c.frames for c in slots),
@@ -2303,10 +2322,6 @@ def _aggregate_role_flicker(slots: Sequence[SlotFlickerStats]) -> RoleFlickerSta
         attack=sum(c.attack for c in slots),
         target=sum(c.target for c in slots),
         movement=sum(c.movement for c in slots),
-        attack_per_hour=sum(c.attack_per_hour for c in slots),
-        target_per_hour=sum(c.target_per_hour for c in slots),
-        movement_per_hour=sum(c.movement_per_hour for c in slots),
-        total_per_hour=sum(c.total_per_hour for c in slots),
     )
 
 
@@ -2356,11 +2371,12 @@ def evaluate_flicker_bars(
     rank = {"fine": 0, "noticed": 1, "too_much": 2}
     noticed: list[str] = []
     too_much: list[str] = []
-    worst: FlickerVerdict = "fine"
+    # Nothing measured is no pass.
+    worst: FlickerVerdict | None = None
 
     def _record(label: str, verdict: FlickerVerdict) -> FlickerVerdict:
         nonlocal worst
-        if rank[verdict] > rank[worst]:
+        if worst is None or rank[verdict] > rank[worst]:
             worst = verdict
         if verdict == "noticed":
             noticed.append(label)
@@ -2385,10 +2401,8 @@ def evaluate_flicker_bars(
     tank_v = _eval_role("main_tank", summary.main_tank, bars.main_tank)
     helpers_v = _eval_role("helpers", summary.helpers, bars.helpers)
     total_cap_v: FlickerVerdict | None = None
-    if bars.max_total_per_hour is not None:
-        total_cap_v = (
-            "too_much" if summary.all.total_per_hour > bars.max_total_per_hour else "fine"
-        )
+    if bars.max_total_per_hour is not None and summary.all.playing_sec > 0.0:
+        total_cap_v = "too_much" if summary.all.total_per_hour > bars.max_total_per_hour else "fine"
         _record("all:total_cap", total_cap_v)
 
     return {
@@ -2603,9 +2617,7 @@ def summarize_recording_flicker(
         )
         if ordered:
             ord_pdr = compute_post_death_return_flags([f for _, f in ordered], gap_offsets)
-            pdr_by_fidx = {
-                f_idx: flag for (f_idx, _), flag in zip(ordered, ord_pdr, strict=True)
-            }
+            pdr_by_fidx = {f_idx: flag for (f_idx, _), flag in zip(ordered, ord_pdr, strict=True)}
 
     by_slot: dict[int, dict[str, Any]] = {}
     for seg in segments:
@@ -2768,7 +2780,11 @@ def format_inspection_report(report: dict[str, Any]) -> str:
                     f"mov={rf['movement']} ({rf['movement_per_hour']:.1f}/hr)"
                 )
         verdict = flicker.get("bars_verdict")
-        if isinstance(verdict, dict):
+        if not isinstance(verdict, dict):
+            lines.append("    Flicker bars: no bar set")
+        elif verdict["worst"] is None:
+            lines.append("    Flicker bars: not measurable (nobody played)")
+        else:
             too_much = verdict.get("too_much") or []
             noticed = verdict.get("noticed") or []
             if too_much:
