@@ -91,6 +91,8 @@ function Test-TrainerChanged {
         }
     }
 
+    # A release builds from a checkout without branches and must not need uv.
+    Write-Host 'No main branch to compare with: tools/agent-trainer is not checked. Use -Trainer to check it.'
     return $false
 }
 

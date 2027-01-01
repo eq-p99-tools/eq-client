@@ -7,12 +7,15 @@
 
 root=$(git rev-parse --show-toplevel) || exit 1
 head=$(git rev-parse HEAD) || exit 1
+# In a linked worktree Git sets GIT_DIR for its hooks. Any folder the check
+# enters would then count as the top of the working tree.
+cd "$root" || exit 1
+unset $(git rev-parse --local-env-vars)
 zero=0000000000000000000000000000000000000000
 
 # The check builds the working tree, so what is pushed must be HEAD or below
 # it, and the tracked files must be committed.
 pushing=no
-trainer_changed=no
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ "$local_sha" = "$zero" ] && continue
     pushing=yes
@@ -20,14 +23,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         echo "pre-push: $local_ref is not HEAD or below it, so checking this"
         echo "working tree would not check it. Check it out and push again."
         exit 1
-    fi
-    if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-        changed=$(git diff --name-only "$remote_sha..$local_sha" -- tools/agent-trainer)
-    else
-        changed=$(git log --format= --name-only "$local_sha" --not --remotes -- tools/agent-trainer)
-    fi
-    if [ -n "$changed" ]; then
-        trainer_changed=yes
     fi
 done
 [ "$pushing" = yes ] || exit 0
@@ -43,8 +38,4 @@ if command -v pwsh >/dev/null 2>&1; then
 else
     ps=powershell.exe
 fi
-if [ "$trainer_changed" = yes ]; then
-    "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/contrib/check.ps1" -Trainer </dev/null
-else
-    "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/contrib/check.ps1" </dev/null
-fi
+"$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/contrib/check.ps1" </dev/null
