@@ -36,6 +36,13 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
 
+from eq_agent_trainer.bc_grading import (
+    EVENT_TOLERANCE_1S_TICKS,
+    BCPrePlayReport,
+    compute_post_death_return_flags,
+    compute_preplay_grading_report,
+    format_preplay_grading_comparison,
+)
 from eq_agent_trainer.constants import (
     ABILITY_SLOTS,
     LOCOMOTION_MODES,
@@ -280,6 +287,8 @@ class PreparedEpisode:
     target_current_entity_slot: np.ndarray | None = None  # int8[L] (-1 if none)
     target_tank_entity_slot: np.ndarray | None = None  # int8[L] (-1 if unknown)
     target_tank_assist_slot: np.ndarray | None = None  # int8[L] (-1 if none)
+    # True on post-death walk-back/regroup ticks (`SelfDied`/`SelfRespawned` until back at camp).
+    post_death_return: np.ndarray | None = None  # bool[L]
 
 
 @dataclass(slots=True)
@@ -348,10 +357,13 @@ class BCEvalMetrics:
     rare_recall: dict[str, float] = field(default_factory=dict)
     action_metrics: dict[str, ActionClassMetrics] = field(default_factory=dict)
     action_metrics_tol5: dict[str, ActionClassMetrics] = field(default_factory=dict)
+    action_metrics_tol10: dict[str, ActionClassMetrics] = field(default_factory=dict)
     baseline_action_metrics: dict[str, ActionClassMetrics] = field(default_factory=dict)
     baseline_action_metrics_tol5: dict[str, ActionClassMetrics] = field(default_factory=dict)
+    baseline_action_metrics_tol10: dict[str, ActionClassMetrics] = field(default_factory=dict)
     gameplay_target_metrics: TargetGameplayReport | None = None
     baseline_gameplay_target_metrics: TargetGameplayReport | None = None
+    preplay_grading: BCPrePlayReport | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -364,11 +376,15 @@ class BCEvalMetrics:
             "rare_recall": dict(self.rare_recall),
             "action_metrics": {k: v.to_dict() for k, v in self.action_metrics.items()},
             "action_metrics_tol5": {k: v.to_dict() for k, v in self.action_metrics_tol5.items()},
+            "action_metrics_tol10": {k: v.to_dict() for k, v in self.action_metrics_tol10.items()},
             "baseline_action_metrics": {
                 k: v.to_dict() for k, v in self.baseline_action_metrics.items()
             },
             "baseline_action_metrics_tol5": {
                 k: v.to_dict() for k, v in self.baseline_action_metrics_tol5.items()
+            },
+            "baseline_action_metrics_tol10": {
+                k: v.to_dict() for k, v in self.baseline_action_metrics_tol10.items()
             },
             "gameplay_target_metrics": (
                 None
@@ -379,6 +395,9 @@ class BCEvalMetrics:
                 None
                 if self.baseline_gameplay_target_metrics is None
                 else self.baseline_gameplay_target_metrics.to_dict()
+            ),
+            "preplay_grading": (
+                None if self.preplay_grading is None else self.preplay_grading.to_dict()
             ),
         }
 
@@ -579,6 +598,7 @@ def prepare_episode(
     tank_target_spawn_ids: Sequence[int | None] | None = None,
     target_tie_rule_version: int | None = None,
     tank_focus_states: Sequence[TankFocus] | None = None,
+    post_death_return_flags: Sequence[bool] | None = None,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
@@ -593,6 +613,19 @@ def prepare_episode(
         raise ValueError(
             f"tank_focus_states length ({len(tank_focus_states)}) must match frames ({n})"
         )
+    if post_death_return_flags is not None and len(post_death_return_flags) != n:
+        raise ValueError(
+            f"post_death_return_flags length ({len(post_death_return_flags)}) "
+            f"must match frames ({n})"
+        )
+    resolved_post_death_return = np.asarray(
+        (
+            post_death_return_flags
+            if post_death_return_flags is not None
+            else compute_post_death_return_flags(frames)
+        ),
+        dtype=np.bool_,
+    )
     resolved_focus_states: Sequence[TankFocus] | None = None
     if resolved_tie_rule_version >= 2:
         resolved_focus_states = (
@@ -869,6 +902,7 @@ def prepare_episode(
         target_current_entity_slot=target_current_entity_slot,
         target_tank_entity_slot=target_tank_entity_slot,
         target_tank_assist_slot=target_tank_assist_slot,
+        post_death_return=resolved_post_death_return,
     )
 
 
@@ -2186,6 +2220,7 @@ def load_episodes_from_paths(
             tuple[int | None, ...] | None,
             int | None,
             tuple[TankFocus, ...] | None,
+            tuple[bool, ...],
         ]
     ] = []
     seen_episode_keys: set[EpisodeKey] = set()
@@ -2321,6 +2356,7 @@ def load_episodes_from_paths(
         tank_focus_snaps = (
             build_tank_focus_snapshots(res.frames, gap_offsets) if resolved_tie_ver >= 2 else []
         )
+        post_death_flags = compute_post_death_return_flags(res.frames, gap_offsets)
 
         def _seg_tank_targets(
             seg: EpisodeSegment,
@@ -2337,6 +2373,12 @@ def load_episodes_from_paths(
             if not t_focus:
                 return None
             return tuple(t_focus[i] for i in seg.frame_indices)
+
+        def _seg_post_death(
+            seg: EpisodeSegment,
+            p_flags: list[bool] = post_death_flags,
+        ) -> tuple[bool, ...]:
+            return tuple(p_flags[i] for i in seg.frame_indices)
 
         if manifest is not None:
             tr_segs, sel_segs, tst_segs = partition_segments_by_split_stretches(
@@ -2357,6 +2399,7 @@ def load_episodes_from_paths(
                             _seg_tank_targets(seg),
                             file_tie_ver,
                             _seg_tank_focus(seg),
+                            _seg_post_death(seg),
                         )
                     )
         elif file_is_group and cfg.group_split_mode == "stretch":
@@ -2373,6 +2416,7 @@ def load_episodes_from_paths(
                         _seg_tank_targets(sub_seg),
                         file_tie_ver,
                         _seg_tank_focus(sub_seg),
+                        _seg_post_death(sub_seg),
                     )
                 )
         elif file_is_group and cfg.group_split_mode == "file":
@@ -2386,6 +2430,7 @@ def load_episodes_from_paths(
                         _seg_tank_targets(seg),
                         file_tie_ver,
                         _seg_tank_focus(seg),
+                        _seg_post_death(seg),
                     )
                 )
         else:
@@ -2399,6 +2444,7 @@ def load_episodes_from_paths(
                         _seg_tank_targets(seg),
                         file_tie_ver,
                         _seg_tank_focus(seg),
+                        _seg_post_death(seg),
                     )
                 )
 
@@ -2418,7 +2464,16 @@ def load_episodes_from_paths(
 
     all_entries.sort(key=lambda item: (item[0].key, item[0].segment_index))
     prepared: list[PreparedEpisode] = []
-    for seg, is_group, split_unit, obs_rev, tank_spawn_ids, tie_ver, focus_snaps in all_entries:
+    for (
+        seg,
+        is_group,
+        split_unit,
+        obs_rev,
+        tank_spawn_ids,
+        tie_ver,
+        focus_snaps,
+        seg_post_death,
+    ) in all_entries:
         skey = (seg.key[0], seg.key[1])
         allow_human = skey not in disallowed_human_sessions
         # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
@@ -2444,6 +2499,7 @@ def load_episodes_from_paths(
                 tank_target_spawn_ids=tank_spawn_ids,
                 target_tie_rule_version=tie_ver,
                 tank_focus_states=focus_snaps,
+                post_death_return_flags=seg_post_death,
             )
         )
     return prepared
@@ -2576,15 +2632,22 @@ def evaluate_bc(
     metrics.action_metrics_tol5 = compute_tolerant_action_metrics(
         episodes, ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
     )
+    metrics.action_metrics_tol10 = compute_tolerant_action_metrics(
+        episodes, ep_preds, tolerance_ticks=EVENT_TOLERANCE_1S_TICKS
+    )
     baseline_ep_preds = _align_baseline_predictions(episodes, ep_preds)
     rule_target_ep_preds = build_rule_target_predictions(episodes, ep_preds)
     metrics.gameplay_target_metrics = compute_gameplay_target_metrics(
         episodes, ep_preds, baseline_preds=rule_target_ep_preds
     )
+    metrics.preplay_grading = compute_preplay_grading_report(episodes, ep_preds)
     if baseline_ep_preds is not None:
         metrics.baseline_action_metrics = compute_exact_action_metrics(episodes, baseline_ep_preds)
         metrics.baseline_action_metrics_tol5 = compute_tolerant_action_metrics(
             episodes, baseline_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
+        )
+        metrics.baseline_action_metrics_tol10 = compute_tolerant_action_metrics(
+            episodes, baseline_ep_preds, tolerance_ticks=EVENT_TOLERANCE_1S_TICKS
         )
     if rule_target_ep_preds is not None:
         metrics.baseline_gameplay_target_metrics = compute_gameplay_target_metrics(
@@ -2973,10 +3036,16 @@ def train_bc(
             final_train_metrics.action_metrics_tol5 = compute_tolerant_action_metrics(
                 train_eps, train_ep_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
             )
+            final_train_metrics.action_metrics_tol10 = compute_tolerant_action_metrics(
+                train_eps, train_ep_preds, tolerance_ticks=EVENT_TOLERANCE_1S_TICKS
+            )
             train_base_preds = _align_baseline_predictions(train_eps, train_ep_preds)
             train_rule_preds = build_rule_target_predictions(train_eps, train_ep_preds)
             final_train_metrics.gameplay_target_metrics = compute_gameplay_target_metrics(
                 train_eps, train_ep_preds, baseline_preds=train_rule_preds
+            )
+            final_train_metrics.preplay_grading = compute_preplay_grading_report(
+                train_eps, train_ep_preds
             )
             if train_base_preds is not None:
                 final_train_metrics.baseline_action_metrics = compute_exact_action_metrics(
@@ -2984,6 +3053,9 @@ def train_bc(
                 )
                 final_train_metrics.baseline_action_metrics_tol5 = compute_tolerant_action_metrics(
                     train_eps, train_base_preds, tolerance_ticks=DEFAULT_EVENT_TOLERANCE_TICKS
+                )
+                final_train_metrics.baseline_action_metrics_tol10 = compute_tolerant_action_metrics(
+                    train_eps, train_base_preds, tolerance_ticks=EVENT_TOLERANCE_1S_TICKS
                 )
             if train_rule_preds is not None:
                 final_train_metrics.baseline_gameplay_target_metrics = (
@@ -3188,6 +3260,14 @@ def main(argv: list[str] | None = None) -> None:
     comparison = format_action_metrics_comparison(res.best_val_metrics)
     if comparison:
         LOGGER.info("Best validation model vs. simple baseline:\n%s", comparison)
+    if res.best_val_metrics.preplay_grading is not None:
+        LOGGER.info(
+            "\n%s",
+            format_preplay_grading_comparison(
+                res.best_val_metrics.preplay_grading,
+                res.final_train_metrics.preplay_grading,
+            ),
+        )
 
 
 if __name__ == "__main__":

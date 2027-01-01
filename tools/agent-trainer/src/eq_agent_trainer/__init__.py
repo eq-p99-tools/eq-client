@@ -1,5 +1,22 @@
 """Python ML training, serving, and ONNX export stack for eq-client agents."""
 
+from eq_agent_trainer.bc_grading import (
+    CAMP_RETURN_END_GOALS,
+    DEFAULT_PREPLAY_QUALITY_BARS,
+    EVENT_TOLERANCE_1S_TICKS,
+    EVENT_TOLERANCE_5_TICKS,
+    BCPrePlayReport,
+    EventWindowSummary,
+    PrePlayQualityBars,
+    RoleActionGrade,
+    compute_locomotion_change_metrics,
+    compute_post_death_return_flags,
+    compute_preplay_grading_report,
+    evaluate_preplay_quality_bars,
+    filter_preds_by_role,
+    format_preplay_grading_comparison,
+    mask_post_death_return,
+)
 from eq_agent_trainer.constants import (
     ABILITY_SLOTS,
     ACTOR_KINDS,
@@ -140,6 +157,7 @@ from eq_agent_trainer.featurizer import (
     featurize_observation,
     target_ptr_changes_target,
 )
+from eq_agent_trainer.grade_bc import grade_checkpoint_on_recordings
 from eq_agent_trainer.ipc_server import (
     AsyncIpcClient,
     AsyncIpcServer,
@@ -449,5 +467,21 @@ __all__ = [
     "validate_training_header",
     "write_eqtraj",
     "write_recording_exclusions",
+    "BCPrePlayReport",
+    "CAMP_RETURN_END_GOALS",
+    "DEFAULT_PREPLAY_QUALITY_BARS",
+    "EVENT_TOLERANCE_1S_TICKS",
+    "EVENT_TOLERANCE_5_TICKS",
+    "EventWindowSummary",
+    "PrePlayQualityBars",
+    "RoleActionGrade",
+    "compute_locomotion_change_metrics",
+    "compute_post_death_return_flags",
+    "compute_preplay_grading_report",
+    "evaluate_preplay_quality_bars",
+    "filter_preds_by_role",
+    "format_preplay_grading_comparison",
+    "grade_checkpoint_on_recordings",
+    "mask_post_death_return",
     "write_recording_report",
 ]
