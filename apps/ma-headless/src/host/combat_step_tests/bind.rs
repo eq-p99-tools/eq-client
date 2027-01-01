@@ -2,14 +2,21 @@ use super::*;
 
 const WATCH: f32 = -97.;
 const WAIT: Phase = Phase::Defend([1., WATCH, 4.]);
+const ORIGINAL: [u16; 3] = [43, 44, 90];
+const RESPAWN: [u16; 3] = [143, 144, 190];
 
 fn show(p: &mut Party, slot: usize, other: usize, y: f32) {
+    show_as(p, slot, other, y, ORIGINAL[other], 3);
+}
+
+fn show_as(p: &mut Party, slot: usize, other: usize, y: f32, id: u16, second: u64) {
     let mut peer = attacker();
     peer.kind = SpawnKind::Player;
     peer.name = ["Rin", "Tarin", "Tavi"][other].into();
-    peer.spawn_id = [43, 44, 90][other];
+    peer.spawn_id = id;
+    peer.position.x = 1.;
     peer.position.y = y;
-    p.event(slot, 3, WorldEvent::Spawns(vec![peer]));
+    p.event(slot, second, WorldEvent::Spawns(vec![peer]));
 }
 
 fn hp(p: &mut Party, slot: usize, second: u64, spawn_id: u16, percent: u8) {
@@ -71,14 +78,20 @@ fn bound() -> Party {
 }
 
 fn two_returnees() -> Party {
+    returning_to(2.)
+}
+
+fn returning_to(survivor_y: f32) -> Party {
     let mut p = Party::setup(Some(&mut camp_floor()));
     for slot in [1, 2] {
         die(&mut p, slot, 1);
     }
     for slot in [1, 2] {
         wake(&mut p, slot, -248.);
-        show(&mut p, slot, 0, 2.);
-        show(&mut p, slot, 3 - slot, -248.);
+        show(&mut p, slot, 0, survivor_y);
+        let other = 3 - slot;
+        show_as(&mut p, slot, other, -248., RESPAWN[other], 3);
+        hp(&mut p, slot, 3, RESPAWN[other], 100);
         hp(&mut p, slot, 3, 43, 100);
     }
     p.step(3);
@@ -112,7 +125,7 @@ fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
         3 - slot,
         second,
         WorldEvent::Position {
-            spawn_id: if slot == 1 { 44 } else { 90 },
+            spawn_id: RESPAWN[slot],
             position,
             velocity: [0.; 3],
             forward: 0.,
@@ -145,6 +158,26 @@ fn exchange_readiness(p: &mut Party, second: u64) {
     p.step(second + 1);
     for slot in [1, 2] {
         assert_returning(p, slot);
+    }
+}
+
+#[test]
+fn both_returnees_join_a_surviving_fighter_on_either_side_of_the_camp_edge() {
+    for distance in [30., 33., 42.] {
+        let y = 2. + distance;
+        let mut p = returning_to(y);
+        walk_back(&mut p, 1, 15, WATCH);
+        for slot in [1, 2] {
+            attack_seen_by(&mut p, slot, 15, (55, 43), y);
+        }
+        p.step(15);
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+        walk_back(&mut p, 2, 18, WATCH);
+        for slot in [1, 2] {
+            p.swing(slot, 18, 55, 43);
+        }
+        p.step(18);
+        exchange_readiness(&mut p, 18);
     }
 }
 
@@ -340,7 +373,7 @@ fn one_returnee_goes_immediately_with_one_or_two_fighters_and_no_one_missing() {
 }
 
 #[test]
-fn the_last_possible_returnee_must_be_seen_alive_at_camp() {
+fn a_companion_at_camp_with_unknown_health_cannot_prove_survival() {
     let mut p = bound();
     show(&mut p, 1, 0, 2.);
     hp(&mut p, 1, 3, 43, 90);
@@ -354,6 +387,126 @@ fn the_last_possible_returnee_must_be_seen_alive_at_camp() {
     hp(&mut p, 1, 5, 90, 100);
     p.step(5);
     assert_returning(&p, 1);
+}
+
+#[test]
+fn a_death_in_the_gap_before_spawns_return_is_detected_by_the_new_number() {
+    let mut p = bound();
+    // Already admitted with names, but the old number cannot be resolved.
+    assert!(
+        eq_client_agent::observed_roster(&p.slots[1].host.world)
+            .iter()
+            .any(|row| row.name == "Tavi" && row.spawn_id.is_none())
+    );
+    p.event(1, 3, roles::death(90));
+    show(&mut p, 1, 0, 2.);
+    hp(&mut p, 1, 3, 43, 90);
+    attack_at(&mut p, 3, (55, 43), 2.);
+    p.step(3);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    show_as(&mut p, 1, 2, -155., RESPAWN[2], 4);
+    hp(&mut p, 1, 4, RESPAWN[2], 100);
+    p.step(4);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    assert!(!p.slots[1].host.retreat.call_at_watch());
+
+    // A new number is fine once the companion is already back at camp.
+    move_peer(&mut p, 5, RESPAWN[2], 27.);
+    p.step(5);
+    assert_returning(&p, 1);
+}
+
+fn move_peer(p: &mut Party, second: u64, spawn_id: u16, y: f32) {
+    p.event(
+        1,
+        second,
+        WorldEvent::Position {
+            spawn_id,
+            position: WorldPosition {
+                x: 1.,
+                y,
+                z: 4.,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+}
+
+#[test]
+fn a_second_death_on_the_walk_restarts_the_deadline() {
+    let mut p = bound();
+    for session in &mut p.slots {
+        session.host.until = Some(p.start + Duration::from_secs(210));
+    }
+    show(&mut p, 1, 0, 44.);
+    hp(&mut p, 1, 3, 43, 90);
+    show(&mut p, 1, 2, 27.);
+    hp(&mut p, 1, 3, 90, 100);
+    p.event(1, 4, roles::death(90));
+    p.step(4);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    show_as(&mut p, 1, 2, -248., RESPAWN[2], 5);
+    hp(&mut p, 1, 5, RESPAWN[2], 100);
+    move_peer(&mut p, 9, RESPAWN[2], -155.);
+    p.step(9);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    p.event(1, 10, roles::death(u32::from(RESPAWN[2])));
+    for second in [10, 184, 189] {
+        p.step(second);
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT), "{second}");
+    }
+    p.step(190);
+    assert_returning(&p, 1);
+}
+
+#[test]
+fn repeated_zero_health_and_the_corpse_start_only_one_wait() {
+    let mut p = bound();
+    for session in &mut p.slots {
+        session.host.until = Some(p.start + Duration::from_secs(200));
+    }
+    show(&mut p, 1, 2, -155.);
+    hp(&mut p, 1, 3, 90, 100);
+    hp(&mut p, 1, 6, 90, 0);
+    p.step(6);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    hp(&mut p, 1, 7, 90, 0);
+    p.event(1, 8, roles::death(90));
+    p.step(185);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    p.step(186);
+    assert_returning(&p, 1);
+}
+
+#[test]
+fn a_zero_bar_or_return_call_invalidates_an_unchanged_number() {
+    for zero in [false, true] {
+        let mut p = bound();
+        show(&mut p, 1, 0, 44.);
+        show(&mut p, 1, 2, -155.);
+        hp(&mut p, 1, 3, 43, 100);
+        hp(&mut p, 1, 3, 90, 100);
+        if zero {
+            hp(&mut p, 1, 4, 90, 0);
+            hp(&mut p, 1, 5, 90, 100);
+        } else {
+            line_at(&mut p, 1, "Tavi", "ready to return", 4);
+        }
+        p.step(5);
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT), "{zero}");
+        move_peer(&mut p, 6, 90, WATCH);
+        p.step(6);
+        let now = p.start + Duration::from_secs(6);
+        assert!(p.slots[1].host.group_line(now, false));
+        if zero {
+            line_at(&mut p, 1, "Tavi", "ready to return", 6);
+        }
+        p.step(7);
+        assert_returning(&p, 1);
+    }
 }
 
 #[test]
@@ -374,7 +527,7 @@ fn a_member_held_at_bind_is_waited_for_only_until_the_deadline() {
         }),
     );
     walk_back(&mut p, 1, 15, WATCH);
-    hp(&mut p, 1, 15, 90, 100);
+    hp(&mut p, 1, 15, RESPAWN[2], 100);
     let mut enemy = attacker();
     enemy.name = "a_patrol003".into();
     p.event(1, 15, WorldEvent::Spawns(vec![enemy]));
@@ -461,24 +614,29 @@ fn waking_in_another_zone_leaves_the_plan_even_at_a_planned_escape() {
 }
 
 fn attack_at(p: &mut Party, second: u64, (enemy, victim): (u16, u16), y: f32) {
+    attack_seen_by(p, 1, second, (enemy, victim), y);
+}
+
+fn attack_seen_by(p: &mut Party, slot: usize, second: u64, (enemy, victim): (u16, u16), y: f32) {
     let mut npc = attacker();
     npc.spawn_id = enemy;
     npc.position.y = y;
-    p.event(1, second, WorldEvent::Spawns(vec![npc]));
-    p.swing(1, second, enemy, victim);
+    p.event(slot, second, WorldEvent::Spawns(vec![npc]));
+    p.swing(slot, second, enemy, victim);
 }
 
 #[test]
 fn companions_attacked_at_the_watch_send_nobody_to_camp() {
     for survivor in [true, false] {
         let mut p = bound();
-        show(&mut p, 1, 0, if survivor { 2. } else { WATCH });
-        show(&mut p, 1, 2, WATCH);
-        hp(&mut p, 1, 3, 43, 100);
-        hp(&mut p, 1, 3, 90, 100);
+        let first = if survivor { ORIGINAL[0] } else { RESPAWN[0] };
+        show_as(&mut p, 1, 0, if survivor { 2. } else { WATCH }, first, 3);
+        show_as(&mut p, 1, 2, WATCH, RESPAWN[2], 3);
+        hp(&mut p, 1, 3, first, 100);
+        hp(&mut p, 1, 3, RESPAWN[2], 100);
         p.step(3);
-        attack_at(&mut p, 4, (55, 43), if survivor { 2. } else { WATCH });
-        attack_at(&mut p, 4, (56, 90), WATCH);
+        attack_at(&mut p, 4, (55, first), if survivor { 2. } else { WATCH });
+        attack_at(&mut p, 4, (56, RESPAWN[2]), WATCH);
         p.step(4);
         assert_eq!(p.slots[1].host.camp_phase, Some(WAIT), "{survivor}");
     }
@@ -497,15 +655,16 @@ fn a_person_who_is_not_essential_counts_in_the_fight_at_camp() {
                 members: members.to_vec(),
             }),
         );
-        show(&mut p, 1, 0, if beside { 2. } else { WATCH });
-        show(&mut p, 1, 2, WATCH);
+        let first = if beside { ORIGINAL[0] } else { RESPAWN[0] };
+        show_as(&mut p, 1, 0, if beside { 2. } else { WATCH }, first, 3);
+        show_as(&mut p, 1, 2, WATCH, RESPAWN[2], 3);
         let mut guest = attacker();
         guest.kind = SpawnKind::Player;
         guest.name = "Guest".into();
         guest.spawn_id = 91;
         guest.position.y = 2.;
         p.event(1, 3, WorldEvent::Spawns(vec![guest]));
-        for id in [43, 90, 91] {
+        for id in [first, RESPAWN[2], 91] {
             hp(&mut p, 1, 3, id, 100);
         }
         p.step(3);

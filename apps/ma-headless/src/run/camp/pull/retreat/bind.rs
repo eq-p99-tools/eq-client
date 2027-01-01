@@ -2,7 +2,7 @@
 //! route, roster, visible actors and group chat, never another slot's state.
 use super::{Host, Phase, Plan, QUIET, Retreat, arrived_at};
 use crate::run::camp::pull::{Key, distance, local};
-use eq_client_agent::GroupMemberObs;
+use eq_client_agent::{GroupMemberObs, observed_roster};
 use eq_client_core::{
     entities::display_name,
     world::{ClientWorld, Spawn},
@@ -23,6 +23,7 @@ pub(super) struct Departure {
 
 #[derive(Default)]
 struct Watch {
+    before: Vec<(String, u16)>,
     hostile: BTreeSet<Key>,
     quiet: Option<Instant>,
     members: BTreeMap<Key, Contact>,
@@ -61,6 +62,28 @@ impl Retreat {
 }
 
 impl Departure {
+    pub(super) fn at_death(world: &ClientWorld) -> Self {
+        // The death reset preserves the other spawns. Entering the zone
+        // clears them and the group before new bindings become available.
+        let before = observed_roster(world)
+            .into_iter()
+            .filter(|row| row.hp_pct != Some(0))
+            .filter_map(|row| Some((row.name, row.spawn_id?)))
+            .collect();
+        Self {
+            watch: Watch {
+                before,
+                ..Watch::default()
+            },
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn lost(&mut self, name: &str, id: u16) {
+        self.watch.forget_survivor(name);
+        self.watch.gathered.retain(|&(spawn, _)| spawn != id);
+    }
+
     pub(super) fn defense(&self) -> Option<Phase> {
         self.phase
     }
@@ -81,6 +104,15 @@ impl Departure {
         let Some(me) = world.player() else { return };
         let at = me.position;
         let here = [at.x, at.y, at.z];
+        // A return call is evidence even while we are still walking or
+        // stunned. Remember it beyond the lifetime of the chat signal.
+        for row in roster {
+            if let Some(key) = row.spawn_id.zip(row.revision)
+                && (row.hp_pct == Some(0) || host.heard_at_watch(key, now))
+            {
+                self.watch.forget_survivor(&row.name);
+            }
+        }
         self.watch.announce = false;
         if world.is_stunned() || world.is_unconscious() {
             self.phase = Some(Phase::Defend(self.point.unwrap_or(here)));
@@ -209,6 +241,10 @@ impl Enemies {
 }
 
 impl Watch {
+    fn forget_survivor(&mut self, name: &str) {
+        self.before.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+    }
+
     fn can_leave(
         &mut self,
         host: &Host,
@@ -309,15 +345,18 @@ impl Watch {
             let Some(key) = peer.spawn_id.zip(peer.revision) else {
                 return false;
             };
-            // Only a live, identified survivor with known health can be
-            // left out. A missing or dead member may still be on the way.
             let Some(contact) = self.members.get(&key) else {
                 return false;
             };
-            if contact.camp {
-                if contact.hp.is_none() {
-                    return false;
-                }
+            // Inferred from the local runs: a respawn changes the spawn
+            // number. Compare it by name across admissions, never the local
+            // revision. A surviving fighter can be anywhere on the slope.
+            let survived = !host.retreat.fell(name)
+                && self
+                    .before
+                    .iter()
+                    .any(|(n, id)| *id == key.0 && n.eq_ignore_ascii_case(name));
+            if contact.hp.is_some() && (contact.camp || survived) {
                 continue;
             }
             // A companion can already be moving when the last reply arrives.

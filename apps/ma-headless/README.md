@@ -267,9 +267,13 @@ quiet time the agent can verify.
 
 Otherwise, the returning members gather at the watching spot and go
 together even if one survivor is still fighting. Anyone seen alive at
-camp with known health is already accounted for. A lone returnee can
-therefore go immediately. A dead, missing or still walking companion
-is expected to arrive. Unknown health at camp also means waiting.
+camp with known health is already accounted for. Outside camp, an
+agent recognizes a survivor by name, positive health and the same
+spawn number it saw before its own death. A known death, zero health
+or a return call rules out that shortcut. A death can go unseen while
+the zone loads, so a changed or missing number means waiting for that
+companion at the spot or back at camp. Unknown health at camp also
+means waiting.
 Returning agents exchange `ready to return` in group chat once they can
 move. Essential players need only arrive. This signal leaves mana and
 pull holds alone.

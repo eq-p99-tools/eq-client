@@ -128,15 +128,31 @@ impl Retreat {
         update: &WorldUpdate,
         now: Instant,
     ) -> Option<String> {
-        let WorldUpdate::Game(WorldEvent::Death(death)) = update else {
-            return None;
+        let (id, confirmed) = match update {
+            WorldUpdate::Game(WorldEvent::Death(death)) => {
+                (u16::try_from(death.spawn_id).ok()?, true)
+            }
+            WorldUpdate::Game(WorldEvent::HealthPercent {
+                spawn_id,
+                percent: 0,
+            }) if self.before_return() => (*spawn_id, false),
+            _ => return None,
         };
-        let id = u16::try_from(death.spawn_id).ok()?;
         let row = observed_roster(world)
             .into_iter()
             .find(|m| m.spawn_id == Some(id))?;
+        // A repeated zero, or the corpse after that zero, is one loss.
+        if !self.before_return() || row.hp_pct != Some(0) {
+            self.last_death = Some(now);
+        }
+        if self.before_return() {
+            self.departure.lost(&row.name, id);
+        }
+        // Keep an inferred death local to the walk back from bind.
+        if !confirmed {
+            return None;
+        }
         self.fallen.insert(row.name.clone());
-        self.last_death = Some(now);
         Some(row.name)
     }
 
@@ -148,6 +164,7 @@ impl Retreat {
         }
         *self = Self {
             transfer: Transfer::Bound,
+            departure: bind::Departure::at_death(world),
             last_death: Some(now),
             fallen: std::mem::take(&mut self.fallen),
             ..Self::default()
