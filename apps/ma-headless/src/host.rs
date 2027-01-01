@@ -401,14 +401,11 @@ impl Host {
 
     /// What this character has seen and heard in one admission.
     fn remember(&mut self, update: &WorldUpdate, afresh: bool, now: Instant) {
-        if let Some(healer) = &mut self.healer {
-            if afresh {
-                healer.reset();
-            } else {
-                healer.observe(&self.world, &self.motion.spells, update, now);
-            }
-        }
         if afresh {
+            if let Some(healer) = &mut self.healer {
+                healer.reset();
+            }
+            self.mana = mana::Mana::default();
             self.split = split::Split::default();
             self.roots = roots::Roots::default();
             self.swings.clear();
@@ -420,7 +417,13 @@ impl Host {
             if let Some(group) = &mut self.group {
                 group.reset_admission();
             }
-        } else if let Some(group) = &mut self.group {
+            return;
+        }
+        self.mana.observe(&self.world);
+        if let Some(healer) = &mut self.healer {
+            healer.observe(&self.world, &self.motion.spells, update, now);
+        }
+        if let Some(group) = &mut self.group {
             group.observe(self.slot, &self.world, update);
         } else if self.queue.group_managed {
             self.people.observe(&self.world, update, false);

@@ -709,6 +709,13 @@ attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
 separately from those whose departure or presence is unknown. An unconfirmed
 roll remains unknown.
 
+Casters use the inventory gauge's calculated maximum mana when its
+inputs are known. A positive value unchanged through 30 seconds of
+sitting without casting can establish full mana if that maximum is
+unknown or too high. With a known maximum the value must reach at
+least a quarter of it. Time standing still never counts toward this
+window.
+
 If the server refuses a spell for lack of mana, the cleric waits until
 its mana rises above the value at refusal before trying that spell on
 anyone. It can sit in the meantime or use a different affordable spell.
