@@ -272,6 +272,10 @@ fn melee_walk_selection_cannot_exceed_the_ordinary_run_grant() {
         .world_mut()
         .spawn((Interaction::None, crate::skinned::AttackButton))
         .id();
+    // The fixture's queue holds two commands. Take the rest report out, so the
+    // click's attack and the first step both fit.
+    app.update();
+    assert_eq!(moves(&requests), Vec::new());
     crate::clicks::testing::click(&mut app, attack);
     let request = moves(&requests).pop().unwrap();
     assert!(

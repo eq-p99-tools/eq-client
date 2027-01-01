@@ -236,6 +236,10 @@ fn melee_positioning_replaces_the_released_keyboard_facing_owner() {
         .world_mut()
         .spawn((Interaction::None, crate::skinned::AttackButton))
         .id();
+    // The fixture's queue holds two commands. Take the rest report out, so the
+    // click's attack and the first step both fit.
+    app.update();
+    assert_eq!(moves(&rx), Vec::new());
     crate::clicks::testing::click(&mut app, attack);
     let sent = moves(&rx);
     assert_eq!(sent.len(), 1);
