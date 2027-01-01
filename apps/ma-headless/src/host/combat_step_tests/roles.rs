@@ -5,7 +5,7 @@ fn seated_watcher() -> (Party, ZoneCache) {
     let meditate::Cleric { mut rig, floor, .. } = meditate::Cleric::seated();
     let names = ["Example", "Tarin", "Tavi"].map(String::from);
     rig.host.agents = names.to_vec();
-    rig.host.until = Some(rig.now + Duration::from_secs(90));
+    rig.host.until = Some(rig.now + Duration::from_secs(120));
     add_members(&mut rig, 1, true, 1, names);
     let mut plan: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
@@ -89,11 +89,14 @@ fn only_a_fresh_call_counts_when_the_tank_takes_over() {
 }
 
 #[test]
-fn an_unseen_pull_keeps_the_cleric_up_for_at_most_a_minute() {
+fn an_unseen_pull_keeps_the_cleric_up_for_95_seconds() {
     let (mut p, mut floor) = seated_watcher();
     stand_for_pull(&mut p, &mut floor);
-    assert_eq!(posture(&mut p, &mut floor, 60), None);
-    assert_eq!(posture(&mut p, &mut floor, 61), Some(Posture::Sitting));
+    // The call came at second one. A monk can still be returning after a minute.
+    for t in [61, 95] {
+        assert_eq!(posture(&mut p, &mut floor, t), None);
+    }
+    assert_eq!(posture(&mut p, &mut floor, 96), Some(Posture::Sitting));
 }
 
 fn frame(party: &mut Party, second: u64) {

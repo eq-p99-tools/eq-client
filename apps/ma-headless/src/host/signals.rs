@@ -69,6 +69,9 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
     }
 }
 
+// Allow a 60-second return plus up to 33 seconds for Feign Death and standing up.
+const INCOMING: Phrase = group("inc", Kind::Incoming, 95);
+
 // The first spelling of each signal is also its outgoing form.
 const PHRASES: &[Phrase] = &[
     group("ready to return", Kind::AtWatch, 2 * REPEAT.as_secs()),
@@ -87,9 +90,9 @@ const PHRASES: &[Phrase] = &[
     group("you oom?", Kind::Check, SPACING.as_secs()),
     Phrase {
         argument: true,
-        ..group("inc", Kind::Incoming, 60)
+        ..INCOMING
     },
-    group("inc", Kind::Incoming, 60),
+    INCOMING,
     group("pull cancelled", Kind::CancelPull, 0),
     group("pulling", Kind::Pulling, 90),
     group("tanking", Kind::Tanking, 90),

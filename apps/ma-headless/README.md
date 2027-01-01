@@ -185,7 +185,7 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   apply. The group defends itself even during a mana break.
 - A player puller chooses the pull. Their group `inc` or `inc <name>`
   puts members on watch without choosing an opponent. Normal rest
-  resumes after the fight. The call expires after 60 seconds at most.
+  resumes after the fight. The call expires after 95 seconds at most.
   Neither silence nor standing still releases an attacker outside camp.
   The tank responds when the creature arrives or strikes the puller
   inside the circle, even from just outside it.
@@ -736,7 +736,9 @@ keeps them up. When the creature dies, gets lost or never follows, the
 agent that announced it says `pull cancelled`. An agent that stops for
 another reason, such as low health, may still be followed and says nothing.
 Only the same puller's cancellation ends the watch.
-Without an arrival or cancellation the call expires after 60 seconds.
+Without an arrival or cancellation the call expires after 95 seconds.
+That covers the 60-second return and up to 33 seconds a monk can spend
+using Feign Death and getting back up.
 
 Casters use the inventory gauge's calculated maximum mana when its
 inputs are known. A positive value unchanged through 30 seconds of

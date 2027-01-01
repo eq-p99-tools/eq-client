@@ -317,7 +317,9 @@ fn inc_keeps_a_multiword_name_and_does_not_answer_a_mana_check() {
     assert!(!s.permits(now, true, TEAM, &roster));
     s.listen(&roster, ChatChannel::Group, "Cleric", "inc", now);
     assert!(s.heard[0].argument.is_none());
-    s.refresh(&roster, now + Duration::from_secs(60));
+    s.refresh(&roster, now + Duration::from_secs(94));
+    assert_eq!(s.heard.len(), 1);
+    s.refresh(&roster, now + Duration::from_secs(95));
     assert!(s.heard.is_empty());
 }
 
