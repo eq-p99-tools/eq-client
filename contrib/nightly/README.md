@@ -61,7 +61,12 @@ Each run:
   night before. The newest 30 runs are kept.
 
 `nightly.ps1 -SkipTests` leaves out CI's checks, `-SkipBench` the bench,
-`-SkipSmoke` the smoke login, `-SkipVisual` the screenshots and `-SkipSupply` the supply checks. Before each bench run it waits, up to `busy_wait_minutes` (60) in all, for any other game client or build (cargo, rustc, linker) to end; runs measured anyway are noted in the report.
+`-SkipSmoke` the smoke login, `-SkipVisual` the screenshots and `-SkipSupply` the supply checks.
+Before each bench run it waits, up to `busy_wait_minutes` (60) in all, for other work to end: any
+game client or build (cargo, rustc, linker), and anything else that keeps the graphics card over
+`idle_gpu_limit` (10) or the processor over `idle_load_limit` (15) percent busy, such as training, a
+language model or a recording. The report names what it waited for, and what still ran when it
+measured anyway. Graphics work inside WSL may not show.
 
 ## Slowdowns
 

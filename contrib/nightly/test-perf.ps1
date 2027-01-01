@@ -56,6 +56,33 @@ function Test-Night([string]$head, [double]$mean, [double]$speed = $mean, $reche
 function Clear-Level { Add-History ([ordered]@{ scene = 's'; verdict = 'accepted' }) }
 function Format-Range($record) { '{0}..{1}' -f $record.suspects.good, $record.suspects.bad }
 
+# Waiting for other work, on made-up readings: a clock that only sleeping moves, and no real processes.
+# In a scope of its own, so that the rest keeps the real functions.
+& {
+    $clock = @{ now = [datetime]'2027-01-01' }
+    function Get-Date { $clock.now }
+    function Start-Sleep([int]$Seconds) { $clock.now = $clock.now.AddSeconds($Seconds) }
+    function Get-Process { }
+    function Get-CimInstance { [pscustomobject]@{ Name = 'python.exe'; CommandLine = 'python.exe "C:\kit\train.py" --key secret' } }
+    function Read-Load { & $reading }
+    function Test-Wait([scriptblock]$reading) {
+        $script:Results = [ordered]@{ busy_waited_minutes = 0; busy_notes = @() }
+        $script:QuietDeadline = $clock.now.AddMinutes(60)
+        $since = $clock.now
+        $left = Wait-Quiet
+        '{0}|{1}|{2}' -f $left, ($script:Results.busy_notes -join ';'), [math]::Floor(($clock.now - $since).TotalMinutes)
+    }
+    Assert-Equal (Test-Wait { @{ gpu = @{ 7 = 4.0 }; cpu = @{ 7 = 6.0; 8 = 5.0 } } }) '||0' 'a quiet machine is measured at once'
+    Assert-Equal (Test-Wait { @{ gpu = @{ 7 = 46.0 }; cpu = @{} } }) 'python train.py (graphics card 46% busy)|measured anyway beside python train.py (graphics card 46% busy)|60' 'training that stays is waited for, then named, without its arguments'
+    Assert-Equal (Test-Wait { @{ gpu = @{}; cpu = @{ 7 = 30.0 } } }) 'python train.py (processor 30% busy)|measured anyway beside python train.py (processor 30% busy)|60' 'so is work on the processor'
+    $ends = $clock.now.AddMinutes(10)
+    Assert-Equal ((Test-Wait { if ($clock.now -lt $ends) { @{ gpu = @{ 7 = 46.0 }; cpu = @{} } } else { @{ gpu = @{}; cpu = @{} } } }) -match '^\|waited 10(\.\d)? min for python train\.py \(graphics card 46% busy\) to end\|10$') 'True' 'work that ends is waited out and named'
+    $script:spike = 0
+    Assert-Equal (Test-Wait { $script:spike++; if ($script:spike -eq 2) { @{ gpu = @{ 7 = 90.0 }; cpu = @{} } } else { @{ gpu = @{}; cpu = @{} } } }) '||0' 'one high reading is no load'
+    Assert-Equal (Test-Wait { throw 'no counters' }) '||0' 'a machine without the counters is not held up'
+    Assert-Equal (Format-ProcessName 'llama-server' 'llama-server.exe --api-key x.py') 'llama-server' 'only an interpreter shows its script'
+}
+
 try {
     Assert-Equal (Test-Night 'a1' 2.50 2.50 $never).verdict 'good' 'the first night sets the level'
     Assert-Equal (Test-Night 'a2' 2.54 2.54 $never).verdict 'good' 'a night within the limits is good, with no recheck'
