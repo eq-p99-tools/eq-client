@@ -308,11 +308,11 @@ impl Pull {
                     .map(|key| host.pull_calls(key, now))
                     .unwrap_or_default();
                 // Either puller can warn the group. Only a player can direct a rescue.
-                let help = plan.puller_player.is_some() && calls.help;
-                watching = calls.incoming && !help;
+                let rescue = plan.puller_player.is_some() && calls.help;
+                watching = calls.incoming && !rescue;
                 let observer = &mut self.observers[index];
-                observer.observe(&view, plan, now, &mut held, help, calls.resumed);
-                if let Some(key) = caller.filter(|_| help) {
+                observer.observe(&view, plan, now, &mut held, rescue, calls.resumed);
+                if let Some(key) = caller.filter(|_| rescue) {
                     help_until = observer
                         .help_deadline(&view, plan, host, key, now)
                         .map(|until| (key, until));
@@ -386,7 +386,7 @@ impl Track {
         if flight.observe(view, plan, now, held) {
             self.active = Some(flight);
         } else if flight.creatures.values().all(|c| c.arrived.is_none()) {
-            return Err("target lost");
+            return Err(walk::LOST);
         }
         Ok(())
     }
@@ -419,7 +419,7 @@ impl Flight {
         let gap = distance(plan, me.position);
         let mut flight = if let Some(key) = tag {
             if local(world, key.0) != Some(key) {
-                return Err("target lost");
+                return Err(walk::LOST);
             }
             let mut flight = Self::new(admission, now, gap, route);
             flight.creatures.insert(key, Creature::default());

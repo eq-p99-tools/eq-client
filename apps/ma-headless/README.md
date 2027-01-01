@@ -732,8 +732,10 @@ said ready can stay seated until full.
 The current puller's group `inc` or `inc <name>` gets resting members
 on their feet before contact, including when an agent takes over pulling.
 The call chooses no target. Once combat reaches camp, the fight itself
-keeps them up. An agent that withdraws an announced pull before handover
-says `pull cancelled`. Only the same puller's cancellation ends the watch.
+keeps them up. When the creature dies, gets lost or never follows, the
+agent that announced it says `pull cancelled`. An agent that stops for
+another reason, such as low health, may still be followed and says nothing.
+Only the same puller's cancellation ends the watch.
 Without an arrival or cancellation the call expires after 60 seconds.
 
 Casters use the inventory gauge's calculated maximum mana when its
@@ -748,6 +750,8 @@ its mana rises above the value at refusal before trying that spell on
 anyone. It can sit in the meantime or use a different affordable spell.
 Mana that is full, or that only rises while seated, may never pass that
 value, so the spell is tried again after 30 seconds in any case.
+The member a refused buff was for is left out for a minute, so that the
+cleric doesn't get up for it after every bit of mana.
 
 In the run log, `pull_wait` shows what holds the next pull or which
 part of the walk is in progress. After a caster calls low mana,

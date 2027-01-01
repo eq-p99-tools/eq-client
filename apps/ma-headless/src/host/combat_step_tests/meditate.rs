@@ -121,9 +121,11 @@ fn a_cleric_gets_up_to_heal() {
     let mut cleric = Cleric::seated();
     cleric
         .rig
-        .receive(ClientEvent::World(WorldEvent::HealthPercent {
+        .receive(ClientEvent::World(WorldEvent::HitPoints {
             spawn_id: 9,
-            percent: 55,
+            current: 55,
+            maximum: 100,
+            items: ItemHitPoints::LeftOutOfCurrent,
         }));
     assert_eq!(cleric.beat(), Some(Posture::Standing));
 }
@@ -172,4 +174,58 @@ fn a_cleric_gets_up_when_another_member_is_attacked() {
         .receive(ClientEvent::World(WorldEvent::Spawns(vec![member])));
     swing(&mut cleric.rig, 42, 43);
     assert_eq!(cleric.beat(), Some(Posture::Standing));
+}
+
+// The server refuses an affordable buff for mana every time, also after the
+// cleric has sat and gained some.
+#[test]
+fn a_refused_buff_gets_a_cleric_up_only_once_per_attempt() {
+    let mut cleric = Cleric::seated();
+    cleric.rig.host.until = Some(cleric.rig.now + Duration::from_secs(300));
+    cleric.rig.host.motion.spells = cast_tests::buff_costing("5");
+    let (mut mana, mut seated) = (cleric.maximum * 3 / 4, true);
+    let (mut stood, mut sat, mut casts) = (0, 0, 0);
+    // Two minutes in quarter seconds. Seated, mana rises every six.
+    for step in 0..480 {
+        let rig = &mut cleric.rig;
+        if step % 24 == 23 && seated {
+            mana += 5;
+            rig.receive(ClientEvent::World(WorldEvent::Mana(mana)));
+        }
+        rig.now += Duration::from_millis(250);
+        rig.host.motion.test_clock(rig.now);
+        rig.host
+            .prepare(Some(&mut cleric.floor), rig.now, &mut rig.output);
+        let _ = rig.host.decide(rig.now, None, &mut rig.output);
+        rig.tick(0);
+        let sent: Vec<_> = rig.sent.try_iter().collect();
+        for command in sent {
+            if let ClientCommand::Casting(command) = &command
+                && let eq_client_core::CastCommand::Spell { request_id, .. } = command.command
+            {
+                casts += 1;
+                cast_tests::refuse_for_mana(rig, request_id, 2, 75);
+            }
+            match requested(command) {
+                Some(Posture::Standing) => {
+                    stood += 1;
+                    seated = false;
+                    rig.receive(ClientEvent::World(WorldEvent::Posture {
+                        spawn_id: 9,
+                        posture: PostureState::Standing,
+                    }));
+                }
+                Some(Posture::Sitting) => {
+                    sat += 1;
+                    seated = true;
+                    rig.receive(ClientEvent::World(WorldEvent::Posture {
+                        spawn_id: 9,
+                        posture: PostureState::Sitting,
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!((casts, stood, sat), (2, 2, 2));
 }

@@ -581,6 +581,33 @@ fn losing_the_announced_target_calls_it_off_even_during_chat_spacing() {
 }
 
 #[test]
+fn a_hurt_puller_never_calls_off_a_creature_that_still_follows() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let at = |second| party.start + Duration::from_secs(second);
+    let (called, later) = (at(3), at(5));
+    assert!(party.slots[0].host.group_line(called, true));
+    party.incoming(4, 42);
+    party.tick(4);
+    party.event(
+        0,
+        5,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 20,
+        },
+    );
+    party.tick(5);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=home reason=low health"]
+    );
+    party.slots[0].host.group_line(later, false);
+    assert!(!roles::lines(&party, 0).contains(&"pull cancelled".into()));
+}
+
+#[test]
 fn the_puller_calls_off_only_an_announced_pull() {
     for announced in [false, true] {
         let mut party = Party::near_patrol();
@@ -605,7 +632,7 @@ fn the_puller_calls_off_only_an_announced_pull() {
         if announced {
             assert_eq!(lines, ["pull cancelled"]);
         } else {
-            assert!(lines.is_empty());
+            assert_eq!(lines, [""; 0]);
         }
     }
 }

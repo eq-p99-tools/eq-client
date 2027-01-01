@@ -72,11 +72,15 @@ fn queued_at(press: &str, target: u16) -> (Rig, u64) {
 }
 
 fn pending() -> WorldEvent {
+    pending_gem(1, 73)
+}
+
+fn pending_gem(gem: u8, spell_id: u32) -> WorldEvent {
     WorldEvent::CastAnswer(Admitted {
         session_id: 7,
         event: CastAnswer::Pending {
-            spell_id: Some(73),
-            gem: Some(1),
+            spell_id: Some(spell_id),
+            gem: Some(gem),
         },
     })
 }
@@ -592,6 +596,33 @@ fn a_healer_cures_a_group_member_only_after_a_visible_landing() {
     ));
 }
 
+/// The answers to a cast that needs more mana than we have.
+pub(super) fn refuse_for_mana(rig: &mut Rig, request_id: u64, gem: u8, spell_id: u32) {
+    rig.receive(ClientEvent::World(pending_gem(gem, spell_id)));
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::ProducerSettled {
+            producer: CastProducerKey::Gem { request_id },
+            outcome: CastProducerOutcome::StatePublished,
+        },
+    })));
+    // The session takes its own marker back before it passes the answer on.
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::Pending {
+            spell_id: None,
+            gem: None,
+        },
+    })));
+    rig.receive(ClientEvent::World(WorldEvent::Spell(
+        SpellUpdate::Interrupted {
+            caster_id: 9,
+            message_id: 199,
+            caster_name: None,
+        },
+    )));
+}
+
 /// The server turns down the heal at 27 mana.
 fn refused_heal() -> Rig {
     let mut rig = after_heal();
@@ -623,29 +654,7 @@ fn refused_heal() -> Rig {
     else {
         panic!("wrong spell");
     };
-    rig.receive(ClientEvent::World(pending()));
-    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
-        session_id: 7,
-        event: CastAnswer::ProducerSettled {
-            producer: CastProducerKey::Gem { request_id },
-            outcome: CastProducerOutcome::StatePublished,
-        },
-    })));
-    // The session takes its own marker back before it passes the answer on.
-    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
-        session_id: 7,
-        event: CastAnswer::Pending {
-            spell_id: None,
-            gem: None,
-        },
-    })));
-    rig.receive(ClientEvent::World(WorldEvent::Spell(
-        SpellUpdate::Interrupted {
-            caster_id: 9,
-            message_id: 199,
-            caster_name: None,
-        },
-    )));
+    refuse_for_mana(&mut rig, request_id, 1, 73);
     assert!(rig.host.cast.is_none());
     rig
 }
