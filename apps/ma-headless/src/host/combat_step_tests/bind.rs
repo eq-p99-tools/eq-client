@@ -463,22 +463,36 @@ fn a_second_death_on_the_walk_restarts_the_deadline() {
 }
 
 #[test]
-fn repeated_zero_health_and_the_corpse_start_only_one_wait() {
-    let mut p = bound();
-    for session in &mut p.slots {
-        session.host.until = Some(p.start + Duration::from_secs(200));
+fn only_a_death_restarts_the_deadline_not_a_bar_hovering_at_zero() {
+    for dies in [false, true] {
+        let mut p = bound();
+        for session in &mut p.slots {
+            session.host.until = Some(p.start + Duration::from_secs(400));
+        }
+        show(&mut p, 1, 2, -155.);
+        hp(&mut p, 1, 3, 90, 100);
+        // Healed from zero again and again, as in a long losing fight.
+        for second in (6..176).step_by(10) {
+            hp(&mut p, 1, second, 90, 0);
+            p.step(second);
+            hp(&mut p, 1, second + 5, 90, 3);
+            p.step(second + 5);
+            assert_eq!(p.slots[1].host.camp_phase, Some(WAIT), "{second}");
+        }
+        if dies {
+            p.event(1, 177, roles::death(90));
+        }
+        p.step(180);
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+        p.step(181);
+        if dies {
+            assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+            p.step(356);
+            assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+            p.step(357);
+        }
+        assert_returning(&p, 1);
     }
-    show(&mut p, 1, 2, -155.);
-    hp(&mut p, 1, 3, 90, 100);
-    hp(&mut p, 1, 6, 90, 0);
-    p.step(6);
-    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
-    hp(&mut p, 1, 7, 90, 0);
-    p.event(1, 8, roles::death(90));
-    p.step(185);
-    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
-    p.step(186);
-    assert_returning(&p, 1);
 }
 
 #[test]

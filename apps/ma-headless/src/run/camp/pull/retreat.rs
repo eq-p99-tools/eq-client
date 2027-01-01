@@ -141,18 +141,16 @@ impl Retreat {
         let row = observed_roster(world)
             .into_iter()
             .find(|m| m.spawn_id == Some(id))?;
-        // A repeated zero, or the corpse after that zero, is one loss.
-        if !self.before_return() || row.hp_pct != Some(0) {
-            self.last_death = Some(now);
-        }
         if self.before_return() {
             self.departure.lost(&row.name, id);
         }
-        // Keep an inferred death local to the walk back from bind.
+        // A bar at zero can also be someone alive below one percent, who
+        // gets healed again. It must not extend the one wait.
         if !confirmed {
             return None;
         }
         self.fallen.insert(row.name.clone());
+        self.last_death = Some(now);
         Some(row.name)
     }
 
