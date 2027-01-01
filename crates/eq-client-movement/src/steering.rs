@@ -58,6 +58,10 @@ impl Controls {
 }
 
 impl Steering {
+    pub(super) fn active(self) -> bool {
+        self.forward != 0. || self.strafe != 0.
+    }
+
     pub(super) fn stroke(self) -> Self {
         let discrete = |v: f32| if v == 0.0 { 0.0 } else { v.signum() };
         Self {
