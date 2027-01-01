@@ -180,9 +180,13 @@ cargo +1.99.0 doc --workspace --no-deps --locked
 `contrib/check.ps1` runs rustfmt, strict Clippy on every target, Clippy on
 `eq-client-movement` alone (the workspace build turns on features it does not
 have by itself) and rustdoc, and stops at the first failure; add
-`-Test` for the tests. Its last line names the HEAD and index tree it checked.
-Run it before handing off a change, and install its pre-push hook once per
-clone so that a push runs it first (`git push --no-verify` skips it once):
+`-Test` for the Rust workspace tests. When anything under `tools/agent-trainer`
+changed (or with `-Trainer`), it also runs `uv run --locked ruff check .`,
+`uv run --locked ruff format --check .` and `uv run --locked pytest -m "not gpu"`
+with `CUDA_VISIBLE_DEVICES=-1` (so the GPU stays free). Its last line names the
+HEAD and index tree it checked. Run it before handing off a change, and install
+its pre-push hook once per clone so that a push runs it first
+(`git push --no-verify` skips it once):
 
 ```powershell
 git config core.hooksPath .githooks
