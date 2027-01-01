@@ -81,5 +81,7 @@
     "limit_minutes": 20
   },
   "report_copy_dir": "C:/path/for/latest-report",
-  "busy_wait_minutes": 60
+  "busy_wait_minutes": 60,
+  "idle_gpu_limit": 10,
+  "idle_load_limit": 15
 }
