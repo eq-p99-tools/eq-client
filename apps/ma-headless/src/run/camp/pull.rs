@@ -64,6 +64,8 @@ fn lying_monk(world: &ClientWorld, id: u16) -> bool {
 /// Keep misses, and never consume the policy's event stream.
 #[derive(Default)]
 pub(crate) struct Swings {
+    // Both endpoints of a visible swing (including misses) or damaging spell.
+    fights: BTreeSet<Key>,
     hit_while_down: BTreeSet<Key>,
     pub(crate) own_feign_hit: bool,
     incoming: BTreeSet<Key>,
@@ -73,7 +75,7 @@ pub(crate) struct Swings {
 }
 
 impl Swings {
-    pub fn record(&mut self, world: &ClientWorld, hit: &Damage) {
+    pub fn record(&mut self, world: &ClientWorld, hit: &Damage, returning: bool) {
         // Other members see the server's posture. Count a following hit
         // immediately, even if the monk stands before the next decision.
         let id = hit.target_id;
@@ -83,6 +85,13 @@ impl Swings {
             && let Some(s) = world.spawn(id)
         {
             self.hit_while_down.insert((id, s.revision));
+        }
+        if returning && eq_client_agent::other_fight(world, hit).is_some() {
+            for id in [hit.source_id, hit.target_id] {
+                if let Some(actor) = world.spawn(id) {
+                    self.fights.insert((id, actor.revision));
+                }
+            }
         }
         if eq_client_agent::observed_melee(world, hit)
             && let (Some(from), Some(to)) = (world.spawn(hit.source_id), world.spawn(hit.target_id))
@@ -100,6 +109,7 @@ impl Swings {
     }
 
     pub fn clear(&mut self) {
+        self.fights.clear();
         self.hit_while_down.clear();
         self.own_feign_hit = false;
         self.incoming.clear();
@@ -314,7 +324,7 @@ impl Pull {
                 track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
             }
             let tank = view.member(plan, &Role::MainTank);
-            if host.retreat.waiting_at_bind() {
+            if host.retreat.before_return() {
                 // A group attacker is normally authorized even outside
                 // HoldCamp. Keep personal defense through PullHold::veto.
                 held.extend(

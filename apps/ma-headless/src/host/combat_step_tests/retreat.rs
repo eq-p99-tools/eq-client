@@ -1142,7 +1142,7 @@ fn a_run_heard_while_bound_cannot_authorize_a_crossing_after_reunion() {
     let mut party = zone_line_party();
     join_guest(&mut party);
     let host = &mut party.slots[0].host;
-    host.retreat.own_death(&host.world);
+    host.retreat.own_death(&host.world, party.start);
     line(&mut party, 0, "Tarin", "run");
     assert!(party.slots[0].host.heard_run());
     party.step(2);
@@ -1333,7 +1333,7 @@ fn a_bound_tank_alone_at_camp_only_fights_after_a_hit() {
     party.tick(2);
     assert_eq!(handover::choices(&mut party, 2)[1], [42, 45]);
     let tank = &mut party.slots[1].host;
-    tank.retreat.own_death(&tank.world);
+    tank.retreat.own_death(&tank.world, party.start);
     for id in [43, 90] {
         party.event(1, 3, WorldEvent::Despawn(id));
     }

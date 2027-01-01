@@ -1,26 +1,31 @@
-//! One observer's decision to leave bind. A member walking home must
-//! not stop again when the first walker moves out of sight.
+//! Decide once, on the walk back from bind. Each observer uses its own
+//! route, roster, visible actors and group chat, never another slot's state.
 use super::{Host, Phase, Plan, QUIET, Retreat, arrived_at};
-use crate::run::camp::pull::{Key, Swings};
+use crate::run::camp::pull::{Key, distance, local};
 use eq_client_agent::GroupMemberObs;
+use eq_client_core::{
+    entities::display_name,
+    world::{ClientWorld, Spawn},
+};
+use eq_network_game::abilities::{Body, in_melee_range};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
 #[derive(Default)]
-pub(super) enum Departure {
-    #[default]
-    Pending,
-    Waiting(Watch),
-    Left,
+pub(super) struct Departure {
+    phase: Option<Phase>,
+    point: Option<[f32; 3]>,
+    left: bool,
+    watch: Watch,
 }
 
-pub(super) struct Watch {
-    point: [f32; 3],
-    woke: Instant,
+#[derive(Default)]
+struct Watch {
+    hostile: BTreeSet<Key>,
     quiet: Option<Instant>,
-    camp: BTreeMap<Key, Contact>,
+    members: BTreeMap<Key, Contact>,
     gathered: BTreeSet<Key>,
     announce: bool,
 }
@@ -29,42 +34,35 @@ pub(super) struct Watch {
 struct Contact {
     hp: Option<u8>,
     fight: Option<Instant>,
-}
-
-impl Contact {
-    fn sample(&mut self, key: Key, hp: Option<u8>, swings: &Swings, now: Instant) {
-        // At range the group bar can fall without a single displayed hit.
-        // Up close even a miss counts. Count the member once, however many
-        // creatures are attacking it.
-        let swing = swings.seen.iter().any(|&(a, b)| a == key || b == key);
-        if swing || self.hp.zip(hp).is_some_and(|(old, new)| new < old) {
-            self.fight = Some(now);
-        }
-        self.hp = hp;
-    }
-
-    fn fighting(&self, now: Instant) -> bool {
-        self.fight
-            .is_some_and(|at| now.saturating_duration_since(at) < QUIET)
-    }
+    camp: bool,
 }
 
 impl Retreat {
-    pub(crate) fn waiting_at_bind(&self) -> bool {
-        matches!(self.departure, Departure::Waiting(_))
+    pub(crate) fn observe_enemies(&mut self, obs: &eq_client_agent::AgentObservation) {
+        if self.before_return() {
+            self.departure.watch.hostile.clear();
+            self.departure.watch.hostile.extend(
+                obs.nearby
+                    .iter()
+                    .chain(&obs.target)
+                    .filter(|a| a.hostility == eq_client_agent::Hostility::Hostile)
+                    .map(|a| (a.spawn_id, a.revision)),
+            );
+        }
     }
 
-    pub(crate) fn call_at_bind(&self) -> bool {
-        matches!(&self.departure, Departure::Waiting(w) if w.announce)
+    pub(crate) fn before_return(&self) -> bool {
+        self.bound() && !self.departure.left
+    }
+
+    pub(crate) fn call_at_watch(&self) -> bool {
+        self.before_return() && self.departure.watch.announce
     }
 }
 
 impl Departure {
     pub(super) fn defense(&self) -> Option<Phase> {
-        match self {
-            Self::Waiting(w) => Some(Phase::Defend(w.point)),
-            _ => None,
-        }
+        self.phase
     }
 
     pub(super) fn observe(
@@ -74,63 +72,139 @@ impl Departure {
         roster: &[GroupMemberObs],
         now: Instant,
     ) {
+        if self.left {
+            return;
+        }
         let Some(world) = host.pull_world(now) else {
             return;
         };
         let Some(me) = world.player() else { return };
         let at = me.position;
-        if plan.at_camp(at) {
-            *self = Self::Left;
+        let here = [at.x, at.y, at.z];
+        self.watch.announce = false;
+        if world.is_stunned() || world.is_unconscious() {
+            self.phase = Some(Phase::Defend(self.point.unwrap_or(here)));
             return;
         }
-        if matches!(self, Self::Pending) {
-            *self = Self::Waiting(Watch {
-                point: [at.x, at.y, at.z],
-                woke: now,
-                quiet: None,
-                camp: BTreeMap::new(),
-                gathered: BTreeSet::new(),
-                announce: false,
-            });
+        // One clock, including travel and time spent stunned. Never let a
+        // missing report, a blocked route or a losing fight extend it.
+        let limit = Duration::from_secs(plan.longest_wait_secs.into());
+        if host
+            .retreat
+            .last_death
+            .is_some_and(|death| now.saturating_duration_since(death) >= limit)
+        {
+            eprintln!(
+                "slot {} returning to camp reason=longest_wait elapsed_limit_secs={}",
+                host.slot, plan.longest_wait_secs
+            );
+        } else if !plan.at_camp(at) {
+            // Follow the real return path until it has at most this much
+            // left. A straight-line gap through a wall is not a shortcut.
+            if self.point.is_none() {
+                if plan.offset(at).flat > plan.watch_distance
+                    || host
+                        .walk_distance(plan.anchor)
+                        .is_none_or(|left| left > plan.watch_distance)
+                {
+                    self.phase = Some(
+                        if host
+                            .camp_threats(now)
+                            .any(|(_, victim)| world.is_player(victim))
+                        {
+                            Phase::Defend(here)
+                        } else {
+                            Phase::Return
+                        },
+                    );
+                    return;
+                }
+                self.point = Some(here);
+            }
+            let point = self.point.unwrap_or(here);
+            self.phase = Some(Phase::Defend(point));
+            if world.group().is_none() {
+                self.watch.quiet = None;
+                return;
+            }
+            if !self.watch.can_leave(host, plan, world, roster, point, now) {
+                return;
+            }
         }
-        let Self::Waiting(watch) = self else { return };
-        watch.announce = false;
-        watch.gathered.retain(|key| {
-            roster
-                .iter()
-                .any(|row| row.spawn_id.zip(row.revision) == Some(*key) && row.hp_pct != Some(0))
-        });
-        let previous = std::mem::take(&mut watch.camp);
-        for row in roster {
-            let Some(key) = row.spawn_id.zip(row.revision) else {
+        // A companion can leave sight on the final leg. Never stop again.
+        self.left = true;
+        self.phase = None;
+    }
+}
+
+fn body(spawn: &Spawn) -> Body {
+    let pos = spawn.reported_position();
+    Body {
+        race: spawn.state.race,
+        size: spawn.state.size,
+        x: pos.x,
+        y: pos.y,
+    }
+}
+
+#[derive(Default)]
+struct Enemies {
+    inside: bool,
+    near: Vec<Body>,
+    through: Option<Instant>,
+}
+
+impl Enemies {
+    fn visible(
+        host: &Host,
+        plan: &Plan,
+        world: &ClientWorld,
+        now: Instant,
+        hostile: &BTreeSet<Key>,
+    ) -> Self {
+        let mut enemies = Self::default();
+        let threats: BTreeSet<_> = host.camp_threats(now).map(|(id, _)| id).collect();
+        for (&id, actor) in world.spawns() {
+            let Some(key) = local(world, id) else {
                 continue;
             };
-            if row.hp_pct == Some(0)
-                || !world
-                    .spawn(key.0)
-                    .is_some_and(|s| plan.sees_at_camp(s.state.position))
+            let state = &actor.state;
+            if state.invisible
+                || world.hides_by_body(state)
+                || !world.can_see(state)
+                || state.hp_percent == Some(0)
             {
                 continue;
             }
-            let mut contact = previous.get(&key).copied().unwrap_or_default();
-            contact.sample(key, row.hp_pct, &host.swings, now);
-            watch.camp.insert(key, contact);
+            let position = actor.reported_position();
+            let gap = distance(plan, position);
+            if gap > plan.watch_distance + plan.radius {
+                continue;
+            }
+            // A planned quarry may not have attacked yet. Do not treat
+            // every visible guard, merchant or bystander as an attacker.
+            let name = display_name(&state.name);
+            if !threats.contains(&id)
+                && !host.swings.fights.contains(&key)
+                && !hostile.contains(&key)
+                && !plan
+                    .spawns
+                    .iter()
+                    .flat_map(|s| &s.names)
+                    .any(|n| display_name(n).eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            enemies.inside |= gap <= plan.radius;
+            enemies.near.push(body(actor));
+            // Carried positions change every frame even with no new report.
+            // A moving threat cannot demonstrate quiet past its last update.
+            let report = actor.motion_report();
+            if report.forward != 0. || report.velocity != [0.; 3] {
+                enemies.through = Some(enemies.through.map_or(report.at, |t| t.min(report.at)));
+            }
         }
-        // Losing the only known victim cannot turn the previous five
-        // seconds into quiet time for a survivor.
-        if watch.camp.is_empty() || watch.camp.values().any(|c| c.hp.is_none()) {
-            watch.quiet = None;
-        } else if watch.camp.keys().ne(previous.keys()) {
-            watch.quiet = Some(now);
-        } else {
-            watch.quiet.get_or_insert(now);
-        }
-        if world.group().is_none() || world.is_stunned() || world.is_unconscious() {
-            return;
-        }
-        if watch.can_leave(host, plan, roster, now) {
-            *self = Self::Left;
-        }
+        enemies
     }
 }
 
@@ -139,44 +213,106 @@ impl Watch {
         &mut self,
         host: &Host,
         plan: &Plan,
+        world: &ClientWorld,
         roster: &[GroupMemberObs],
+        point: [f32; 3],
         now: Instant,
     ) -> bool {
-        let fighters = self.camp.values().filter(|c| c.fighting(now)).count();
-        if fighters > 0 {
-            return fighters >= 2;
-        }
-        if !self.camp.is_empty() {
-            return self
-                .quiet
-                .is_some_and(|at| now.saturating_duration_since(at) >= QUIET);
-        }
-
-        // An empty view isn't a quiet camp. Wait for the rest of the
-        // party here. A death missed in transit can only be timed from
-        // our own waking. Never read another slot's stun or control state.
-        let limit = Duration::from_secs(plan.bind_wait_secs.into());
-        let mut ready = true;
-        for (name, agent) in host.recovery_members(plan) {
-            let death = host
-                .retreat
-                .fallen
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(name))
-                .and_then(|(_, at)| *at)
-                .unwrap_or(self.woke);
-            if now.saturating_duration_since(death) >= limit {
+        let enemies = Enemies::visible(host, plan, world, now, &self.hostile);
+        let previous = std::mem::take(&mut self.members);
+        for row in roster {
+            if !host.waits_for_recovery(plan, &row.name) {
                 continue;
             }
+            let Some(key) = row.spawn_id.zip(row.revision) else {
+                continue;
+            };
+            let Some(member) = world.spawn(key.0) else {
+                continue;
+            };
+            if row.hp_pct == Some(0) || member.is_corpse() {
+                continue;
+            }
+            let camp = plan.sees_at_camp(member.reported_position());
+            // A companion attacked on approach or at the watch counts too.
+            let mut contact = previous.get(&key).copied().unwrap_or_default();
+            let falling = contact
+                .hp
+                .zip(row.hp_pct)
+                .is_some_and(|(old, new)| new < old);
+            if falling
+                || host.swings.fights.contains(&key)
+                || enemies
+                    .near
+                    .iter()
+                    .any(|&enemy| in_melee_range(body(member), enemy))
+            {
+                contact.fight = Some(now);
+            }
+            contact.hp = row.hp_pct;
+            contact.camp = camp;
+            self.members.insert(key, contact);
+        }
+        let fighters = self
+            .members
+            .values()
+            .filter(|c| {
+                c.fight
+                    .is_some_and(|at| now.saturating_duration_since(at) < QUIET)
+            })
+            .count();
+        if fighters >= 2 {
+            return true;
+        }
+
+        let occupied = self.members.values().any(|c| c.camp);
+        if !occupied || enemies.inside || self.members.values().any(|c| c.camp && c.hp.is_none()) {
+            self.quiet = None;
+        } else {
+            let changed = previous
+                .iter()
+                .filter(|(_, c)| c.camp)
+                .map(|(k, _)| k)
+                .ne(self.members.iter().filter(|(_, c)| c.camp).map(|(k, _)| k));
+            if changed {
+                self.quiet = Some(now);
+            }
+            let since = self.quiet.get_or_insert(now);
+            for at in self.members.values().filter_map(|c| c.fight) {
+                *since = (*since).max(at);
+            }
+        }
+        if fighters != 0 {
+            return false;
+        }
+        if occupied {
+            return self.quiet.is_some_and(|at| {
+                enemies.through.unwrap_or(now).saturating_duration_since(at) >= QUIET
+            });
+        }
+        self.together(host, plan, roster, point, now)
+    }
+
+    fn together(
+        &mut self,
+        host: &Host,
+        plan: &Plan,
+        roster: &[GroupMemberObs],
+        point: [f32; 3],
+        now: Instant,
+    ) -> bool {
+        self.gathered.retain(|key| self.members.contains_key(key));
+        let mut ready = true;
+        for (name, agent) in host.recovery_members(plan) {
             let Some(peer) = roster.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
                 return false;
             };
             let Some(key) = peer.spawn_id.zip(peer.revision) else {
                 return false;
             };
-            // The leader can already be moving when the last reply
-            // arrives. Only accept that reply for a spawn we met here.
-            if peer.pos.is_some_and(|p| arrived_at(p, self.point)) {
+            // A companion can already be moving when the last reply arrives.
+            // Only accept the reply for a live spawn we met here.
+            if peer.pos.is_some_and(|p| arrived_at(p, point)) {
                 self.gathered.insert(key);
             }
             if peer.hp_pct == Some(0) || !self.gathered.contains(&key) {
@@ -184,9 +320,9 @@ impl Watch {
             }
             if agent {
                 self.announce = true;
-                ready &= host.heard_at_bind(key, now);
+                ready &= host.heard_at_watch(key, now);
             }
         }
-        ready && (!self.announce || host.said_at_bind(now))
+        ready && (!self.announce || host.said_at_watch(now))
     }
 }

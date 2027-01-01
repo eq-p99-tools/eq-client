@@ -391,7 +391,8 @@ impl Host {
         if self.queue.group_managed
             && let WorldUpdate::Game(WorldEvent::Damage(hit)) = update
         {
-            self.swings.record(&self.world, hit);
+            self.swings
+                .record(&self.world, hit, self.retreat.before_return());
             self.sight.contact(&self.world, hit, now);
         }
     }
@@ -506,7 +507,7 @@ impl Host {
         }
         self.sample_gems(now);
         self.start_clock(now, output);
-        self.await_admission(changes.reset);
+        self.await_admission(changes.reset, now);
         let collision = if changes.reset == Some(Reset::Died) {
             self.motion.terminal_collision(&self.world)
         } else {
@@ -872,6 +873,10 @@ impl Host {
         self.motion.spawn_waypoint(&self.world, id)
     }
 
+    pub(crate) fn walk_distance(&self, destination: [f32; 3]) -> Option<f32> {
+        self.motion.walk_distance(&self.world, destination)
+    }
+
     pub(crate) fn route_left(&self, destination: [f32; 3]) -> Option<f32> {
         self.motion.point_distance(&self.world, destination)
     }
@@ -1200,6 +1205,7 @@ impl Host {
             return None;
         }
         match agent.beat_watching_pulls(frame, self.sight.watching(), |obs, keys| {
+            self.retreat.observe_enemies(obs);
             self.sight.sample(obs, keys, now);
         }) {
             Ok(beat) => {

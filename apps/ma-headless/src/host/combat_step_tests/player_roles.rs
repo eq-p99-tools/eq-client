@@ -65,7 +65,7 @@ fn a_guest_away_after_bind_only_blocks_the_next_pull_on_request() {
         p.plan.essential_players.clear();
         put(&mut p, 0, 91, 80., 0.);
         let puller = &mut p.slots[0].host;
-        puller.retreat.own_death(&puller.world);
+        puller.retreat.own_death(&puller.world, p.start);
         if wait {
             line_at(&mut p, 0, "Guest", "wait", 1);
             assert_eq!(p.retry(1), Phase::Hold);
@@ -87,7 +87,7 @@ fn a_visible_agent_or_essential_guest_must_still_return_after_bind() {
         p.plan.essential_players = vec!["gUeSt".into()];
         put(&mut p, 0, away, 80., 0.);
         let puller = &mut p.slots[0].host;
-        puller.retreat.own_death(&puller.world);
+        puller.retreat.own_death(&puller.world, p.start);
         assert_eq!(p.retry(1), Phase::Hold);
         assert!(p.slots[0].host.retreat.bound());
         put(&mut p, 2, away, 2., 0.);

@@ -226,6 +226,16 @@ impl<'a> Ground<'a> {
         Ok(())
     }
 
+    /// The bounded straight leg used by both navigation and checkpoint measurement.
+    pub(crate) fn clear_leg(&self, goal: Vec3, within: f32) -> bool {
+        self.feet.distance(goal) <= 200.
+            && self
+                .collision
+                .water_entry(self.feet, goal, self.body.height)
+                .is_none()
+            && self.direct(goal, within).is_ok()
+    }
+
     /// Step an existing route after checking immediate arrival. A chase
     /// neither operates doors nor rides lifts.
     ///

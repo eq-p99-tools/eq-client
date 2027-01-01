@@ -250,20 +250,28 @@ death, agents wait for visible agents and essential players to return to
 camp. Other players can stay away and still say "wait" to hold the next
 pull.
 
-After a death, an agent that wakes away from camp
-defends itself at bind. It heads back once it sees two living members
-fighting at camp or five quiet seconds there. Each agent uses the swings
-it sees and falling health in its own group window. It counts each fighter
-once. Missing health or an empty camp cannot show that camp is quiet.
+After a death in the camp zone, each agent follows its walking route
+from bind toward the camp centre. It stops to watch with `watch_distance`
+units left on that route (default 100, minimum 80), or where it wakes
+if already closer. Detours count. The agent can defend itself on the way
+and while waiting. Waking in another zone ends its part in the plan.
 
-If nobody is left at camp, the agents gather at bind. An agent says
-`ready at bind` in group chat when it can move and sees a companion there.
-The others wait for that line from each returning agent and for essential
-players to arrive. This line leaves mana and pull holds alone. The camp
-plan's `bind_wait_secs` sets how long to wait for each missing companion
-or reply. It defaults to 90 seconds from the observed death, or from the
-observer waking if it missed the death. The limit never overrides a
-fight at camp or the agent's own stun.
+At the watching spot the agent goes on if two other living members are
+fighting, or after five quiet seconds with a survivor at camp. A visible
+swing or hit, a falling group health bar or a hostile creature in melee
+reach counts as fighting. Several attackers on one member count once.
+An enemy inside the camp circle or unknown health at camp prevents a
+quiet return. A moving enemy's last position report limits how much
+quiet time the agent can verify.
+
+If nobody remains at camp, returning agents gather at the watching spot
+and say `ready to return` in group chat when they can move. They wait for
+each other's replies and for essential players to arrive. This signal
+leaves mana and pull holds alone. Each agent sets one limit for the whole
+return, `longest_wait_secs` (default 180) from the last death it observed.
+At that limit it logs `reason=longest_wait` and goes even if the fight
+still looks lost. Its own stun still prevents movement. Once it goes,
+it does not stop for a second check. The next pull still requires reunion.
 
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on

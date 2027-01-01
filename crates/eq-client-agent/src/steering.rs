@@ -256,6 +256,16 @@ impl AgentMovement {
         self.driver.point_distance(at, destination)
     }
 
+    /// Remaining walk to a checkpoint, excluding partial and unverified paths.
+    pub fn walk_distance(
+        &self,
+        at: eq_client_core::WorldPosition,
+        ground: &eq_client_movement::pursuit::Ground<'_>,
+        destination: [f32; 3],
+    ) -> Option<f32> {
+        self.driver.walk_distance(at, ground, destination)
+    }
+
     /// Old samples can outlive the actual walk. Require a recent applied
     /// translation request, including strafing, before reporting a stall.
     #[must_use]

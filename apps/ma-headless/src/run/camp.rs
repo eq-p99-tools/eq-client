@@ -30,8 +30,10 @@ pub(crate) struct Plan {
     zone: String,
     anchor: [f32; 3],
     radius: f32,
-    #[serde(default = "bind_wait")]
-    bind_wait_secs: u32,
+    #[serde(default = "watch_distance")]
+    watch_distance: f32,
+    #[serde(default = "longest_wait")]
+    longest_wait_secs: u32,
     escape: Option<Exit>,
     roles: Vec<Role>,
     #[serde(default)]
@@ -108,8 +110,12 @@ impl Exit {
     }
 }
 
-fn bind_wait() -> u32 {
-    90
+fn watch_distance() -> f32 {
+    100.
+}
+
+fn longest_wait() -> u32 {
+    180
 }
 
 fn essential() -> Vec<Role> {
@@ -190,8 +196,11 @@ impl Plan {
     }
 
     fn validate(plan: Self) -> Result<Self, &'static str> {
-        if plan.bind_wait_secs == 0 {
-            return Err("expected a positive bind wait");
+        if !plan.watch_distance.is_finite() || plan.watch_distance < 80. {
+            return Err("expected a watching distance of at least 80 units");
+        }
+        if plan.longest_wait_secs == 0 {
+            return Err("expected a positive longest wait");
         }
         if eq_client_core::zones::number(&plan.zone).is_none() {
             return Err("expected a known zone short name");
@@ -492,14 +501,19 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn bind_wait_has_one_positive_limit_in_seconds() {
+    fn return_watch_has_one_deadline_and_stays_outside_aggro_range() {
         let mut json: Value =
             serde_json::from_slice(include_bytes!("../../examples/camp.json")).unwrap();
         let parse = |value: &Value| Plan::parse(&serde_json::to_vec(value).unwrap());
-        assert_eq!(parse(&json).unwrap().bind_wait_secs, 90);
-        json["bind_wait_secs"] = json!(150);
-        assert_eq!(parse(&json).unwrap().bind_wait_secs, 150);
-        json["bind_wait_secs"] = json!(0);
+        assert_eq!(parse(&json).unwrap().watch_distance, 100.);
+        assert_eq!(parse(&json).unwrap().longest_wait_secs, 180);
+        json["watch_distance"] = json!(79);
+        assert!(parse(&json).is_err());
+        json["watch_distance"] = json!(80);
+        assert_eq!(parse(&json).unwrap().watch_distance, 80.);
+        json["longest_wait_secs"] = json!(150);
+        assert_eq!(parse(&json).unwrap().longest_wait_secs, 150);
+        json["longest_wait_secs"] = json!(0);
         assert!(parse(&json).is_err());
     }
 

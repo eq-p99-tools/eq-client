@@ -7,7 +7,7 @@ use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     time::{Duration, Instant},
 };
 
@@ -42,7 +42,8 @@ pub(crate) struct Retreat {
     transfer: Transfer,
     returning: bool,
     arrived: Option<Instant>,
-    fallen: BTreeMap<String, Option<Instant>>,
+    fallen: BTreeSet<String>,
+    last_death: Option<Instant>,
     departure: bind::Departure,
     escape: Escape,
 }
@@ -82,7 +83,7 @@ impl Escape {
 
 impl Retreat {
     pub(super) fn fell(&self, name: &str) -> bool {
-        self.fallen.keys().any(|n| n.eq_ignore_ascii_case(name))
+        self.fallen.iter().any(|n| n.eq_ignore_ascii_case(name))
     }
 
     pub(crate) fn called(&self) -> bool {
@@ -134,18 +135,20 @@ impl Retreat {
         let row = observed_roster(world)
             .into_iter()
             .find(|m| m.spawn_id == Some(id))?;
-        self.fallen.insert(row.name.clone(), Some(now));
+        self.fallen.insert(row.name.clone());
+        self.last_death = Some(now);
         Some(row.name)
     }
 
     // The world confirms our death once, whether the death packet or the
     // bind transfer arrives first. A bind is never a successful crossing.
-    pub(crate) fn own_death(&mut self, world: &ClientWorld) {
+    pub(crate) fn own_death(&mut self, world: &ClientWorld, now: Instant) {
         if let Some(me) = world.player() {
-            self.fallen.entry(me.name.clone()).or_default();
+            self.fallen.insert(me.name.clone());
         }
         *self = Self {
             transfer: Transfer::Bound,
+            last_death: Some(now),
             fallen: std::mem::take(&mut self.fallen),
             ..Self::default()
         };
@@ -322,6 +325,7 @@ impl Host {
             }
             if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
                 self.retreat.fallen.clear();
+                self.retreat.last_death = None;
                 self.retreat.departure = bind::Departure::default();
                 self.retreat.transfer = Transfer::None;
             }
