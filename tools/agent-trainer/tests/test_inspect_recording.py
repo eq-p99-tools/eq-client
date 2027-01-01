@@ -705,3 +705,285 @@ def test_flicker_counts_only_what_the_policy_took_back(
             )
         )
     assert _count_segment_flickers(frames) == expected, name
+
+
+def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_path: Path) -> None:
+    """Dead/unconscious/walk-back ticks are excluded from playing time and flickers; bars check."""
+    from eq_agent_trainer.dataset import (
+        FlickerBand,
+        FlickerQualityBars,
+        RecordingFlickerSummary,
+        RoleFlickerStats,
+        SlotFlickerStats,
+        evaluate_flicker_bars,
+        summarize_flicker_baseline,
+    )
+
+    heur = TrajectorySource(kind="Model", model_id="bc_copy")
+    mob_a = make_actor(spawn_id=401, revision=1, distance=8.0)
+
+    def _mk(
+        *,
+        slot: int,
+        role: str,
+        tick_id: int,
+        tick_ms: int,
+        goal_kind: str = "HoldCamp",
+        posture: str = "Standing",
+        unconscious: bool = False,
+        events: tuple[AgentEvent, ...] = (),
+        cmd_atk: bool | None = None,
+        obs_atk: bool = False,
+        loco_kind: str = "Idle",
+    ) -> TrajectoryFrame:
+        base = make_group_obs(tick_ms=tick_ms)
+        goal = (
+            GoalDirective(
+                kind="HoldCamp",
+                x=10.0,
+                y=20.0,
+                z=0.0,
+                radius=30.0,
+                role=role,  # type: ignore[arg-type]
+            )
+            if goal_kind == "HoldCamp"
+            else GoalDirective(kind="MoveTo", x=10.0, y=20.0, z=0.0, stop_radius=5.0)
+        )
+        obs = dataclasses.replace(
+            base,
+            goal=goal,
+            self_state=dataclasses.replace(
+                base.self_state,
+                pos=(10.0, 20.0, 0.0),
+                posture=posture,  # type: ignore[arg-type]
+                unconscious=unconscious,
+                auto_attack_on=obs_atk,
+            ),
+            target=mob_a,
+            nearby=(mob_a,),
+            events=events,
+        )
+        loco = (
+            LocomotionIntent(kind="StickTarget", spawn_id=401, revision=1)
+            if loco_kind == "StickTarget"
+            else LocomotionIntent(kind=loco_kind)  # type: ignore[arg-type]
+        )
+        return TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=slot,
+            session_id=9000 + slot,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=tick_id,
+            episode_reset=(tick_id == 0),
+            recurrent_reset=(tick_id == 0),
+            fallback_tick=False,
+            source=heur,
+            obs=obs,
+            intent=AgentIntent(
+                locomotion=loco,
+                combat=CombatIntent(auto_attack=cmd_atk),
+            ),
+        )
+
+    # Slot 1 (MainTank): 10 alive playing ticks (1.0 s) with 1 attack flicker, plus 10 ticks of
+    # unconscious + SelfDied + MoveTo walk-back (1.0 s) with rapid Idle/StickTarget toggles that
+    # must NOT count as flickers or playing time.
+    # Slot 2 (MeleeDps): 20 alive playing ticks (2.0 s) with 0 flickers.
+    frames: list[TrajectoryFrame] = []
+    for t in range(10):
+        frames.append(
+            _mk(
+                slot=1,
+                role="MainTank",
+                tick_id=t,
+                tick_ms=1000 + t * 100,
+                obs_atk=(t in (3, 4)),
+                cmd_atk=(True if t == 2 else (False if t == 4 else None)),
+            )
+        )
+    frames.append(
+        _mk(
+            slot=1,
+            role="MainTank",
+            tick_id=10,
+            tick_ms=2000,
+            unconscious=True,
+            loco_kind="StickTarget",
+        )
+    )
+    frames.append(
+        _mk(
+            slot=1,
+            role="MainTank",
+            tick_id=11,
+            tick_ms=2100,
+            posture="Dead",
+            events=(AgentEvent(kind="SelfDied"),),
+            loco_kind="Idle",
+        )
+    )
+    for t in range(12, 20):
+        frames.append(
+            _mk(
+                slot=1,
+                role="MainTank",
+                tick_id=t,
+                tick_ms=1000 + t * 100,
+                goal_kind="MoveTo",
+                loco_kind="StickTarget" if t % 2 == 0 else "Idle",
+            )
+        )
+    for t in range(20):
+        frames.append(_mk(slot=2, role="MeleeDps", tick_id=t, tick_ms=1000 + t * 100))
+
+    rec_path = tmp_path / "dead_time_flicker.eqtraj"
+    n = write_eqtraj(rec_path, _header(), frames)
+    write_recording_report(
+        rec_path,
+        RecordingReport(
+            frames=n,
+            bytes=rec_path.stat().st_size,
+            lost=0,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=True,
+        ),
+    )
+
+    rep = inspect_recording(rec_path)
+    flk = rep["flicker"]
+    # No default bars are built in; verdict appears only when explicit bars are supplied.
+    assert "bars" not in flk
+    assert "bars_verdict" not in flk
+    by_slot = {c["slot"]: c for c in flk["by_character"]}
+    assert by_slot[1]["frames"] == 20
+    assert by_slot[1]["playing_frames"] == 10
+    assert by_slot[1]["playing_sec"] == pytest.approx(1.0, abs=0.05)
+    assert by_slot[1]["dead_or_return_sec"] == pytest.approx(1.0, abs=0.05)
+    assert by_slot[1]["attack"] == 1
+    assert by_slot[1]["movement"] == 0
+    assert by_slot[1]["attack_per_hour"] == pytest.approx(3600.0, abs=1.0)
+    assert by_slot[2]["playing_frames"] == 20
+    assert by_slot[2]["playing_sec"] == pytest.approx(2.0, abs=0.05)
+    assert flk["main_tank"]["slots"] == [1]
+    assert flk["helpers"]["slots"] == [2]
+
+    def _synth(
+        tank_atk: float,
+        tank_mov: float,
+        tank_tgt: float,
+        hlp_atk: float,
+        hlp_mov: float,
+        hlp_tgt: float,
+    ) -> RecordingFlickerSummary:
+        s1 = SlotFlickerStats(
+            slot=1,
+            roles=("MainTank",),
+            frames=36000,
+            playing_frames=36000,
+            duration_sec=3600.0,
+            playing_sec=3600.0,
+            attack=round(tank_atk),
+            movement=round(tank_mov),
+            target=round(tank_tgt),
+        )
+        s2 = SlotFlickerStats(
+            slot=2,
+            roles=("MeleeDps",),
+            frames=36000,
+            playing_frames=36000,
+            duration_sec=3600.0,
+            playing_sec=3600.0,
+            attack=round(hlp_atk),
+            movement=round(hlp_mov),
+            target=round(hlp_tgt),
+        )
+        all_r = RoleFlickerStats(
+            slots=(1, 2),
+            frames=72000,
+            playing_frames=72000,
+            duration_sec=7200.0,
+            playing_sec=7200.0,
+            attack=s1.attack + s2.attack,
+            target=s1.target + s2.target,
+            movement=s1.movement + s2.movement,
+            attack_per_hour=s1.attack_per_hour + s2.attack_per_hour,
+            target_per_hour=s1.target_per_hour + s2.target_per_hour,
+            movement_per_hour=s1.movement_per_hour + s2.movement_per_hour,
+            total_per_hour=s1.total_per_hour + s2.total_per_hour,
+        )
+        t_r = RoleFlickerStats(
+            slots=(1,),
+            frames=36000,
+            playing_frames=36000,
+            duration_sec=3600.0,
+            playing_sec=3600.0,
+            attack=s1.attack,
+            target=s1.target,
+            movement=s1.movement,
+            attack_per_hour=s1.attack_per_hour,
+            target_per_hour=s1.target_per_hour,
+            movement_per_hour=s1.movement_per_hour,
+            total_per_hour=s1.total_per_hour,
+        )
+        h_r = RoleFlickerStats(
+            slots=(2,),
+            frames=36000,
+            playing_frames=36000,
+            duration_sec=3600.0,
+            playing_sec=3600.0,
+            attack=s2.attack,
+            target=s2.target,
+            movement=s2.movement,
+            attack_per_hour=s2.attack_per_hour,
+            target_per_hour=s2.target_per_hour,
+            movement_per_hour=s2.movement_per_hour,
+            total_per_hour=s2.total_per_hour,
+        )
+        return RecordingFlickerSummary(
+            window_ms=1000,
+            attack=all_r.attack,
+            target=all_r.target,
+            movement=all_r.movement,
+            total=all_r.total,
+            by_character=(s1, s2),
+            all=all_r,
+            main_tank=t_r,
+            helpers=h_r,
+        )
+
+    b1 = _synth(30, 50, 0, 10, 30, 0)
+    b2 = _synth(50, 70, 2, 10, 50, 0)
+    baseline = summarize_flicker_baseline([b1, b2], run_names=["R1", "R2"])
+    assert baseline.main_tank.attack.mean_per_hour == pytest.approx(40.0)
+    assert baseline.main_tank.attack.max_single_run_per_hour == pytest.approx(50.0)
+    assert baseline.main_tank.attack.max_run_name == "R2"
+    bars = FlickerQualityBars.from_baseline(
+        baseline,
+        target=FlickerBand(fine_up_to=3.0, too_much_above=6.0),
+        max_total_per_hour=200.0,
+    )
+
+    v_fine = evaluate_flicker_bars(_synth(50, 60, 3, 10, 20, 0), bars)
+    assert v_fine["worst"] == "fine"
+    assert v_fine["noticed"] == []
+    assert v_fine["too_much"] == []
+
+    v_not = evaluate_flicker_bars(_synth(60, 60, 4, 10, 20, 0), bars)
+    assert v_not["worst"] == "noticed"
+    assert "main_tank:attack" in v_not["noticed"]
+    assert "main_tank:target" in v_not["noticed"]
+    assert "all:target" in v_not["noticed"]
+    assert v_not["too_much"] == []
+
+    v_bad = evaluate_flicker_bars(_synth(85, 100, 7, 10, 58, 0), bars)
+    assert v_bad["worst"] == "too_much"
+    assert "main_tank:attack" in v_bad["too_much"]
+    assert "main_tank:target" in v_bad["too_much"]
+    assert v_bad["total_cap"] == "too_much"
+    assert "all:total_cap" in v_bad["too_much"]
+
+    rep_with_bars = inspect_recording(rec_path, flicker_bars=bars)
+    assert rep_with_bars["flicker"]["bars_verdict"]["worst"] == "too_much"
+    rendered_bars = format_inspection_report(rep_with_bars)
+    assert "Flicker bars: too much (check film):" in rendered_bars

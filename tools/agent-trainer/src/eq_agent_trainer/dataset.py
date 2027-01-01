@@ -16,7 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 import msgpack
 import zstandard as zstd
@@ -64,6 +64,7 @@ _LOW_HP_PCT_THRESHOLD = 40
 _RETREAT_STOP_RADIUS = 3.0
 # Default window for counting an action change taken back within one second.
 FLICKER_WINDOW_MS = 1_000
+FlickerVerdict = Literal["fine", "noticed", "too_much"]
 _UNKNOWN: Any = object()
 
 
@@ -2046,8 +2047,152 @@ def summarize_recording_training_value(
 
 
 @dataclass(frozen=True, slots=True)
+class FlickerBand:
+    """Three-band flicker check: fine <= `fine_up_to`, too much > `too_much_above`, else noticed."""
+
+    fine_up_to: float
+    too_much_above: float
+
+    def evaluate(self, rate_per_hour: float) -> FlickerVerdict:
+        if rate_per_hour <= self.fine_up_to:
+            return "fine"
+        if rate_per_hour > self.too_much_above:
+            return "too_much"
+        return "noticed"
+
+    def to_dict(self) -> dict[str, float]:
+        return {
+            "fine_up_to": round(self.fine_up_to, 2),
+            "too_much_above": round(self.too_much_above, 2),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RoleFlickerBars:
+    """Explicit per-kind flicker bands for one role slice (`all`, `main_tank`, or `helpers`)."""
+
+    attack: FlickerBand
+    movement: FlickerBand
+    target: FlickerBand
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "attack": self.attack.to_dict(),
+            "movement": self.movement.to_dict(),
+            "target": self.target.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class FlickerBaselineMetric:
+    """Mean and highest single-run flicker rate across baseline rule runs."""
+
+    mean_per_hour: float
+    max_single_run_per_hour: float
+    max_run_name: str | None = None
+
+    @property
+    def twice_mean_per_hour(self) -> float:
+        return 2.0 * self.mean_per_hour
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mean_per_hour": round(self.mean_per_hour, 2),
+            "max_single_run_per_hour": round(self.max_single_run_per_hour, 2),
+            "twice_mean_per_hour": round(self.twice_mean_per_hour, 2),
+            "max_run_name": self.max_run_name,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RoleFlickerBaseline:
+    """Baseline rule-run flicker stats per kind for one role slice."""
+
+    attack: FlickerBaselineMetric
+    target: FlickerBaselineMetric
+    movement: FlickerBaselineMetric
+    total: FlickerBaselineMetric
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "attack": self.attack.to_dict(),
+            "target": self.target.to_dict(),
+            "movement": self.movement.to_dict(),
+            "total": self.total.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class FlickerBaselineSummary:
+    """Baseline mean and highest single-run flicker rates across a set of rule runs."""
+
+    runs: int
+    all: RoleFlickerBaseline
+    main_tank: RoleFlickerBaseline
+    helpers: RoleFlickerBaseline
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "runs": self.runs,
+            "all": self.all.to_dict(),
+            "main_tank": self.main_tank.to_dict(),
+            "helpers": self.helpers.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class FlickerQualityBars:
+    """Caller-supplied flicker bars per role, with an optional single-run total cap."""
+
+    all: RoleFlickerBars
+    main_tank: RoleFlickerBars
+    helpers: RoleFlickerBars
+    max_total_per_hour: float | None = None
+
+    @classmethod
+    def from_baseline(
+        cls,
+        baseline: FlickerBaselineSummary,
+        *,
+        target: FlickerBand,
+        max_total_per_hour: float | None = None,
+    ) -> FlickerQualityBars:
+        """Build flicker bars from baseline rule runs (fine <= max run, too much > 2x mean)."""
+
+        def _role_bars(rb: RoleFlickerBaseline) -> RoleFlickerBars:
+            return RoleFlickerBars(
+                attack=FlickerBand(
+                    fine_up_to=rb.attack.max_single_run_per_hour,
+                    too_much_above=rb.attack.twice_mean_per_hour,
+                ),
+                movement=FlickerBand(
+                    fine_up_to=rb.movement.max_single_run_per_hour,
+                    too_much_above=rb.movement.twice_mean_per_hour,
+                ),
+                target=target,
+            )
+
+        return cls(
+            all=_role_bars(baseline.all),
+            main_tank=_role_bars(baseline.main_tank),
+            helpers=_role_bars(baseline.helpers),
+            max_total_per_hour=max_total_per_hour,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "all": self.all.to_dict(),
+            "main_tank": self.main_tank.to_dict(),
+            "helpers": self.helpers.to_dict(),
+            "max_total_per_hour": (
+                None if self.max_total_per_hour is None else round(self.max_total_per_hour, 2)
+            ),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class SlotFlickerStats:
-    """Count of attack, target, and movement changes taken back within `window_ms` for one slot."""
+    """Flicker counts and alive-playing rates within `window_ms` for one character slot."""
 
     slot: int
     frames: int
@@ -2055,40 +2200,119 @@ class SlotFlickerStats:
     attack: int = 0
     target: int = 0
     movement: int = 0
+    roles: tuple[str, ...] = ()
+    playing_frames: int = 0
+    playing_sec: float = 0.0
 
     @property
     def total(self) -> int:
         return self.attack + self.target + self.movement
 
     @property
+    def dead_or_return_sec(self) -> float:
+        return max(0.0, self.duration_sec - self.playing_sec)
+
+    @property
+    def attack_per_hour(self) -> float:
+        return (self.attack * 3600.0 / self.playing_sec) if self.playing_sec > 0.0 else 0.0
+
+    @property
+    def target_per_hour(self) -> float:
+        return (self.target * 3600.0 / self.playing_sec) if self.playing_sec > 0.0 else 0.0
+
+    @property
+    def movement_per_hour(self) -> float:
+        return (self.movement * 3600.0 / self.playing_sec) if self.playing_sec > 0.0 else 0.0
+
+    @property
     def total_per_hour(self) -> float:
-        return (self.total * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0
+        return (self.total * 3600.0 / self.playing_sec) if self.playing_sec > 0.0 else 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "slot": self.slot,
+            "roles": list(self.roles),
             "frames": self.frames,
+            "playing_frames": self.playing_frames,
             "duration_sec": round(self.duration_sec, 1),
+            "playing_sec": round(self.playing_sec, 1),
+            "dead_or_return_sec": round(self.dead_or_return_sec, 1),
             "attack": self.attack,
             "target": self.target,
             "movement": self.movement,
             "total": self.total,
-            "attack_per_hour": round(
-                (self.attack * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0, 2
-            ),
-            "target_per_hour": round(
-                (self.target * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0, 2
-            ),
-            "movement_per_hour": round(
-                (self.movement * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0, 2
-            ),
+            "attack_per_hour": round(self.attack_per_hour, 2),
+            "target_per_hour": round(self.target_per_hour, 2),
+            "movement_per_hour": round(self.movement_per_hour, 2),
             "total_per_hour": round(self.total_per_hour, 2),
         }
 
 
 @dataclass(frozen=True, slots=True)
+class RoleFlickerStats:
+    """Flicker counts and combined alive-playing rates for one role slice."""
+
+    slots: tuple[int, ...] = ()
+    frames: int = 0
+    playing_frames: int = 0
+    duration_sec: float = 0.0
+    playing_sec: float = 0.0
+    attack: int = 0
+    target: int = 0
+    movement: int = 0
+    attack_per_hour: float = 0.0
+    target_per_hour: float = 0.0
+    movement_per_hour: float = 0.0
+    total_per_hour: float = 0.0
+
+    @property
+    def total(self) -> int:
+        return self.attack + self.target + self.movement
+
+    @property
+    def dead_or_return_sec(self) -> float:
+        return max(0.0, self.duration_sec - self.playing_sec)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "slots": list(self.slots),
+            "frames": self.frames,
+            "playing_frames": self.playing_frames,
+            "duration_sec": round(self.duration_sec, 1),
+            "playing_sec": round(self.playing_sec, 1),
+            "dead_or_return_sec": round(self.dead_or_return_sec, 1),
+            "attack": self.attack,
+            "target": self.target,
+            "movement": self.movement,
+            "total": self.total,
+            "attack_per_hour": round(self.attack_per_hour, 2),
+            "target_per_hour": round(self.target_per_hour, 2),
+            "movement_per_hour": round(self.movement_per_hour, 2),
+            "total_per_hour": round(self.total_per_hour, 2),
+        }
+
+
+def _aggregate_role_flicker(slots: Sequence[SlotFlickerStats]) -> RoleFlickerStats:
+    """Combine slot flicker stats; each slot's count divides by its own alive-playing hours."""
+    return RoleFlickerStats(
+        slots=tuple(c.slot for c in slots),
+        frames=sum(c.frames for c in slots),
+        playing_frames=sum(c.playing_frames for c in slots),
+        duration_sec=sum(c.duration_sec for c in slots),
+        playing_sec=sum(c.playing_sec for c in slots),
+        attack=sum(c.attack for c in slots),
+        target=sum(c.target for c in slots),
+        movement=sum(c.movement for c in slots),
+        attack_per_hour=sum(c.attack_per_hour for c in slots),
+        target_per_hour=sum(c.target_per_hour for c in slots),
+        movement_per_hour=sum(c.movement_per_hour for c in slots),
+        total_per_hour=sum(c.total_per_hour for c in slots),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class RecordingFlickerSummary:
-    """Per-character and total flicker counts for a played recording."""
+    """Per-character, per-role, and total flicker counts for a played recording."""
 
     window_ms: int
     attack: int
@@ -2096,16 +2320,132 @@ class RecordingFlickerSummary:
     movement: int
     total: int
     by_character: tuple[SlotFlickerStats, ...]
+    all: RoleFlickerStats = RoleFlickerStats()
+    main_tank: RoleFlickerStats = RoleFlickerStats()
+    helpers: RoleFlickerStats = RoleFlickerStats()
+    bars: FlickerQualityBars | None = None
+    bars_verdict: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "window_ms": self.window_ms,
             "attack": self.attack,
             "target": self.target,
             "movement": self.movement,
             "total": self.total,
+            "all": self.all.to_dict(),
+            "main_tank": self.main_tank.to_dict(),
+            "helpers": self.helpers.to_dict(),
             "by_character": [c.to_dict() for c in self.by_character],
         }
+        if self.bars is not None:
+            out["bars"] = self.bars.to_dict()
+        if self.bars_verdict is not None:
+            out["bars_verdict"] = self.bars_verdict
+        return out
+
+
+def evaluate_flicker_bars(
+    summary: RecordingFlickerSummary,
+    bars: FlickerQualityBars,
+) -> dict[str, Any]:
+    """Evaluate a recording's flicker summary against caller-supplied per-role bars.
+
+    `"too_much"` is a review flag paired with looking at the film, not a standalone failure.
+    """
+    rank = {"fine": 0, "noticed": 1, "too_much": 2}
+    noticed: list[str] = []
+    too_much: list[str] = []
+    worst: FlickerVerdict = "fine"
+
+    def _record(label: str, verdict: FlickerVerdict) -> FlickerVerdict:
+        nonlocal worst
+        if rank[verdict] > rank[worst]:
+            worst = verdict
+        if verdict == "noticed":
+            noticed.append(label)
+        elif verdict == "too_much":
+            too_much.append(label)
+        return verdict
+
+    def _eval_role(
+        role_name: str, stats: RoleFlickerStats, rbars: RoleFlickerBars
+    ) -> dict[str, FlickerVerdict] | None:
+        if not stats.slots or stats.playing_sec <= 0.0:
+            return None
+        return {
+            "attack": _record(f"{role_name}:attack", rbars.attack.evaluate(stats.attack_per_hour)),
+            "movement": _record(
+                f"{role_name}:movement", rbars.movement.evaluate(stats.movement_per_hour)
+            ),
+            "target": _record(f"{role_name}:target", rbars.target.evaluate(stats.target_per_hour)),
+        }
+
+    all_v = _eval_role("all", summary.all, bars.all)
+    tank_v = _eval_role("main_tank", summary.main_tank, bars.main_tank)
+    helpers_v = _eval_role("helpers", summary.helpers, bars.helpers)
+    total_cap_v: FlickerVerdict | None = None
+    if bars.max_total_per_hour is not None:
+        total_cap_v = (
+            "too_much" if summary.all.total_per_hour > bars.max_total_per_hour else "fine"
+        )
+        _record("all:total_cap", total_cap_v)
+
+    return {
+        "worst": worst,
+        "noticed": noticed,
+        "too_much": too_much,
+        "total_cap": total_cap_v,
+        "all": all_v,
+        "main_tank": tank_v,
+        "helpers": helpers_v,
+    }
+
+
+def summarize_flicker_baseline(
+    summaries: Sequence[RecordingFlickerSummary],
+    *,
+    run_names: Sequence[str] | None = None,
+) -> FlickerBaselineSummary:
+    """Compute mean and highest single-run flicker rates per kind and per role across runs."""
+    if not summaries:
+        raise ValueError("summaries must be non-empty")
+    if run_names is not None and len(run_names) != len(summaries):
+        raise ValueError(
+            f"run_names length ({len(run_names)}) must match summaries ({len(summaries)})"
+        )
+    names = list(run_names) if run_names is not None else [None] * len(summaries)
+
+    def _metric(values: list[tuple[float, str | None]]) -> FlickerBaselineMetric:
+        if not values:
+            return FlickerBaselineMetric(0.0, 0.0, None)
+        mean_v = sum(v for v, _ in values) / len(values)
+        max_v, max_name = max(values, key=lambda pair: pair[0])
+        return FlickerBaselineMetric(
+            mean_per_hour=mean_v,
+            max_single_run_per_hour=max_v,
+            max_run_name=max_name,
+        )
+
+    def _role_baseline(role_attr: str) -> RoleFlickerBaseline:
+        active = [
+            (getattr(s, role_attr), name)
+            for s, name in zip(summaries, names, strict=True)
+            if getattr(s, role_attr).playing_sec > 0.0
+        ]
+        return RoleFlickerBaseline(
+            attack=_metric([(r.attack_per_hour, n) for r, n in active]),
+            target=_metric([(r.target_per_hour, n) for r, n in active]),
+            movement=_metric([(r.movement_per_hour, n) for r, n in active]),
+            total=_metric([(r.total_per_hour, n) for r, n in active]),
+        )
+
+    return FlickerBaselineSummary(
+        runs=len(summaries),
+        all=_role_baseline("all"),
+        main_tank=_role_baseline("main_tank"),
+        helpers=_role_baseline("helpers"),
+    )
 
 
 @dataclass(slots=True)
@@ -2139,37 +2479,64 @@ class _Changes:
             self.last, self.state = (self.state, tick_ms), new
 
 
-def _count_segment_flickers(
+def _measure_segment_flickers(
     frames: Sequence[TrajectoryFrame],
     *,
+    playing_flags: Sequence[bool] | None = None,
     window_ms: int = FLICKER_WINDOW_MS,
-) -> tuple[int, int, int]:
-    """Count attack, target, and movement changes taken back within `window_ms` in one segment.
+) -> tuple[int, int, int, int, float, float]:
+    """Count policy-owned flickers within `window_ms` and alive-playing duration in one segment.
 
     Only the policy's own changes count: `old -> new`, and its very next change goes back to `old`
     within `window_ms`. A tick's observation already shows what the tick before sent, so a target or
     attack state that differs was ended by the game (the target died) or its command was refused.
     Losing the target also starts movement afresh: stopping at a corpse and following the next
     opponent is an ordinary kill. Ticks without an answer in time (`fallback_tick`) hold no choice
-    of movement. Everything starts afresh on `SelfDied` / `SelfRespawned` / `ZoneChanged` or a jump
-    in time.
+    of movement. Non-playing ticks (dead, unconscious, or post-death walk-back), `SelfDied` /
+    `SelfRespawned` / `ZoneChanged`, and jumps in time start everything afresh.
     """
+    if playing_flags is not None and len(playing_flags) != len(frames):
+        raise ValueError(
+            f"playing_flags length ({len(playing_flags)}) must match frames ({len(frames)})"
+        )
+
     attack, target, movement = (_Changes(window_ms) for _ in range(3))
+    prev_frame: TrajectoryFrame | None = None
     prev_tick_ms: int | None = None
     prev_target: int | None = None
     prev_ask: str | None = None
     assisting = False
+    playing_frames = 0
+    duration_sec = 0.0
+    playing_sec = 0.0
 
-    for frame in frames:
+    def _reset_all() -> None:
+        nonlocal prev_target, prev_ask, assisting
+        for changes in (attack, target, movement):
+            changes.forget()
+        prev_target, prev_ask, assisting = None, None, False
+
+    for idx, frame in enumerate(frames):
+        dt = _tick_duration_sec(prev_frame, frame)
+        prev_frame = frame
+        duration_sec += dt
+
         obs, combat = frame.obs, frame.intent.combat
         tick_ms = int(obs.tick_ms)
+        is_playing = True if playing_flags is None else bool(playing_flags[idx])
+        if not is_playing:
+            _reset_all()
+            prev_tick_ms = tick_ms
+            continue
+
+        playing_frames += 1
+        playing_sec += dt
+
         if any(ev.kind in _JUMP_EVENT_KINDS for ev in obs.events) or (
             prev_tick_ms is not None
             and (tick_ms < prev_tick_ms or tick_ms - prev_tick_ms > _MAX_CONTIGUOUS_TICK_MS)
         ):
-            for changes in (attack, target, movement):
-                changes.forget()
-            prev_target, prev_ask, assisting = None, None, False
+            _reset_all()
         prev_tick_ms = tick_ms
 
         seen = None if obs.target is None else int(obs.target.spawn_id)
@@ -2197,53 +2564,142 @@ def _count_segment_flickers(
             movement.choose(str(frame.intent.locomotion.kind), tick_ms)
         prev_target, prev_ask = seen, None if ask is None else ask.kind
 
-    return attack.undone, target.undone, movement.undone
+    return attack.undone, target.undone, movement.undone, playing_frames, duration_sec, playing_sec
+
+
+def _count_segment_flickers(
+    frames: Sequence[TrajectoryFrame],
+    *,
+    window_ms: int = FLICKER_WINDOW_MS,
+) -> tuple[int, int, int]:
+    """Count attack, target, and movement changes taken back within `window_ms` in one segment."""
+    atk, tgt, mov, _, _, _ = _measure_segment_flickers(frames, window_ms=window_ms)
+    return atk, tgt, mov
 
 
 def summarize_recording_flicker(
     segments: Sequence[EpisodeSegment],
     *,
     window_ms: int = FLICKER_WINDOW_MS,
+    raw_frames: Sequence[TrajectoryFrame] | None = None,
+    gap_offsets: Sequence[int] = (),
+    bars: FlickerQualityBars | None = None,
 ) -> RecordingFlickerSummary:
-    """Summarize attack, target, and movement flickers within `window_ms` per character slot."""
+    """Summarize alive-playing flicker counts and rates per character slot and per role."""
     if window_ms <= 0:
         raise ValueError(f"window_ms must be positive, got {window_ms}")
-    by_slot: dict[int, list[int | float]] = {}
+
+    from eq_agent_trainer.bc_grading import compute_post_death_return_flags
+
+    pdr_by_fidx: dict[int, bool] | None = None
+    if raw_frames is not None:
+        raw_pdr = compute_post_death_return_flags(raw_frames, gap_offsets)
+        pdr_by_fidx = {i: raw_pdr[i] for i in range(len(raw_pdr))}
+    else:
+        ordered = sorted(
+            (f_idx, frame)
+            for seg in segments
+            for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+        )
+        if ordered:
+            ord_pdr = compute_post_death_return_flags([f for _, f in ordered], gap_offsets)
+            pdr_by_fidx = {
+                f_idx: flag for (f_idx, _), flag in zip(ordered, ord_pdr, strict=True)
+            }
+
+    by_slot: dict[int, dict[str, Any]] = {}
     for seg in segments:
         if not seg.frames:
             continue
         slot = int(seg.key[0])
-        atk_f, tgt_f, mov_f = _count_segment_flickers(seg.frames, window_ms=window_ms)
-        dur_sec = len(seg.frames) * _NOMINAL_TICK_SEC
-        acc = by_slot.setdefault(slot, [0, 0.0, 0, 0, 0])
-        acc[0] = int(acc[0]) + len(seg.frames)
-        acc[1] = float(acc[1]) + dur_sec
-        acc[2] = int(acc[2]) + atk_f
-        acc[3] = int(acc[3]) + tgt_f
-        acc[4] = int(acc[4]) + mov_f
+        if pdr_by_fidx is not None and len(seg.frame_indices) == len(seg.frames):
+            playing_flags = [
+                (not pdr_by_fidx.get(f_idx, False)) and (not frame.obs.self_state.unconscious)
+                for f_idx, frame in zip(seg.frame_indices, seg.frames, strict=True)
+            ]
+        else:
+            seg_pdr = compute_post_death_return_flags(seg.frames)
+            playing_flags = [
+                (not is_pdr) and (not frame.obs.self_state.unconscious)
+                for is_pdr, frame in zip(seg_pdr, seg.frames, strict=True)
+            ]
+
+        atk_f, tgt_f, mov_f, play_n, dur_s, play_s = _measure_segment_flickers(
+            seg.frames,
+            playing_flags=playing_flags,
+            window_ms=window_ms,
+        )
+        acc = by_slot.setdefault(
+            slot,
+            {
+                "frames": 0,
+                "playing_frames": 0,
+                "duration_sec": 0.0,
+                "playing_sec": 0.0,
+                "attack": 0,
+                "target": 0,
+                "movement": 0,
+                "roles": set(),
+            },
+        )
+        acc["frames"] += len(seg.frames)
+        acc["playing_frames"] += play_n
+        acc["duration_sec"] += dur_s
+        acc["playing_sec"] += play_s
+        acc["attack"] += atk_f
+        acc["target"] += tgt_f
+        acc["movement"] += mov_f
+        for frame in seg.frames:
+            if frame.obs.goal.role is not None:
+                acc["roles"].add(frame.obs.goal.role)
 
     chars = tuple(
         SlotFlickerStats(
             slot=slot,
-            frames=int(acc[0]),
-            duration_sec=float(acc[1]),
-            attack=int(acc[2]),
-            target=int(acc[3]),
-            movement=int(acc[4]),
+            roles=tuple(sorted(acc["roles"])),
+            frames=int(acc["frames"]),
+            playing_frames=int(acc["playing_frames"]),
+            duration_sec=float(acc["duration_sec"]),
+            playing_sec=float(acc["playing_sec"]),
+            attack=int(acc["attack"]),
+            target=int(acc["target"]),
+            movement=int(acc["movement"]),
         )
         for slot, acc in sorted(by_slot.items())
     )
-    total_atk = sum(c.attack for c in chars)
-    total_tgt = sum(c.target for c in chars)
-    total_mov = sum(c.movement for c in chars)
-    return RecordingFlickerSummary(
+    tank_slots = [c for c in chars if "MainTank" in c.roles]
+    helper_slots = [c for c in chars if "MainTank" not in c.roles]
+    all_stats = _aggregate_role_flicker(chars)
+    tank_stats = _aggregate_role_flicker(tank_slots)
+    helper_stats = _aggregate_role_flicker(helper_slots)
+
+    summary = RecordingFlickerSummary(
         window_ms=window_ms,
-        attack=total_atk,
-        target=total_tgt,
-        movement=total_mov,
-        total=total_atk + total_tgt + total_mov,
+        attack=all_stats.attack,
+        target=all_stats.target,
+        movement=all_stats.movement,
+        total=all_stats.total,
         by_character=chars,
+        all=all_stats,
+        main_tank=tank_stats,
+        helpers=helper_stats,
+        bars=bars,
     )
+    if bars is not None:
+        return RecordingFlickerSummary(
+            window_ms=summary.window_ms,
+            attack=summary.attack,
+            target=summary.target,
+            movement=summary.movement,
+            total=summary.total,
+            by_character=summary.by_character,
+            all=summary.all,
+            main_tank=summary.main_tank,
+            helpers=summary.helpers,
+            bars=bars,
+            bars_verdict=evaluate_flicker_bars(summary, bars),
+        )
+    return summary
 
 
 def format_inspection_report(report: dict[str, Any]) -> str:
@@ -2285,11 +2741,45 @@ def format_inspection_report(report: dict[str, Any]) -> str:
     ]
     flicker = report.get("flicker")
     if isinstance(flicker, dict):
+        all_flk = flicker.get("all")
+        rate_suffix = ""
+        if isinstance(all_flk, dict) and all_flk.get("playing_sec", 0.0) > 0.0:
+            rate_suffix = (
+                f" | {all_flk['total_per_hour']:.1f}/playing-hr "
+                f"(atk={all_flk['attack_per_hour']:.1f}/hr, "
+                f"tgt={all_flk['target_per_hour']:.1f}/hr, "
+                f"mov={all_flk['movement_per_hour']:.1f}/hr; "
+                f"dead/walk-back left out={all_flk['dead_or_return_sec']:.1f}s)"
+            )
         lines.append(
             f"  Flicker (<={flicker['window_ms']}ms): total={flicker['total']} "
             f"(attack={flicker['attack']}, target={flicker['target']}, "
-            f"movement={flicker['movement']})"
+            f"movement={flicker['movement']}){rate_suffix}"
         )
+        for role_label, role_key in (("main_tank", "main_tank"), ("helpers", "helpers")):
+            rf = flicker.get(role_key)
+            if isinstance(rf, dict) and rf.get("slots"):
+                lines.append(
+                    f"    {role_label:10s} slots={rf['slots']} "
+                    f"playing={rf['playing_sec']:.1f}s: "
+                    f"tot={rf['total']} ({rf['total_per_hour']:.1f}/hr) | "
+                    f"atk={rf['attack']} ({rf['attack_per_hour']:.1f}/hr) "
+                    f"tgt={rf['target']} ({rf['target_per_hour']:.1f}/hr) "
+                    f"mov={rf['movement']} ({rf['movement_per_hour']:.1f}/hr)"
+                )
+        verdict = flicker.get("bars_verdict")
+        if isinstance(verdict, dict):
+            too_much = verdict.get("too_much") or []
+            noticed = verdict.get("noticed") or []
+            if too_much:
+                parts = [f"too much (check film): {', '.join(too_much)}"]
+                if noticed:
+                    parts.append(f"noticed: {', '.join(noticed)}")
+                lines.append(f"    Flicker bars: {'; '.join(parts)}")
+            elif noticed:
+                lines.append(f"    Flicker bars: noticed: {', '.join(noticed)}")
+            else:
+                lines.append("    Flicker bars: all fine")
     flicker_by_slot: dict[int, dict[str, Any]] = {}
     if isinstance(flicker, dict):
         for fc in flicker.get("by_character", ()):
@@ -2328,7 +2818,11 @@ def format_inspection_report(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
+def inspect_recording(
+    eqtraj_path: Path | str,
+    *,
+    flicker_bars: FlickerQualityBars | None = None,
+) -> dict[str, Any]:
     """Run integrity, revision, exclusion, velocity, stuck, and training-value checks."""
     given_path = str(eqtraj_path)
     path = Path(eqtraj_path)
@@ -2358,7 +2852,12 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
     training_value = summarize_recording_training_value(
         applied.segments, lost_frames=lost_frames, gap_offsets=gap_offsets
     )
-    flicker = summarize_recording_flicker(applied.segments)
+    flicker = summarize_recording_flicker(
+        applied.segments,
+        raw_frames=res.frames,
+        gap_offsets=gap_offsets,
+        bars=flicker_bars,
+    )
     return {
         "path": given_path,
         "file": path.name,
