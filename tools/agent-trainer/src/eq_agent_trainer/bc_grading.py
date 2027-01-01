@@ -6,13 +6,15 @@ Complements `train_bc.py` and `targeting.py` with the pre-play gating views:
 - Reports every action kind split by role (`all`, `main_tank`, `helpers`).
 - Keeps existing ±5-tick (±0.5 s) event metrics beside new ±10-tick (±1.0 s) event metrics for
   Taunt, Kick, and other sparse events, with explicit extra share (`FP / predicted`).
-- Excludes post-death return-to-camp stretches (`SelfDied` / `SelfRespawned` through `MoveTo` /
-  regroup until back on a camp/combat goal) from all grading counts.
+- Excludes the host-driven walk back after a death (`MoveTo` / `Idle` / `Rest` until the agent
+  holds its own camp again) from all grading counts.
+- Reports a bar as not measurable when the run has too few events to judge it.
 - Evaluates the four pre-play bars and formats side-by-side held-out vs. training-set tables.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
@@ -39,10 +41,12 @@ if TYPE_CHECKING:
 EVENT_TOLERANCE_5_TICKS: int = 5
 EVENT_TOLERANCE_1S_TICKS: int = 10
 
-# Goals that end a post-death return-to-camp stretch once the character is alive again.
-CAMP_RETURN_END_GOALS: frozenset[str] = frozenset(
+# Goals under which the policy decides, also on the way back from a death.
+POLICY_GOALS: frozenset[str] = frozenset(
     {"HoldCamp", "EngageTarget", "AssistMember", "FollowMember"}
 )
+# The host copies the camp's center from the plan, so this only absorbs float rounding.
+CAMP_CENTER_EPS: float = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +59,8 @@ class PrePlayQualityBars:
     # Strictly fewer than one extra taunt in five predictions (`FP / predicted < 0.20`).
     max_taunt_1s_extra_rate: float = 0.20
     min_auto_attack_recall: float = 0.98
+    # A bar with fewer events than this is not measurable. One right out of one proves nothing.
+    min_events: int = 10
 
     def to_dict(self) -> dict[str, float]:
         return asdict(self)
@@ -160,18 +166,40 @@ class BCPrePlayReport:
         }
 
 
+def _camp_center(goal: Any) -> tuple[float, float, float] | None:
+    return (goal.x, goal.y, goal.z) if goal.kind == "HoldCamp" else None
+
+
+def _back_at_camp(obs: Any, camp: tuple[float, float, float] | None) -> bool:
+    center = _camp_center(obs.goal)
+    if camp is None:
+        return True
+    return (
+        center is not None
+        and math.dist(camp, center) <= CAMP_CENTER_EPS
+        and math.dist(camp[:2], obs.self_state.pos[:2]) <= obs.goal.radius
+    )
+
+
 def compute_post_death_return_flags(
     frames: Sequence[Any],
     gap_offsets: Sequence[int] = (),
 ) -> list[bool]:
-    """Flag post-death return-to-camp ticks per `(agent_id, session_id)` across a recording.
+    """Flag the host-driven walk back after a death, per `(agent_id, session_id)`.
 
-    Based on `apps/ma-headless/src/run/camp.rs::Phase::goal` and `retreat/bind.rs`: after a
-    `SelfDied` / `SelfRespawned` event or `Dead` posture, the host drives the walk back and
-    regroup (`MoveTo` / `Idle` / `Rest`) until the character is alive again on a camp or combat
-    goal (`HoldCamp`, `EngageTarget`, `AssistMember`, `FollowMember`). Those stretches are not
-    policy decisions and are excluded from pre-play grading. State resets across recording gaps.
+    The walk back has several legs. On the way the host may hold the agent at a watching spot
+    until the group has gathered, or let it defend itself (`retreat/bind.rs`, `Phase::Defend`).
+    Both are a `HoldCamp` around that spot. The policy decides there, so those ticks count, but
+    the walk goes on afterwards. It ends only inside the agent's own camp, the one of its first
+    `HoldCamp` in the recording, once it holds that again. Without a known camp any policy goal ends
+    it. Recording gaps reset the walk.
     """
+    camps: dict[int, tuple[float, float, float]] = {}
+    for frame in frames:
+        center = _camp_center(frame.obs.goal)
+        if center is not None:
+            camps.setdefault(int(frame.agent_id), center)
+
     n = len(frames)
     flags = [False] * n
     start = 0
@@ -179,19 +207,17 @@ def compute_post_death_return_flags(
         in_return: dict[tuple[int, int], bool] = {}
         for i in range(start, end):
             frame = frames[i]
-            skey = (int(frame.agent_id), int(frame.session_id))
+            agent = int(frame.agent_id)
+            skey = (agent, int(frame.session_id))
             obs = frame.obs
-            is_dead = obs.self_state.posture == "Dead"
-            has_death_or_respawn = any(
+            died = obs.self_state.posture == "Dead" or any(
                 ev.kind in ("SelfDied", "SelfRespawned") for ev in obs.events
             )
-            returning = in_return.get(skey, False)
-            if is_dead or has_death_or_respawn:
-                returning = True
-            elif returning and obs.goal.kind in CAMP_RETURN_END_GOALS:
-                returning = False
+            returning = died or in_return.get(skey, False)
+            flags[i] = died or (returning and obs.goal.kind not in POLICY_GOALS)
+            if returning and not flags[i]:
+                returning = not _back_at_camp(obs, camps.get(agent))
             in_return[skey] = returning
-            flags[i] = returning
         start = end
     return flags
 
@@ -206,6 +232,7 @@ def _copy_preds_with_mask(
     for pred, keep in zip(ep_preds, keep_masks, strict=True):
         out.append(
             EpisodeActionPredictions(
+                length=pred.length,
                 filled=pred.filled.copy(),
                 mode_valid=pred.mode_valid & keep,
                 ptr_valid=pred.ptr_valid & keep,
@@ -376,9 +403,7 @@ def _build_role_grade(
     atk_tp = (atk_on.true_positives if atk_on else 0) + (atk_off.true_positives if atk_off else 0)
     atk_sup = (atk_on.support if atk_on else 0) + (atk_off.support if atk_off else 0)
     atk_prd = (atk_on.predicted if atk_on else 0) + (atk_off.predicted if atk_off else 0)
-    atk_fp = (atk_on.false_positives if atk_on else 0) + (
-        atk_off.false_positives if atk_off else 0
-    )
+    atk_fp = (atk_on.false_positives if atk_on else 0) + (atk_off.false_positives if atk_off else 0)
     atk_rec = (atk_tp / atk_sup) if atk_sup > 0 else None
     atk_extra_rate = (atk_fp / atk_prd) if atk_prd > 0 else None
 
@@ -407,53 +432,59 @@ def _build_role_grade(
     )
 
 
+def _share_ok(share: float | None, events: int, bar: float, min_events: int) -> bool | None:
+    return None if share is None or events < min_events else share >= bar
+
+
+def _all_roles_ok(whole: bool | None, *roles: bool | None) -> bool | None:
+    """Fail when one measurable role fails, so that the other can't make up for it."""
+    return False if False in roles else whole
+
+
 def evaluate_preplay_quality_bars(
     all_grade: RoleActionGrade,
     main_tank_grade: RoleActionGrade,
     bars: PrePlayQualityBars = DEFAULT_PREPLAY_QUALITY_BARS,
+    *,
+    helpers_grade: RoleActionGrade | None = None,
 ) -> dict[str, bool | None]:
-    """Check all four pre-play grading bars (`None` where support is zero)."""
-    choice_ok = (
-        None
-        if all_grade.target_choice_recall is None
-        else (all_grade.target_choice_recall >= bars.min_target_choice_recall)
-    )
-    tank_change_ok = (
-        None
-        if main_tank_grade.target_change_recall is None
-        else (main_tank_grade.target_change_recall >= bars.min_tank_target_change_recall)
-    )
-    taunt_rec_ok = (
-        None
-        if all_grade.taunt_1s.recall is None
-        else (all_grade.taunt_1s.recall >= bars.min_taunt_1s_recall)
-    )
-    if all_grade.taunt_1s.predicted == 0:
-        taunt_extra_ok: bool | None = None if all_grade.taunt_1s.support == 0 else True
-    else:
-        assert all_grade.taunt_1s.extra_rate is not None
+    """Check all four pre-play grading bars (`None` with fewer than `bars.min_events` events)."""
+    roles = [main_tank_grade] if helpers_grade is None else [main_tank_grade, helpers_grade]
+    least = bars.min_events
+
+    def choice_ok(grade: RoleActionGrade) -> bool | None:
+        return _share_ok(
+            grade.target_choice_recall,
+            grade.target_choice_support,
+            bars.min_target_choice_recall,
+            least,
+        )
+
+    def attack_ok(grade: RoleActionGrade) -> bool | None:
+        return _share_ok(
+            grade.auto_attack_recall, grade.auto_attack_support, bars.min_auto_attack_recall, least
+        )
+
+    taunt = all_grade.taunt_1s
+    extra_ok: bool | None = None
+    if max(taunt.support, taunt.predicted) >= least:
         # Strictly fewer than one extra in five (`FP / predicted < 0.20`).
-        taunt_extra_ok = all_grade.taunt_1s.extra_rate < bars.max_taunt_1s_extra_rate
-    auto_attack_ok = (
-        None
-        if all_grade.auto_attack_recall is None
-        else (all_grade.auto_attack_recall >= bars.min_auto_attack_recall)
-    )
+        extra_ok = taunt.extra_rate is None or taunt.extra_rate < bars.max_taunt_1s_extra_rate
 
     checks: dict[str, bool | None] = {
-        "target_choice": choice_ok,
-        "tank_target_change": tank_change_ok,
-        "taunt_1s_recall": taunt_rec_ok,
-        "taunt_1s_extra": taunt_extra_ok,
-        "auto_attack": auto_attack_ok,
+        "target_choice": _all_roles_ok(choice_ok(all_grade), *map(choice_ok, roles)),
+        "tank_target_change": _share_ok(
+            main_tank_grade.target_change_recall,
+            main_tank_grade.target_change_support,
+            bars.min_tank_target_change_recall,
+            least,
+        ),
+        "taunt_1s_recall": _share_ok(taunt.recall, taunt.support, bars.min_taunt_1s_recall, least),
+        "taunt_1s_extra": extra_ok,
+        "auto_attack": _all_roles_ok(attack_ok(all_grade), *map(attack_ok, roles)),
     }
     vals = tuple(checks.values())
-    if any(v is False for v in vals):
-        checks["passed_all"] = False
-    elif all(v is True for v in vals):
-        checks["passed_all"] = True
-    else:
-        checks["passed_all"] = None
+    checks["passed_all"] = False if False in vals else None if None in vals else True
     return checks
 
 
@@ -475,7 +506,9 @@ def compute_preplay_grading_report(
     tank_grade = _build_role_grade(episodes, tank_preds, gtm.main_tank)
     helper_grade = _build_role_grade(episodes, helper_preds, gtm.helpers)
 
-    bars_passed = evaluate_preplay_quality_bars(all_grade, tank_grade, bars=bars)
+    bars_passed = evaluate_preplay_quality_bars(
+        all_grade, tank_grade, bars, helpers_grade=helper_grade
+    )
     return BCPrePlayReport(
         all=all_grade,
         main_tank=tank_grade,
@@ -613,5 +646,7 @@ def format_preplay_grading_comparison(
             )
             _row(f"{name}:loco_change:{mode}", h_s, t_s)
 
-    lines.append(f"  {'bars_passed':30s} {heldout.bars_passed}")
+    words = {True: "passed", False: "FAILED", None: "not measurable"}
+    lines.append(f"  Bars on the held-out runs (at least {heldout.bars.min_events} events each):")
+    lines.extend(f"    {name:28s} {words[ok]}" for name, ok in heldout.bars_passed.items())
     return "\n".join(lines)

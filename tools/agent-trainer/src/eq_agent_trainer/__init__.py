@@ -1,10 +1,10 @@
 """Python ML training, serving, and ONNX export stack for eq-client agents."""
 
 from eq_agent_trainer.bc_grading import (
-    CAMP_RETURN_END_GOALS,
     DEFAULT_PREPLAY_QUALITY_BARS,
     EVENT_TOLERANCE_1S_TICKS,
     EVENT_TOLERANCE_5_TICKS,
+    POLICY_GOALS,
     BCPrePlayReport,
     EventWindowSummary,
     PrePlayQualityBars,
@@ -468,7 +468,7 @@ __all__ = [
     "write_eqtraj",
     "write_recording_exclusions",
     "BCPrePlayReport",
-    "CAMP_RETURN_END_GOALS",
+    "POLICY_GOALS",
     "DEFAULT_PREPLAY_QUALITY_BARS",
     "EVENT_TOLERANCE_1S_TICKS",
     "EVENT_TOLERANCE_5_TICKS",

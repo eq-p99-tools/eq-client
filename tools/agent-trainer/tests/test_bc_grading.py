@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from synthetic_fixtures import make_abilities, make_actor, make_group_obs
 
 from eq_agent_trainer.bc_grading import (
     PrePlayQualityBars,
@@ -31,16 +30,24 @@ from eq_agent_trainer.contract import (
     TrajectoryFrame,
     TrajectorySource,
 )
-from eq_agent_trainer.dataset import RecordingReport, write_eqtraj, write_recording_report
+from eq_agent_trainer.dataset import (
+    RecordingReport,
+    file_sha256,
+    write_eqtraj,
+    write_recording_report,
+)
 from eq_agent_trainer.featurizer import FeaturizerConfig
-from eq_agent_trainer.grade_bc import grade_checkpoint_on_recordings, main as grade_bc_main
+from eq_agent_trainer.grade_bc import grade_checkpoint_on_recordings
+from eq_agent_trainer.grade_bc import main as grade_bc_main
 from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights
 from eq_agent_trainer.train_bc import (
     BCTrainConfig,
     EpisodeActionPredictions,
     load_episodes_from_paths,
+    match_events_within_tolerance,
     prepare_episode,
 )
+from tests.synthetic_fixtures import make_abilities, make_actor, make_group_obs
 
 TAUNT_IDX = 1 + ABILITY_SLOTS.index("Taunt")
 KICK_IDX = 1 + ABILITY_SLOTS.index("Kick")
@@ -95,7 +102,6 @@ def _make_frame(
     *,
     agent_id: int = 1,
     session_id: int = 1,
-    admission_id: int = 1,
     episode_id: int = 1,
     tick_id: int = 1,
     loco_kind: str = "Idle",
@@ -106,25 +112,26 @@ def _make_frame(
     recurrent_reset: bool = False,
 ) -> TrajectoryFrame:
     if loco_kind == "StickTarget":
-        loco = LocomotionIntent(kind="StickTarget", desired_range=8.0)
+        loco = LocomotionIntent(kind="StickTarget", spawn_id=501, revision=1, desired_range=8.0)
     elif loco_kind == "NavigateToGoal":
-        loco = LocomotionIntent(kind="NavigateToGoal")
+        loco = LocomotionIntent(kind="NavigateTo", x=10.0, y=20.0, stop_radius=5.0)
     else:
         loco = LocomotionIntent(kind="Idle")
     intent = AgentIntent(
         locomotion=loco,
         combat=CombatIntent(
-            target=target_action or TargetAction(kind="NoChange"),
+            target=target_action,
             auto_attack=auto_attack,
             ability=ability,  # type: ignore[arg-type]
             posture=None,
         ),
-        social=None,
+        social=(),
     )
     return TrajectoryFrame(
+        schema_version=OBS_SCHEMA_VERSION,
+        control_epoch=1,
         agent_id=agent_id,
         session_id=session_id,
-        admission_id=admission_id,
         episode_id=episode_id,
         tick_id=tick_id,
         episode_reset=episode_reset,
@@ -133,7 +140,6 @@ def _make_frame(
         source=TrajectorySource(kind="Heuristic"),
         obs=obs,
         intent=intent,
-        applied_steer=None,
     )
 
 
@@ -157,7 +163,6 @@ def test_post_death_return_flags_exclude_walk_back_across_episode_and_reset_on_g
             goal_kind="MoveTo",
             events=(AgentEvent(kind="SelfRespawned", zone="qeytoqrg"),),
         ),
-        admission_id=2,
         episode_id=2,
         tick_id=3,
         episode_reset=True,
@@ -165,13 +170,11 @@ def test_post_death_return_flags_exclude_walk_back_across_episode_and_reset_on_g
     )
     f3 = _make_frame(
         _make_obs(tick_ms=5100, goal_kind="Idle"),
-        admission_id=2,
         episode_id=2,
         tick_id=4,
     )
     f4 = _make_frame(
         _make_obs(tick_ms=5200, goal_kind="HoldCamp"),
-        admission_id=2,
         episode_id=2,
         tick_id=5,
     )
@@ -182,6 +185,38 @@ def test_post_death_return_flags_exclude_walk_back_across_episode_and_reset_on_g
     # A recording gap between f2 and f3 resets post-death tracking cleanly.
     flags_with_gap = compute_post_death_return_flags([f0, f1, f2, f3, f4], gap_offsets=(3,))
     assert flags_with_gap == [False, True, True, False, False]
+
+
+def test_walk_back_goes_on_after_the_watching_spot_and_self_defense() -> None:
+    """Waiting and fighting at the watching spot count, the second leg to camp does not."""
+
+    def frame(tick: int, goal_kind: str, *, spot: bool = False, died: bool = False):
+        obs = _make_obs(
+            tick_ms=tick * 100,
+            goal_kind=goal_kind,
+            events=(AgentEvent(kind="SelfDied"),) if died else (),
+        )
+        if spot:
+            obs = dataclasses.replace(obs, goal=dataclasses.replace(obs.goal, x=400.0))
+        return _make_frame(obs, tick_id=tick)
+
+    frames = [
+        frame(1, "HoldCamp"),
+        frame(2, "HoldCamp", died=True),
+        frame(3, "MoveTo"),
+        frame(4, "HoldCamp", spot=True),
+        frame(5, "AssistMember"),
+        frame(6, "MoveTo"),
+        frame(7, "HoldCamp"),
+        # A later walk to camp, such as after a pull, is not a walk back from a death.
+        frame(8, "MoveTo"),
+    ]
+    camp = frames[0].obs
+    assert camp.goal.radius >= np.hypot(
+        camp.self_state.pos[0] - camp.goal.x, camp.self_state.pos[1] - camp.goal.y
+    )
+    flags = compute_post_death_return_flags(frames)
+    assert flags == [False, True, True, False, False, True, False, False]
 
 
 def test_preplay_grading_splits_roles_and_separates_5_vs_10_tick_windows() -> None:
@@ -261,7 +296,9 @@ def test_preplay_grading_splits_roles_and_separates_5_vs_10_tick_windows() -> No
     helper_pred.ab_pred[5] = KICK_IDX
     helper_pred.ab_pred[15] = TAUNT_IDX
 
-    report = compute_preplay_grading_report([tank_ep, helper_ep], [tank_pred, helper_pred])
+    report = compute_preplay_grading_report(
+        [tank_ep, helper_ep], [tank_pred, helper_pred], bars=PrePlayQualityBars(min_events=1)
+    )
 
     # Tank Taunt: missed at ±5 ticks (0/1), matched at ±10 ticks (1/1), 0 extra on tank alone.
     assert report.main_tank.taunt_tol5.matched == 0
@@ -323,14 +360,60 @@ def test_taunt_extra_bar_strict_boundary_one_in_five() -> None:
         )
 
     at_fifth = _grade(taunt_matched=4, taunt_sup=4, taunt_pred=5)
-    res_fail = evaluate_preplay_quality_bars(at_fifth, at_fifth, PrePlayQualityBars())
+    res_fail = evaluate_preplay_quality_bars(at_fifth, at_fifth, PrePlayQualityBars(min_events=1))
     assert res_fail["taunt_1s_extra"] is False
     assert res_fail["passed_all"] is False
 
     below_fifth = _grade(taunt_matched=5, taunt_sup=5, taunt_pred=6)
-    res_pass = evaluate_preplay_quality_bars(below_fifth, below_fifth, PrePlayQualityBars())
+    res_pass = evaluate_preplay_quality_bars(
+        below_fifth, below_fifth, PrePlayQualityBars(min_events=1)
+    )
     assert res_pass["taunt_1s_extra"] is True
     assert res_pass["passed_all"] is True
+
+
+def test_bars_need_enough_events_and_hold_for_each_role() -> None:
+    """Too few events are not measurable, and helpers can't make up for a weak tank."""
+    from eq_agent_trainer.bc_grading import EventWindowSummary, RoleActionGrade
+    from eq_agent_trainer.targeting import TargetGameplaySliceMetrics
+
+    def grade(right: int, events: int) -> RoleActionGrade:
+        share = right / events if events else None
+        return RoleActionGrade(
+            exact={},
+            tol5={},
+            tol10={},
+            loco_changes={},
+            target_gameplay=TargetGameplaySliceMetrics(),
+            target_choice_tp=right,
+            target_choice_support=events,
+            target_choice_recall=share,
+            target_change_matched=right,
+            target_change_support=events,
+            target_change_recall=share,
+            taunt_1s=EventWindowSummary(right, events, right, 0, share, 0.0 if right else None),
+            auto_attack_tp=right,
+            auto_attack_support=events,
+            auto_attack_recall=share,
+        )
+
+    for few in (grade(0, 0), grade(1, 1), grade(0, 9), grade(9, 9)):
+        checks = evaluate_preplay_quality_bars(few, few, helpers_grade=few)
+        assert set(checks.values()) == {None}
+    enough = grade(10, 10)
+    checks = evaluate_preplay_quality_bars(enough, enough, helpers_grade=enough)
+    assert set(checks.values()) == {True}
+
+    whole, tank, helpers = grade(198, 200), grade(8, 10), grade(190, 190)
+    assert evaluate_preplay_quality_bars(whole, whole)["target_choice"] is True
+    checks = evaluate_preplay_quality_bars(whole, tank, helpers_grade=helpers)
+    assert checks["target_choice"] is False
+    assert checks["auto_attack"] is False
+
+
+def test_one_recorded_taunt_matches_only_one_of_two_predictions() -> None:
+    assert match_events_within_tolerance([20], [15, 25], tolerance_ticks=10) == 1
+    assert match_events_within_tolerance([15, 25], [20], tolerance_ticks=10) == 1
 
 
 def test_locomotion_change_metrics_ignore_steady_holds_and_post_death() -> None:
@@ -468,10 +551,23 @@ def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:
     assert "ability:Taunt" in heldout_m.action_metrics_tol5
     assert "ability:Taunt" in heldout_m.action_metrics_tol10
 
+    # The same run under another name is refused, whether it was given as a training run ...
+    renamed = tmp_path / "renamed.eqtraj"
+    renamed.write_bytes(train_path.read_bytes())
+    with pytest.raises(ValueError, match="part of the training"):
+        grade_checkpoint_on_recordings(ckpt_path, [renamed], train_paths=[train_path])
+    # ... or stands in the configuration beside the checkpoint.
+    config = tmp_path / "config.json"
+    entry = {"file": train_path.name, "sha256": file_sha256(train_path)}
+    config.write_text(json.dumps({"dataset_files": [entry]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="part of the training"):
+        grade_checkpoint_on_recordings(ckpt_path, [renamed])
+
     table = format_preplay_grading_comparison(heldout_m.preplay_grading, train_m.preplay_grading)
     assert "main_tank:taunt_tol5 (0.5s)" in table
     assert "main_tank:taunt_tol10 (1.0s)" in table
     assert "train=" in table
+    assert "taunt_1s_recall              not measurable" in table
 
     out_json = tmp_path / "grade.json"
     grade_bc_main(

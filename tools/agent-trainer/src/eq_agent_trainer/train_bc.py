@@ -2151,7 +2151,7 @@ def _process_peak_rss_mb() -> float | None:
         return None
 
 
-def _resolve_dataset_paths(paths: Sequence[Path | str]) -> list[Path]:
+def resolve_dataset_paths(paths: Sequence[Path | str]) -> list[Path]:
     resolved: list[Path] = []
     for p in paths:
         path = Path(p)
@@ -2198,7 +2198,7 @@ def load_episodes_from_paths(
       session that also contains `Heuristic` or `Model` frames (where `Human` ticks
       precede `arm()`). Recording-only `Graphical` `Human` sessions are kept.
     """
-    resolved = _resolve_dataset_paths(paths)
+    resolved = resolve_dataset_paths(paths)
     manifest: SplitManifest | None = None
     select_by_file: dict[int, list[Any]] = {}
     test_by_file: dict[int, list[Any]] = {}
@@ -2837,7 +2837,7 @@ def train_bc(
     else:
         resolved_policy_version = 1
 
-    resolved_paths = _resolve_dataset_paths(dataset_paths)
+    resolved_paths = resolve_dataset_paths(dataset_paths)
     prepared = load_episodes_from_paths(resolved_paths, cfg, featurizer_config=resolved_fcfg)
     if not prepared:
         raise ValueError("No episodes loaded from dataset_paths")

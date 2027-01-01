@@ -18,6 +18,7 @@ from eq_agent_trainer.bc_grading import (
     BCPrePlayReport,
     format_preplay_grading_comparison,
 )
+from eq_agent_trainer.dataset import file_sha256
 from eq_agent_trainer.ipc_server import checkpoint_featurizer
 from eq_agent_trainer.model import (
     TacticalPolicyNet,
@@ -27,12 +28,36 @@ from eq_agent_trainer.model import (
 from eq_agent_trainer.train_bc import (
     BCEvalMetrics,
     BCTrainConfig,
-    build_episode_windows,
+    build_window_index,
     evaluate_bc,
     load_episodes_from_paths,
+    resolve_dataset_paths,
 )
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _refuse_trained_recordings(
+    checkpoint: Path,
+    heldout_paths: list[str | Path],
+    train_paths: list[str | Path],
+) -> None:
+    """Refuse a held-out recording that the checkpoint was trained on, whatever its name.
+
+    Compares file contents with `train_paths` and with the `config.json` that `train_bc` writes
+    beside its checkpoints. Recordings carry no seed, so two runs with one seed aren't noticed.
+    """
+    trained = {file_sha256(path): path.name for path in resolve_dataset_paths(train_paths)}
+    config = checkpoint.parent / "config.json"
+    if config.is_file():
+        files = json.loads(config.read_text(encoding="utf-8")).get("dataset_files", [])
+        trained.update({entry["sha256"]: entry["file"] for entry in files})
+    else:
+        LOGGER.warning("No config.json beside %s: its training runs are unknown", checkpoint.name)
+    for path in resolve_dataset_paths(heldout_paths):
+        name = trained.get(file_sha256(path))
+        if name is not None:
+            raise ValueError(f"Held-out recording {path.name} was part of the training ({name})")
 
 
 def grade_checkpoint_on_recordings(
@@ -48,6 +73,7 @@ def grade_checkpoint_on_recordings(
 ) -> tuple[BCEvalMetrics, BCEvalMetrics | None]:
     """Evaluate a saved checkpoint on held-out and optional training `.eqtraj` recordings."""
     ckpt = Path(checkpoint_path)
+    _refuse_trained_recordings(ckpt, heldout_paths, train_paths or [])
     raw = torch.load(ckpt, map_location="cpu", weights_only=True)
     _, _, embedded_fcfg = unpack_policy_checkpoint_metadata(raw)
     fcfg = checkpoint_featurizer(ckpt, embedded_fcfg)
@@ -70,16 +96,16 @@ def grade_checkpoint_on_recordings(
     )
 
     heldout_eps = load_episodes_from_paths(heldout_paths, cfg, featurizer_config=fcfg)
-    heldout_windows = build_episode_windows(
-        heldout_eps, train_len=cfg.train_len, stride=cfg.train_len
+    heldout_windows = build_window_index(
+        heldout_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.train_len
     )
     heldout_metrics = evaluate_bc(model, heldout_eps, heldout_windows, cfg, torch_device)
 
     train_metrics: BCEvalMetrics | None = None
     if train_paths:
         train_eps = load_episodes_from_paths(train_paths, cfg, featurizer_config=fcfg)
-        train_windows = build_episode_windows(
-            train_eps, train_len=cfg.train_len, stride=cfg.train_len
+        train_windows = build_window_index(
+            train_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.train_len
         )
         train_metrics = evaluate_bc(model, train_eps, train_windows, cfg, torch_device)
 
