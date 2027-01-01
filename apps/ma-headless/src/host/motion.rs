@@ -201,6 +201,21 @@ impl Motion {
         }
     }
 
+    pub(super) fn walk_distance(&self, world: &ClientWorld, destination: [f32; 3]) -> Option<f32> {
+        let ground = self.ground.as_ref().filter(|_| self.zone.matches(world))?;
+        let probe = eq_client_movement::pursuit::Ground::new(
+            world,
+            ground.client,
+            ground.body,
+            &ground.collision,
+            None,
+            false,
+        )?
+        .as_capsule();
+        self.driver
+            .walk_distance(world.player()?.position, &probe, destination)
+    }
+
     pub(super) fn point_distance(&self, world: &ClientWorld, destination: [f32; 3]) -> Option<f32> {
         self.driver
             .point_distance(world.player()?.position, destination)

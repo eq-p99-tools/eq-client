@@ -197,6 +197,31 @@ impl Driver {
         Some(route.distance_left(feet, *point))
     }
 
+    /// Distance to a checkpoint measured along a complete point walk.
+    /// A partial path ends at an obstacle, not at the requested destination.
+    /// Before a route exists, only accept a verified straight walk.
+    pub fn walk_distance(
+        &self,
+        at: WorldPosition,
+        ground: &Ground<'_>,
+        destination: [f32; 3],
+    ) -> Option<f32> {
+        if let Some(left) = self.point_distance(at, destination) {
+            return (!self.route.as_ref()?.partial()).then_some(left);
+        }
+        let [x, y, z] = destination;
+        let point = Vec3::from_array(render_position(WorldPosition {
+            x,
+            y,
+            z,
+            heading: 0.,
+        }));
+        let goal = point.with_y(point_floor(&ground.collision, point)?);
+        ground
+            .clear_leg(goal, 1.)
+            .then(|| ground.feet.distance(goal))
+    }
+
     fn track_actor(&mut self, actor: Vec3, desired_range: f32) {
         // A rear waypoint rotates as we circle. Only movement of the
         // actual opponent can make the destination stale.
@@ -729,13 +754,7 @@ impl<'a> Step<'a> {
         const PLACE: f32 = 1.;
         let planned = self.driver.route.is_some() || self.driver.edges != Edges::Grounded;
         let within = if planned { stop.min(PLACE) } else { stop };
-        (chase || !planned)
-            && ground.feet.distance(goal) <= 200.
-            && ground
-                .collision
-                .water_entry(ground.feet, goal, self.frame.body.height)
-                .is_none()
-            && ground.direct(goal, within).is_ok()
+        (chase || !planned) && ground.clear_leg(goal, within)
     }
 
     fn approach(
@@ -1903,6 +1922,17 @@ mod tests {
         let mut driver = Driver::default();
         let goal = at(20.);
         let destination = [goal.x, goal.y, goal.z];
+        let ground = Ground::new(
+            &session.world,
+            InstalledClient::Titanium,
+            BODY,
+            &collision,
+            None,
+            false,
+        )
+        .unwrap()
+        .as_capsule();
+        assert!(driver.walk_distance(at(0.), &ground, destination).is_none());
         for tick in 0..20 {
             let mut input = frame(&session, &collision);
             input.now = Duration::from_millis(tick * 50);
@@ -1915,6 +1945,7 @@ mod tests {
             }
         }
         assert!(driver.point_distance(at(0.), destination).unwrap() > 20.);
+        assert!(driver.walk_distance(at(0.), &ground, destination).unwrap() > 20.);
         assert!(driver.point_distance(at(0.), [0.; 3]).is_none());
         driver.clear();
         assert!(driver.point_distance(at(0.), destination).is_none());

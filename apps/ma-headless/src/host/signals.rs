@@ -31,6 +31,7 @@ enum Kind {
     Zoned,
     Tanking,
     Pulling,
+    AtWatch,
 }
 
 struct Phrase {
@@ -52,7 +53,8 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
-            Kind::Check
+            Kind::AtWatch
+            | Kind::Check
             | Kind::NotReady
             | Kind::ReadyCheck
             | Kind::Incoming
@@ -67,6 +69,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
 
 // The first spelling of each signal is also its outgoing form.
 const PHRASES: &[Phrase] = &[
+    group("ready to return", Kind::AtWatch, 2 * REPEAT.as_secs()),
     group("low mana, hold pulls", Kind::Low, 90),
     group("low mana", Kind::Low, 90),
     group("ready?", Kind::ReadyCheck, AGENT_ANSWERS.as_secs()),
@@ -224,6 +227,7 @@ enum AdmissionRoster {
 
 #[derive(Default)]
 pub(super) struct Signals {
+    at_watch: Option<Instant>,
     heard: Vec<Signal>,
     awaiting: Vec<String>,
     checked_cleric: Option<(u16, u64)>,
@@ -338,7 +342,11 @@ impl Signals {
         self.holds.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
         self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
         self.checked_cleric = None;
-        self.heard.retain(|s| s.kind != Kind::Ready);
+        self.heard.retain(|s| match s.kind {
+            Kind::Ready => false,
+            Kind::AtWatch => !s.member.name.eq_ignore_ascii_case(name),
+            _ => true,
+        });
     }
 
     pub(super) fn receive(
@@ -623,7 +631,9 @@ impl Signals {
 
     fn sent(&mut self, kind: Kind, now: Instant) {
         self.last_line = Some(now);
-        if kind == Kind::Run {
+        if kind == Kind::AtWatch {
+            self.at_watch = Some(now);
+        } else if kind == Kind::Run {
             self.retreat_call = RetreatCall::Sent;
         } else if kind == Kind::Zoned {
             self.crossing = CrossingCall::Sent;
@@ -778,6 +788,19 @@ impl Host {
         })
     }
 
+    pub(crate) fn heard_at_watch(&self, key: (u16, u64), now: Instant) -> bool {
+        self.signals
+            .heard
+            .iter()
+            .any(|s| s.kind == Kind::AtWatch && s.member.binding == key && now < s.expires)
+    }
+
+    pub(crate) fn said_at_watch(&self, now: Instant) -> bool {
+        self.signals
+            .at_watch
+            .is_some_and(|at| now.saturating_duration_since(at) < REPEAT)
+    }
+
     pub(crate) fn announce_roles(&mut self, tank: bool, pull: bool) {
         let signals = &mut self.signals;
         if !pull {
@@ -835,6 +858,15 @@ impl Host {
         }
         if self.recovery.pending() || self.lost_heal() {
             return false;
+        }
+        if self.retreat.call_at_watch()
+            && !self.said_at_watch(now)
+            && self
+                .signals
+                .last_line
+                .is_none_or(|at| now.saturating_duration_since(at) >= SPACING)
+        {
+            return self.send_signal(Kind::AtWatch, now);
         }
         // A fight can start while the question waits for chat spacing.
         // Reconsider it after combat in case the healer says ready meanwhile.

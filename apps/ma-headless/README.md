@@ -250,6 +250,52 @@ death, agents wait for visible agents and essential players to return to
 camp. Other players can stay away and still say "wait" to hold the next
 pull.
 
+After a death in the camp zone, each agent follows its walking route
+from bind toward the camp centre. It stops to watch with `watch_distance`
+units left on that route (default 100, minimum 80), or where it wakes
+if already closer. Detours count. The agent can defend itself on the way
+and while waiting. Waking in another zone ends its part in the plan.
+
+At the watching spot the agent goes on if two other living members are
+fighting at camp, or after five quiet seconds with a survivor there. A
+fight elsewhere isn't quiet, but it doesn't send anyone to camp. A visible
+swing or hit, a falling group health bar or a hostile creature in melee
+reach counts as fighting. Several attackers on one member count once.
+An enemy inside the camp circle or unknown health at camp prevents a
+quiet return. A moving enemy's last position report limits how much
+quiet time the agent can verify.
+
+Otherwise, the returning members gather at the watching spot and go
+together even if one survivor is still fighting. Anyone seen alive at
+camp with known health is already accounted for. Outside camp, an
+agent recognizes a survivor by name, positive health and the same
+spawn number it saw before its own death. A known death, zero health
+or a return call rules out that shortcut. A death can go unseen while
+the zone loads, so a changed or missing number means waiting for that
+companion at the spot or back at camp. Unknown health at camp also
+means waiting.
+Each returning agent says `ready to return` on arrival without waiting
+for anyone else to speak. A living companion counts as gathered if the
+agent heard that call in the companion's current life or saw them on the
+same level within 15 units of its stopping point or current position.
+A sighting on the agent's own walk there counts too, so the last one to
+arrive follows companions who have already left.
+This covers lost calls and players who never speak. Mana and pull holds
+stay separate.
+
+After more than 15 seconds at the spot, `waiting_at_watch` reports what
+is missing and logs again only when that changes. `Slot` and
+`EssentialPlayer` are one-based positions in the plan. `LiveMember`
+means no live binding, `PlaceAndLine` means neither a nearby sighting
+nor an arrival call, and `OwnLine` means the agent has yet to send its
+own call. An empty list ends the wait.
+
+Each agent sets one limit for the whole return, `longest_wait_secs`
+(default 180) from the last death it observed.
+At that limit it logs `reason=longest_wait` and goes even if the fight
+still looks lost. Its own stun still prevents movement. Once it goes,
+it does not stop for a second check. The next pull still requires reunion.
+
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on
 health, or while one of the agents sits. A person may sit through the

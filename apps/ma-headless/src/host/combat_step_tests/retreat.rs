@@ -1,6 +1,9 @@
 use super::*;
 use handover::{decision, put};
 
+#[path = "bind.rs"]
+mod bind;
+
 const ESCAPE: Phase = Phase::Escape([8., -25., 4.]);
 
 fn losing_fight(party: &mut Party, slot: usize) {
@@ -275,7 +278,13 @@ fn respawn(party: &mut Party, slot: usize, second: u64, y: f32) {
     party.event(0, second, WorldEvent::Spawns(vec![member]));
     let earlier = party.slots[slot].host.world.session_id().unwrap();
     let mut event = entered(earlier + 1);
-    if let ClientEvent::World(WorldEvent::Entered { player, .. }) = &mut event {
+    if let ClientEvent::World(WorldEvent::Entered {
+        player,
+        capabilities,
+        ..
+    }) = &mut event
+    {
+        capabilities.push(Capability::Talking);
         player.name = name.into();
         player.position = WorldPosition {
             x: 1.,
@@ -1133,7 +1142,7 @@ fn a_run_heard_while_bound_cannot_authorize_a_crossing_after_reunion() {
     let mut party = zone_line_party();
     join_guest(&mut party);
     let host = &mut party.slots[0].host;
-    host.retreat.own_death(&host.world);
+    host.retreat.own_death(&host.world, party.start);
     line(&mut party, 0, "Tarin", "run");
     assert!(party.slots[0].host.heard_run());
     party.step(2);
@@ -1324,7 +1333,7 @@ fn a_bound_tank_alone_at_camp_only_fights_after_a_hit() {
     party.tick(2);
     assert_eq!(handover::choices(&mut party, 2)[1], [42, 45]);
     let tank = &mut party.slots[1].host;
-    tank.retreat.own_death(&tank.world);
+    tank.retreat.own_death(&tank.world, party.start);
     for id in [43, 90] {
         party.event(1, 3, WorldEvent::Despawn(id));
     }

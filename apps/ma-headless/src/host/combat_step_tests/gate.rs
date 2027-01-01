@@ -90,7 +90,7 @@ fn camp_edge_reunion_after_bind_checks_both_views() {
     let mut party = edge_party(&mut camp_floor(), [15.1, 3320., 21.], [14., 3320., 21.]);
     for slot in [0, 1] {
         let host = &mut party.slots[slot].host;
-        host.retreat.own_death(&host.world);
+        host.retreat.own_death(&host.world, party.start);
     }
     party.step(0);
     assert!(!party.slots[0].host.retreat.bound());

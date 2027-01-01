@@ -56,13 +56,13 @@ impl Host {
         }
     }
 
-    pub(super) fn await_admission(&mut self, reset: Option<super::Reset>) {
+    pub(super) fn await_admission(&mut self, reset: Option<super::Reset>, now: Instant) {
         use super::Reset;
         if !matches!(reset, Some(Reset::Died | Reset::Zoning { .. })) {
             return;
         }
         if reset == Some(Reset::Died) && self.queue.group_managed {
-            self.retreat.own_death(&self.world);
+            self.retreat.own_death(&self.world, now);
         }
         // LoggingOut means the SDK already sent the final logout.
         if self.phase != CampPhase::LoggingOut {

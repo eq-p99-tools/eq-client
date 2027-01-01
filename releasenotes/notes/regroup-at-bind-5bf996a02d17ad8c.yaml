@@ -1,0 +1,2 @@
+fixes:
+  - "After a death, managed groups stop along the route back to camp to check the fight and regroup. The camp plan can set the watching distance and the maximum wait after the last death."
