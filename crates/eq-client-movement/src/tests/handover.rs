@@ -54,6 +54,8 @@ pub(super) struct Play {
     /// Refuse the next sample.
     refuse_next: bool,
     refuse_ground: Option<&'static str>,
+    /// Last dry position update actually submitted, including a gated stop.
+    last_report: Option<eq_network_game::movement::PositionPacket>,
     /// The postures the player asked for.
     pub(super) asked: Vec<Posture>,
     pub(super) jumps: usize,
@@ -138,6 +140,7 @@ impl Play {
             forgives: false,
             refuse_next: false,
             refuse_ground: None,
+            last_report: None,
             asked: Vec::new(),
             jumps: 0,
             falls: 0,
@@ -254,6 +257,10 @@ impl Play {
         };
         let mut refuse = false;
         let mut injected = None;
+        let record = |packet: &eq_network_game::movement::PositionPacket| {
+            self.last_report = Some(*packet);
+            Ok(())
+        };
         // Only a step from a place the session has carries its own path.
         let cycle = matches!(&step, StepCommand::Move(request) if request.history.is_some());
         let result = match step {
@@ -269,7 +276,7 @@ impl Play {
                 let request = stamp.on(request);
                 match self
                     .session
-                    .try_send_ground_sample(request.as_ref(), state, now, |_| Ok(()))
+                    .try_send_ground_sample(request.as_ref(), state, now, record)
                 {
                     Ok(GroundSampleResult::WaitingForInterval) => {
                         self.session
@@ -287,7 +294,7 @@ impl Play {
                     Ok(())
                 } else {
                     self.session
-                        .send_move_sample(stamp.on(request).as_ref(), now, |_| Ok(()))
+                        .send_move_sample(stamp.on(request).as_ref(), now, record)
                 }
             }
             StepCommand::Swim { request, controls } => self.session.send_swim_sample(
@@ -540,6 +547,97 @@ fn a_run_off_a_ledge_never_stands_still() {
             "{note}"
         );
     }
+}
+
+/// The worker normally rejects input stamped before a stun transition.
+/// Exercise recovery at the session boundary if a queued Move is admitted.
+#[test]
+fn a_queued_move_replacing_the_stun_stop_is_stopped_within_a_second_of_release() {
+    use eq_client_core::control::StunState;
+    use eq_network_game::movement::{Hold, TITANIUM_FLAGS, TITANIUM_UPDATE_COUNTER, UpdateGate};
+
+    let mut play = Play::new(zone(10.), 13., 50, 0);
+    play.session = play
+        .session
+        .with_gate(Some(UpdateGate::Flagged {
+            pack: |sample| sample.packet(),
+            rule: TITANIUM_FLAGS,
+        }))
+        .with_counter(TITANIUM_UPDATE_COUNTER);
+    play.bench.controls.test.suppress_ground = true;
+    play.bench.sent.late.set(Duration::ZERO);
+    play.hold(&[Act::Forward]);
+    let queue = play.bench.queue(8);
+    let next_move = |play: &mut Play| {
+        for _ in 0..20 {
+            play.frames(1);
+            for command in queue.try_iter() {
+                if matches!(&command, ClientCommand::Step(step) if matches!(step.command, StepCommand::Move(_)))
+                {
+                    return command;
+                }
+                play.take(command);
+            }
+        }
+        panic!("no ordinary move");
+    };
+    let first = next_move(&mut play);
+    play.take(first);
+    assert!(play.session.travel_pending());
+
+    let queued = next_move(&mut play);
+    let previous = play.session.sampled();
+    play.session.stop_voluntary();
+    assert!(play.session.accepted_stop(previous));
+    play.session.set_hold(Hold::Stunned);
+    play.take(queued);
+    assert!(play.refused.is_empty());
+    assert!(play.session.sampled() > previous);
+    assert!(!play.session.accepted_stop(play.session.sampled()));
+    let endpoint = play.session.position();
+
+    let stun = |revision, state| {
+        WorldEvent::ControlAnswer(Admitted {
+            session_id: SESSION,
+            event: ControlAnswer::Stun { revision, state },
+        })
+    };
+    play.bench.news([stun(1, StunState::Stunned)]);
+    // Keep forward down through the stun so no earlier rest fact can pay it.
+    for _ in 0..21 {
+        play.frames(1);
+        assert!(queue.try_recv().is_err());
+        play.session
+            .tick_sample(play.bench.now, |_| panic!("sent during stun"))
+            .unwrap();
+    }
+    assert!(play.session.stop_pending());
+    play.bench.controls.test.suppress_ground = false;
+    play.hold(&[]);
+    play.session.set_hold(Hold::None);
+    play.bench.news([stun(2, StunState::Clear)]);
+    let deadline = play.bench.now + Duration::from_secs(1);
+    play.last_report = None;
+    while play.bench.now + play.frame <= deadline {
+        play.frames(1);
+        for command in queue.try_iter() {
+            play.take(command);
+        }
+        play.session
+            .tick_sample(play.bench.now, |packet| {
+                play.last_report = Some(*packet);
+                Ok(())
+            })
+            .unwrap();
+        if !play.session.stop_pending() {
+            break;
+        }
+    }
+    let report = play.last_report.expect("no update after stun");
+    assert_eq!(report.position, endpoint);
+    assert_eq!(report.delta, [0.; 3]);
+    assert_eq!((report.animation, report.delta_heading), (0, 0));
+    assert!(!play.session.stop_pending());
 }
 
 #[test]
