@@ -166,6 +166,10 @@ stage (`out`, `tag` or `home`) and reason. For example, `unsupported height`
 means the destination had no usable support before route search. A stalled
 walk reports `no progress`. A normal handoff produces no withdrawal line.
 
+When the session refuses movement, the log shows the slot, a fixed reason
+and the age of the request in milliseconds when the host received the reply.
+Reasons outside the known timing and ground speed checks appear as `other`.
+
 A person can also heal or pull. Set `healer_player` or `puller_player`
 to a distinct name in both lists. Leave the corresponding agent role
 out of `roles`. Nobody replaces a person who dies or leaves.
