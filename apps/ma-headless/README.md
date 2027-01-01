@@ -274,9 +274,19 @@ or a return call rules out that shortcut. A death can go unseen while
 the zone loads, so a changed or missing number means waiting for that
 companion at the spot or back at camp. Unknown health at camp also
 means waiting.
-Returning agents exchange `ready to return` in group chat once they can
-move. Essential players need only arrive. This signal leaves mana and
-pull holds alone.
+Each returning agent says `ready to return` on arrival without waiting
+for anyone else to speak. A living companion counts as gathered if the
+agent heard that call in the companion's current life or saw them on the
+same level within 15 units of its stopping point or current position.
+This covers lost calls and players who never speak. Mana and pull holds
+stay separate.
+
+After more than 15 seconds at the spot, `waiting_at_watch` reports what
+is missing and logs again only when that changes. `Slot` and
+`EssentialPlayer` are one-based positions in the plan. `LiveMember`
+means no live binding, `PlaceAndLine` means neither a nearby sighting
+nor an arrival call, and `OwnLine` means the agent has yet to send its
+own call. An empty list ends the wait.
 
 Each agent sets one limit for the whole return, `longest_wait_secs`
 (default 180) from the last death it observed.

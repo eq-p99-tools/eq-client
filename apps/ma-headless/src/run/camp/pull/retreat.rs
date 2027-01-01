@@ -15,6 +15,14 @@ use std::{
 const GATHER_WAIT: Duration = Duration::from_secs(15);
 
 const QUIET: Duration = Duration::from_secs(5);
+const POINT_RADIUS: f32 = 3.;
+
+// One-based plan positions stay identifiable even without a group binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Companion {
+    Slot(usize),
+    EssentialPlayer(usize),
+}
 
 fn losing(
     dead: usize,
@@ -224,16 +232,20 @@ impl Host {
 
     // The same members must recover after a retreat and return after a death.
     // Anyone's explicit hold still gates departure separately in pulls_held.
-    fn recovery_members<'a>(&'a self, plan: &'a Plan) -> impl Iterator<Item = (&'a str, bool)> {
+    fn recovery_members<'a>(
+        &'a self,
+        plan: &'a Plan,
+    ) -> impl Iterator<Item = (&'a str, Companion)> {
         self.agents
             .iter()
             .enumerate()
             .filter(move |(i, _)| i + 1 != self.slot as usize)
-            .map(|(_, name)| (name.as_str(), true))
+            .map(|(i, name)| (name.as_str(), Companion::Slot(i + 1)))
             .chain(
                 plan.essential_players
                     .iter()
-                    .map(|name| (name.as_str(), false)),
+                    .enumerate()
+                    .map(|(i, name)| (name.as_str(), Companion::EssentialPlayer(i + 1))),
             )
     }
 
@@ -486,7 +498,7 @@ fn arrived_at(at: [f32; 3], point: [f32; 3]) -> bool {
     point_arrived(
         (at[0] - point[0]).hypot(at[1] - point[1]),
         at[2] - point[2],
-        3.,
+        POINT_RADIUS,
         point_height_allowance(),
     )
 }

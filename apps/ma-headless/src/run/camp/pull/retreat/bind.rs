@@ -1,6 +1,6 @@
 //! Decide once, on the walk back from bind. Each observer uses its own
 //! route, roster, visible actors and group chat, never another slot's state.
-use super::{Host, Phase, Plan, QUIET, Retreat, arrived_at};
+use super::{Companion, Host, POINT_RADIUS, Phase, Plan, QUIET, Retreat, point_height_allowance};
 use crate::run::camp::pull::{Key, distance, local};
 use eq_client_agent::{GroupMemberObs, observed_roster};
 use eq_client_core::{
@@ -29,6 +29,54 @@ struct Watch {
     members: BTreeMap<Key, Contact>,
     gathered: BTreeSet<Key>,
     announce: bool,
+    wait: WaitLog,
+}
+
+#[derive(Clone, Copy)]
+struct Spot {
+    point: [f32; 3],
+    here: [f32; 3],
+}
+
+impl Spot {
+    fn nearby(self, [x, y, z]: [f32; 3]) -> bool {
+        // Everyone coasts past a slightly different stopping point. Widen
+        // the horizontal check only, keeping the walker's height limit.
+        [self.point, self.here].into_iter().any(|[px, py, pz]| {
+            (x - px).hypot(y - py) <= 15.
+                && (z - pz).abs() <= POINT_RADIUS + point_height_allowance()
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Missing {
+    Group,
+    AbleToMove,
+    LiveMember(Companion),
+    PlaceAndLine(Companion),
+    OwnLine,
+}
+
+#[derive(Default)]
+struct WaitLog {
+    since: Option<Instant>,
+    last: Vec<Missing>,
+}
+
+impl WaitLog {
+    fn report(&mut self, slot: u32, now: Instant, missing: Vec<Missing>) -> bool {
+        let elapsed = now.saturating_duration_since(*self.since.get_or_insert(now));
+        if elapsed <= Duration::from_secs(15) || missing == self.last {
+            return false;
+        }
+        eprintln!(
+            "slot {slot} waiting_at_watch elapsed_secs={} missing={missing:?}",
+            elapsed.as_secs()
+        );
+        self.last = missing;
+        true
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -57,7 +105,7 @@ impl Retreat {
     }
 
     pub(crate) fn call_at_watch(&self) -> bool {
-        self.before_return() && self.departure.watch.announce
+        self.bound() && self.departure.watch.announce
     }
 }
 
@@ -95,6 +143,9 @@ impl Departure {
         roster: &[GroupMemberObs],
         now: Instant,
     ) {
+        // Group chat runs just after this decision, including on the frame
+        // that releases a lone returnee or a watcher joining a held fight.
+        self.watch.announce = false;
         if self.left {
             return;
         }
@@ -107,14 +158,24 @@ impl Departure {
         // A return call is evidence even while we are still walking or
         // stunned. Remember it beyond the lifetime of the chat signal.
         for row in roster {
-            if let Some(key) = row.spawn_id.zip(row.revision)
-                && (row.hp_pct == Some(0) || host.heard_at_watch(key, now))
-            {
-                self.watch.forget_survivor(&row.name);
+            let Some(key) = row.spawn_id.zip(row.revision) else {
+                continue;
+            };
+            if row.hp_pct == Some(0) {
+                self.watch.gathered.remove(&key);
+            } else if host.heard_at_watch(key, now) {
+                self.watch.gathered.insert(key);
+            } else {
+                continue;
             }
+            self.watch.forget_survivor(&row.name);
         }
-        self.watch.announce = false;
         if world.is_stunned() || world.is_unconscious() {
+            if self.point.is_some() {
+                self.watch
+                    .wait
+                    .report(host.slot, now, vec![Missing::AbleToMove]);
+            }
             self.phase = Some(Phase::Defend(self.point.unwrap_or(here)));
             return;
         }
@@ -155,13 +216,21 @@ impl Departure {
             }
             let point = self.point.unwrap_or(here);
             self.phase = Some(Phase::Defend(point));
+            self.watch.announce = true;
             if world.group().is_none() {
                 self.watch.quiet = None;
+                self.watch.wait.report(host.slot, now, vec![Missing::Group]);
                 return;
             }
-            if !self.watch.can_leave(host, plan, world, roster, point, now) {
+            if !self
+                .watch
+                .can_leave(host, plan, world, roster, Spot { point, here }, now)
+            {
                 return;
             }
+        }
+        if !self.watch.wait.last.is_empty() {
+            self.watch.wait.report(host.slot, now, Vec::new());
         }
         // A companion can leave sight on the final leg. Never stop again.
         self.left = true;
@@ -251,7 +320,7 @@ impl Watch {
         plan: &Plan,
         world: &ClientWorld,
         roster: &[GroupMemberObs],
-        point: [f32; 3],
+        spot: Spot,
         now: Instant,
     ) -> bool {
         let enemies = Enemies::visible(host, plan, world, now, &self.hostile);
@@ -325,7 +394,7 @@ impl Watch {
             return true;
         }
         // Even a lone survivor can be reinforced once all returnees are here.
-        self.together(host, plan, roster, point, now)
+        self.together(host, plan, roster, spot, now)
     }
 
     fn together(
@@ -333,20 +402,23 @@ impl Watch {
         host: &Host,
         plan: &Plan,
         roster: &[GroupMemberObs],
-        point: [f32; 3],
+        spot: Spot,
         now: Instant,
     ) -> bool {
         self.gathered.retain(|key| self.members.contains_key(key));
-        let mut ready = true;
-        for (name, agent) in host.recovery_members(plan) {
-            let Some(peer) = roster.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
-                return false;
-            };
-            let Some(key) = peer.spawn_id.zip(peer.revision) else {
-                return false;
-            };
-            let Some(contact) = self.members.get(&key) else {
-                return false;
+        let mut missing = Vec::new();
+        let mut returning_agent = false;
+        for (name, companion) in host.recovery_members(plan) {
+            let live = roster
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(name))
+                .and_then(|peer| {
+                    let key = peer.spawn_id.zip(peer.revision)?;
+                    Some((peer, key, self.members.get(&key)?))
+                });
+            let Some((peer, key, contact)) = live else {
+                missing.push(Missing::LiveMember(companion));
+                continue;
             };
             // Inferred from the local runs: a respawn changes the spawn
             // number. Compare it by name across admissions, never the local
@@ -359,19 +431,62 @@ impl Watch {
             if contact.hp.is_some() && (contact.camp || survived) {
                 continue;
             }
-            // A companion can already be moving when the last reply arrives.
-            // Only accept the reply for a live spawn we met here.
-            if peer.pos.is_some_and(|p| arrived_at(p, point)) {
+            // Either their own call or seeing them here is enough. They
+            // may already be moving when the last companion arrives.
+            returning_agent |= matches!(companion, Companion::Slot(_));
+            if peer.pos.is_some_and(|p| spot.nearby(p)) {
                 self.gathered.insert(key);
             }
             if !self.gathered.contains(&key) {
-                return false;
-            }
-            if agent {
-                self.announce = true;
-                ready &= host.heard_at_watch(key, now);
+                missing.push(Missing::PlaceAndLine(companion));
             }
         }
-        ready && (!self.announce || host.said_at_watch(now))
+        if (returning_agent || !missing.is_empty()) && !host.said_at_watch(now) {
+            missing.push(Missing::OwnLine);
+        }
+        if missing.is_empty() {
+            return true;
+        }
+        self.wait.report(host.slot, now, missing);
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gathering_uses_either_position_without_widening_the_height_limit() {
+        let spot = Spot {
+            point: [0., 0., 4.],
+            here: [0., 3., 4.],
+        };
+        assert!(spot.nearby([0., -15., 4.]));
+        assert!(spot.nearby([0., 18., 4.]));
+        assert!(!spot.nearby([0., 18.1, 4.]));
+        assert!(!spot.nearby([0., 1., 19.]));
+    }
+
+    #[test]
+    fn a_long_wait_logs_each_change_of_blockers_once() {
+        let mut log = WaitLog::default();
+        let start = Instant::now();
+        let mut report = |secs, slot| {
+            log.report(
+                1,
+                start + Duration::from_secs(secs),
+                vec![Missing::PlaceAndLine(Companion::Slot(slot))],
+            )
+        };
+        assert!(!report(0, 2));
+        assert!(!report(15, 3));
+        assert!(report(16, 3));
+        assert!(!report(18, 3));
+        assert!(report(19, 2));
+        let later = start + Duration::from_secs(20);
+        assert!(log.report(1, later, vec![Missing::OwnLine]));
+        assert!(!log.report(1, later, vec![Missing::OwnLine]));
+        assert!(log.report(1, later, Vec::new()));
     }
 }
